@@ -28,6 +28,19 @@ import {
   readCodeLabNotebookSnapshot,
   type CodeLabAgentPushPayload,
 } from '../../terminal/terminal-codelab-model';
+import {
+  auditGraphDrift,
+  buildValidatedAgentLogicGraph,
+  dispatchLocateCodeAnchor,
+  getLogicGraph,
+  makeLogicGraphOwnerKey,
+  openLogicGraphDock,
+  saveLogicGraph,
+  setLogicGraphFocusedNode,
+  type AgentLogicGraphPayload,
+  type CodeLogicAnchorCellInput,
+  type CodeLogicGraphScope,
+} from '../../terminal/logic-graph';
 import type { TerminalCodeLabLanguage } from '../../terminal/terminal-types';
 import type { AgentToolResult, ToolHandler } from '../tool-api';
 import type { AgentToolDescriptor } from '../types';
@@ -555,6 +568,142 @@ export const datalabToolCatalog: AgentToolDescriptor[] = [
       fileId: { type: 'string', maxLength: 160 },
       title: { type: 'string', maxLength: 200 },
     }),
+  },
+  {
+    version: 1,
+    name: 'codelab_get_logic_graph',
+    description:
+      '读取当前打开的代码实验本/代码文件已绑定的交互式代码逻辑图谱（含节点、边、源码行锚点与漂移状态）。',
+    permission: 'read',
+    inputSchema: schema({
+      fileId: { type: 'string', maxLength: 160 },
+      title: { type: 'string', maxLength: 200 },
+      scope: { type: 'string', enum: ['file', 'group', 'cell'] },
+      scopeGroupId: { type: 'string', maxLength: 120 },
+      scopeCellId: { type: 'string', maxLength: 120 },
+    }),
+  },
+  {
+    version: 1,
+    name: 'codelab_upsert_logic_graph',
+    description:
+      '为当前代码实验本/代码文件或指定复合分析区块（scope="group", scopeGroupId）生成或更新带源码行号精准锚定的交互式代码逻辑图谱（强绑定到该源码对象），并自动在右侧栏或右侧下窗口展开。请先调用 datalab_read_notebook 获取真实 cellId、groupId 与行号后再调用本工具。',
+    permission: 'read',
+    inputSchema: schema(
+      {
+        fileId: { type: 'string', maxLength: 160 },
+        title: { type: 'string', maxLength: 200 },
+        direction: { type: 'string', enum: ['TB', 'LR'] },
+        scope: { type: 'string', enum: ['file', 'group', 'cell'] },
+        scopeGroupId: { type: 'string', maxLength: 120 },
+        scopeCellId: { type: 'string', maxLength: 120 },
+        groups: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', maxLength: 80 },
+              title: { type: 'string', maxLength: 80 },
+              subtitle: { type: 'string', maxLength: 120 },
+              color: { type: 'string', maxLength: 24 },
+            },
+            required: ['id', 'title'],
+          },
+        },
+        nodes: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 60,
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', maxLength: 80 },
+              kind: {
+                type: 'string',
+                enum: [
+                  'source',
+                  'cte',
+                  'function',
+                  'transform',
+                  'branch',
+                  'loop',
+                  'bus',
+                  'sink',
+                  'guard',
+                ],
+              },
+              groupId: { type: 'string', maxLength: 80 },
+              title: { type: 'string', maxLength: 60 },
+              summary: { type: 'string', maxLength: 160 },
+              cellId: { type: 'string', maxLength: 120 },
+              cellIndex: { type: 'integer', minimum: 1, maximum: 1000 },
+              startLine: { type: 'integer', minimum: 1, maximum: 50000 },
+              endLine: { type: 'integer', minimum: 1, maximum: 50000 },
+              symbolName: { type: 'string', maxLength: 120 },
+              inputs: {
+                type: 'array',
+                items: { type: 'string', maxLength: 80 },
+              },
+              outputs: {
+                type: 'array',
+                items: { type: 'string', maxLength: 80 },
+              },
+              complexityHint: {
+                type: 'string',
+                enum: ['low', 'medium', 'high'],
+              },
+              riskNote: { type: 'string', maxLength: 160 },
+            },
+            required: ['id', 'title', 'startLine'],
+          },
+        },
+        edges: {
+          type: 'array',
+          maxItems: 160,
+          items: {
+            type: 'object',
+            properties: {
+              sourceNodeId: { type: 'string', maxLength: 80 },
+              targetNodeId: { type: 'string', maxLength: 80 },
+              kind: {
+                type: 'string',
+                enum: [
+                  'data_flow',
+                  'control_flow',
+                  'call',
+                  'bus_transfer',
+                  'branch_true',
+                  'branch_false',
+                ],
+              },
+              label: { type: 'string', maxLength: 40 },
+              contractNote: { type: 'string', maxLength: 180 },
+            },
+            required: ['sourceNodeId', 'targetNodeId'],
+          },
+        },
+      },
+      ['nodes'],
+    ),
+  },
+  {
+    version: 1,
+    name: 'codelab_focus_logic_node',
+    description:
+      '高亮交互式代码逻辑图中的指定节点，并同步将左侧代码编辑器精准滚动与高亮到该节点绑定的源码行区间。',
+    permission: 'read',
+    inputSchema: schema(
+      {
+        nodeId: { type: 'string', minLength: 1, maxLength: 80 },
+        fileId: { type: 'string', maxLength: 160 },
+        title: { type: 'string', maxLength: 200 },
+        scope: { type: 'string', enum: ['file', 'group', 'cell'] },
+        scopeGroupId: { type: 'string', maxLength: 120 },
+        scopeCellId: { type: 'string', maxLength: 120 },
+        focusEditor: { type: 'boolean' },
+      },
+      ['nodeId'],
+    ),
   },
 ];
 
@@ -1977,6 +2126,322 @@ export const datalabHandlers: Record<string, ToolHandler> = {
       label: groupId ? '删除复合分析区块' : '删除实验本单元格',
       summary: outcome.message,
       result: { ...outcome },
+    };
+  },
+
+  async codelab_get_logic_graph(input): Promise<AgentToolResult> {
+    assertOnlyKeys(input, [
+      'fileId',
+      'title',
+      'scope',
+      'scopeGroupId',
+      'scopeCellId',
+    ]);
+    const fileIdArg = parseOptionalString(input, 'fileId', 160);
+    const titleArg = parseOptionalString(input, 'title', 200);
+    const scope: CodeLogicGraphScope =
+      input.scope === 'group'
+        ? 'group'
+        : input.scope === 'cell'
+          ? 'cell'
+          : 'file';
+    const scopeGroupId =
+      parseOptionalString(input, 'scopeGroupId', 120) ?? null;
+    const scopeCellId = parseOptionalString(input, 'scopeCellId', 120) ?? null;
+    const scopeTargetId =
+      scope === 'group' ? scopeGroupId : scope === 'cell' ? scopeCellId : null;
+
+    const liveBridge = getCodeLabLiveBridge();
+    const snap =
+      (await liveBridge?.readNotebook({
+        fileId: fileIdArg,
+        title: titleArg,
+      })) ??
+      readCodeLabNotebookSnapshot({ fileId: fileIdArg, title: titleArg });
+
+    if (!snap) {
+      throw new Error('未找到当前代码实验本，请先在代码编辑器中打开文件。');
+    }
+
+    const ownerKind = snap.fileId ? 'file' : 'draft';
+    const ownerId = snap.fileId ?? snap.tabId ?? 'active';
+    const existing = getLogicGraph(ownerKind, ownerId, scope, scopeTargetId);
+
+    if (!existing) {
+      return {
+        version: 1,
+        permission: 'read',
+        name: 'codelab_get_logic_graph',
+        label: '读取代码逻辑图状态',
+        summary: `《${snap.title}》(${scope}) 尚未绑定代码逻辑图，可调用 codelab_upsert_logic_graph 生成。`,
+        result: {
+          exists: false,
+          ownerKind,
+          ownerId,
+          scope,
+          scopeGroupId,
+          scopeCellId,
+          notebookTitle: snap.title,
+          cellCount: snap.cells.length,
+        },
+      };
+    }
+
+    const anchorCells: CodeLogicAnchorCellInput[] = snap.cells.map((c) => ({
+      id: c.cellId,
+      kind: c.kind,
+      language: c.language,
+      source: c.source,
+      status: c.status,
+      groupId: c.groupId,
+      groupTitle: c.groupTitle,
+      sqlConnectionId: c.sqlConnectionId,
+      sqlResultVar: c.sqlResultVar,
+    }));
+    const audit = auditGraphDrift(existing, anchorCells);
+
+    return {
+      version: 1,
+      permission: 'read',
+      name: 'codelab_get_logic_graph',
+      label: `读取代码逻辑图 · ${audit.healedGraph.title}`,
+      summary: `${audit.healedGraph.nodes.length} 节点 · ${audit.healedGraph.edges.length} 关系${audit.isStale ? `（${audit.driftedCount} 处漂移）` : '（锚点同步）'}`,
+      result: {
+        exists: true,
+        ownerKind,
+        ownerId,
+        scope: audit.healedGraph.scope,
+        scopeGroupId: audit.healedGraph.scopeGroupId ?? null,
+        scopeCellId: audit.healedGraph.scopeCellId ?? null,
+        isStale: audit.isStale,
+        driftedCount: audit.driftedCount,
+        reanchoredCount: audit.reanchoredCount,
+        graph: {
+          title: audit.healedGraph.title,
+          generator: audit.healedGraph.generator,
+          direction: audit.healedGraph.direction,
+          groups: audit.healedGraph.groups.map((g) => ({
+            id: g.id,
+            title: g.title,
+          })),
+          nodes: audit.healedGraph.nodes.map((n) => ({
+            id: n.id,
+            kind: n.kind,
+            title: n.title,
+            summary: n.summary,
+            cellId: n.anchor.cellId,
+            startLine: n.anchor.startLine,
+            endLine: n.anchor.endLine,
+            drift: audit.nodeDriftById[n.id] ?? 'synced',
+          })),
+          edges: audit.healedGraph.edges,
+        },
+      },
+    };
+  },
+
+  async codelab_upsert_logic_graph(input): Promise<AgentToolResult> {
+    assertOnlyKeys(input, [
+      'fileId',
+      'title',
+      'direction',
+      'scope',
+      'scopeGroupId',
+      'scopeCellId',
+      'groups',
+      'nodes',
+      'edges',
+    ]);
+    const fileIdArg = parseOptionalString(input, 'fileId', 160);
+    const titleArg = parseOptionalString(input, 'title', 200);
+    const liveBridge = getCodeLabLiveBridge();
+    const snap =
+      (await liveBridge?.readNotebook({
+        fileId: fileIdArg,
+        title: titleArg,
+      })) ??
+      readCodeLabNotebookSnapshot({ fileId: fileIdArg, title: titleArg });
+
+    if (!snap) {
+      throw new Error(
+        '未找到当前代码实验本，请先打开目标代码文件后再生成逻辑图。',
+      );
+    }
+
+    const ownerKind = snap.fileId ? 'file' : 'draft';
+    const ownerId = snap.fileId ?? snap.tabId ?? 'active';
+    const scope: CodeLogicGraphScope =
+      input.scope === 'group'
+        ? 'group'
+        : input.scope === 'cell'
+          ? 'cell'
+          : 'file';
+    const scopeGroupId =
+      parseOptionalString(input, 'scopeGroupId', 120) ?? null;
+    const scopeCellId = parseOptionalString(input, 'scopeCellId', 120) ?? null;
+    const scopeTargetId =
+      scope === 'group' ? scopeGroupId : scope === 'cell' ? scopeCellId : null;
+
+    const anchorCells: CodeLogicAnchorCellInput[] = snap.cells.map((c) => ({
+      id: c.cellId,
+      kind: c.kind,
+      language: c.language,
+      source: c.source,
+      status: c.status,
+      groupId: c.groupId,
+      groupTitle: c.groupTitle,
+      sqlConnectionId: c.sqlConnectionId,
+      sqlResultVar: c.sqlResultVar,
+    }));
+
+    const existing = getLogicGraph(ownerKind, ownerId, scope, scopeTargetId);
+    const groupTitle =
+      scope === 'group' && scopeGroupId
+        ? snap.cells.find((c) => c.groupId === scopeGroupId)?.groupTitle
+        : undefined;
+    const resolvedTitle = titleArg || groupTitle || snap.title;
+    const payload: AgentLogicGraphPayload = {
+      title: resolvedTitle,
+      direction: input.direction === 'LR' ? 'LR' : 'TB',
+      groups: Array.isArray(input.groups)
+        ? (input.groups as AgentLogicGraphPayload['groups'])
+        : [],
+      nodes: Array.isArray(input.nodes)
+        ? (input.nodes as AgentLogicGraphPayload['nodes'])
+        : [],
+      edges: Array.isArray(input.edges)
+        ? (input.edges as AgentLogicGraphPayload['edges'])
+        : [],
+    };
+
+    const validated = buildValidatedAgentLogicGraph(payload, {
+      ownerKind,
+      ownerId,
+      title: resolvedTitle,
+      cells: anchorCells,
+      scope,
+      scopeGroupId,
+      scopeCellId,
+      existingGraph: existing,
+    });
+    saveLogicGraph(validated);
+
+    // Auto-open adaptive right dock / lower right split pane immediately
+    openLogicGraphDock({
+      ownerKind,
+      ownerId,
+      tabId: snap.tabId ?? ownerId,
+      title: resolvedTitle,
+      cells: anchorCells,
+      scope,
+      scopeGroupId,
+      scopeCellId,
+    });
+
+    return {
+      version: 1,
+      permission: 'read',
+      name: 'codelab_upsert_logic_graph',
+      label: `生成代码逻辑图 · ${validated.title}`,
+      summary: `已生成 ${validated.nodes.length} 个带源码行锚定的逻辑模块、${validated.edges.length} 条关系链路并在右侧展开`,
+      result: {
+        ok: true,
+        ownerKind,
+        ownerId,
+        scope: validated.scope,
+        scopeGroupId: validated.scopeGroupId ?? null,
+        scopeCellId: validated.scopeCellId ?? null,
+        nodeCount: validated.nodes.length,
+        edgeCount: validated.edges.length,
+        groupCount: validated.groups.length,
+        direction: validated.direction,
+        nodes: validated.nodes.map((n) => ({
+          id: n.id,
+          title: n.title,
+          cellId: n.anchor.cellId,
+          startLine: n.anchor.startLine,
+          endLine: n.anchor.endLine,
+        })),
+      },
+    };
+  },
+
+  async codelab_focus_logic_node(input): Promise<AgentToolResult> {
+    assertOnlyKeys(input, [
+      'nodeId',
+      'fileId',
+      'title',
+      'scope',
+      'scopeGroupId',
+      'scopeCellId',
+      'focusEditor',
+    ]);
+    const nodeId = requireString(input, 'nodeId', 80);
+    const fileIdArg = parseOptionalString(input, 'fileId', 160);
+    const titleArg = parseOptionalString(input, 'title', 200);
+    const scope: CodeLogicGraphScope =
+      input.scope === 'group'
+        ? 'group'
+        : input.scope === 'cell'
+          ? 'cell'
+          : 'file';
+    const scopeGroupId =
+      parseOptionalString(input, 'scopeGroupId', 120) ?? null;
+    const scopeCellId = parseOptionalString(input, 'scopeCellId', 120) ?? null;
+    const scopeTargetId =
+      scope === 'group' ? scopeGroupId : scope === 'cell' ? scopeCellId : null;
+
+    const liveBridge = getCodeLabLiveBridge();
+    const snap =
+      (await liveBridge?.readNotebook({
+        fileId: fileIdArg,
+        title: titleArg,
+      })) ??
+      readCodeLabNotebookSnapshot({ fileId: fileIdArg, title: titleArg });
+
+    if (!snap) {
+      throw new Error('未找到当前打开的代码实验本。');
+    }
+
+    const ownerKind = snap.fileId ? 'file' : 'draft';
+    const ownerId = snap.fileId ?? snap.tabId ?? 'active';
+    const ownerPrefix = makeLogicGraphOwnerKey(ownerKind, ownerId);
+    const existing = getLogicGraph(ownerKind, ownerId, scope, scopeTargetId);
+    if (!existing) {
+      throw new Error(
+        '当前范围尚未生成逻辑图，请先调用 codelab_upsert_logic_graph。',
+      );
+    }
+
+    const target = existing.nodes.find((n) => n.id === nodeId);
+    if (!target) {
+      throw new Error(`逻辑图中未找到节点 ${nodeId}。`);
+    }
+
+    setLogicGraphFocusedNode(target.id);
+    dispatchLocateCodeAnchor({
+      tabId: snap.tabId ?? ownerId,
+      ownerPrefix,
+      cellId: target.anchor.cellId,
+      startLine: target.anchor.startLine,
+      endLine: target.anchor.endLine,
+      focusEditor: Boolean(input.focusEditor),
+    });
+
+    return {
+      version: 1,
+      permission: 'read',
+      name: 'codelab_focus_logic_node',
+      label: `定位逻辑节点 · ${target.title}`,
+      summary: `已聚焦「${target.title}」并定位至格 #${target.anchor.cellIndex} L${target.anchor.startLine}-${target.anchor.endLine}`,
+      result: {
+        ok: true,
+        nodeId: target.id,
+        title: target.title,
+        cellId: target.anchor.cellId,
+        startLine: target.anchor.startLine,
+        endLine: target.anchor.endLine,
+      },
     };
   },
 };

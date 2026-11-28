@@ -11,6 +11,24 @@ import type { Theme } from '../app/app-storage';
 import { systemApi } from '../system/system-api';
 import { AnalysisChartGallery } from './AnalysisChartGallery';
 import { clampFocusRatio, collectAnalysisCharts } from './analysis-focus-model';
+import {
+  CodeLogicDockPanel,
+  cascadeDeleteLogicGraphForCell,
+  cascadeDeleteLogicGraphForGroup,
+  closeLogicGraphDock,
+  hasLogicGraphForFile,
+  hasLogicGraphForScope,
+  makeLogicGraphOwnerKey,
+  openLogicGraphDock,
+  promoteDraftLogicGraphToFile,
+  reportCodeCursorPosition,
+  resolveLogicGraphHostSlot,
+  setLogicGraphRightWidthPct,
+  setLogicGraphSplitBottomPct,
+  subscribeLocateCodeAnchor,
+  syncLogicGraphLiveCells,
+  useLogicGraphDockState,
+} from './logic-graph';
 import type {
   PythonWorkerRequest,
   PythonWorkerResponse,
@@ -20,6 +38,9 @@ import { CellOutputList, CodeLabCellRow } from './CodeLabCellRow';
 import { CodeLabDataPanel } from './CodeLabDataPanel';
 import { CodeLabKnowledgePanel } from './CodeLabKnowledgePanel';
 import { CodeLabLearningPlayer } from './CodeLabLearningPlayer';
+import { CodeLabDropdown, CodeLabMenuItem } from './codelab-ui/CodeLabDropdown';
+import { OFFLINE_ER_CONNECTION_ID } from './db-er-model';
+import { DbErStudioView } from './DbErStudioView';
 import {
   LabCellsIcon,
   LabCheckIcon,
@@ -27,7 +48,9 @@ import {
   LabCloseIcon,
   LabCodeIcon,
   LabCopyIcon,
+  LabExpandIcon,
   LabFolderIcon,
+  LabGraphIcon,
   LabMoreIcon,
   LabNoteIcon,
   LabPlayAllIcon,
@@ -161,6 +184,8 @@ interface TerminalCodeLabViewProps {
   standalone?: boolean;
   isSplitView?: boolean;
   isFocused?: boolean;
+  workspaceDrawerOpen?: boolean;
+  universalSplitWithLabPrimary?: boolean;
   style?: React.CSSProperties;
   bridge?: TerminalWorkspaceBridge;
   paneAccessor?: PaneReaderAccessor;
@@ -262,6 +287,8 @@ export const TerminalCodeLabView = forwardRef<
     standalone = false,
     isSplitView = false,
     isFocused = false,
+    workspaceDrawerOpen = false,
+    universalSplitWithLabPrimary = false,
     style,
     bridge,
     paneAccessor,
@@ -431,11 +458,15 @@ export const TerminalCodeLabView = forwardRef<
   const [focusTopTab, setFocusTopTab] = useState<
     'agent' | 'data' | 'player' | 'knowledge'
   >('agent');
+  const [focusBottomTab, setFocusBottomTab] = useState<
+    'logic' | 'er' | 'charts'
+  >('logic');
   const [focusAgentMounted, setFocusAgentMounted] = useState(false);
   const [focusPlayerMounted, setFocusPlayerMounted] = useState(false);
   const [focusKnowledgeMounted, setFocusKnowledgeMounted] = useState(false);
+  const [focusErMounted, setFocusErMounted] = useState(false);
   const [focusLeftRatio, setFocusLeftRatio] = useState(60);
-  const [focusTopRatio, setFocusTopRatio] = useState(48);
+  const [focusTopRatio, setFocusTopRatio] = useState(46);
   const focusReturnScrollRef = useRef(0);
   const focusReturnCellRef = useRef<string | null>(null);
   const focusRightRef = useRef<HTMLDivElement>(null);
@@ -926,6 +957,10 @@ export const TerminalCodeLabView = forwardRef<
         setActiveFileRevision(saved.updatedAt);
         setActiveFileTitle(saved.title);
         setDirty(false);
+        // Losslessly promote any draft-bound logic graph to the newly persisted fileId
+        if (!asNew && !activeFileId) {
+          promoteDraftLogicGraphToFile(tab.id, saved.id, saved.title);
+        }
         showTempNotice(
           conflictCopy
             ? `另一窗口已修改原文件，已保存为冲突副本：${saved.title}`
@@ -1866,26 +1901,34 @@ export const TerminalCodeLabView = forwardRef<
     [language],
   );
 
-  const deleteCellById = useCallback((id: string) => {
-    liveSourceMapRef.current.delete(id);
-    setCells((prev) => {
-      if (prev.length <= 1) return prev;
-      const idx = prev.findIndex((c) => c.id === id);
-      const next = prev.filter((c) => c.id !== id);
-      const nextFocus = next[Math.max(0, Math.min(idx, next.length - 1))];
-      if (nextFocus) {
-        setFocusedCellId(nextFocus.id);
-        setHydratedCellIds((h) =>
-          pushHydratedLru(
-            h.filter((item) => item !== id),
-            nextFocus.id,
-          ),
-        );
-      }
-      return next;
-    });
-    setDirty(true);
-  }, []);
+  const deleteCellById = useCallback(
+    (id: string) => {
+      liveSourceMapRef.current.delete(id);
+      setCells((prev) => {
+        if (prev.length <= 1) return prev;
+        const idx = prev.findIndex((c) => c.id === id);
+        const next = prev.filter((c) => c.id !== id);
+        const nextFocus = next[Math.max(0, Math.min(idx, next.length - 1))];
+        if (nextFocus) {
+          setFocusedCellId(nextFocus.id);
+          setHydratedCellIds((h) =>
+            pushHydratedLru(
+              h.filter((item) => item !== id),
+              nextFocus.id,
+            ),
+          );
+        }
+        return next;
+      });
+      cascadeDeleteLogicGraphForCell(
+        activeFileId ? 'file' : 'draft',
+        activeFileId ?? tab.id,
+        id,
+      );
+      setDirty(true);
+    },
+    [activeFileId, tab.id],
+  );
 
   const handleMoveCell = useCallback(
     (cellId: string, direction: 'up' | 'down') => {
@@ -2687,16 +2730,29 @@ export const TerminalCodeLabView = forwardRef<
     setDirty(true);
   }, []);
 
-  const handleDeleteAnalysisBlock = useCallback((groupId: string) => {
-    setCells((prev) => {
-      const remaining = prev.filter((c) => c.groupId !== groupId);
-      if (remaining.length === 0) {
-        return createStarterCodeLabCells('python');
-      }
-      return remaining;
-    });
-    setDirty(true);
-  }, []);
+  const handleDeleteAnalysisBlock = useCallback(
+    (groupId: string) => {
+      let removedCellIds: string[] = [];
+      setCells((prev) => {
+        removedCellIds = prev
+          .filter((c) => c.groupId === groupId)
+          .map((c) => c.id);
+        const remaining = prev.filter((c) => c.groupId !== groupId);
+        if (remaining.length === 0) {
+          return createStarterCodeLabCells('python');
+        }
+        return remaining;
+      });
+      cascadeDeleteLogicGraphForGroup(
+        activeFileId ? 'file' : 'draft',
+        activeFileId ?? tab.id,
+        groupId,
+        removedCellIds,
+      );
+      setDirty(true);
+    },
+    [activeFileId, tab.id],
+  );
 
   const handleExportAnalysisBlock = useCallback(
     async (
@@ -3516,6 +3572,31 @@ export const TerminalCodeLabView = forwardRef<
     () => (focusedGroupId ? collectAnalysisCharts(cells, focusedGroupId) : []),
     [cells, focusedGroupId],
   );
+  const focusedBlockSqlConnId = useMemo(() => {
+    if (focusedBlock?.kind === 'group') {
+      const sqlCellWithConn = focusedBlock.cells.find(
+        (c) => c.cell.language === 'sql' && c.cell.sqlConnectionId,
+      );
+      if (sqlCellWithConn?.cell.sqlConnectionId) {
+        return sqlCellWithConn.cell.sqlConnectionId;
+      }
+    }
+    return effectiveDbConnections[0]?.id || OFFLINE_ER_CONNECTION_ID;
+  }, [effectiveDbConnections, focusedBlock]);
+  const focusErTab = useMemo<TerminalTab>(
+    () => ({
+      id: `${tab.id}:analysis-er`,
+      title: '数据库 ER 逻辑图',
+      kind: 'lab',
+      labMode: 'er',
+      shell: tab.shell,
+      cwd: tab.cwd,
+      erConnectionId: focusedBlockSqlConnId,
+      status: 'ready',
+      createdAt: tab.createdAt,
+    }),
+    [focusedBlockSqlConnId, tab.createdAt, tab.cwd, tab.id, tab.shell],
+  );
   const focusAgentTab = useMemo<TerminalTab>(
     () => ({
       id: `${tab.id}:analysis-agent`,
@@ -3558,6 +3639,7 @@ export const TerminalCodeLabView = forwardRef<
       focusReturnCellRef.current = focusedCellId;
       setFocusAgentMounted(true);
       setFocusTopTab('agent');
+      setFocusBottomTab('logic');
       setFocusedGroupId(groupId);
       requestAnimationFrame(() => {
         if (cellsScrollRef.current) cellsScrollRef.current.scrollTop = 0;
@@ -3711,6 +3793,229 @@ export const TerminalCodeLabView = forwardRef<
       : `切换语言与计算内核环境 · ${kernelStateLabel}`;
 
   const supportsVarsDrawer = language === 'python' || language === 'r';
+  const logicDock = useLogicGraphDockState();
+  const [locateHighlight, setLocateHighlight] = useState<{
+    cellId: string;
+    startLine: number;
+    endLine: number;
+    pulseId: number;
+    focusEditor?: boolean;
+    label?: string;
+    kind?: string;
+    mode: 'selected';
+    scroll: boolean;
+  } | null>(null);
+  const [hoverHighlight, setHoverHighlight] = useState<{
+    cellId: string;
+    startLine: number;
+    endLine: number;
+    pulseId: number;
+    label?: string;
+    kind?: string;
+    mode: 'hover';
+    scroll: false;
+  } | null>(null);
+  const logicRightStackRef = useRef<HTMLDivElement>(null);
+  const currentLogicOwnerKind = activeFileId ? 'file' : 'draft';
+  const currentLogicOwnerId = activeFileId ?? tab.id;
+  const currentLogicOwnerKey = makeLogicGraphOwnerKey(
+    currentLogicOwnerKind,
+    currentLogicOwnerId,
+  );
+  const isLogicDockOpenForThisTab =
+    logicDock.open &&
+    (logicDock.tabId === tab.id ||
+      logicDock.ownerPrefix === currentLogicOwnerKey);
+  const hasSavedLogicGraph = activeFileId
+    ? hasLogicGraphForFile(activeFileId)
+    : false;
+  const effectiveHostSlot = resolveLogicGraphHostSlot({
+    universalSplitWithLabPrimary,
+    workspaceDrawerOpen,
+    codelabFocusModeOpen: Boolean(focusedGroupId),
+    codelabPinnedOpen: Boolean(pinnedCell && pinnedCell.outputs.length > 0),
+  });
+
+  // Debounced, digest-gated live cell sync into the Logic Graph dock (zero typing jank)
+  useEffect(() => {
+    if (!isLogicDockOpenForThisTab) return;
+    const timer = window.setTimeout(() => {
+      const liveCells = getCellsWithLiveSources();
+      syncLogicGraphLiveCells(
+        tab.id,
+        currentLogicOwnerKey,
+        activeFileTitle,
+        liveCells,
+      );
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeFileTitle,
+    cells,
+    currentLogicOwnerKey,
+    getCellsWithLiveSources,
+    isLogicDockOpenForThisTab,
+    tab.id,
+  ]);
+
+  // Ensure composite block logic graph is automatically hydrated when viewing the Logic tab in Focus Mode
+  useEffect(() => {
+    if (!focusedGroupId || focusBottomTab !== 'logic') return;
+    if (
+      isLogicDockOpenForThisTab &&
+      logicDock.scope === 'group' &&
+      logicDock.scopeGroupId === focusedGroupId
+    ) {
+      return;
+    }
+    const liveCells = getCellsWithLiveSources();
+    openLogicGraphDock({
+      ownerKind: currentLogicOwnerKind,
+      ownerId: currentLogicOwnerId,
+      tabId: tab.id,
+      title: focusedBlockTitle || activeFileTitle,
+      cells: liveCells,
+      scope: 'group',
+      scopeGroupId: focusedGroupId,
+      scopeCellId: null,
+    });
+  }, [
+    activeFileTitle,
+    currentLogicOwnerId,
+    currentLogicOwnerKind,
+    focusBottomTab,
+    focusedBlockTitle,
+    focusedGroupId,
+    getCellsWithLiveSources,
+    isLogicDockOpenForThisTab,
+    logicDock.scope,
+    logicDock.scopeGroupId,
+    tab.id,
+  ]);
+
+  // Listen for Graph Canvas -> CodeMirror 6 persistent selection highlight & hover preview
+  useEffect(() => {
+    return subscribeLocateCodeAnchor((payload) => {
+      if (
+        payload.tabId !== tab.id &&
+        payload.ownerPrefix !== currentLogicOwnerKey
+      ) {
+        return;
+      }
+      if (payload.mode === 'clear') {
+        setLocateHighlight(null);
+        setHoverHighlight(null);
+        return;
+      }
+      if (payload.mode === 'hover') {
+        if (!payload.cellId) {
+          setHoverHighlight(null);
+          return;
+        }
+        setHoverHighlight({
+          cellId: payload.cellId,
+          startLine: payload.startLine,
+          endLine: payload.endLine,
+          pulseId: payload.pulseId,
+          label: payload.label,
+          kind: payload.kind,
+          mode: 'hover',
+          scroll: false,
+        });
+        return;
+      }
+
+      const targetCell = cellsRef.current.find((c) => c.id === payload.cellId);
+      // Unfold collapsed composite block and disable results-only hiding so code is visible
+      if (targetCell?.groupId) {
+        const gid = targetCell.groupId;
+        setBlockResultsOnly((prev) =>
+          prev[gid] ? { ...prev, [gid]: false } : prev,
+        );
+        if (targetCell.groupCollapsed) {
+          setCells((prev) =>
+            prev.map((c) =>
+              c.groupId === gid ? { ...c, groupCollapsed: false } : c,
+            ),
+          );
+        }
+      }
+      setHoverHighlight(null);
+      setCanvasViewMode('notebook');
+      setFocusedCellId(payload.cellId);
+      setHydratedCellIds((prev) => pushHydratedLru(prev, payload.cellId));
+      setLocateHighlight({
+        cellId: payload.cellId,
+        startLine: payload.startLine,
+        endLine: payload.endLine,
+        pulseId: payload.pulseId,
+        focusEditor: payload.focusEditor,
+        label: payload.label,
+        kind: payload.kind,
+        mode: 'selected',
+        scroll: payload.scroll ?? true,
+      });
+
+      // For Markdown cells (which do not mount CodeLabEditor in preview mode), scroll the cell card itself cleanly
+      if (!targetCell || targetCell.kind === 'markdown') {
+        window.requestAnimationFrame(() => {
+          const scroller = cellsScrollRef.current;
+          const cellEl = scroller?.querySelector<HTMLElement>(
+            `[data-cell-id="${payload.cellId}"]`,
+          );
+          cellEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      }
+    });
+  }, [currentLogicOwnerKey, tab.id]);
+
+  const handleOpenLogicGraph = useCallback(
+    (
+      scope: 'file' | 'group' | 'cell',
+      targetId?: string,
+      customTitle?: string,
+    ) => {
+      const liveCells = getCellsWithLiveSources();
+      if (
+        isLogicDockOpenForThisTab &&
+        logicDock.scope === scope &&
+        (scope === 'file' ||
+          (scope === 'group' && logicDock.scopeGroupId === targetId) ||
+          (scope === 'cell' && logicDock.scopeCellId === targetId))
+      ) {
+        closeLogicGraphDock();
+        return;
+      }
+      openLogicGraphDock({
+        ownerKind: currentLogicOwnerKind,
+        ownerId: currentLogicOwnerId,
+        tabId: tab.id,
+        title: customTitle?.trim() || activeFileTitle,
+        cells: liveCells,
+        scope,
+        scopeGroupId: scope === 'group' ? (targetId ?? null) : null,
+        scopeCellId: scope === 'cell' ? (targetId ?? null) : null,
+      });
+    },
+    [
+      activeFileTitle,
+      currentLogicOwnerId,
+      currentLogicOwnerKind,
+      getCellsWithLiveSources,
+      isLogicDockOpenForThisTab,
+      logicDock.scope,
+      logicDock.scopeCellId,
+      logicDock.scopeGroupId,
+      tab.id,
+    ],
+  );
+
+  const handleCursorLineChange = useCallback(
+    (cellId: string, line: number) => {
+      reportCodeCursorPosition(tab.id, cellId, line);
+    },
+    [tab.id],
+  );
   const bottomDrawerOpen = replOpen || (showVars && supportsVarsDrawer);
   const activeBottomTab: 'console' | 'vars' = !supportsVarsDrawer
     ? 'console'
@@ -3846,17 +4151,26 @@ export const TerminalCodeLabView = forwardRef<
             onClick={() => handleSaveToCollection(false)}
             title={
               dirty
-                ? '有未归档更改 · 点击存入代码库 (Ctrl+S)'
-                : '已归档至代码库 (Ctrl+S 覆盖保存)'
+                ? '有未保存更改 · 点击存入代码库 (Ctrl+S)'
+                : activeFileId
+                  ? '已归档至代码库 (Ctrl+S 覆盖保存)'
+                  : '点击归档保存至代码库 (Ctrl+S)'
             }
-            aria-label="保存当前实验到代码库"
+            aria-label={
+              dirty
+                ? '有未保存更改，点击保存当前实验到代码库'
+                : '保存当前实验到代码库'
+            }
           >
-            <LabSaveIcon size={12} />
-            <span>保存</span>
+            {dirty && <span className="cl-save-pip" aria-hidden="true" />}
+            <LabSaveIcon size={11.5} />
+            <span>{dirty ? '保存' : activeFileId ? '已保存' : '保存'}</span>
           </button>
-          <span className="codelab-save-state" role="status">
-            {activeFileId ? (dirty ? '未保存' : '已保存') : '未归档'}
-          </span>
+          {!activeFileId && !dirty && (
+            <span className="codelab-save-state" role="status">
+              未归档
+            </span>
+          )}
         </div>
 
         {/* Primary execution & cell insertion */}
@@ -3868,74 +4182,76 @@ export const TerminalCodeLabView = forwardRef<
             disabled={isAnyRunning && canvasViewMode === 'notebook'}
             title="运行当前选中格 (Ctrl+Enter)"
           >
-            <LabPlayIcon size={12} />
+            <LabPlayIcon size={11.5} />
             <span>运行当前格</span>
           </button>
-          {isAnyRunning ? (
-            <button
-              type="button"
-              className="codelab-tool-btn is-danger"
-              onClick={handleInterruptExecution}
-              title="中断当前执行"
-            >
-              <LabStopIcon size={11} />
-              <span>停止</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="codelab-tool-btn"
-              onClick={() => void handleRunAll()}
-              title="从上到下依次运行全部代码格"
-            >
-              <LabPlayAllIcon size={12} />
-              <span>运行全部</span>
-            </button>
-          )}
-          <details className="codelab-insert-menu codelab-run-range-menu">
-            <summary
-              className="codelab-tool-btn"
-              title="选择运行范围"
-              aria-label="选择运行范围"
-            >
-              <LabChevronDownIcon size={10} />
-            </summary>
-            <div className="codelab-insert-options">
+          <div className="cl-toolbar-split-group">
+            {isAnyRunning ? (
               <button
                 type="button"
-                onClick={(event) => {
-                  void handleRunRange('through');
-                  event.currentTarget
-                    .closest('details')
-                    ?.removeAttribute('open');
-                }}
+                className="codelab-tool-btn is-danger cl-split-main"
+                onClick={handleInterruptExecution}
+                title="中断当前执行"
               >
-                运行至当前格
+                <LabStopIcon size={11} />
+                <span>停止</span>
               </button>
+            ) : (
               <button
                 type="button"
-                onClick={(event) => {
-                  void handleRunRange('below');
-                  event.currentTarget
-                    .closest('details')
-                    ?.removeAttribute('open');
-                }}
+                className="codelab-tool-btn cl-split-main"
+                onClick={() => void handleRunAll()}
+                title="从上到下依次运行全部代码格"
               >
-                从当前格运行到末尾
+                <LabPlayAllIcon size={11.5} />
+                <span>运行全部</span>
               </button>
-              <button
-                type="button"
-                onClick={(event) => {
-                  handleGoToNextError();
-                  event.currentTarget
-                    .closest('details')
-                    ?.removeAttribute('open');
-                }}
+            )}
+            <details className="codelab-insert-menu codelab-run-range-menu">
+              <summary
+                className="codelab-tool-btn cl-split-caret"
+                title="选择运行范围"
+                aria-label="选择运行范围"
               >
-                跳转下一处错误
-              </button>
-            </div>
-          </details>
+                <LabChevronDownIcon size={10} />
+              </summary>
+              <div className="codelab-insert-options">
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    void handleRunRange('through');
+                    event.currentTarget
+                      .closest('details')
+                      ?.removeAttribute('open');
+                  }}
+                >
+                  运行至当前格
+                </button>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    void handleRunRange('below');
+                    event.currentTarget
+                      .closest('details')
+                      ?.removeAttribute('open');
+                  }}
+                >
+                  从当前格运行到末尾
+                </button>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    handleGoToNextError();
+                    event.currentTarget
+                      .closest('details')
+                      ?.removeAttribute('open');
+                  }}
+                >
+                  跳转下一处错误
+                </button>
+              </div>
+            </details>
+          </div>
 
           <span className="codelab-tool-sep" aria-hidden="true" />
 
@@ -4308,11 +4624,26 @@ export const TerminalCodeLabView = forwardRef<
 
           <button
             type="button"
+            className={`codelab-tool-btn codelab-logic-graph-btn${isLogicDockOpenForThisTab ? ' is-active' : ''}`}
+            onClick={() => handleOpenLogicGraph('file')}
+            aria-pressed={isLogicDockOpenForThisTab}
+            title="展开/收起交互式代码逻辑图（无右栏时停靠右侧，已有右栏时自动切分为下窗口）"
+          >
+            <LabGraphIcon size={12} />
+            <span>逻辑图</span>
+            {hasSavedLogicGraph && !isLogicDockOpenForThisTab && (
+              <span className="cl-bound-dot" aria-label="已绑定逻辑图" />
+            )}
+          </button>
+
+          <button
+            type="button"
             className={`codelab-tool-btn codelab-width-toggle${fullWidth ? ' is-active' : ''}`}
             onClick={() => setFullWidth((value) => !value)}
             aria-pressed={fullWidth}
             title={fullWidth ? '切换标准正文宽度' : '使用全宽编辑区'}
           >
+            <LabExpandIcon size={11.5} />
             <span>{fullWidth ? '标准宽度' : '全宽'}</span>
           </button>
 
@@ -4716,6 +5047,17 @@ export const TerminalCodeLabView = forwardRef<
                           onExportCellToStudy={(cellId, target) => {
                             void handleExportCellToStudy(cellId, target);
                           }}
+                          onOpenCellLogicGraph={(cellId) =>
+                            handleOpenLogicGraph('cell', cellId)
+                          }
+                          highlightRange={
+                            hoverHighlight?.cellId === cell.id
+                              ? hoverHighlight
+                              : locateHighlight?.cellId === cell.id
+                                ? locateHighlight
+                                : null
+                          }
+                          onCursorLineChange={handleCursorLineChange}
                           onClearOutputs={handleClearCellOutputs}
                           onZoomImage={setZoomedImageSrc}
                           onPinOutput={(cellId) => {
@@ -4780,10 +5122,6 @@ export const TerminalCodeLabView = forwardRef<
                               <LabChevronDownIcon size={11} />
                             </button>
 
-                            <span className="codelab-ablock-kicker">
-                              分析区块
-                            </span>
-
                             {editingGroupId === item.groupId ? (
                               <input
                                 type="text"
@@ -4815,16 +5153,17 @@ export const TerminalCodeLabView = forwardRef<
                               </button>
                             )}
 
-                            <div className="codelab-ablock-badges">
+                            <div className="cl-ablock-stack-meta">
                               {langTags.map((tag) => (
-                                <span
-                                  key={tag}
-                                  className={`codelab-ablock-lang-tag is-${tag.toLowerCase()}`}
-                                >
-                                  {tag}
+                                <span key={tag} className="cl-ablock-lang-chip">
+                                  <span
+                                    className={`cl-lang-dot is-${tag.toLowerCase()}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{tag}</span>
                                 </span>
                               ))}
-                              <span className="codelab-ablock-meta">
+                              <span>
                                 {item.cells.length} 分区
                                 {chartCount > 0 ? ` · ${chartCount} 图` : ''}
                               </span>
@@ -4834,7 +5173,19 @@ export const TerminalCodeLabView = forwardRef<
                           <div className="codelab-ablock-actions">
                             <button
                               type="button"
-                              className="codelab-ablock-btn is-focus-toggle"
+                              className="cl-ablock-btn is-primary"
+                              disabled={isAnyRunning}
+                              onClick={() =>
+                                void handleRunAnalysisBlock(item.groupId)
+                              }
+                              title="按顺序自动激活虚拟环境并串行运行块内全部语言分区"
+                            >
+                              <LabPlayIcon size={10.5} />
+                              <span>运行整块</span>
+                            </button>
+                            <button
+                              type="button"
+                              className={`cl-ablock-btn${focusedGroupId === item.groupId ? ' is-active' : ''}`}
                               onClick={() =>
                                 focusedGroupId === item.groupId
                                   ? exitAnalysisFocus()
@@ -4848,127 +5199,176 @@ export const TerminalCodeLabView = forwardRef<
                               title={
                                 focusedGroupId === item.groupId
                                   ? '退出分析全屏 (Esc)'
-                                  : '全屏分析区块'
+                                  : '进入双栏全屏分析工作台'
                               }
                             >
-                              {focusedGroupId === item.groupId
-                                ? '退出全屏'
-                                : '全屏分析'}
+                              <LabExpandIcon size={11} />
+                              <span>
+                                {focusedGroupId === item.groupId
+                                  ? '退出全屏'
+                                  : '全屏分析'}
+                              </span>
                             </button>
                             <button
                               type="button"
-                              className="codelab-ablock-btn is-run"
-                              disabled={isAnyRunning}
+                              className={`cl-ablock-btn is-hide-in-focus${isLogicDockOpenForThisTab && logicDock.scope === 'group' && logicDock.scopeGroupId === item.groupId ? ' is-active' : ''}`}
                               onClick={() =>
-                                void handleRunAnalysisBlock(item.groupId)
-                              }
-                              title="按顺序自动激活虚拟环境并串行运行块内全部语言分区"
-                            >
-                              <LabPlayIcon size={11} />
-                              <span>运行整块</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="codelab-ablock-btn"
-                              onClick={() =>
-                                handleInsertSubBlockInGroup(
+                                handleOpenLogicGraph(
+                                  'group',
                                   item.groupId,
                                   item.title,
-                                  'code',
-                                  'sql',
                                 )
                               }
-                              title="在块内新增 SQL 分区"
+                              title="展开此复合分析区块的整体跨语言逻辑图（点击节点精准定位并高亮源码行）"
                             >
-                              + SQL
+                              <LabGraphIcon size={11} />
+                              <span>逻辑图</span>
+                              {hasLogicGraphForScope(
+                                currentLogicOwnerKind,
+                                currentLogicOwnerId,
+                                'group',
+                                item.groupId,
+                              ) &&
+                                !(
+                                  isLogicDockOpenForThisTab &&
+                                  logicDock.scope === 'group' &&
+                                  logicDock.scopeGroupId === item.groupId
+                                ) && (
+                                  <span
+                                    className="cl-bound-dot"
+                                    aria-hidden="true"
+                                  />
+                                )}
                             </button>
-                            <button
-                              type="button"
-                              className="codelab-ablock-btn"
-                              onClick={() =>
-                                handleInsertSubBlockInGroup(
-                                  item.groupId,
-                                  item.title,
-                                  'code',
-                                  'python',
-                                )
-                              }
-                              title="在块内新增 Python 分区"
-                            >
-                              + PY
-                            </button>
-                            <button
-                              type="button"
-                              className="codelab-ablock-btn"
-                              onClick={() =>
-                                handleInsertSubBlockInGroup(
-                                  item.groupId,
-                                  item.title,
-                                  'code',
-                                  'r',
-                                )
-                              }
-                              title="在块内新增 R 语言分区"
-                            >
-                              + R
-                            </button>
-                            <button
-                              type="button"
-                              className="codelab-ablock-btn"
-                              onClick={() =>
-                                handleInsertSubBlockInGroup(
-                                  item.groupId,
-                                  item.title,
-                                  'markdown',
-                                  'python',
-                                )
-                              }
-                              title="在块内新增 Markdown 结论分区"
-                            >
-                              + 结论
-                            </button>
-                            <button
-                              type="button"
-                              className={`codelab-ablock-btn${isResultsOnly ? ' is-active' : ''}`}
-                              onClick={() =>
-                                setBlockResultsOnly((prev) => ({
-                                  ...prev,
-                                  [item.groupId]: !prev[item.groupId],
-                                }))
-                              }
-                              title={
-                                isResultsOnly
-                                  ? '展开块内源码'
-                                  : '收起源码，仅展示图表与结论报告'
+                            <CodeLabDropdown
+                              align="right"
+                              menuMinWidth={166}
+                              triggerClassName="cl-ablock-btn"
+                              triggerTitle="向当前复合分析区块新增分区"
+                              trigger={
+                                <>
+                                  <LabPlusIcon size={11} />
+                                  <span>分区</span>
+                                  <LabChevronDownIcon size={9.5} />
+                                </>
                               }
                             >
-                              {isResultsOnly ? '展开代码' : '仅看结果'}
-                            </button>
-                            <button
-                              type="button"
-                              className="codelab-ablock-btn"
-                              onClick={() =>
-                                void handleExportAnalysisBlock(
-                                  item.groupId,
-                                  item.title,
-                                  'knowledge',
-                                )
-                              }
-                              title="将整块分析（代码、表格、图表与结论）存入知识库"
-                            >
-                              存知识库
-                            </button>
-                            <button
-                              type="button"
-                              className="codelab-ablock-btn is-danger"
-                              onClick={() =>
-                                handleDeleteAnalysisBlock(item.groupId)
-                              }
-                              title="删除整个复合分析区块"
-                              aria-label="删除复合分析区块"
-                            >
-                              <LabTrashIcon size={11} />
-                            </button>
+                              {(close) => (
+                                <>
+                                  <div className="cl-menu-section-label">
+                                    新增分区
+                                  </div>
+                                  <CodeLabMenuItem
+                                    label="SQL 查询分区"
+                                    hint="SQL"
+                                    dotColor="#2563eb"
+                                    onSelect={() => {
+                                      handleInsertSubBlockInGroup(
+                                        item.groupId,
+                                        item.title,
+                                        'code',
+                                        'sql',
+                                      );
+                                      close();
+                                    }}
+                                  />
+                                  <CodeLabMenuItem
+                                    label="Python 分析分区"
+                                    hint="PY"
+                                    dotColor="#10b981"
+                                    onSelect={() => {
+                                      handleInsertSubBlockInGroup(
+                                        item.groupId,
+                                        item.title,
+                                        'code',
+                                        'python',
+                                      );
+                                      close();
+                                    }}
+                                  />
+                                  <CodeLabMenuItem
+                                    label="R 统计分区"
+                                    hint="R"
+                                    dotColor="#8b5cf6"
+                                    onSelect={() => {
+                                      handleInsertSubBlockInGroup(
+                                        item.groupId,
+                                        item.title,
+                                        'code',
+                                        'r',
+                                      );
+                                      close();
+                                    }}
+                                  />
+                                  <div className="cl-menu-sep" />
+                                  <CodeLabMenuItem
+                                    label="Markdown 结论分区"
+                                    hint="MD"
+                                    dotColor="#64748b"
+                                    onSelect={() => {
+                                      handleInsertSubBlockInGroup(
+                                        item.groupId,
+                                        item.title,
+                                        'markdown',
+                                        'python',
+                                      );
+                                      close();
+                                    }}
+                                  />
+                                </>
+                              )}
+                            </CodeLabDropdown>
+                            <div className="is-hide-in-focus">
+                              <CodeLabDropdown
+                                align="right"
+                                menuMinWidth={172}
+                                triggerClassName="cl-ablock-btn is-icon-only"
+                                triggerTitle="更多复合区块操作"
+                                triggerAriaLabel="更多复合区块操作"
+                                trigger={<LabMoreIcon size={12} />}
+                              >
+                                {(close) => (
+                                  <>
+                                    <CodeLabMenuItem
+                                      label={
+                                        isResultsOnly
+                                          ? '展开块内源码'
+                                          : '仅看结果与图表'
+                                      }
+                                      active={isResultsOnly}
+                                      onSelect={() => {
+                                        setBlockResultsOnly((prev) => ({
+                                          ...prev,
+                                          [item.groupId]: !prev[item.groupId],
+                                        }));
+                                        close();
+                                      }}
+                                    />
+                                    <CodeLabMenuItem
+                                      label="整块存入知识库"
+                                      onSelect={() => {
+                                        void handleExportAnalysisBlock(
+                                          item.groupId,
+                                          item.title,
+                                          'knowledge',
+                                        );
+                                        close();
+                                      }}
+                                    />
+                                    <div className="cl-menu-sep" />
+                                    <CodeLabMenuItem
+                                      label="删除整个复合区块"
+                                      danger
+                                      icon={<LabTrashIcon size={11} />}
+                                      onSelect={() => {
+                                        handleDeleteAnalysisBlock(item.groupId);
+                                        close();
+                                      }}
+                                    />
+                                  </>
+                                )}
+                              </CodeLabDropdown>
+                            </div>
                           </div>
                         </header>
 
@@ -5024,6 +5424,17 @@ export const TerminalCodeLabView = forwardRef<
                                 onExportCellToStudy={(cellId, target) => {
                                   void handleExportCellToStudy(cellId, target);
                                 }}
+                                onOpenCellLogicGraph={(cellId) =>
+                                  handleOpenLogicGraph('cell', cellId)
+                                }
+                                highlightRange={
+                                  hoverHighlight?.cellId === cell.id
+                                    ? hoverHighlight
+                                    : locateHighlight?.cellId === cell.id
+                                      ? locateHighlight
+                                      : null
+                                }
+                                onCursorLineChange={handleCursorLineChange}
                                 onClearOutputs={handleClearCellOutputs}
                                 onZoomImage={setZoomedImageSrc}
                                 onPinOutput={(cellId) => {
@@ -5074,41 +5485,186 @@ export const TerminalCodeLabView = forwardRef<
           </div>
         </div>
 
-        {pinnedCell && pinnedCell.outputs.length > 0 && (
-          <aside className="codelab-pinned-panel" aria-label="固定的代码格输出">
-            <div className="codelab-pinned-head">
-              <div>
-                <strong>固定输出</strong>
-                <span>
-                  {activeFileTitle} · 格{' '}
-                  {cells.findIndex((cell) => cell.id === pinnedCell.id) + 1}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="codelab-ghost-icon-btn"
-                onClick={() => setPinnedCellId(null)}
-                title="关闭固定输出"
-                aria-label="关闭固定输出"
+        {pinnedCell &&
+          pinnedCell.outputs.length > 0 &&
+          (isLogicDockOpenForThisTab &&
+          effectiveHostSlot === 'codelab-pinned-bottom' ? (
+            <>
+              <div
+                className="lg-right-resizer-v"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="拖动调整右侧面板宽度"
+                onPointerDown={(event) => {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  event.preventDefault();
+                }}
+                onPointerMove={(event) => {
+                  if (!event.currentTarget.hasPointerCapture(event.pointerId))
+                    return;
+                  const rect =
+                    rootContainerRef.current?.getBoundingClientRect();
+                  if (rect && rect.width > 0) {
+                    setLogicGraphRightWidthPct(
+                      ((rect.right - event.clientX) / rect.width) * 100,
+                    );
+                  }
+                }}
+              />
+              <div
+                ref={logicRightStackRef}
+                className="lg-codelab-right-host lg-right-stack"
+                style={{ width: `${logicDock.rightWidthPct}%` }}
               >
-                <LabCloseIcon size={12} />
-              </button>
-            </div>
-            <CellOutputList
-              cellId={pinnedCell.id}
-              outputs={pinnedCell.outputs}
-              durationMs={pinnedCell.durationMs}
-              stage={pinnedCell.stage}
-              theme={theme}
-              onClearOutputs={handleClearCellOutputs}
-              onZoomImage={setZoomedImageSrc}
-              stale={Boolean(
-                pinnedCell.lastExecutedSource !== undefined &&
-                pinnedCell.lastExecutedSource !== pinnedCell.source,
-              )}
-            />
-          </aside>
-        )}
+                <div className="lg-right-stack-top">
+                  <aside
+                    className="codelab-pinned-panel"
+                    aria-label="固定的代码格输出"
+                    style={{ width: '100%', height: '100%' }}
+                  >
+                    <div className="codelab-pinned-head">
+                      <div>
+                        <strong>固定输出</strong>
+                        <span>
+                          {activeFileTitle} · 格{' '}
+                          {cells.findIndex(
+                            (cell) => cell.id === pinnedCell.id,
+                          ) + 1}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="codelab-ghost-icon-btn"
+                        onClick={() => setPinnedCellId(null)}
+                        title="关闭固定输出"
+                        aria-label="关闭固定输出"
+                      >
+                        <LabCloseIcon size={12} />
+                      </button>
+                    </div>
+                    <CellOutputList
+                      cellId={pinnedCell.id}
+                      outputs={pinnedCell.outputs}
+                      durationMs={pinnedCell.durationMs}
+                      stage={pinnedCell.stage}
+                      theme={theme}
+                      onClearOutputs={handleClearCellOutputs}
+                      onZoomImage={setZoomedImageSrc}
+                      stale={Boolean(
+                        pinnedCell.lastExecutedSource !== undefined &&
+                        pinnedCell.lastExecutedSource !== pinnedCell.source,
+                      )}
+                    />
+                  </aside>
+                </div>
+                <div
+                  className="lg-split-resizer-h"
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="拖动调整逻辑图下窗口高度"
+                  onPointerDown={(event) => {
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    event.preventDefault();
+                  }}
+                  onPointerMove={(event) => {
+                    if (!event.currentTarget.hasPointerCapture(event.pointerId))
+                      return;
+                    const rect =
+                      logicRightStackRef.current?.getBoundingClientRect();
+                    if (rect && rect.height > 0) {
+                      setLogicGraphSplitBottomPct(
+                        ((rect.bottom - event.clientY) / rect.height) * 100,
+                      );
+                    }
+                  }}
+                />
+                <div
+                  className="lg-right-stack-bottom"
+                  style={{ height: `${logicDock.splitBottomPct}%` }}
+                >
+                  <CodeLogicDockPanel
+                    theme={theme}
+                    hostSlot="codelab-pinned-bottom"
+                    provider={bridge?.provider}
+                  />
+                </div>
+              </div>
+            </>
+          ) : (
+            <aside
+              className="codelab-pinned-panel"
+              aria-label="固定的代码格输出"
+            >
+              <div className="codelab-pinned-head">
+                <div>
+                  <strong>固定输出</strong>
+                  <span>
+                    {activeFileTitle} · 格{' '}
+                    {cells.findIndex((cell) => cell.id === pinnedCell.id) + 1}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="codelab-ghost-icon-btn"
+                  onClick={() => setPinnedCellId(null)}
+                  title="关闭固定输出"
+                  aria-label="关闭固定输出"
+                >
+                  <LabCloseIcon size={12} />
+                </button>
+              </div>
+              <CellOutputList
+                cellId={pinnedCell.id}
+                outputs={pinnedCell.outputs}
+                durationMs={pinnedCell.durationMs}
+                stage={pinnedCell.stage}
+                theme={theme}
+                onClearOutputs={handleClearCellOutputs}
+                onZoomImage={setZoomedImageSrc}
+                stale={Boolean(
+                  pinnedCell.lastExecutedSource !== undefined &&
+                  pinnedCell.lastExecutedSource !== pinnedCell.source,
+                )}
+              />
+            </aside>
+          ))}
+        {!focusedGroupId &&
+          isLogicDockOpenForThisTab &&
+          effectiveHostSlot === 'codelab-right-sidebar' && (
+            <>
+              <div
+                className="lg-right-resizer-v"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="拖动调整代码逻辑图宽度"
+                onPointerDown={(event) => {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  event.preventDefault();
+                }}
+                onPointerMove={(event) => {
+                  if (!event.currentTarget.hasPointerCapture(event.pointerId))
+                    return;
+                  const rect =
+                    rootContainerRef.current?.getBoundingClientRect();
+                  if (rect && rect.width > 0) {
+                    setLogicGraphRightWidthPct(
+                      ((rect.right - event.clientX) / rect.width) * 100,
+                    );
+                  }
+                }}
+              />
+              <div
+                className="lg-codelab-right-host"
+                style={{ width: `${logicDock.rightWidthPct}%` }}
+              >
+                <CodeLogicDockPanel
+                  theme={theme}
+                  hostSlot="codelab-right-sidebar"
+                  provider={bridge?.provider}
+                />
+              </div>
+            </>
+          )}
         {focusAgentMounted && (
           <>
             <div
@@ -5337,11 +5893,109 @@ export const TerminalCodeLabView = forwardRef<
                   }
                 }}
               />
-              <AnalysisChartGallery
-                charts={focusedCharts}
-                blockTitle={focusedBlockTitle}
-                onNotify={showTempNotice}
-              />
+              <div className="lg-focus-bottom-wrap">
+                <div
+                  className="lg-focus-bottom-tabs"
+                  role="tablist"
+                  aria-label="全屏分析可视化图谱切换"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={focusBottomTab === 'logic'}
+                    className={`lg-focus-bottom-tab${focusBottomTab === 'logic' ? ' is-active' : ''}`}
+                    onClick={() => setFocusBottomTab('logic')}
+                  >
+                    代码逻辑图
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={focusBottomTab === 'er'}
+                    className={`lg-focus-bottom-tab${focusBottomTab === 'er' ? ' is-active' : ''}`}
+                    onClick={() => {
+                      setFocusErMounted(true);
+                      setFocusBottomTab('er');
+                    }}
+                  >
+                    数据库 ER
+                    {effectiveDbConnections.length > 0 && (
+                      <span className="lg-focus-tab-count">
+                        {effectiveDbConnections.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={focusBottomTab === 'charts'}
+                    className={`lg-focus-bottom-tab${focusBottomTab === 'charts' ? ' is-active' : ''}`}
+                    onClick={() => setFocusBottomTab('charts')}
+                  >
+                    分析图表
+                    <span className="lg-focus-tab-count">
+                      {focusedCharts.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="lg-focus-expand-btn"
+                    title={
+                      focusTopRatio <= 26
+                        ? '恢复上下均分'
+                        : '放大图谱区占比以便深度查看'
+                    }
+                    onClick={() => setFocusTopRatio((r) => (r <= 26 ? 46 : 22))}
+                  >
+                    {focusTopRatio <= 26 ? '还原占比' : '放大图谱'}
+                  </button>
+                </div>
+                <div className="lg-focus-bottom-body">
+                  {focusBottomTab === 'logic' && (
+                    <CodeLogicDockPanel
+                      theme={theme}
+                      hostSlot="codelab-focus-bottom"
+                      provider={bridge?.provider}
+                      embeddedInFocus
+                    />
+                  )}
+                  {focusErMounted && (
+                    <div
+                      className={`lg-focus-er-pane${focusBottomTab === 'er' ? ' is-active' : ''}`}
+                    >
+                      <DbErStudioView
+                        tab={focusErTab}
+                        theme={theme}
+                        active={Boolean(
+                          active && focusedGroupId && focusBottomTab === 'er',
+                        )}
+                        embedded
+                        bridge={bridge}
+                        dbConnections={effectiveDbConnections}
+                        mountedFiles={effectiveMountedFiles}
+                        preferredPythonRuntime={selectedPyRuntime}
+                        onUpdateDbConnections={(next) => {
+                          if (onUpdateDbConnections)
+                            onUpdateDbConnections(next);
+                          else {
+                            setLocalDbConnections(next);
+                            saveDataLabConnections(next);
+                          }
+                        }}
+                        onInsertDataCell={handleInsertFocusedDataCell}
+                        onNotify={showTempNotice}
+                      />
+                    </div>
+                  )}
+                  {focusBottomTab === 'charts' && (
+                    <AnalysisChartGallery
+                      charts={focusedCharts}
+                      blockTitle={focusedBlockTitle}
+                      onNotify={showTempNotice}
+                    />
+                  )}
+                </div>
+              </div>
             </aside>
           </>
         )}

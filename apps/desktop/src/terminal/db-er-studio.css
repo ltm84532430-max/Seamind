@@ -1820,3 +1820,36 @@
     border-bottom: 1px solid var(--term-border);
   }
 }
+
+/* Compact Embedded Mode inside Analysis Focus Mode (全屏分析) */
+.er-studio-root.is-embedded .er-toolbar {
+  height: 32px;
+  padding: 0 8px;
+  gap: 6px;
+}
+
+.er-studio-root.is-embedded .er-db-select {
+  height: 22px;
+  max-width: 158px;
+  font-size: 11px;
+  padding: 0 6px;
+}
+
+.er-studio-root.is-embedded .er-tool-btn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
+.er-studio-root.is-embedded .er-mode-pill {
+  height: 18px;
+  font-size: 10px;
+}
+
+.er-studio-root.is-embedded .er-toolbar-stat {
+  font-size: 10.5px;
+}
+
+.er-studio-root.is-embedded .er-sidebar {
+  width: 224px;
+}

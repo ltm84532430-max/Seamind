@@ -1,4 +1,11 @@
-import { memo, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from 'react';
 import { cpp } from '@codemirror/lang-cpp';
 import { markdown } from '@codemirror/lang-markdown';
 import { python } from '@codemirror/lang-python';
@@ -471,6 +478,17 @@ export interface CodeLabEditorProps {
   onRunAndAdvance: (cellId: string) => void;
   onRunInPlace: (cellId: string) => void;
   onEscapeToCommandMode: (cellId: string) => void;
+  highlightRange?: {
+    startLine: number;
+    endLine: number;
+    pulseId: number;
+    focusEditor?: boolean;
+    label?: string;
+    kind?: string;
+    mode?: 'selected' | 'hover';
+    scroll?: boolean;
+  } | null;
+  onCursorLineChange?: (cellId: string, line: number) => void;
 }
 
 export const CodeLabEditor = memo(function CodeLabEditor({
@@ -489,14 +507,27 @@ export const CodeLabEditor = memo(function CodeLabEditor({
   onRunAndAdvance,
   onRunInPlace,
   onEscapeToCommandMode,
+  highlightRange,
+  onCursorLineChange,
 }: CodeLabEditorProps) {
   const appearance = useCodeLabAppearance();
+  const wrapRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
+  const staticHostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const cachedStateRef = useRef<EditorState | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const pendingClickCoordsRef = useRef<{ x: number; y: number } | null>(null);
   const lastCommittedValueRef = useRef<string>(value);
+  const [glowFrame, setGlowFrame] = useState<{
+    top: number;
+    height: number;
+    left: number;
+    width: number;
+    badge: string;
+    mode: 'selected' | 'hover';
+    pulseId: number;
+  } | null>(null);
 
   const callbacksRef = useRef({
     cellId,
@@ -506,6 +537,7 @@ export const CodeLabEditor = memo(function CodeLabEditor({
     onRunAndAdvance,
     onRunInPlace,
     onEscapeToCommandMode,
+    onCursorLineChange,
   });
   callbacksRef.current = {
     cellId,
@@ -515,6 +547,7 @@ export const CodeLabEditor = memo(function CodeLabEditor({
     onRunAndAdvance,
     onRunInPlace,
     onEscapeToCommandMode,
+    onCursorLineChange,
   };
 
   const flushPendingCommit = () => {
@@ -594,6 +627,18 @@ export const CodeLabEditor = memo(function CodeLabEditor({
             }),
           ),
           EditorView.updateListener.of((update) => {
+            if (
+              update.selectionSet &&
+              callbacksRef.current.onCursorLineChange
+            ) {
+              const lineNo = update.state.doc.lineAt(
+                update.state.selection.main.head,
+              ).number;
+              callbacksRef.current.onCursorLineChange(
+                callbacksRef.current.cellId,
+                lineNo,
+              );
+            }
             if (!update.docChanged) return;
             const isExternal = update.transactions.some((tr) =>
               tr.annotation(externalSyncAnnotation),
@@ -736,6 +781,155 @@ export const CodeLabEditor = memo(function CodeLabEditor({
     return () => window.cancelAnimationFrame(raf);
   }, [hydrated, shouldFocus]);
 
+  // Bi-directional Code Logic Graph -> CodeMirror 6 precise line scroll & persistent luminous glow frame
+  useEffect(() => {
+    if (!highlightRange) {
+      setGlowFrame(null);
+      return;
+    }
+
+    const mode: 'selected' | 'hover' = highlightRange.mode ?? 'selected';
+    const shouldScrollNow = highlightRange.scroll ?? mode === 'selected';
+    const linesLabel =
+      highlightRange.startLine === highlightRange.endLine
+        ? `L${highlightRange.startLine}`
+        : `L${highlightRange.startLine}-${highlightRange.endLine}`;
+    const badge = highlightRange.label
+      ? `${highlightRange.label} · ${linesLabel}`
+      : linesLabel;
+
+    if (!hydrated) {
+      // Static pre-rendered cell fallback: scroll highlighted line cleanly into view when selected
+      if (!shouldScrollNow) return;
+      const raf = window.requestAnimationFrame(() => {
+        const host = staticHostRef.current;
+        const firstLineEl = host?.querySelector<HTMLElement>(
+          '.codelab-static-line.is-lg-locate-first',
+        );
+        firstLineEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+
+    const view = viewRef.current;
+    const wrapEl = wrapRef.current;
+    if (!view || !wrapEl) return;
+
+    const total = view.state.doc.lines;
+    const s = Math.max(1, Math.min(total, highlightRange.startLine));
+    const e = Math.max(s, Math.min(total, highlightRange.endLine));
+    const startInfo = view.state.doc.line(s);
+    const endInfo = view.state.doc.line(e);
+
+    if (highlightRange.focusEditor && mode === 'selected') {
+      view.dispatch({ selection: { anchor: startInfo.from } });
+      view.focus();
+    }
+
+    let cancelled = false;
+    const measureAndScroll = (shouldScroll: boolean) => {
+      if (cancelled || viewRef.current !== view) return;
+      view.requestMeasure({
+        read(v) {
+          const w = wrapRef.current;
+          if (!w) return null;
+          const getMountedLineRect = (pos: number): DOMRect | null => {
+            try {
+              const domRes = v.domAtPos(pos);
+              const el =
+                domRes.node instanceof HTMLElement
+                  ? domRes.node
+                  : domRes.node.parentElement;
+              const lineEl = el?.closest<HTMLElement>('.cm-line');
+              return lineEl ? lineEl.getBoundingClientRect() : null;
+            } catch {
+              return null;
+            }
+          };
+          const startLineRect = getMountedLineRect(startInfo.from);
+          const endLineRect = getMountedLineRect(endInfo.to);
+          const startBlock = v.lineBlockAt(startInfo.from);
+          const endBlock = v.lineBlockAt(endInfo.to);
+          const contentRect = v.contentDOM.getBoundingClientRect();
+          const wrapRect = w.getBoundingClientRect();
+
+          // Exact line-edge alignment: prefer mounted .cm-line DOM rect (0px error),
+          // fallback to v.documentTop + lineBlockAt (correctly includes .cm-content paddingTop).
+          const exactTop = startLineRect
+            ? startLineRect.top - wrapRect.top
+            : v.documentTop - wrapRect.top + startBlock.top;
+          const exactBottom = endLineRect
+            ? endLineRect.bottom - wrapRect.top
+            : v.documentTop - wrapRect.top + endBlock.bottom;
+
+          const top = exactTop;
+          const height = Math.max(18, exactBottom - exactTop);
+          const left = Math.max(0, contentRect.left - wrapRect.left);
+          const width = Math.max(
+            120,
+            Math.min(wrapRect.width - left - 4, contentRect.width - 2),
+          );
+          return { top, height, left, width, wrapTop: wrapRect.top };
+        },
+        write(measured) {
+          if (cancelled || !measured) return;
+          const snapHalf = (n: number) => Math.round(n * 2) / 2;
+          setGlowFrame({
+            top: snapHalf(measured.top),
+            height: snapHalf(measured.height),
+            left: snapHalf(measured.left),
+            width: snapHalf(measured.width),
+            badge,
+            mode,
+            pulseId: highlightRange.pulseId,
+          });
+          if (shouldScroll) {
+            const scroller = wrapRef.current?.closest<HTMLElement>(
+              '.codelab-cells-scroll',
+            );
+            if (scroller) {
+              const scrollerRect = scroller.getBoundingClientRect();
+              const targetAbsY =
+                measured.wrapTop +
+                measured.top +
+                Math.min(measured.height * 0.4, 96);
+              const desiredViewportY =
+                scrollerRect.top + scrollerRect.height * 0.36;
+              const delta = targetAbsY - desiredViewportY;
+              scroller.scrollTo({
+                top: Math.max(0, scroller.scrollTop + delta),
+                behavior: 'smooth',
+              });
+            } else {
+              view.dispatch({
+                effects: EditorView.scrollIntoView(startInfo.from, {
+                  y: 'center',
+                }),
+              });
+            }
+          }
+        },
+      });
+    };
+
+    // Initial measure + scroll, plus quiet re-measures after scroll/hydration settles and on resize
+    measureAndScroll(shouldScrollNow);
+    const settleTimer1 = window.setTimeout(() => measureAndScroll(false), 150);
+    const settleTimer2 = window.setTimeout(() => measureAndScroll(false), 420);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => measureAndScroll(false));
+      ro.observe(wrapEl);
+    }
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(settleTimer1);
+      window.clearTimeout(settleTimer2);
+      ro?.disconnect();
+    };
+  }, [hydrated, highlightRange]);
+
   const staticLines = useMemo(() => {
     if (hydrated) return null;
     const text = liveSourceMapRef.current.get(cellId) ?? value ?? '';
@@ -750,6 +944,7 @@ export const CodeLabEditor = memo(function CodeLabEditor({
   if (!hydrated && staticLines) {
     return (
       <div
+        ref={staticHostRef}
         className={`codelab-static-code${appearance.showLineNumbers ? '' : ' is-no-line-numbers'}${appearance.wordWrap ? ' is-word-wrap' : ''}`}
         role="textbox"
         aria-multiline="true"
@@ -774,23 +969,68 @@ export const CodeLabEditor = memo(function CodeLabEditor({
           </div>
         )}
         <pre className="codelab-static-pre">
-          {staticLines.map((line, idx) => (
-            <div key={idx} className="codelab-static-line">
-              {line.tokens.map((tok, tIdx) =>
-                tok.kind === 'plain' ? (
-                  <span key={tIdx}>{tok.text}</span>
-                ) : (
-                  <span key={tIdx} className={`cl-tok-${tok.kind}`}>
-                    {tok.text}
-                  </span>
-                ),
-              )}
-            </div>
-          ))}
+          {staticLines.map((line, idx) => {
+            const lineNum = idx + 1;
+            const isHighlighted = Boolean(
+              highlightRange &&
+              lineNum >= highlightRange.startLine &&
+              lineNum <= highlightRange.endLine,
+            );
+            const isFirst = Boolean(
+              isHighlighted &&
+              highlightRange &&
+              lineNum === highlightRange.startLine,
+            );
+            const isLast = Boolean(
+              isHighlighted &&
+              highlightRange &&
+              lineNum === Math.min(staticLines.length, highlightRange.endLine),
+            );
+            const isPreview = highlightRange?.mode === 'hover';
+            return (
+              <div
+                key={idx}
+                className={`codelab-static-line${isHighlighted ? (isPreview ? ' is-lg-preview' : ' is-lg-locate') : ''}${isFirst ? ' is-lg-locate-first' : ''}${isLast ? ' is-lg-locate-last' : ''}`}
+              >
+                {line.tokens.map((tok, tIdx) =>
+                  tok.kind === 'plain' ? (
+                    <span key={tIdx}>{tok.text}</span>
+                  ) : (
+                    <span key={tIdx} className={`cl-tok-${tok.kind}`}>
+                      {tok.text}
+                    </span>
+                  ),
+                )}
+              </div>
+            );
+          })}
         </pre>
       </div>
     );
   }
 
-  return <div ref={hostRef} className="codelab-cm-host" />;
+  return (
+    <div ref={wrapRef} className="codelab-cm-wrap">
+      <div ref={hostRef} className="codelab-cm-host" />
+      {glowFrame && (
+        <div
+          key={glowFrame.pulseId}
+          className={`cm-lg-glow-box${glowFrame.mode === 'hover' ? ' is-preview' : ' is-persistent'}`}
+          style={{
+            top: `${glowFrame.top}px`,
+            left: `${glowFrame.left}px`,
+            width: `${glowFrame.width}px`,
+            height: `${glowFrame.height}px`,
+          }}
+          aria-hidden="true"
+        >
+          <span
+            className={`cm-lg-glow-badge${glowFrame.mode === 'hover' ? ' is-preview' : ''}`}
+          >
+            {glowFrame.badge}
+          </span>
+        </div>
+      )}
+    </div>
+  );
 });

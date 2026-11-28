@@ -727,6 +727,7 @@
 
 .knowledge-sidebar {
   position: relative;
+  z-index: 6;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1688,12 +1689,30 @@
 .knowledge-resizer {
   position: absolute;
   top: 0;
-  right: -3px;
+  right: -5px;
   bottom: 0;
-  width: 6px;
-  z-index: 20;
+  width: 10px;
+  z-index: 25;
   cursor: col-resize;
   touch-action: none;
+  outline: none;
+}
+
+.knowledge-resizer::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  width: 2px;
+  height: 32px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--kb-muted) 42%, transparent);
+  transform: translateY(-50%);
+  opacity: 0.45;
+  transition:
+    opacity 0.14s ease,
+    background-color 0.14s ease,
+    height 0.14s ease;
 }
 
 .knowledge-resizer::after {
@@ -1701,15 +1720,24 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 2px;
+  left: 4px;
   width: 2px;
   background: transparent;
   transition: background-color 0.14s ease;
 }
 
-.knowledge-resizer:hover::after,
-.knowledge-workspace.is-resizing .knowledge-resizer::after {
+.knowledge-resizer:hover::before,
+.knowledge-resizer:focus-visible::before,
+.knowledge-workspace.is-resizing .knowledge-resizer::before {
+  opacity: 1;
+  height: 44px;
   background: var(--kb-accent);
+}
+
+.knowledge-resizer:hover::after,
+.knowledge-resizer:focus-visible::after,
+.knowledge-workspace.is-resizing .knowledge-resizer::after {
+  background: color-mix(in srgb, var(--kb-accent) 72%, transparent);
 }
 
 /* ==========================================================================
@@ -2249,11 +2277,16 @@
 }
 .app-shell.is-knowledge-surface
   .workbench-split[data-doc-mode='split'].is-outline-hidden {
-  grid-template-columns: minmax(280px, 34%) minmax(0, 1fr);
+  grid-template-columns:
+    minmax(180px, var(--workbench-split-left-fr, 45fr))
+    minmax(180px, var(--workbench-split-right-fr, 55fr));
 }
 .app-shell.is-knowledge-surface
   .workbench-split[data-doc-mode='split'].has-outline {
-  grid-template-columns: minmax(250px, 34%) minmax(250px, 1fr) 204px;
+  grid-template-columns:
+    minmax(160px, var(--workbench-split-left-fr, 45fr))
+    minmax(160px, var(--workbench-split-right-fr, 55fr))
+    var(--workbench-outline-width, 240px);
 }
 .app-shell.is-knowledge-surface .knowledge-home-panel,
 .app-shell.is-knowledge-surface .knowledge-setup-card {

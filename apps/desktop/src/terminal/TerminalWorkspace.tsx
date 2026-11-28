@@ -49,6 +49,8 @@ import {
   type CodeLabLiveBridgeController,
   type CodeLabNotebookSelector,
 } from './codelab-live-bridge';
+import './terminal-workspace.css';
+import './codelab-ui/codelab-institutional.css';
 import {
   TerminalCodeLabView,
   type CodeLabCanvasViewMode,
@@ -134,7 +136,13 @@ import {
   registerLabRuntimeProvider,
   registerShellRuntimeProvider,
 } from './workspace-cross-bus';
-import './terminal-workspace.css';
+import {
+  CodeLogicDockPanel,
+  deleteDraftLogicGraph,
+  reconcileOrphanLogicGraphs,
+  setLogicGraphSplitBottomPct,
+  useLogicGraphDockState,
+} from './logic-graph';
 
 export interface TerminalWorkspaceProps {
   active: boolean;
@@ -146,6 +154,7 @@ export interface TerminalWorkspaceProps {
   standalone?: boolean;
   workspaceFocus?: TerminalTabKind;
   hideSidebar?: boolean;
+  universalSplitWithLabPrimary?: boolean;
   initialShell?: TerminalShellType;
   initialCli?: TerminalCliPreset;
   initialKind?: TerminalTabKind;
@@ -360,6 +369,7 @@ export function TerminalWorkspace({
   standalone = false,
   workspaceFocus,
   hideSidebar = false,
+  universalSplitWithLabPrimary = false,
   initialShell = 'powershell',
   initialCli,
   initialKind = workspaceFocus ?? 'shell',
@@ -502,6 +512,14 @@ export function TerminalWorkspace({
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerPinned, setDrawerPinned] = useState(false);
+  const logicDock = useLogicGraphDockState();
+  const drawerStackRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (effectiveKind !== 'lab') return;
+    const validIds = new Set(loadCodeLabCollection().map((f) => f.id));
+    reconcileOrphanLogicGraphs(validIds);
+  }, [effectiveKind]);
   const [drawerTab, setDrawerTab] = useState<TerminalToolId>(() =>
     readLastTerminalTool(
       typeof localStorage === 'undefined' ? null : localStorage,
@@ -1910,6 +1928,10 @@ export function TerminalWorkspace({
       showTempNotice('实验本尚未保存，已取消关闭');
       return;
     }
+    const closingTab = tabs.find((t) => t.id === tabId);
+    if (closingTab?.kind === 'lab' && !closingTab.labFileId) {
+      deleteDraftLogicGraph(tabId);
+    }
     const nextTabs = tabs.filter((t) => t.id !== tabId);
     setTabs(nextTabs);
     setPaneTabIds((prev) =>
@@ -2866,7 +2888,7 @@ export function TerminalWorkspace({
 
   return (
     <main
-      className={`terminal-workspace${standalone ? ' is-standalone' : ''}`}
+      className={`terminal-workspace${standalone ? ' is-standalone' : ''}${workspaceFocus === 'lab' ? ' is-lab-focus' : ''}`}
       aria-label="终端与多窗格 CLI 工作区"
     >
       {/* Unified Session Tabs & Image-2 Multi-Window Controls */}
@@ -3337,7 +3359,7 @@ export function TerminalWorkspace({
 
           <button
             type="button"
-            className={`terminal-icon-btn${paletteOpen ? ' is-active' : ''}`}
+            className={`terminal-icon-btn terminal-kbd-trigger${paletteOpen ? ' is-active' : ''}`}
             onClick={() => {
               setPaletteOpen(true);
               setPaletteQuery('');
@@ -3716,7 +3738,19 @@ export function TerminalWorkspace({
                       title="收起左侧边栏"
                       aria-label="收起左侧边栏"
                     >
-                      &lt;
+                      <svg
+                        viewBox="0 0 16 16"
+                        width="13"
+                        height="13"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M10 3.5 5.5 8l4.5 4.5" />
+                      </svg>
                     </button>
                   </div>
 
@@ -4350,6 +4384,8 @@ export function TerminalWorkspace({
                   standalone={standalone}
                   isSplitView={visibleCount > 1 && !isStageZoomed}
                   isFocused={isFocused}
+                  workspaceDrawerOpen={drawerOpen}
+                  universalSplitWithLabPrimary={universalSplitWithLabPrimary}
                   style={paneStyle}
                   active={active && isVisibleInStage}
                   bridge={mergedBridge}
@@ -4427,487 +4463,569 @@ export function TerminalWorkspace({
           })}
         </section>
 
-        {/* Collapsible Command & Knowledge Drawer */}
+        {/* Collapsible Command & Knowledge Drawer (+ bottom Logic Graph split when both active) */}
         {drawerOpen && (
-          <aside
-            className="terminal-knowledge-drawer"
-            aria-label="终端命令与跨界面知识联动"
+          <div
+            ref={drawerStackRef}
+            className={
+              effectiveKind === 'lab' &&
+              logicDock.open &&
+              !universalSplitWithLabPrimary
+                ? 'lg-right-stack lg-workspace-drawer-stack'
+                : undefined
+            }
           >
-            <div className="drawer-heading">
-              <div className="drawer-segmented-tabs" role="tablist">
-                {TERMINAL_TOOLS.map((tool) => (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={drawerTab === tool.id}
-                    className={`drawer-tab-btn ${drawerTab === tool.id ? 'is-active' : ''}`}
-                    onClick={() => applyTool(tool.id)}
-                  >
-                    {tool.label}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                className={`drawer-pin-btn ${drawerPinned ? 'is-active' : ''}`}
-                aria-pressed={drawerPinned}
-                onClick={() => setDrawerPinned((pinned) => !pinned)}
-                title={
-                  drawerPinned
-                    ? '已钉住，Esc 留给终端'
-                    : '钉住后面板不会被 Esc 关掉'
-                }
+            <div
+              className={
+                effectiveKind === 'lab' &&
+                logicDock.open &&
+                !universalSplitWithLabPrimary
+                  ? 'lg-right-stack-top'
+                  : undefined
+              }
+            >
+              <aside
+                className="terminal-knowledge-drawer"
+                aria-label="终端命令与跨界面知识联动"
               >
-                {drawerPinned ? '已钉住' : '钉住'}
-              </button>
-              <button
-                type="button"
-                className="drawer-close-btn"
-                onClick={() => {
-                  setDrawerOpen(false);
-                  focusActiveTerminal();
-                }}
-                aria-label="关闭工具面板"
-              >
-                ×
-              </button>
-            </div>
-
-            {drawerTab === 'linux' && (
-              <div
-                className="drawer-panel-scroll"
-                ref={commandPanelRef}
-                onKeyDown={onCommandListKeyDown}
-              >
-                <div className="command-library-toolbar">
-                  <input
-                    ref={commandSearchRef}
-                    className="command-search"
-                    type="search"
-                    role="combobox"
-                    aria-expanded={filteredLinuxCheats.length > 0}
-                    aria-controls="terminal-command-list"
-                    aria-autocomplete="list"
-                    aria-activedescendant={
-                      focusedCommandId
-                        ? `command-row-${focusedCommandId}`
-                        : undefined
-                    }
-                    value={commandQuery}
-                    onChange={(event) => setCommandQuery(event.target.value)}
-                    placeholder="搜索命令、用途或场景"
-                    aria-label="搜索命令库"
-                  />
-                  <div className="command-view-switch" aria-label="命令筛选">
-                    {(
-                      [
-                        ['all', '全部'],
-                        ['favorites', '收藏'],
-                        ['recent', '最近'],
-                      ] as const
-                    ).map(([view, label]) => (
+                <div className="drawer-heading">
+                  <div className="drawer-segmented-tabs" role="tablist">
+                    {TERMINAL_TOOLS.map((tool) => (
                       <button
-                        key={view}
+                        key={tool.id}
                         type="button"
-                        className={
-                          commandView === view
-                            ? 'filter-chip is-active'
-                            : 'filter-chip'
-                        }
-                        onClick={() => setCommandView(view)}
+                        role="tab"
+                        aria-selected={drawerTab === tool.id}
+                        className={`drawer-tab-btn ${drawerTab === tool.id ? 'is-active' : ''}`}
+                        onClick={() => applyTool(tool.id)}
                       >
-                        {label}
+                        {tool.label}
                       </button>
                     ))}
                   </div>
-                  <div className="command-shell-context">
-                    目标窗格 #{safeFocusedPane + 1} ·{' '}
-                    {shells.find((shell) => shell.id === activeShell)?.name ??
-                      activeShell}
-                    {' · Enter 填入 · Shift+Enter 运行'}
-                  </div>
-                </div>
-                <div className="drawer-filter-bar">
-                  {COMMAND_CATEGORY_FILTERS.map(([val, label]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      className={`filter-chip ${linuxFilter === val ? 'is-active' : ''}`}
-                      onClick={() => setLinuxFilter(val)}
-                    >
-                      {label}
-                    </button>
-                  ))}
+                  <button
+                    type="button"
+                    className={`drawer-pin-btn ${drawerPinned ? 'is-active' : ''}`}
+                    aria-pressed={drawerPinned}
+                    onClick={() => setDrawerPinned((pinned) => !pinned)}
+                    title={
+                      drawerPinned
+                        ? '已钉住，Esc 留给终端'
+                        : '钉住后面板不会被 Esc 关掉'
+                    }
+                  >
+                    {drawerPinned ? '已钉住' : '钉住'}
+                  </button>
+                  <button
+                    type="button"
+                    className="drawer-close-btn"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      focusActiveTerminal();
+                    }}
+                    aria-label="关闭工具面板"
+                  >
+                    ×
+                  </button>
                 </div>
 
-                <ul
-                  id="terminal-command-list"
-                  className="command-list"
-                  role="listbox"
-                  aria-label="命令库"
-                >
-                  {filteredLinuxCheats.map((item) => {
-                    const command = commandTextForShell(item, activeShell);
-                    const focused = item.id === focusedCommandId;
-                    const categoryLabel =
-                      COMMAND_CATEGORY_FILTERS.find(
-                        ([id]) => id === item.category,
-                      )?.[1] ?? item.categoryLabel;
-                    const otherShells = shellsWithCommand(item, shells).filter(
-                      (shell) => shell.id !== activeShell,
-                    );
-                    return (
-                      <li key={item.id}>
-                        <div
-                          id={`command-row-${item.id}`}
-                          className={
-                            focused ? 'command-row is-focused' : 'command-row'
-                          }
-                          role="option"
-                          aria-selected={focused}
-                          data-command-id={item.id}
-                          title={
-                            sessionReady
-                              ? '填入当前聚焦终端，不回车'
-                              : '终端还没就绪'
-                          }
-                          onMouseEnter={() => setFocusedCommandId(item.id)}
-                          onMouseDown={(event) => {
-                            if (
-                              event.target instanceof Element &&
-                              event.target.closest('button')
-                            ) {
-                              return;
-                            }
-                            event.preventDefault();
-                          }}
-                          onClick={(event) => {
-                            if (
-                              event.target instanceof Element &&
-                              event.target.closest('button')
-                            ) {
-                              return;
-                            }
-                            setFocusedCommandId(item.id);
-                            if (!command || !sessionReady) return;
-                            rememberCommand(item.id);
-                            sendCommandToActive(command, false);
-                          }}
-                        >
-                          <div className="command-row-main">
-                            <span className="command-row-tag">
-                              {categoryLabel}
-                            </span>
-                            <span className="command-row-title">
-                              {item.title}
-                            </span>
-                            <button
-                              type="button"
-                              className={
-                                favoriteCommandIds.includes(item.id)
-                                  ? 'command-favorite is-active'
-                                  : 'command-favorite'
-                              }
-                              onClick={() => toggleCommandFavorite(item.id)}
-                              aria-label={
-                                favoriteCommandIds.includes(item.id)
-                                  ? '取消收藏命令'
-                                  : '收藏命令'
-                              }
-                            >
-                              {favoriteCommandIds.includes(item.id)
-                                ? '已收藏'
-                                : '收藏'}
-                            </button>
-                          </div>
-                          <code
+                {drawerTab === 'linux' && (
+                  <div
+                    className="drawer-panel-scroll"
+                    ref={commandPanelRef}
+                    onKeyDown={onCommandListKeyDown}
+                  >
+                    <div className="command-library-toolbar">
+                      <input
+                        ref={commandSearchRef}
+                        className="command-search"
+                        type="search"
+                        role="combobox"
+                        aria-expanded={filteredLinuxCheats.length > 0}
+                        aria-controls="terminal-command-list"
+                        aria-autocomplete="list"
+                        aria-activedescendant={
+                          focusedCommandId
+                            ? `command-row-${focusedCommandId}`
+                            : undefined
+                        }
+                        value={commandQuery}
+                        onChange={(event) =>
+                          setCommandQuery(event.target.value)
+                        }
+                        placeholder="搜索命令、用途或场景"
+                        aria-label="搜索命令库"
+                      />
+                      <div
+                        className="command-view-switch"
+                        aria-label="命令筛选"
+                      >
+                        {(
+                          [
+                            ['all', '全部'],
+                            ['favorites', '收藏'],
+                            ['recent', '最近'],
+                          ] as const
+                        ).map(([view, label]) => (
+                          <button
+                            key={view}
+                            type="button"
                             className={
-                              command
-                                ? 'command-row-code'
-                                : 'command-row-code is-missing'
+                              commandView === view
+                                ? 'filter-chip is-active'
+                                : 'filter-chip'
                             }
+                            onClick={() => setCommandView(view)}
                           >
-                            {command ?? '当前环境没有这条命令'}
-                          </code>
-                          {focused && (
-                            <div className="command-row-detail">
-                              <p className="command-row-note">
-                                {item.explanation} {item.practicalScenario}
-                              </p>
-                              {command ? (
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="command-shell-context">
+                        目标窗格 #{safeFocusedPane + 1} ·{' '}
+                        {shells.find((shell) => shell.id === activeShell)
+                          ?.name ?? activeShell}
+                        {' · Enter 填入 · Shift+Enter 运行'}
+                      </div>
+                    </div>
+                    <div className="drawer-filter-bar">
+                      {COMMAND_CATEGORY_FILTERS.map(([val, label]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          className={`filter-chip ${linuxFilter === val ? 'is-active' : ''}`}
+                          onClick={() => setLinuxFilter(val)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <ul
+                      id="terminal-command-list"
+                      className="command-list"
+                      role="listbox"
+                      aria-label="命令库"
+                    >
+                      {filteredLinuxCheats.map((item) => {
+                        const command = commandTextForShell(item, activeShell);
+                        const focused = item.id === focusedCommandId;
+                        const categoryLabel =
+                          COMMAND_CATEGORY_FILTERS.find(
+                            ([id]) => id === item.category,
+                          )?.[1] ?? item.categoryLabel;
+                        const otherShells = shellsWithCommand(
+                          item,
+                          shells,
+                        ).filter((shell) => shell.id !== activeShell);
+                        return (
+                          <li key={item.id}>
+                            <div
+                              id={`command-row-${item.id}`}
+                              className={
+                                focused
+                                  ? 'command-row is-focused'
+                                  : 'command-row'
+                              }
+                              role="option"
+                              aria-selected={focused}
+                              data-command-id={item.id}
+                              title={
+                                sessionReady
+                                  ? '填入当前聚焦终端，不回车'
+                                  : '终端还没就绪'
+                              }
+                              onMouseEnter={() => setFocusedCommandId(item.id)}
+                              onMouseDown={(event) => {
+                                if (
+                                  event.target instanceof Element &&
+                                  event.target.closest('button')
+                                ) {
+                                  return;
+                                }
+                                event.preventDefault();
+                              }}
+                              onClick={(event) => {
+                                if (
+                                  event.target instanceof Element &&
+                                  event.target.closest('button')
+                                ) {
+                                  return;
+                                }
+                                setFocusedCommandId(item.id);
+                                if (!command || !sessionReady) return;
+                                rememberCommand(item.id);
+                                sendCommandToActive(command, false);
+                              }}
+                            >
+                              <div className="command-row-main">
+                                <span className="command-row-tag">
+                                  {categoryLabel}
+                                </span>
+                                <span className="command-row-title">
+                                  {item.title}
+                                </span>
                                 <button
                                   type="button"
-                                  className="command-row-run"
-                                  disabled={!sessionReady}
-                                  title={
-                                    item.requiresConfirmation
-                                      ? '运行前需要确认'
-                                      : '在当前聚焦终端运行'
+                                  className={
+                                    favoriteCommandIds.includes(item.id)
+                                      ? 'command-favorite is-active'
+                                      : 'command-favorite'
                                   }
-                                  onClick={() =>
-                                    runOrConfirmCommand(
-                                      item.title,
-                                      command,
-                                      Boolean(item.requiresConfirmation),
-                                      item.id,
-                                    )
+                                  onClick={() => toggleCommandFavorite(item.id)}
+                                  aria-label={
+                                    favoriteCommandIds.includes(item.id)
+                                      ? '取消收藏命令'
+                                      : '收藏命令'
                                   }
                                 >
-                                  运行
+                                  {favoriteCommandIds.includes(item.id)
+                                    ? '已收藏'
+                                    : '收藏'}
                                 </button>
-                              ) : (
-                                <div className="command-row-actions">
-                                  <span className="command-row-shells">
-                                    {otherShells.length > 0
-                                      ? `可用环境：${otherShells
-                                          .map((shell) =>
-                                            shell.available
-                                              ? shell.name
-                                              : `${shell.name}（未检测到）`,
-                                          )
-                                          .join('、')}`
-                                      : '没有其他环境提供这条命令'}
-                                  </span>
-                                  {otherShells.map((shell) => (
+                              </div>
+                              <code
+                                className={
+                                  command
+                                    ? 'command-row-code'
+                                    : 'command-row-code is-missing'
+                                }
+                              >
+                                {command ?? '当前环境没有这条命令'}
+                              </code>
+                              {focused && (
+                                <div className="command-row-detail">
+                                  <p className="command-row-note">
+                                    {item.explanation} {item.practicalScenario}
+                                  </p>
+                                  {command ? (
                                     <button
-                                      key={shell.id}
                                       type="button"
-                                      className="command-row-shell"
-                                      disabled={
-                                        !shell.available ||
-                                        tabs.length >= MAX_WORKSPACE_TABS
-                                      }
+                                      className="command-row-run"
+                                      disabled={!sessionReady}
                                       title={
-                                        shell.available
-                                          ? `用${shell.name}新建标签`
-                                          : '未检测到'
+                                        item.requiresConfirmation
+                                          ? '运行前需要确认'
+                                          : '在当前聚焦终端运行'
                                       }
-                                      onClick={() => createNewTab(shell.id)}
+                                      onClick={() =>
+                                        runOrConfirmCommand(
+                                          item.title,
+                                          command,
+                                          Boolean(item.requiresConfirmation),
+                                          item.id,
+                                        )
+                                      }
                                     >
-                                      用{shell.name}新建标签
+                                      运行
                                     </button>
-                                  ))}
+                                  ) : (
+                                    <div className="command-row-actions">
+                                      <span className="command-row-shells">
+                                        {otherShells.length > 0
+                                          ? `可用环境：${otherShells
+                                              .map((shell) =>
+                                                shell.available
+                                                  ? shell.name
+                                                  : `${shell.name}（未检测到）`,
+                                              )
+                                              .join('、')}`
+                                          : '没有其他环境提供这条命令'}
+                                      </span>
+                                      {otherShells.map((shell) => (
+                                        <button
+                                          key={shell.id}
+                                          type="button"
+                                          className="command-row-shell"
+                                          disabled={
+                                            !shell.available ||
+                                            tabs.length >= MAX_WORKSPACE_TABS
+                                          }
+                                          title={
+                                            shell.available
+                                              ? `用${shell.name}新建标签`
+                                              : '未检测到'
+                                          }
+                                          onClick={() => createNewTab(shell.id)}
+                                        >
+                                          用{shell.name}新建标签
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </div>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {filteredLinuxCheats.length === 0 && (
-                  <div className="command-empty-state">没有匹配的命令。</div>
-                )}
-
-                {relatedBooks.length > 0 && (
-                  <div className="drawer-related-books">
-                    <div className="related-books-header">相关书架</div>
-                    {relatedBooks.map((book) => (
-                      <div
-                        key={book.relativePath}
-                        className="related-book-row"
-                        onClick={() => onOpenBook?.(book)}
-                        title="点击直接在电子书阅读器中打开"
-                      >
-                        <span className="related-book-tag">EPUB</span>
-                        <span className="related-book-title">{book.title}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {filteredLinuxCheats.length === 0 && (
+                      <div className="command-empty-state">
+                        没有匹配的命令。
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+                    )}
 
-            {drawerTab === 'knowledge' && (
-              <div
-                className="drawer-panel-scroll"
-                ref={knowledgePanelRef}
-                onKeyDown={onKnowledgeListKeyDown}
-              >
-                <div className="drawer-intro-card">
-                  <h4>知识修正</h4>
-                  <p>
-                    示例命令，在当前目录执行。路径是写死的，例如「计算机网络复习.md」和
-                    test.c。填入或运行不会打开知识库、导图或试卷。已经发出的命令要在终端里用
-                    Ctrl+C 中断。
-                  </p>
-                </div>
-                <div className="command-library-toolbar">
-                  <input
-                    ref={knowledgeSearchRef}
-                    className="command-search"
-                    type="search"
-                    role="combobox"
-                    aria-expanded={filteredKnowledgeActions.length > 0}
-                    aria-controls="terminal-knowledge-list"
-                    aria-autocomplete="list"
-                    aria-activedescendant={
-                      focusedKnowledgeId
-                        ? `knowledge-row-${focusedKnowledgeId}`
-                        : undefined
-                    }
-                    value={knowledgeQuery}
-                    onChange={(event) => setKnowledgeQuery(event.target.value)}
-                    placeholder="搜索知识动作"
-                    aria-label="搜索知识动作"
-                  />
-                  <div className="command-shell-context">
-                    目标窗格 #{safeFocusedPane + 1} ·{' '}
-                    {shells.find((shell) => shell.id === activeShell)?.name ??
-                      activeShell}
-                    {' · Enter 填入 · Shift+Enter 运行'}
-                  </div>
-                </div>
-                <ul
-                  id="terminal-knowledge-list"
-                  className="command-list"
-                  role="listbox"
-                  aria-label="知识修正"
-                >
-                  {filteredKnowledgeActions.map((item) => {
-                    const command = knowledgeCommandForShell(item, activeShell);
-                    const focused = item.id === focusedKnowledgeId;
-                    const otherShells = knowledgeShells(item, shells).filter(
-                      (shell) => shell.id !== activeShell,
-                    );
-                    return (
-                      <li key={item.id}>
-                        <div
-                          id={`knowledge-row-${item.id}`}
-                          className={
-                            focused ? 'command-row is-focused' : 'command-row'
-                          }
-                          role="option"
-                          aria-selected={focused}
-                          data-knowledge-id={item.id}
-                          title={
-                            sessionReady
-                              ? '填入当前聚焦终端，不回车'
-                              : '终端还没就绪'
-                          }
-                          onMouseEnter={() => setFocusedKnowledgeId(item.id)}
-                          onMouseDown={(event) => {
-                            if (
-                              event.target instanceof Element &&
-                              event.target.closest('button')
-                            ) {
-                              return;
-                            }
-                            event.preventDefault();
-                          }}
-                          onClick={(event) => {
-                            if (
-                              event.target instanceof Element &&
-                              event.target.closest('button')
-                            ) {
-                              return;
-                            }
-                            setFocusedKnowledgeId(item.id);
-                            applyKnowledgeAction(item, false);
-                          }}
-                        >
-                          <div className="command-row-main">
-                            <span className="command-row-tag">
-                              {KNOWLEDGE_TARGET_LABEL[item.category]}
-                            </span>
-                            <span className="command-row-title">
-                              {item.title}
+                    {relatedBooks.length > 0 && (
+                      <div className="drawer-related-books">
+                        <div className="related-books-header">相关书架</div>
+                        {relatedBooks.map((book) => (
+                          <div
+                            key={book.relativePath}
+                            className="related-book-row"
+                            onClick={() => onOpenBook?.(book)}
+                            title="点击直接在电子书阅读器中打开"
+                          >
+                            <span className="related-book-tag">EPUB</span>
+                            <span className="related-book-title">
+                              {book.title}
                             </span>
                           </div>
-                          <code
-                            className={
-                              command
-                                ? 'command-row-code'
-                                : 'command-row-code is-missing'
-                            }
-                          >
-                            {command ?? '当前环境没有这条命令'}
-                          </code>
-                          {focused && (
-                            <div className="command-row-detail">
-                              <p className="command-row-note">
-                                {knowledgeActionNote(item)}
-                              </p>
-                              {command ? (
-                                <div className="command-row-actions">
-                                  <button
-                                    type="button"
-                                    className="command-row-fill"
-                                    disabled={!sessionReady}
-                                    title="填入当前聚焦终端，不回车"
-                                    onClick={() =>
-                                      applyKnowledgeAction(item, false)
-                                    }
-                                  >
-                                    填入
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="command-row-run"
-                                    disabled={!sessionReady}
-                                    title={
-                                      item.requiresConfirmation
-                                        ? '运行前需要确认'
-                                        : '在当前聚焦终端运行'
-                                    }
-                                    onClick={() =>
-                                      applyKnowledgeAction(item, true)
-                                    }
-                                  >
-                                    运行
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="command-row-actions">
-                                  <span className="command-row-shells">
-                                    {otherShells.length > 0
-                                      ? `可用环境：${otherShells
-                                          .map((shell) =>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {drawerTab === 'knowledge' && (
+                  <div
+                    className="drawer-panel-scroll"
+                    ref={knowledgePanelRef}
+                    onKeyDown={onKnowledgeListKeyDown}
+                  >
+                    <div className="drawer-intro-card">
+                      <h4>知识修正</h4>
+                      <p>
+                        示例命令，在当前目录执行。路径是写死的，例如「计算机网络复习.md」和
+                        test.c。填入或运行不会打开知识库、导图或试卷。已经发出的命令要在终端里用
+                        Ctrl+C 中断。
+                      </p>
+                    </div>
+                    <div className="command-library-toolbar">
+                      <input
+                        ref={knowledgeSearchRef}
+                        className="command-search"
+                        type="search"
+                        role="combobox"
+                        aria-expanded={filteredKnowledgeActions.length > 0}
+                        aria-controls="terminal-knowledge-list"
+                        aria-autocomplete="list"
+                        aria-activedescendant={
+                          focusedKnowledgeId
+                            ? `knowledge-row-${focusedKnowledgeId}`
+                            : undefined
+                        }
+                        value={knowledgeQuery}
+                        onChange={(event) =>
+                          setKnowledgeQuery(event.target.value)
+                        }
+                        placeholder="搜索知识动作"
+                        aria-label="搜索知识动作"
+                      />
+                      <div className="command-shell-context">
+                        目标窗格 #{safeFocusedPane + 1} ·{' '}
+                        {shells.find((shell) => shell.id === activeShell)
+                          ?.name ?? activeShell}
+                        {' · Enter 填入 · Shift+Enter 运行'}
+                      </div>
+                    </div>
+                    <ul
+                      id="terminal-knowledge-list"
+                      className="command-list"
+                      role="listbox"
+                      aria-label="知识修正"
+                    >
+                      {filteredKnowledgeActions.map((item) => {
+                        const command = knowledgeCommandForShell(
+                          item,
+                          activeShell,
+                        );
+                        const focused = item.id === focusedKnowledgeId;
+                        const otherShells = knowledgeShells(
+                          item,
+                          shells,
+                        ).filter((shell) => shell.id !== activeShell);
+                        return (
+                          <li key={item.id}>
+                            <div
+                              id={`knowledge-row-${item.id}`}
+                              className={
+                                focused
+                                  ? 'command-row is-focused'
+                                  : 'command-row'
+                              }
+                              role="option"
+                              aria-selected={focused}
+                              data-knowledge-id={item.id}
+                              title={
+                                sessionReady
+                                  ? '填入当前聚焦终端，不回车'
+                                  : '终端还没就绪'
+                              }
+                              onMouseEnter={() =>
+                                setFocusedKnowledgeId(item.id)
+                              }
+                              onMouseDown={(event) => {
+                                if (
+                                  event.target instanceof Element &&
+                                  event.target.closest('button')
+                                ) {
+                                  return;
+                                }
+                                event.preventDefault();
+                              }}
+                              onClick={(event) => {
+                                if (
+                                  event.target instanceof Element &&
+                                  event.target.closest('button')
+                                ) {
+                                  return;
+                                }
+                                setFocusedKnowledgeId(item.id);
+                                applyKnowledgeAction(item, false);
+                              }}
+                            >
+                              <div className="command-row-main">
+                                <span className="command-row-tag">
+                                  {KNOWLEDGE_TARGET_LABEL[item.category]}
+                                </span>
+                                <span className="command-row-title">
+                                  {item.title}
+                                </span>
+                              </div>
+                              <code
+                                className={
+                                  command
+                                    ? 'command-row-code'
+                                    : 'command-row-code is-missing'
+                                }
+                              >
+                                {command ?? '当前环境没有这条命令'}
+                              </code>
+                              {focused && (
+                                <div className="command-row-detail">
+                                  <p className="command-row-note">
+                                    {knowledgeActionNote(item)}
+                                  </p>
+                                  {command ? (
+                                    <div className="command-row-actions">
+                                      <button
+                                        type="button"
+                                        className="command-row-fill"
+                                        disabled={!sessionReady}
+                                        title="填入当前聚焦终端，不回车"
+                                        onClick={() =>
+                                          applyKnowledgeAction(item, false)
+                                        }
+                                      >
+                                        填入
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="command-row-run"
+                                        disabled={!sessionReady}
+                                        title={
+                                          item.requiresConfirmation
+                                            ? '运行前需要确认'
+                                            : '在当前聚焦终端运行'
+                                        }
+                                        onClick={() =>
+                                          applyKnowledgeAction(item, true)
+                                        }
+                                      >
+                                        运行
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="command-row-actions">
+                                      <span className="command-row-shells">
+                                        {otherShells.length > 0
+                                          ? `可用环境：${otherShells
+                                              .map((shell) =>
+                                                shell.available
+                                                  ? shell.name
+                                                  : `${shell.name}（未检测到）`,
+                                              )
+                                              .join('、')}`
+                                          : '没有其他环境提供这条命令'}
+                                      </span>
+                                      {otherShells.map((shell) => (
+                                        <button
+                                          key={shell.id}
+                                          type="button"
+                                          className="command-row-shell"
+                                          disabled={
+                                            !shell.available ||
+                                            tabs.length >= MAX_WORKSPACE_TABS
+                                          }
+                                          title={
                                             shell.available
-                                              ? shell.name
-                                              : `${shell.name}（未检测到）`,
-                                          )
-                                          .join('、')}`
-                                      : '没有其他环境提供这条命令'}
-                                  </span>
-                                  {otherShells.map((shell) => (
-                                    <button
-                                      key={shell.id}
-                                      type="button"
-                                      className="command-row-shell"
-                                      disabled={
-                                        !shell.available ||
-                                        tabs.length >= MAX_WORKSPACE_TABS
-                                      }
-                                      title={
-                                        shell.available
-                                          ? `用${shell.name}新建标签`
-                                          : '未检测到'
-                                      }
-                                      onClick={() => createNewTab(shell.id)}
-                                    >
-                                      用{shell.name}新建标签
-                                    </button>
-                                  ))}
+                                              ? `用${shell.name}新建标签`
+                                              : '未检测到'
+                                          }
+                                          onClick={() => createNewTab(shell.id)}
+                                        >
+                                          用{shell.name}新建标签
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </div>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {filteredKnowledgeActions.length === 0 && (
-                  <div className="command-empty-state">
-                    没有匹配的知识动作。
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {filteredKnowledgeActions.length === 0 && (
+                      <div className="command-empty-state">
+                        没有匹配的知识动作。
+                      </div>
+                    )}
                   </div>
                 )}
-              </div>
-            )}
-          </aside>
+              </aside>
+            </div>
+            {effectiveKind === 'lab' &&
+              logicDock.open &&
+              !universalSplitWithLabPrimary && (
+                <>
+                  <div
+                    className="lg-split-resizer-h"
+                    role="separator"
+                    aria-orientation="horizontal"
+                    aria-label="拖动调整右侧抽屉与代码逻辑图高度"
+                    onPointerDown={(event) => {
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      event.preventDefault();
+                    }}
+                    onPointerMove={(event) => {
+                      if (
+                        !event.currentTarget.hasPointerCapture(event.pointerId)
+                      )
+                        return;
+                      const rect =
+                        drawerStackRef.current?.getBoundingClientRect();
+                      if (rect && rect.height > 0) {
+                        setLogicGraphSplitBottomPct(
+                          ((rect.bottom - event.clientY) / rect.height) * 100,
+                        );
+                      }
+                    }}
+                  />
+                  <div
+                    className="lg-right-stack-bottom"
+                    style={{ height: `${logicDock.splitBottomPct}%` }}
+                  >
+                    <CodeLogicDockPanel
+                      theme={theme}
+                      hostSlot="workspace-drawer-bottom"
+                      provider={mergedBridge?.provider}
+                    />
+                  </div>
+                </>
+              )}
+          </div>
         )}
       </div>
 

@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { Transaction } from '@codemirror/state';
 import {
   preparePastedSvg,
@@ -66,6 +75,16 @@ import {
   readCodeBlockMeta,
   writeCodeBlockInfo,
 } from '../knowledge/code-block-meta';
+import {
+  clampDocSplitRatio,
+  clampOutlineWidth,
+  DEFAULT_DOC_SPLIT_RATIO,
+  DEFAULT_OUTLINE_WIDTH,
+  readStoredDocSplitRatio,
+  readStoredOutlineWidth,
+  writeStoredDocSplitRatio,
+  writeStoredOutlineWidth,
+} from './workbench-pane-resize';
 
 export type DocViewMode = 'edit' | 'split' | 'read';
 
@@ -284,6 +303,29 @@ export default function MarkdownDocWorkbench({
   );
   const viewMode = controlledViewMode ?? internalViewMode;
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [outlineWidth, setOutlineWidth] = useState<number>(() =>
+    readStoredOutlineWidth(),
+  );
+  const [splitRatio, setSplitRatio] = useState<number>(() =>
+    readStoredDocSplitRatio(),
+  );
+  const [panesWidth, setPanesWidth] = useState<number>(0);
+  const [resizingKind, setResizingKind] = useState<'outline' | 'split' | null>(
+    null,
+  );
+  const outlineDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+    latestWidth: number;
+  } | null>(null);
+  const splitDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startSourceWidth: number;
+    availableWidth: number;
+    latestRatio: number;
+  } | null>(null);
   const [railTab, setRailTab] = useState<'outline' | 'footnotes' | 'links'>(
     'outline',
   );
@@ -323,6 +365,187 @@ export default function MarkdownDocWorkbench({
     setEditorSelection(null);
     setHistoryOpen(false);
   }, [document.session]);
+
+  useEffect(() => {
+    const el = panesRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next > 0) setPanesWidth((prev) => (prev === next ? prev : next));
+    };
+    syncWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const effectiveOutlineWidth = useMemo(
+    () =>
+      clampOutlineWidth(
+        outlineWidth,
+        panesWidth > 0 ? panesWidth : undefined,
+        viewMode,
+        Boolean(compactSplit),
+      ),
+    [outlineWidth, panesWidth, viewMode, compactSplit],
+  );
+
+  const handleOutlineResizerPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      outlineDragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startWidth: effectiveOutlineWidth,
+        latestWidth: effectiveOutlineWidth,
+      };
+      setResizingKind('outline');
+    },
+    [effectiveOutlineWidth],
+  );
+
+  const handleOutlineResizerPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = outlineDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const hostWidth =
+        panesRef.current?.getBoundingClientRect().width ?? panesWidth;
+      const nextWidth = clampOutlineWidth(
+        drag.startWidth + (drag.startX - event.clientX),
+        hostWidth > 0 ? hostWidth : undefined,
+        viewMode,
+        Boolean(compactSplit),
+      );
+      drag.latestWidth = nextWidth;
+      setOutlineWidth(nextWidth);
+    },
+    [compactSplit, panesWidth, viewMode],
+  );
+
+  const finishOutlineResize = useCallback((pointerId: number) => {
+    const drag = outlineDragRef.current;
+    if (!drag || drag.pointerId !== pointerId) return;
+    outlineDragRef.current = null;
+    setResizingKind((current) => (current === 'outline' ? null : current));
+    writeStoredOutlineWidth(drag.latestWidth);
+  }, []);
+
+  const resetOutlineWidth = useCallback(() => {
+    setOutlineWidth(DEFAULT_OUTLINE_WIDTH);
+    writeStoredOutlineWidth(DEFAULT_OUTLINE_WIDTH);
+  }, []);
+
+  const handleOutlineResizerKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (
+        event.key !== 'ArrowLeft' &&
+        event.key !== 'ArrowRight' &&
+        event.key !== 'Home'
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (event.key === 'Home') {
+        resetOutlineWidth();
+        return;
+      }
+      const delta = event.key === 'ArrowLeft' ? 20 : -20;
+      const hostWidth =
+        panesRef.current?.getBoundingClientRect().width ?? panesWidth;
+      const next = clampOutlineWidth(
+        effectiveOutlineWidth + delta,
+        hostWidth > 0 ? hostWidth : undefined,
+        viewMode,
+        Boolean(compactSplit),
+      );
+      setOutlineWidth(next);
+      writeStoredOutlineWidth(next);
+    },
+    [
+      compactSplit,
+      effectiveOutlineWidth,
+      panesWidth,
+      resetOutlineWidth,
+      viewMode,
+    ],
+  );
+
+  const handleSplitResizerPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || viewMode !== 'split') return;
+      const hostWidth = panesRef.current?.getBoundingClientRect().width ?? 0;
+      const availableWidth = Math.max(
+        240,
+        hostWidth - (outlineOpen ? effectiveOutlineWidth : 0),
+      );
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      splitDragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startSourceWidth: availableWidth * splitRatio,
+        availableWidth,
+        latestRatio: splitRatio,
+      };
+      setResizingKind('split');
+    },
+    [effectiveOutlineWidth, outlineOpen, splitRatio, viewMode],
+  );
+
+  const handleSplitResizerPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = splitDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const nextRatio = clampDocSplitRatio(
+        (drag.startSourceWidth + (event.clientX - drag.startX)) /
+          drag.availableWidth,
+      );
+      drag.latestRatio = nextRatio;
+      setSplitRatio(nextRatio);
+    },
+    [],
+  );
+
+  const finishSplitResize = useCallback((pointerId: number) => {
+    const drag = splitDragRef.current;
+    if (!drag || drag.pointerId !== pointerId) return;
+    splitDragRef.current = null;
+    setResizingKind((current) => (current === 'split' ? null : current));
+    writeStoredDocSplitRatio(drag.latestRatio);
+  }, []);
+
+  const resetSplitRatio = useCallback(() => {
+    setSplitRatio(DEFAULT_DOC_SPLIT_RATIO);
+    writeStoredDocSplitRatio(DEFAULT_DOC_SPLIT_RATIO);
+  }, []);
+
+  const handleSplitResizerKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (
+        event.key !== 'ArrowLeft' &&
+        event.key !== 'ArrowRight' &&
+        event.key !== 'Home'
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (event.key === 'Home') {
+        resetSplitRatio();
+        return;
+      }
+      const next = clampDocSplitRatio(
+        splitRatio + (event.key === 'ArrowRight' ? 0.04 : -0.04),
+      );
+      setSplitRatio(next);
+      writeStoredDocSplitRatio(next);
+    },
+    [resetSplitRatio, splitRatio],
+  );
 
   const handleKnowledgePaste = useCallback(
     (event: ClipboardEvent, editor: import('codemirror').EditorView) => {
@@ -1563,7 +1786,14 @@ export default function MarkdownDocWorkbench({
       <div
         ref={panesRef}
         data-doc-mode={viewMode}
-        className={`workbench-split${outlineOpen ? ' has-outline' : ' is-outline-hidden'}`}
+        className={`workbench-split${outlineOpen ? ' has-outline' : ' is-outline-hidden'}${resizingKind ? ' is-resizing' : ''}`}
+        style={
+          {
+            '--workbench-outline-width': `${effectiveOutlineWidth}px`,
+            '--workbench-split-left-fr': `${Math.round(splitRatio * 1000)}fr`,
+            '--workbench-split-right-fr': `${Math.round((1 - splitRatio) * 1000)}fr`,
+          } as CSSProperties
+        }
         onKeyDown={(event) => {
           if (
             (event.ctrlKey || event.metaKey) &&
@@ -1655,6 +1885,25 @@ export default function MarkdownDocWorkbench({
                 hideMinimap
               />
             </div>
+            {viewMode === 'split' && (
+              <div
+                className={`workbench-split-resizer${resizingKind === 'split' ? ' is-dragging' : ''}`}
+                role="separator"
+                tabIndex={0}
+                aria-orientation="vertical"
+                aria-label="拖拽调整源码与预览分栏宽度"
+                title="拖拽调整源码与预览比例，双击恢复默认"
+                onPointerDown={handleSplitResizerPointerDown}
+                onPointerMove={handleSplitResizerPointerMove}
+                onPointerUp={(event) => finishSplitResize(event.pointerId)}
+                onPointerCancel={(event) => finishSplitResize(event.pointerId)}
+                onLostPointerCapture={(event) =>
+                  finishSplitResize(event.pointerId)
+                }
+                onDoubleClick={resetSplitRatio}
+                onKeyDown={handleSplitResizerKeyDown}
+              />
+            )}
           </section>
         )}
 
@@ -1699,6 +1948,26 @@ export default function MarkdownDocWorkbench({
                   : '文档目录'
             }
           >
+            <div
+              className={`workbench-outline-resizer${resizingKind === 'outline' ? ' is-dragging' : ''}`}
+              role="separator"
+              tabIndex={0}
+              aria-orientation="vertical"
+              aria-label="拖拽调整目录与正文边界宽度"
+              aria-valuemin={180}
+              aria-valuemax={560}
+              aria-valuenow={effectiveOutlineWidth}
+              title="拖拽调整目录/脚注/双链面板宽度，双击恢复默认宽度"
+              onPointerDown={handleOutlineResizerPointerDown}
+              onPointerMove={handleOutlineResizerPointerMove}
+              onPointerUp={(event) => finishOutlineResize(event.pointerId)}
+              onPointerCancel={(event) => finishOutlineResize(event.pointerId)}
+              onLostPointerCapture={(event) =>
+                finishOutlineResize(event.pointerId)
+              }
+              onDoubleClick={resetOutlineWidth}
+              onKeyDown={handleOutlineResizerKeyDown}
+            />
             <div className="workbench-pane-heading workbench-rail-tabs">
               <button
                 type="button"

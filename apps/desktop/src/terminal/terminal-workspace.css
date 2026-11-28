@@ -42,9 +42,9 @@
   height: 100vh;
 }
 
-.terminal-workspace button,
-.terminal-workspace input,
-.terminal-workspace select {
+:where(.terminal-workspace) button,
+:where(.terminal-workspace) input,
+:where(.terminal-workspace) select {
   border-radius: 0;
   font: inherit;
   box-sizing: border-box;

@@ -30,6 +30,7 @@ import {
   WorkspaceSidebarRail,
 } from '../components/WorkspaceSidebarRail';
 import type { NewFileKind } from '../workbench/templates';
+import { clampKnowledgeSidebarWidth } from '../workbench/workbench-pane-resize';
 
 export interface LibraryPanelProps {
   snapshot: LibrarySnapshot | null;
@@ -254,7 +255,10 @@ export default function LibraryPanel({
   } | null>(null);
 
   const clampSidebarWidth = (value: number) =>
-    Math.min(420, Math.max(210, Math.round(value)));
+    clampKnowledgeSidebarWidth(
+      value,
+      typeof window !== 'undefined' ? window.innerWidth : undefined,
+    );
 
   const handleResizerPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {

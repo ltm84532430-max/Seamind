@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -29,6 +30,12 @@ import DocumentWorkbench, {
   type DocumentWorkbenchProps,
 } from '../workbench/DocumentWorkbench';
 import { isDirty, type ActiveDocument } from '../workbench/active-document';
+import {
+  clampKnowledgeSidebarWidth,
+  KNOWLEDGE_SIDEBAR_DEFAULT_WIDTH,
+  KNOWLEDGE_SIDEBAR_MAX_WIDTH,
+  KNOWLEDGE_SIDEBAR_MIN_WIDTH,
+} from '../workbench/workbench-pane-resize';
 import { formatRelativeDate } from './knowledge-completions';
 import {
   KNOWLEDGE_NOTE_TEMPLATES,
@@ -118,9 +125,7 @@ const COLLAPSED_STORAGE_KEY = 'seamind.knowledge.collapsedFolders';
 const SIDEBAR_WIDTH_STORAGE_KEY = 'seamind.knowledge.sidebarWidth';
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'seamind.knowledge.sidebarCollapsed';
 const SOURCE_PAGE_STORAGE_KEY = 'seamind.knowledge.sourcePage';
-const DEFAULT_SIDEBAR_WIDTH = 264;
-const MIN_SIDEBAR_WIDTH = 210;
-const MAX_SIDEBAR_WIDTH = 440;
+const DEFAULT_SIDEBAR_WIDTH = KNOWLEDGE_SIDEBAR_DEFAULT_WIDTH;
 
 function readSourcePage(): KnowledgeSourcePage {
   try {
@@ -151,11 +156,8 @@ function writeCollapsedFolders(folders: Set<string>): void {
   }
 }
 
-function clampSidebarWidth(value: number): number {
-  return Math.max(
-    MIN_SIDEBAR_WIDTH,
-    Math.min(MAX_SIDEBAR_WIDTH, Math.round(value)),
-  );
+function clampSidebarWidth(value: number, containerWidth?: number): number {
+  return clampKnowledgeSidebarWidth(value, containerWidth);
 }
 
 export function readKnowledgeSidebarWidth(): number {
@@ -616,12 +618,35 @@ export default function KnowledgeWorkspace({
   const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
     readKnowledgeSidebarWidth(),
   );
+  const [workspaceWidth, setWorkspaceWidth] = useState<number>(0);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
     readKnowledgeSidebarCollapsed(),
   );
+  const effectiveSidebarWidth = useMemo(
+    () =>
+      clampSidebarWidth(
+        sidebarWidth,
+        workspaceWidth > 0 ? workspaceWidth : undefined,
+      ),
+    [sidebarWidth, workspaceWidth],
+  );
   useEffect(() => {
-    onSidebarLayoutChange?.(sidebarWidth, sidebarCollapsed);
-  }, [onSidebarLayoutChange, sidebarWidth, sidebarCollapsed]);
+    const el = workspaceRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next > 0) setWorkspaceWidth((prev) => (prev === next ? prev : next));
+    };
+    syncWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    onSidebarLayoutChange?.(effectiveSidebarWidth, sidebarCollapsed);
+  }, [onSidebarLayoutChange, effectiveSidebarWidth, sidebarCollapsed]);
   const [isResizing, setIsResizing] = useState(false);
   const [pendingDeletePath, setPendingDeletePath] = useState<string | null>(
     null,
@@ -1336,25 +1361,28 @@ export default function KnowledgeWorkspace({
       dragStateRef.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
-        startWidth: sidebarWidth,
-        latestWidth: sidebarWidth,
+        startWidth: effectiveSidebarWidth,
+        latestWidth: effectiveSidebarWidth,
       };
       setIsResizing(true);
     },
-    [sidebarWidth],
+    [effectiveSidebarWidth],
   );
 
   const handleResizerPointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       const drag = dragStateRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
+      const hostWidth =
+        workspaceRef.current?.getBoundingClientRect().width ?? workspaceWidth;
       const nextWidth = clampSidebarWidth(
         drag.startWidth + (event.clientX - drag.startX),
+        hostWidth > 0 ? hostWidth : undefined,
       );
       drag.latestWidth = nextWidth;
       setSidebarWidth(nextWidth);
     },
-    [],
+    [workspaceWidth],
   );
 
   const finishResize = useCallback((pointerId: number) => {
@@ -1369,6 +1397,33 @@ export default function KnowledgeWorkspace({
     setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
     persistSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
   }, []);
+
+  const handleResizerKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (
+        event.key !== 'ArrowLeft' &&
+        event.key !== 'ArrowRight' &&
+        event.key !== 'Home'
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (event.key === 'Home') {
+        resetSidebarWidth();
+        return;
+      }
+      const delta = event.key === 'ArrowRight' ? 20 : -20;
+      const hostWidth =
+        workspaceRef.current?.getBoundingClientRect().width ?? workspaceWidth;
+      const nextWidth = clampSidebarWidth(
+        effectiveSidebarWidth + delta,
+        hostWidth > 0 ? hostWidth : undefined,
+      );
+      setSidebarWidth(nextWidth);
+      persistSidebarWidth(nextWidth);
+    },
+    [effectiveSidebarWidth, resetSidebarWidth, workspaceWidth],
+  );
 
   const handleCreateNoteFromFab = useCallback(
     (template?: KnowledgeNoteTemplate) => {
@@ -1662,11 +1717,12 @@ export default function KnowledgeWorkspace({
 
   return (
     <div
+      ref={workspaceRef}
       className={`knowledge-workspace${isResizing ? ' is-resizing' : ''}${sidebarCollapsed ? ' is-sidebar-collapsed' : ''}`}
       style={{
         gridTemplateColumns: sidebarCollapsed
           ? '42px minmax(0, 1fr)'
-          : `${sidebarWidth}px minmax(0, 1fr)`,
+          : `${effectiveSidebarWidth}px minmax(0, 1fr)`,
       }}
     >
       {sidebarCollapsed ? (
@@ -2349,9 +2405,13 @@ export default function KnowledgeWorkspace({
           <div
             className="knowledge-resizer"
             role="separator"
+            tabIndex={0}
             aria-orientation="vertical"
             aria-label="拖拽调整知识库侧边栏宽度"
-            title="拖拽调节宽度，双击恢复默认宽度"
+            aria-valuemin={KNOWLEDGE_SIDEBAR_MIN_WIDTH}
+            aria-valuemax={KNOWLEDGE_SIDEBAR_MAX_WIDTH}
+            aria-valuenow={effectiveSidebarWidth}
+            title="拖拽调节知识库宽度（最高 640px），双击恢复默认宽度"
             onPointerDown={handleResizerPointerDown}
             onPointerMove={handleResizerPointerMove}
             onPointerUp={(event) => finishResize(event.pointerId)}
@@ -2359,6 +2419,7 @@ export default function KnowledgeWorkspace({
             onPointerLeave={() => undefined}
             onLostPointerCapture={(event) => finishResize(event.pointerId)}
             onDoubleClick={resetSidebarWidth}
+            onKeyDown={handleResizerKeyDown}
           />
         </aside>
       )}

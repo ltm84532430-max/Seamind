@@ -1,11 +1,4 @@
-import {
-  memo,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type MutableRefObject,
-} from 'react';
+import { memo, useState, type MutableRefObject } from 'react';
 import type { Theme } from '../app/app-storage';
 import { CodeLabEditor } from './CodeLabEditor';
 import {
@@ -15,6 +8,8 @@ import {
   LabChevronDownIcon,
   LabCopyIcon,
   LabEditIcon,
+  LabGraphIcon,
+  LabMoreIcon,
   LabNoteIcon,
   LabPlayIcon,
   LabPlusIcon,
@@ -22,14 +17,16 @@ import {
   LabTerminalOutIcon,
   LabTrashIcon,
 } from './CodeLabIcons';
+import { CodeLabDropdown, CodeLabMenuItem } from './codelab-ui/CodeLabDropdown';
+import { QuantDataGrid } from './codelab-ui/QuantDataGrid';
+import { SqlCommandRibbon } from './codelab-ui/SqlCommandRibbon';
+import './codelab-ui/codelab-institutional.css';
 import {
   formatDurationCompact,
-  formatTableToCsv,
   formatTableToMarkdown,
   truncateOutputForDisplay,
   type CodeLabCell,
   type CodeLabOutputItem,
-  type CodeLabTableOutput,
   type DataLabDbConnection,
 } from './terminal-codelab-model';
 import {
@@ -50,305 +47,19 @@ const LANG_LABEL: Record<TerminalCodeLabLanguage, string> = {
 
 const LANG_FULL: Record<TerminalCodeLabLanguage, string> = {
   python: 'Python',
-  sql: 'SQL (数据库/本地文件)',
+  sql: 'SQL (数据库 / 本地文件)',
   r: 'R 语言',
   c: 'C (GCC)',
   cpp: 'C++ (G++)',
 };
 
-const DataTableOutput = memo(function DataTableOutput({
-  table,
-  isRunning = false,
-  onChangePage,
-}: {
-  table: CodeLabTableOutput;
-  isRunning?: boolean;
-  onChangePage?: (nextPage: number) => void;
-}) {
-  const [copiedMd, setCopiedMd] = useState(false);
-  const [filterText, setFilterText] = useState('');
-  const [sortState, setSortState] = useState<{
-    colIdx: number;
-    dir: 'asc' | 'desc';
-  } | null>(null);
-  const [selectedCell, setSelectedCell] = useState<{
-    colName: string;
-    value: string;
-  } | null>(null);
-  const [copiedCell, setCopiedCell] = useState(false);
-
-  const page = table.page ?? 1;
-  const pageSize = table.pageSize ?? Math.max(table.rows.length, 100);
-  const hasMore = Boolean(table.hasMore ?? table.truncated);
-  const rowOffset = (page - 1) * pageSize;
-
-  const displayRows = useMemo(() => {
-    const q = filterText.trim().toLowerCase();
-    let indexed = table.rows.map((row, idx) => ({ row, idx }));
-    if (q) {
-      indexed = indexed.filter(({ row }) =>
-        row.some((v) => v != null && String(v).toLowerCase().includes(q)),
-      );
-    }
-    if (sortState) {
-      const { colIdx, dir } = sortState;
-      const mult = dir === 'asc' ? 1 : -1;
-      indexed = [...indexed].sort((a, b) => {
-        const va = a.row[colIdx];
-        const vb = b.row[colIdx];
-        if (va == null && vb == null) return 0;
-        if (va == null) return 1;
-        if (vb == null) return -1;
-        if (typeof va === 'number' && typeof vb === 'number') {
-          return (va - vb) * mult;
-        }
-        return (
-          String(va).localeCompare(String(vb), undefined, {
-            numeric: true,
-          }) * mult
-        );
-      });
-    }
-    return indexed;
-  }, [table.rows, filterText, sortState]);
-
-  const toggleSort = (colIdx: number) => {
-    setSortState((prev) => {
-      if (!prev || prev.colIdx !== colIdx) return { colIdx, dir: 'asc' };
-      if (prev.dir === 'asc') return { colIdx, dir: 'desc' };
-      return null;
-    });
-  };
-
-  const handleCopyMarkdown = () => {
-    const md = formatTableToMarkdown(
-      table.columns,
-      displayRows.map((x) => x.row),
-    );
-    if (!md) return;
-    void navigator.clipboard?.writeText(md).then(() => {
-      setCopiedMd(true);
-      window.setTimeout(() => setCopiedMd(false), 1400);
-    });
-  };
-
-  const handleExportCsv = () => {
-    const csv = formatTableToCsv(
-      table.columns,
-      displayRows.map((x) => x.row),
-    );
-    if (!csv) return;
-    const blob = new Blob([`\uFEFF${csv}`], {
-      type: 'text/csv;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `query_result_p${page}_${Date.now()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleCopySelectedCell = () => {
-    if (!selectedCell) return;
-    void navigator.clipboard?.writeText(selectedCell.value).then(() => {
-      setCopiedCell(true);
-      window.setTimeout(() => setCopiedCell(false), 1200);
-    });
-  };
-
-  return (
-    <div className="codelab-data-table-wrap">
-      <div className="codelab-data-table-bar">
-        <div className="codelab-data-table-meta">
-          {table.engine && (
-            <span className="codelab-data-engine-pill">{table.engine}</span>
-          )}
-          {table.readOnly && (
-            <span className="codelab-data-ro-pill" title="数据库会话层只读保护">
-              只读
-            </span>
-          )}
-          <span>
-            {displayRows.length === table.rows.length
-              ? `${table.rows.length} 行`
-              : `${displayRows.length}/${table.rows.length} 行`}{' '}
-            × {table.columns.length} 列
-            {hasMore
-              ? ` · 第 ${page} 页（还有更多）`
-              : page > 1
-                ? ` · 第 ${page} 页`
-                : ''}
-          </span>
-          {table.boundVar && (
-            <span className="codelab-data-bound-pill">
-              已注入 → {table.boundVar}
-              {table.exportedRows != null
-                ? ` (${table.exportedRows.toLocaleString()} 行)`
-                : ''}
-            </span>
-          )}
-          {table.message && <span>{table.message}</span>}
-        </div>
-        {table.columns.length > 0 && (
-          <div className="codelab-data-table-actions">
-            {table.rows.length > 5 && (
-              <input
-                type="text"
-                className="codelab-data-filter-input"
-                value={filterText}
-                onChange={(e) => setFilterText(e.target.value)}
-                placeholder="筛选当前页…"
-                aria-label="筛选查询结果当前页"
-              />
-            )}
-            {onChangePage && (page > 1 || hasMore) && (
-              <div className="codelab-data-pager">
-                <button
-                  type="button"
-                  className="codelab-data-mini-btn"
-                  disabled={page <= 1 || isRunning}
-                  onClick={() => onChangePage(Math.max(1, page - 1))}
-                >
-                  上一页
-                </button>
-                <span className="codelab-data-page-num">P{page}</span>
-                <button
-                  type="button"
-                  className="codelab-data-mini-btn"
-                  disabled={!hasMore || isRunning}
-                  onClick={() => onChangePage(page + 1)}
-                >
-                  下一页
-                </button>
-              </div>
-            )}
-            <button
-              type="button"
-              className="codelab-data-mini-btn"
-              onClick={handleCopyMarkdown}
-            >
-              {copiedMd ? '已复制 MD' : '复制 Markdown'}
-            </button>
-            <button
-              type="button"
-              className="codelab-data-mini-btn"
-              onClick={handleExportCsv}
-            >
-              导出 CSV
-            </button>
-          </div>
-        )}
-      </div>
-
-      {selectedCell && (
-        <div className="codelab-data-cell-inspector">
-          <span className="codelab-data-cell-col">{selectedCell.colName}</span>
-          <code className="codelab-data-cell-val">{selectedCell.value}</code>
-          <button
-            type="button"
-            className="codelab-data-mini-btn"
-            onClick={handleCopySelectedCell}
-          >
-            {copiedCell ? '已复制' : '复制'}
-          </button>
-          <button
-            type="button"
-            className="codelab-data-mini-btn"
-            onClick={() => setSelectedCell(null)}
-          >
-            关闭
-          </button>
-        </div>
-      )}
-
-      {table.columns.length > 0 ? (
-        <div className="codelab-data-table-scroll">
-          <table className="codelab-data-table">
-            <thead>
-              <tr>
-                <th className="codelab-data-idx-col">#</th>
-                {table.columns.map((col, idx) => {
-                  const activeSort =
-                    sortState?.colIdx === idx ? sortState.dir : null;
-                  return (
-                    <th key={`${col.name}-${idx}`}>
-                      <button
-                        type="button"
-                        className="codelab-data-th-btn"
-                        onClick={() => toggleSort(idx)}
-                        title={`点击按 ${col.name} 排序（类型：${col.dataType}）`}
-                      >
-                        <div className="codelab-data-th-inner">
-                          <span>
-                            {col.name}
-                            {activeSort === 'asc'
-                              ? ' ↑'
-                              : activeSort === 'desc'
-                                ? ' ↓'
-                                : ''}
-                          </span>
-                          <span className="codelab-data-col-type">
-                            {col.dataType}
-                          </span>
-                        </div>
-                      </button>
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {displayRows.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={table.columns.length + 1}
-                    className="codelab-data-empty-cell"
-                  >
-                    {filterText.trim()
-                      ? '当前页无匹配筛选条件的行'
-                      : '查询返回 0 行结果'}
-                  </td>
-                </tr>
-              ) : (
-                displayRows.map(({ row, idx: origIdx }) => (
-                  <tr key={origIdx}>
-                    <td className="codelab-data-idx-col">
-                      {rowOffset + origIdx + 1}
-                    </td>
-                    {table.columns.map((col, cIdx) => {
-                      const val = row[cIdx];
-                      const isNull = val === null || val === undefined;
-                      const isNum = typeof val === 'number';
-                      const textVal = isNull ? 'NULL' : String(val);
-                      return (
-                        <td
-                          key={cIdx}
-                          className={
-                            isNull ? 'is-null' : isNum ? 'is-num' : undefined
-                          }
-                          title={textVal}
-                          onClick={() =>
-                            setSelectedCell({
-                              colName: col.name,
-                              value: textVal,
-                            })
-                          }
-                        >
-                          {textVal}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-    </div>
-  );
-});
+const LANG_DOT_COLOR: Record<TerminalCodeLabLanguage, string> = {
+  sql: '#2563eb',
+  python: '#10b981',
+  r: '#8b5cf6',
+  c: '#d97706',
+  cpp: '#d97706',
+};
 
 const LEGACY_STARTER_NOTES = new Set([
   '### Python Euporie 交互笔记本\n状态变量在格间持久化保存；按 `Shift+Enter` 运行并跳至下一格，`Esc` 切换命令模式（`j/k` 移动、`a/b` 插格、`dd` 删格）。',
@@ -448,6 +159,27 @@ export const CellOutputList = memo(function CellOutputList({
   };
 
   const durationText = formatDurationCompact(durationMs);
+
+  // Single-table output renders the unified single-header QuantDataGrid directly
+  // (eliminating redundant OUT + PostgreSQL duplicate chrome bars)
+  if (outputs.length === 1 && outputs[0].kind === 'table') {
+    return (
+      <QuantDataGrid
+        table={outputs[0]}
+        durationMs={durationMs}
+        stale={stale}
+        pinned={pinned}
+        isRunning={isRunning}
+        onChangePage={
+          onChangeSqlPage
+            ? (nextPage) => onChangeSqlPage(cellId, nextPage)
+            : undefined
+        }
+        onPinOutput={onPinOutput ? () => onPinOutput(cellId) : undefined}
+        onClearOutputs={() => onClearOutputs(cellId)}
+      />
+    );
+  }
 
   return (
     <div className={`codelab-outputs${collapsed ? ' is-collapsed' : ''}`}>
@@ -578,7 +310,7 @@ export const CellOutputList = memo(function CellOutputList({
             }
             if (out.kind === 'table') {
               return (
-                <DataTableOutput
+                <QuantDataGrid
                   key={oIdx}
                   table={out}
                   isRunning={isRunning}
@@ -648,6 +380,18 @@ export interface CodeLabCellRowProps {
     cellId: string,
     target: 'knowledge' | 'mindmap',
   ) => void;
+  onOpenCellLogicGraph?: (cellId: string) => void;
+  highlightRange?: {
+    startLine: number;
+    endLine: number;
+    pulseId: number;
+    focusEditor?: boolean;
+    label?: string;
+    kind?: string;
+    mode?: 'selected' | 'hover';
+    scroll?: boolean;
+  } | null;
+  onCursorLineChange?: (cellId: string, line: number) => void;
   onClearOutputs: (cellId: string) => void;
   onZoomImage: (src: string) => void;
   onPinOutput: (cellId: string) => void;
@@ -690,6 +434,9 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
   onDuplicateCell,
   onInsertCellBelow,
   onExportCellToStudy,
+  onOpenCellLogicGraph,
+  highlightRange,
+  onCursorLineChange,
   onClearOutputs,
   onZoomImage,
   onPinOutput,
@@ -698,29 +445,16 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
   hideSource = false,
   hideChartOutputs = false,
 }: CodeLabCellRowProps) {
-  const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [copiedSource, setCopiedSource] = useState(false);
-  const langMenuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!langMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (
-        langMenuRef.current &&
-        e.target instanceof Node &&
-        !langMenuRef.current.contains(e.target)
-      ) {
-        setLangMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, [langMenuOpen]);
 
   const hasErr = cell.outputs.some((o) => o.kind === 'error');
   const isMarkdown = cell.kind === 'markdown';
   const isMarkdownPreview = isMarkdown && !isEditing;
   const isLegacyStarterNote = LEGACY_STARTER_NOTES.has(cell.source);
+  const isStale =
+    !isMarkdown &&
+    cell.lastExecutedSource !== undefined &&
+    cell.lastExecutedSource !== cell.source;
   const durationText = formatDurationCompact(cell.durationMs);
   const visibleOutputs = hideChartOutputs
     ? cell.outputs.filter(
@@ -739,14 +473,14 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
   return (
     <article
       data-cell-id={cell.id}
-      className={`codelab-cell is-${cell.kind} is-${cell.status}${isFocused ? ' is-cell-focused' : ''}${isMarkdownPreview ? ' is-md-preview-mode' : ''}${nested ? ` is-nested-subblock is-lang-${isMarkdown ? 'md' : cell.language}` : ''}${hideSource && !isMarkdown ? ' is-source-hidden' : ''}`}
+      className={`codelab-cell is-${cell.kind} is-${cell.status}${isFocused ? ' is-cell-focused' : ''}${highlightRange ? (highlightRange.mode === 'hover' ? ' is-lg-preview-cell' : ' is-lg-located-cell') : ''}${isMarkdownPreview ? ' is-md-preview-mode' : ''}${nested ? ` is-nested-subblock is-lang-${isMarkdown ? 'md' : cell.language}` : ''}${hideSource && !isMarkdown ? ' is-source-hidden' : ''}`}
       onMouseDown={() => onSelectCell(cell.id)}
     >
       {cell.status === 'running' && (
         <div className="codelab-cell-progress" aria-hidden="true" />
       )}
 
-      {/* Slim 36px execution rail: [n] + status dot; hover reveals Run button */}
+      {/* Slim 36px execution rail: [n] + hover run glyph */}
       <div className="codelab-cell-gutter">
         {!isMarkdown ? (
           <button
@@ -762,259 +496,254 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
           >
             <span className="codelab-cell-prompt">{execLabel}</span>
             <span className="codelab-gutter-play-glyph" aria-hidden="true">
-              <LabPlayIcon size={12} />
+              <LabPlayIcon size={11.5} />
             </span>
           </button>
         ) : (
           <span className="codelab-cell-prompt is-md">MD</span>
         )}
-        {!isMarkdown && (
-          <span
-            className={`codelab-gutter-status-dot is-${cell.status}`}
-            aria-hidden="true"
-          />
-        )}
       </div>
 
       {/* Main Paper-Stream Content */}
       <div className="codelab-cell-body">
-        {/* Cell actions stay above the editor, revealed on hover/selection */}
-        <div
-          className={`codelab-cell-float-bar${langMenuOpen ? ' is-pinned' : ''}`}
-          role="toolbar"
-          aria-label="单元格操作"
-        >
-          {!isMarkdown ? (
-            <div className="codelab-cell-lang-wrap" ref={langMenuRef}>
-              <button
-                type="button"
-                className="codelab-float-btn is-lang"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setLangMenuOpen((o) => !o);
-                }}
-                aria-expanded={langMenuOpen}
-                aria-haspopup="menu"
-                title="切换此格语言"
+        {/* Integrated 30px Institutional Cell Chrome Strip */}
+        <div className="cl-cell-chrome" role="toolbar" aria-label="单元格操作">
+          <div className="cl-cell-chrome-left">
+            {!isMarkdown ? (
+              <CodeLabDropdown
+                align="left"
+                menuMinWidth={168}
+                triggerClassName="cl-lang-trigger"
+                triggerTitle="切换此格执行语言"
+                trigger={
+                  <>
+                    <span
+                      className={`cl-lang-dot is-${cell.language}`}
+                      aria-hidden="true"
+                    />
+                    <span>{LANG_LABEL[cell.language]}</span>
+                    <LabChevronDownIcon size={9.5} />
+                  </>
+                }
               >
-                <span>{LANG_LABEL[cell.language]}</span>
-                <LabChevronDownIcon size={10} />
-              </button>
-              {langMenuOpen && (
-                <div className="codelab-cell-lang-menu" role="menu">
-                  {(['python', 'sql', 'r', 'c', 'cpp'] as const).map(
+                {(close) =>
+                  (['python', 'sql', 'r', 'c', 'cpp'] as const).map(
                     (langOpt) => (
-                      <button
+                      <CodeLabMenuItem
                         key={langOpt}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={cell.language === langOpt}
-                        className={cell.language === langOpt ? 'is-active' : ''}
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        label={LANG_FULL[langOpt]}
+                        dotColor={LANG_DOT_COLOR[langOpt]}
+                        active={cell.language === langOpt}
+                        onSelect={() => {
                           onChangeLanguage(cell.id, langOpt);
-                          setLangMenuOpen(false);
+                          close();
                         }}
-                      >
-                        <span>{LANG_FULL[langOpt]}</span>
-                        {cell.language === langOpt && (
-                          <LabCheckIcon size={11} />
-                        )}
-                      </button>
+                      />
                     ),
-                  )}
-                </div>
-              )}
-            </div>
-          ) : (
-            <span className="codelab-float-tag">NOTE</span>
-          )}
+                  )
+                }
+              </CodeLabDropdown>
+            ) : (
+              <span className="cl-cell-note-kicker">
+                <span className="cl-lang-dot is-md" aria-hidden="true" />
+                <span>NOTE</span>
+              </span>
+            )}
 
-          {!isMarkdown && (
-            <span
-              className={`codelab-cell-state is-${cell.status}`}
-              role="status"
-            >
-              {cell.status === 'running'
-                ? '运行中'
-                : cell.status === 'success'
-                  ? '已运行'
-                  : cell.status === 'error'
-                    ? '运行失败'
-                    : '待运行'}
-            </span>
-          )}
+            {!isMarkdown && (
+              <span
+                className={`cl-cell-telemetry is-${cell.status}`}
+                role="status"
+              >
+                <span className="cl-telemetry-dot" aria-hidden="true" />
+                <span>
+                  {cell.status === 'running'
+                    ? '运行中…'
+                    : cell.status === 'error'
+                      ? '执行异常'
+                      : durationText || '就绪'}
+                </span>
+              </span>
+            )}
 
-          {durationText && !isMarkdown && (
-            <span className="codelab-cell-meta">{durationText}</span>
-          )}
+            {isStale && (
+              <span
+                className="cl-stale-tag"
+                title="源码在上次运行后已改动，建议重新运行以刷新结果"
+              >
+                未重跑
+              </span>
+            )}
+          </div>
 
-          <span className="codelab-float-sep" aria-hidden="true" />
-
-          {isMarkdown ? (
-            <button
-              type="button"
-              className="codelab-float-btn"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleMarkdownEdit(cell.id);
-              }}
-              title={isEditing ? '完成预览' : '编辑 Markdown 笔记'}
-            >
-              <LabEditIcon size={11} />
-              <span>{isEditing ? '预览' : '编辑'}</span>
-            </button>
-          ) : (
-            <>
+          <div className="cl-cell-chrome-right">
+            {isMarkdown ? (
               <button
                 type="button"
-                className="codelab-float-btn is-run"
+                className="cl-chrome-btn"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onRunCell(cell.id, false);
+                  onToggleMarkdownEdit(cell.id);
                 }}
-                disabled={cell.status === 'running'}
-                title="运行此格 (Ctrl+Enter)"
+                title={isEditing ? '完成预览' : '编辑 Markdown 笔记'}
               >
-                <LabPlayIcon size={11} />
-                <span>运行</span>
+                <LabEditIcon size={11} />
+                <span>{isEditing ? '预览' : '编辑'}</span>
               </button>
-              {canSendToShell && (
-                <button
-                  type="button"
-                  className="codelab-float-btn"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSendToShell(cell.id);
-                  }}
-                  title="在右侧终端窗格交互运行 / GDB"
-                >
-                  <LabTerminalOutIcon size={11} />
-                </button>
-              )}
-              {hasErr && canSendToAgent && (
-                <button
-                  type="button"
-                  className="codelab-float-btn is-debug"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSendToAgent(cell.id);
-                  }}
-                  title="发送报错给 Agent 诊断"
-                >
-                  <LabSparkIcon size={11} />
-                  <span>诊断</span>
-                </button>
-              )}
-            </>
-          )}
-
-          <button
-            type="button"
-            className="codelab-float-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              const src = liveSourceMapRef.current.get(cell.id) ?? cell.source;
-              void navigator.clipboard?.writeText(src).then(() => {
-                setCopiedSource(true);
-                window.setTimeout(() => setCopiedSource(false), 1200);
-              });
-            }}
-            title="复制单元格源码"
-            aria-label="复制单元格源码"
-          >
-            {copiedSource ? (
-              <LabCheckIcon size={11} />
             ) : (
-              <LabCopyIcon size={11} />
-            )}
-          </button>
-
-          {onDuplicateCell && (
-            <button
-              type="button"
-              className="codelab-float-btn"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDuplicateCell(cell.id);
-              }}
-              title="在下方克隆此单元格"
-              aria-label="在下方克隆此单元格"
-            >
-              <span>克隆</span>
-            </button>
-          )}
-
-          {onExportCellToStudy &&
-            (cell.outputs.length > 0 || Boolean(cell.origin) || isMarkdown) && (
               <>
                 <button
                   type="button"
-                  className="codelab-float-btn"
+                  className="cl-chrome-btn is-run"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onExportCellToStudy(cell.id, 'knowledge');
+                    onRunCell(cell.id, false);
                   }}
-                  title="将此格代码、结果与来源保存到知识库笔记"
+                  disabled={cell.status === 'running'}
+                  title="运行此格 (Ctrl+Enter)"
                 >
-                  <span>记入知识库</span>
+                  <LabPlayIcon size={10.5} />
+                  <span>运行</span>
                 </button>
-                <button
-                  type="button"
-                  className="codelab-float-btn"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onExportCellToStudy(cell.id, 'mindmap');
-                  }}
-                  title="将此格结论、代码与来源追加到当前思维导图"
-                >
-                  <span>追加导图</span>
-                </button>
+                {hasErr && canSendToAgent && (
+                  <button
+                    type="button"
+                    className="cl-chrome-btn is-debug"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSendToAgent(cell.id);
+                    }}
+                    title="发送报错给 Agent 诊断"
+                  >
+                    <LabSparkIcon size={11} />
+                    <span>诊断</span>
+                  </button>
+                )}
               </>
             )}
 
-          {index > 0 && (
+            {onOpenCellLogicGraph && !isMarkdown && cell.source.trim() && (
+              <button
+                type="button"
+                className="cl-chrome-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenCellLogicGraph(cell.id);
+                }}
+                title="在右侧栏/下窗口展开单格交互代码逻辑图"
+              >
+                <LabGraphIcon size={11} />
+                <span>逻辑图</span>
+              </button>
+            )}
+
             <button
               type="button"
-              className="codelab-float-btn"
+              className="cl-chrome-btn is-icon"
               onClick={(e) => {
                 e.stopPropagation();
-                onMoveCell(cell.id, 'up');
+                const src =
+                  liveSourceMapRef.current.get(cell.id) ?? cell.source;
+                void navigator.clipboard?.writeText(src).then(() => {
+                  setCopiedSource(true);
+                  window.setTimeout(() => setCopiedSource(false), 1200);
+                });
               }}
-              title="上移单元格"
-              aria-label="上移单元格"
+              title="复制单元格源码"
+              aria-label="复制单元格源码"
             >
-              <LabArrowUpIcon size={11} />
+              {copiedSource ? (
+                <LabCheckIcon size={11} />
+              ) : (
+                <LabCopyIcon size={11} />
+              )}
             </button>
-          )}
-          {index < totalCells - 1 && (
-            <button
-              type="button"
-              className="codelab-float-btn"
-              onClick={(e) => {
-                e.stopPropagation();
-                onMoveCell(cell.id, 'down');
-              }}
-              title="下移单元格"
-              aria-label="下移单元格"
+
+            <CodeLabDropdown
+              align="right"
+              menuMinWidth={168}
+              triggerClassName="cl-chrome-btn is-icon"
+              triggerTitle="更多单元格操作"
+              triggerAriaLabel="更多单元格操作"
+              trigger={<LabMoreIcon size={12} />}
             >
-              <LabArrowDownIcon size={11} />
-            </button>
-          )}
-          {totalCells > 1 && (
-            <button
-              type="button"
-              className="codelab-float-btn is-danger"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDeleteCell(cell.id);
-              }}
-              title="删除此格 (命令模式 dd)"
-              aria-label="删除此格"
-            >
-              <LabTrashIcon size={11} />
-            </button>
-          )}
+              {(close) => (
+                <>
+                  {!isMarkdown && canSendToShell && (
+                    <CodeLabMenuItem
+                      label="在右侧终端运行"
+                      icon={<LabTerminalOutIcon size={11} />}
+                      onSelect={() => {
+                        onSendToShell(cell.id);
+                        close();
+                      }}
+                    />
+                  )}
+                  {onDuplicateCell && (
+                    <CodeLabMenuItem
+                      label="克隆此格"
+                      icon={<LabCopyIcon size={11} />}
+                      onSelect={() => {
+                        onDuplicateCell(cell.id);
+                        close();
+                      }}
+                    />
+                  )}
+                  {onExportCellToStudy &&
+                    (cell.outputs.length > 0 ||
+                      Boolean(cell.origin) ||
+                      isMarkdown) && (
+                      <CodeLabMenuItem
+                        label="记入知识库笔记"
+                        icon={<LabNoteIcon size={11} />}
+                        onSelect={() => {
+                          onExportCellToStudy(cell.id, 'knowledge');
+                          close();
+                        }}
+                      />
+                    )}
+                  {(index > 0 || index < totalCells - 1) && (
+                    <div className="cl-menu-sep" />
+                  )}
+                  {index > 0 && (
+                    <CodeLabMenuItem
+                      label="上移一格"
+                      icon={<LabArrowUpIcon size={11} />}
+                      onSelect={() => {
+                        onMoveCell(cell.id, 'up');
+                        close();
+                      }}
+                    />
+                  )}
+                  {index < totalCells - 1 && (
+                    <CodeLabMenuItem
+                      label="下移一格"
+                      icon={<LabArrowDownIcon size={11} />}
+                      onSelect={() => {
+                        onMoveCell(cell.id, 'down');
+                        close();
+                      }}
+                    />
+                  )}
+                  {totalCells > 1 && (
+                    <>
+                      <div className="cl-menu-sep" />
+                      <CodeLabMenuItem
+                        label="删除此格"
+                        hint="dd"
+                        danger
+                        icon={<LabTrashIcon size={11} />}
+                        onSelect={() => {
+                          onDeleteCell(cell.id);
+                          close();
+                        }}
+                      />
+                    </>
+                  )}
+                </>
+              )}
+            </CodeLabDropdown>
+          </div>
         </div>
 
         {/* Cell Editor or Seamless Markdown Research Prose */}
@@ -1065,117 +794,27 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
             onRunAndAdvance={(id) => onRunCell(id, true)}
             onRunInPlace={(id) => onRunCell(id, false)}
             onEscapeToCommandMode={onEscapeCommandMode}
+            highlightRange={highlightRange}
+            onCursorLineChange={onCursorLineChange}
           />
         ) : null}
 
-        {/* SQL Inline DataSource & Variable Injection Strip */}
+        {/* Institutional SQL Command Ribbon (replaces native <select> form strip) */}
         {!hideSource &&
           !isMarkdown &&
           cell.language === 'sql' &&
           onChangeSqlConfig && (
-            <div className="codelab-sql-bar">
-              <label className="codelab-sql-field">
-                <span>数据源</span>
-                <select
-                  value={cell.sqlConnectionId ?? ''}
-                  onChange={(e) =>
-                    onChangeSqlConfig(cell.id, {
-                      sqlConnectionId: e.target.value,
-                    })
-                  }
-                >
-                  <option value="">本地文件 (DuckDB 联邦 / 内存 SQLite)</option>
-                  {dbConnections.map((conn) => (
-                    <option key={conn.id} value={conn.id}>
-                      [{conn.dbType.toUpperCase()}
-                      {conn.readOnly === false ? '·读写' : '·只读'}] {conn.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="codelab-sql-field is-var">
-                <span>共享表/变量</span>
-                <input
-                  type="text"
-                  value={cell.sqlResultVar ?? ''}
-                  onChange={(e) =>
-                    onChangeSqlConfig(cell.id, {
-                      sqlResultVar: e.target.value,
-                    })
-                  }
-                  placeholder="可选，如 df_res"
-                  title="执行成功后自动将结果写成 Parquet 写入共享总线并注入 Python / R（sm_load 可读）"
-                />
-              </label>
-              <label className="codelab-sql-field is-pagesize">
-                <span>每页</span>
-                <select
-                  value={String(cell.sqlPageSize ?? 200)}
-                  onChange={(e) =>
-                    onChangeSqlConfig(cell.id, {
-                      sqlPageSize: Number(e.target.value) || 200,
-                    })
-                  }
-                  title="服务端分页每页返回行数"
-                >
-                  <option value="100">100 行</option>
-                  <option value="200">200 行</option>
-                  <option value="500">500 行</option>
-                  <option value="1000">1000 行</option>
-                </select>
-              </label>
-              {cell.status === 'running' && onCancelSqlCell && (
-                <button
-                  type="button"
-                  className="codelab-sql-stop-btn"
-                  onClick={() => onCancelSqlCell(cell.id)}
-                  title="取消正在执行的 SQL 查询"
-                >
-                  停止查询
-                </button>
-              )}
-              {!cell.sqlConnectionId && dbConnections.length > 0 && (
-                <div
-                  className="codelab-sql-federate-row"
-                  title="勾选后将以 DuckDB 只读 ATTACH 挂载到本条 SQL，支持与本地 Parquet 直接 JOIN"
-                >
-                  <span className="codelab-sql-federate-label">
-                    DuckDB 联邦挂载
-                  </span>
-                  {dbConnections
-                    .filter(
-                      (c) =>
-                        c.dbType === 'postgres' ||
-                        c.dbType === 'sqlite' ||
-                        c.dbType === 'duckdb',
-                    )
-                    .map((conn) => {
-                      const attached = (cell.sqlAttachDbIds ?? []).includes(
-                        conn.id,
-                      );
-                      return (
-                        <button
-                          key={conn.id}
-                          type="button"
-                          className={`codelab-sql-attach-chip${attached ? ' is-active' : ''}`}
-                          onClick={() => {
-                            const prev = cell.sqlAttachDbIds ?? [];
-                            const next = attached
-                              ? prev.filter((id) => id !== conn.id)
-                              : [...prev, conn.id];
-                            onChangeSqlConfig(cell.id, {
-                              sqlAttachDbIds: next,
-                            });
-                          }}
-                        >
-                          {attached ? '✓ ' : '+ '}
-                          {conn.database || conn.name}
-                        </button>
-                      );
-                    })}
-                </div>
-              )}
-            </div>
+            <SqlCommandRibbon
+              cellId={cell.id}
+              sqlConnectionId={cell.sqlConnectionId}
+              sqlResultVar={cell.sqlResultVar}
+              sqlPageSize={cell.sqlPageSize}
+              sqlAttachDbIds={cell.sqlAttachDbIds}
+              dbConnections={dbConnections}
+              isRunning={cell.status === 'running'}
+              onChangeSqlConfig={onChangeSqlConfig}
+              onCancelSqlCell={onCancelSqlCell}
+            />
           )}
 
         {/* C / C++ Stdin Input Strip */}

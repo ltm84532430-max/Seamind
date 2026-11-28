@@ -3085,6 +3085,8 @@ select option {
 
 /* ========== 现代化思维导图目录与大纲导航栏 ========== */
 .library-sidebar {
+  position: relative;
+  z-index: 6;
   display: flex;
   min-width: 0;
   min-height: 0;

@@ -70,6 +70,17 @@ import {
   getActiveLabTabSnapshot,
   subscribeActiveLabTabSnapshot,
 } from './terminal/codelab-live-bridge';
+import {
+  CodeLogicDockPanel,
+  setLogicGraphSplitBottomPct,
+  useLogicGraphDockState,
+} from './terminal/logic-graph';
+import PetStageOverlay from './pet/PetStageOverlay';
+import { PetTopbarMenu } from './pet/PetTopbarMenu';
+import { loadCatPetPrefs, saveCatPetPrefs } from './pet/cat-pet-prefs';
+import type { CatPetPrefs } from './pet/cat-pet-types';
+import { loadDogPetPrefs, saveDogPetPrefs } from './pet/dog-pet-prefs';
+import type { DogPetPrefs } from './pet/dog-pet-types';
 import type { CodeLabSourceOrigin } from './terminal/terminal-codelab-model';
 import MarkdownEditor from './workbench/MarkdownEditor';
 import type {
@@ -604,6 +615,47 @@ function AppContent() {
   const [knowledgeSidebarCollapsed, setKnowledgeSidebarCollapsed] = useState(
     readKnowledgeSidebarCollapsed,
   );
+  const [catPetPrefs, setCatPetPrefs] = useState<CatPetPrefs>(loadCatPetPrefs);
+  const [dogPetPrefs, setDogPetPrefs] = useState<DogPetPrefs>(loadDogPetPrefs);
+  const [petChaseSignal, setPetChaseSignal] = useState(0);
+  const [hasDogAlert, setHasDogAlert] = useState(false);
+  const logicGraphDock = useLogicGraphDockState();
+  const updateCatPetPrefs = useCallback(
+    (updater: (prev: CatPetPrefs) => CatPetPrefs) => {
+      setCatPetPrefs((prev) => {
+        const next = updater(prev);
+        saveCatPetPrefs(next);
+        return next;
+      });
+    },
+    [],
+  );
+  const updateDogPetPrefs = useCallback(
+    (updater: (prev: DogPetPrefs) => DogPetPrefs) => {
+      setDogPetPrefs((prev) => {
+        const next = updater(prev);
+        saveDogPetPrefs(next);
+        return next;
+      });
+    },
+    [],
+  );
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (key === 'k') {
+          event.preventDefault();
+          updateCatPetPrefs((prev) => ({ ...prev, enabled: !prev.enabled }));
+        } else if (key === 'd') {
+          event.preventDefault();
+          updateDogPetPrefs((prev) => ({ ...prev, enabled: !prev.enabled }));
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [updateCatPetPrefs, updateDogPetPrefs]);
   const onKnowledgeSidebarLayoutChange = useCallback(
     (width: number, collapsed: boolean) => {
       setKnowledgeSidebarWidth(width);
@@ -7324,10 +7376,258 @@ function AppContent() {
     previewDocumentPath !== null &&
     previewDocumentPath === editorDraft.relativePath;
 
+  const agentWorkspaceContext: AgentWorkspaceContextSnapshot = (() => {
+    const visibleNonAgentWorkspaces: ActiveWorkspace[] = [];
+    if (activeWorkspace !== 'agent') {
+      visibleNonAgentWorkspaces.push(activeWorkspace);
+    }
+    if (
+      effectiveSecondaryWorkspace &&
+      effectiveSecondaryWorkspace !== 'agent' &&
+      effectiveSecondaryWorkspace !== activeWorkspace
+    ) {
+      visibleNonAgentWorkspaces.push(effectiveSecondaryWorkspace);
+    }
+    const targetWorkspace: ActiveWorkspace | null = universalSplitActive
+      ? activeWorkspace !== 'agent'
+        ? activeWorkspace
+        : effectiveSecondaryWorkspace && effectiveSecondaryWorkspace !== 'agent'
+          ? effectiveSecondaryWorkspace
+          : null
+      : activeWorkspace !== 'agent'
+        ? activeWorkspace
+        : null;
+    const targetPosition: AgentWorkspaceContextSnapshot['targetPosition'] =
+      !targetWorkspace
+        ? 'none'
+        : !universalSplitActive
+          ? 'main'
+          : targetWorkspace === activeWorkspace
+            ? 'left'
+            : 'right';
+
+    const focusedKnowledgeDoc = knowledgeSplit.focusedDocument;
+    const activeKnowledgeDocInfo = focusedKnowledgeDoc
+      ? {
+          title: focusedKnowledgeDoc.title,
+          relativePath: focusedKnowledgeDoc.relativePath ?? null,
+          category: focusedKnowledgeDoc.category || '我的笔记',
+          charCount: focusedKnowledgeDoc.source.length,
+          lineCount: focusedKnowledgeDoc.source
+            ? focusedKnowledgeDoc.source.split(/\r?\n/).length
+            : 0,
+          openTabs: knowledgeSplit.splitState.tabs.map((tab) => ({
+            title: tab.title,
+            relativePath: tab.path,
+            active: tab.path === focusedKnowledgeDoc.relativePath,
+          })),
+        }
+      : null;
+
+    const targetSubView: AgentWorkspaceSubView = (() => {
+      if (targetWorkspace === 'knowledge') {
+        return focusedKnowledgeDoc &&
+          !knowledgeSplit.splitState.showHomeOverview
+          ? 'doc'
+          : 'overview';
+      }
+      if (targetWorkspace === 'mindmap') return 'mindmap';
+      if (targetWorkspace === 'lab') {
+        return activeLabTabSnapshot?.mode === 'er' ? 'er' : 'notebook';
+      }
+      if (targetWorkspace === 'reader') {
+        if (pdfBookReader) return 'pdf';
+        if (epubReader) return 'epub';
+        return 'shelf';
+      }
+      if (targetWorkspace === 'terminal') return 'shell';
+      return 'default';
+    })();
+
+    return {
+      primaryWorkspace: activeWorkspace,
+      secondaryWorkspace: effectiveSecondaryWorkspace,
+      splitActive: universalSplitActive,
+      visibleWorkspaces: visibleNonAgentWorkspaces,
+      targetWorkspace,
+      targetPosition,
+      targetSubView,
+      activeKnowledgeDoc:
+        targetWorkspace === 'knowledge' && targetSubView === 'overview'
+          ? null
+          : activeKnowledgeDocInfo,
+      activeMindmap: editorDraft.title
+        ? {
+            title: editorDraft.title,
+            relativePath: editorDraft.relativePath ?? null,
+          }
+        : null,
+      activeLab: activeLabTabSnapshot
+        ? {
+            mode: activeLabTabSnapshot.mode,
+            title: activeLabTabSnapshot.title,
+            erConnectionId: activeLabTabSnapshot.erConnectionId ?? null,
+          }
+        : null,
+      activeBook: epubReader
+        ? {
+            title: epubReader.title,
+            kind: 'epub',
+            chapterLabel: currentEpubChapter?.chapterLabel ?? null,
+          }
+        : pdfBookReader
+          ? {
+              title: pdfBookReader.title,
+              kind: 'pdf',
+              chapterLabel: null,
+            }
+          : null,
+    };
+  })();
+
+  const catPetSceneSignature = `${activeWorkspace}|${effectiveSecondaryWorkspace ?? ''}|${universalSplitActive ? 1 : 0}|${agentWorkspaceContext.targetSubView}|${knowledgeSidebarCollapsed ? 1 : 0}|${knowledgeSidebarWidth}|${libraryCollapsed ? 1 : 0}|${terminalOpen ? 1 : 0}`;
+
+  const sharedTerminalBridge: TerminalWorkspaceBridge = {
+    provider: providerSettings,
+    capabilities: agentCapabilities,
+    books: librarySnapshot?.books ?? [],
+    documents: librarySnapshot?.documents ?? [],
+    renderMarkdownPreview: renderDocumentPreview,
+    activeDocument: effectiveActiveDoc
+      ? {
+          title: effectiveActiveDoc.title,
+          relativePath: effectiveActiveDoc.relativePath ?? null,
+          kind: effectiveActiveDoc.kind,
+        }
+      : null,
+    activeMindmapTitle: editorDraft.title,
+    workspaceContext: agentWorkspaceContext,
+    onNavigateWorkspace: (ws) => setActiveWorkspace(ws),
+    onOpenBook: (book) => void openLibraryEpub(book),
+    onOpenYouTubeVideo: (videoId, startSeconds, title) =>
+      openYouTubeVideoInPlayer(videoId, startSeconds ?? 0, title),
+    onApplyKnowledgeDocumentProposal: async (proposal) => {
+      try {
+        const ks = knowledgeSplitRef.current;
+        if (proposal.mode === 'create_copy') {
+          const title =
+            proposal.newTitle?.trim() || `${proposal.targetTitle}（副本）`;
+          const created = await ks.createNote({
+            category: proposal.targetCategory || '我的笔记',
+            title,
+            source: proposal.content,
+            split: false,
+          });
+          if (!created) {
+            return { ok: false, message: '创建知识库副本失败。' };
+          }
+          await loadLibrary(false);
+          setSaveMessage(`已在知识库新建文档「${created.title}」`);
+          return {
+            ok: true,
+            message: `已创建并打开新文档「${created.title}」（${created.relativePath}）`,
+            savedPath: created.relativePath,
+          };
+        }
+
+        const targetPath = proposal.targetRelativePath ?? ks.focusedPath;
+        if (targetPath && ks.documentsByPath[targetPath]) {
+          const existing = ks.documentsByPath[targetPath];
+          const nextSource =
+            proposal.mode === 'append'
+              ? `${existing.source.trimEnd()}\n\n${proposal.content.trimStart()}`
+              : proposal.content;
+          ks.editDoc(targetPath, nextSource);
+          const saved = await ks.saveDoc(targetPath, true);
+          await loadLibrary(false);
+          setSaveMessage(
+            saved
+              ? `已更新知识库文档「${proposal.targetTitle}」`
+              : `已写入缓冲区「${proposal.targetTitle}」`,
+          );
+          return {
+            ok: true,
+            message:
+              proposal.mode === 'append'
+                ? `已将内容追加并保存到「${proposal.targetTitle}」`
+                : `已替换并保存「${proposal.targetTitle}」正文`,
+            savedPath: targetPath,
+          };
+        }
+
+        const wb = workbench.controller.getState();
+        if (wb && wb.kind === 'doc') {
+          const nextSource =
+            proposal.mode === 'append'
+              ? `${wb.source.trimEnd()}\n\n${proposal.content.trimStart()}`
+              : proposal.content;
+          workbench.controller.edit(nextSource);
+          await workbench.controller.save({ manual: true });
+          await loadLibrary(false);
+          return {
+            ok: true,
+            message: `已保存对「${wb.title}」的修改`,
+            savedPath: wb.relativePath ?? undefined,
+          };
+        }
+        return {
+          ok: false,
+          message: '未找到目标知识库文档，请先在左侧打开对应文档。',
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          message: errorMessage(error, '写入知识库文档失败'),
+        };
+      }
+    },
+    onSaveMarkdownNote: async ({ title, category, source }) => {
+      try {
+        await libraryApi.createTextDocument({
+          kind: 'doc',
+          category: category || '代码实验',
+          title,
+          source,
+        });
+        await loadLibrary(false);
+        setSaveMessage(`已将「${title}」保存到知识库`);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    onAppendToMindmap: ({ title, markdown }) => {
+      try {
+        const currentMd = draftRef.current.markdown.trimEnd();
+        const branchLines = markdown
+          .trim()
+          .split(/\r?\n/)
+          .map((line) =>
+            line.startsWith('## ') ? `## ${title || line.slice(3)}` : line,
+          );
+        const hasH2 = branchLines.some((line) => line.startsWith('## '));
+        const appendedBlock = hasH2
+          ? branchLines.join('\n')
+          : `## ${title || '代码实验结论'}\n\n${branchLines.join('\n')}`;
+        const nextMd = `${currentMd}\n\n${appendedBlock}\n`;
+        applyMarkdownFromCanvas(nextMd, { focus: false });
+        setSaveMessage(`已将「${title}」追加到当前思维导图`);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+
+  const labUniversalSplitRight =
+    universalSplitActive && activeWorkspace === 'lab';
+  const showAppSecondaryLogicDock =
+    logicGraphDock.open && labUniversalSplitRight;
+
   return (
     <main
       ref={appShellRef}
-      className={`app-shell${isWorkspaceVisible('lab') || isWorkspaceVisible('agent') || isWorkspaceVisible('terminal') ? ' is-terminal-workspace' : ''}${universalSplitActive ? ' is-universal-split' : ''}${readerSplitActive ? ' is-reader-split' : ''}${readerKnowledgeActive ? ' is-reader-knowledge' : ''}${readerKnowledgeActive && galaxyViewActive ? ' is-reader-knowledge-wide' : ''}${isSplitDragging ? ' is-split-dragging' : ''}${isTerminalDrawerOpen ? ' is-terminal-open' : ''}${terminalRightActive ? ' is-terminal-right' : ''}${isKnowledgeSurface ? ' is-knowledge-surface' : ''}`}
+      className={`app-shell${isWorkspaceVisible('lab') || isWorkspaceVisible('agent') || isWorkspaceVisible('terminal') ? ' is-terminal-workspace' : ''}${universalSplitActive ? ' is-universal-split' : ''}${showAppSecondaryLogicDock ? ' is-lg-secondary-bottom' : ''}${readerSplitActive ? ' is-reader-split' : ''}${readerKnowledgeActive ? ' is-reader-knowledge' : ''}${readerKnowledgeActive && galaxyViewActive ? ' is-reader-knowledge-wide' : ''}${isSplitDragging ? ' is-split-dragging' : ''}${isTerminalDrawerOpen ? ' is-terminal-open' : ''}${terminalRightActive ? ' is-terminal-right' : ''}${isKnowledgeSurface ? ' is-knowledge-surface' : ''}`}
       data-theme={theme}
       data-map-style={mindmapStyle}
       data-sync-preview-media={
@@ -7336,6 +7636,7 @@ function AppContent() {
       style={
         {
           ...readerSplitStyle,
+          '--lg-app-bottom-pct': `${logicGraphDock.splitBottomPct}%`,
           '--terminal-height': `${terminalHeight}px`,
           '--terminal-width': `${terminalWidth}px`,
           '--terminal-side-width': `${terminalSideWidth}px`,
@@ -7850,6 +8151,14 @@ function AppContent() {
           />
         </div>
         <div className="topbar-actions">
+          <PetTopbarMenu
+            catPrefs={catPetPrefs}
+            dogPrefs={dogPetPrefs}
+            onUpdateCatPrefs={updateCatPetPrefs}
+            onUpdateDogPrefs={updateDogPetPrefs}
+            onTriggerChase={() => setPetChaseSignal((n) => n + 1)}
+            hasDogAlert={hasDogAlert}
+          />
           <button
             type="button"
             className="theme-toggle-button"
@@ -9666,248 +9975,6 @@ function AppContent() {
       </section>
 
       {(() => {
-        const visibleNonAgentWorkspaces: ActiveWorkspace[] = [];
-        if (activeWorkspace !== 'agent') {
-          visibleNonAgentWorkspaces.push(activeWorkspace);
-        }
-        if (
-          effectiveSecondaryWorkspace &&
-          effectiveSecondaryWorkspace !== 'agent' &&
-          effectiveSecondaryWorkspace !== activeWorkspace
-        ) {
-          visibleNonAgentWorkspaces.push(effectiveSecondaryWorkspace);
-        }
-        const targetWorkspace: ActiveWorkspace | null = universalSplitActive
-          ? activeWorkspace !== 'agent'
-            ? activeWorkspace
-            : effectiveSecondaryWorkspace &&
-                effectiveSecondaryWorkspace !== 'agent'
-              ? effectiveSecondaryWorkspace
-              : null
-          : activeWorkspace !== 'agent'
-            ? activeWorkspace
-            : null;
-        const targetPosition: AgentWorkspaceContextSnapshot['targetPosition'] =
-          !targetWorkspace
-            ? 'none'
-            : !universalSplitActive
-              ? 'main'
-              : targetWorkspace === activeWorkspace
-                ? 'left'
-                : 'right';
-
-        const focusedKnowledgeDoc = knowledgeSplit.focusedDocument;
-        const activeKnowledgeDocInfo = focusedKnowledgeDoc
-          ? {
-              title: focusedKnowledgeDoc.title,
-              relativePath: focusedKnowledgeDoc.relativePath ?? null,
-              category: focusedKnowledgeDoc.category || '我的笔记',
-              charCount: focusedKnowledgeDoc.source.length,
-              lineCount: focusedKnowledgeDoc.source
-                ? focusedKnowledgeDoc.source.split(/\r?\n/).length
-                : 0,
-              openTabs: knowledgeSplit.splitState.tabs.map((tab) => ({
-                title: tab.title,
-                relativePath: tab.path,
-                active: tab.path === focusedKnowledgeDoc.relativePath,
-              })),
-            }
-          : null;
-
-        const targetSubView: AgentWorkspaceSubView = (() => {
-          if (targetWorkspace === 'knowledge') {
-            return focusedKnowledgeDoc &&
-              !knowledgeSplit.splitState.showHomeOverview
-              ? 'doc'
-              : 'overview';
-          }
-          if (targetWorkspace === 'mindmap') return 'mindmap';
-          if (targetWorkspace === 'lab') {
-            return activeLabTabSnapshot?.mode === 'er' ? 'er' : 'notebook';
-          }
-          if (targetWorkspace === 'reader') {
-            if (pdfBookReader) return 'pdf';
-            if (epubReader) return 'epub';
-            return 'shelf';
-          }
-          if (targetWorkspace === 'terminal') return 'shell';
-          return 'default';
-        })();
-
-        const agentWorkspaceContext: AgentWorkspaceContextSnapshot = {
-          primaryWorkspace: activeWorkspace,
-          secondaryWorkspace: effectiveSecondaryWorkspace,
-          splitActive: universalSplitActive,
-          visibleWorkspaces: visibleNonAgentWorkspaces,
-          targetWorkspace,
-          targetPosition,
-          targetSubView,
-          activeKnowledgeDoc:
-            targetWorkspace === 'knowledge' && targetSubView === 'overview'
-              ? null
-              : activeKnowledgeDocInfo,
-          activeMindmap: editorDraft.title
-            ? {
-                title: editorDraft.title,
-                relativePath: editorDraft.relativePath ?? null,
-              }
-            : null,
-          activeLab: activeLabTabSnapshot
-            ? {
-                mode: activeLabTabSnapshot.mode,
-                title: activeLabTabSnapshot.title,
-                erConnectionId: activeLabTabSnapshot.erConnectionId ?? null,
-              }
-            : null,
-          activeBook: epubReader
-            ? {
-                title: epubReader.title,
-                kind: 'epub',
-                chapterLabel: currentEpubChapter?.chapterLabel ?? null,
-              }
-            : pdfBookReader
-              ? {
-                  title: pdfBookReader.title,
-                  kind: 'pdf',
-                  chapterLabel: null,
-                }
-              : null,
-        };
-
-        const sharedTerminalBridge: TerminalWorkspaceBridge = {
-          provider: providerSettings,
-          capabilities: agentCapabilities,
-          books: librarySnapshot?.books ?? [],
-          documents: librarySnapshot?.documents ?? [],
-          renderMarkdownPreview: renderDocumentPreview,
-          activeDocument: effectiveActiveDoc
-            ? {
-                title: effectiveActiveDoc.title,
-                relativePath: effectiveActiveDoc.relativePath ?? null,
-                kind: effectiveActiveDoc.kind,
-              }
-            : null,
-          activeMindmapTitle: editorDraft.title,
-          workspaceContext: agentWorkspaceContext,
-          onNavigateWorkspace: (ws) => setActiveWorkspace(ws),
-          onOpenBook: (book) => void openLibraryEpub(book),
-          onOpenYouTubeVideo: (videoId, startSeconds, title) =>
-            openYouTubeVideoInPlayer(videoId, startSeconds ?? 0, title),
-          onApplyKnowledgeDocumentProposal: async (proposal) => {
-            try {
-              const ks = knowledgeSplitRef.current;
-              if (proposal.mode === 'create_copy') {
-                const title =
-                  proposal.newTitle?.trim() ||
-                  `${proposal.targetTitle}（副本）`;
-                const created = await ks.createNote({
-                  category: proposal.targetCategory || '我的笔记',
-                  title,
-                  source: proposal.content,
-                  split: false,
-                });
-                if (!created) {
-                  return { ok: false, message: '创建知识库副本失败。' };
-                }
-                await loadLibrary(false);
-                setSaveMessage(`已在知识库新建文档「${created.title}」`);
-                return {
-                  ok: true,
-                  message: `已创建并打开新文档「${created.title}」（${created.relativePath}）`,
-                  savedPath: created.relativePath,
-                };
-              }
-
-              const targetPath = proposal.targetRelativePath ?? ks.focusedPath;
-              if (targetPath && ks.documentsByPath[targetPath]) {
-                const existing = ks.documentsByPath[targetPath];
-                const nextSource =
-                  proposal.mode === 'append'
-                    ? `${existing.source.trimEnd()}\n\n${proposal.content.trimStart()}`
-                    : proposal.content;
-                ks.editDoc(targetPath, nextSource);
-                const saved = await ks.saveDoc(targetPath, true);
-                await loadLibrary(false);
-                setSaveMessage(
-                  saved
-                    ? `已更新知识库文档「${proposal.targetTitle}」`
-                    : `已写入缓冲区「${proposal.targetTitle}」`,
-                );
-                return {
-                  ok: true,
-                  message:
-                    proposal.mode === 'append'
-                      ? `已将内容追加并保存到「${proposal.targetTitle}」`
-                      : `已替换并保存「${proposal.targetTitle}」正文`,
-                  savedPath: targetPath,
-                };
-              }
-
-              const wb = workbench.controller.getState();
-              if (wb && wb.kind === 'doc') {
-                const nextSource =
-                  proposal.mode === 'append'
-                    ? `${wb.source.trimEnd()}\n\n${proposal.content.trimStart()}`
-                    : proposal.content;
-                workbench.controller.edit(nextSource);
-                await workbench.controller.save({ manual: true });
-                await loadLibrary(false);
-                return {
-                  ok: true,
-                  message: `已保存对「${wb.title}」的修改`,
-                  savedPath: wb.relativePath ?? undefined,
-                };
-              }
-              return {
-                ok: false,
-                message: '未找到目标知识库文档，请先在左侧打开对应文档。',
-              };
-            } catch (error) {
-              return {
-                ok: false,
-                message: errorMessage(error, '写入知识库文档失败'),
-              };
-            }
-          },
-          onSaveMarkdownNote: async ({ title, category, source }) => {
-            try {
-              await libraryApi.createTextDocument({
-                kind: 'doc',
-                category: category || '代码实验',
-                title,
-                source,
-              });
-              await loadLibrary(false);
-              setSaveMessage(`已将「${title}」保存到知识库`);
-              return true;
-            } catch {
-              return false;
-            }
-          },
-          onAppendToMindmap: ({ title, markdown }) => {
-            try {
-              const currentMd = draftRef.current.markdown.trimEnd();
-              const branchLines = markdown
-                .trim()
-                .split(/\r?\n/)
-                .map((line) =>
-                  line.startsWith('## ')
-                    ? `## ${title || line.slice(3)}`
-                    : line,
-                );
-              const hasH2 = branchLines.some((line) => line.startsWith('## '));
-              const appendedBlock = hasH2
-                ? branchLines.join('\n')
-                : `## ${title || '代码实验结论'}\n\n${branchLines.join('\n')}`;
-              const nextMd = `${currentMd}\n\n${appendedBlock}\n`;
-              applyMarkdownFromCanvas(nextMd, { focus: false });
-              setSaveMessage(`已将「${title}」追加到当前思维导图`);
-              return true;
-            } catch {
-              return false;
-            }
-          },
-        };
         const commonProps = {
           cwd: librarySnapshot?.rootPath ?? '',
           theme,
@@ -9938,6 +10005,7 @@ function AppContent() {
                       universalSplitActive &&
                       effectiveSecondaryWorkspace === 'lab'
                     }
+                    universalSplitWithLabPrimary={labUniversalSplitRight}
                     externalCodeLabPush={externalCodeLabPush}
                     onExternalCodeLabPushConsumed={(id) =>
                       setExternalCodeLabPush((curr) =>
@@ -11587,6 +11655,57 @@ function AppContent() {
         >
           <img src={codeZoomImageSrc} alt="代码块运行图表放大预览" />
         </div>
+      )}
+      {showAppSecondaryLogicDock && (
+        <div
+          className="lg-app-secondary-dock"
+          aria-label="右侧下窗口 · 代码逻辑交互图"
+        >
+          <div
+            className="lg-split-resizer-h"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="拖动调整右侧上下窗口高度"
+            onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              event.preventDefault();
+            }}
+            onPointerMove={(event) => {
+              if (!event.currentTarget.hasPointerCapture(event.pointerId))
+                return;
+              const rect = appShellRef.current?.getBoundingClientRect();
+              if (rect && rect.height > 80) {
+                const bodyBottom = rect.bottom - 29;
+                const bodyHeight = Math.max(200, bodyBottom - (rect.top + 36));
+                setLogicGraphSplitBottomPct(
+                  ((bodyBottom - event.clientY) / bodyHeight) * 100,
+                );
+              }
+            }}
+          />
+          <CodeLogicDockPanel
+            theme={theme}
+            hostSlot="app-secondary-bottom"
+            provider={sharedTerminalBridge.provider}
+          />
+        </div>
+      )}
+
+      {(catPetPrefs.enabled || dogPetPrefs.enabled) && (
+        <PetStageOverlay
+          rootRef={appShellRef}
+          catPrefs={catPetPrefs}
+          dogPrefs={dogPetPrefs}
+          onUpdateCatPrefs={updateCatPetPrefs}
+          onUpdateDogPrefs={updateDogPetPrefs}
+          workspaceContext={agentWorkspaceContext}
+          bridge={sharedTerminalBridge}
+          sceneSignature={catPetSceneSignature}
+          chaseSignal={petChaseSignal}
+          onOpenTask={openLinkedTask}
+          onOpenTaskResource={openTaskResource}
+          onDogAlertPresenceChange={setHasDogAlert}
+        />
       )}
     </main>
   );

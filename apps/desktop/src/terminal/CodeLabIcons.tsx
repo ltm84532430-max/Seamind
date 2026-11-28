@@ -223,3 +223,57 @@ export function LabFolderIcon({ size = 12, ...rest }: IconProps) {
     </svg>
   );
 }
+
+export function LabLockIcon({ size = 11, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, rest)}>
+      <rect x="3.5" y="7.2" width="9" height="6.3" rx="1.2" />
+      <path d="M5.5 7.2V5.3a2.5 2.5 0 0 1 5 0v1.9" />
+    </svg>
+  );
+}
+
+export function LabSearchIcon({ size = 12, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, rest)}>
+      <circle cx="7.2" cy="7.2" r="4.2" />
+      <path d="m10.4 10.4 3 3" />
+    </svg>
+  );
+}
+
+export function LabPinIcon({ size = 12, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, rest)}>
+      <path d="M5.5 3h5l-.8 4.2 1.8 1.6v1.2H4.5V8.8l1.8-1.6L5.5 3Z" />
+      <path d="M8 10v3.6" />
+    </svg>
+  );
+}
+
+export function LabDownloadIcon({ size = 12, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, rest)}>
+      <path d="M8 2.8v7.2M5.2 7.4 8 10.2l2.8-2.8M3 12.8h10" />
+    </svg>
+  );
+}
+
+export function LabExpandIcon({ size = 12, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, rest)}>
+      <path d="M9.8 2.6h3.6v3.6M6.2 13.4H2.6V9.8M13.4 2.6 9.2 6.8M2.6 13.4l4.2-4.2" />
+    </svg>
+  );
+}
+
+export function LabGraphIcon({ size = 12, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, rest)}>
+      <rect x="2.2" y="2.4" width="4.4" height="3.2" rx="0.8" />
+      <rect x="9.4" y="2.4" width="4.4" height="3.2" rx="0.8" />
+      <rect x="5.8" y="10.4" width="4.4" height="3.2" rx="0.8" />
+      <path d="M4.4 5.6v1.8h7.2V5.6M8 7.4v3" />
+    </svg>
+  );
+}

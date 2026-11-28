@@ -1,0 +1,1500 @@
+/* ==========================================================================
+   Seamind In-App Cat Agent Pet (Phase 1: HD Vector Cat & CSS Boundary Physics)
+   Strictly flat CSS — zero nested style rules.
+   ========================================================================== */
+
+.cat-pet-root {
+  --cat-bg: #ffffff;
+  --cat-surface: #f8fafc;
+  --cat-border: #d5dce4;
+  --cat-ink: #0f172a;
+  --cat-muted: #64748b;
+  --cat-accent: #2563eb;
+  --cat-accent-soft: color-mix(in srgb, var(--cat-accent) 12%, transparent);
+  --cat-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  --cat-sketch-fill: #f8fafc;
+  --cat-sketch-shade: #e8edf3;
+  --cat-sketch-ink: #1e293b;
+  --cat-sketch-ear: #dfa2ad;
+  --cat-sketch-iris: #2563eb;
+  --pet-cat-w: 45px;
+  --pet-cat-h: 36px;
+  --pet-cat-sprite-w: 48px;
+  --pet-cat-sprite-h: 39px;
+  --pet-cat-shadow-w: 31px;
+  --pet-dog-w: 50px;
+  --pet-dog-h: 41px;
+  --pet-dog-sprite-w: 52px;
+  --pet-dog-sprite-h: 42px;
+  --pet-dog-shadow-w: 35px;
+
+  position: fixed;
+  inset: 0;
+  z-index: 940;
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+}
+
+.app-shell[data-theme='dark'] .cat-pet-root {
+  --cat-bg: #141a22;
+  --cat-surface: #1b2430;
+  --cat-border: #2e3b4c;
+  --cat-ink: #e6edf3;
+  --cat-muted: #8b98a8;
+  --cat-accent: #60a5fa;
+  --cat-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  --cat-sketch-fill: #1b2430;
+  --cat-sketch-shade: #243040;
+  --cat-sketch-ink: #d4dde6;
+  --cat-sketch-ear: #d18a98;
+  --cat-sketch-iris: #60a5fa;
+}
+
+.app-shell[data-theme='navy'] .cat-pet-root {
+  --cat-bg: #101d34;
+  --cat-surface: #162845;
+  --cat-border: #25406b;
+  --cat-ink: #e5f0fd;
+  --cat-muted: #8ca9ce;
+  --cat-accent: #60a5fa;
+  --cat-shadow: 0 14px 36px rgba(0, 5, 16, 0.55);
+  --cat-sketch-fill: #12213a;
+  --cat-sketch-shade: #1a2f52;
+  --cat-sketch-ink: #d7e7fb;
+  --cat-sketch-ear: #df99a8;
+  --cat-sketch-iris: #60a5fa;
+}
+
+.app-shell[data-theme='purple'] .cat-pet-root {
+  --cat-bg: #1a122d;
+  --cat-surface: #23183d;
+  --cat-border: #3a2961;
+  --cat-ink: #f1eaff;
+  --cat-muted: #ac99cb;
+  --cat-accent: #7aa7ff;
+  --cat-shadow: 0 14px 36px rgba(6, 2, 16, 0.56);
+  --cat-sketch-fill: #1f1535;
+  --cat-sketch-shade: #2b1e48;
+  --cat-sketch-ink: #e8ddff;
+  --cat-sketch-ear: #e39bb2;
+  --cat-sketch-iris: #7aa7ff;
+}
+
+/* Grounded soft contact shadow */
+.cat-pet-shadow {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: var(--pet-cat-shadow-w, 30px);
+  height: 6px;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(15, 23, 42, 0.36) 0%,
+    rgba(15, 23, 42, 0) 74%
+  );
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* Cat Actor Container (60fps transform target) */
+.cat-pet-actor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: var(--pet-cat-w, 45px);
+  height: var(--pet-cat-h, 36px);
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  will-change: transform;
+  outline: none;
+}
+
+.cat-pet-actor.is-held {
+  cursor: grabbing;
+}
+
+.cat-pet-actor:focus-visible .cat-pet-sprite-wrap {
+  filter: drop-shadow(0 0 0.5px var(--cat-accent))
+    drop-shadow(0 0 5px var(--cat-accent));
+}
+
+.cat-pet-sprite-wrap {
+  width: var(--pet-cat-sprite-w, 48px);
+  height: var(--pet-cat-sprite-h, 40px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  margin-left: -1.5px;
+  margin-top: -2px;
+  transform-origin: 50% 94%;
+  will-change: transform;
+  filter: drop-shadow(0 1.5px 3px rgba(15, 23, 42, 0.16));
+}
+
+.cat-svg {
+  display: block;
+  overflow: visible;
+}
+
+/* Subtle procedural SVG micro-animations */
+.cat-tail-group {
+  transform-origin: 36px 74px;
+  animation: cat-tail-sway 2.8s ease-in-out infinite;
+}
+
+.cat-svg.is-crouch .cat-tail-group {
+  animation: cat-tail-twitch 0.34s ease-in-out infinite;
+}
+
+.cat-svg.is-walk .cat-leg-back-near {
+  transform-origin: 48px 72px;
+  animation: cat-leg-swing-a 0.38s ease-in-out infinite;
+}
+
+.cat-svg.is-walk .cat-leg-front-near {
+  transform-origin: 74px 68px;
+  animation: cat-leg-swing-b 0.38s ease-in-out infinite;
+}
+
+.cat-svg.is-walk .cat-leg-back-far {
+  transform-origin: 42px 72px;
+  animation: cat-leg-swing-b 0.38s ease-in-out infinite;
+}
+
+.cat-svg.is-walk .cat-leg-front-far {
+  transform-origin: 70px 70px;
+  animation: cat-leg-swing-a 0.38s ease-in-out infinite;
+}
+
+.cat-paw-tap {
+  transform-origin: 78px 64px;
+  animation: cat-paw-tap-anim 0.44s ease-in-out infinite;
+}
+
+.cat-paw-groom {
+  transform-origin: 72px 68px;
+  animation: cat-paw-groom-anim 0.72s ease-in-out infinite;
+}
+
+.cat-held-legs {
+  transform-origin: 60px 75px;
+  animation: cat-held-dangle 0.55s ease-in-out infinite;
+}
+
+.cat-sleep-breath {
+  transform-origin: 58px 84px;
+  animation: cat-sleep-breathe 3.4s ease-in-out infinite;
+}
+
+.cat-sleep-zzz {
+  animation: cat-zzz-float 2.6s ease-in-out infinite;
+}
+
+.cat-pet-heart {
+  transform-origin: 98px 22px;
+  animation: cat-heart-rise 1.4s ease-out infinite;
+}
+
+.cat-wall-mark {
+  animation: cat-mark-pop 0.8s ease-in-out infinite;
+}
+
+.cat-working-paws {
+  transform-origin: 86px 76px;
+  animation: cat-working-type 0.42s ease-in-out infinite;
+}
+
+.cat-working-sparkles {
+  animation: cat-sparkle-pulse 1.2s ease-in-out infinite;
+}
+
+.cat-alert-badge {
+  transform-origin: 106px 18px;
+  animation: cat-alert-bob 1.1s ease-in-out infinite;
+}
+
+/* New Chibi Cat Micro-Animations (100% GPU-Composited, Flat CSS) */
+.cat-idle-breath {
+  transform-origin: 60px 90px;
+  animation: cat-idle-breathe 3.3s ease-in-out infinite;
+}
+
+.cat-walk-bob {
+  transform-origin: 60px 90px;
+  animation: cat-walk-bob-anim 0.38s ease-in-out infinite;
+}
+
+.cat-ear-left {
+  transform-origin: -10px -13px;
+  animation: cat-ear-flick-l 4.7s ease-in-out infinite;
+}
+
+.cat-ear-right {
+  transform-origin: 10px -13px;
+  animation: cat-ear-flick-r 6.1s ease-in-out 1.4s infinite;
+}
+
+.cat-tail-group.is-loaf-tail {
+  transform-origin: 28px 84px;
+  animation: cat-tail-sway 3.9s ease-in-out infinite;
+}
+
+.cat-tail-group.is-twitch-tail {
+  transform-origin: 28px 75px;
+  animation: cat-tail-twitch 0.28s ease-in-out infinite;
+}
+
+.cat-tail-group.is-fast-tail {
+  transform-origin: 34px 72px;
+  animation: cat-tail-twitch 0.24s ease-in-out infinite;
+}
+
+.cat-tail-group.is-stretch-tail {
+  transform-origin: 30px 56px;
+  animation: cat-tail-sway 1.1s ease-in-out infinite;
+}
+
+.cat-stretch-body {
+  transform-origin: 64px 89px;
+  animation: cat-stretch-pulse 1.8s ease-in-out infinite;
+}
+
+.cat-pounce-rump {
+  transform-origin: 54px 86px;
+  animation: cat-pounce-wiggle 0.26s ease-in-out infinite;
+}
+
+.cat-knead-paw-a {
+  transform-origin: 70px 87px;
+  animation: cat-knead-press 0.56s ease-in-out infinite;
+}
+
+.cat-knead-paw-b {
+  transform-origin: 82px 87px;
+  animation: cat-knead-press 0.56s ease-in-out 0.28s infinite;
+}
+
+.cat-yawn-mouth {
+  transform-origin: 3.5px 10.2px;
+  animation: cat-yawn-pulse 1.5s ease-in-out infinite;
+}
+
+.cat-spin-body {
+  transform-origin: 60px 88px;
+  animation: cat-spin-hop 0.44s ease-in-out infinite;
+}
+
+@keyframes cat-idle-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.012, 0.986);
+  }
+}
+
+@keyframes cat-walk-bob-anim {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes cat-ear-flick-l {
+  0%,
+  88%,
+  100% {
+    transform: rotate(0deg);
+  }
+  92% {
+    transform: rotate(-10deg);
+  }
+  96% {
+    transform: rotate(4deg);
+  }
+}
+
+@keyframes cat-ear-flick-r {
+  0%,
+  90%,
+  100% {
+    transform: rotate(0deg);
+  }
+  94% {
+    transform: rotate(9deg);
+  }
+  97% {
+    transform: rotate(-3deg);
+  }
+}
+
+@keyframes cat-stretch-pulse {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  45%,
+  65% {
+    transform: scale(1.06, 0.94);
+  }
+}
+
+@keyframes cat-pounce-wiggle {
+  0%,
+  100% {
+    transform: translateX(0px) rotate(-2.5deg);
+  }
+  50% {
+    transform: translateX(-2px) rotate(2.5deg);
+  }
+}
+
+@keyframes cat-knead-press {
+  0%,
+  100% {
+    transform: translateY(0px) scaleY(1);
+  }
+  50% {
+    transform: translateY(-3px) scaleY(0.92);
+  }
+}
+
+@keyframes cat-yawn-pulse {
+  0%,
+  100% {
+    transform: scale(0.72);
+  }
+  40%,
+  70% {
+    transform: scale(1.14);
+  }
+}
+
+@keyframes cat-spin-hop {
+  0%,
+  100% {
+    transform: translateY(0px) scaleX(1);
+  }
+  25% {
+    transform: translateY(-5px) scaleX(0.92);
+  }
+  50% {
+    transform: translateY(0px) scaleX(-1);
+  }
+  75% {
+    transform: translateY(-5px) scaleX(-0.92);
+  }
+}
+
+@keyframes cat-working-type {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes cat-sparkle-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes cat-alert-bob {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+/* Status pill badge attached to cat while working or unread in background */
+.cat-pet-status-pill {
+  position: absolute;
+  top: -5px;
+  right: -3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  border: 1.5px solid var(--cat-bg);
+  background: var(--cat-accent);
+  color: #ffffff;
+  font: 700 9.5px/12px var(--mono);
+  text-align: center;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.22);
+  pointer-events: none;
+}
+
+.cat-pet-status-pill.is-busy {
+  background: #d9822b;
+  animation: cat-sparkle-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes cat-tail-sway {
+  0%,
+  100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(9deg);
+  }
+}
+
+@keyframes cat-tail-twitch {
+  0%,
+  100% {
+    transform: rotate(-10deg);
+  }
+  50% {
+    transform: rotate(10deg);
+  }
+}
+
+@keyframes cat-leg-swing-a {
+  0%,
+  100% {
+    transform: rotate(16deg);
+  }
+  50% {
+    transform: rotate(-16deg);
+  }
+}
+
+@keyframes cat-leg-swing-b {
+  0%,
+  100% {
+    transform: rotate(-16deg);
+  }
+  50% {
+    transform: rotate(16deg);
+  }
+}
+
+@keyframes cat-paw-tap-anim {
+  0%,
+  100% {
+    transform: rotate(0deg) translateX(0px);
+  }
+  50% {
+    transform: rotate(-18deg) translateX(2px);
+  }
+}
+
+@keyframes cat-paw-groom-anim {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-16deg);
+  }
+}
+
+@keyframes cat-held-dangle {
+  0%,
+  100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes cat-sleep-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.02, 0.96);
+  }
+}
+
+@keyframes cat-zzz-float {
+  0% {
+    opacity: 0.2;
+    transform: translate(0, 4px);
+  }
+  50% {
+    opacity: 0.9;
+    transform: translate(2px, -2px);
+  }
+  100% {
+    opacity: 0.15;
+    transform: translate(4px, -7px);
+  }
+}
+
+@keyframes cat-heart-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.75);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.9);
+  }
+}
+
+@keyframes cat-mark-pop {
+  0%,
+  100% {
+    transform: translateY(0px);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+/* Tiny status whisper floating above the cat */
+.cat-pet-whisper {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 4px);
+  transform: translateX(-50%);
+  padding: 2.5px 7px;
+  border: 1px solid var(--cat-border);
+  border-radius: 999px;
+  background: var(--cat-bg);
+  color: var(--cat-ink);
+  font: 500 10px/1.3 var(--ui-font);
+  white-space: nowrap;
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);
+  pointer-events: none;
+}
+
+/* Interactive Control Popover */
+.cat-pet-popover {
+  position: fixed;
+  width: 316px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--cat-border);
+  border-radius: 10px;
+  background: var(--cat-bg);
+  color: var(--cat-ink);
+  font-family: var(--ui-font);
+  box-shadow: var(--cat-shadow);
+  pointer-events: auto;
+  z-index: 950;
+}
+
+.cat-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cat-popover-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.cat-popover-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cat-accent);
+}
+
+.cat-popover-state-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--cat-surface);
+  color: var(--cat-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.cat-popover-close {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cat-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cat-popover-close:hover {
+  background: var(--cat-surface);
+  color: var(--cat-ink);
+}
+
+.cat-popover-context-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--cat-border);
+  border-radius: 6px;
+  background: var(--cat-surface);
+  font-size: 11.5px;
+}
+
+.cat-popover-focus-badge {
+  color: var(--cat-accent);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cat-popover-collider-meta {
+  flex: none;
+  color: var(--cat-muted);
+  font: 400 10.5px var(--mono);
+}
+
+.cat-popover-quick-bar {
+  display: flex;
+  gap: 6px;
+}
+
+.cat-popover-action-btn {
+  flex: 1 1 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--cat-border);
+  border-radius: 6px;
+  background: var(--cat-surface);
+  color: var(--cat-ink);
+  font: 500 11.5px var(--ui-font);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cat-popover-action-btn:hover {
+  border-color: var(--cat-accent);
+  color: var(--cat-accent);
+}
+
+.cat-popover-action-btn.is-accent {
+  border-color: var(--cat-accent);
+  background: var(--cat-accent);
+  color: #ffffff;
+}
+
+.cat-popover-action-btn.is-accent:hover {
+  filter: brightness(1.06);
+  color: #ffffff;
+}
+
+.cat-popover-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cat-popover-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--cat-muted);
+}
+
+.cat-popover-section-head small {
+  font-size: 10.5px;
+  color: var(--cat-accent);
+}
+
+.cat-popover-seg-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.cat-popover-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--cat-border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cat-muted);
+  font: 500 11px var(--ui-font);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cat-popover-chip:hover {
+  color: var(--cat-ink);
+  background: var(--cat-surface);
+}
+
+.cat-popover-chip.is-active {
+  border-color: var(--cat-accent);
+  background: var(--cat-accent-soft);
+  color: var(--cat-accent);
+}
+
+.cat-skin-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+}
+
+.cat-popover-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.cat-popover-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--cat-muted);
+  cursor: pointer;
+}
+
+.cat-popover-toggle input {
+  accent-color: var(--cat-accent);
+}
+
+.cat-popover-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cat-border);
+}
+
+.cat-popover-phase-hint {
+  font-size: 10.5px;
+  color: var(--cat-muted);
+  line-height: 1.35;
+}
+
+.cat-popover-link-btn {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--cat-border);
+  border-radius: 5px;
+  background: var(--cat-surface);
+  color: var(--cat-ink);
+  font: 500 11px var(--ui-font);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cat-popover-link-btn:hover {
+  border-color: var(--cat-accent);
+  color: var(--cat-accent);
+}
+
+/* Right-click Context Menu */
+.cat-pet-context-menu {
+  position: fixed;
+  min-width: 176px;
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  border: 1px solid var(--cat-border);
+  border-radius: 8px;
+  background: var(--cat-bg);
+  box-shadow: var(--cat-shadow);
+  pointer-events: auto;
+  z-index: 960;
+}
+
+.cat-pet-context-menu button {
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cat-ink);
+  font: 400 12px var(--ui-font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cat-pet-context-menu button:hover {
+  background: var(--cat-surface);
+  color: var(--cat-accent);
+}
+
+.cat-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--cat-border);
+}
+
+/* Optional CSS Collider Debug Lines */
+.cat-debug-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 935;
+}
+
+.cat-debug-wall {
+  position: fixed;
+  width: 2px;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(239, 108, 77, 0.85) 0 6px,
+    transparent 6px 11px
+  );
+}
+
+.cat-debug-ledge {
+  position: fixed;
+  height: 2px;
+  background: repeating-linear-gradient(
+    to right,
+    rgba(61, 168, 126, 0.85) 0 6px,
+    transparent 6px 11px
+  );
+}
+
+.cat-debug-tag {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(15, 23, 30, 0.78);
+  color: #ffffff;
+  font: 500 10px var(--mono);
+  white-space: nowrap;
+}
+
+/* Topbar Cat Toggle Button */
+.cat-pet-topbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    color 0.14s ease,
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.cat-pet-topbar-btn:hover {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 28%, var(--line));
+}
+
+.cat-pet-topbar-btn.is-active {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+/* ==========================================================================
+   Phase 2: Floating Cat Agent Companion Bubble (Strictly flat CSS)
+   ========================================================================== */
+
+.cat-agent-bubble {
+  width: 404px;
+  max-width: calc(100vw - 24px);
+  max-height: min(560px, calc(100vh - 68px));
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  user-select: text;
+}
+
+.cat-bubble-drag-head {
+  padding: 9px 10px 8px 12px;
+  border-bottom: 1px solid var(--cat-border);
+  background: var(--cat-surface);
+  cursor: move;
+  user-select: none;
+}
+
+.cat-popover-dot.is-busy {
+  background: #d9822b;
+  animation: cat-sparkle-pulse 1s ease-in-out infinite;
+}
+
+.cat-bubble-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cat-bubble-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cat-muted);
+  cursor: pointer;
+}
+
+.cat-bubble-icon-btn:hover {
+  background: var(--cat-bg);
+  color: var(--cat-ink);
+}
+
+.cat-bubble-icon-btn.is-active {
+  border-color: var(--cat-accent);
+  background: var(--cat-accent-soft);
+  color: var(--cat-accent);
+}
+
+.cat-bubble-text-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--cat-border);
+  border-radius: 5px;
+  background: var(--cat-bg);
+  color: var(--cat-muted);
+  font: 500 11px var(--ui-font);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cat-bubble-text-btn:hover:not(:disabled) {
+  border-color: var(--cat-accent);
+  color: var(--cat-accent);
+}
+
+.cat-bubble-text-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cat-agent-bubble .cat-popover-context-row {
+  border: 0;
+  border-bottom: 1px solid var(--cat-border);
+  border-radius: 0;
+  padding: 6px 12px;
+  background: var(--cat-bg);
+}
+
+.cat-bubble-scope-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  max-width: 235px;
+  padding: 0 8px;
+  border: 1px solid var(--cat-border);
+  border-radius: 999px;
+  background: var(--cat-surface);
+  color: var(--cat-muted);
+  font: 500 11px var(--ui-font);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cat-bubble-scope-btn.is-focused {
+  border-color: color-mix(in srgb, var(--cat-accent) 44%, var(--cat-border));
+  background: var(--cat-accent-soft);
+  color: var(--cat-accent);
+}
+
+.cat-bubble-scope-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  background: currentColor;
+}
+
+.cat-bubble-settings-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--cat-border);
+  background: var(--cat-surface);
+  user-select: none;
+}
+
+.cat-bubble-stream {
+  flex: 1 1 auto;
+  min-height: 150px;
+  max-height: 330px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  background: var(--cat-bg);
+}
+
+.cat-bubble-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cat-bubble-empty-lead {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--cat-muted);
+}
+
+.cat-bubble-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cat-bubble-quick-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 8px 9px;
+  border: 1px solid var(--cat-border);
+  border-radius: 7px;
+  background: var(--cat-surface);
+  color: var(--cat-ink);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.cat-bubble-quick-card:hover:not(:disabled) {
+  border-color: var(--cat-accent);
+  background: var(--cat-accent-soft);
+}
+
+.cat-bubble-quick-card strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cat-ink);
+}
+
+.cat-bubble-quick-card span {
+  font-size: 10.5px;
+  line-height: 1.38;
+  color: var(--cat-muted);
+}
+
+.cat-bubble-turns {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cat-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--cat-border) 65%, transparent);
+}
+
+.cat-turn:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.cat-turn-user {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--cat-surface);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--cat-ink);
+}
+
+.cat-turn-user-glyph {
+  font: 700 12px var(--mono);
+  color: var(--cat-accent);
+  flex: none;
+}
+
+.cat-turn-user-text {
+  word-break: break-word;
+}
+
+.cat-turn-steps {
+  border: 1px solid var(--cat-border);
+  border-radius: 6px;
+  background: var(--cat-surface);
+  overflow: hidden;
+}
+
+.cat-turn-steps-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--cat-muted);
+  font: 500 11px var(--ui-font);
+  cursor: pointer;
+}
+
+.cat-turn-steps-toggle:hover {
+  color: var(--cat-ink);
+}
+
+.cat-turn-steps-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 8px 6px;
+  border-top: 1px solid var(--cat-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cat-turn-step {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.cat-turn-step-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--cat-accent);
+  align-self: center;
+}
+
+.cat-turn-step.is-running .cat-turn-step-dot {
+  background: #d9822b;
+}
+
+.cat-turn-step.is-failed .cat-turn-step-dot {
+  background: #d9534f;
+}
+
+.cat-turn-step-label {
+  flex: none;
+  font-weight: 600;
+  color: var(--cat-ink);
+}
+
+.cat-turn-step-summary {
+  color: var(--cat-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cat-turn-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--cat-muted);
+  padding: 2px 2px;
+}
+
+.cat-thinking-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cat-accent);
+  animation: cat-sparkle-pulse 1s ease-in-out infinite;
+}
+
+.cat-turn-reply {
+  font-size: 12.5px;
+  line-height: 1.62;
+  color: var(--cat-ink);
+  min-width: 0;
+}
+
+.cat-turn-reply .ag-assistant-block {
+  font-size: 12.5px;
+  line-height: 1.62;
+}
+
+.cat-turn-reply .tui-prose p {
+  margin: 0 0 6px;
+}
+
+.cat-turn-reply .tui-prose h1,
+.cat-turn-reply .tui-prose h2,
+.cat-turn-reply .tui-prose h3 {
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+
+.cat-turn-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid rgba(217, 83, 79, 0.45);
+  border-radius: 6px;
+  background: rgba(217, 83, 79, 0.09);
+  color: #e06c68;
+  font-size: 11.5px;
+}
+
+.cat-turn-approval {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, #d9822b 42%, var(--cat-border));
+  border-left: 3px solid #d9822b;
+  border-radius: 6px;
+  background: var(--cat-surface);
+}
+
+.cat-turn-approval-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--cat-ink);
+}
+
+.cat-approval-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(217, 130, 43, 0.16);
+  color: #d9822b;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.cat-turn-approval-reason {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--cat-muted);
+}
+
+.cat-turn-approval-pre {
+  margin: 0;
+  padding: 7px 8px;
+  max-height: 140px;
+  overflow: auto;
+  border: 1px solid var(--cat-border);
+  border-radius: 5px;
+  background: var(--cat-bg);
+  color: var(--cat-ink);
+  font: 400 11px/1.45 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cat-turn-approval-err {
+  margin: 0;
+  font-size: 11px;
+  color: #e06c68;
+}
+
+.cat-turn-approval-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cat-turn-resolved {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--cat-accent);
+}
+
+.cat-turn-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 400 10.5px var(--mono);
+  color: var(--cat-muted);
+}
+
+.cat-turn-foot-btns {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.cat-bubble-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--cat-border);
+  background: var(--cat-surface);
+}
+
+.cat-bubble-chip-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cat-bubble-ctx-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 21px;
+  padding: 0 7px;
+  border: 1px solid var(--cat-border);
+  border-radius: 999px;
+  background: var(--cat-bg);
+  color: var(--cat-muted);
+  font: 500 10.5px var(--mono);
+  cursor: pointer;
+}
+
+.cat-bubble-ctx-pill small {
+  font-family: var(--ui-font);
+  font-size: 10.5px;
+  opacity: 0.85;
+}
+
+.cat-bubble-ctx-pill:hover:not(:disabled) {
+  border-color: var(--cat-accent);
+  color: var(--cat-accent);
+}
+
+.cat-bubble-ctx-pill.is-prompt {
+  font-family: var(--ui-font);
+  border-color: color-mix(in srgb, var(--cat-accent) 34%, var(--cat-border));
+  color: var(--cat-accent);
+  background: var(--cat-accent-soft);
+}
+
+.cat-bubble-input-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--cat-border);
+  border-radius: 8px;
+  background: var(--cat-bg);
+}
+
+.cat-bubble-input-box:focus-within {
+  border-color: var(--cat-accent);
+}
+
+.cat-bubble-textarea {
+  flex: 1 1 0;
+  min-width: 0;
+  max-height: 92px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--cat-ink);
+  font: 400 12.5px/1.5 var(--ui-font);
+  resize: none;
+  outline: none;
+}
+
+.cat-bubble-send-btn {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--cat-accent);
+  border-radius: 6px;
+  background: var(--cat-accent);
+  color: #ffffff;
+  font: 500 11.5px var(--ui-font);
+  cursor: pointer;
+}
+
+.cat-bubble-send-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.cat-bubble-send-btn.is-stop {
+  border-color: #c94743;
+  background: #c94743;
+}
+
+/* Compact Right-Click Fun Action Quick-Row (Shared by Hajimi & Hajiwang) */
+.pet-menu-quick-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 4px 2px;
+}
+
+.cat-pet-context-menu .pet-menu-quick-chip {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 3px;
+  justify-content: center;
+  border: 1px solid var(--cat-border);
+  border-radius: 5px;
+  background: var(--cat-surface);
+  color: var(--cat-ink);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.cat-pet-context-menu .pet-menu-quick-chip:hover {
+  border-color: var(--cat-accent);
+  background: var(--cat-accent-soft);
+  color: var(--cat-accent);
+}

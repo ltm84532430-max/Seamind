@@ -1,4 +1,5 @@
 import type { TerminalCodeLabLanguage } from './terminal-types';
+import { cascadeDeleteLogicGraphForFile } from './logic-graph/persistence/logic-graph-store';
 import type {
   DataColumnInfo,
   DataDbCustomType,
@@ -1220,6 +1221,8 @@ export function deleteCodeLabFile(fileId: string): CodeLabSavedFile[] {
   const current = loadCodeLabCollection();
   const next = current.filter((item) => item.id !== fileId);
   saveCodeLabCollection(next);
+  // Foreign-key cascade: bound Code Logic Graph disappears atomically with its source file
+  cascadeDeleteLogicGraphForFile(fileId);
   return next;
 }
 

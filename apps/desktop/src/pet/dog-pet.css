@@ -1,0 +1,1652 @@
+/* ==========================================================================
+   Haji-Wang (Dog Mentor Companion) & Unified Dual-Pet Topbar Menu
+   Strictly flat CSS — zero nested style rules.
+   ========================================================================== */
+
+/* Unified Topbar Dual-Pet Button & Popover */
+.pet-topbar-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.pet-topbar-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted, #607078);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.pet-topbar-btn:hover,
+.pet-topbar-btn.is-open {
+  background: color-mix(in srgb, var(--accent, #2d7a5e) 11%, transparent);
+  color: var(--ink, #1f272c);
+}
+
+.pet-topbar-btn.is-active {
+  color: var(--accent, #2d7a5e);
+  border-color: color-mix(in srgb, var(--accent, #2d7a5e) 28%, transparent);
+  background: color-mix(in srgb, var(--accent, #2d7a5e) 9%, transparent);
+}
+
+.pet-topbar-label {
+  line-height: 1;
+}
+
+.pet-topbar-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent, #2d7a5e) 18%, transparent);
+  color: var(--accent, #2d7a5e);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.pet-topbar-alert-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #d9534f;
+  box-shadow: 0 0 0 1.5px var(--paper, #ffffff);
+}
+
+.pet-topbar-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 1200;
+  width: 296px;
+  padding: 10px;
+  border-radius: 11px;
+  border: 1px solid var(--line, #d5dce0);
+  background: var(--paper, #ffffff);
+  color: var(--ink, #1f272c);
+  box-shadow: 0 14px 36px rgba(10, 18, 26, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pet-topbar-menu-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line, #d5dce0);
+}
+
+.pet-topbar-menu-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.pet-topbar-menu-head span {
+  font-size: 10.5px;
+  color: var(--ink-muted, #607078);
+}
+
+.pet-topbar-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink, #1f272c) 4%, transparent);
+}
+
+.pet-topbar-item-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.pet-topbar-item-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pet-topbar-item-title kbd {
+  font-family: inherit;
+  font-size: 9.5px;
+  font-weight: 500;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line, #d5dce0);
+  color: var(--ink-muted, #607078);
+}
+
+.pet-topbar-item-desc {
+  margin-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--ink-muted, #607078);
+}
+
+.pet-switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 19px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-muted, #7d8a93) 34%, transparent);
+  cursor: pointer;
+  transition: background 0.16s ease;
+}
+
+.pet-switch.is-on {
+  background: var(--accent, #2d7a5e);
+}
+
+.pet-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  transition: transform 0.16s ease;
+}
+
+.pet-switch.is-on .pet-switch-thumb {
+  transform: translateX(15px);
+}
+
+.pet-topbar-size-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink, #1f272c) 3.5%, transparent);
+}
+
+.pet-topbar-size-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-muted, #607078);
+}
+
+.pet-topbar-size-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--line, #d5dce0);
+  background: var(--paper, #ffffff);
+}
+
+.pet-topbar-size-btn {
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-muted, #607078);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.pet-topbar-size-btn:hover {
+  color: var(--ink, #1f272c);
+}
+
+.pet-topbar-size-btn.is-active {
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.pet-topbar-menu-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line, #d5dce0);
+}
+
+.pet-topbar-foot-btn {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line, #d5dce0);
+  background: transparent;
+  color: var(--ink, #1f272c);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pet-topbar-foot-btn:hover {
+  background: color-mix(in srgb, var(--ink, #1f272c) 6%, transparent);
+}
+
+.pet-topbar-foot-btn.is-accent {
+  border-color: color-mix(in srgb, #d98a3c 45%, transparent);
+  background: color-mix(in srgb, #d98a3c 14%, transparent);
+  color: var(--ink, #1f272c);
+  font-weight: 500;
+}
+
+/* Dog Contact Shadow & 60fps Actor */
+.dog-pet-shadow {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: var(--pet-dog-shadow-w, 34px);
+  height: 6px;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(15, 23, 42, 0.36) 0%,
+    rgba(15, 23, 42, 0) 74%
+  );
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.dog-pet-actor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: var(--pet-dog-w, 50px);
+  height: var(--pet-dog-h, 40px);
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  will-change: transform;
+  outline: none;
+}
+
+.dog-pet-actor.is-held {
+  cursor: grabbing;
+}
+
+.dog-pet-sprite-wrap {
+  width: var(--pet-dog-sprite-w, 52px);
+  height: var(--pet-dog-sprite-h, 42px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  margin-left: -1px;
+  margin-top: -1px;
+  transform-origin: 50% 96%;
+  will-change: transform;
+  filter: drop-shadow(0 1.5px 3px rgba(15, 23, 42, 0.15));
+}
+
+.dog-svg {
+  overflow: visible;
+  display: block;
+}
+
+.dog-pet-status-pill {
+  position: absolute;
+  top: -5px;
+  right: 0;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  border: 1.5px solid var(--cat-bg, #ffffff);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #ffffff;
+  background: #d98a3c;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
+  pointer-events: none;
+}
+
+.dog-pet-status-pill.is-alert {
+  background: #dc2626;
+  animation: dog-alert-pulse 1.5s ease-in-out infinite;
+}
+
+.dog-pet-status-pill.is-busy {
+  background: var(--cat-accent, #2563eb);
+}
+
+.dog-pet-whisper {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 196px;
+  padding: 2.5px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--cat-border, #d5dce4);
+  background: var(--cat-bg, #ffffff);
+  color: var(--cat-ink, #0f172a);
+  font-size: 10px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+  pointer-events: none;
+}
+
+/* HD Dog SVG Keyframe Animations */
+.dog-tail-group {
+  transform-origin: 35px 62px;
+}
+
+.dog-tail-group.is-slow {
+  animation: dog-tail-wag 2.8s ease-in-out infinite;
+}
+
+.dog-tail-group.is-gentle {
+  animation: dog-tail-wag 1.4s ease-in-out infinite;
+}
+
+.dog-tail-group.is-brisk {
+  animation: dog-tail-wag-fast 0.45s ease-in-out infinite;
+}
+
+.dog-tail-group.is-turbo {
+  animation: dog-tail-wag-fast 0.22s ease-in-out infinite;
+}
+
+.dog-leg-front-a {
+  transform-origin: 78px 70px;
+  animation: dog-leg-stride-a 0.34s ease-in-out infinite;
+}
+
+.dog-leg-front-b {
+  transform-origin: 68px 72px;
+  animation: dog-leg-stride-b 0.34s ease-in-out infinite;
+}
+
+.dog-leg-back-a {
+  transform-origin: 42px 71px;
+  animation: dog-leg-stride-b 0.34s ease-in-out infinite;
+}
+
+.dog-leg-back-b {
+  transform-origin: 49px 71px;
+  animation: dog-leg-stride-a 0.34s ease-in-out infinite;
+}
+
+.dog-svg.is-chase .dog-leg-front-a,
+.dog-svg.is-chase .dog-leg-front-b,
+.dog-svg.is-chase .dog-leg-back-a,
+.dog-svg.is-chase .dog-leg-back-b {
+  animation-duration: 0.2s;
+}
+
+/* New Chibi Dog Micro-Animations (100% GPU-Composited, Flat CSS) */
+.dog-idle-breath {
+  transform-origin: 64px 92px;
+  animation: dog-idle-breathe 3.1s ease-in-out infinite;
+}
+
+.dog-run-bob {
+  transform-origin: 64px 92px;
+  animation: dog-run-bob-anim 0.34s ease-in-out infinite;
+}
+
+.dog-svg.is-chase .dog-run-bob {
+  animation-duration: 0.2s;
+}
+
+.dog-ear-left {
+  transform-origin: 73px 31px;
+  animation: dog-ear-flick-l 5.2s ease-in-out infinite;
+}
+
+.dog-ear-right {
+  transform-origin: 96px 29px;
+  animation: dog-ear-flick-r 6.4s ease-in-out 1.8s infinite;
+}
+
+.dog-sniff-head {
+  transform-origin: 86px 42px;
+  animation: dog-sniff-bob 0.42s ease-in-out infinite;
+}
+
+.dog-sniff-wisps {
+  animation: dog-wisp-rise 0.9s ease-out infinite;
+}
+
+.dog-shake-body {
+  transform-origin: 64px 72px;
+  animation: dog-fur-shake 0.14s linear infinite;
+}
+
+.dog-shake-drops {
+  transform-origin: 64px 44px;
+  animation: dog-drops-burst 0.36s ease-out infinite;
+}
+
+.dog-belly-wiggle {
+  transform-origin: 62px 84px;
+  animation: dog-belly-rock 0.72s ease-in-out infinite;
+}
+
+.dog-belly-paws {
+  transform-origin: 59px 56px;
+  animation: dog-belly-paw-wave 0.44s ease-in-out infinite;
+}
+
+.dog-heart-float {
+  transform-origin: 60px 30px;
+  animation: dog-heart-rise 1.4s ease-out infinite;
+}
+
+.dog-dig-paw-a {
+  transform-origin: 78px 70px;
+  animation: dog-dig-tap 0.22s ease-in-out infinite;
+}
+
+.dog-dig-paw-b {
+  transform-origin: 68px 72px;
+  animation: dog-dig-tap 0.22s ease-in-out 0.11s infinite;
+}
+
+.dog-dig-dust {
+  animation: dog-dust-puff 0.44s ease-out infinite;
+}
+
+.dog-spin-bounce {
+  transform-origin: 64px 92px;
+  animation: dog-happy-spin 0.46s ease-in-out infinite;
+}
+
+.dog-leg-dangle-a {
+  transform-origin: 42px 72px;
+  animation: dog-paw-paddle 0.26s ease-in-out infinite alternate;
+}
+
+.dog-leg-dangle-b {
+  transform-origin: 78px 70px;
+  animation: dog-paw-paddle 0.26s ease-in-out 0.13s infinite alternate;
+}
+
+.dog-sleep-breath {
+  transform-origin: 64px 82px;
+  animation: dog-breathe 3.4s ease-in-out infinite;
+}
+
+.dog-tongue-pant {
+  transform-origin: 103px 51px;
+  animation: dog-pant 0.42s ease-in-out infinite;
+}
+
+.dog-ear-perk {
+  transform-origin: 84px 28px;
+  animation: dog-ear-twitch 1.6s ease-in-out infinite;
+}
+
+.dog-grading-pen {
+  transform-origin: 104px 74px;
+  animation: dog-pen-check 0.85s ease-in-out infinite;
+}
+
+.dog-alert-badge {
+  transform-origin: 111px 18px;
+  animation: dog-alert-pulse 1.3s ease-in-out infinite;
+}
+
+.dog-praise-stars {
+  animation: dog-star-twinkle 0.9s ease-in-out infinite;
+}
+
+.dog-zzz {
+  fill: var(--cat-muted, #6a7882);
+  font-size: 11px;
+  font-weight: 700;
+  font-family: system-ui, sans-serif;
+}
+
+.dog-zzz-1 {
+  animation: dog-zzz-float 2.6s ease-in-out infinite;
+}
+
+.dog-zzz-2 {
+  animation: dog-zzz-float 2.6s ease-in-out 0.9s infinite;
+}
+
+@keyframes dog-tail-wag {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(10deg);
+  }
+}
+
+@keyframes dog-tail-wag-fast {
+  0%,
+  100% {
+    transform: rotate(-16deg);
+  }
+  50% {
+    transform: rotate(18deg);
+  }
+}
+
+@keyframes dog-leg-stride-a {
+  0%,
+  100% {
+    transform: rotate(-16deg);
+  }
+  50% {
+    transform: rotate(18deg);
+  }
+}
+
+@keyframes dog-leg-stride-b {
+  0%,
+  100% {
+    transform: rotate(18deg);
+  }
+  50% {
+    transform: rotate(-16deg);
+  }
+}
+
+@keyframes dog-paw-paddle {
+  0% {
+    transform: rotate(-14deg);
+  }
+  100% {
+    transform: rotate(16deg);
+  }
+}
+
+@keyframes dog-breathe {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(1.035);
+  }
+}
+
+@keyframes dog-pant {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(1.16);
+  }
+}
+
+@keyframes dog-ear-twitch {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg);
+  }
+  90% {
+    transform: rotate(-5deg);
+  }
+  95% {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes dog-pen-check {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate(-2px, 2px) rotate(-10deg);
+  }
+}
+
+@keyframes dog-alert-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
+
+@keyframes dog-star-twinkle {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes dog-idle-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.012, 0.985);
+  }
+}
+
+@keyframes dog-run-bob-anim {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.4px);
+  }
+}
+
+@keyframes dog-ear-flick-l {
+  0%,
+  89%,
+  100% {
+    transform: rotate(0deg);
+  }
+  93% {
+    transform: rotate(-9deg);
+  }
+  97% {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes dog-ear-flick-r {
+  0%,
+  90%,
+  100% {
+    transform: rotate(0deg);
+  }
+  94% {
+    transform: rotate(8deg);
+  }
+  97% {
+    transform: rotate(-3deg);
+  }
+}
+
+@keyframes dog-sniff-bob {
+  0%,
+  100% {
+    transform: translate(9px, 23px) rotate(24deg);
+  }
+  50% {
+    transform: translate(11px, 25px) rotate(28deg);
+  }
+}
+
+@keyframes dog-wisp-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  45% {
+    opacity: 0.85;
+    transform: translateY(-1px);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes dog-fur-shake {
+  0%,
+  100% {
+    transform: translateX(-2px) rotate(-3deg);
+  }
+  50% {
+    transform: translateX(2px) rotate(3deg);
+  }
+}
+
+@keyframes dog-drops-burst {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.8);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.24) translateY(-5px);
+  }
+}
+
+@keyframes dog-belly-rock {
+  0%,
+  100% {
+    transform: rotate(-2.5deg);
+  }
+  50% {
+    transform: rotate(2.5deg);
+  }
+}
+
+@keyframes dog-belly-paw-wave {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-4deg);
+  }
+  50% {
+    transform: translateY(-2.5px) rotate(4deg);
+  }
+}
+
+@keyframes dog-heart-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.75);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.9);
+  }
+}
+
+@keyframes dog-dig-tap {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(-14deg);
+  }
+}
+
+@keyframes dog-dust-puff {
+  0% {
+    opacity: 0.85;
+    transform: translate(0, 0) scale(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(5px, -5px) scale(1.2);
+  }
+}
+
+@keyframes dog-happy-spin {
+  0%,
+  100% {
+    transform: translateY(0px) scaleX(1);
+  }
+  25% {
+    transform: translateY(-5px) scaleX(0.9);
+  }
+  50% {
+    transform: translateY(0px) scaleX(-1);
+  }
+  75% {
+    transform: translateY(-5px) scaleX(-0.9);
+  }
+}
+
+@keyframes dog-zzz-float {
+  0% {
+    opacity: 0;
+    transform: translate(0, 4px);
+  }
+  35% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(5px, -10px);
+  }
+}
+
+/* Dog Mentor Floating Dialog */
+.dog-mentor-bubble {
+  position: fixed;
+  z-index: 965;
+  width: 414px;
+  max-width: calc(100vw - 20px);
+  max-height: min(560px, calc(100vh - 68px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 13px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-bg, #ffffff);
+  color: var(--cat-ink, #1f272c);
+  box-shadow: var(--cat-shadow, 0 14px 36px rgba(15, 23, 30, 0.2));
+  pointer-events: auto;
+  overflow: hidden;
+  user-select: text;
+}
+
+.dog-bubble-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-surface, #f5f6f7);
+  cursor: move;
+  user-select: none;
+}
+
+.dog-bubble-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dog-bubble-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #d98a3c;
+  flex: 0 0 auto;
+}
+
+.dog-bubble-title-col {
+  min-width: 0;
+}
+
+.dog-bubble-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dog-bubble-title {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.dog-bubble-state {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #d98a3c 16%, transparent);
+  color: var(--cat-ink, #1f272c);
+}
+
+.dog-bubble-subline {
+  margin-top: 1px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--cat-muted, #5d6a73);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dog-bubble-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.dog-bubble-icon-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-bg, #ffffff);
+  color: var(--cat-ink, #1f272c);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dog-bubble-icon-btn:hover,
+.dog-bubble-icon-btn.is-active {
+  border-color: var(--cat-accent, #2d7a5e);
+  color: var(--cat-accent, #2d7a5e);
+}
+
+.dog-bubble-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-bg, #ffffff);
+}
+
+.dog-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 27px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cat-muted, #5d6a73);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dog-tab-btn:hover {
+  background: var(--cat-surface, #f5f6f7);
+  color: var(--cat-ink, #1f272c);
+}
+
+.dog-tab-btn.is-active {
+  background: color-mix(in srgb, #d98a3c 14%, transparent);
+  border-color: color-mix(in srgb, #d98a3c 36%, transparent);
+  color: var(--cat-ink, #1f272c);
+  font-weight: 600;
+}
+
+.dog-tab-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cat-ink, #1f272c) 14%, transparent);
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dog-tab-badge.is-urgent {
+  background: #d9534f;
+  color: #ffffff;
+}
+
+.dog-tab-meta {
+  font-size: 10px;
+  color: var(--cat-muted, #5d6a73);
+}
+
+/* Settings Drawer */
+.dog-settings-drawer {
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-surface, #f5f6f7);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dog-setting-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dog-setting-label {
+  flex: 0 0 54px;
+  font-size: 11px;
+  color: var(--cat-muted, #5d6a73);
+}
+
+.dog-pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dog-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-bg, #ffffff);
+  color: var(--cat-ink, #1f272c);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.dog-pill-btn.is-active {
+  border-color: #d98a3c;
+  background: color-mix(in srgb, #d98a3c 16%, transparent);
+  font-weight: 600;
+}
+
+.dog-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.dog-setting-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.dog-toggle-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--cat-ink, #1f272c);
+  cursor: pointer;
+}
+
+.dog-setting-actions {
+  display: flex;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.dog-mini-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-bg, #ffffff);
+  color: var(--cat-ink, #1f272c);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dog-mini-btn.is-accent {
+  border-color: color-mix(in srgb, #d98a3c 48%, transparent);
+  background: color-mix(in srgb, #d98a3c 16%, transparent);
+  font-weight: 600;
+}
+
+/* Active Proactive Reminder Banner */
+.dog-alert-banner {
+  margin: 8px 10px 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, #d98a3c 44%, transparent);
+  background: color-mix(in srgb, #d98a3c 10%, var(--cat-bg, #ffffff));
+}
+
+.dog-alert-banner.is-task_overdue {
+  border-color: color-mix(in srgb, #d9534f 48%, transparent);
+  background: color-mix(in srgb, #d9534f 9%, var(--cat-bg, #ffffff));
+}
+
+.dog-alert-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.dog-alert-dismiss {
+  border: 0;
+  background: transparent;
+  color: var(--cat-muted, #5d6a73);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.dog-alert-banner-body {
+  margin: 4px 0 7px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--cat-ink, #1f272c);
+}
+
+.dog-alert-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dog-alert-primary-btn {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 0;
+  background: #d98a3c;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dog-alert-primary-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.dog-alert-ghost-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-bg, #ffffff);
+  color: var(--cat-muted, #5d6a73);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+/* Mentor Feed & Quick Actions */
+.dog-bubble-feed {
+  flex: 1 1 auto;
+  min-height: 165px;
+  max-height: 315px;
+  overflow-y: auto;
+  padding: 10px;
+}
+
+.dog-bubble-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.dog-empty-lead {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--cat-muted, #5d6a73);
+}
+
+.dog-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.dog-quick-card {
+  text-align: left;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-surface, #f5f6f7);
+  color: var(--cat-ink, #1f272c);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dog-quick-card:hover:not(:disabled) {
+  border-color: #d98a3c;
+}
+
+.dog-quick-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dog-quick-desc {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--cat-muted, #5d6a73);
+}
+
+.dog-turns-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dog-turn-card {
+  border: 1px solid var(--cat-border, #d5dce0);
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: var(--cat-surface, #f5f6f7);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dog-turn-user {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.dog-turn-steps {
+  border-radius: 7px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-bg, #ffffff);
+  padding: 5px 8px;
+}
+
+.dog-steps-toggle {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--cat-muted, #5d6a73);
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.dog-steps-list {
+  margin-top: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dog-step-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.dog-step-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cat-accent, #2d7a5e);
+  flex: 0 0 auto;
+}
+
+.dog-step-row.is-running .dog-step-dot {
+  background: #d98a3c;
+}
+
+.dog-step-row.is-failed .dog-step-dot {
+  background: #d9534f;
+}
+
+.dog-step-label {
+  font-weight: 500;
+}
+
+.dog-step-summary {
+  color: var(--cat-muted, #5d6a73);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dog-turn-reply {
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.dog-turn-error {
+  font-size: 11.5px;
+  color: #d9534f;
+}
+
+.dog-turn-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--cat-border, #d5dce0);
+}
+
+.dog-turn-action {
+  border: 0;
+  background: transparent;
+  color: var(--cat-muted, #5d6a73);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.dog-turn-action:hover {
+  color: var(--cat-ink, #1f272c);
+}
+
+.dog-turn-duration {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--cat-muted, #5d6a73);
+}
+
+/* Composer */
+.dog-composer {
+  padding: 8px 10px;
+  border-top: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-bg, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dog-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dog-chip-btn {
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-surface, #f5f6f7);
+  color: var(--cat-ink, #1f272c);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.dog-chip-btn.is-muted {
+  margin-left: auto;
+  color: var(--cat-muted, #5d6a73);
+}
+
+.dog-composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.dog-composer-input {
+  flex: 1;
+  min-height: 40px;
+  max-height: 92px;
+  resize: none;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-surface, #f5f6f7);
+  color: var(--cat-ink, #1f272c);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.dog-composer-input:focus {
+  outline: none;
+  border-color: #d98a3c;
+}
+
+.dog-send-btn {
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 8px;
+  border: 0;
+  background: #d98a3c;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dog-send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dog-send-btn.is-stop {
+  background: #d9534f;
+}
+
+/* Tasks & Focus Tabs */
+.dog-panel-scroll {
+  flex: 1 1 auto;
+  max-height: 390px;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.dog-panel-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--cat-muted, #5d6a73);
+}
+
+.dog-text-danger {
+  color: #d9534f;
+}
+
+.dog-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--cat-accent, #2d7a5e);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dog-empty-box {
+  padding: 14px 12px;
+  border-radius: 8px;
+  background: var(--cat-surface, #f5f6f7);
+  color: var(--cat-muted, #5d6a73);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.dog-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dog-task-item {
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-surface, #f5f6f7);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dog-task-item.is-overdue {
+  border-color: color-mix(in srgb, #d9534f 45%, transparent);
+}
+
+.dog-task-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dog-task-tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--cat-ink, #1f272c) 10%, transparent);
+}
+
+.dog-task-tag.is-overdue {
+  background: color-mix(in srgb, #d9534f 18%, transparent);
+  color: #d9534f;
+}
+
+.dog-task-tag.is-due_today,
+.dog-task-tag.is-stalled {
+  background: color-mix(in srgb, #d98a3c 22%, transparent);
+  color: #c26f1d;
+}
+
+.dog-task-title {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dog-task-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dog-task-sub {
+  font-size: 10.5px;
+  color: var(--cat-muted, #5d6a73);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dog-task-go-btn {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-bg, #ffffff);
+  color: var(--cat-ink, #1f272c);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.dog-task-go-btn:hover {
+  border-color: #d98a3c;
+  color: #c26f1d;
+}
+
+.dog-section-heading {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cat-muted, #5d6a73);
+}
+
+.dog-habits-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dog-habit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.dog-habit-pill {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-surface, #f5f6f7);
+  color: var(--cat-ink, #1f272c);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dog-panel-cta-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.dog-focus-hero {
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--cat-border, #d5dce0);
+  background: var(--cat-surface, #f5f6f7);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dog-focus-hero-label {
+  font-size: 10.5px;
+  color: var(--cat-muted, #5d6a73);
+}
+
+.dog-focus-hero-page {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.dog-focus-hero-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.dog-metric-num {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.dog-metric-cap {
+  font-size: 10px;
+  color: var(--cat-muted, #5d6a73);
+}
+
+.dog-dwell-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dog-dwell-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dog-dwell-row-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.dog-dwell-track {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cat-ink, #1f272c) 10%, transparent);
+  overflow: hidden;
+}
+
+.dog-dwell-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d98a3c, var(--cat-accent, #2d7a5e));
+}

@@ -91,6 +91,7 @@ export interface DbErStudioViewProps {
   ) => void;
   onFocusPane?: () => void;
   onNotify?: (message: string) => void;
+  embedded?: boolean;
 }
 
 type ExportFormatId =
@@ -165,6 +166,7 @@ export function DbErStudioView({
   onInsertDataCell,
   onFocusPane,
   onNotify,
+  embedded = false,
 }: DbErStudioViewProps) {
   const initialConnId =
     tab.erConnectionId || dbConnections[0]?.id || OFFLINE_ER_CONNECTION_ID;
@@ -188,7 +190,7 @@ export function DbErStudioView({
   latestViewportRef.current = viewport;
 
   const [sidebarTab, setSidebarTab] = useState<ErSidebarTab>('tables');
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(!embedded);
   const [presentationMode, setPresentationMode] = useState(false);
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [selectedRelationId, setSelectedRelationId] = useState<string | null>(
@@ -225,6 +227,16 @@ export function DbErStudioView({
         : (dbConnections.find((c) => c.id === connId) ?? null),
     [connId, dbConnections],
   );
+
+  // When embedded inside Analysis Focus Mode, follow the block's SQL connection automatically
+  useEffect(() => {
+    if (!embedded) return;
+    const preferred =
+      tab.erConnectionId || dbConnections[0]?.id || OFFLINE_ER_CONNECTION_ID;
+    if (preferred && preferred !== connId) {
+      setConnId(preferred);
+    }
+  }, [connId, dbConnections, embedded, tab.erConnectionId]);
 
   // Reload overlay when switching connectionId
   useEffect(() => {
@@ -907,7 +919,7 @@ export function DbErStudioView({
 
   return (
     <div
-      className={`er-studio-root${active ? '' : ' is-hidden'}`}
+      className={`er-studio-root${embedded ? ' is-embedded' : ''}${active ? '' : ' is-hidden'}`}
       style={style}
       onMouseDown={() => onFocusPane?.()}
     >
