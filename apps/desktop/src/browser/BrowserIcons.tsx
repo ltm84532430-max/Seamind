@@ -177,7 +177,7 @@ export function IconIncognito({ size = 14, className }: IconProps) {
   );
 }
 
-export function IconGoogleMark({ size = 14, className }: IconProps) {
+export function IconCompass({ size = 14, className }: IconProps) {
   return (
     <svg
       width={size}
@@ -187,25 +187,12 @@ export function IconGoogleMark({ size = 14, className }: IconProps) {
       className={className}
       aria-hidden="true"
     >
+      <circle cx="8" cy="8" r="5.6" stroke="currentColor" strokeWidth="1.45" />
       <path
-        d="M13.5 8.18c0-.44-.04-.86-.11-1.26H8v2.45h3.09a2.65 2.65 0 0 1-1.15 1.74v1.45h1.85c1.09-1 1.71-2.48 1.71-4.38Z"
-        fill="currentColor"
-        opacity="0.9"
-      />
-      <path
-        d="M8 13.75c1.55 0 2.86-.51 3.81-1.39l-1.85-1.45c-.52.35-1.18.56-1.96.56-1.51 0-2.79-1.02-3.25-2.39H2.84v1.49A5.75 5.75 0 0 0 8 13.75Z"
-        fill="currentColor"
-        opacity="0.72"
-      />
-      <path
-        d="M4.75 9.08A3.46 3.46 0 0 1 4.57 8c0-.38.07-.74.18-1.08V5.43H2.84a5.76 5.76 0 0 0 0 5.14l1.91-1.49Z"
-        fill="currentColor"
-        opacity="0.58"
-      />
-      <path
-        d="M8 4.53c.85 0 1.61.29 2.21.86l1.65-1.65A5.53 5.53 0 0 0 8 2.25a5.75 5.75 0 0 0-5.16 3.18l1.91 1.49C5.21 5.55 6.49 4.53 8 4.53Z"
-        fill="currentColor"
-        opacity="0.82"
+        d="M10.45 5.55 9.1 9.1 5.55 10.45 6.9 6.9l3.55-1.35Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
       />
     </svg>
   );

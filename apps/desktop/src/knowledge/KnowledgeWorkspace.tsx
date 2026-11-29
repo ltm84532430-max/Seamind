@@ -94,6 +94,7 @@ export interface KnowledgeWorkspaceProps {
     theme: Theme;
     renderMarkdownPreview(markdown: string): { html: string; source: string };
     onOpenWikilink?(target: string, options?: { split?: boolean }): void;
+    onOpenWhiteboardBacklink?(boardId: string, nodeId: string): void;
     onOpenYouTubeLink?: DocumentWorkbenchProps['onOpenYouTubeLink'];
     onRunInTerminal?: DocumentWorkbenchProps['onRunInTerminal'];
     onOpenAsMindmap?(path: string): void;
@@ -2885,6 +2886,9 @@ export default function KnowledgeWorkspace({
                         split.setTagsDoc(paneDoc.relativePath, tags)
                       }
                       onOpenWikilink={workbench.onOpenWikilink}
+                      onOpenWhiteboardBacklink={
+                        workbench.onOpenWhiteboardBacklink
+                      }
                       onOpenYouTubeLink={workbench.onOpenYouTubeLink}
                       onRunInTerminal={workbench.onRunInTerminal}
                       onOpenAsMindmap={() =>

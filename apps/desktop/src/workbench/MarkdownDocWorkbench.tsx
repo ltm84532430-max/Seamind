@@ -69,6 +69,8 @@ import type {
 import { importDocumentMedia } from '../knowledge/document-media';
 import { UNFILED_FOLDER } from '../knowledge/knowledge-notes';
 import type { Theme } from '../app/app-storage';
+import { whiteboardApi } from '../whiteboard/whiteboard-api';
+import type { WhiteboardBacklink } from '../whiteboard/whiteboard-types';
 import { renderCodeLinesInto } from './code-syntax-utils';
 import {
   newCodeBlockId,
@@ -128,6 +130,7 @@ export interface MarkdownDocWorkbenchProps {
   onChangeCategory?(category: string): Promise<boolean>;
   onChangeTags?(tags: string[]): Promise<boolean>;
   onOpenWikilink?(target: string, options?: { split?: boolean }): void;
+  onOpenWhiteboardBacklink?(boardId: string, nodeId: string): void;
   onOpenYouTubeLink?(
     videoId: string,
     startSeconds: number,
@@ -280,6 +283,7 @@ export default function MarkdownDocWorkbench({
   onChangeCategory,
   onChangeTags,
   onOpenWikilink,
+  onOpenWhiteboardBacklink,
   onOpenYouTubeLink,
   onRunInTerminal,
   onOpenAsMindmap,
@@ -914,10 +918,37 @@ export default function MarkdownDocWorkbench({
     ],
   );
 
+  const [whiteboardBacklinks, setWhiteboardBacklinks] = useState<
+    WhiteboardBacklink[]
+  >([]);
+
+  useEffect(() => {
+    const refs = [document.relativePath, document.title]
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (refs.length === 0) {
+      setWhiteboardBacklinks([]);
+      return;
+    }
+    let cancelled = false;
+    void whiteboardApi
+      .queryBacklinks('doc', refs)
+      .then((rows) => {
+        if (!cancelled) setWhiteboardBacklinks(Array.isArray(rows) ? rows : []);
+      })
+      .catch(() => {
+        if (!cancelled) setWhiteboardBacklinks([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [document.relativePath, document.title, railTab]);
+
   const totalKnowledgeLinksCount =
     knowledgeLinks.outgoingLinks.length +
     knowledgeLinks.unlinkedMentions.length +
-    knowledgeLinks.relatedNotes.length;
+    knowledgeLinks.relatedNotes.length +
+    whiteboardBacklinks.length;
 
   const openHistoryModal = useCallback(async () => {
     if (!document.id) return;
@@ -2118,6 +2149,46 @@ export default function MarkdownDocWorkbench({
                       ))}
                     </section>
                   )}
+
+                  <section className="workbench-links-section">
+                    <header className="workbench-links-head">
+                      <span>白板反向链接</span>
+                      <small>{whiteboardBacklinks.length}</small>
+                    </header>
+                    {whiteboardBacklinks.length === 0 ? (
+                      <p className="workbench-outline-empty">
+                        在白板中拖入该笔记或在字段中输入 [[{document.title}]]
+                        即可自动建立双向反链。
+                      </p>
+                    ) : (
+                      whiteboardBacklinks.map((item) => (
+                        <div
+                          key={`wb-bl-${item.id}`}
+                          className="workbench-link-row"
+                        >
+                          <button
+                            type="button"
+                            className="workbench-link-main"
+                            title={`白板「${item.boardTitle}」· 卡片「${item.nodeTitle}」(${item.fieldKey})\n点击分屏跳转定位`}
+                            onClick={() =>
+                              onOpenWhiteboardBacklink?.(
+                                item.boardId,
+                                item.nodeId,
+                              )
+                            }
+                          >
+                            <span className="workbench-link-badge">白板</span>
+                            <span className="workbench-link-title">
+                              {item.boardTitle} · {item.nodeTitle}
+                            </span>
+                            <span className="workbench-link-line">
+                              {item.fieldKey}
+                            </span>
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </section>
 
                   <section className="workbench-links-section">
                     <header className="workbench-links-head">

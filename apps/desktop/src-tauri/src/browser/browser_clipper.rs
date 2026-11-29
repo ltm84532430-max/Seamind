@@ -747,10 +747,16 @@ pub async fn browser_clip_url_static(url: String) -> Result<BrowserClipPayload, 
             "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         ),
     );
-    let client = reqwest::Client::builder()
+    let mut client_builder = reqwest::Client::builder()
         .default_headers(headers)
         .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::limited(8))
+        .redirect(reqwest::redirect::Policy::limited(8));
+    if let Some(proxy_url) = crate::browser_manager::resolve_effective_browser_proxy() {
+        if let Ok(proxy) = reqwest::Proxy::all(&proxy_url) {
+            client_builder = client_builder.proxy(proxy);
+        }
+    }
+    let client = client_builder
         .build()
         .map_err(|e| format!("初始化 HTTP 客户端失败：{e}"))?;
 
@@ -824,10 +830,16 @@ pub async fn browser_resolve_external_image(
         headers.insert(REFERER, val);
     }
 
-    let client = reqwest::Client::builder()
+    let mut client_builder = reqwest::Client::builder()
         .default_headers(headers)
         .timeout(Duration::from_secs(12))
-        .redirect(reqwest::redirect::Policy::limited(6))
+        .redirect(reqwest::redirect::Policy::limited(6));
+    if let Some(proxy_url) = crate::browser_manager::resolve_effective_browser_proxy() {
+        if let Ok(proxy) = reqwest::Proxy::all(&proxy_url) {
+            client_builder = client_builder.proxy(proxy);
+        }
+    }
+    let client = client_builder
         .build()
         .map_err(|e| format!("初始化图片解析客户端失败：{e}"))?;
 

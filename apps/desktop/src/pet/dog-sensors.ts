@@ -22,6 +22,7 @@ export const WORKSPACE_LABEL_ZH: Record<ActiveWorkspace, string> = {
   literature: '论文库',
   feed: 'RSS 订阅',
   browser: '内置浏览器',
+  whiteboard: '白板',
   tasks: '任务中心',
   agent: 'Agent 工作台',
   terminal: '终端',

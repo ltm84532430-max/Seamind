@@ -128,6 +128,8 @@ Markdown 文件库由你选择存放位置；应用状态和索引存放在当�
 | 文献记录 | `%LOCALAPPDATA%\com.markmap.desktop\literature.sqlite3` |
 | 任务数据 | `%LOCALAPPDATA%\com.markmap.desktop\learning-tasks.sqlite3` |
 | 播放器数据 | `%LOCALAPPDATA%\com.markmap.desktop\player.sqlite3` |
+| 内置浏览器书签、历史与剪藏 | `%LOCALAPPDATA%\com.markmap.desktop\browser.sqlite3` |
+| 内置浏览器独立 Cookie 与缓存 | `%LOCALAPPDATA%\com.markmap.desktop\browser-profile\` |
 | EPUB 和试卷记录 | `%APPDATA%\com.markmap.desktop\` 下的应用数据文件 |
 | 播放器工具、代理设置和缓存 | `%LOCALAPPDATA%\Seamind\` |
 | AI API 密钥 | Windows 凭据管理器，服务名 `com.markmap.desktop` |
@@ -186,6 +188,7 @@ GitHub Actions 会在 `main` 推送和拉取请求上运行前端工作区检查
 
 - 项目目前只在 Windows 10/11 上开发和检查，其他系统暂不承诺可用。
 - YouTube 的接口和播放协议可能变化；可用性受网络、代理和地区影响。请遵守 YouTube 服务条款。
+- 内置浏览器基于 Windows 系统自带的 WebView2 运行时，网页剪藏仅由用户手动触发、用于个人学习与笔记整理；请遵守所访问网站的服务条款与版权规定。
 - PlantUML、yt-dlp、mpv/ffplay 是按功能需要安装的可选组件；基础导图和文档编辑不依赖它们。
 - AI 功能需要用户自行配置可用的接口、模型和 API 密钥，相关服务可能按其政策计费。
 

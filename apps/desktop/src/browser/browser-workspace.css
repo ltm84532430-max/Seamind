@@ -291,6 +291,22 @@
   font-weight: 600;
 }
 
+.br-proxy-toggle {
+  font-variant-numeric: tabular-nums;
+}
+
+.br-proxy-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--br-border-strong);
+  flex-shrink: 0;
+}
+
+.br-proxy-dot.is-on {
+  background: var(--br-ok-ink);
+}
+
 /* 2. Navigation, Pure Google Omnibox & Segmented Clip Bar */
 .br-toolbar {
   display: flex;
@@ -1289,6 +1305,13 @@
   background: var(--br-accent-soft);
   border-color: var(--br-accent-border);
   color: var(--br-accent);
+  font-weight: 600;
+}
+
+.br-mini-btn.is-danger {
+  background: var(--br-err-bg);
+  border-color: var(--br-err-border);
+  color: var(--br-err-ink);
   font-weight: 600;
 }
 

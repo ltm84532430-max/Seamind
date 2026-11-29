@@ -403,6 +403,7 @@ const WORKSPACE_LABEL_ZH: Record<ActiveWorkspace, string> = {
   literature: '论文',
   feed: 'RSS 订阅',
   browser: '浏览器',
+  whiteboard: '白板',
   tasks: '任务',
 };
 

@@ -54,7 +54,72 @@ describe('reader state', () => {
       fontSize: 30,
       lineHeight: 1.8,
       palette: 'sepia',
+      paletteCustom: true,
       flow: 'scrolled',
+    });
+
+    // Legacy non-custom dark palette aligns back to light when app theme is light
+    const legacyKey = `reader-state-legacy-${Date.now()}`;
+    localStorage.setItem(
+      `seamind:epub-settings:v1:${encodeURIComponent(legacyKey)}`,
+      JSON.stringify({
+        fontSize: 16,
+        lineHeight: 1.6,
+        palette: 'dark',
+        flow: 'paginated',
+      }),
+    );
+    expect(loadReaderSettings(legacyKey, 'light')).toEqual({
+      fontSize: 16,
+      lineHeight: 1.6,
+      palette: 'light',
+      paletteCustom: false,
+      flow: 'paginated',
+    });
+    expect(loadReaderSettings(legacyKey, 'navy')).toEqual({
+      fontSize: 16,
+      lineHeight: 1.6,
+      palette: 'dark',
+      paletteCustom: false,
+      flow: 'paginated',
+    });
+
+    // Explicit user override is preserved across theme changes
+    const customKey = `reader-state-custom-${Date.now()}`;
+    localStorage.setItem(
+      `seamind:epub-settings:v1:${encodeURIComponent(customKey)}`,
+      JSON.stringify({
+        fontSize: 18,
+        lineHeight: 1.6,
+        palette: 'dark',
+        paletteCustom: true,
+        flow: 'paginated',
+      }),
+    );
+    expect(loadReaderSettings(customKey, 'light')).toEqual({
+      fontSize: 18,
+      lineHeight: 1.6,
+      palette: 'dark',
+      paletteCustom: true,
+      flow: 'paginated',
+    });
+
+    localStorage.setItem(
+      `seamind:epub-settings:v1:${encodeURIComponent(customKey)}`,
+      JSON.stringify({
+        fontSize: 18,
+        lineHeight: 1.6,
+        palette: 'light',
+        paletteCustom: true,
+        flow: 'paginated',
+      }),
+    );
+    expect(loadReaderSettings(customKey, 'dark')).toEqual({
+      fontSize: 18,
+      lineHeight: 1.6,
+      palette: 'light',
+      paletteCustom: true,
+      flow: 'paginated',
     });
     vi.unstubAllGlobals();
   });

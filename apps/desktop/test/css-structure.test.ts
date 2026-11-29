@@ -85,6 +85,9 @@ describe('stylesheet structure', () => {
     ...readdirSync(new URL('browser/', sourceDirectory))
       .filter((name) => name.endsWith('.css'))
       .map((name) => `browser/${name}`),
+    ...readdirSync(new URL('whiteboard/', sourceDirectory))
+      .filter((name) => name.endsWith('.css'))
+      .map((name) => `whiteboard/${name}`),
   ];
 
   it('finds the stylesheets', () => {
@@ -94,6 +97,7 @@ describe('stylesheet structure', () => {
     expect(stylesheets).toContain('player/player-workspace.css');
     expect(stylesheets).toContain('terminal/terminal-workspace.css');
     expect(stylesheets).toContain('browser/browser-workspace.css');
+    expect(stylesheets).toContain('whiteboard/whiteboard-workspace.css');
   });
 
   for (const name of stylesheets) {

@@ -257,6 +257,13 @@ const LiteratureWorkspace = lazy(
 );
 const FeedWorkspace = lazy(() => import('./feed/FeedWorkspace'));
 const BrowserWorkspace = lazy(() => import('./browser/BrowserWorkspace'));
+const WhiteboardWorkspace = lazy(
+  () => import('./whiteboard/WhiteboardWorkspace'),
+);
+import type {
+  WhiteboardEntityRef,
+  WhiteboardFocusRequest,
+} from './whiteboard/whiteboard-types';
 import { FeedAudioProvider, useFeedAudio } from './feed/FeedAudioEngine';
 import type { FeedArticle } from './feed/types';
 import {
@@ -522,6 +529,12 @@ function AppContent() {
   const [browserOpened, setBrowserOpened] = useState(
     () => activeWorkspace === 'browser',
   );
+  const [whiteboardOpened, setWhiteboardOpened] = useState(
+    () => activeWorkspace === 'whiteboard',
+  );
+  const [whiteboardFocusRequest, setWhiteboardFocusRequest] =
+    useState<WhiteboardFocusRequest | null>(null);
+  const whiteboardFocusRequestIdRef = useRef(0);
   const [feedFocusArticleRequest, setFeedFocusArticleRequest] = useState<{
     id: number;
     article: FeedArticle;
@@ -575,7 +588,8 @@ function AppContent() {
           stored === 'tasks' ||
           stored === 'literature' ||
           stored === 'feed' ||
-          stored === 'browser'
+          stored === 'browser' ||
+          stored === 'whiteboard'
         ) {
           return stored;
         }
@@ -1312,6 +1326,7 @@ function AppContent() {
     if (isWorkspaceVisible('player')) setPlayerOpened(true);
     if (isWorkspaceVisible('feed')) setFeedOpened(true);
     if (isWorkspaceVisible('browser')) setBrowserOpened(true);
+    if (isWorkspaceVisible('whiteboard')) setWhiteboardOpened(true);
     if (isWorkspaceVisible('reader')) setReaderOpened(true);
     if (isWorkspaceVisible('knowledge')) setKnowledgeWorkspaceOpened(true);
     if (isWorkspaceVisible('lab')) setLabWorkspaceOpened(true);
@@ -4086,6 +4101,123 @@ function AppContent() {
       }
     } else {
       setActiveWorkspace('player');
+    }
+  };
+
+  const openWhiteboardEntityRef = async (
+    ref: WhiteboardEntityRef,
+    options?: { split?: boolean },
+  ) => {
+    const useSplit = options?.split !== false;
+    const placeRightOfWhiteboard = (target: ActiveWorkspace) => {
+      setWhiteboardOpened(true);
+      setActiveWorkspace('whiteboard');
+      setSecondaryWorkspaceAndStore(target);
+      setUniversalSplitOpenAndStore(true);
+      setFocusedSplitSlot('secondary');
+    };
+
+    if (ref.kind === 'video') {
+      taskRequestIdRef.current += 1;
+      setPlayerOpenTaskVideoRequest({
+        id: taskRequestIdRef.current,
+        videoId: ref.targetRef,
+        title: ref.label?.trim() || 'YouTube 视频',
+        startSeconds: Math.max(0, Math.floor(ref.startSeconds ?? 0)),
+      });
+      setPlayerOpened(true);
+      if (useSplit) {
+        placeRightOfWhiteboard('player');
+      } else {
+        setActiveWorkspace('player');
+      }
+      return;
+    }
+
+    const docs = librarySnapshotRef.current?.documents ?? [];
+    if (ref.kind === 'doc') {
+      const targetDoc =
+        docs.find(
+          (d) => d.relativePath.toLowerCase() === ref.targetRef.toLowerCase(),
+        ) ?? findWikilinkTarget(ref.targetRef, docs);
+      setKnowledgeWorkspaceOpened(true);
+      if (targetDoc) {
+        if (targetDoc.kind === 'mindmap') {
+          await openMap(targetDoc);
+          if (useSplit) placeRightOfWhiteboard('mindmap');
+          return;
+        }
+        await knowledgeSplit.openNote(targetDoc);
+        if (useSplit) {
+          placeRightOfWhiteboard('knowledge');
+        } else {
+          setActiveWorkspace('knowledge');
+        }
+      } else {
+        void openWikilinkTarget(ref.targetRef);
+        if (useSplit) placeRightOfWhiteboard('knowledge');
+      }
+      return;
+    }
+
+    if (ref.kind === 'mindmap') {
+      const targetMap =
+        docs.find(
+          (d) => d.relativePath.toLowerCase() === ref.targetRef.toLowerCase(),
+        ) ?? findWikilinkTarget(ref.targetRef, docs);
+      if (targetMap) {
+        await openMap(targetMap);
+        if (useSplit) placeRightOfWhiteboard('mindmap');
+      }
+      return;
+    }
+
+    if (ref.kind === 'ebook') {
+      const epub = librarySnapshotRef.current?.books.find(
+        (b) => b.relativePath.toLowerCase() === ref.targetRef.toLowerCase(),
+      );
+      if (epub) {
+        setReaderOpened(true);
+        await openLibraryEpub(epub);
+        if (useSplit) placeRightOfWhiteboard('reader');
+        return;
+      }
+      const pdf = librarySnapshotRef.current?.pdfBooks.find(
+        (p) => p.relativePath.toLowerCase() === ref.targetRef.toLowerCase(),
+      );
+      if (pdf) {
+        setReaderOpened(true);
+        openLibraryPdfBook(pdf);
+        if (useSplit) placeRightOfWhiteboard('reader');
+      }
+      return;
+    }
+
+    if (ref.kind === 'paper') {
+      setLiteratureOpened(true);
+      if (useSplit) {
+        placeRightOfWhiteboard('literature');
+      } else {
+        setActiveWorkspace('literature');
+      }
+    }
+  };
+
+  const openWhiteboardBacklink = (boardId: string, nodeId: string) => {
+    whiteboardFocusRequestIdRef.current += 1;
+    setWhiteboardOpened(true);
+    setWhiteboardFocusRequest({
+      id: whiteboardFocusRequestIdRef.current,
+      boardId,
+      nodeId,
+    });
+    if (activeWorkspace === 'knowledge' || isWorkspaceVisible('knowledge')) {
+      setActiveWorkspace('knowledge');
+      setSecondaryWorkspaceAndStore('whiteboard');
+      setUniversalSplitOpenAndStore(true);
+      setFocusedSplitSlot('secondary');
+    } else {
+      setActiveWorkspace('whiteboard');
     }
   };
 
@@ -8069,6 +8201,39 @@ function AppContent() {
                 <span className="workspace-split-tag is-right">右</span>
               )}
           </button>
+          <button
+            type="button"
+            className={
+              activeWorkspace === 'whiteboard'
+                ? 'is-active'
+                : effectiveSecondaryWorkspace === 'whiteboard'
+                  ? 'is-split-secondary'
+                  : ''
+            }
+            aria-pressed={isWorkspaceVisible('whiteboard')}
+            onClick={(event) =>
+              selectWorkspaceFromTopbar(
+                'whiteboard',
+                event.ctrlKey ||
+                  event.metaKey ||
+                  event.altKey ||
+                  event.shiftKey,
+              )
+            }
+            onContextMenu={(event) => {
+              event.preventDefault();
+              selectWorkspaceFromTopbar('whiteboard', true);
+            }}
+          >
+            白板
+            {universalSplitActive && activeWorkspace === 'whiteboard' && (
+              <span className="workspace-split-tag is-left">左</span>
+            )}
+            {universalSplitActive &&
+              effectiveSecondaryWorkspace === 'whiteboard' && (
+                <span className="workspace-split-tag is-right">右</span>
+              )}
+          </button>
 
           <div
             className="topbar-split-controls"
@@ -8123,6 +8288,7 @@ function AppContent() {
                     <option value="literature">论文</option>
                     <option value="feed">订阅</option>
                     <option value="browser">浏览器</option>
+                    <option value="whiteboard">白板</option>
                   </select>
                 </div>
 
@@ -8173,6 +8339,7 @@ function AppContent() {
                     <option value="literature">论文</option>
                     <option value="feed">订阅</option>
                     <option value="browser">浏览器</option>
+                    <option value="whiteboard">白板</option>
                   </select>
                 </div>
 
@@ -10023,6 +10190,7 @@ function AppContent() {
               renderMarkdownPreview: renderDocumentPreview,
               onOpenWikilink: (target, options) =>
                 void openWikilinkTarget(target, options),
+              onOpenWhiteboardBacklink: openWhiteboardBacklink,
               onOpenYouTubeLink: openYouTubeVideoInPlayer,
               onRunInTerminal: handleRunCodeInTerminal,
               onOpenAsMindmap: (path) => void openKnowledgeNoteAsMindmap(path),
@@ -10390,6 +10558,70 @@ function AppContent() {
               onSendToAgent={(prompt, title) => {
                 dispatchCrossSendToAgent(prompt);
                 setSaveMessage(`已将「${title}」发送给 Agent 分析`);
+              }}
+            />
+          </Suspense>
+        )}
+      </section>
+
+      <section
+        className={`whiteboard-workspace-stage${getWorkspaceSplitSlotClass('whiteboard')}${!isWorkspaceVisible('whiteboard') ? ' is-workspace-hidden' : ''}`}
+        aria-label="无限白板工作区"
+        onPointerDownCapture={() => focusSplitSlotForWorkspace('whiteboard')}
+      >
+        {whiteboardOpened && (
+          <Suspense
+            fallback={
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  height: '100%',
+                  color: 'var(--muted)',
+                  fontSize: '14px',
+                }}
+              >
+                正在载入白板工作区…
+              </div>
+            }
+          >
+            <WhiteboardWorkspace
+              active={isWorkspaceVisible('whiteboard')}
+              theme={theme}
+              documents={librarySnapshot?.documents ?? []}
+              books={librarySnapshot?.books ?? []}
+              pdfBooks={librarySnapshot?.pdfBooks ?? []}
+              focusRequest={whiteboardFocusRequest}
+              onFocusRequestHandled={(reqId) => {
+                setWhiteboardFocusRequest((curr) =>
+                  curr && curr.id === reqId ? null : curr,
+                );
+              }}
+              onOpenEntityRef={(ref, options) => {
+                void openWhiteboardEntityRef(ref, options);
+              }}
+              onExportMindmap={(md, title) => {
+                void (async () => {
+                  if (!leavePlantUmlSession()) return;
+                  if (!(await workbench.controller.leave())) return;
+                  if (draftRef.current.dirty && !(await saveDraft())) return;
+                  const revision = draftRef.current.revision + 1;
+                  const category = categoryFilter || '白板导图';
+                  installDraft(
+                    createDraft({
+                      title: title.trim() || '白板思维导图',
+                      category,
+                      mapType: '白板导图',
+                      tags: '白板, 导图',
+                      markdown: md,
+                      dirty: true,
+                      revision,
+                    }),
+                  );
+                  setSaveMessage('已从白板生成思维导图草稿');
+                  setActiveWorkspace('mindmap');
+                })();
               }}
             />
           </Suspense>

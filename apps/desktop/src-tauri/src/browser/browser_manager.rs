@@ -10,8 +10,33 @@ use tauri::{
 };
 use url::Url;
 
-const CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0";
 const MAX_LIVE_WEBVIEWS: usize = 6;
+
+/// Returns true for standard OAuth / SSO sign-in popup endpoints that rely on `window.opener`
+/// communication back to the initiating page (e.g. "Sign in with Google / GitHub / Microsoft").
+fn is_oauth_popup_url(url: &Url) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let path = url.path().to_ascii_lowercase();
+    let is_auth_host = host == "accounts.google.com"
+        || host == "login.microsoftonline.com"
+        || host == "login.live.com"
+        || host == "appleid.apple.com"
+        || host == "open.weixin.qq.com"
+        || host == "graph.qq.com"
+        || host == "auth0.com"
+        || host.ends_with(".auth0.com")
+        || host == "github.com" && (path.starts_with("/login") || path.starts_with("/sessions"));
+    if is_auth_host {
+        return true;
+    }
+    path.contains("/oauth")
+        || path.contains("/oidc/")
+        || path.contains("/authorize")
+        || path.contains("/sso/")
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +45,14 @@ pub struct BrowserViewportBounds {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserProxyStatus {
+    pub active_proxy: Option<String>,
+    pub detected_system_proxy: Option<String>,
+    pub custom_proxy: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -46,6 +79,8 @@ struct LiveTabEntry {
 #[derive(Default)]
 pub struct BrowserManagerState {
     inner: Mutex<BrowserInner>,
+    /// Serializes child WebView2 creation so concurrent openTab calls never collide on a label.
+    create_lock: tokio::sync::Mutex<()>,
 }
 
 #[derive(Default)]
@@ -54,6 +89,9 @@ struct BrowserInner {
     active_tab_id: Option<String>,
     visible: bool,
     last_bounds: Option<BrowserViewportBounds>,
+    /// Proxy URL locked into the active WebView2 browser-profile environment.
+    env_proxy: Option<String>,
+    env_proxy_initialized: bool,
 }
 
 pub fn webview_label_for_tab(tab_id: &str) -> String {
@@ -63,6 +101,46 @@ pub fn webview_label_for_tab(tab_id: &str) -> String {
         .take(36)
         .collect();
     format!("seamind-browser-{clean}")
+}
+
+/// Resolves the effective proxy URL from Seamind custom proxy settings, Windows system proxy
+/// registry (`ProxyEnable` + `ProxyServer`), or standard proxy environment variables.
+pub fn resolve_effective_browser_proxy() -> Option<String> {
+    crate::youtube_net::load_settings()
+        .proxy_url
+        .or_else(crate::youtube_net::detected_system_proxy)
+        .or_else(|| {
+            [
+                "HTTPS_PROXY",
+                "https_proxy",
+                "HTTP_PROXY",
+                "http_proxy",
+                "ALL_PROXY",
+                "all_proxy",
+            ]
+            .into_iter()
+            .find_map(|key| {
+                std::env::var(key).ok().and_then(|val| {
+                    crate::youtube_net::normalize_proxy_url(&val)
+                        .ok()
+                        .flatten()
+                })
+            })
+        })
+}
+
+/// Normalizes a proxy URL into the `http://host:port` or `socks5://host:port` form accepted by
+/// `tauri-runtime-wry`'s `WebviewBuilder::proxy_url`.
+fn proxy_url_for_webview(raw: &str) -> Option<Url> {
+    let parsed = Url::parse(raw.trim()).ok()?;
+    let host = parsed.host_str()?;
+    let port = parsed.port_or_known_default()?;
+    let scheme = match parsed.scheme() {
+        "http" | "https" => "http",
+        "socks5" | "socks5h" => "socks5",
+        _ => return None,
+    };
+    Url::parse(&format!("{scheme}://{host}:{port}")).ok()
 }
 
 fn now_ms() -> u64 {
@@ -98,6 +176,53 @@ fn to_tauri_rect(bounds: BrowserViewportBounds) -> Rect {
     }
 }
 
+/// Ensures Windows sibling clipping (`WS_CLIPSIBLINGS`) on both the main shell WebView2 and the
+/// embedded browser child WebView2, and explicitly raises the child HWND to `HWND_TOP` so the
+/// main window's GPU/CSS repaints never paint over the embedded browser page.
+#[cfg(target_os = "windows")]
+fn ensure_child_z_order(app: &AppHandle, child: &tauri::Webview) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, HWND_TOP, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WS_CLIPSIBLINGS,
+    };
+
+    if let Some(main_wv) = app.get_webview("main") {
+        let _ = main_wv.with_webview(|platform_wv| unsafe {
+            let mut hwnd = Default::default();
+            if platform_wv.controller().ParentWindow(&mut hwnd).is_ok() && !hwnd.0.is_null() {
+                let raw_hwnd = hwnd.0;
+                let style = GetWindowLongPtrW(raw_hwnd, GWL_STYLE);
+                if (style & WS_CLIPSIBLINGS as isize) == 0 {
+                    SetWindowLongPtrW(raw_hwnd, GWL_STYLE, style | WS_CLIPSIBLINGS as isize);
+                }
+            }
+        });
+    }
+
+    let _ = child.with_webview(|platform_wv| unsafe {
+        let mut hwnd = Default::default();
+        if platform_wv.controller().ParentWindow(&mut hwnd).is_ok() && !hwnd.0.is_null() {
+            let raw_hwnd = hwnd.0;
+            let style = GetWindowLongPtrW(raw_hwnd, GWL_STYLE);
+            if (style & WS_CLIPSIBLINGS as isize) == 0 {
+                SetWindowLongPtrW(raw_hwnd, GWL_STYLE, style | WS_CLIPSIBLINGS as isize);
+            }
+            SetWindowPos(
+                raw_hwnd,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn ensure_child_z_order(_app: &AppHandle, _child: &tauri::Webview) {}
+
 fn evict_lru_tabs_if_needed(app: &AppHandle, inner: &mut BrowserInner, keep_tab_id: &str) {
     while inner.tabs.len() >= MAX_LIVE_WEBVIEWS {
         let oldest = inner
@@ -117,7 +242,65 @@ fn evict_lru_tabs_if_needed(app: &AppHandle, inner: &mut BrowserInner, keep_tab_
 }
 
 #[tauri::command]
-pub fn browser_open_tab(
+pub fn browser_get_proxy_status(
+    state: State<'_, BrowserManagerState>,
+) -> Result<BrowserProxyStatus, String> {
+    let custom_proxy = crate::youtube_net::load_settings().proxy_url;
+    let detected_system_proxy = crate::youtube_net::detected_system_proxy();
+    let effective = resolve_effective_browser_proxy();
+    let active_proxy = state
+        .inner
+        .lock()
+        .ok()
+        .and_then(|inner| {
+            if inner.env_proxy_initialized {
+                inner.env_proxy.clone()
+            } else {
+                effective.clone()
+            }
+        })
+        .or(effective);
+    Ok(BrowserProxyStatus {
+        active_proxy,
+        detected_system_proxy,
+        custom_proxy,
+    })
+}
+
+#[tauri::command]
+pub async fn browser_reload_proxy(
+    app: AppHandle,
+    state: State<'_, BrowserManagerState>,
+) -> Result<BrowserProxyStatus, String> {
+    let _guard = state.create_lock.lock().await;
+    let labels: Vec<String> = {
+        let mut inner = state
+            .inner
+            .lock()
+            .map_err(|_| "浏览器状态锁异常".to_string())?;
+        inner.active_tab_id = None;
+        inner.env_proxy_initialized = false;
+        inner.env_proxy = None;
+        inner.tabs.drain().map(|(_, e)| e.label).collect()
+    };
+    for label in labels {
+        if let Some(wv) = app.get_webview(&label) {
+            let _ = wv.close();
+        }
+    }
+    let custom_proxy = crate::youtube_net::load_settings().proxy_url;
+    let detected_system_proxy = crate::youtube_net::detected_system_proxy();
+    let active_proxy = resolve_effective_browser_proxy();
+    Ok(BrowserProxyStatus {
+        active_proxy,
+        detected_system_proxy,
+        custom_proxy,
+    })
+}
+
+/// Async command so `Window::add_child` never runs synchronously on the Windows UI message thread.
+#[tauri::command]
+pub async fn browser_open_tab(
     app: AppHandle,
     state: State<'_, BrowserManagerState>,
     tab_id: String,
@@ -126,14 +309,15 @@ pub fn browser_open_tab(
     visible: bool,
     incognito: Option<bool>,
 ) -> Result<(), String> {
+    let _create_guard = state.create_lock.lock().await;
     let parsed_url = validate_navigable_url(&url)?;
     let label = webview_label_for_tab(&tab_id);
     let main_win = app
         .get_window("main")
         .ok_or_else(|| "无法定位 Seamind 主窗口".to_string())?;
 
-    // Hide all other live browser tabs first
-    {
+    // Hide all other live browser tabs first and resolve environment proxy consistently
+    let env_proxy: Option<String> = {
         let mut inner = state
             .inner
             .lock()
@@ -154,6 +338,7 @@ pub fn browser_open_tab(
             let _ = existing.navigate(parsed_url);
             if visible && bounds.width >= 40.0 && bounds.height >= 40.0 {
                 let _ = existing.show();
+                ensure_child_z_order(&app, &existing);
             } else {
                 let _ = existing.hide();
             }
@@ -164,7 +349,13 @@ pub fn browser_open_tab(
         }
 
         evict_lru_tabs_if_needed(&app, &mut inner, &tab_id);
-    }
+
+        if !inner.env_proxy_initialized || inner.tabs.is_empty() {
+            inner.env_proxy = resolve_effective_browser_proxy();
+            inner.env_proxy_initialized = true;
+        }
+        inner.env_proxy.clone()
+    };
 
     let tab_id_nav = tab_id.clone();
     let app_nav = app.clone();
@@ -173,8 +364,9 @@ pub fn browser_open_tab(
     let tab_id_new = tab_id.clone();
     let app_new = app.clone();
 
+    // Keep WebView2's native Edge/Chromium User-Agent intact so Sec-CH-UA client hints match the
+    // actual runtime version (improves Google / GitHub / WebAuthn sign-in compatibility).
     let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
-        .user_agent(CHROME_UA)
         .on_navigation(move |target_url| {
             let scheme = target_url.scheme();
             if scheme == "http" || scheme == "https" || scheme == "about" {
@@ -210,6 +402,9 @@ pub fn browser_open_tab(
         .on_new_window(move |target_url, _features| {
             let s = target_url.scheme();
             if s == "http" || s == "https" {
+                if is_oauth_popup_url(&target_url) {
+                    return NewWindowResponse::Allow;
+                }
                 let _ = app_new.emit(
                     "browser://open-tab",
                     BrowserOpenTabEventPayload {
@@ -221,19 +416,33 @@ pub fn browser_open_tab(
             NewWindowResponse::Deny
         });
 
+    // Always isolate browser child WebView2 into browser-profile so its proxy args never clash
+    // with the main shell WebView2's default data directory (even in incognito mode).
+    if let Ok(profile_dir) = browser_profile_dir(&app) {
+        builder = builder.data_directory(profile_dir);
+    }
     if incognito.unwrap_or(false) {
         builder = builder.incognito(true);
-    } else if let Ok(profile_dir) = browser_profile_dir(&app) {
-        builder = builder.data_directory(profile_dir);
+    }
+    if let Some(proxy_url) = env_proxy.as_deref().and_then(proxy_url_for_webview) {
+        builder = builder.proxy_url(proxy_url);
     }
 
     let pos = LogicalPosition::new(bounds.x.max(0.0), bounds.y.max(0.0));
     let size = LogicalSize::new(bounds.width.max(1.0), bounds.height.max(1.0));
-    let child = main_win
-        .add_child(builder, pos, size)
-        .map_err(|e| format!("创建嵌入式浏览器视图失败：{e}"))?;
+    let child = tokio::task::spawn_blocking(move || {
+        main_win
+            .add_child(builder, pos, size)
+            .map_err(|e| format!("创建嵌入式浏览器视图失败：{e}"))
+    })
+    .await
+    .map_err(|e| format!("浏览器视图初始化任务异常：{e}"))??;
 
-    if !visible || bounds.width < 40.0 || bounds.height < 40.0 {
+    if visible && bounds.width >= 40.0 && bounds.height >= 40.0 {
+        let _ = child.set_bounds(to_tauri_rect(bounds));
+        let _ = child.show();
+        ensure_child_z_order(&app, &child);
+    } else {
         let _ = child.hide();
     }
 
@@ -349,6 +558,7 @@ pub fn browser_activate_tab(
             let _ = wv.set_bounds(to_tauri_rect(bounds));
             if visible && bounds.width >= 40.0 && bounds.height >= 40.0 {
                 let _ = wv.show();
+                ensure_child_z_order(&app, &wv);
             } else {
                 let _ = wv.hide();
             }
@@ -377,6 +587,7 @@ pub fn browser_set_bounds(
             let _ = wv.set_bounds(to_tauri_rect(bounds));
             if visible && bounds.width >= 40.0 && bounds.height >= 40.0 {
                 let _ = wv.show();
+                ensure_child_z_order(&app, &wv);
             } else {
                 let _ = wv.hide();
             }
@@ -408,11 +619,13 @@ pub fn browser_set_visible(
                 if b.width >= 40.0 && b.height >= 40.0 {
                     let _ = wv.set_bounds(to_tauri_rect(b));
                     let _ = wv.show();
+                    ensure_child_z_order(&app, &wv);
                 } else {
                     let _ = wv.hide();
                 }
             } else {
                 let _ = wv.show();
+                ensure_child_z_order(&app, &wv);
             }
         } else {
             let _ = wv.hide();
@@ -488,6 +701,8 @@ pub fn browser_clear_profile(
             .lock()
             .map_err(|_| "浏览器状态锁异常".to_string())?;
         inner.active_tab_id = None;
+        inner.env_proxy_initialized = false;
+        inner.env_proxy = None;
         inner.tabs.drain().map(|(_, e)| e.label).collect()
     };
     for label in labels {

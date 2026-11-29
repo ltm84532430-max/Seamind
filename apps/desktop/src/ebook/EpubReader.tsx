@@ -40,6 +40,7 @@ import {
   createCoverThumbnail,
   DEFAULT_ANNOTATION_COLOR,
   DEFAULT_READER_SETTINGS,
+  defaultPaletteForTheme,
   displayLabel,
   estimateBookWordCount,
   flattenTocItems,
@@ -603,6 +604,7 @@ export default function EpubReader({
     loadReaderSettings(selection.progressKey, theme),
   );
   const readerSettingsRef = useRef(readerSettings);
+  const settingsOwnerKeyRef = useRef(selection.progressKey);
   const bookmarksRef = useRef(bookmarks);
   const annotationsRef = useRef(annotations);
   const selectionDraftRef = useRef(selectionDraft);
@@ -835,28 +837,28 @@ export default function EpubReader({
   };
 
   useEffect(() => {
-    if (theme === 'navy' || theme === 'purple' || theme === 'dark') {
-      setReaderSettings((prev) =>
-        prev.palette === 'sepia' ? prev : { ...prev, palette: 'dark' },
-      );
-    } else if (theme === 'light') {
-      setReaderSettings((prev) =>
-        prev.palette === 'sepia' ? prev : { ...prev, palette: 'light' },
-      );
-    }
+    const nextThemePalette = defaultPaletteForTheme(theme);
+    setReaderSettings((prev) => {
+      if (prev.paletteCustom || prev.palette === nextThemePalette) return prev;
+      const next = { ...prev, palette: nextThemePalette };
+      readerSettingsRef.current = next;
+      return next;
+    });
   }, [theme]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        savedSettingsKey(selection.progressKey),
-        JSON.stringify(readerSettings),
-      );
-    } catch {
-      // The reader remains usable when browser storage is unavailable.
+    if (settingsOwnerKeyRef.current === selection.progressKey) {
+      try {
+        localStorage.setItem(
+          savedSettingsKey(selection.progressKey),
+          JSON.stringify(readerSettings),
+        );
+      } catch {
+        // The reader remains usable when browser storage is unavailable.
+      }
     }
     applyReaderSettings(viewRef.current, readerSettings, theme);
-  }, [readerSettings, theme]);
+  }, [readerSettings, selection.progressKey, theme]);
 
   useEffect(() => {
     saveEpubBookmarks(selection.progressKey, bookmarks);
@@ -2417,6 +2419,7 @@ export default function EpubReader({
       setCurrentPageLabel('');
       setPageList([]);
       const initialSettings = loadReaderSettings(selection.progressKey, theme);
+      settingsOwnerKeyRef.current = selection.progressKey;
       readerSettingsRef.current = initialSettings;
       setReaderSettings(initialSettings);
       setIsFixedLayout(false);
@@ -2981,14 +2984,30 @@ export default function EpubReader({
                   <label className="epub-reader-setting-row">
                     <span>页面底色</span>
                     <select
-                      value={readerSettings.palette}
-                      disabled={isFixedLayout}
-                      onChange={(event) =>
-                        updateReaderSettings({
-                          palette: event.target.value as ReaderPalette,
-                        })
+                      value={
+                        readerSettings.paletteCustom
+                          ? readerSettings.palette
+                          : 'auto'
                       }
+                      disabled={isFixedLayout}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        if (value === 'auto') {
+                          updateReaderSettings({
+                            palette: defaultPaletteForTheme(theme),
+                            paletteCustom: false,
+                          });
+                        } else {
+                          updateReaderSettings({
+                            palette: value as ReaderPalette,
+                            paletteCustom: true,
+                          });
+                        }
+                      }}
                     >
+                      <option value="auto">
+                        跟随主题（{theme === 'light' ? '纸白' : '深色'}）
+                      </option>
                       <option value="light">纸白</option>
                       <option value="sepia">羊皮纸</option>
                       <option value="dark">深色</option>
@@ -3019,7 +3038,8 @@ export default function EpubReader({
                     onClick={() =>
                       updateReaderSettings({
                         ...DEFAULT_READER_SETTINGS,
-                        palette: theme === 'light' ? 'light' : 'dark',
+                        palette: defaultPaletteForTheme(theme),
+                        paletteCustom: false,
                       })
                     }
                   >

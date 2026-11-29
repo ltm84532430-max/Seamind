@@ -1,5 +1,90 @@
 const BOOKMARKS_BAR_KEY = 'seamind:browser-bookmarks-bar:v1';
+const BROWSER_SESSION_KEY = 'seamind:browser-session:v1';
 const GOOGLE_SEARCH_TEMPLATE = 'https://www.google.com/search?q={q}';
+
+export interface SavedBrowserTabEntry {
+  url: string;
+  title: string;
+  zoom: number;
+}
+
+export interface SavedBrowserSession {
+  tabs: SavedBrowserTabEntry[];
+  activeIndex: number;
+}
+
+export function loadSavedBrowserSession(): SavedBrowserSession | null {
+  try {
+    const raw = localStorage.getItem(BROWSER_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedBrowserSession>;
+    if (!Array.isArray(parsed.tabs)) return null;
+    const tabs: SavedBrowserTabEntry[] = parsed.tabs
+      .filter(
+        (item): item is SavedBrowserTabEntry =>
+          Boolean(item) &&
+          typeof item.url === 'string' &&
+          /^https?:\/\//i.test(item.url),
+      )
+      .slice(0, 12)
+      .map((item) => ({
+        url: item.url,
+        title: typeof item.title === 'string' ? item.title : '',
+        zoom:
+          typeof item.zoom === 'number' && item.zoom >= 0.5 && item.zoom <= 2.5
+            ? item.zoom
+            : 1,
+      }));
+    if (tabs.length === 0) return null;
+    const activeIndex =
+      typeof parsed.activeIndex === 'number' &&
+      parsed.activeIndex >= 0 &&
+      parsed.activeIndex < tabs.length
+        ? Math.floor(parsed.activeIndex)
+        : 0;
+    return { tabs, activeIndex };
+  } catch {
+    return null;
+  }
+}
+
+export function saveBrowserSession(
+  tabs: ReadonlyArray<{
+    url: string;
+    title: string;
+    zoom: number;
+    incognito?: boolean;
+  }>,
+  activeTabId: string,
+  tabIds: ReadonlyArray<string>,
+): void {
+  try {
+    const entries: SavedBrowserTabEntry[] = [];
+    let activeIndex = 0;
+    tabs.forEach((tab, idx) => {
+      if (tab.incognito || !/^https?:\/\//i.test(tab.url)) return;
+      if (tabIds[idx] === activeTabId) {
+        activeIndex = entries.length;
+      }
+      entries.push({
+        url: tab.url,
+        title: tab.title,
+        zoom: tab.zoom,
+      });
+    });
+    if (entries.length === 0) {
+      localStorage.removeItem(BROWSER_SESSION_KEY);
+      return;
+    }
+    const payload: SavedBrowserSession = {
+      tabs: entries.slice(0, 12),
+      activeIndex: Math.min(activeIndex, Math.min(entries.length, 12) - 1),
+    };
+    localStorage.setItem(BROWSER_SESSION_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const BLOCKED_SCHEME_RE = /^(?:javascript|data|vbscript|file):/i;
 const EXPLICIT_HTTP_RE = /^https?:\/\//i;

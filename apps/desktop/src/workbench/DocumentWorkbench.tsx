@@ -25,6 +25,7 @@ export interface DocumentWorkbenchProps {
   onChangeCategory?(category: string): Promise<boolean>;
   onChangeTags?(tags: string[]): Promise<boolean>;
   onOpenWikilink?(target: string, options?: { split?: boolean }): void;
+  onOpenWhiteboardBacklink?(boardId: string, nodeId: string): void;
   onOpenYouTubeLink?(
     videoId: string,
     startSeconds: number,
@@ -52,6 +53,7 @@ export default function DocumentWorkbench({
   onChangeCategory,
   onChangeTags,
   onOpenWikilink,
+  onOpenWhiteboardBacklink,
   onOpenYouTubeLink,
   onRunInTerminal,
   theme,
@@ -84,6 +86,7 @@ export default function DocumentWorkbench({
       onChangeCategory={onChangeCategory}
       onChangeTags={onChangeTags}
       onOpenWikilink={onOpenWikilink}
+      onOpenWhiteboardBacklink={onOpenWhiteboardBacklink}
       onOpenYouTubeLink={onOpenYouTubeLink}
       onRunInTerminal={onRunInTerminal}
       onOpenAsMindmap={onOpenAsMindmap}

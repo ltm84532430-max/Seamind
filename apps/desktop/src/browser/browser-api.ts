@@ -7,6 +7,7 @@ import type {
   BrowserHistoryItem,
   BrowserPageMeta,
   BrowserPickerPollResult,
+  BrowserProxyStatus,
   BrowserViewportBounds,
 } from './browser-types';
 
@@ -90,6 +91,14 @@ export const browserApi = {
 
   clearProfile(): Promise<void> {
     return invoke<void>('browser_clear_profile');
+  },
+
+  getProxyStatus(): Promise<BrowserProxyStatus> {
+    return invoke<BrowserProxyStatus>('browser_get_proxy_status');
+  },
+
+  reloadProxy(): Promise<BrowserProxyStatus> {
+    return invoke<BrowserProxyStatus>('browser_reload_proxy');
   },
 
   getPageMeta(tabId: string): Promise<BrowserPageMeta> {

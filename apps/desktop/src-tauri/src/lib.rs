@@ -86,6 +86,9 @@ mod youtube_transcript;
 #[path = "tasks/learning_tasks.rs"]
 mod learning_tasks;
 
+#[path = "whiteboard/whiteboard_store.rs"]
+mod whiteboard_store;
+
 #[path = "system/c_runner.rs"]
 mod c_runner;
 #[path = "system/data_lab.rs"]
@@ -398,6 +401,8 @@ pub fn run() {
             feed::feed_set_article_starred,
             feed::feed_mark_all_read,
             browser_manager::browser_open_tab,
+            browser_manager::browser_get_proxy_status,
+            browser_manager::browser_reload_proxy,
             browser_manager::browser_navigate,
             browser_manager::browser_go_back,
             browser_manager::browser_go_forward,
@@ -440,6 +445,13 @@ pub fn run() {
             feed_asr::feed_asr_install_model,
             feed_asr::feed_asr_start,
             feed_asr::feed_asr_stop,
+            whiteboard_store::whiteboard_list,
+            whiteboard_store::whiteboard_create,
+            whiteboard_store::whiteboard_load,
+            whiteboard_store::whiteboard_save,
+            whiteboard_store::whiteboard_rename,
+            whiteboard_store::whiteboard_delete,
+            whiteboard_store::whiteboard_query_backlinks,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Markmap Desktop")

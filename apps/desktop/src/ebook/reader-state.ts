@@ -15,8 +15,14 @@ export type ReaderSettings = {
   fontSize: number;
   lineHeight: number;
   palette: ReaderPalette;
+  /** True only when the user explicitly overrode the page palette for this book. */
+  paletteCustom?: boolean;
   flow: ReaderFlow;
 };
+
+export function defaultPaletteForTheme(appTheme: Theme): ReaderPalette {
+  return appTheme === 'light' ? 'light' : 'dark';
+}
 
 export interface ReaderStyleTarget {
   renderer?: {
@@ -61,6 +67,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   fontSize: 18,
   lineHeight: 1.6,
   palette: 'light',
+  paletteCustom: false,
   flow: 'paginated',
 };
 
@@ -252,9 +259,11 @@ export function loadReaderSettings(
   progressKey: string,
   appTheme: Theme,
 ): ReaderSettings {
-  const defaults = {
+  const themePalette = defaultPaletteForTheme(appTheme);
+  const defaults: ReaderSettings = {
     ...DEFAULT_READER_SETTINGS,
-    palette: appTheme === 'light' ? ('light' as const) : ('dark' as const),
+    palette: themePalette,
+    paletteCustom: false,
   };
   try {
     const value = JSON.parse(
@@ -264,14 +273,24 @@ export function loadReaderSettings(
     const fontSize = Number(value.fontSize);
     const lineHeight = Number(value.lineHeight);
     const rawPalette = value.palette;
-    let resolvedPalette: ReaderPalette = defaults.palette;
-    if (rawPalette === 'sepia') {
+    const isValidPalette =
+      rawPalette === 'light' || rawPalette === 'sepia' || rawPalette === 'dark';
+
+    let paletteCustom = false;
+    let resolvedPalette: ReaderPalette = themePalette;
+
+    if (typeof value.paletteCustom === 'boolean') {
+      if (value.paletteCustom && isValidPalette) {
+        paletteCustom = true;
+        resolvedPalette = rawPalette;
+      }
+    } else if (rawPalette === 'sepia') {
+      // Legacy storage without `paletteCustom`: only `sepia` was unambiguously user-chosen;
+      // legacy `light`/`dark` entries were auto-written from the active theme and should follow it.
+      paletteCustom = true;
       resolvedPalette = 'sepia';
-    } else if (appTheme === 'light') {
-      resolvedPalette = rawPalette === 'dark' ? 'dark' : 'light';
-    } else {
-      resolvedPalette = rawPalette === 'light' ? 'dark' : rawPalette || 'dark';
     }
+
     return {
       fontSize: Number.isFinite(fontSize)
         ? Math.min(30, Math.max(14, Math.round(fontSize)))
@@ -280,6 +299,7 @@ export function loadReaderSettings(
         ? lineHeight
         : defaults.lineHeight,
       palette: resolvedPalette,
+      paletteCustom,
       flow: value.flow === 'scrolled' ? 'scrolled' : 'paginated',
     };
   } catch {

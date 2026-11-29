@@ -21,6 +21,12 @@ export interface BrowserViewportBounds {
   height: number;
 }
 
+export interface BrowserProxyStatus {
+  activeProxy: string | null;
+  detectedSystemProxy: string | null;
+  customProxy: string | null;
+}
+
 export interface BrowserTab {
   id: string;
   url: string;

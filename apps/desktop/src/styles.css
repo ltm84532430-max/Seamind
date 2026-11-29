@@ -12903,6 +12903,7 @@ select option {
 .literature-workspace-stage,
 .feed-workspace-stage,
 .browser-workspace-stage,
+.whiteboard-workspace-stage,
 .knowledge-workspace-stage,
 .player-workspace-stage {
   grid-row: 2;
@@ -14804,6 +14805,11 @@ select option {
   min-width: 0;
 }
 .app-shell.is-terminal-right > .browser-workspace-stage {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+.app-shell.is-terminal-right > .whiteboard-workspace-stage {
   grid-column: 1;
   grid-row: 2;
   min-width: 0;

@@ -6,12 +6,7 @@ import {
   type BrowserHistoryItem,
 } from './browser-types';
 import { buildFaviconBadge, formatDisplayHost } from './browser-url';
-import {
-  IconClose,
-  IconGoogleMark,
-  IconPlus,
-  IconSearch,
-} from './BrowserIcons';
+import { IconClose, IconCompass, IconPlus, IconSearch } from './BrowserIcons';
 
 interface BrowserNewTabPageProps {
   bookmarks: BrowserBookmark[];
@@ -77,10 +72,10 @@ export default function BrowserNewTabPage({
   return (
     <div className="br-ntp">
       <div className="br-ntp-container">
-        <section className="br-ntp-search-stage" aria-label="Google 检索">
+        <section className="br-ntp-search-stage" aria-label="网页检索">
           <div className="br-ntp-wordmark" aria-hidden="true">
-            <IconGoogleMark size={20} className="br-ntp-wordmark-icon" />
-            <span>Google</span>
+            <IconCompass size={18} className="br-ntp-wordmark-icon" />
+            <span>Seamind</span>
           </div>
 
           <form className="br-ntp-search-form" onSubmit={handleSearchSubmit}>
@@ -92,8 +87,8 @@ export default function BrowserNewTabPage({
               className="br-ntp-search-input"
               value={searchText}
               onChange={(event) => setSearchText(event.target.value)}
-              placeholder="在 Google 搜索或输入网址…"
-              aria-label="在 Google 搜索或输入网址"
+              placeholder="使用 Google 搜索或输入网址…"
+              aria-label="使用 Google 搜索或输入网址"
               autoFocus
             />
             <button

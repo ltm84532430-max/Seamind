@@ -17,13 +17,16 @@ import {
   type BrowserHistoryItem,
   type BrowserNavEventPayload,
   type BrowserOpenTabEventPayload,
+  type BrowserProxyStatus,
   type BrowserTab,
   type BrowserViewportBounds,
 } from './browser-types';
 import {
   formatDisplayHost,
+  loadSavedBrowserSession,
   loadShowBookmarksBar,
   resolveOmniboxInput,
+  saveBrowserSession,
   saveShowBookmarksBar,
 } from './browser-url';
 import { formatClipPayloadToMarkdown } from './html-to-markdown';
@@ -35,11 +38,11 @@ import {
   IconBookmarkBar,
   IconClipper,
   IconClose,
+  IconCompass,
   IconCrosshair,
   IconExternal,
   IconForward,
   IconGlobe,
-  IconGoogleMark,
   IconHome,
   IconIncognito,
   IconLock,
@@ -95,6 +98,30 @@ function measureViewportBounds(
   };
 }
 
+function createInitialBrowserTabs(): {
+  tabs: BrowserTab[];
+  activeId: string;
+} {
+  const saved = loadSavedBrowserSession();
+  if (saved && saved.tabs.length > 0) {
+    const now = Date.now();
+    const restored: BrowserTab[] = saved.tabs.map((entry, idx) => ({
+      id: `${makeTabId()}-${idx}`,
+      url: entry.url,
+      title: entry.title || formatDisplayHost(entry.url),
+      loading: false,
+      incognito: false,
+      zoom: entry.zoom,
+      createdAt: now + idx,
+      mounted: true,
+    }));
+    const active = restored[saved.activeIndex] ?? restored[0];
+    return { tabs: restored, activeId: active.id };
+  }
+  const blank = createBlankTab(false);
+  return { tabs: [blank], activeId: blank.id };
+}
+
 export default function BrowserWorkspace({
   active,
   occluded = false,
@@ -106,8 +133,12 @@ export default function BrowserWorkspace({
 }: BrowserWorkspaceProps) {
   const isDesktop = isTauriDesktopRuntime();
 
-  const [tabs, setTabs] = useState<BrowserTab[]>(() => [createBlankTab(false)]);
-  const [activeTabId, setActiveTabId] = useState<string>('');
+  const initialSession = useMemo(() => createInitialBrowserTabs(), []);
+  const [tabs, setTabs] = useState<BrowserTab[]>(() => initialSession.tabs);
+  const [activeTabId, setActiveTabId] = useState<string>(
+    () => initialSession.activeId,
+  );
+  const [confirmClearProfile, setConfirmClearProfile] = useState(false);
   const resolvedActiveTabId = useMemo(() => {
     if (activeTabId && tabs.some((t) => t.id === activeTabId)) {
       return activeTabId;
@@ -131,6 +162,10 @@ export default function BrowserWorkspace({
   const [bookmarks, setBookmarks] = useState<BrowserBookmark[]>([]);
   const [history, setHistory] = useState<BrowserHistoryItem[]>([]);
   const [clips, setClips] = useState<BrowserClipRecord[]>([]);
+  const [proxyStatus, setProxyStatus] = useState<BrowserProxyStatus | null>(
+    null,
+  );
+  const [proxyReloading, setProxyReloading] = useState(false);
 
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
@@ -160,6 +195,7 @@ export default function BrowserWorkspace({
   activeRef.current = active;
   const occludedRef = useRef(occluded);
   occludedRef.current = occluded;
+  const openingTabsRef = useRef<Set<string>>(new Set());
 
   const activeBookmarked = useMemo(() => {
     if (!activeTab?.url) return null;
@@ -172,18 +208,29 @@ export default function BrowserWorkspace({
     setOmniboxError('');
   }, [activeTab?.id, activeTab?.url]);
 
-  // Initial load of SQLite bookmarks, history, and clips
+  // Persist non-incognito open tabs so restarting Seamind restores your browsing session
+  useEffect(() => {
+    saveBrowserSession(
+      tabs,
+      resolvedActiveTabId,
+      tabs.map((t) => t.id),
+    );
+  }, [tabs, resolvedActiveTabId]);
+
+  // Initial load of SQLite bookmarks, history, clips, and detected proxy status
   const refreshStoreData = useCallback(async () => {
     if (!isDesktop) return;
     try {
-      const [bms, hist, savedClips] = await Promise.all([
+      const [bms, hist, savedClips, proxy] = await Promise.all([
         browserApi.listBookmarks(),
         browserApi.listHistory(undefined, 150),
         browserApi.listClips(60),
+        browserApi.getProxyStatus().catch(() => null),
       ]);
       setBookmarks(bms);
       setHistory(hist);
       setClips(savedClips);
+      if (proxy) setProxyStatus(proxy);
     } catch {
       // Ignore initial store errors in non-desktop envs
     }
@@ -210,6 +257,11 @@ export default function BrowserWorkspace({
       return;
     }
 
+    // Avoid racing an in-flight openTab() invocation for the same tab
+    if (openingTabsRef.current.has(currentTab.id)) {
+      return;
+    }
+
     const bounds = measureViewportBounds(viewportRef.current);
     if (!bounds) {
       void browserApi.setVisible(false).catch(() => {});
@@ -219,14 +271,23 @@ export default function BrowserWorkspace({
     void browserApi
       .activateTab(currentTab.id, bounds, true)
       .then((existed) => {
-        if (!existed && currentTab.url) {
-          return browserApi.openTab(
-            currentTab.id,
-            currentTab.url,
-            bounds,
-            true,
-            Boolean(currentTab.incognito),
-          );
+        if (
+          !existed &&
+          currentTab.url &&
+          !openingTabsRef.current.has(currentTab.id)
+        ) {
+          openingTabsRef.current.add(currentTab.id);
+          return browserApi
+            .openTab(
+              currentTab.id,
+              currentTab.url,
+              bounds,
+              true,
+              Boolean(currentTab.incognito),
+            )
+            .finally(() => {
+              openingTabsRef.current.delete(currentTab.id);
+            });
         }
         return undefined;
       })
@@ -323,10 +384,21 @@ export default function BrowserWorkspace({
         !occludedRef.current &&
         activeTabIdRef.current === tabId;
 
+      openingTabsRef.current.add(tabId);
       try {
         if (alreadyMounted) {
-          await browserApi.activateTab(tabId, bounds, visible);
-          await browserApi.navigate(tabId, targetUrl);
+          const existed = await browserApi.activateTab(tabId, bounds, visible);
+          if (existed) {
+            await browserApi.navigate(tabId, targetUrl);
+          } else {
+            await browserApi.openTab(
+              tabId,
+              targetUrl,
+              bounds,
+              visible,
+              isIncognito,
+            );
+          }
         } else {
           await browserApi.openTab(
             tabId,
@@ -336,18 +408,29 @@ export default function BrowserWorkspace({
             isIncognito,
           );
         }
+        void browserApi
+          .getProxyStatus()
+          .then((status) => setProxyStatus(status))
+          .catch(() => {});
       } catch (error) {
-        setOmniboxError(
-          error instanceof Error ? error.message : '页面加载失败',
-        );
+        const msg =
+          typeof error === 'string'
+            ? error
+            : error instanceof Error
+              ? error.message
+              : '页面加载失败';
+        setOmniboxError(msg);
         setTabs((prev) =>
           prev.map((tab) =>
             tab.id === tabId ? { ...tab, loading: false } : tab,
           ),
         );
+      } finally {
+        openingTabsRef.current.delete(tabId);
+        window.requestAnimationFrame(() => syncNativeViewport());
       }
     },
-    [isDesktop],
+    [isDesktop, syncNativeViewport],
   );
 
   const handleCreateTab = useCallback(
@@ -797,9 +880,40 @@ export default function BrowserWorkspace({
 
   const handleClearProfile = async () => {
     if (!isDesktop) return;
+    setConfirmClearProfile(false);
     await browserApi.clearProfile().catch(() => {});
-    setTabs([createBlankTab(false)]);
-    setClipStatus('已清理内置浏览器缓存与登录态');
+    const blank = createBlankTab(false);
+    setTabs([blank]);
+    setActiveTabId(blank.id);
+    setClipStatus('已清理内置浏览器缓存与全部网站登录态');
+  };
+
+  const handleReloadProxy = async () => {
+    if (!isDesktop || proxyReloading) return;
+    setProxyReloading(true);
+    try {
+      const nextStatus = await browserApi.reloadProxy();
+      setProxyStatus(nextStatus);
+      const current = tabsRef.current.find(
+        (t) => t.id === activeTabIdRef.current,
+      );
+      if (current?.mounted && current.url) {
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === current.id ? { ...t, mounted: false, loading: true } : t,
+          ),
+        );
+        window.setTimeout(() => {
+          void openUrlInTab(current.id, current.url);
+        }, 120);
+      }
+    } catch (error) {
+      setOmniboxError(
+        typeof error === 'string' ? error : '刷新代理配置失败，请重试',
+      );
+    } finally {
+      setProxyReloading(false);
+    }
   };
 
   const filteredHistory = useMemo(() => {
@@ -858,7 +972,7 @@ export default function BrowserWorkspace({
                   ) : tab.mounted ? (
                     <IconGlobe size={13} />
                   ) : (
-                    <IconGoogleMark size={13} />
+                    <IconCompass size={13} />
                   )}
                 </span>
                 <span className="br-tab-title">
@@ -901,6 +1015,31 @@ export default function BrowserWorkspace({
         </div>
 
         <div className="br-tabbar-actions">
+          {isDesktop && (
+            <button
+              type="button"
+              className={`br-chrome-toggle br-proxy-toggle${proxyStatus?.activeProxy ? ' is-proxied' : ''}`}
+              disabled={proxyReloading}
+              onClick={() => void handleReloadProxy()}
+              title={
+                proxyStatus?.activeProxy
+                  ? `当前已走代理 ${proxyStatus.activeProxy}（点击可同步最新系统/自定义代理并重载当前页）`
+                  : '当前直连（未检测到系统代理；开启代理后点击此处同步并重载）'
+              }
+            >
+              <span
+                className={`br-proxy-dot${proxyStatus?.activeProxy ? ' is-on' : ''}`}
+                aria-hidden="true"
+              />
+              <span>
+                {proxyReloading
+                  ? '同步代理…'
+                  : proxyStatus?.activeProxy
+                    ? `代理 ${proxyStatus.activeProxy.replace(/^https?:\/\//i, '')}`
+                    : '直连'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className={`br-chrome-toggle${showBookmarksBar ? ' is-active' : ''}`}
@@ -991,7 +1130,7 @@ export default function BrowserWorkspace({
                 ? isHttpsPage
                   ? 'HTTPS 安全连接'
                   : 'HTTP 网页'
-                : 'Google 搜索引擎'
+                : '使用 Google 搜索或输入网址'
             }
           >
             {activeTab?.loading ? (
@@ -1003,7 +1142,7 @@ export default function BrowserWorkspace({
                 <IconGlobe size={13} />
               )
             ) : (
-              <IconGoogleMark size={13} />
+              <IconSearch size={13} />
             )}
           </span>
           <input
@@ -1016,8 +1155,8 @@ export default function BrowserWorkspace({
               if (omniboxError) setOmniboxError('');
             }}
             onFocus={(event) => event.currentTarget.select()}
-            placeholder="在 Google 搜索或输入网址…"
-            aria-label="地址栏与 Google 搜索"
+            placeholder="使用 Google 搜索或输入网址…"
+            aria-label="地址栏与搜索"
           />
           {activeTab?.mounted && (
             <div className="br-omnibox-inline-actions">
@@ -1330,21 +1469,42 @@ export default function BrowserWorkspace({
             </div>
 
             <div className="br-sidebar-footer">
-              <button
-                type="button"
-                className="br-mini-btn"
-                onClick={() => void handleClearHistory()}
-              >
-                清空历史
-              </button>
-              <button
-                type="button"
-                className="br-mini-btn"
-                onClick={() => void handleClearProfile()}
-                title="清理内置浏览器的独立 Cookie 与缓存数据"
-              >
-                清缓存
-              </button>
+              {confirmClearProfile ? (
+                <>
+                  <button
+                    type="button"
+                    className="br-mini-btn is-danger"
+                    onClick={() => void handleClearProfile()}
+                  >
+                    确认清除登录态
+                  </button>
+                  <button
+                    type="button"
+                    className="br-mini-btn"
+                    onClick={() => setConfirmClearProfile(false)}
+                  >
+                    取消
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="br-mini-btn"
+                    onClick={() => void handleClearHistory()}
+                  >
+                    清空历史
+                  </button>
+                  <button
+                    type="button"
+                    className="br-mini-btn"
+                    onClick={() => setConfirmClearProfile(true)}
+                    title="清除内置浏览器的独立 Cookie、网站登录态与缓存数据"
+                  >
+                    清缓存/登录态
+                  </button>
+                </>
+              )}
             </div>
           </aside>
         )}
