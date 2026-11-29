@@ -13,6 +13,10 @@ import {
 import { parseYouTubeEmbedInput } from '../player/youtube';
 import { resolveDocumentMedia } from '../knowledge/document-media';
 import { mediaIdFromSource } from '../knowledge/knowledge-paste';
+import {
+  isTauriDesktopRuntime,
+  resolveExternalImageUrl,
+} from '../browser/browser-api';
 import type { Theme } from '../app/app-storage';
 import type { MapDocument } from '../library/library';
 
@@ -92,50 +96,102 @@ export default function MarkdownPreview({
   // React sets the markup again whenever it gets a new object, even for the same string, and that
   // would wipe the diagrams the effect below has put into the page.
   const markup = useMemo(() => {
-    if (!mediaDocumentPath || !html.includes('seamind-media:'))
-      return { __html: html };
+    const hasMedia = Boolean(
+      mediaDocumentPath && html.includes('seamind-media:'),
+    );
+    const hasImages = html.includes('<img');
+    if (!hasMedia && !hasImages) return { __html: html };
     const parsed = new DOMParser().parseFromString(html, 'text/html');
     parsed.querySelectorAll('img[src]').forEach((image) => {
-      const mediaId = mediaIdFromSource(image.getAttribute('src') ?? '');
-      if (!mediaId) return;
-      image.setAttribute('data-seamind-media-id', mediaId);
-      image.removeAttribute('src');
+      const rawSrc = image.getAttribute('src') ?? '';
+      if (hasMedia) {
+        const mediaId = mediaIdFromSource(rawSrc);
+        if (mediaId) {
+          image.setAttribute('data-seamind-media-id', mediaId);
+          image.removeAttribute('src');
+          return;
+        }
+      }
+      if (/^https?:\/\//i.test(rawSrc.trim())) {
+        image.setAttribute('referrerpolicy', 'no-referrer');
+        image.setAttribute('loading', 'lazy');
+        image.setAttribute('decoding', 'async');
+        image.setAttribute('data-external-src', rawSrc.trim());
+      }
     });
     return { __html: parsed.body.innerHTML };
   }, [html, mediaDocumentPath]);
 
   useEffect(() => {
-    if (!mediaDocumentPath || !rootRef.current) return;
+    if (!rootRef.current) return;
     let cancelled = false;
-    const images = Array.from(
-      rootRef.current.querySelectorAll<HTMLImageElement>(
-        'img[data-seamind-media-id]',
-      ),
-    );
-    for (const image of images) {
-      const mediaId = image.dataset.seamindMediaId;
-      if (!mediaId) continue;
-      const showFailure = (detail: string) => {
-        if (cancelled || !image.isConnected) return;
-        const fallback = document.createElement('span');
-        fallback.className = 'seamind-media-failed';
-        fallback.textContent = `图片不可用：${image.alt || mediaId.slice(0, 8)}`;
-        fallback.title = detail;
-        image.replaceWith(fallback);
-      };
-      image.addEventListener(
-        'error',
-        () => showFailure('本地图片无法解码或读取。'),
-        { once: true },
+    const isDesktop = isTauriDesktopRuntime();
+
+    // 1. Resolve local seamind-media: embedded assets
+    if (mediaDocumentPath) {
+      const images = Array.from(
+        rootRef.current.querySelectorAll<HTMLImageElement>(
+          'img[data-seamind-media-id]',
+        ),
       );
-      void resolveDocumentMedia(mediaDocumentPath, mediaId)
-        .then((url) => {
-          if (!cancelled && image.isConnected) image.src = url;
-        })
-        .catch((error) => {
-          showFailure(error instanceof Error ? error.message : String(error));
-        });
+      for (const image of images) {
+        const mediaId = image.dataset.seamindMediaId;
+        if (!mediaId) continue;
+        const showFailure = (detail: string) => {
+          if (cancelled || !image.isConnected) return;
+          const fallback = document.createElement('span');
+          fallback.className = 'seamind-media-failed';
+          fallback.textContent = `图片不可用：${image.alt || mediaId.slice(0, 8)}`;
+          fallback.title = detail;
+          image.replaceWith(fallback);
+        };
+        image.addEventListener(
+          'error',
+          () => showFailure('本地图片无法解码或读取。'),
+          { once: true },
+        );
+        void resolveDocumentMedia(mediaDocumentPath, mediaId)
+          .then((url) => {
+            if (!cancelled && image.isConnected) image.src = url;
+          })
+          .catch((error) => {
+            showFailure(error instanceof Error ? error.message : String(error));
+          });
+      }
     }
+
+    // 2. Fast anti-hotlink fallback for preserved external web image URLs
+    if (isDesktop) {
+      const externalImages = Array.from(
+        rootRef.current.querySelectorAll<HTMLImageElement>(
+          'img[data-external-src]',
+        ),
+      );
+      for (const image of externalImages) {
+        const extSrc = image.dataset.externalSrc;
+        if (!extSrc) continue;
+        const recoverViaProxy = () => {
+          if (cancelled || !image.isConnected) return;
+          if (image.dataset.externalResolved === '1') return;
+          image.dataset.externalResolved = '1';
+          void resolveExternalImageUrl(extSrc)
+            .then((dataUrl) => {
+              if (!cancelled && image.isConnected && dataUrl) {
+                image.src = dataUrl;
+              }
+            })
+            .catch(() => {
+              // Keep original broken img + alt text without throwing
+            });
+        };
+        if (image.complete && image.naturalWidth === 0) {
+          recoverViaProxy();
+        } else {
+          image.addEventListener('error', recoverViaProxy, { once: true });
+        }
+      }
+    }
+
     return () => {
       cancelled = true;
     };

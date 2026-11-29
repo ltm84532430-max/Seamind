@@ -6,6 +6,13 @@ mod cli_agent;
 #[path = "agent/prompts.rs"]
 mod prompts;
 
+#[path = "browser/browser_clipper.rs"]
+mod browser_clipper;
+#[path = "browser/browser_manager.rs"]
+mod browser_manager;
+#[path = "browser/browser_store.rs"]
+mod browser_store;
+
 #[path = "exams/c_exam_runner.rs"]
 mod c_exam_runner;
 #[path = "ebook/epub.rs"]
@@ -118,6 +125,8 @@ pub fn run() {
         .manage(youtube_net::YouTubeNet::default())
         .manage(youtube_transcript::TranscriptState::default())
         .manage(feed_asr::FeedAsrState::default())
+        .manage(browser_manager::BrowserManagerState::default())
+        .manage(browser_clipper::ExternalImageCacheState::default())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.state::<agent_bridge::AgentBridgeState>()
@@ -388,6 +397,35 @@ pub fn run() {
             feed::feed_set_article_read,
             feed::feed_set_article_starred,
             feed::feed_mark_all_read,
+            browser_manager::browser_open_tab,
+            browser_manager::browser_navigate,
+            browser_manager::browser_go_back,
+            browser_manager::browser_go_forward,
+            browser_manager::browser_reload,
+            browser_manager::browser_set_zoom,
+            browser_manager::browser_find_in_page,
+            browser_manager::browser_activate_tab,
+            browser_manager::browser_set_bounds,
+            browser_manager::browser_set_visible,
+            browser_manager::browser_close_tab,
+            browser_manager::browser_open_external,
+            browser_manager::browser_clear_profile,
+            browser_clipper::browser_get_page_meta,
+            browser_clipper::browser_clip_tab,
+            browser_clipper::browser_picker_start,
+            browser_clipper::browser_picker_poll,
+            browser_clipper::browser_picker_stop,
+            browser_clipper::browser_clip_url_static,
+            browser_clipper::browser_resolve_external_image,
+            browser_store::browser_list_bookmarks,
+            browser_store::browser_save_bookmark,
+            browser_store::browser_delete_bookmark,
+            browser_store::browser_list_history,
+            browser_store::browser_record_history,
+            browser_store::browser_clear_history,
+            browser_store::browser_list_clips,
+            browser_store::browser_save_clip_record,
+            browser_store::browser_delete_clip_record,
             feed::feed_article_to_mindmap,
             feed_translation::translate_feed_paragraphs,
             feed_translation::save_feed_article_translation,

@@ -402,6 +402,7 @@ const WORKSPACE_LABEL_ZH: Record<ActiveWorkspace, string> = {
   player: '播放器',
   literature: '论文',
   feed: 'RSS 订阅',
+  browser: '浏览器',
   tasks: '任务',
 };
 

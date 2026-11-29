@@ -256,6 +256,7 @@ const LiteratureWorkspace = lazy(
   () => import('./literature/LiteratureWorkspace'),
 );
 const FeedWorkspace = lazy(() => import('./feed/FeedWorkspace'));
+const BrowserWorkspace = lazy(() => import('./browser/BrowserWorkspace'));
 import { FeedAudioProvider, useFeedAudio } from './feed/FeedAudioEngine';
 import type { FeedArticle } from './feed/types';
 import {
@@ -264,7 +265,11 @@ import {
   useIsVideoStageOffscreen,
 } from './media/global-media-store';
 import { TopbarMiniPlayer } from './media/TopbarMiniPlayer';
-import { registerWorkspaceSplitCoordinator } from './terminal/workspace-cross-bus';
+import {
+  dispatchCrossPushToLab,
+  dispatchCrossSendToAgent,
+  registerWorkspaceSplitCoordinator,
+} from './terminal/workspace-cross-bus';
 import type { TerminalWorkspaceBridge } from './terminal/terminal-types';
 const LabWorkspace = lazy(() =>
   import('./terminal/FocusedWorkspaces').then((m) => ({
@@ -514,6 +519,9 @@ function AppContent() {
   const [feedOpened, setFeedOpened] = useState(
     () => activeWorkspace === 'feed',
   );
+  const [browserOpened, setBrowserOpened] = useState(
+    () => activeWorkspace === 'browser',
+  );
   const [feedFocusArticleRequest, setFeedFocusArticleRequest] = useState<{
     id: number;
     article: FeedArticle;
@@ -566,7 +574,8 @@ function AppContent() {
           stored === 'terminal' ||
           stored === 'tasks' ||
           stored === 'literature' ||
-          stored === 'feed'
+          stored === 'feed' ||
+          stored === 'browser'
         ) {
           return stored;
         }
@@ -1302,6 +1311,7 @@ function AppContent() {
     }
     if (isWorkspaceVisible('player')) setPlayerOpened(true);
     if (isWorkspaceVisible('feed')) setFeedOpened(true);
+    if (isWorkspaceVisible('browser')) setBrowserOpened(true);
     if (isWorkspaceVisible('reader')) setReaderOpened(true);
     if (isWorkspaceVisible('knowledge')) setKnowledgeWorkspaceOpened(true);
     if (isWorkspaceVisible('lab')) setLabWorkspaceOpened(true);
@@ -7623,6 +7633,20 @@ function AppContent() {
     universalSplitActive && activeWorkspace === 'lab';
   const showAppSecondaryLogicDock =
     logicGraphDock.open && labUniversalSplitRight;
+  const browserOccluded = Boolean(
+    settingsOpen ||
+    generationDialogOpen ||
+    categoryDialogOpen ||
+    nodeNoteDialog ||
+    videoEmbedDialog ||
+    codeBlockInsertDialog ||
+    excelImportDialog ||
+    htmlExportDialog ||
+    codeWorkbenchModal ||
+    codeZoomImageSrc ||
+    pendingCliProposal ||
+    terminalCommandConfirmation,
+  );
 
   return (
     <main
@@ -8012,6 +8036,39 @@ function AppContent() {
               <span className="workspace-split-tag is-right">右</span>
             )}
           </button>
+          <button
+            type="button"
+            className={
+              activeWorkspace === 'browser'
+                ? 'is-active'
+                : effectiveSecondaryWorkspace === 'browser'
+                  ? 'is-split-secondary'
+                  : ''
+            }
+            aria-pressed={isWorkspaceVisible('browser')}
+            onClick={(event) =>
+              selectWorkspaceFromTopbar(
+                'browser',
+                event.ctrlKey ||
+                  event.metaKey ||
+                  event.altKey ||
+                  event.shiftKey,
+              )
+            }
+            onContextMenu={(event) => {
+              event.preventDefault();
+              selectWorkspaceFromTopbar('browser', true);
+            }}
+          >
+            浏览器
+            {universalSplitActive && activeWorkspace === 'browser' && (
+              <span className="workspace-split-tag is-left">左</span>
+            )}
+            {universalSplitActive &&
+              effectiveSecondaryWorkspace === 'browser' && (
+                <span className="workspace-split-tag is-right">右</span>
+              )}
+          </button>
 
           <div
             className="topbar-split-controls"
@@ -8065,6 +8122,7 @@ function AppContent() {
                     <option value="tasks">任务</option>
                     <option value="literature">论文</option>
                     <option value="feed">订阅</option>
+                    <option value="browser">浏览器</option>
                   </select>
                 </div>
 
@@ -8114,6 +8172,7 @@ function AppContent() {
                     <option value="tasks">任务</option>
                     <option value="literature">论文</option>
                     <option value="feed">订阅</option>
+                    <option value="browser">浏览器</option>
                   </select>
                 </div>
 
@@ -10216,6 +10275,121 @@ function AppContent() {
                   setSaveMessage('已从博客文章生成思维导图草稿');
                   setActiveWorkspace('mindmap');
                 })();
+              }}
+            />
+          </Suspense>
+        )}
+      </section>
+
+      <section
+        className={`browser-workspace-stage${getWorkspaceSplitSlotClass('browser')}${!isWorkspaceVisible('browser') ? ' is-workspace-hidden' : ''}`}
+        aria-label="内置研究浏览器工作区"
+      >
+        {browserOpened && (
+          <Suspense
+            fallback={
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  height: '100%',
+                  color: 'var(--muted)',
+                  fontSize: '14px',
+                }}
+              >
+                正在载入内置浏览器工作区…
+              </div>
+            }
+          >
+            <BrowserWorkspace
+              active={isWorkspaceVisible('browser')}
+              occluded={browserOccluded}
+              onSaveToKnowledge={async (title, markdown, category) => {
+                try {
+                  await libraryApi.createTextDocument({
+                    kind: 'doc',
+                    category: category || '网页剪藏',
+                    title: title.trim() || '网页剪藏',
+                    source: markdown,
+                  });
+                  await loadLibrary(false);
+                  setSaveMessage(`已将网页剪藏「${title}」保存到知识库`);
+                  return true;
+                } catch {
+                  return false;
+                }
+              }}
+              onAppendToCurrentNote={async (markdown) => {
+                try {
+                  const ks = knowledgeSplitRef.current;
+                  const targetPath = ks.focusedPath;
+                  if (targetPath && ks.documentsByPath[targetPath]) {
+                    const existing = ks.documentsByPath[targetPath];
+                    const nextSource = `${existing.source.trimEnd()}\n\n${markdown.trimStart()}`;
+                    ks.editDoc(targetPath, nextSource);
+                    await ks.saveDoc(targetPath, true);
+                    await loadLibrary(false);
+                    setSaveMessage(`已追加网页内容到「${existing.title}」`);
+                    return true;
+                  }
+                  const wb = workbench.controller.getState();
+                  if (wb && wb.kind === 'doc') {
+                    const nextSource = `${wb.source.trimEnd()}\n\n${markdown.trimStart()}`;
+                    workbench.controller.edit(nextSource);
+                    await workbench.controller.save({ manual: true });
+                    await loadLibrary(false);
+                    setSaveMessage(`已追加网页内容到「${wb.title}」`);
+                    return true;
+                  }
+                  return false;
+                } catch {
+                  return false;
+                }
+              }}
+              onOpenMindmap={(md, title) => {
+                void (async () => {
+                  if (!leavePlantUmlSession()) return;
+                  if (!(await workbench.controller.leave())) return;
+                  if (draftRef.current.dirty && !(await saveDraft())) return;
+                  const revision = draftRef.current.revision + 1;
+                  const category = categoryFilter || '网页剪藏';
+                  installDraft(
+                    createDraft({
+                      title: title.trim() || '网页导图',
+                      category,
+                      mapType: '网页剪藏',
+                      tags: '网页剪藏, 导图',
+                      markdown: md,
+                      dirty: true,
+                      revision,
+                    }),
+                  );
+                  setSaveMessage('已从抓取网页生成思维导图草稿');
+                  setActiveWorkspace('mindmap');
+                })();
+              }}
+              onPushToCodeLab={(code, language, title) => {
+                const norm = language.trim().toLowerCase();
+                const labLang: TerminalCodeLabLanguage =
+                  norm === 'sql' ||
+                  norm === 'postgresql' ||
+                  norm === 'mysql' ||
+                  norm === 'sqlite'
+                    ? 'sql'
+                    : norm === 'r' || norm === 'rlang'
+                      ? 'r'
+                      : norm === 'c'
+                        ? 'c'
+                        : norm === 'cpp' || norm === 'c++' || norm === 'cxx'
+                          ? 'cpp'
+                          : 'python';
+                dispatchCrossPushToLab(labLang, code, false);
+                setSaveMessage(`已将「${title}」推送至代码实验室`);
+              }}
+              onSendToAgent={(prompt, title) => {
+                dispatchCrossSendToAgent(prompt);
+                setSaveMessage(`已将「${title}」发送给 Agent 分析`);
               }}
             />
           </Suspense>

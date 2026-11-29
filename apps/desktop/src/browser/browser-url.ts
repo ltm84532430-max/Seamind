@@ -1,0 +1,141 @@
+const BOOKMARKS_BAR_KEY = 'seamind:browser-bookmarks-bar:v1';
+const GOOGLE_SEARCH_TEMPLATE = 'https://www.google.com/search?q={q}';
+
+const BLOCKED_SCHEME_RE = /^(?:javascript|data|vbscript|file):/i;
+const EXPLICIT_HTTP_RE = /^https?:\/\//i;
+const LOCALHOST_RE = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/.*)?$/i;
+const BARE_DOMAIN_RE =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(?::\d+)?(?:\/[^\s]*)?$/i;
+
+const GENERIC_SUBDOMAINS = new Set([
+  'www',
+  'm',
+  'mobile',
+  'zh',
+  'en',
+  'ja',
+  'de',
+  'fr',
+  'developer',
+  'developers',
+  'docs',
+  'doc',
+  'blog',
+  'news',
+  'app',
+  'web',
+  'portal',
+  'help',
+  'support',
+]);
+
+export function loadShowBookmarksBar(): boolean {
+  try {
+    const raw = localStorage.getItem(BOOKMARKS_BAR_KEY);
+    return raw === null ? true : raw === '1';
+  } catch {
+    return true;
+  }
+}
+
+export function saveShowBookmarksBar(show: boolean): void {
+  try {
+    localStorage.setItem(BOOKMARKS_BAR_KEY, show ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function buildGoogleSearchUrl(query: string): string {
+  return GOOGLE_SEARCH_TEMPLATE.replace(
+    '{q}',
+    encodeURIComponent(query.trim()),
+  );
+}
+
+/**
+ * Resolves omnibox text into a safe `http://` or `https://` URL:
+ * - Explicit `http://` / `https://` passes through cleanly
+ * - Blocks dangerous schemes (`javascript:`, `file:`, `data:`, `vbscript:`)
+ * - Local dev hosts (`localhost:3000`, `127.0.0.1:8000`) auto-prefix `http://`
+ * - Bare domains (`github.com/foo`, `arxiv.org`) auto-prefix `https://`
+ * - Any search terms route directly to Google Search
+ */
+export function resolveOmniboxInput(
+  rawInput: string,
+): { ok: true; url: string; isSearch: boolean } | { ok: false; error: string } {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return { ok: false, error: '请输入网址或搜索关键词' };
+  }
+  if (BLOCKED_SCHEME_RE.test(trimmed)) {
+    return { ok: false, error: '安全限制：不支持直接访问该协议地址' };
+  }
+  if (EXPLICIT_HTTP_RE.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return { ok: true, url: parsed.toString(), isSearch: false };
+    } catch {
+      return { ok: false, error: '网址格式无效，请检查后重试' };
+    }
+  }
+  if (!/\s/.test(trimmed) && LOCALHOST_RE.test(trimmed)) {
+    try {
+      return {
+        ok: true,
+        url: new URL(`http://${trimmed}`).toString(),
+        isSearch: false,
+      };
+    } catch {
+      // fall through to Google search
+    }
+  }
+  if (!/\s/.test(trimmed) && BARE_DOMAIN_RE.test(trimmed)) {
+    try {
+      return {
+        ok: true,
+        url: new URL(`https://${trimmed}`).toString(),
+        isSearch: false,
+      };
+    } catch {
+      // fall through to Google search
+    }
+  }
+  return {
+    ok: true,
+    url: buildGoogleSearchUrl(trimmed),
+    isSearch: true,
+  };
+}
+
+export function formatDisplayHost(url: string): string {
+  if (!url) return '新标签页';
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname.replace(/^www\./i, '');
+  } catch {
+    return url.slice(0, 32);
+  }
+}
+
+/**
+ * Extracts a meaningful single-character institutional monogram for a site URL,
+ * skipping common subdomains like `www.`, `zh.`, `developer.`, `docs.`.
+ */
+export function buildFaviconBadge(url: string, title?: string): string {
+  const host = formatDisplayHost(url);
+  if (host && host !== '新标签页') {
+    const parts = host.split('.').filter(Boolean);
+    const meaningful =
+      parts.find(
+        (seg, idx) =>
+          idx < parts.length - 1 && !GENERIC_SUBDOMAINS.has(seg.toLowerCase()),
+      ) ?? parts[0];
+    if (meaningful) {
+      return meaningful.charAt(0).toUpperCase();
+    }
+  }
+  const cleanTitle = (title ?? '').trim();
+  if (cleanTitle) return cleanTitle.charAt(0).toUpperCase();
+  return 'G';
+}
