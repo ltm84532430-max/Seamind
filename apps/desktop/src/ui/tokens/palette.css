@@ -1,0 +1,143 @@
+@layer tokens {
+  :root {
+    /* Typography */
+    --ui-font-sans:
+      'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system,
+      sans-serif;
+    --ui-font-mono:
+      'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo,
+      Consolas, monospace;
+
+    --ui-text-2xs: 10px;
+    --ui-text-xs: 11px;
+    --ui-text-sm: 12px;
+    --ui-text-base: 13px;
+    --ui-text-md: 14px;
+    --ui-text-lg: 16px;
+    --ui-text-xl: 20px;
+
+    /* Spacing Scale (4px base grid) */
+    --ui-space-1: 4px;
+    --ui-space-2: 8px;
+    --ui-space-3: 12px;
+    --ui-space-4: 16px;
+    --ui-space-5: 20px;
+    --ui-space-6: 24px;
+    --ui-space-8: 32px;
+
+    /* Shell Geometry */
+    --ui-rail-collapsed-w: 52px;
+    --ui-rail-expanded-w: 176px;
+    --ui-slim-bar-h: 32px;
+    --ui-statusbar-h: 26px;
+
+    /* Radii (Institutional Flat aesthetic default) */
+    --ui-radius-none: 0px;
+    --ui-radius-xs: 2px;
+    --ui-radius-sm: 4px;
+    --ui-radius-md: 6px;
+    --ui-radius-lg: 10px;
+    --ui-radius-pill: 999px;
+
+    /* Z-Index Scale */
+    --ui-z-base: 1;
+    --ui-z-sticky: 20;
+    --ui-z-rail: 32;
+    --ui-z-popover: 60;
+    --ui-z-drawer: 80;
+    --ui-z-modal: 120;
+    --ui-z-toast: 200;
+
+    /* Motion */
+    --ui-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ui-duration-fast: 120ms;
+    --ui-duration-normal: 180ms;
+
+    /* ── Complete 50–900 Curated Color Scales ── */
+
+    /* 01 Crimson (Primary / Danger) */
+    --crimson-50: #fef2f2;
+    --crimson-100: #fee2e2;
+    --crimson-200: #fecaca;
+    --crimson-300: #fca5a5;
+    --crimson-400: #f87171;
+    --crimson-500: #ef4444;
+    --crimson-600: #dc2626;
+    --crimson-700: #b91c1c;
+    --crimson-800: #991b1b;
+    --crimson-900: #7f1d1d;
+
+    /* 03 Amber (Warning) */
+    --amber-50: #fffbeb;
+    --amber-100: #fef3c7;
+    --amber-200: #fde68a;
+    --amber-300: #fcd34d;
+    --amber-400: #f59e0b;
+    --amber-500: #d97706;
+    --amber-600: #b45309;
+    --amber-700: #92400e;
+    --amber-800: #78350f;
+    --amber-900: #451a03;
+
+    /* 05 Sky (Info) */
+    --sky-50: #f0f8ff;
+    --sky-100: #ddeffd;
+    --sky-200: #bde3fa;
+    --sky-300: #95d1f6;
+    --sky-400: #6fbded;
+    --sky-500: #4da3e2;
+    --sky-600: #3a88cd;
+    --sky-700: #2d73b4;
+    --sky-800: #235b94;
+    --sky-900: #1a426f;
+
+    /* 07 Graphite (Warm Ink / Neutral Scale) */
+    --graphite-50: #f8f7f4;
+    --graphite-100: #ecebe8;
+    --graphite-200: #d9d7d4;
+    --graphite-300: #bfbbb8;
+    --graphite-400: #a3a19f;
+    --graphite-500: #878683;
+    --graphite-600: #6d6c69;
+    --graphite-700: #535250;
+    --graphite-800: #3b3a38;
+    --graphite-900: #1f1f1c;
+
+    /* 09 Rose (Romance) */
+    --rose-50: #fff1f6;
+    --rose-100: #ffe4ee;
+    --rose-200: #ffc9dc;
+    --rose-300: #f9a3c0;
+    --rose-400: #e85d8b;
+    --rose-500: #d94b7c;
+    --rose-600: #be3a68;
+    --rose-700: #9e2f56;
+    --rose-800: #7d2444;
+    --rose-900: #5b1a31;
+
+    /* Teal (Original Seamind Signature) */
+    --teal-50: #f0fdfa;
+    --teal-100: #ccfbf1;
+    --teal-200: #99f6e4;
+    --teal-300: #5eead4;
+    --teal-400: #2dd4bf;
+    --teal-500: #14b8a6;
+    --teal-600: #0f766e;
+    --teal-700: #115e59;
+    --teal-800: #16383c;
+    --teal-900: #0f272a;
+
+    /* Legacy Raw Aliases */
+    --ui-raw-teal-600: var(--teal-600);
+    --ui-raw-teal-500: var(--teal-500);
+    --ui-raw-teal-400: var(--teal-400);
+    --ui-raw-sky-400: var(--sky-400);
+    --ui-raw-violet-400: #a78bfa;
+    --ui-raw-red-600: var(--crimson-600);
+    --ui-raw-red-400: var(--crimson-400);
+    --ui-raw-amber-600: var(--amber-600);
+    --ui-raw-amber-400: var(--amber-400);
+    --ui-raw-green-600: #16a34a;
+    --ui-raw-green-400: #4ade80;
+  }
+}

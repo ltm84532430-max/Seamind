@@ -27,50 +27,58 @@ body.mm-offline-body {
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  --bg: #ffffff;
+  --bg: #f7f8fa;
+  --reading: #fff8ee;
   --panel: #ffffff;
-  --line: #dfe4e8;
-  --ink: #1f2933;
-  --muted: #64748b;
-  --accent: #d9573b;
+  --line: #cbd5e1;
+  --ink: #0f172a;
+  --muted: #475569;
+  --accent: #2f5d62;
+  --mark: #b56740;
   background: var(--bg);
   color: var(--ink);
 }
 
 .app-shell.mm-offline-shell[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #171d21;
-  --panel: #1c2227;
-  --line: #30383f;
-  --ink: #e6ebef;
-  --muted: #9aa6ae;
-  --accent: #df735b;
-  background: #171d21;
-  color: #e6ebef;
+  --bg: #16383c;
+  --reading: #1a3330;
+  --panel: #1e464b;
+  --line: #2a5558;
+  --ink: #f2fff9;
+  --muted: #8fb8b4;
+  --accent: #8fd9c4;
+  --mark: #e0a960;
+  background: #16383c;
+  color: #f2fff9;
 }
 
 .app-shell.mm-offline-shell[data-theme='navy'] {
   color-scheme: dark;
-  --bg: #070f1e;
-  --panel: #0b172a;
-  --line: #162a47;
-  --ink: #e0f0fe;
-  --muted: #7293b8;
-  --accent: #38bdf8;
-  background: #070f1e;
-  color: #e0f0fe;
+  --bg: #0a1a4a;
+  --reading: #0e2452;
+  --panel: #102456;
+  --line: #1e3a6e;
+  --ink: #e0f7ff;
+  --muted: #8fb4d4;
+  --accent: #2abfd8;
+  --mark: #e0a960;
+  background: #0a1a4a;
+  color: #e0f7ff;
 }
 
 .app-shell.mm-offline-shell[data-theme='purple'] {
   color-scheme: dark;
-  --bg: #120c1f;
-  --panel: #181029;
-  --line: #2d1f4d;
-  --ink: #ece6fa;
-  --muted: #9886c2;
-  --accent: #c084fc;
-  background: #120c1f;
-  color: #ece6fa;
+  --bg: #140e2e;
+  --reading: #1a1444;
+  --panel: #1c1540;
+  --line: #3a2c6e;
+  --ink: #f6f0ff;
+  --muted: #b7a6d6;
+  --accent: #b49cff;
+  --mark: #e0a960;
+  background: #140e2e;
+  color: #f6f0ff;
 }
 
 .mm-offline-stage {
@@ -240,10 +248,10 @@ body.mm-offline-body {
 }
 
 .markmap-node.is-search-match > foreignObject > div > div {
-  border-color: var(--accent, #d9573b) !important;
+  border-color: var(--accent, #2f5d62) !important;
   box-shadow:
-    0 0 0 2.5px rgba(217, 87, 59, 0.32),
-    0 3px 10px rgba(217, 87, 59, 0.16) !important;
+    0 0 0 2.5px rgba(47, 93, 98, 0.32),
+    0 3px 10px rgba(47, 93, 98, 0.16) !important;
 }
 
 .mm-offline-diagram-stage {

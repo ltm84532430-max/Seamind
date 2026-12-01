@@ -1,0 +1,439 @@
+/* ==========================================================================
+   Seamind Unified Theme Bridge (Single Source of Truth Binding — 100% Flat CSS)
+   Scoped via `.app-frame > .app-shell[data-theme]` (and standalone terminal
+   `.app-shell[data-theme][data-theme-base]`) so its specificity (0,4,0)
+   cleanly outranks legacy per-theme rules (0,3,0) even inside Vite lazy-loaded
+   workspace CSS chunks.
+   ========================================================================== */
+
+/* 1. App Shell Chrome, Statusbar, Panels & Modals */
+.app-frame > .app-shell[data-theme],
+.app-shell[data-theme][data-theme-base] {
+  background: var(--ui-surface-app);
+  color: var(--ui-ink-primary);
+}
+
+.app-frame > .app-shell[data-theme] > .statusbar {
+  background: var(--ui-surface-rail);
+  border-top-color: var(--ui-border-subtle);
+  color: var(--ui-ink-muted);
+}
+
+.app-frame > .app-shell[data-theme] .workspace,
+.app-frame > .app-shell[data-theme] .editor-pane,
+.app-frame > .app-shell[data-theme] .preview-pane {
+  background: var(--ui-surface-canvas);
+  border-color: var(--ui-border-subtle);
+}
+
+.app-frame > .app-shell[data-theme] .library-sidebar,
+.app-frame > .app-shell[data-theme] .ai-sidebar {
+  background: var(--ui-surface-sidebar);
+  border-color: var(--ui-border-subtle);
+}
+
+.app-frame > .app-shell[data-theme] .settings-dialog,
+.app-frame > .app-shell[data-theme] .library-modal-card {
+  background: var(--ui-surface-elevated);
+  border-color: var(--ui-border-default);
+  color: var(--ui-ink-primary);
+}
+
+.app-frame > .app-shell[data-theme] > .seamind-terminal-drawer,
+.app-frame > .app-shell[data-theme] #seamind-terminal-panel {
+  background: var(--ui-surface-sidebar);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink-primary);
+}
+
+/* 2. Terminal Workspace & Explorer Rail */
+.app-frame > .app-shell[data-theme] .terminal-workspace,
+.app-shell[data-theme][data-theme-base] .terminal-workspace {
+  --term-bg: var(--ui-surface-app);
+  --term-surface: var(--ui-surface-sidebar);
+  --term-subtle: var(--ui-surface-subtle);
+  --term-border: var(--ui-border-subtle);
+  --term-border-strong: var(--ui-border-strong);
+  --term-ink: var(--ui-ink-primary);
+  --term-muted: var(--ui-ink-muted);
+  --term-primary: var(--ui-accent-primary);
+  --term-accent: var(--ui-accent-primary);
+  --term-accent-soft: var(--ui-accent-soft);
+  --term-danger: var(--ui-danger);
+  --term-warning: var(--ui-warning);
+  --term-success: var(--ui-success);
+}
+
+/* 3. CodeLab Institutional Editor & SQL Data Grid */
+.app-frame > .app-shell[data-theme] .codelab-root,
+.app-shell[data-theme][data-theme-base] .codelab-root {
+  --cl-topbar-bg: var(--ui-surface-sidebar);
+  --cl-canvas: var(--ui-surface-app);
+  --cl-sheet: var(--ui-surface-canvas);
+  --cl-chrome: var(--ui-surface-subtle);
+  --cl-chrome-elev: var(--ui-surface-elevated);
+  --cl-hover: var(--ui-surface-hover);
+  --cl-active: var(--ui-surface-active);
+  --cl-border: var(--ui-border-subtle);
+  --cl-border-strong: var(--ui-border-strong);
+  --cl-hairline: var(--ui-border-subtle);
+  --cl-ink: var(--ui-ink-primary);
+  --cl-ink-secondary: var(--ui-ink-secondary);
+  --cl-muted: var(--ui-ink-muted);
+  --cl-accent: var(--ui-accent-primary);
+  --cl-accent-hover: var(--ui-accent-hover);
+  --cl-accent-soft: var(--ui-accent-soft);
+  --cl-accent-border: var(--badge-border);
+  --cl-danger: var(--ui-danger);
+  --cl-danger-soft: var(--ui-danger-soft);
+  --cl-warning: var(--ui-warning);
+  --cl-warning-soft: var(--ui-warning-soft);
+  --cl-success: var(--ui-success);
+}
+
+/* 4. Agent Workbench */
+.app-frame > .app-shell[data-theme] .ag-workbench,
+.app-shell[data-theme][data-theme-base] .ag-workbench {
+  --agent-bg: var(--ui-surface-app);
+  --agent-surface: var(--ui-surface-canvas);
+  --agent-surface-subtle: var(--ui-surface-subtle);
+  --agent-surface-hover: var(--ui-surface-hover);
+  --agent-border: var(--ui-border-subtle);
+  --agent-border-strong: var(--ui-border-strong);
+  --agent-ink: var(--ui-ink-primary);
+  --agent-ink-secondary: var(--ui-ink-secondary);
+  --agent-muted: var(--ui-ink-muted);
+  --agent-accent: var(--ui-accent-primary);
+  --agent-accent-soft: var(--ui-accent-soft);
+  --agent-accent-border: var(--badge-border);
+  --agent-focus-ring: var(--ui-accent-ring);
+  --agent-danger: var(--ui-danger);
+  --agent-danger-soft: var(--ui-danger-soft);
+  --agent-warning: var(--ui-warning);
+  --agent-warning-soft: var(--ui-warning-soft);
+  --agent-success: var(--ui-success);
+  --agent-success-soft: var(--ui-success-soft);
+}
+
+/* 5. Code Logic Graph Dock */
+.app-frame > .app-shell[data-theme] .lg-dock-panel,
+.app-shell[data-theme][data-theme-base] .lg-dock-panel {
+  --lg-bg: var(--ui-surface-app);
+  --lg-surface: var(--ui-surface-canvas);
+  --lg-surface-muted: var(--ui-surface-subtle);
+  --lg-border: var(--ui-border-subtle);
+  --lg-border-strong: var(--ui-border-strong);
+  --lg-ink: var(--ui-ink-primary);
+  --lg-muted: var(--ui-ink-muted);
+  --lg-accent: var(--ui-accent-primary);
+}
+
+/* 6. Knowledge Base Workspace */
+.app-frame > .app-shell[data-theme] .knowledge-workspace-stage {
+  --kb-canvas: var(--ui-surface-canvas);
+  --kb-sidebar: var(--ui-surface-sidebar);
+  --kb-surface: var(--ui-surface-elevated);
+  --kb-surface-subtle: var(--ui-surface-subtle);
+  --kb-hover: var(--ui-surface-hover);
+  --kb-active: var(--ui-surface-active);
+  --kb-line: var(--ui-border-subtle);
+  --kb-ink: var(--ui-ink-primary);
+  --kb-muted: var(--ui-ink-muted);
+  --kb-accent: var(--ui-accent-primary);
+  --kb-danger: var(--ui-danger);
+  --kb-danger-soft: var(--ui-danger-soft);
+}
+
+/* 7. Builtin Browser Workspace (preserve explicit warm paper override) */
+.app-frame
+  > .app-shell[data-theme]
+  .browser-workspace:not([data-page-theme='warm']) {
+  --br-bg: var(--ui-surface-app);
+  --br-surface: var(--ui-surface-canvas);
+  --br-surface-subtle: var(--ui-surface-subtle);
+  --br-surface-hover: var(--ui-surface-hover);
+  --br-omnibox-bg: var(--ui-surface-input);
+  --br-border: var(--ui-border-subtle);
+  --br-border-strong: var(--ui-border-strong);
+  --br-row-divider: var(--ui-border-subtle);
+  --br-ink: var(--ui-ink-primary);
+  --br-ink-secondary: var(--ui-ink-secondary);
+  --br-muted: var(--ui-ink-muted);
+  --br-accent: var(--ui-accent-primary);
+  --br-accent-hover: var(--ui-accent-hover);
+  --br-accent-soft: var(--ui-accent-soft);
+  --br-accent-border: var(--badge-border);
+}
+
+/* 8. Whiteboard Workspace */
+.app-frame > .app-shell[data-theme] .wb-workspace,
+.app-frame > .app-shell[data-theme] .wb-workspace[data-theme] {
+  --wb-bg: var(--ui-surface-app);
+  --wb-surface: var(--ui-surface-canvas);
+  --wb-surface-2: var(--ui-surface-subtle);
+  --wb-surface-3: var(--ui-surface-elevated);
+  --wb-box-bg: var(--ui-surface-canvas);
+  --wb-border: var(--ui-border-subtle);
+  --wb-border-strong: var(--ui-border-strong);
+  --wb-text: var(--ui-ink-primary);
+  --wb-text-muted: var(--ui-ink-muted);
+  --wb-accent: var(--ui-accent-primary);
+  --wb-accent-soft: var(--ui-accent-soft);
+  --wb-accent-border: var(--badge-border);
+  --wb-node-accent: var(--ui-accent-primary);
+  --wb-root-bg: var(--ui-accent-primary);
+  --wb-root-text: var(--ui-accent-on);
+  --wb-danger: var(--ui-danger);
+  --wb-danger-soft: var(--ui-danger-soft);
+}
+
+/* 9. Exam Center & Exam V2 Workspace */
+.app-frame > .app-shell[data-theme] .exam-center,
+.app-frame > .app-shell[data-theme] .epub-exam-workspace-shell {
+  --exam-bg: var(--ui-surface-app);
+  --exam-surface: var(--ui-surface-canvas);
+  --exam-subtle: var(--ui-surface-subtle);
+  --exam-input-bg: var(--ui-surface-input);
+  --exam-hover: var(--ui-surface-hover);
+  --exam-border: var(--ui-border-default);
+  --exam-border-subtle: var(--ui-border-subtle);
+  --exam-ink: var(--ui-ink-primary);
+  --exam-body: var(--ui-ink-secondary);
+  --exam-muted: var(--ui-ink-muted);
+  --exam-primary: var(--ui-accent-primary);
+  --exam-accent: var(--ui-accent-primary);
+  --exam-accent-hover: var(--ui-accent-hover);
+  --exam-accent-soft: var(--ui-accent-soft);
+  --exam-accent-ink: var(--ui-accent-on);
+  --exam-danger: var(--ui-danger);
+  --exam-warning: var(--ui-warning);
+  --exam-success: var(--ui-success);
+}
+
+.app-frame > .app-shell[data-theme] .exam-center-sprint-btn,
+.app-frame > .app-shell[data-theme] .exam-btn-primary {
+  background: var(--ui-accent-primary);
+  border-color: var(--ui-accent-primary);
+  color: var(--ui-accent-on);
+}
+
+.app-frame > .app-shell[data-theme] .exam-center-sprint-btn:hover,
+.app-frame > .app-shell[data-theme] .exam-btn-primary:hover {
+  background: var(--ui-accent-hover);
+  border-color: var(--ui-accent-hover);
+}
+
+.app-frame
+  > .app-shell:is(
+    [data-theme='dark'],
+    [data-theme='navy'],
+    [data-theme='purple']
+  )
+  .exam-center-list
+  > .exam-galaxy,
+.app-frame
+  > .app-shell:is(
+    [data-theme='dark'],
+    [data-theme='navy'],
+    [data-theme='purple']
+  )
+  .book-galaxy-stage,
+.app-frame
+  > .app-shell:is(
+    [data-theme='dark'],
+    [data-theme='navy'],
+    [data-theme='purple']
+  )
+  .feed-galaxy-stage {
+  background: radial-gradient(
+    circle at 50% 42%,
+    var(--ui-surface-elevated) 0%,
+    var(--ui-surface-app) 72%
+  );
+}
+
+/* 10. Player & Favorites Workspaces */
+.app-frame > .app-shell[data-theme] .player-workspace-stage {
+  --player-bg: var(--ui-surface-app);
+  --player-panel: var(--ui-surface-canvas);
+  --player-panel-alt: var(--ui-surface-sidebar);
+  --player-line: var(--ui-border-subtle);
+  --player-line-strong: var(--ui-border-strong);
+  --player-ink: var(--ui-ink-primary);
+  --player-muted: var(--ui-ink-muted);
+  --player-accent: var(--ui-accent-primary);
+  --player-accent-soft: var(--ui-accent-soft);
+  --player-hover: var(--ui-surface-hover);
+  --player-danger: var(--ui-danger);
+}
+
+.app-frame > .app-shell[data-theme] .fav-workspace {
+  --fav-bg: var(--ui-surface-app);
+  --fav-surface: var(--ui-surface-canvas);
+  --fav-surface-alt: var(--ui-surface-sidebar);
+  --fav-col-bg: var(--ui-surface-subtle);
+  --fav-border: var(--ui-border-subtle);
+  --fav-border-strong: var(--ui-border-strong);
+  --fav-ink: var(--ui-ink-primary);
+  --fav-muted: var(--ui-ink-muted);
+  --fav-accent: var(--ui-accent-primary);
+  --fav-accent-soft: var(--ui-accent-soft);
+  --fav-hover: var(--ui-surface-hover);
+  --fav-danger: var(--ui-danger);
+}
+
+/* 11. Ebook Shelf, Page Tabs, Cards, Dashboard & Modals */
+.app-frame > .app-shell[data-theme] .ebook-page-tabs {
+  background: var(--ui-surface-sidebar);
+  border-bottom-color: var(--ui-border-subtle);
+}
+
+.app-frame > .app-shell[data-theme] .ebook-page-tabs button {
+  color: var(--ui-ink-muted);
+}
+
+.app-frame > .app-shell[data-theme] .ebook-page-tabs button:hover {
+  color: var(--ui-ink-primary);
+}
+
+.app-frame > .app-shell[data-theme] .ebook-page-tabs button.is-active {
+  background: var(--ui-surface-canvas);
+  color: var(--ui-ink-primary);
+  border-bottom-color: var(--ui-accent-primary);
+}
+
+.app-frame > .app-shell[data-theme] .ebook-workspace-stage,
+.app-frame > .app-shell[data-theme] .ebook-shelf,
+.app-frame > .app-shell[data-theme] .ebook-shelf-content {
+  background: var(--ui-surface-app);
+  color: var(--ui-ink-primary);
+}
+
+.app-frame > .app-shell[data-theme] .ebook-reading-dashboard,
+.app-frame > .app-shell[data-theme] .epub-exam-library {
+  background: var(--ui-surface-sidebar);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink-primary);
+}
+
+.app-frame
+  > .app-shell:is(
+    [data-theme='dark'],
+    [data-theme='navy'],
+    [data-theme='purple']
+  )
+  .ebook-add-card,
+.app-frame
+  > .app-shell:is(
+    [data-theme='dark'],
+    [data-theme='navy'],
+    [data-theme='purple']
+  )
+  .ebook-category-folder-preview,
+.app-frame
+  > .app-shell:is(
+    [data-theme='dark'],
+    [data-theme='navy'],
+    [data-theme='purple']
+  )
+  .ebook-book-menu,
+.app-frame
+  > .app-shell:is(
+    [data-theme='dark'],
+    [data-theme='navy'],
+    [data-theme='purple']
+  )
+  .ebook-heatmap-dialog,
+.app-frame
+  > .app-shell:is(
+    [data-theme='dark'],
+    [data-theme='navy'],
+    [data-theme='purple']
+  )
+  .ebook-delete-dialog {
+  background: var(--ui-surface-card);
+  border-color: var(--ui-border-default);
+  color: var(--ui-ink-primary);
+}
+
+/* 12. Feed / RSS Workspace Surface Harmony */
+.app-frame > .app-shell[data-theme] .feed-workspace-stage,
+.app-frame > .app-shell[data-theme] .feed-article-list,
+.app-frame > .app-shell[data-theme] .feed-reader-pane {
+  background: var(--ui-surface-canvas);
+  color: var(--ui-ink-primary);
+  border-color: var(--ui-border-subtle);
+}
+
+.app-frame > .app-shell[data-theme] .feed-sidebar,
+.app-frame > .app-shell[data-theme] .feed-sidebar-header,
+.app-frame > .app-shell[data-theme] .feed-article-header,
+.app-frame > .app-shell[data-theme] .feed-article-search-bar,
+.app-frame > .app-shell[data-theme] .feed-reader-toolbar {
+  background: var(--ui-surface-sidebar);
+  border-color: var(--ui-border-subtle);
+}
+
+.app-frame > .app-shell[data-theme] .feed-article-card.is-active {
+  background: var(--ui-surface-active);
+  border-left-color: var(--ui-accent-primary);
+}
+
+.app-frame
+  > .app-shell:is(
+    [data-theme='dark'],
+    [data-theme='navy'],
+    [data-theme='purple']
+  )
+  .feed-reader-content-wrap
+  .seamind-bilingual-trans {
+  color: var(--ui-ink-secondary);
+  border-left-color: var(--ui-accent-primary);
+  background-color: var(--ui-surface-subtle);
+}
+
+/* 13. Mindmap Pele Panel, Code Modal, Pet Overlay & Splash */
+.app-frame > .app-shell[data-theme] .seamind-pele-panel {
+  --pele-bg: var(--ui-surface-canvas);
+  --pele-fg: var(--ui-ink-primary);
+  --pele-muted: var(--ui-ink-muted);
+  --pele-line: var(--ui-border-strong);
+  --pele-surface: var(--ui-surface-subtle);
+  --pele-surface-alt: var(--ui-surface-elevated);
+}
+
+.app-frame .mm-code-modal-backdrop[data-theme],
+body > .mm-code-modal-backdrop[data-theme] {
+  --mm-bg: var(--ui-surface-app);
+  --mm-surface: var(--ui-surface-canvas);
+  --mm-border: var(--ui-border-default);
+  --mm-ink: var(--ui-ink-primary);
+  --mm-muted: var(--ui-ink-muted);
+  --mm-accent: var(--ui-accent-primary);
+}
+
+.app-frame .settings-backdrop[data-theme],
+body > .settings-backdrop[data-theme] {
+  --panel: var(--ui-surface-elevated);
+  --reading: var(--ui-surface-subtle);
+  --line: var(--ui-border-default);
+  --ink: var(--ui-ink-primary);
+  --muted: var(--ui-ink-muted);
+  --accent: var(--ui-accent-primary);
+}
+
+.app-frame > .app-shell[data-theme] .cat-pet-root {
+  --cat-bg: var(--ui-surface-elevated);
+  --cat-surface: var(--ui-surface-subtle);
+  --cat-border: var(--ui-border-default);
+  --cat-ink: var(--ui-ink-primary);
+  --cat-muted: var(--ui-ink-muted);
+  --cat-accent: var(--ui-accent-primary);
+}
+
+.seamind-launch-splash[data-theme] {
+  --splash-bg: var(--ui-surface-app);
+  --splash-ink: var(--ui-ink-primary);
+  --splash-muted: var(--ui-ink-muted);
+  --splash-accent: var(--ui-accent-primary);
+}

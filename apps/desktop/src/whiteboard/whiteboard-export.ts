@@ -105,9 +105,9 @@ export function whiteboardToMindmapMarkdown(doc: WhiteboardDocument): string {
   };
 
   const walk = (node: WhiteboardNode, depth: number, edgeLabel?: string) => {
-    const labelText = edgeLabel
-      ? `[${edgeLabel}] ${node.title.trim() || '未命名节点'}`
-      : node.title.trim() || '未命名节点';
+    const fallbackTitle = node.type === 'memo' ? '备注' : '未命名节点';
+    const baseTitle = node.title.trim() || fallbackTitle;
+    const labelText = edgeLabel ? `[${edgeLabel}] ${baseTitle}` : baseTitle;
     if (visited.has(node.id)) {
       const indent = '  '.repeat(Math.max(0, depth - 2));
       lines.push(`${indent}- ↗ 参见：${labelText}`);
@@ -227,7 +227,8 @@ export function whiteboardToSvg(doc: WhiteboardDocument): string {
   doc = {
     ...doc,
     nodes: doc.nodes.map((node) => {
-      if (node.type !== 'field' && node.type !== 'ref') return node;
+      if (node.type !== 'field' && node.type !== 'ref' && node.type !== 'memo')
+        return node;
       const fields = (node.fields ?? []).filter((row) => row.key || row.value);
       const title =
         node.type === 'ref'
@@ -240,19 +241,57 @@ export function whiteboardToSvg(doc: WhiteboardDocument): string {
       const timestampWidth = timestamp ? naturalWidth(timestamp, 11) + 8 : 0;
       const refExtra = 53 + (timestamp ? timestampWidth + 4 : 0);
       const sizing = resolveNodeSizing(node, {
-        title: naturalWidth(
-          title || '主题',
-          14,
-          node.type === 'field' ? 600 : 500,
-        ),
+        title:
+          node.type === 'memo'
+            ? title.trim()
+              ? naturalWidth(title, 13, 600)
+              : 0
+            : naturalWidth(
+                title || '主题',
+                14,
+                node.type === 'field' ? 600 : 500,
+              ),
         keys: fields.map((row) => naturalWidth(row.key, 13, 500)),
         values: fields.map((row) => naturalWidth(row.value, 13)),
+        body:
+          node.type === 'memo'
+            ? naturalWidth(node.markdown || '备注', 13)
+            : undefined,
         refExtra,
       });
       const blocks: SvgTextBlock[] = [];
       let cursor: number;
       let divider: number | undefined;
-      if (node.type === 'field') {
+      if (node.type === 'memo') {
+        const contentWidth = Math.max(1, sizing.logicalWidth - 26);
+        cursor = 8;
+        if (title.trim()) {
+          const titleLines = wrapText(title, contentWidth, 13, 600);
+          blocks.push({
+            lines: titleLines,
+            x: 14,
+            y: cursor,
+            size: 13,
+            lineHeight: 19,
+            weight: 600,
+            color: '#0f172a',
+          });
+          cursor += Math.max(1, titleLines.length) * 19;
+          divider = cursor + 5;
+          cursor += 11;
+        }
+        const bodyLines = wrapText(node.markdown ?? '', contentWidth, 13);
+        blocks.push({
+          lines: bodyLines.length ? bodyLines : [' '],
+          x: 14,
+          y: cursor,
+          size: 13,
+          lineHeight: 20,
+          weight: 400,
+          color: '#334155',
+        });
+        cursor += Math.max(1, bodyLines.length) * 20 + 8;
+      } else if (node.type === 'field') {
         const titleLines = wrapText(title, sizing.logicalWidth - 24, 14, 600);
         blocks.push({
           lines: titleLines.length ? titleLines : [' '],
@@ -523,11 +562,19 @@ export function whiteboardToSvg(doc: WhiteboardDocument): string {
     if (!layout) continue;
     const isRoot = visual === 'root';
     const border = isRoot ? 0 : 1;
-    parts.push(nodeFrame(node, isRoot, palette.accent));
+    if (node.type === 'memo') {
+      parts.push(
+        `<rect x="${node.x + 0.5}" y="${node.y + 0.5}" width="${Math.max(1, node.width - 1)}" height="${Math.max(1, node.height - 1)}" rx="5" fill="${palette.headerBg}" stroke="${palette.border}" stroke-width="1"/>`,
+        `<line x1="${(node.x + 1 + 1.5 * s).toFixed(1)}" y1="${(node.y + 3).toFixed(1)}" x2="${(node.x + 1 + 1.5 * s).toFixed(1)}" y2="${(node.y + Math.max(4, node.height - 3)).toFixed(1)}" stroke="${palette.accent}" stroke-width="${(3 * s).toFixed(1)}" stroke-linecap="round"/>`,
+      );
+    } else {
+      parts.push(nodeFrame(node, isRoot, palette.accent));
+    }
     if (layout.divider !== undefined) {
       const y = node.y + border + layout.divider * s;
+      const leftPad = node.type === 'memo' ? 14 : 12;
       parts.push(
-        `<line x1="${node.x + border + 12 * s}" y1="${y}" x2="${node.x + node.width - border - 12 * s}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>`,
+        `<line x1="${node.x + border + leftPad * s}" y1="${y}" x2="${node.x + node.width - border - 12 * s}" y2="${y}" stroke="${node.type === 'memo' ? palette.border : '#e2e8f0'}" stroke-width="1"${node.type === 'memo' ? ' stroke-dasharray="3 2"' : ''}/>`,
       );
     }
     for (const block of layout.blocks) {

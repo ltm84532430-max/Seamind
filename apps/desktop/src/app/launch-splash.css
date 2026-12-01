@@ -1,14 +1,14 @@
 /* Crisp blueprint-grade launch splash animation synchronized with Option B app icon */
 
 .seamind-launch-splash {
-  --splash-bg: #f5f7f9;
-  --splash-ink: #1e2932;
-  --splash-muted: #68747c;
-  --splash-accent: #d9573b;
-  --splash-grid-dot: rgba(30, 41, 50, 0.08);
-  --splash-corner: rgba(30, 41, 50, 0.24);
-  --splash-track: rgba(30, 41, 50, 0.09);
-  --splash-glow: rgba(217, 87, 59, 0.09);
+  --splash-bg: #f7f8fa;
+  --splash-ink: #0f172a;
+  --splash-muted: #475569;
+  --splash-accent: #2f5d62;
+  --splash-grid-dot: rgba(15, 23, 42, 0.08);
+  --splash-corner: rgba(47, 93, 98, 0.28);
+  --splash-track: rgba(47, 93, 98, 0.12);
+  --splash-glow: rgba(47, 93, 98, 0.1);
 
   position: fixed;
   inset: 0;
@@ -27,36 +27,36 @@
 }
 
 .seamind-launch-splash[data-theme='dark'] {
-  --splash-bg: #14191d;
-  --splash-ink: #e8edf0;
-  --splash-muted: #9aa6ae;
-  --splash-accent: #df735b;
-  --splash-grid-dot: rgba(220, 227, 232, 0.07);
-  --splash-corner: rgba(220, 227, 232, 0.24);
-  --splash-track: rgba(220, 227, 232, 0.12);
-  --splash-glow: rgba(223, 115, 91, 0.16);
+  --splash-bg: #16383c;
+  --splash-ink: #f2fff9;
+  --splash-muted: #8fb8b4;
+  --splash-accent: #8fd9c4;
+  --splash-grid-dot: rgba(242, 255, 249, 0.07);
+  --splash-corner: rgba(143, 217, 196, 0.28);
+  --splash-track: rgba(143, 217, 196, 0.14);
+  --splash-glow: rgba(143, 217, 196, 0.16);
 }
 
 .seamind-launch-splash[data-theme='navy'] {
-  --splash-bg: #070f1e;
-  --splash-ink: #eaf3fd;
-  --splash-muted: #7293b8;
-  --splash-accent: #38bdf8;
-  --splash-grid-dot: rgba(56, 189, 248, 0.08);
-  --splash-corner: rgba(56, 189, 248, 0.28);
-  --splash-track: rgba(56, 189, 248, 0.14);
-  --splash-glow: rgba(56, 189, 248, 0.16);
+  --splash-bg: #0a1a4a;
+  --splash-ink: #e0f7ff;
+  --splash-muted: #8fb4d4;
+  --splash-accent: #2abfd8;
+  --splash-grid-dot: rgba(42, 191, 216, 0.08);
+  --splash-corner: rgba(42, 191, 216, 0.28);
+  --splash-track: rgba(42, 191, 216, 0.14);
+  --splash-glow: rgba(42, 191, 216, 0.16);
 }
 
 .seamind-launch-splash[data-theme='purple'] {
-  --splash-bg: #0e081a;
-  --splash-ink: #f6effe;
-  --splash-muted: #a48fbe;
-  --splash-accent: #c084fc;
-  --splash-grid-dot: rgba(192, 132, 252, 0.08);
-  --splash-corner: rgba(192, 132, 252, 0.28);
-  --splash-track: rgba(192, 132, 252, 0.14);
-  --splash-glow: rgba(192, 132, 252, 0.16);
+  --splash-bg: #140e2e;
+  --splash-ink: #f6f0ff;
+  --splash-muted: #b7a6d6;
+  --splash-accent: #b49cff;
+  --splash-grid-dot: rgba(180, 156, 255, 0.08);
+  --splash-corner: rgba(180, 156, 255, 0.28);
+  --splash-track: rgba(180, 156, 255, 0.14);
+  --splash-glow: rgba(180, 156, 255, 0.16);
 }
 
 .seamind-launch-splash.is-exiting {

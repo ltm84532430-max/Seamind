@@ -79,6 +79,7 @@ import {
   IconGrid,
   IconGroupFrame,
   IconHighlighter,
+  IconMemoCard,
   IconMindmap,
   IconNoteCard,
   IconPan,
@@ -227,6 +228,32 @@ function createNoteNode(
   };
 }
 
+function createMemoNode(
+  x: number,
+  y: number,
+  width = 178,
+  height = 44,
+  zIndex = 1,
+  scale = 1,
+  tone: WhiteboardColorTone = 'amber',
+): WhiteboardNode {
+  const s = clampCardScale(scale);
+  return {
+    id: makeId('memo'),
+    type: 'memo',
+    visual: 'box',
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.max(Math.round(122 * s), Math.round(width)),
+    height: Math.max(Math.round(38 * s), Math.round(height)),
+    title: '',
+    tone,
+    zIndex,
+    scale: s,
+    markdown: '',
+  };
+}
+
 function createGroupNode(
   x: number,
   y: number,
@@ -319,7 +346,7 @@ export default function WhiteboardWorkspace({
   const [nodeEditRequest, setNodeEditRequest] = useState<{
     id: number;
     nodeId: string;
-    target: 'title' | 'new-field';
+    target: 'title' | 'new-field' | 'memo-title';
   } | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [focusedPulseNodeId, setFocusedPulseNodeId] = useState<string | null>(
@@ -404,7 +431,7 @@ export default function WhiteboardWorkspace({
       }
     | {
         kind: 'draw-box';
-        boxType: 'field' | 'note' | 'group';
+        boxType: 'field' | 'note' | 'memo' | 'group';
         startWorld: Point2D;
       }
     | { kind: 'marquee'; startWorld: Point2D }
@@ -1361,7 +1388,12 @@ export default function WhiteboardWorkspace({
       if (e.button !== 0) return;
       const world = clientToWorld(e.clientX, e.clientY);
 
-      if (tool === 'field' || tool === 'note' || tool === 'group') {
+      if (
+        tool === 'field' ||
+        tool === 'note' ||
+        tool === 'memo' ||
+        tool === 'group'
+      ) {
         gestureRef.current = {
           kind: 'draw-box',
           boxType: tool,
@@ -1650,6 +1682,17 @@ export default function WhiteboardWorkspace({
         let created: WhiteboardNode;
         if (g.boxType === 'field') {
           created = createFieldNode(x, y, rawW < 24 ? 216 : rawW, 40, z, 1);
+          if (rawW >= 24) created.autoSize = false;
+        } else if (g.boxType === 'memo') {
+          created = createMemoNode(
+            x,
+            y,
+            rawW < 24 ? 178 : rawW,
+            44,
+            z,
+            1,
+            'amber',
+          );
           if (rawW >= 24) created.autoSize = false;
         } else if (g.boxType === 'note') {
           const visual = isFirstNode ? 'root' : 'branch';
@@ -1956,6 +1999,108 @@ export default function WhiteboardWorkspace({
     [handleCreateChild],
   );
 
+  const handleAttachMemo = useCallback(
+    (targetId: string) => {
+      const current = docRef.current;
+      const targetNode = current?.nodes.find(
+        (n) => n.id === targetId && n.type !== 'group',
+      );
+      if (!current || !targetNode) return;
+
+      const memoW = 178;
+      const memoH = 44;
+      const busySides = new Set(
+        current.edges
+          .filter((ed) => ed.fromNode === targetNode.id)
+          .map((ed) => ed.fromSide),
+      );
+      const attachedMemoCount = current.edges.filter((ed) => {
+        if (ed.fromNode !== targetNode.id) return false;
+        const dst = current.nodes.find((n) => n.id === ed.toNode);
+        return dst?.type === 'memo';
+      }).length;
+      const candidates: Array<{
+        x: number;
+        y: number;
+        fromSide: WhiteboardSide;
+        toSide: WhiteboardSide;
+      }> = [
+        {
+          x: targetNode.x + targetNode.width + 44,
+          y: targetNode.y + attachedMemoCount * 62,
+          fromSide: 'right',
+          toSide: 'left',
+        },
+        {
+          x: targetNode.x + attachedMemoCount * 36,
+          y: targetNode.y + targetNode.height + 36,
+          fromSide: 'bottom',
+          toSide: 'top',
+        },
+        {
+          x: targetNode.x + attachedMemoCount * 36,
+          y: targetNode.y - memoH - 36,
+          fromSide: 'top',
+          toSide: 'bottom',
+        },
+        {
+          x: targetNode.x - memoW - 44,
+          y: targetNode.y + attachedMemoCount * 62,
+          fromSide: 'left',
+          toSide: 'right',
+        },
+      ];
+      const otherNodes = current.nodes.filter(
+        (n) => n.type !== 'group' && n.id !== targetNode.id,
+      );
+      const isClear = (cand: { x: number; y: number }) => {
+        const padded: Rect2D = {
+          x: cand.x - 10,
+          y: cand.y - 10,
+          width: memoW + 20,
+          height: memoH + 20,
+        };
+        return !otherNodes.some((n) => rectIntersects(padded, n));
+      };
+      const chosen =
+        candidates.find((c) => !busySides.has(c.fromSide) && isClear(c)) ??
+        candidates.find((c) => isClear(c)) ??
+        candidates[0];
+
+      const memoNode = createMemoNode(
+        chosen.x,
+        chosen.y,
+        memoW,
+        memoH,
+        nextZIndex(current.nodes),
+        1,
+        'amber',
+      );
+      const edge: WhiteboardEdge = {
+        id: makeId('edge'),
+        fromNode: targetNode.id,
+        fromSide: chosen.fromSide,
+        toNode: memoNode.id,
+        toSide: chosen.toSide,
+        label: '',
+        style: 'curved',
+        dashed: true,
+        arrow: false,
+        mindmap: false,
+        tone: 'amber',
+      };
+      mutateDoc((prev) => ({
+        ...prev,
+        nodes: [...prev.nodes, memoNode],
+        edges: [...prev.edges, edge],
+      }));
+      setSelectedNodeIds([memoNode.id]);
+      setAutoFocusNodeId(memoNode.id);
+      setSelectedEdgeId(null);
+    },
+    [mutateDoc, nextZIndex],
+  );
+
   const handleArrangeMindmap = useCallback(() => {
     mutateDoc((prev) =>
       layoutMindmap(
@@ -1986,7 +2131,10 @@ export default function WhiteboardWorkspace({
   );
 
   const requestNodeEdit = useCallback(
-    (nodeId: string, target: 'title' | 'new-field' = 'title') => {
+    (
+      nodeId: string,
+      target: 'title' | 'new-field' | 'memo-title' = 'title',
+    ) => {
       setSelectedNodeIds([nodeId]);
       setSelectedEdgeId(null);
       setNodeEditRequest((previous) => ({
@@ -2107,11 +2255,23 @@ export default function WhiteboardWorkspace({
         }
         return;
       }
-      if (!mod && !e.altKey) {
+      if (
+        !mod &&
+        !e.altKey &&
+        e.shiftKey &&
+        k === 'm' &&
+        selectedNodeIds.length === 1
+      ) {
+        e.preventDefault();
+        handleAttachMemo(selectedNodeIds[0]);
+        return;
+      }
+      if (!mod && !e.altKey && !e.shiftKey) {
         if (k === 'v') setTool('select');
         else if (k === 'h') setTool('pan');
         else if (k === 'b') setTool('field');
         else if (k === 'n') setTool('note');
+        else if (k === 'm') setTool('memo');
         else if (k === 'f') setTool('group');
         else if (k === 'a') setTool('edge');
         else if (k === 'p') setTool('pen');
@@ -2152,6 +2312,7 @@ export default function WhiteboardWorkspace({
     handleUndo,
     handleCreateChild,
     handleCreateSibling,
+    handleAttachMemo,
     handleArrangeMindmap,
     handleToggleCollapse,
     requestNodeEdit,
@@ -2338,6 +2499,8 @@ export default function WhiteboardWorkspace({
         centerOnNode(docRef.current, node.id);
       if (action === 'child') handleCreateChild(node.id);
       if (action === 'sibling') handleCreateSibling(node.id);
+      if (action === 'attach-memo') handleAttachMemo(node.id);
+      if (action === 'memo-title') requestNodeEdit(node.id, 'memo-title');
       if (action === 'add-field') {
         updateInspectorNode({
           fields: [
@@ -2346,6 +2509,18 @@ export default function WhiteboardWorkspace({
           ],
         });
         requestNodeEdit(node.id, 'new-field');
+      }
+      if (action === 'convert-to-memo') {
+        updateInspectorNode({
+          type: 'memo',
+          visual: 'box',
+          tone: node.tone === 'neutral' ? 'amber' : node.tone,
+          autoSize: true,
+          fields: undefined,
+          title: '',
+          markdown: [node.title, node.markdown].filter(Boolean).join('\n'),
+        });
+        requestNodeEdit(node.id);
       }
       if (action === 'convert') {
         updateInspectorNode({
@@ -2377,6 +2552,7 @@ export default function WhiteboardWorkspace({
       centerOnNode,
       handleCreateChild,
       handleCreateSibling,
+      handleAttachMemo,
       updateInspectorNode,
     ],
   );
@@ -2461,6 +2637,16 @@ export default function WhiteboardWorkspace({
           >
             <IconNoteCard />
             <span>节点</span>
+          </button>
+          <button
+            type="button"
+            className={`wb-tool-btn${tool === 'memo' ? ' is-active' : ''}`}
+            aria-pressed={tool === 'memo'}
+            title="点击或拖拽新建备注卡片 (M，选中节点按 Shift+M 快速附加备注)"
+            onClick={() => setTool('memo')}
+          >
+            <IconMemoCard />
+            <span>备注卡</span>
           </button>
           <button
             type="button"
@@ -2891,6 +3077,14 @@ export default function WhiteboardWorkspace({
                   <button
                     type="button"
                     onClick={() => {
+                      setTool('memo');
+                    }}
+                  >
+                    <code>[M]</code> 添加备注卡
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       setTool('field');
                     }}
                   >
@@ -3040,6 +3234,7 @@ export default function WhiteboardWorkspace({
                 onSelectNode={handleCardSelect}
                 onCreateChild={handleCreateChild}
                 onCreateSibling={handleCreateSibling}
+                onAttachMemo={handleAttachMemo}
                 onUpdateNode={handleUpdateNode}
                 onSyncNodeSize={handleSyncNodeSize}
                 onStartConnect={handleStartConnect}
@@ -3093,7 +3288,7 @@ export default function WhiteboardWorkspace({
             <span>·</span>
             <span>双击或 F2 编辑 · Tab 子主题 · Enter 同级 · 悬停 +</span>
             <span>·</span>
-            <span>B 字段框</span>
+            <span>M 备注卡 · B 字段框</span>
             <span>·</span>
             <span>空格平移</span>
             {selectedNodeIds.length > 0 && (

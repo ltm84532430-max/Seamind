@@ -1,0 +1,47 @@
+@layer tokens {
+  :root {
+    /* Light Theme (Default Fallback before JS Theme Engine hydrates) */
+    --ui-surface-app: #f7f8f9;
+    --ui-surface-rail: #f1f4f6;
+    --ui-surface-sidebar: #f5f7f9;
+    --ui-surface-canvas: #ffffff;
+    --ui-surface-elevated: #ffffff;
+    --ui-surface-subtle: #f2f4f7;
+    --ui-surface-card: #ffffff;
+    --ui-surface-input: #ffffff;
+    --ui-surface-hover: rgba(15, 23, 42, 0.055);
+    --ui-surface-active: rgba(15, 118, 110, 0.11);
+    --ui-surface-overlay: rgba(15, 23, 42, 0.42);
+
+    --ui-ink-primary: #14171a;
+    --ui-ink-secondary: #334155;
+    --ui-ink-muted: #5e6b78;
+    --ui-ink-inverse: #ffffff;
+
+    --ui-border-subtle: #e6e9ed;
+    --ui-border-default: #d7dde4;
+    --ui-border-strong: #b9c3ce;
+
+    --ui-accent-primary: var(--teal-600);
+    --ui-accent-hover: var(--teal-700);
+    --ui-accent-active: #0d524e;
+    --ui-accent-soft: rgba(15, 118, 110, 0.11);
+    --ui-accent-ring: rgba(15, 118, 110, 0.28);
+    --ui-accent-on: #ffffff;
+
+    --ui-danger: var(--crimson-600);
+    --ui-danger-soft: rgba(220, 38, 38, 0.1);
+    --ui-warning: var(--amber-600);
+    --ui-warning-soft: rgba(180, 83, 9, 0.11);
+    --ui-info: var(--sky-600);
+    --ui-info-soft: rgba(58, 136, 205, 0.11);
+    --ui-romance: var(--rose-600);
+    --ui-romance-soft: rgba(190, 58, 104, 0.11);
+    --ui-success: #16a34a;
+    --ui-success-soft: rgba(22, 163, 74, 0.1);
+
+    --ui-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.07);
+    --ui-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.12);
+    --ui-shadow-lg: 0 18px 42px rgba(15, 23, 42, 0.18);
+  }
+}

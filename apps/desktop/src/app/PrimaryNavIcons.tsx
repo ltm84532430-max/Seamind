@@ -1,0 +1,182 @@
+import type { WorkspaceNavIconId } from './workspace-registry';
+
+interface NavIconProps {
+  name: WorkspaceNavIconId;
+  size?: number;
+}
+
+const svgBase = (size = 17) => ({
+  width: size,
+  height: size,
+  viewBox: '0 0 18 18',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.5,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true,
+});
+
+export function WorkspaceNavIcon({ name, size = 17 }: NavIconProps) {
+  switch (name) {
+    case 'reader':
+      return (
+        <svg {...svgBase(size)}>
+          <path d="M2.8 3.6h4.6A2.1 2.1 0 0 1 9.5 5.7v9.1H2.8V3.6Z" />
+          <path d="M15.2 3.6h-4.6a2.1 2.1 0 0 0-2.1 2.1v9.1h6.7V3.6Z" />
+        </svg>
+      );
+    case 'literature':
+      return (
+        <svg {...svgBase(size)}>
+          <path d="M4.2 2.4h6.4l3.2 3.2v10H4.2V2.4Z" />
+          <path d="M10.4 2.4v3.4h3.4" />
+          <path d="M6.6 9.2h4.8" />
+          <path d="M6.6 12.2h3.4" />
+        </svg>
+      );
+    case 'feed':
+      return (
+        <svg {...svgBase(size)}>
+          <circle
+            cx="4.5"
+            cy="13.5"
+            r="1.2"
+            fill="currentColor"
+            stroke="none"
+          />
+          <path d="M3.5 8.8a5.7 5.7 0 0 1 5.7 5.7" />
+          <path d="M3.5 4.2a10.3 10.3 0 0 1 10.3 10.3" />
+        </svg>
+      );
+    case 'player':
+      return (
+        <svg {...svgBase(size)}>
+          <rect x="2.2" y="3.4" width="13.6" height="11.2" rx="2" />
+          <path
+            d="M7.6 6.7 11.7 9 7.6 11.3V6.7Z"
+            fill="currentColor"
+            stroke="none"
+          />
+        </svg>
+      );
+    case 'browser':
+      return (
+        <svg {...svgBase(size)}>
+          <circle cx="9" cy="9" r="6.4" />
+          <path d="M2.8 9h12.4" />
+          <path d="M9 2.6a9.6 9.6 0 0 1 0 12.8" />
+          <path d="M9 2.6a9.6 9.6 0 0 0 0 12.8" />
+        </svg>
+      );
+    case 'knowledge':
+      return (
+        <svg {...svgBase(size)}>
+          <rect x="2.6" y="2.8" width="12.8" height="12.4" rx="1.8" />
+          <path d="M6.4 2.8v12.4" />
+          <path d="M9 6.6h3.8" />
+          <path d="M9 9.6h3.8" />
+          <path d="M9 12.4h2.5" />
+        </svg>
+      );
+    case 'whiteboard':
+      return (
+        <svg {...svgBase(size)}>
+          <rect x="2.4" y="2.8" width="13.2" height="10.4" rx="1.6" />
+          <path d="M5.4 9.8 7.8 7.2l2.1 2 2.7-3.1" />
+          <path d="M6.4 15.6 9 13.2l2.6 2.4" />
+        </svg>
+      );
+    case 'exams':
+      return (
+        <svg {...svgBase(size)}>
+          <rect x="3.2" y="2.4" width="11.6" height="13.2" rx="1.6" />
+          <path d="M6 6.2h6" />
+          <path d="M6 9.3h6" />
+          <path d="m6 12.4 1.3 1.2 2.5-2.4" />
+        </svg>
+      );
+    case 'tasks':
+      return (
+        <svg {...svgBase(size)}>
+          <rect x="2.8" y="3.2" width="12.4" height="11.6" rx="1.8" />
+          <path d="m6 8.8 2 2 4-4.2" />
+        </svg>
+      );
+    case 'lab':
+      return (
+        <svg {...svgBase(size)}>
+          <path d="M6.4 5.4 2.8 9l3.6 3.6" />
+          <path d="M11.6 5.4 15.2 9l-3.6 3.6" />
+          <path d="M10.1 4.2 7.9 13.8" />
+        </svg>
+      );
+    case 'agent':
+      return (
+        <svg {...svgBase(size)}>
+          <path d="M9 2.4 10.6 6.8 15 8.4l-4.4 1.6L9 14.4 7.4 10 3 8.4l4.4-1.6L9 2.4Z" />
+        </svg>
+      );
+    case 'terminal':
+      return (
+        <svg {...svgBase(size)}>
+          <rect x="2.4" y="3.2" width="13.2" height="11.6" rx="1.8" />
+          <path d="m5.6 7.2 2.4 2.1-2.4 2.1" />
+          <path d="M9.4 11.4h3" />
+        </svg>
+      );
+  }
+}
+
+export function RailSplitIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg {...svgBase(size)}>
+      <rect x="2.4" y="3.2" width="13.2" height="11.6" rx="1.6" />
+      <path d="M9 3.2v11.6" />
+    </svg>
+  );
+}
+
+export function RailTerminalDockIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg {...svgBase(size)}>
+      <rect x="2.4" y="3.2" width="13.2" height="11.6" rx="1.6" />
+      <path d="M2.4 10.6h13.2" />
+    </svg>
+  );
+}
+
+export function RailPopoutIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg {...svgBase(size)}>
+      <path d="M10.2 3.2h4.6v4.6" />
+      <path d="M14.8 3.2 8.4 9.6" />
+      <path d="M12.6 10.2v4.2H3.6V5.4h4.2" />
+    </svg>
+  );
+}
+
+export function RailSettingsIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg {...svgBase(size)}>
+      <circle cx="9" cy="9" r="2.4" />
+      <path d="M9 2.8v1.7M9 13.5v1.7M2.8 9h1.7M13.5 9h1.7M4.6 4.6l1.2 1.2M12.2 12.2l1.2 1.2M13.4 4.6l-1.2 1.2M5.8 12.2l-1.2 1.2" />
+    </svg>
+  );
+}
+
+export function RailToggleIcon({
+  expanded,
+  size = 15,
+}: {
+  expanded: boolean;
+  size?: number;
+}) {
+  return (
+    <svg {...svgBase(size)}>
+      <rect x="2.4" y="3.2" width="13.2" height="11.6" rx="1.6" />
+      <path d="M6.6 3.2v11.6" />
+      {expanded ? <path d="M11.8 7 9.8 9l2 2" /> : <path d="m9.8 7 2 2-2 2" />}
+    </svg>
+  );
+}

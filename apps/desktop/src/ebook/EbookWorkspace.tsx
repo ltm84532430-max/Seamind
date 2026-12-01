@@ -1,5 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  CSSProperties,
+  FormEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+} from 'react';
 import type {
   EpubBookDocument,
   LibrarySnapshot,
@@ -115,6 +120,98 @@ export default function EbookWorkspace({
       return false;
     }
   });
+  const EBOOK_SIDEBAR_DEFAULT = 260;
+  const EBOOK_SIDEBAR_MIN = 200;
+  const EBOOK_SIDEBAR_MAX = 460;
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    try {
+      const raw = Number(
+        localStorage.getItem('seamind:ebook-sidebar-width:v1'),
+      );
+      if (Number.isFinite(raw) && raw >= EBOOK_SIDEBAR_MIN) {
+        return Math.min(EBOOK_SIDEBAR_MAX, Math.round(raw));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return EBOOK_SIDEBAR_DEFAULT;
+  });
+  const [isSidebarResizing, setIsSidebarResizing] = useState(false);
+  const sidebarDragRef = useRef<{ startX: number; startWidth: number } | null>(
+    null,
+  );
+  const persistSidebarWidth = (width: number) => {
+    const clamped = Math.max(
+      EBOOK_SIDEBAR_MIN,
+      Math.min(EBOOK_SIDEBAR_MAX, Math.round(width)),
+    );
+    setSidebarWidth(clamped);
+    try {
+      localStorage.setItem('seamind:ebook-sidebar-width:v1', String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  };
+  const setDashboardCollapsedAndStore = (next: boolean) => {
+    setDashboardCollapsed(next);
+    try {
+      localStorage.setItem('seamind_ebook_dashboard_collapsed', String(next));
+    } catch {
+      // ignore
+    }
+  };
+  const onSidebarResizePointerDown = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (dashboardCollapsed) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    sidebarDragRef.current = {
+      startX: event.clientX,
+      startWidth: sidebarWidth,
+    };
+    setIsSidebarResizing(true);
+  };
+  const onSidebarResizePointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (!sidebarDragRef.current) return;
+    const delta = event.clientX - sidebarDragRef.current.startX;
+    const clamped = Math.max(
+      EBOOK_SIDEBAR_MIN,
+      Math.min(
+        EBOOK_SIDEBAR_MAX,
+        Math.round(sidebarDragRef.current.startWidth + delta),
+      ),
+    );
+    setSidebarWidth(clamped);
+  };
+  const onSidebarResizePointerUp = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (!sidebarDragRef.current) return;
+    const delta = event.clientX - sidebarDragRef.current.startX;
+    persistSidebarWidth(sidebarDragRef.current.startWidth + delta);
+    sidebarDragRef.current = null;
+    setIsSidebarResizing(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+  const onSidebarResizeKeyDown = (
+    event: ReactKeyboardEvent<HTMLDivElement>,
+  ) => {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      persistSidebarWidth(sidebarWidth - 16);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      persistSidebarWidth(sidebarWidth + 16);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      persistSidebarWidth(EBOOK_SIDEBAR_DEFAULT);
+    }
+  };
   const [dashboardRevision, setDashboardRevision] = useState(0);
   const [exams, setExams] = useState<EpubExamSummary[]>([]);
 
@@ -450,9 +547,14 @@ export default function EbookWorkspace({
 
   return (
     <main
-      className={`ebook-shelf${dashboardCollapsed ? ' is-dashboard-collapsed' : ''}`}
+      className={`ebook-shelf${dashboardCollapsed ? ' is-dashboard-collapsed' : ''}${isSidebarResizing ? ' is-sidebar-resizing' : ''}`}
       data-ebook-page={page}
       aria-label="电子书书架"
+      style={
+        {
+          '--ebook-sidebar-width': `${dashboardCollapsed ? 44 : sidebarWidth}px`,
+        } as CSSProperties
+      }
     >
       <nav className="ebook-page-tabs" aria-label="电子书页面" role="tablist">
         {(
@@ -497,24 +599,33 @@ export default function EbookWorkspace({
           collapsed={dashboardCollapsed}
           onClose={() => setDashboardOpen(false)}
           onToggleCollapsed={() =>
-            setDashboardCollapsed((collapsed) => {
-              const next = !collapsed;
-              try {
-                localStorage.setItem(
-                  'seamind_ebook_dashboard_collapsed',
-                  String(next),
-                );
-              } catch {
-                // ignore
-              }
-              return next;
-            })
+            setDashboardCollapsedAndStore(!dashboardCollapsed)
           }
+          onExpand={() => setDashboardCollapsedAndStore(false)}
           onCancelPlan={cancelReadingPlan}
           rootPath={snapshot?.rootPath ?? ''}
           libraryBooks={books}
           onOpenBook={onOpenBook}
         />
+        {!dashboardCollapsed && (
+          <div
+            className={`ebook-sidebar-resizer${isSidebarResizing ? ' is-dragging' : ''}`}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖动调节阅读规划侧栏宽度"
+            aria-valuemin={EBOOK_SIDEBAR_MIN}
+            aria-valuemax={EBOOK_SIDEBAR_MAX}
+            aria-valuenow={sidebarWidth}
+            tabIndex={0}
+            title="左右拖动调节侧栏宽度，双击恢复默认"
+            onPointerDown={onSidebarResizePointerDown}
+            onPointerMove={onSidebarResizePointerMove}
+            onPointerUp={onSidebarResizePointerUp}
+            onPointerCancel={onSidebarResizePointerUp}
+            onKeyDown={onSidebarResizeKeyDown}
+            onDoubleClick={() => persistSidebarWidth(EBOOK_SIDEBAR_DEFAULT)}
+          />
+        )}
       </div>
       <div
         className="ebook-shelf-content"

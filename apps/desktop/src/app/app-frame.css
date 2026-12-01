@@ -1,0 +1,353 @@
+/* Seamind App Frame & Minimalist Left Primary Navigation Rail (100% Flat Token-Bound CSS) */
+
+.app-frame {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ui-surface-app);
+  color: var(--ui-ink-primary);
+}
+
+.app-frame > .app-shell {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  height: 100%;
+}
+
+.app-shell.is-slim-bar-hidden {
+  --topbar-height: 0px;
+}
+
+.app-shell.is-slim-bar-visible {
+  --topbar-height: 32px;
+}
+
+/* ─── Minimalist Left Primary Navigation Rail (52px collapsed / 176px expanded) ─── */
+
+.primary-nav-rail {
+  width: 52px;
+  flex: 0 0 52px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--ui-surface-rail);
+  border-right: 1px solid var(--ui-border-subtle);
+  color: var(--ui-ink-muted);
+  user-select: none;
+  position: relative;
+  z-index: 48;
+  transition:
+    width 0.16s ease,
+    flex-basis 0.16s ease,
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.primary-nav-rail.is-expanded {
+  width: 176px;
+  flex: 0 0 176px;
+}
+
+.primary-nav-groups {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: visible;
+  padding: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: none;
+}
+
+.primary-nav-groups::-webkit-scrollbar {
+  display: none;
+}
+
+.primary-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 6px;
+}
+
+.primary-nav-group.has-divider {
+  margin-top: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--ui-border-subtle);
+}
+
+.primary-nav-group-label {
+  padding: 2px 8px 4px;
+  font: 600 10px/1.2 var(--ui-font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ui-ink-muted);
+  opacity: 0.78;
+  white-space: nowrap;
+}
+
+.primary-nav-item,
+.primary-nav-util-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.primary-nav-item:focus-visible,
+.primary-nav-util-btn:focus-visible {
+  outline: 2px solid var(--ui-accent-ring);
+  outline-offset: -2px;
+}
+
+.primary-nav-rail.is-expanded .primary-nav-item,
+.primary-nav-rail.is-expanded .primary-nav-util-btn {
+  justify-content: flex-start;
+  padding: 0 9px;
+}
+
+.primary-nav-item:hover,
+.primary-nav-util-btn:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.primary-nav-item.is-active,
+.primary-nav-util-btn.is-active {
+  background: var(--ui-surface-active);
+  color: var(--ui-accent-primary);
+  font-weight: 600;
+}
+
+.primary-nav-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--ui-accent-primary);
+}
+
+.primary-nav-item.is-split-secondary {
+  background: var(--ui-info-soft);
+  color: var(--ui-info);
+  font-weight: 600;
+}
+
+.primary-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.primary-nav-label {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.primary-nav-badge {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--crimson-600, #dc2626);
+  color: #ffffff;
+  font: 700 9.5px/15px var(--ui-font-mono);
+  text-align: center;
+  pointer-events: none;
+}
+
+.primary-nav-rail.is-expanded .primary-nav-badge {
+  position: static;
+  flex-shrink: 0;
+}
+
+.primary-nav-split-tag {
+  position: absolute;
+  bottom: 2px;
+  right: 3px;
+  height: 13px;
+  padding: 0 2px;
+  border-radius: 2px;
+  font: 700 8.5px/13px var(--ui-font-mono);
+  background: var(--ui-surface-elevated);
+  border: 1px solid currentColor;
+  pointer-events: none;
+}
+
+.primary-nav-rail.is-expanded .primary-nav-split-tag {
+  position: static;
+  flex-shrink: 0;
+}
+
+/* Pure-CSS instant hover tooltip when rail is collapsed (52px) */
+.primary-nav-rail:not(.is-expanded) .primary-nav-item:hover::after,
+.primary-nav-rail:not(.is-expanded)
+  .primary-nav-util-btn:not(.is-open):hover::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 4px 9px;
+  border-radius: 4px;
+  background: var(--ui-ink-primary);
+  color: var(--ui-surface-rail);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 120;
+  box-shadow: var(--ui-shadow-md);
+}
+
+/* ─── Pinned Bottom Utility Dock ─── */
+
+.primary-nav-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-top: 1px solid var(--ui-border-subtle);
+}
+
+.primary-nav-terminal-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.primary-nav-terminal-row > .primary-nav-util-btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.primary-nav-popout-btn {
+  width: 28px;
+  height: 32px;
+  flex: 0 0 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.primary-nav-popout-btn:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.primary-nav-pet-slot {
+  width: 100%;
+  display: flex;
+}
+
+.primary-nav-pet-slot .pet-topbar-wrap {
+  width: 100%;
+}
+
+.primary-nav-pet-slot .pet-topbar-btn {
+  width: 100%;
+  height: 34px;
+  justify-content: center;
+  padding: 0;
+  border-radius: 5px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ui-ink-muted);
+}
+
+.primary-nav-pet-slot .pet-topbar-btn:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.primary-nav-rail.is-expanded .primary-nav-pet-slot .pet-topbar-btn {
+  justify-content: flex-start;
+  padding: 0 9px;
+  gap: 9px;
+}
+
+.primary-nav-rail:not(.is-expanded) .primary-nav-pet-slot .pet-topbar-label,
+.primary-nav-rail:not(.is-expanded) .primary-nav-pet-slot .pet-topbar-count {
+  display: none;
+}
+
+.primary-nav-pet-slot .pet-topbar-menu {
+  left: calc(100% + 10px);
+  right: auto;
+  top: auto;
+  bottom: 0;
+}
+
+.primary-nav-collapse-btn {
+  margin-top: 2px;
+  opacity: 0.78;
+}
+
+.primary-nav-collapse-btn:hover {
+  opacity: 1;
+}
+
+/* ─── Slim Contextual Utility Bar (Only visible for split / mini-player / save) ─── */
+
+.topbar.slim-utility-bar {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--ui-surface-sidebar);
+  border-bottom: 1px solid var(--ui-border-subtle);
+  color: var(--ui-ink-primary);
+}
+
+.slim-utility-left,
+.slim-utility-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}

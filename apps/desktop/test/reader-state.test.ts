@@ -131,11 +131,11 @@ describe('reader state', () => {
     const navyTrans = getReaderTranslationTheme('dark', 'navy');
     const purpleTrans = getReaderTranslationTheme('dark', 'purple');
 
-    expect(lightTrans.accent).toBe('#d9573b');
+    expect(lightTrans.accent).toBe('#2f5d62');
     expect(sepiaTrans.accent).toBe('#b45309');
-    expect(darkTrans.accent).toBe('#fb923c');
-    expect(navyTrans.accent).toBe('#38bdf8');
-    expect(purpleTrans.accent).toBe('#c084fc');
+    expect(darkTrans.accent).toBe('#8fd9c4');
+    expect(navyTrans.accent).toBe('#2abfd8');
+    expect(purpleTrans.accent).toBe('#b49cff');
 
     let injectedCss = '';
     applyReaderSettings(
@@ -150,10 +150,10 @@ describe('reader state', () => {
       { fontSize: 18, lineHeight: 1.6, palette: 'dark', flow: 'paginated' },
       'navy',
     );
-    expect(injectedCss).toContain('--seamind-trans-accent: #38bdf8;');
-    expect(injectedCss).toContain('--seamind-trans-fg: #f0f9ff;');
+    expect(injectedCss).toContain('--seamind-trans-accent: #2abfd8;');
+    expect(injectedCss).toContain('--seamind-trans-fg: #e0f7ff;');
     expect(injectedCss).toContain(
-      '--seamind-trans-bg: rgba(56, 189, 248, 0.14);',
+      '--seamind-trans-bg: rgba(42, 191, 216, 0.14);',
     );
   });
 });

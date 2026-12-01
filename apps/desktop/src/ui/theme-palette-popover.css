@@ -1,0 +1,297 @@
+/* Seamind Unified Theme Palette Picker Popover (100% Flat CSS) */
+
+.theme-palette-host {
+  position: relative;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.theme-palette-trigger.is-open {
+  background: var(--ui-surface-active);
+  color: var(--ui-accent-primary);
+}
+
+.theme-palette-trigger-orb {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 2px solid var(--ui-accent-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.theme-palette-trigger-orb > i {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  display: block;
+}
+
+.theme-palette-popover {
+  position: absolute;
+  left: calc(100% + 10px);
+  bottom: -4px;
+  width: 318px;
+  max-height: min(82vh, 560px);
+  overflow-y: auto;
+  background: var(--ui-surface-elevated);
+  border: 1px solid var(--ui-border-default);
+  border-radius: 6px;
+  box-shadow: var(--ui-shadow-lg);
+  color: var(--ui-ink-primary);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  z-index: 140;
+  text-align: left;
+}
+
+.theme-palette-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.theme-palette-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.theme-palette-title-group strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-ink-primary);
+}
+
+.theme-palette-title-group span {
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+}
+
+.theme-palette-active-badge {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--badge-border);
+  background: var(--badge-bg);
+  color: var(--ui-accent-primary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.theme-palette-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.theme-palette-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
+}
+
+.theme-palette-section-head em {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--ui-ink-muted);
+}
+
+.theme-palette-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.theme-palette-preset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  border-radius: 4px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-primary);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.theme-palette-preset-card:hover {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-card);
+}
+
+.theme-palette-preset-card.is-selected {
+  border-color: var(--ui-accent-primary);
+  box-shadow: 0 0 0 1px var(--ui-accent-primary);
+  background: var(--ui-surface-card);
+}
+
+.theme-palette-preset-preview {
+  height: 22px;
+  width: 100%;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  overflow: hidden;
+  padding-right: 5px;
+  box-sizing: border-box;
+}
+
+.theme-palette-preview-rail {
+  width: 12px;
+  height: 100%;
+  display: block;
+}
+
+.theme-palette-preview-bar {
+  width: 24px;
+  height: 6px;
+  border-radius: 999px;
+  display: block;
+}
+
+.theme-palette-preset-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.theme-palette-preset-copy b {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ui-ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theme-palette-preset-copy small {
+  font-size: 10px;
+  color: var(--ui-ink-muted);
+  font-family: var(--ui-font-mono);
+}
+
+.theme-palette-swatch-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.theme-palette-chip {
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    border-color 0.14s ease,
+    color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.theme-palette-chip:hover {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-ink-primary);
+}
+
+.theme-palette-chip.is-selected {
+  border-color: var(--ui-accent-primary);
+  background: var(--ui-accent-soft);
+  color: var(--ui-ink-primary);
+}
+
+.theme-palette-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid rgba(128, 128, 128, 0.3);
+}
+
+.theme-palette-dot.is-split > i {
+  width: 50%;
+  height: 100%;
+  display: block;
+}
+
+.theme-palette-reset-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ui-accent-primary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0;
+}
+
+.theme-palette-reset-btn:hover {
+  text-decoration: underline;
+}
+
+.theme-palette-custom-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.theme-palette-color-input {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 4px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+  cursor: pointer;
+}
+
+.theme-palette-color-input span {
+  font-size: 10px;
+  color: var(--ui-ink-muted);
+}
+
+.theme-palette-color-input input[type='color'] {
+  width: 100%;
+  height: 22px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 3px;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.theme-palette-color-input code {
+  font-family: var(--ui-font-mono);
+  font-size: 10px;
+  color: var(--ui-ink-secondary);
+}

@@ -170,7 +170,7 @@ export function LaunchSplash({
               y1="476"
               x2="512"
               y2="246"
-              stroke="#D9573B"
+              stroke="#2F5D62"
               strokeWidth="48"
               strokeLinecap="round"
             />
@@ -180,7 +180,7 @@ export function LaunchSplash({
               cy="212"
               r="78"
               fill="none"
-              stroke="#D9573B"
+              stroke="#2F5D62"
               strokeWidth="10"
             />
             <circle

@@ -7,27 +7,27 @@ export function mapNodeColor(
   theme: Theme,
 ): string {
   if (style === 'gray') {
-    if (theme === 'navy') return '#7dd3fc';
-    if (theme === 'purple') return '#c084fc';
+    if (theme === 'navy') return '#7fd4f5';
+    if (theme === 'purple') return '#b49cff';
     return theme === 'dark' ? '#94a3b8' : '#475569';
   }
   if (style === 'roots') {
-    if (theme === 'navy') return '#38bdf8';
-    if (theme === 'purple') return '#a855f7';
+    if (theme === 'navy') return '#2abfd8';
+    if (theme === 'purple') return '#8b74e8';
     return theme === 'dark' ? '#94a3b8' : '#334155';
   }
   if (depth === 0) {
-    if (theme === 'navy') return '#e0f2fe';
-    if (theme === 'purple') return '#f5eeff';
+    if (theme === 'navy') return '#e0f7ff';
+    if (theme === 'purple') return '#f6f0ff';
     return theme === 'dark' ? '#cbd5e1' : '#0f172a';
   }
 
   const branchId = Number(path.split('.')[1] || 1);
   const palette =
     theme === 'navy'
-      ? ['#38bdf8', '#60a5fa', '#818cf8', '#2dd4bf', '#34d399', '#f472b6']
+      ? ['#2abfd8', '#7fd4f5', '#8fb4d4', '#5ba7a0', '#e0a960', '#b49cff']
       : theme === 'purple'
-        ? ['#c084fc', '#e879f9', '#a78bfa', '#818cf8', '#f472b6', '#38bdf8']
+        ? ['#b49cff', '#d4c4ff', '#8b74e8', '#f6f0ff', '#e0a960', '#2abfd8']
         : style === 'warm'
           ? theme === 'dark'
             ? ['#e58a62', '#d7aa58', '#84a27e', '#829cbd', '#bd8fc1', '#d17b84']

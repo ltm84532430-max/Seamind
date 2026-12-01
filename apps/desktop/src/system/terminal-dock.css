@@ -1,0 +1,1075 @@
+.terminal-topbar-group {
+  display: inline-flex;
+  align-items: center;
+}
+
+.terminal-toggle-button {
+  width: auto;
+  min-width: 56px;
+  height: 26px;
+  min-height: 26px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid #e0e4e7;
+  border-radius: 0;
+  color: #515b65;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background 0.15s ease;
+}
+
+.terminal-popout-topbar-button {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  margin-left: -1px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid #e0e4e7;
+  border-radius: 0;
+  color: #515b65;
+  background: #fff;
+  cursor: pointer;
+}
+
+.terminal-popout-topbar-button:hover {
+  position: relative;
+  z-index: 1;
+  border-color: var(--accent);
+  color: var(--accent);
+  background: #fff5f3;
+}
+
+.terminal-toggle-button:hover,
+.terminal-toggle-button.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: #fff5f3;
+}
+
+.seamind-terminal,
+.seamind-terminal-loading {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+  color: #243039;
+  font-family: Inter, 'Segoe UI', sans-serif;
+  overflow: hidden;
+}
+.seamind-terminal-loading {
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 18px;
+  font-size: 12px;
+  color: #7b8991;
+}
+.seamind-terminal-heading {
+  height: 38px;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  border-bottom: 1px solid #dce2e5;
+  background: #f5f7f8;
+  font-size: 11px;
+}
+.seamind-terminal-heading > div,
+.seamind-terminal-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.seamind-terminal-heading strong {
+  color: #27343c;
+  font-size: 12px;
+}
+.seamind-terminal-heading span {
+  max-width: 60vw;
+  overflow: hidden;
+  color: #7b8991;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.seamind-terminal-actions button {
+  padding: 3px 7px;
+  border: 1px solid #d4dce0;
+  border-radius: 0;
+  color: #50606a;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.seamind-terminal-actions button:hover {
+  border-color: #aebbc2;
+  background: #fff;
+}
+.seamind-terminal-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-bottom: 1px solid #dce2e5;
+  background: #f5f7f8;
+}
+.seamind-terminal-search-bar input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid #d4dce0;
+  border-radius: 0;
+  background: #fff;
+  color: #243039;
+  font: 11px var(--mono);
+  outline: none;
+}
+.seamind-terminal-search-bar button {
+  height: 22px;
+  min-width: 22px;
+  padding: 0 5px;
+  border: 1px solid #d4dce0;
+  border-radius: 0;
+  background: #fff;
+  color: #50606a;
+  font: 11px var(--mono);
+  cursor: pointer;
+}
+.seamind-terminal-host {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  padding: 8px 12px 0;
+  background: #fff;
+}
+.seamind-terminal-host .xterm {
+  height: 100%;
+}
+.seamind-terminal-host .xterm,
+.seamind-terminal-host .xterm-viewport,
+.seamind-terminal-host .xterm-screen {
+  background-color: inherit !important;
+}
+
+/* Modern, minimalist terminal scrollbar */
+.seamind-terminal-host .xterm-viewport::-webkit-scrollbar {
+  width: 6px;
+}
+.seamind-terminal-host .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+.seamind-terminal-host .xterm-viewport::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.16);
+  border-radius: 3px;
+  transition: background 0.15s ease;
+}
+.seamind-terminal-host .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.28);
+}
+.seamind-terminal-note {
+  min-height: 20px;
+  padding: 3px 12px;
+  border-top: 1px solid #e6eaec;
+  color: #7b8991;
+  font-size: 10px;
+}
+
+.app-shell[data-theme='dark'] .terminal-toggle-button {
+  border-color: #3a444c;
+  color: #c5cdd3;
+  background: #20272d;
+}
+.app-shell[data-theme='dark'] .terminal-toggle-button:hover,
+.app-shell[data-theme='dark'] .terminal-toggle-button.is-active {
+  border-color: #8fd9c4;
+  color: #8fd9c4;
+  background: #2a2022;
+}
+.app-shell[data-theme='dark'] #seamind-terminal-panel,
+.app-shell[data-theme='dark'] .seamind-terminal,
+.app-shell[data-theme='dark'] .seamind-terminal-loading {
+  border-color: #39454c;
+  background: #11171b;
+  color: #d7e0e4;
+}
+.app-shell[data-theme='dark'] .seamind-terminal-heading {
+  border-color: #303b42;
+  background: #192126;
+}
+.app-shell[data-theme='dark'] .seamind-terminal-heading strong {
+  color: #dce3e8;
+}
+.app-shell[data-theme='dark'] .seamind-terminal-heading span,
+.app-shell[data-theme='dark'] .seamind-terminal-note {
+  color: #9aa6ae;
+}
+.app-shell[data-theme='dark'] .terminal-popout-topbar-button {
+  border-color: #39454c;
+  color: #c1ccd2;
+  background: #141a1f;
+}
+.app-shell[data-theme='dark'] .terminal-popout-topbar-button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: #1d252b;
+}
+.app-shell[data-theme='dark'] .seamind-terminal-actions button {
+  border-color: #39454c;
+  color: #c1ccd2;
+}
+.app-shell[data-theme='dark'] .seamind-terminal-actions button:hover {
+  background: #202b31;
+}
+.app-shell[data-theme='dark'] .seamind-terminal-search-bar {
+  border-color: #303b42;
+  background: #192126;
+}
+.app-shell[data-theme='dark'] .seamind-terminal-search-bar input,
+.app-shell[data-theme='dark'] .seamind-terminal-search-bar button {
+  border-color: #39454c;
+  background: #141a1f;
+  color: #d7e0e4;
+}
+.app-shell[data-theme='dark'] .seamind-terminal-host {
+  background: #11171b;
+}
+.app-shell[data-theme='dark']
+  .seamind-terminal-host
+  .xterm-viewport::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+}
+.app-shell[data-theme='dark']
+  .seamind-terminal-host
+  .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+.app-shell[data-theme='dark'] .seamind-terminal-note {
+  border-color: #303b42;
+}
+
+/* The terminal lives at the application level so its PTY survives workspace switches. */
+.app-shell > .topbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+.app-shell > .workspace,
+.app-shell > .ebook-workspace-stage,
+.app-shell > .player-workspace-stage,
+.app-shell > .knowledge-workspace-stage {
+  grid-row: 2;
+}
+.app-shell > .statusbar {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.app-shell.is-terminal-open {
+  grid-template-rows:
+    var(--topbar-height, 36px) minmax(0, 1fr) minmax(
+      160px,
+      var(--terminal-height, 280px)
+    )
+    29px;
+}
+.app-shell.is-terminal-open > .statusbar {
+  grid-row: 4;
+}
+.app-shell > .seamind-terminal-drawer {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 8px minmax(0, 1fr);
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: #fff;
+}
+.terminal-drawer-resize-handle {
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+  min-height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+  background: #f3f5f6;
+}
+.terminal-drawer-resize-handle::after {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 34px;
+  height: 2px;
+  border-radius: 2px;
+  background: #aeb8bd;
+  content: '';
+  transform: translateX(-50%);
+}
+.terminal-drawer-resize-handle:hover,
+.terminal-drawer-resize-handle:focus-visible {
+  background: #e9edef;
+  outline: none;
+}
+.terminal-drawer-resize-handle:hover::after,
+.terminal-drawer-resize-handle:focus-visible::after {
+  background: #78878e;
+}
+.terminal-global-panel {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.seamind-terminal-loading {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: #75828a;
+  font: 11px var(--mono);
+}
+.app-shell.is-reader-split.is-terminal-open {
+  grid-template-rows:
+    var(--topbar-height, 36px) minmax(0, 1fr) minmax(
+      160px,
+      var(--terminal-height, 280px)
+    )
+    29px;
+}
+.app-shell.is-reader-split.is-terminal-open > .seamind-terminal-drawer {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.app-shell.is-reader-split.is-terminal-open > .statusbar {
+  grid-column: 1 / -1;
+  grid-row: 4;
+}
+.app-shell[data-theme='dark'] > .seamind-terminal-drawer {
+  border-color: #34414a;
+  background: #171e23;
+}
+.app-shell[data-theme='dark'] .terminal-drawer-resize-handle {
+  background: #202a30;
+}
+.app-shell[data-theme='dark'] .terminal-drawer-resize-handle::after {
+  background: #5d6b73;
+}
+.app-shell[data-theme='dark'] .seamind-terminal-loading {
+  color: #9aa8af;
+}
+
+@media (max-height: 560px) {
+  .app-shell.is-terminal-open,
+  .app-shell.is-reader-split.is-terminal-open {
+    grid-template-rows: 52px minmax(0, 1fr) minmax(136px, 44vh) 29px;
+  }
+}
+
+/* Reader-side CLI keeps the same PTY mounted while the dock moves. */
+.app-shell.is-terminal-right {
+  grid-template-columns: minmax(0, 1fr) 3px minmax(
+      320px,
+      var(--terminal-width, 440px)
+    );
+  grid-template-rows: var(--topbar-height, 36px) minmax(0, 1fr) 29px;
+}
+.app-shell.is-terminal-right > .ebook-workspace-stage {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+.app-shell.is-terminal-right > .feed-workspace-stage {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+.app-shell.is-terminal-right > .browser-workspace-stage {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+.app-shell.is-terminal-right > .whiteboard-workspace-stage {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+.app-shell.is-terminal-right > .player-workspace-stage {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+.app-shell.is-terminal-right > .seamind-terminal-drawer {
+  grid-column: 2 / 4;
+  grid-row: 2;
+  grid-template-columns: 3px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  border-top: 0;
+  border-left: 1px solid var(--line);
+}
+.app-shell.is-terminal-right .terminal-drawer-resize-handle {
+  min-width: 3px;
+  width: 3px;
+  height: 100%;
+  cursor: col-resize;
+}
+.app-shell.is-terminal-right .terminal-drawer-resize-handle::after {
+  top: 50%;
+  left: 1px;
+  width: 1px;
+  height: 34px;
+  transform: translateY(-50%);
+}
+.app-shell.is-terminal-right > .statusbar {
+  grid-row: 3;
+}
+.app-shell.is-terminal-right .seamind-terminal-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.app-shell.is-terminal-right .seamind-terminal-heading {
+  height: auto;
+  min-height: 72px;
+  align-content: center;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 10px;
+}
+.app-shell.is-terminal-right .seamind-terminal-heading > div:first-child {
+  min-width: 0;
+  width: 100%;
+}
+.app-shell.is-terminal-right .seamind-terminal-heading span {
+  max-width: calc(100% - 85px);
+}
+.app-shell.is-terminal-right .seamind-terminal-actions {
+  gap: 5px;
+}
+.app-shell.is-terminal-right .seamind-terminal-actions button {
+  padding: 3px 6px;
+}
+.app-shell.is-reader-split.is-terminal-right {
+  grid-template-columns:
+    minmax(
+      0,
+      calc(
+        (100% - var(--terminal-side-width, 440px) - 6px) *
+          var(--reader-split-wide-ratio, 0.45)
+      )
+    )
+    3px
+    minmax(0, 1fr)
+    3px
+    minmax(320px, var(--terminal-side-width, 440px));
+  grid-template-rows: var(--topbar-height, 36px) minmax(0, 1fr) 29px;
+}
+.app-shell.is-reader-split.is-terminal-right > .topbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+.app-shell.is-reader-split.is-terminal-right > .ebook-workspace-stage {
+  grid-column: 1;
+  grid-row: 2;
+}
+.app-shell.is-reader-split.is-terminal-right > .reader-mindmap-divider,
+.app-shell.is-reader-split.is-terminal-right > .reader-split-divider {
+  grid-column: 2;
+  grid-row: 2;
+}
+.app-shell.is-reader-split.is-terminal-right > .workspace {
+  grid-column: 3;
+  grid-row: 2;
+}
+.app-shell.is-reader-split.is-terminal-right > .seamind-terminal-drawer {
+  grid-column: 4 / 6;
+  grid-row: 2;
+  grid-template-columns: 3px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.app-shell.is-reader-split.is-terminal-right > .statusbar {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.app-shell.is-reader-knowledge.is-terminal-right {
+  grid-template-columns:
+    minmax(
+      0,
+      calc(
+        (100% - var(--terminal-side-width, 440px) - 6px) *
+          var(--reader-knowledge-wide-ratio, 0.5)
+      )
+    )
+    3px
+    minmax(0, 1fr)
+    3px
+    minmax(320px, var(--terminal-side-width, 440px));
+  grid-template-rows: var(--topbar-height, 36px) minmax(0, 1fr) 29px;
+}
+.app-shell.is-reader-knowledge.is-reader-knowledge-wide.is-terminal-right {
+  grid-template-columns:
+    minmax(
+      0,
+      calc(
+        (100% - var(--terminal-side-width, 440px) - 6px) *
+          var(--reader-galaxy-wide-ratio, 0.34)
+      )
+    )
+    3px
+    minmax(0, 1fr)
+    3px
+    minmax(320px, var(--terminal-side-width, 440px));
+}
+.app-shell.is-reader-knowledge.is-terminal-right > .topbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+.app-shell.is-reader-knowledge.is-terminal-right > .ebook-workspace-stage {
+  grid-column: 1;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge.is-terminal-right > .reader-knowledge-divider {
+  grid-column: 2;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge.is-terminal-right > .reader-knowledge-dock {
+  grid-column: 3;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge.is-terminal-right > .seamind-terminal-drawer {
+  grid-column: 4 / 6;
+  grid-row: 2;
+  grid-template-columns: 3px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.app-shell.is-reader-knowledge.is-terminal-right > .statusbar {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.app-shell.is-reader-knowledge.is-reader-split.is-terminal-right {
+  grid-template-columns:
+    minmax(0, 0.36fr)
+    3px
+    minmax(0, 0.24fr)
+    3px
+    minmax(0, 0.2fr)
+    3px
+    minmax(300px, var(--terminal-side-width, 400px));
+  grid-template-rows: var(--topbar-height, 36px) minmax(0, 1fr) 29px;
+}
+.app-shell.is-reader-knowledge.is-reader-split.is-terminal-right > .topbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+.app-shell.is-reader-knowledge.is-reader-split.is-terminal-right
+  > .ebook-workspace-stage {
+  grid-column: 1;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge.is-reader-split.is-terminal-right
+  > .reader-knowledge-divider {
+  grid-column: 2;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge.is-reader-split.is-terminal-right
+  > .reader-knowledge-dock {
+  grid-column: 3;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge.is-reader-split.is-terminal-right
+  > .reader-mindmap-divider {
+  grid-column: 4;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge.is-reader-split.is-terminal-right > .workspace {
+  grid-column: 5;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge.is-reader-split.is-terminal-right
+  > .seamind-terminal-drawer {
+  grid-column: 6 / 8;
+  grid-row: 2;
+  grid-template-columns: 3px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.app-shell.is-reader-knowledge.is-reader-split.is-terminal-right > .statusbar {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+
+/* ==========================================================================
+   Terminal Split Container & Vertical Draggable Divider (上下分割)
+   ========================================================================== */
+.terminal-split-container {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  position: relative;
+}
+
+.terminal-split-pane {
+  position: relative;
+  min-height: 80px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.terminal-split-pane-top {
+  border-bottom: none;
+}
+
+.terminal-split-horizontal-divider {
+  position: relative;
+  z-index: 10;
+  height: 6px;
+  background: #dce2e5;
+  cursor: row-resize;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease;
+  user-select: none;
+}
+
+.terminal-split-horizontal-divider:hover,
+.terminal-split-horizontal-divider:active {
+  background: #e06d55;
+}
+
+.terminal-split-divider-handle {
+  width: 36px;
+  height: 2px;
+  border-radius: 2px;
+  background: #aebbc2;
+  transition: background 0.15s ease;
+}
+
+.terminal-split-horizontal-divider:hover .terminal-split-divider-handle,
+.terminal-split-horizontal-divider:active .terminal-split-divider-handle {
+  background: #ffffff;
+}
+
+.seamind-terminal-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(224, 109, 85, 0.15);
+  color: #e06d55;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.app-shell[data-theme='dark'] .terminal-split-horizontal-divider {
+  background: #232d34;
+}
+
+.app-shell[data-theme='dark'] .terminal-split-horizontal-divider:hover,
+.app-shell[data-theme='dark'] .terminal-split-horizontal-divider:active {
+  background: #e06d55;
+}
+
+.app-shell[data-theme='dark'] .terminal-split-divider-handle {
+  background: #4a5c66;
+}
+
+.app-shell[data-theme='dark']
+  .terminal-split-horizontal-divider:hover
+  .terminal-split-divider-handle,
+.app-shell[data-theme='dark']
+  .terminal-split-horizontal-divider:active
+  .terminal-split-divider-handle {
+  background: #ffffff;
+}
+
+.app-shell[data-theme='dark'] .seamind-terminal-badge {
+  background: rgba(224, 109, 85, 0.22);
+  color: #ff856e;
+}
+
+/* ==========================================================================
+   C / C++ Native Runner Panels (Knowledge Base & Mindmap)
+   ========================================================================== */
+.seamind-c-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.seamind-c-actions button {
+  padding: 3px 8px;
+  border: 1px solid #d4dce0;
+  border-radius: 3px;
+  background: #fff;
+  color: #3f4e56;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.seamind-c-actions button:hover {
+  border-color: #aebbc2;
+  color: #1a2226;
+}
+
+.seamind-c-actions .seamind-c-run {
+  background: #2da44e;
+  border-color: #2c974b;
+  color: #fff;
+  font-weight: 600;
+}
+
+.seamind-c-actions .seamind-c-run:hover {
+  background: #2c974b;
+  border-color: #24813f;
+  color: #fff;
+}
+
+.seamind-c-actions .seamind-c-run:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.seamind-c-actions .seamind-c-term-run {
+  border-color: #58a6ff;
+  color: #0969da;
+}
+
+.seamind-c-actions .seamind-c-term-run:hover {
+  background: rgba(9, 105, 218, 0.08);
+}
+
+.seamind-c-stdin-drawer {
+  margin: 6px 0;
+}
+
+.seamind-c-stdin-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 52px;
+  max-height: 120px;
+  padding: 6px 8px;
+  border: 1px dashed #c0cbd0;
+  border-radius: 4px;
+  background: #fdfefe;
+  color: #2b3840;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.seamind-c-stdin-input:focus {
+  border-style: solid;
+  border-color: #58a6ff;
+  outline: none;
+}
+
+.seamind-c-source {
+  max-height: 380px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #e2e7e9;
+  border-radius: 3px;
+  color: #33434b;
+  background: #f7f9fa;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.seamind-c-editor .cm-editor {
+  max-height: 320px;
+  border: 1px solid #e2e7e9;
+  border-radius: 3px;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+}
+
+.seamind-c-console {
+  margin-top: 8px;
+  border: 1px solid #e2e7e9;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #11171b;
+}
+
+.seamind-c-console-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  background: #1b242a;
+  border-bottom: 1px solid #293740;
+  font-size: 11px;
+}
+
+.seamind-c-console-status {
+  color: #9cb1bc;
+  font-size: 11px;
+}
+
+.seamind-c-console-status.is-running {
+  color: #e3b341;
+}
+
+.seamind-c-console-status.is-success {
+  color: #56d364;
+}
+
+.seamind-c-console-status.is-error {
+  color: #f85149;
+}
+
+.seamind-c-console-clear {
+  padding: 2px 6px;
+  border: 1px solid #364853;
+  border-radius: 3px;
+  background: transparent;
+  color: #8397a3;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.seamind-c-console-clear:hover {
+  background: #25333b;
+  color: #d7e0e4;
+}
+
+.seamind-c-output {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 200px;
+  overflow: auto;
+  color: #d7e0e4;
+  background: #11171b;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.app-shell[data-theme='dark'] .seamind-c-actions button {
+  border-color: #2e3c45;
+  background: #182025;
+  color: #b7c5cc;
+}
+
+.app-shell[data-theme='dark'] .seamind-c-actions button:hover {
+  border-color: #4a5c66;
+  color: #e5ecef;
+}
+
+.app-shell[data-theme='dark'] .seamind-c-actions .seamind-c-run {
+  background: #238636;
+  border-color: #2ea043;
+  color: #fff;
+}
+
+.app-shell[data-theme='dark'] .seamind-c-actions .seamind-c-run:hover {
+  background: #2ea043;
+  border-color: #3fb950;
+}
+
+.app-shell[data-theme='dark'] .seamind-c-actions .seamind-c-term-run {
+  border-color: #388bfd;
+  color: #58a6ff;
+}
+
+.app-shell[data-theme='dark'] .seamind-c-actions .seamind-c-term-run:hover {
+  background: rgba(56, 139, 253, 0.15);
+}
+
+.app-shell[data-theme='dark'] .seamind-c-stdin-input {
+  border-color: #303d45;
+  background: #12191d;
+  color: #d7e0e4;
+}
+
+.app-shell[data-theme='dark'] .seamind-c-source {
+  border-color: #26333a;
+  background: #141c21;
+  color: #d7e0e4;
+}
+
+.app-shell[data-theme='dark'] .seamind-c-editor .cm-editor {
+  border-color: #26333a;
+}
+.seamind-component-setup-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(8 12 14 / 68%);
+}
+
+.seamind-component-setup-dialog {
+  display: flex;
+  width: min(520px, 100%);
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid #3b474d;
+  background: #1b2327;
+  color: #e3e9eb;
+}
+
+.seamind-component-setup-dialog h2,
+.seamind-component-setup-dialog p {
+  margin: 0;
+}
+
+.seamind-component-setup-dialog ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.seamind-component-setup-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #aebbc0;
+}
+
+.seamind-component-setup-progress progress {
+  width: 100%;
+  accent-color: #e45d4f;
+}
+
+.seamind-component-setup-error {
+  color: #f0907d;
+}
+
+.seamind-component-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.seamind-component-setup-actions button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid #46535a;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.seamind-component-setup-actions button:last-child {
+  border-color: #dd6656;
+  background: #332b2c;
+  color: #f28d7d;
+}
+
+.seamind-component-setup-actions button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.app-shell[data-theme='light'] .seamind-component-setup-dialog {
+  border-color: #cbd4d8;
+  background: #f7f9fa;
+  color: #222d32;
+}
+
+.app-shell[data-theme='light'] .seamind-component-setup-progress {
+  color: #56656b;
+}
+
+.app-shell[data-theme='light'] .seamind-component-setup-actions button {
+  border-color: #aebbc1;
+}
+
+.app-shell[data-theme='light']
+  .seamind-component-setup-actions
+  button:last-child {
+  border-color: #ce6051;
+  background: #fff0ed;
+  color: #963d32;
+}
+
+/* ==========================================================================
+   Terminal Workspace App-Shell Chrome Harmonization (Zed + Ghostty Flat)
+   ========================================================================== */
+.app-shell.is-terminal-workspace {
+  grid-template-rows: var(--topbar-height, 36px) minmax(0, 1fr);
+}
+
+.app-shell.is-terminal-workspace .topbar {
+  height: var(--topbar-height, 36px);
+  min-height: var(--topbar-height, 36px);
+  max-height: var(--topbar-height, 36px);
+}
+
+.app-shell.is-terminal-workspace .statusbar {
+  display: none;
+}
+
+.app-shell.is-terminal-workspace[data-theme='dark'] {
+  background: var(--ui-surface-app);
+  color: var(--ui-ink-primary);
+}
+
+.app-shell.is-terminal-workspace[data-theme='dark'] .topbar {
+  background: var(--ui-surface-sidebar);
+  border-color: var(--ui-border-subtle);
+}
+
+.app-shell.is-terminal-workspace[data-theme='dark'] .workspace-switcher button {
+  color: var(--ui-ink-muted);
+  border-right-color: var(--ui-border-subtle);
+}
+
+.app-shell.is-terminal-workspace[data-theme='dark']
+  .workspace-switcher
+  button:hover {
+  color: var(--ui-ink-primary);
+  background: var(--ui-surface-hover);
+}
+
+.app-shell.is-terminal-workspace[data-theme='dark']
+  .workspace-switcher
+  button.is-active {
+  color: var(--ui-ink-primary);
+  background: var(--ui-surface-app);
+  box-shadow: inset 0 -2px 0 var(--ui-accent-primary);
+}
+
+.app-shell.is-terminal-workspace[data-theme='dark']
+  .terminal-toggle-button.is-active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-primary);
+}

@@ -8,7 +8,16 @@ import {
 } from './whiteboard-types';
 
 export type WhiteboardInspectorAction =
-  'edit' | 'child' | 'sibling' | 'add-field' | 'convert' | 'locate' | 'delete';
+  | 'edit'
+  | 'child'
+  | 'sibling'
+  | 'attach-memo'
+  | 'memo-title'
+  | 'add-field'
+  | 'convert'
+  | 'convert-to-memo'
+  | 'locate'
+  | 'delete';
 
 interface Props {
   node: WhiteboardNode | null;
@@ -32,6 +41,7 @@ interface Props {
 const NODE_LABEL = {
   note: '主题',
   field: '字段卡片',
+  memo: '备注卡片',
   ref: '资料引用',
   group: '分组',
 };
@@ -108,23 +118,40 @@ export function WhiteboardInspector({
             >
               编辑
             </button>
-            {node.type !== 'group' && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onAction('child')}
-                  title="添加子主题 · Tab"
-                >
-                  + 子主题
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onAction('sibling')}
-                  title="添加同级主题 · Enter"
-                >
-                  + 同级
-                </button>
-              </>
+            {node.type === 'memo' ? (
+              <button
+                type="button"
+                onClick={() => onAction('memo-title')}
+                title="添加或编辑备注标题"
+              >
+                {node.title.trim() ? '标题' : '+ 标题'}
+              </button>
+            ) : (
+              node.type !== 'group' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onAction('child')}
+                    title="添加子主题 · Tab"
+                  >
+                    + 子主题
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAction('sibling')}
+                    title="添加同级主题 · Enter"
+                  >
+                    + 同级
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAction('attach-memo')}
+                    title="关联备注卡片 · Shift+M"
+                  >
+                    + 备注
+                  </button>
+                </>
+              )
             )}
             <button type="button" onClick={() => onAction('locate')}>
               定位
@@ -132,7 +159,7 @@ export function WhiteboardInspector({
           </div>
           {node.type !== 'group' && (
             <>
-              {node.type !== 'field' && (
+              {node.type !== 'field' && node.type !== 'memo' && (
                 <label className="wb-inspector-section">
                   外观{' '}
                   <select
@@ -229,6 +256,24 @@ export function WhiteboardInspector({
                 转为主题
               </button>
             </div>
+          )}
+          {node.type === 'note' && (
+            <button
+              type="button"
+              title="转为备注卡片（支持自由多行与双链批注）"
+              onClick={() => onAction('convert-to-memo')}
+            >
+              转为备注
+            </button>
+          )}
+          {node.type === 'memo' && (
+            <button
+              type="button"
+              title="转为普通主题（保留标题与备注内容）"
+              onClick={() => onAction('convert')}
+            >
+              转为主题
+            </button>
           )}
           <button
             type="button"
@@ -327,15 +372,18 @@ export function WhiteboardInspector({
           <span className="wb-inspector-kind">
             {tool === 'pan'
               ? '平移'
-              : tool === 'edge'
-                ? '连线'
-                : tool === 'eraser'
-                  ? '橡皮'
-                  : '就绪'}
+              : tool === 'memo'
+                ? '备注卡片'
+                : tool === 'edge'
+                  ? '连线'
+                  : tool === 'eraser'
+                    ? '橡皮'
+                    : '就绪'}
           </span>
           <span className="wb-inspector-hint">
-            单击选择 · 双击编辑 · Tab 子主题 · Enter 同级 · 滚轮平移 ·
-            Ctrl+滚轮缩放
+            {tool === 'memo'
+              ? '点击画布直接新建备注卡片，或拖拽指定卡片初始宽度'
+              : '单击选择 · 双击编辑 · Tab 子主题 · Enter 同级 · M 备注卡 · 滚轮平移'}
           </span>
         </>
       )}

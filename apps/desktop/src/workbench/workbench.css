@@ -1453,7 +1453,7 @@
 .cm-tooltip.seamind-cm-autocomplete > ul > li[aria-selected] {
   background: color-mix(
     in srgb,
-    var(--accent, #d9573b) 12%,
+    var(--accent, #2f5d62) 12%,
     var(--panel, #fff)
   ) !important;
   color: var(--ink, #20252b) !important;
@@ -1470,11 +1470,11 @@
   > ul
   > li[aria-selected]
   .cm-completionLabel {
-  color: var(--accent, #d9573b);
+  color: var(--accent, #2f5d62);
 }
 .cm-tooltip.seamind-cm-autocomplete .cm-completionMatchedText {
   text-decoration: none !important;
-  color: var(--accent, #d9573b);
+  color: var(--accent, #2f5d62);
   font-weight: 700;
 }
 .cm-tooltip.seamind-cm-autocomplete .cm-completionDetail {
@@ -2768,7 +2768,7 @@
   padding: 12px 20px;
   border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-  background: color-mix(in srgb, var(--panel) 96%, var(--ink) 1%);
+  background: var(--reading, #fff8ee);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
   box-sizing: border-box;
 }

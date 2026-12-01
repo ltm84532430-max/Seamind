@@ -22,7 +22,7 @@
   --fav-border-strong: var(--player-line-strong, #cfd7db);
   --fav-ink: var(--player-ink, #253039);
   --fav-muted: var(--player-muted, #6b7882);
-  --fav-accent: var(--player-accent, #d9573b);
+  --fav-accent: var(--player-accent, #2f5d62);
   --fav-accent-soft: var(--player-accent-soft, #fbece8);
   --fav-hover: var(--player-hover, #eef2f4);
   --fav-danger: var(--player-danger, #b3362b);
@@ -47,7 +47,7 @@
   --fav-border-strong: var(--player-line-strong, #3b454c);
   --fav-ink: var(--player-ink, #dce3e8);
   --fav-muted: var(--player-muted, #9aa6ae);
-  --fav-accent: var(--player-accent, #df735b);
+  --fav-accent: var(--player-accent, #8fd9c4);
   --fav-accent-soft: var(--player-accent-soft, #3a2a27);
   --fav-hover: var(--player-hover, #273036);
   --fav-danger: var(--player-danger, #f07a6c);

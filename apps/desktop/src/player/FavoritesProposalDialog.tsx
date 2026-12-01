@@ -319,7 +319,7 @@ export default function FavoritesProposalDialog({
                     {' → '}
                     <strong
                       style={{
-                        color: 'var(--player-accent, var(--accent, #df735b))',
+                        color: 'var(--player-accent, var(--accent, #8fd9c4))',
                       }}
                     >
                       {item.targetCategoryName}

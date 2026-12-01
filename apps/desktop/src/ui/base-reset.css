@@ -1,0 +1,405 @@
+:root {
+  --ui-font:
+    'Inter', 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Segoe UI',
+    'Microsoft YaHei UI', sans-serif;
+  --mono:
+    'JetBrains Mono', 'Cascadia Mono', 'Cascadia Code', Consolas,
+    'Microsoft YaHei UI', monospace;
+  font-family: var(--ui-font);
+  color: #0f172a;
+  background: #f7f8fa;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  --bg: #f7f8fa;
+  --reading: #fff8ee;
+  --line: #cbd5e1;
+  --muted: #475569;
+  --ink: #0f172a;
+  --accent: #2f5d62;
+  --accent-hover: #245155;
+  --accent-soft: #c7f2e3;
+  --mark: #b56740;
+  --panel: #ffffff;
+  --scrollbar-slider: #64646466;
+  --scrollbar-slider-hover: #646464b3;
+  --scrollbar-slider-active: #00000099;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+body {
+  min-width: 780px;
+  min-height: 560px;
+  overflow: hidden;
+}
+button,
+textarea,
+select {
+  font: inherit;
+}
+button {
+  color: inherit;
+}
+select {
+  color-scheme: inherit;
+}
+select option {
+  background-color: var(--panel-elevated, var(--panel, #ffffff));
+  color: var(--ink, #20252b);
+}
+
+/* Global subtle scrollbars: slim arrowless translucent thumb without gray track,
+   always faintly visible and deepening smoothly on hover/drag across all themes. */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+  background: transparent;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+::-webkit-scrollbar-thumb {
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 999px;
+  border: 1.5px solid transparent;
+  background-clip: content-box;
+  background-color: color-mix(
+    in srgb,
+    var(--scrollbar-slider) 56%,
+    transparent
+  );
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-slider-hover);
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-slider-active);
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-slider) transparent;
+  }
+}
+
+/* VS Code style scrollbars: flat slider without arrow buttons or track that
+   only shows while the pointer is over the area and fades out on leave. The
+   registered property lets the slider color transition. */
+@property --scrollbar-thumb {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+.markdown-editor .cm-scroller,
+.markdown-rendered-preview,
+.epub-reader-sidebar-content,
+.exam-paper-scroll,
+.category-list,
+.document-list,
+.library-tree,
+.task-board,
+.task-column-items,
+.task-list,
+.task-calendar-grid-wrap,
+.task-calendar-agenda-list,
+.task-archive-view,
+.task-detail-body,
+.task-modal-body,
+.task-prerequisites {
+  --scrollbar-thumb: transparent;
+  transition: --scrollbar-thumb 800ms linear;
+}
+.markdown-editor:hover .cm-scroller,
+.markdown-preview-frame:hover .markdown-rendered-preview,
+.epub-reader-sidebar-content:hover,
+.exam-paper-scroll:hover,
+.category-list:hover,
+.document-list:hover,
+.library-tree:hover,
+.task-board:hover,
+.task-column-items:hover,
+.task-list:hover,
+.task-calendar-grid-wrap:hover,
+.task-calendar-agenda-list:hover,
+.task-archive-view:hover,
+.task-detail-body:hover,
+.task-modal-body:hover,
+.task-prerequisites:hover {
+  --scrollbar-thumb: var(--scrollbar-slider);
+  transition-duration: 100ms;
+}
+.markdown-editor .cm-scroller::-webkit-scrollbar,
+.markdown-rendered-preview::-webkit-scrollbar,
+.epub-reader-sidebar-content::-webkit-scrollbar,
+.exam-paper-scroll::-webkit-scrollbar,
+.category-list::-webkit-scrollbar,
+.document-list::-webkit-scrollbar,
+.library-tree::-webkit-scrollbar,
+.task-board::-webkit-scrollbar,
+.task-column-items::-webkit-scrollbar,
+.task-list::-webkit-scrollbar,
+.task-calendar-grid-wrap::-webkit-scrollbar,
+.task-calendar-agenda-list::-webkit-scrollbar,
+.task-archive-view::-webkit-scrollbar,
+.task-detail-body::-webkit-scrollbar,
+.task-modal-body::-webkit-scrollbar,
+.task-prerequisites::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.markdown-editor .cm-scroller::-webkit-scrollbar-thumb,
+.markdown-rendered-preview::-webkit-scrollbar-thumb,
+.epub-reader-sidebar-content::-webkit-scrollbar-thumb,
+.exam-paper-scroll::-webkit-scrollbar-thumb,
+.category-list::-webkit-scrollbar-thumb,
+.document-list::-webkit-scrollbar-thumb,
+.library-tree::-webkit-scrollbar-thumb,
+.task-board::-webkit-scrollbar-thumb,
+.task-column-items::-webkit-scrollbar-thumb,
+.task-list::-webkit-scrollbar-thumb,
+.task-calendar-grid-wrap::-webkit-scrollbar-thumb,
+.task-calendar-agenda-list::-webkit-scrollbar-thumb,
+.task-archive-view::-webkit-scrollbar-thumb,
+.task-detail-body::-webkit-scrollbar-thumb,
+.task-modal-body::-webkit-scrollbar-thumb,
+.task-prerequisites::-webkit-scrollbar-thumb {
+  min-width: 20px;
+  min-height: 20px;
+  background: var(--scrollbar-thumb);
+}
+.markdown-editor .cm-scroller::-webkit-scrollbar-thumb:hover,
+.markdown-rendered-preview::-webkit-scrollbar-thumb:hover,
+.epub-reader-sidebar-content::-webkit-scrollbar-thumb:hover,
+.exam-paper-scroll::-webkit-scrollbar-thumb:hover,
+.category-list::-webkit-scrollbar-thumb:hover,
+.document-list::-webkit-scrollbar-thumb:hover,
+.library-tree::-webkit-scrollbar-thumb:hover,
+.task-board::-webkit-scrollbar-thumb:hover,
+.task-column-items::-webkit-scrollbar-thumb:hover,
+.task-list::-webkit-scrollbar-thumb:hover,
+.task-calendar-grid-wrap::-webkit-scrollbar-thumb:hover,
+.task-calendar-agenda-list::-webkit-scrollbar-thumb:hover,
+.task-archive-view::-webkit-scrollbar-thumb:hover,
+.task-detail-body::-webkit-scrollbar-thumb:hover,
+.task-modal-body::-webkit-scrollbar-thumb:hover,
+.task-prerequisites::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-slider-hover);
+}
+.markdown-editor .cm-scroller::-webkit-scrollbar-thumb:active,
+.markdown-rendered-preview::-webkit-scrollbar-thumb:active,
+.epub-reader-sidebar-content::-webkit-scrollbar-thumb:active,
+.exam-paper-scroll::-webkit-scrollbar-thumb:active,
+.category-list::-webkit-scrollbar-thumb:active,
+.document-list::-webkit-scrollbar-thumb:active,
+.library-tree::-webkit-scrollbar-thumb:active,
+.task-board::-webkit-scrollbar-thumb:active,
+.task-column-items::-webkit-scrollbar-thumb:active,
+.task-list::-webkit-scrollbar-thumb:active,
+.task-calendar-grid-wrap::-webkit-scrollbar-thumb:active,
+.task-calendar-agenda-list::-webkit-scrollbar-thumb:active,
+.task-archive-view::-webkit-scrollbar-thumb:active,
+.task-detail-body::-webkit-scrollbar-thumb:active,
+.task-modal-body::-webkit-scrollbar-thumb:active,
+.task-prerequisites::-webkit-scrollbar-thumb:active {
+  background: var(--scrollbar-slider-active);
+}
+.markdown-editor .cm-scroller::-webkit-scrollbar-corner,
+.markdown-rendered-preview::-webkit-scrollbar-corner,
+.epub-reader-sidebar-content::-webkit-scrollbar-corner,
+.exam-paper-scroll::-webkit-scrollbar-corner,
+.category-list::-webkit-scrollbar-corner,
+.document-list::-webkit-scrollbar-corner,
+.library-tree::-webkit-scrollbar-corner,
+.task-board::-webkit-scrollbar-corner,
+.task-column-items::-webkit-scrollbar-corner,
+.task-list::-webkit-scrollbar-corner,
+.task-calendar-grid-wrap::-webkit-scrollbar-corner,
+.task-calendar-agenda-list::-webkit-scrollbar-corner,
+.task-archive-view::-webkit-scrollbar-corner,
+.task-detail-body::-webkit-scrollbar-corner,
+.task-modal-body::-webkit-scrollbar-corner,
+.task-prerequisites::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.epub-reader-sidebar-content::-webkit-scrollbar-track,
+.exam-paper-scroll::-webkit-scrollbar-track,
+.epub-reader-selection-quote-text::-webkit-scrollbar-track,
+.epub-reader-ai-footnote::-webkit-scrollbar-track,
+.epub-reader-ai-footnote-body::-webkit-scrollbar-track,
+.seamind-fn-hover-scroll::-webkit-scrollbar-track,
+.seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar-track,
+.epub-reader-selection-note textarea::-webkit-scrollbar-track,
+.epub-reader-annotation-editor textarea::-webkit-scrollbar-track {
+  background: transparent;
+}
+.epub-reader-sidebar-content::-webkit-scrollbar-button,
+.exam-paper-scroll::-webkit-scrollbar-button,
+.epub-reader-selection-quote-text::-webkit-scrollbar-button,
+.epub-reader-ai-footnote::-webkit-scrollbar-button,
+.epub-reader-ai-footnote-body::-webkit-scrollbar-button,
+.seamind-fn-hover-scroll::-webkit-scrollbar-button,
+.seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar-button,
+.epub-reader-selection-note textarea::-webkit-scrollbar-button,
+.epub-reader-annotation-editor textarea::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.epub-reader-selection-quote-text,
+.epub-reader-ai-footnote,
+.epub-reader-ai-footnote-body,
+.seamind-fn-hover-scroll,
+.seamind-fn-hover-scroll .seamind-fn-body pre,
+.epub-reader-selection-note textarea,
+.epub-reader-annotation-editor textarea {
+  --scrollbar-thumb: transparent;
+  transition: --scrollbar-thumb 800ms linear;
+}
+.epub-reader-selection-toolbar:hover .epub-reader-selection-quote-text,
+.epub-reader-selection-quote-text:hover,
+.epub-reader-ai-footnote:hover,
+.epub-reader-ai-footnote:hover .epub-reader-ai-footnote-body,
+.epub-reader-ai-footnote-body:hover,
+.seamind-fn-hover-card:hover .seamind-fn-hover-scroll,
+.seamind-fn-hover-scroll:hover,
+.seamind-fn-hover-scroll .seamind-fn-body pre:hover,
+.epub-reader-selection-note textarea:hover,
+.epub-reader-annotation-editor textarea:hover {
+  --scrollbar-thumb: var(--scrollbar-slider);
+  transition-duration: 100ms;
+}
+.epub-reader-selection-quote-text::-webkit-scrollbar,
+.epub-reader-ai-footnote::-webkit-scrollbar,
+.epub-reader-ai-footnote-body::-webkit-scrollbar,
+.seamind-fn-hover-scroll::-webkit-scrollbar,
+.seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar,
+.epub-reader-selection-note textarea::-webkit-scrollbar,
+.epub-reader-annotation-editor textarea::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.epub-reader-selection-quote-text::-webkit-scrollbar-thumb,
+.epub-reader-ai-footnote::-webkit-scrollbar-thumb,
+.epub-reader-ai-footnote-body::-webkit-scrollbar-thumb,
+.seamind-fn-hover-scroll::-webkit-scrollbar-thumb,
+.seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar-thumb,
+.epub-reader-selection-note textarea::-webkit-scrollbar-thumb,
+.epub-reader-annotation-editor textarea::-webkit-scrollbar-thumb {
+  min-width: 20px;
+  min-height: 20px;
+  background: var(--scrollbar-thumb);
+}
+.epub-reader-selection-quote-text::-webkit-scrollbar-thumb:hover,
+.epub-reader-ai-footnote::-webkit-scrollbar-thumb:hover,
+.epub-reader-ai-footnote-body::-webkit-scrollbar-thumb:hover,
+.seamind-fn-hover-scroll::-webkit-scrollbar-thumb:hover,
+.seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar-thumb:hover,
+.epub-reader-selection-note textarea::-webkit-scrollbar-thumb:hover,
+.epub-reader-annotation-editor textarea::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-slider-hover);
+}
+.epub-reader-selection-quote-text::-webkit-scrollbar-thumb:active,
+.epub-reader-ai-footnote::-webkit-scrollbar-thumb:active,
+.epub-reader-ai-footnote-body::-webkit-scrollbar-thumb:active,
+.seamind-fn-hover-scroll::-webkit-scrollbar-thumb:active,
+.seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar-thumb:active,
+.epub-reader-selection-note textarea::-webkit-scrollbar-thumb:active,
+.epub-reader-annotation-editor textarea::-webkit-scrollbar-thumb:active {
+  background: var(--scrollbar-slider-active);
+}
+.epub-reader-selection-quote-text::-webkit-scrollbar-corner,
+.epub-reader-ai-footnote::-webkit-scrollbar-corner,
+.epub-reader-ai-footnote-body::-webkit-scrollbar-corner,
+.seamind-fn-hover-scroll::-webkit-scrollbar-corner,
+.seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar-corner,
+.epub-reader-selection-note textarea::-webkit-scrollbar-corner,
+.epub-reader-annotation-editor textarea::-webkit-scrollbar-corner {
+  background: transparent;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .epub-reader-sidebar-content,
+  .exam-paper-scroll,
+  .epub-reader-selection-quote-text,
+  .epub-reader-ai-footnote,
+  .epub-reader-ai-footnote-body,
+  .seamind-fn-hover-scroll,
+  .seamind-fn-hover-scroll .seamind-fn-body pre,
+  .epub-reader-selection-note textarea,
+  .epub-reader-annotation-editor textarea {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  .epub-reader-sidebar-content:hover,
+  .exam-paper-scroll:hover,
+  .epub-reader-selection-toolbar:hover .epub-reader-selection-quote-text,
+  .epub-reader-selection-quote-text:hover,
+  .epub-reader-ai-footnote:hover,
+  .epub-reader-ai-footnote:hover .epub-reader-ai-footnote-body,
+  .epub-reader-ai-footnote-body:hover,
+  .seamind-fn-hover-card:hover .seamind-fn-hover-scroll,
+  .seamind-fn-hover-scroll:hover,
+  .seamind-fn-hover-scroll .seamind-fn-body pre:hover,
+  .epub-reader-selection-note textarea:hover,
+  .epub-reader-annotation-editor textarea:hover {
+    scrollbar-color: var(--scrollbar-slider) transparent;
+  }
+}
+@supports not selector(::-webkit-scrollbar) {
+  .task-board,
+  .task-column-items,
+  .task-list,
+  .task-calendar-grid-wrap,
+  .task-calendar-agenda-list,
+  .task-archive-view,
+  .task-detail-body,
+  .task-modal-body,
+  .task-prerequisites {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  .task-board:hover,
+  .task-column-items:hover,
+  .task-list:hover,
+  .task-calendar-grid-wrap:hover,
+  .task-calendar-agenda-list:hover,
+  .task-archive-view:hover,
+  .task-detail-body:hover,
+  .task-modal-body:hover,
+  .task-prerequisites:hover {
+    scrollbar-color: var(--scrollbar-slider) transparent;
+  }
+  .library-tree:hover {
+    scrollbar-color: var(--scrollbar-slider) transparent;
+  }
+}
+.library-tree::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+  background: transparent;
+}
+.library-tree::-webkit-scrollbar-track,
+.library-tree::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.library-tree::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}

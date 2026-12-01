@@ -660,7 +660,7 @@ export default function Sidebar({
                             <span className="player-sub-group-chevron">▼</span>
                             <span
                               className="player-sub-group-dot"
-                              style={{ background: group.color ?? '#df735b' }}
+                              style={{ background: group.color ?? '#8fd9c4' }}
                             />
                             <span
                               className="player-sub-group-name"
@@ -917,7 +917,7 @@ export default function Sidebar({
               >
                 <span
                   className="sub-color-dot"
-                  style={{ background: g.color ?? '#df735b' }}
+                  style={{ background: g.color ?? '#8fd9c4' }}
                 />
                 <span style={{ flex: 1 }}>{g.name}</span>
                 {isAssigned && <span>✓</span>}
@@ -949,7 +949,7 @@ export default function Sidebar({
               <button
                 type="button"
                 className="player-popup-item"
-                style={{ color: 'var(--player-accent, #df735b)' }}
+                style={{ color: 'var(--player-accent, #8fd9c4)' }}
                 onClick={() => handleClearChannelError(channelMenu.channelId)}
               >
                 清除同步提示标记

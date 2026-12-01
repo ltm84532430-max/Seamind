@@ -890,7 +890,7 @@
 }
 
 .terminal-hint-badge.is-path {
-  background: #38bdf8;
+  background: var(--accent);
   color: #070f1e;
 }
 
@@ -7182,7 +7182,7 @@
 }
 
 .obsidian-folder-hover-actions button.is-danger:hover {
-  color: var(--term-danger, #d9573b);
+  color: var(--term-danger, #b91c1c);
 }
 
 .obsidian-folder-rename-form {
@@ -7426,7 +7426,7 @@
 }
 
 .obsidian-file-hover-actions button.is-danger:hover {
-  color: var(--term-danger, #d9573b);
+  color: var(--term-danger, #b91c1c);
 }
 
 /* Unified Seamless Settings View (Data | Env | Style) */
@@ -7951,8 +7951,8 @@
 }
 
 .datalab-card-remove:hover {
-  background: color-mix(in srgb, var(--term-danger, #d9573b) 12%, transparent);
-  color: var(--term-danger, #d9573b);
+  background: color-mix(in srgb, var(--term-danger, #b91c1c) 12%, transparent);
+  color: var(--term-danger, #b91c1c);
 }
 
 .datalab-card-submeta {

@@ -75,9 +75,9 @@ const READER_PALETTES: Record<
   ReaderPalette,
   { background: string; foreground: string; link: string }
 > = {
-  light: { background: '#ffffff', foreground: '#263238', link: '#a9472f' },
+  light: { background: '#fff8ee', foreground: '#0f172a', link: '#2f5d62' },
   sepia: { background: '#f3ead8', foreground: '#43382a', link: '#9d4f32' },
-  dark: { background: '#1e2529', foreground: '#d8e0e3', link: '#e9a18b' },
+  dark: { background: '#1a3330', foreground: '#f2fff9', link: '#8fd9c4' },
 };
 
 export function displayLabel(value: unknown): string {
@@ -315,10 +315,10 @@ export function getReaderPalette(paletteKey: ReaderPalette, appTheme?: Theme) {
     return READER_PALETTES.light;
   }
   if (appTheme === 'navy') {
-    return { background: '#070f1e', foreground: '#cde0f5', link: '#38bdf8' };
+    return { background: '#0a1a4a', foreground: '#e0f7ff', link: '#2abfd8' };
   }
   if (appTheme === 'purple') {
-    return { background: '#0e081a', foreground: '#e5d7f7', link: '#c084fc' };
+    return { background: '#140e2e', foreground: '#f6f0ff', link: '#b49cff' };
   }
   return READER_PALETTES.dark;
 }
@@ -348,41 +348,41 @@ export function getReaderTranslationTheme(
   }
   if (paletteKey === 'light') {
     return {
-      bg: 'rgba(217, 87, 59, 0.08)',
-      headingBg: 'rgba(217, 87, 59, 0.12)',
-      accent: '#d9573b',
-      border: 'rgba(217, 87, 59, 0.24)',
-      fg: '#1e293b',
-      shadow: '0 2px 8px rgba(217, 87, 59, 0.07)',
+      bg: 'rgba(47, 93, 98, 0.08)',
+      headingBg: 'rgba(47, 93, 98, 0.12)',
+      accent: '#2f5d62',
+      border: 'rgba(47, 93, 98, 0.24)',
+      fg: '#0f172a',
+      shadow: '0 2px 8px rgba(47, 93, 98, 0.07)',
     };
   }
   if (appTheme === 'navy') {
     return {
-      bg: 'rgba(56, 189, 248, 0.14)',
-      headingBg: 'rgba(56, 189, 248, 0.19)',
-      accent: '#38bdf8',
-      border: 'rgba(56, 189, 248, 0.32)',
-      fg: '#f0f9ff',
-      shadow: '0 4px 14px rgba(14, 165, 233, 0.14)',
+      bg: 'rgba(42, 191, 216, 0.14)',
+      headingBg: 'rgba(42, 191, 216, 0.19)',
+      accent: '#2abfd8',
+      border: 'rgba(42, 191, 216, 0.32)',
+      fg: '#e0f7ff',
+      shadow: '0 4px 14px rgba(20, 147, 168, 0.14)',
     };
   }
   if (appTheme === 'purple') {
     return {
-      bg: 'rgba(192, 132, 252, 0.15)',
-      headingBg: 'rgba(192, 132, 252, 0.20)',
-      accent: '#c084fc',
-      border: 'rgba(192, 132, 252, 0.34)',
-      fg: '#faf5ff',
-      shadow: '0 4px 14px rgba(168, 85, 247, 0.15)',
+      bg: 'rgba(180, 156, 255, 0.15)',
+      headingBg: 'rgba(180, 156, 255, 0.2)',
+      accent: '#b49cff',
+      border: 'rgba(180, 156, 255, 0.34)',
+      fg: '#f6f0ff',
+      shadow: '0 4px 14px rgba(139, 116, 232, 0.15)',
     };
   }
   return {
-    bg: 'rgba(249, 115, 22, 0.135)',
-    headingBg: 'rgba(249, 115, 22, 0.185)',
-    accent: '#fb923c',
-    border: 'rgba(251, 146, 60, 0.30)',
-    fg: '#f1f5f9',
-    shadow: '0 4px 14px rgba(249, 115, 22, 0.12)',
+    bg: 'rgba(143, 217, 196, 0.14)',
+    headingBg: 'rgba(143, 217, 196, 0.2)',
+    accent: '#8fd9c4',
+    border: 'rgba(143, 217, 196, 0.32)',
+    fg: '#f2fff9',
+    shadow: '0 4px 14px rgba(47, 93, 98, 0.16)',
   };
 }
 

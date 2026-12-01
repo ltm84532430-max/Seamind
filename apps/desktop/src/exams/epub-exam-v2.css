@@ -71,7 +71,7 @@
 .epub-exam-generation-progress {
   margin: 0;
   padding: 9px;
-  border-left: 2px solid #bd6048;
+  border-left: 2px solid #b56740;
   background: #f1f4f5;
   font-size: 11px;
 }
@@ -92,10 +92,10 @@
   --exam-ink: #1e293b;
   --exam-body: #344149;
   --exam-muted: #64748b;
-  --exam-accent: #bd5b42;
-  --exam-accent-hover: #a84e38;
-  --exam-accent-soft: #fff7f4;
-  --exam-accent-ink: #ad503a;
+  --exam-accent: #2f5d62;
+  --exam-accent-hover: #245155;
+  --exam-accent-soft: #c7f2e3;
+  --exam-accent-ink: #2f5d62;
   --exam-success: #10b981;
   --exam-success-bg: #ecfdf5;
   --exam-success-ink: #047857;
@@ -110,12 +110,12 @@
   --exam-danger-border: #fecaca;
   --exam-paper-desk: #e7e1d6;
   --exam-paper-desk-border: #d5cfc3;
-  --exam-paper-bg: #fffef9;
+  --exam-paper-bg: #fff8ee;
   --exam-paper-ink: #1c1915;
   --exam-paper-muted: #6b645b;
-  --exam-paper-rule: #d9d1c4;
-  --exam-paper-border: #c8c0b2;
-  --exam-paper-accent: #9a3412;
+  --exam-paper-rule: #e7d7c4;
+  --exam-paper-border: #d7c4ae;
+  --exam-paper-accent: #b56740;
 
   display: grid;
   grid-template-columns: 281px minmax(0, 1fr) 321px;
@@ -128,8 +128,8 @@
 }
 
 .app-shell[data-theme='dark'] .epub-exam-workspace-shell {
-  --exam-bg: #141c22;
-  --exam-surface: #19232b;
+  --exam-bg: #16383c;
+  --exam-surface: #1e464b;
   --exam-subtle: #1a252d;
   --exam-input-bg: #151d23;
   --exam-hover: #222e37;
@@ -139,10 +139,10 @@
   --exam-ink: #e2e8f0;
   --exam-body: #c8d2d8;
   --exam-muted: #8e9fa9;
-  --exam-accent: #e58a75;
-  --exam-accent-hover: #d1735f;
-  --exam-accent-soft: #2b2220;
-  --exam-accent-ink: #f3a693;
+  --exam-accent: #8fd9c4;
+  --exam-accent-hover: #c7f2e3;
+  --exam-accent-soft: rgba(143, 217, 196, 0.16);
+  --exam-accent-ink: #16383c;
   --exam-success-bg: #0d2b22;
   --exam-success-ink: #34d399;
   --exam-success-border: #174e3c;
@@ -159,25 +159,25 @@
   --exam-paper-muted: #9aa7b0;
   --exam-paper-rule: #2e3b46;
   --exam-paper-border: #3a4954;
-  --exam-paper-accent: #e58a75;
+  --exam-paper-accent: #e0a960;
 }
 
 .app-shell[data-theme='navy'] .epub-exam-workspace-shell {
-  --exam-bg: #070f1e;
-  --exam-surface: #0b172a;
-  --exam-subtle: #0f213b;
-  --exam-input-bg: #081224;
-  --exam-hover: #132644;
-  --exam-border: #162a47;
-  --exam-border-subtle: #13243d;
-  --exam-grid-line: #162a47;
-  --exam-ink: #e0f0fe;
-  --exam-body: #bfd8f2;
-  --exam-muted: #7293b8;
-  --exam-accent: #38bdf8;
-  --exam-accent-hover: #0ea5e9;
-  --exam-accent-soft: #0c2747;
-  --exam-accent-ink: #7dd3fc;
+  --exam-bg: #0a1a4a;
+  --exam-surface: #102456;
+  --exam-subtle: #16305f;
+  --exam-input-bg: #0c1c3c;
+  --exam-hover: #1e3a6e;
+  --exam-border: #1e3a6e;
+  --exam-border-subtle: #16305f;
+  --exam-grid-line: #1e3a6e;
+  --exam-ink: #e0f7ff;
+  --exam-body: #d6f4fa;
+  --exam-muted: #8fb4d4;
+  --exam-accent: #2abfd8;
+  --exam-accent-hover: #7fd4f5;
+  --exam-accent-soft: rgba(42, 191, 216, 0.16);
+  --exam-accent-ink: #e0f7ff;
   --exam-success-bg: #0a2936;
   --exam-success-ink: #34d399;
   --exam-success-border: #145369;
@@ -194,25 +194,25 @@
   --exam-paper-muted: #84a4c9;
   --exam-paper-rule: #1e3557;
   --exam-paper-border: #26426b;
-  --exam-paper-accent: #38bdf8;
+  --exam-paper-accent: #2abfd8;
 }
 
 .app-shell[data-theme='purple'] .epub-exam-workspace-shell {
-  --exam-bg: #0d0818;
-  --exam-surface: #140d24;
-  --exam-subtle: #1e1335;
-  --exam-input-bg: #100a1d;
-  --exam-hover: #251842;
-  --exam-border: #2b1b42;
-  --exam-border-subtle: #231636;
-  --exam-grid-line: #2b1b42;
-  --exam-ink: #f5eeff;
-  --exam-body: #dfd2f5;
-  --exam-muted: #a48fbe;
-  --exam-accent: #c084fc;
-  --exam-accent-hover: #a855f7;
-  --exam-accent-soft: #261645;
-  --exam-accent-ink: #e9d5ff;
+  --exam-bg: #140e2e;
+  --exam-surface: #1c1540;
+  --exam-subtle: #261c52;
+  --exam-input-bg: #120e2a;
+  --exam-hover: #3a2c6e;
+  --exam-border: #3a2c6e;
+  --exam-border-subtle: #2c2158;
+  --exam-grid-line: #3a2c6e;
+  --exam-ink: #f6f0ff;
+  --exam-body: #ddd4f5;
+  --exam-muted: #b7a6d6;
+  --exam-accent: #b49cff;
+  --exam-accent-hover: #d4c4ff;
+  --exam-accent-soft: rgba(180, 156, 255, 0.16);
+  --exam-accent-ink: #f6f0ff;
   --exam-success-bg: #152b2a;
   --exam-success-ink: #34d399;
   --exam-success-border: #214f49;
@@ -229,7 +229,7 @@
   --exam-paper-muted: #ab95c7;
   --exam-paper-rule: #2f2050;
   --exam-paper-border: #3d2a66;
-  --exam-paper-accent: #c084fc;
+  --exam-paper-accent: #b49cff;
 }
 
 .epub-exam-workspace-shell,

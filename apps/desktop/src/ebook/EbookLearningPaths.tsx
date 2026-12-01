@@ -17,6 +17,7 @@ import type {
   LearningPathBook,
   LearningPathStage,
 } from './ebook-learning-path';
+import './ebook-learning-paths.css';
 
 function move<T>(items: T[], index: number, direction: -1 | 1) {
   const next = [...items];
@@ -26,11 +27,17 @@ function move<T>(items: T[], index: number, direction: -1 | 1) {
   return next;
 }
 
-function formatWords(value: number) {
-  return `${new Intl.NumberFormat('zh-CN').format(value)} 字`;
+function formatWordsCompact(value: number): string {
+  if (value >= 100_000) {
+    return `${(value / 10_000).toFixed(1)}万`;
+  }
+  if (value >= 10_000) {
+    return `${(value / 10_000).toFixed(2).replace(/\.?0+$/, '')}万`;
+  }
+  return new Intl.NumberFormat('zh-CN').format(value);
 }
 
-function BookCover({
+function BookThumb({
   title,
   coverDataUrl,
 }: {
@@ -38,18 +45,12 @@ function BookCover({
   coverDataUrl?: string;
 }) {
   return (
-    <span className="ebook-paths-book-cover">
+    <span className="ep-thumb">
       {coverDataUrl ? (
         <img src={coverDataUrl} alt={`${title}封面`} />
       ) : (
-        <span
-          className="ebook-paths-book-cover-fallback"
-          role="img"
-          aria-label={`${title}书名封面`}
-        >
-          <small>EPUB</small>
-          <strong>{title}</strong>
-          <i>SEAMIND</i>
+        <span className="ep-thumb-fallback" aria-hidden="true">
+          {title.slice(0, 1).toUpperCase()}
         </span>
       )}
     </span>
@@ -67,8 +68,13 @@ export default function EbookLearningPaths({
 }) {
   const [paths, setPaths] = useState(() => loadLearningPaths(rootPath));
   const [selectedId, setSelectedId] = useState('');
+  const [creatingPath, setCreatingPath] = useState(false);
   const [newPathTitle, setNewPathTitle] = useState('');
+  const [creatingStage, setCreatingStage] = useState(false);
   const [newStageTitle, setNewStageTitle] = useState('');
+  const [collapsedStages, setCollapsedStages] = useState<
+    Record<string, boolean>
+  >({});
   const [addingBookStageId, setAddingBookStageId] = useState('');
   const [bookKey, setBookKey] = useState('');
   const [targetWords, setTargetWords] = useState('');
@@ -84,6 +90,8 @@ export default function EbookLearningPaths({
     setSelectedId('');
     setAddingBookStageId('');
     setEditingBookId('');
+    setCreatingPath(false);
+    setCreatingStage(false);
   }, [rootPath]);
 
   const bookChoices = useMemo(
@@ -147,6 +155,7 @@ export default function EbookLearningPaths({
     if (commit([...paths, path])) {
       setSelectedId(path.id);
       setNewPathTitle('');
+      setCreatingPath(false);
     }
   };
 
@@ -162,11 +171,18 @@ export default function EbookLearningPaths({
           { id: learningPathId(), title: title.slice(0, 120), books: [] },
         ],
       }))
-    )
+    ) {
       setNewStageTitle('');
+      setCreatingStage(false);
+    }
+  };
+
+  const toggleStageCollapsed = (stageId: string) => {
+    setCollapsedStages((prev) => ({ ...prev, [stageId]: !prev[stageId] }));
   };
 
   const openBookEditor = (stageId: string) => {
+    setCollapsedStages((prev) => ({ ...prev, [stageId]: false }));
     setAddingBookStageId(stageId);
     setEditingBookId('');
     setBookKey('');
@@ -312,7 +328,20 @@ export default function EbookLearningPaths({
       ).completedWords
     );
   }, 0);
-  const nextBookId = allEntries.find((book) => {
+  const completedBookCount = allEntries.filter((book) => {
+    const choice = byKey.get(book.progressKey);
+    return (
+      learningPathBookProgress(
+        book,
+        choice?.metadata ?? null,
+        choice?.activity ?? null,
+      ).completedWords >= book.targetWords
+    );
+  }).length;
+  const totalPercent = totalWords
+    ? Math.min(100, Math.round((completedWords / totalWords) * 100))
+    : 0;
+  const nextBook = allEntries.find((book) => {
     const choice = byKey.get(book.progressKey);
     return (
       learningPathBookProgress(
@@ -321,108 +350,129 @@ export default function EbookLearningPaths({
         choice?.activity ?? null,
       ).completedWords < book.targetWords
     );
-  })?.id;
+  });
+  const nextBookChoice = nextBook ? byKey.get(nextBook.progressKey) : undefined;
+  const allCompleted =
+    allEntries.length > 0 && completedBookCount === allEntries.length;
+
   let sequence = 0;
 
   return (
-    <section className="ebook-paths" aria-label="技能阅读路径">
-      <div className="ebook-paths-sidebar">
-        <div className="ebook-paths-heading">
-          <span>READING · PATHS</span>
-          <h2>技能阅读路径</h2>
-          <p>把多本书编成阶段，按顺序推进。</p>
+    <section className="ep-root" aria-label="技能阅读路径">
+      {/* 1. Compact Path Switcher Strip */}
+      <div className="ep-switcher-block">
+        <div className="ep-switcher-row">
+          <nav className="ep-pill-list" aria-label="技能目标列表">
+            {paths.map((path) => {
+              const count = path.stages.reduce(
+                (sum, stage) => sum + stage.books.length,
+                0,
+              );
+              const isSelected = path.id === selected?.id;
+              return (
+                <button
+                  key={path.id}
+                  type="button"
+                  className={`ep-pill${isSelected ? ' is-active' : ''}`}
+                  aria-current={isSelected ? 'page' : undefined}
+                  title={`${path.title}（${path.stages.length} 阶段 · ${count} 本）`}
+                  onClick={() => {
+                    setSelectedId(path.id);
+                    setAddingBookStageId('');
+                    setEditingBookId('');
+                  }}
+                >
+                  <span className="ep-pill-name">{path.title}</span>
+                  <span className="ep-pill-count">{count}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className={`ep-pill ep-pill-add${creatingPath ? ' is-open' : ''}`}
+              aria-expanded={creatingPath}
+              onClick={() => setCreatingPath((v) => !v)}
+            >
+              ＋ 新目标
+            </button>
+          </nav>
         </div>
-        <form className="ebook-paths-create" onSubmit={createPath}>
-          <label htmlFor="ebook-path-new-title">新建技能目标</label>
-          <div>
+
+        {creatingPath && (
+          <form className="ep-inline-form" onSubmit={createPath}>
             <input
+              autoFocus
               id="ebook-path-new-title"
               value={newPathTitle}
               onChange={(event) => setNewPathTitle(event.target.value)}
               maxLength={120}
-              placeholder="例如：系统学习机器学习"
+              placeholder="输入新技能目标名称…"
               required
             />
-            <button type="submit">创建</button>
-          </div>
-        </form>
-        <nav className="ebook-paths-list" aria-label="技能目标列表">
-          {paths.map((path) => {
-            const count = path.stages.reduce(
-              (sum, stage) => sum + stage.books.length,
-              0,
-            );
-            const firstBook = path.stages.flatMap((stage) => stage.books)[0];
-            const firstCover = firstBook
-              ? byKey.get(firstBook.progressKey)?.metadata?.coverDataUrl
-              : undefined;
-            return (
-              <button
-                key={path.id}
-                type="button"
-                className={path.id === selected?.id ? 'is-active' : ''}
-                aria-current={path.id === selected?.id ? 'page' : undefined}
-                onClick={() => {
-                  setSelectedId(path.id);
-                  setAddingBookStageId('');
-                  setEditingBookId('');
-                }}
-              >
-                <BookCover
-                  title={firstBook?.title || path.title}
-                  coverDataUrl={firstCover}
-                />
-                <span className="ebook-paths-list-label">
-                  <strong>{path.title}</strong>
-                  <small>
-                    {path.stages.length} 阶段 · {count} 本书
-                  </small>
-                </span>
-              </button>
-            );
-          })}
-        </nav>
+            <button type="submit" className="ep-btn-primary">
+              创建
+            </button>
+            <button
+              type="button"
+              className="ep-btn-ghost"
+              onClick={() => {
+                setCreatingPath(false);
+                setNewPathTitle('');
+              }}
+            >
+              取消
+            </button>
+          </form>
+        )}
       </div>
 
-      <div className="ebook-paths-main">
-        {error && (
-          <p className="ebook-paths-error" role="alert">
-            {error}
-          </p>
-        )}
-        {selected ? (
-          <>
-            <header className="ebook-paths-summary">
-              <div>
-                <span>SKILL MAP · {selected.stages.length} STAGES</span>
-                {renamingId === `path:${selected.id}` ? (
-                  <form
-                    className="ebook-paths-rename"
-                    onSubmit={(event) => rename(event)}
+      {error && (
+        <p className="ep-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {selected ? (
+        <div className="ep-detail">
+          {/* 2. Focused Summary Card */}
+          <header className="ep-summary">
+            <div className="ep-summary-head">
+              {renamingId === `path:${selected.id}` ? (
+                <form
+                  className="ep-inline-form ep-rename-form"
+                  onSubmit={(event) => rename(event)}
+                >
+                  <input
+                    autoFocus
+                    value={renameTitle}
+                    maxLength={120}
+                    required
+                    onChange={(event) => setRenameTitle(event.target.value)}
+                    aria-label="技能目标名称"
+                  />
+                  <button type="submit" className="ep-btn-primary">
+                    保存
+                  </button>
+                  <button
+                    type="button"
+                    className="ep-btn-ghost"
+                    onClick={() => setRenamingId('')}
                   >
-                    <input
-                      autoFocus
-                      value={renameTitle}
-                      maxLength={120}
-                      required
-                      onChange={(event) => setRenameTitle(event.target.value)}
-                      aria-label="技能目标名称"
-                    />
-                    <button type="submit">保存</button>
-                    <button type="button" onClick={() => setRenamingId('')}>
-                      取消
-                    </button>
-                  </form>
-                ) : (
+                    取消
+                  </button>
+                </form>
+              ) : (
+                <div className="ep-summary-title">
                   <h2>{selected.title}</h2>
-                )}
-                <p>
-                  {allEntries.length} 本书 · 已规划 {formatWords(totalWords)}
-                </p>
-              </div>
-              <details className="ebook-paths-options">
-                <summary>路径管理</summary>
-                <div className="ebook-paths-row-actions">
+                  <span className="ep-summary-pct">{totalPercent}%</span>
+                </div>
+              )}
+
+              <details className="ep-menu">
+                <summary aria-label="路径管理" title="管理路径">
+                  ···
+                </summary>
+                <div className="ep-menu-popover">
                   <button
                     type="button"
                     onClick={() => {
@@ -430,11 +480,11 @@ export default function EbookLearningPaths({
                       setRenameTitle(selected.title);
                     }}
                   >
-                    重命名
+                    重命名路径
                   </button>
                   <button
                     type="button"
-                    className="ebook-paths-delete"
+                    className="is-danger"
                     onClick={() => {
                       if (
                         !window.confirm(
@@ -452,439 +502,611 @@ export default function EbookLearningPaths({
                   </button>
                 </div>
               </details>
-            </header>
-            <div className="ebook-paths-total">
-              <span>路径进度</span>
-              <strong>
-                {formatWords(completedWords)} / {formatWords(totalWords)}
-              </strong>
-              <div
-                className="ebook-paths-meter"
-                role="progressbar"
-                aria-label="路径阅读进度"
-                aria-valuemin={0}
-                aria-valuemax={totalWords || 1}
-                aria-valuenow={completedWords}
-              >
-                <i
-                  style={{
-                    width: `${totalWords ? Math.round((completedWords / totalWords) * 100) : 0}%`,
-                  }}
-                />
-              </div>
-              <small>EPUB 字数为估算；每本书也可手动填写已读字数。</small>
             </div>
-            <ol className="ebook-paths-tree">
-              {selected.stages.map((stage, stageIndex) => (
-                <li className="ebook-paths-stage" key={stage.id}>
-                  <div className="ebook-paths-stage-head">
-                    <span className="ebook-paths-node">
-                      {String(stageIndex + 1).padStart(2, '0')}
-                    </span>
-                    <div>
-                      {renamingId === `stage:${stage.id}` ? (
-                        <form
-                          className="ebook-paths-rename"
-                          onSubmit={(event) => rename(event, stage.id)}
-                        >
-                          <input
-                            autoFocus
-                            value={renameTitle}
-                            maxLength={120}
-                            required
-                            onChange={(event) =>
-                              setRenameTitle(event.target.value)
-                            }
-                            aria-label="阶段名称"
-                          />
-                          <button type="submit">保存</button>
-                          <button
-                            type="button"
-                            onClick={() => setRenamingId('')}
-                          >
-                            取消
-                          </button>
-                        </form>
-                      ) : (
-                        <h3>{stage.title}</h3>
-                      )}
-                      <small>{stage.books.length} 本书</small>
-                    </div>
-                    <details className="ebook-paths-options">
-                      <summary>阶段管理</summary>
-                      <div className="ebook-paths-row-actions">
-                        <button
-                          type="button"
-                          aria-label={`重命名阶段 ${stage.title}`}
-                          onClick={() => {
-                            setRenamingId(`stage:${stage.id}`);
-                            setRenameTitle(stage.title);
-                          }}
-                        >
-                          改名
-                        </button>
-                        <button
-                          type="button"
-                          disabled={stageIndex === 0}
-                          aria-label={`上移阶段 ${stage.title}`}
-                          onClick={() =>
-                            updateSelected((path) => ({
-                              ...path,
-                              stages: move(path.stages, stageIndex, -1),
-                            }))
-                          }
-                        >
-                          ↑
-                        </button>
-                        <button
-                          type="button"
-                          disabled={stageIndex === selected.stages.length - 1}
-                          aria-label={`下移阶段 ${stage.title}`}
-                          onClick={() =>
-                            updateSelected((path) => ({
-                              ...path,
-                              stages: move(path.stages, stageIndex, 1),
-                            }))
-                          }
-                        >
-                          ↓
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`删除阶段 ${stage.title}`}
-                          onClick={() => {
-                            if (
-                              stage.books.length &&
-                              !window.confirm(
-                                `删除「${stage.title}」及其中 ${stage.books.length} 本书？`,
-                              )
-                            )
-                              return;
-                            updateSelected((path) => ({
-                              ...path,
-                              stages: path.stages.filter(
-                                (item) => item.id !== stage.id,
-                              ),
-                            }));
-                          }}
-                        >
-                          删除
-                        </button>
-                      </div>
-                    </details>
-                  </div>
-                  <ol className="ebook-paths-books">
-                    {stage.books.map((entry, bookIndex) => {
-                      sequence += 1;
-                      const choice = byKey.get(entry.progressKey);
-                      const progress = learningPathBookProgress(
-                        entry,
-                        choice?.metadata ?? null,
-                        choice?.activity ?? null,
-                      );
-                      const done = progress.completedWords >= entry.targetWords;
-                      return (
-                        <li
-                          className={`ebook-paths-book${done ? ' is-done' : ''}${entry.id === nextBookId ? ' is-next' : ''}`}
-                          key={entry.id}
-                        >
-                          <span className="ebook-paths-book-order">
-                            {String(sequence).padStart(2, '0')}
-                          </span>
-                          <BookCover
-                            title={choice?.title || entry.title}
-                            coverDataUrl={choice?.metadata?.coverDataUrl}
-                          />
-                          <div className="ebook-paths-book-body">
-                            <div className="ebook-paths-book-title">
-                              <strong>{choice?.title || entry.title}</strong>
-                              <span>
-                                {done
-                                  ? '已完成'
-                                  : entry.id === nextBookId
-                                    ? '下一本'
-                                    : '待阅读'}
-                              </span>
-                            </div>
-                            <p>
-                              {formatWords(progress.completedWords)} /{' '}
-                              {formatWords(entry.targetWords)}
-                              {entry.dueDate ? ` · 目标 ${entry.dueDate}` : ''}
-                              {!choice ? ' · 书籍已移出书架' : ''}
-                            </p>
-                            {choice && !progress.estimatedWords && (
-                              <p>
-                                打开书籍后将尝试估算字数；也可以手动填写已读字数。
-                              </p>
-                            )}
-                            <div
-                              className="ebook-paths-meter"
-                              role="progressbar"
-                              aria-label={`${entry.title}计划字数进度`}
-                              aria-valuemin={0}
-                              aria-valuemax={entry.targetWords}
-                              aria-valuenow={progress.completedWords}
-                            >
-                              <i
-                                style={{
-                                  width: `${Math.round((progress.completedWords / entry.targetWords) * 100)}%`,
-                                }}
-                              />
-                            </div>
-                            {editingBookId === entry.id && (
-                              <form
-                                className="ebook-paths-book-editor"
-                                onSubmit={(event) =>
-                                  saveBookEdit(event, stage.id, entry)
-                                }
-                              >
-                                <label>
-                                  计划字数
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    max="100000000"
-                                    step="1"
-                                    required
-                                    value={targetWords}
-                                    onChange={(event) =>
-                                      setTargetWords(event.target.value)
-                                    }
-                                  />
-                                </label>
-                                <label>
-                                  手动已读
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    max="100000000"
-                                    step="1"
-                                    required
-                                    value={manualWords}
-                                    onChange={(event) =>
-                                      setManualWords(event.target.value)
-                                    }
-                                  />
-                                </label>
-                                <label>
-                                  目标日期
-                                  <input
-                                    type="date"
-                                    value={dueDate}
-                                    onChange={(event) =>
-                                      setDueDate(event.target.value)
-                                    }
-                                  />
-                                </label>
-                                <button type="submit">保存</button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingBookId('')}
-                                >
-                                  取消
-                                </button>
-                                <small>
-                                  实际完成数取手动值与 EPUB 阅读估算中的较大值。
-                                </small>
-                              </form>
-                            )}
-                          </div>
-                          <div className="ebook-paths-row-actions">
-                            {choice && (
-                              <button
-                                type="button"
-                                onClick={() => onOpenBook(choice.book)}
-                              >
-                                阅读
-                              </button>
-                            )}
-                            <details className="ebook-paths-options">
-                              <summary>管理</summary>
-                              <div className="ebook-paths-row-actions">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingBookId(entry.id);
-                                    setAddingBookStageId('');
-                                    setTargetWords(String(entry.targetWords));
-                                    setManualWords(String(entry.manualWords));
-                                    setDueDate(entry.dueDate);
-                                  }}
-                                >
-                                  编辑
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={bookIndex === 0}
-                                  aria-label={`上移书籍 ${entry.title}`}
-                                  onClick={() =>
-                                    updateStage(stage.id, (value) => ({
-                                      ...value,
-                                      books: move(value.books, bookIndex, -1),
-                                    }))
-                                  }
-                                >
-                                  ↑
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={
-                                    bookIndex === stage.books.length - 1
-                                  }
-                                  aria-label={`下移书籍 ${entry.title}`}
-                                  onClick={() =>
-                                    updateStage(stage.id, (value) => ({
-                                      ...value,
-                                      books: move(value.books, bookIndex, 1),
-                                    }))
-                                  }
-                                >
-                                  ↓
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={stageIndex === 0}
-                                  aria-label={`将 ${entry.title} 移至上一阶段`}
-                                  onClick={() =>
-                                    moveBookToStage(stageIndex, entry, -1)
-                                  }
-                                >
-                                  移至上阶段
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={
-                                    stageIndex === selected.stages.length - 1
-                                  }
-                                  aria-label={`将 ${entry.title} 移至下一阶段`}
-                                  onClick={() =>
-                                    moveBookToStage(stageIndex, entry, 1)
-                                  }
-                                >
-                                  移至下阶段
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`从路径移除 ${entry.title}`}
-                                  onClick={() =>
-                                    updateStage(stage.id, (value) => ({
-                                      ...value,
-                                      books: value.books.filter(
-                                        (book) => book.id !== entry.id,
-                                      ),
-                                    }))
-                                  }
-                                >
-                                  移除
-                                </button>
-                              </div>
-                            </details>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                  {addingBookStageId === stage.id ? (
-                    <form className="ebook-paths-add-book" onSubmit={addBook}>
-                      <label>
-                        选择书籍
-                        <select
-                          required
-                          value={bookKey}
-                          onChange={(event) => selectBook(event.target.value)}
-                        >
-                          <option value="">选择书架中的 EPUB</option>
-                          {bookChoices
-                            .filter(
-                              (choice) =>
-                                !allEntries.some(
-                                  (entry) => entry.progressKey === choice.key,
-                                ),
-                            )
-                            .map((choice) => (
-                              <option key={choice.key} value={choice.key}>
-                                {choice.title}
-                              </option>
-                            ))}
-                        </select>
-                      </label>
-                      {byKey.get(bookKey) && (
-                        <div className="ebook-paths-book-preview">
-                          <BookCover
-                            title={byKey.get(bookKey)!.title}
-                            coverDataUrl={
-                              byKey.get(bookKey)!.metadata?.coverDataUrl
-                            }
-                          />
-                          <span>{byKey.get(bookKey)!.title}</span>
-                        </div>
-                      )}
-                      <label>
-                        计划字数
-                        <input
-                          type="number"
-                          min="1"
-                          max="100000000"
-                          step="1"
-                          required
-                          value={targetWords}
-                          onChange={(event) =>
-                            setTargetWords(event.target.value)
-                          }
-                          placeholder="输入本阶段计划阅读字数"
-                        />
-                      </label>
-                      <label>
-                        目标日期
-                        <input
-                          type="date"
-                          value={dueDate}
-                          onChange={(event) => setDueDate(event.target.value)}
-                        />
-                      </label>
-                      <button type="submit">加入路径</button>
+
+            <div className="ep-summary-meta">
+              <span>
+                {selected.stages.length} 阶段 · {completedBookCount}/
+                {allEntries.length} 本
+              </span>
+              <span>
+                {formatWordsCompact(completedWords)} /{' '}
+                {formatWordsCompact(totalWords)} 字
+              </span>
+            </div>
+
+            <div
+              className="ep-meter"
+              role="progressbar"
+              aria-label="路径总阅读进度"
+              aria-valuemin={0}
+              aria-valuemax={totalWords || 1}
+              aria-valuenow={completedWords}
+            >
+              <i style={{ width: `${totalPercent}%` }} />
+            </div>
+
+            {nextBook && nextBookChoice && (
+              <div className="ep-next-spotlight">
+                <div className="ep-next-info">
+                  <span className="ep-next-tag">当前焦点</span>
+                  <strong title={nextBookChoice.title}>
+                    {nextBookChoice.title}
+                  </strong>
+                </div>
+                <button
+                  type="button"
+                  className="ep-btn-primary ep-next-btn"
+                  onClick={() => onOpenBook(nextBookChoice.book)}
+                >
+                  继续阅读
+                </button>
+              </div>
+            )}
+          </header>
+
+          {/* 3. Bounded Stage Roadmap */}
+          <ol className="ep-roadmap">
+            {selected.stages.map((stage, stageIndex) => {
+              const stageDoneCount = stage.books.filter((entry) => {
+                const c = byKey.get(entry.progressKey);
+                return (
+                  learningPathBookProgress(
+                    entry,
+                    c?.metadata ?? null,
+                    c?.activity ?? null,
+                  ).completedWords >= entry.targetWords
+                );
+              }).length;
+              const stageComplete =
+                stage.books.length > 0 && stageDoneCount === stage.books.length;
+              const stageHasNext = stage.books.some(
+                (entry) => entry.id === nextBook?.id,
+              );
+              const isCollapsed = Boolean(collapsedStages[stage.id]);
+              return (
+                <li
+                  className={`ep-stage${stageComplete ? ' is-complete' : ''}${stageHasNext ? ' is-current' : ''}${isCollapsed ? ' is-collapsed' : ''}`}
+                  key={stage.id}
+                >
+                  <div className="ep-stage-head">
+                    <button
+                      type="button"
+                      className="ep-stage-toggle"
+                      aria-expanded={!isCollapsed}
+                      onClick={() => toggleStageCollapsed(stage.id)}
+                    >
+                      <span className="ep-stage-num">
+                        {String(stageIndex + 1).padStart(2, '0')}
+                      </span>
+                      <span className="ep-stage-title" title={stage.title}>
+                        {stage.title}
+                      </span>
+                      <span className="ep-stage-stat">
+                        {stageDoneCount}/{stage.books.length}
+                      </span>
+                      <span className="ep-stage-caret" aria-hidden="true">
+                        {isCollapsed ? '▸' : '▾'}
+                      </span>
+                    </button>
+
+                    <div className="ep-stage-tools">
                       <button
                         type="button"
-                        onClick={() => setAddingBookStageId('')}
+                        className="ep-icon-btn"
+                        aria-label={`向「${stage.title}」添加书籍`}
+                        title="添加书籍到此阶段"
+                        disabled={!books.length}
+                        onClick={() => openBookEditor(stage.id)}
+                      >
+                        ＋
+                      </button>
+                      <details className="ep-menu">
+                        <summary
+                          aria-label={`管理阶段 ${stage.title}`}
+                          title="阶段管理"
+                        >
+                          ···
+                        </summary>
+                        <div className="ep-menu-popover">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenamingId(`stage:${stage.id}`);
+                              setRenameTitle(stage.title);
+                            }}
+                          >
+                            重命名
+                          </button>
+                          <button
+                            type="button"
+                            disabled={stageIndex === 0}
+                            onClick={() =>
+                              updateSelected((path) => ({
+                                ...path,
+                                stages: move(path.stages, stageIndex, -1),
+                              }))
+                            }
+                          >
+                            上移阶段
+                          </button>
+                          <button
+                            type="button"
+                            disabled={stageIndex === selected.stages.length - 1}
+                            onClick={() =>
+                              updateSelected((path) => ({
+                                ...path,
+                                stages: move(path.stages, stageIndex, 1),
+                              }))
+                            }
+                          >
+                            下移阶段
+                          </button>
+                          <button
+                            type="button"
+                            className="is-danger"
+                            onClick={() => {
+                              if (
+                                stage.books.length &&
+                                !window.confirm(
+                                  `删除「${stage.title}」及其中 ${stage.books.length} 本书？`,
+                                )
+                              )
+                                return;
+                              updateSelected((path) => ({
+                                ...path,
+                                stages: path.stages.filter(
+                                  (item) => item.id !== stage.id,
+                                ),
+                              }));
+                            }}
+                          >
+                            删除阶段
+                          </button>
+                        </div>
+                      </details>
+                    </div>
+                  </div>
+
+                  {renamingId === `stage:${stage.id}` && (
+                    <form
+                      className="ep-inline-form ep-stage-rename"
+                      onSubmit={(event) => rename(event, stage.id)}
+                    >
+                      <input
+                        autoFocus
+                        value={renameTitle}
+                        maxLength={120}
+                        required
+                        onChange={(event) => setRenameTitle(event.target.value)}
+                        aria-label="阶段名称"
+                      />
+                      <button type="submit" className="ep-btn-primary">
+                        保存
+                      </button>
+                      <button
+                        type="button"
+                        className="ep-btn-ghost"
+                        onClick={() => setRenamingId('')}
                       >
                         取消
                       </button>
                     </form>
-                  ) : (
-                    <button
-                      type="button"
-                      className="ebook-paths-add"
-                      onClick={() => openBookEditor(stage.id)}
-                      disabled={!books.length}
-                    >
-                      ＋ 添加书籍
-                    </button>
+                  )}
+
+                  {!isCollapsed && (
+                    <div className="ep-stage-body">
+                      {stage.books.length > 0 ? (
+                        <ol className="ep-book-list">
+                          {stage.books.map((entry, bookIndex) => {
+                            sequence += 1;
+                            const choice = byKey.get(entry.progressKey);
+                            const progress = learningPathBookProgress(
+                              entry,
+                              choice?.metadata ?? null,
+                              choice?.activity ?? null,
+                            );
+                            const done =
+                              progress.completedWords >= entry.targetWords;
+                            const isNext = entry.id === nextBook?.id;
+                            const pct = entry.targetWords
+                              ? Math.min(
+                                  100,
+                                  Math.round(
+                                    (progress.completedWords /
+                                      entry.targetWords) *
+                                      100,
+                                  ),
+                                )
+                              : 0;
+                            const displayTitle = choice?.title || entry.title;
+
+                            return (
+                              <li
+                                className={`ep-book${done ? ' is-done' : ''}${isNext ? ' is-next' : ''}`}
+                                key={entry.id}
+                              >
+                                <span
+                                  className="ep-book-dot"
+                                  aria-hidden="true"
+                                  title={`第 ${sequence} 本`}
+                                >
+                                  {done ? '✓' : sequence}
+                                </span>
+                                <BookThumb
+                                  title={displayTitle}
+                                  coverDataUrl={choice?.metadata?.coverDataUrl}
+                                />
+                                <div className="ep-book-body">
+                                  <div className="ep-book-top">
+                                    <button
+                                      type="button"
+                                      className="ep-book-title-btn"
+                                      title={displayTitle}
+                                      disabled={!choice}
+                                      onClick={() => {
+                                        if (choice) onOpenBook(choice.book);
+                                      }}
+                                    >
+                                      {displayTitle}
+                                    </button>
+                                    <details className="ep-menu">
+                                      <summary
+                                        aria-label={`管理书籍 ${displayTitle}`}
+                                        title="编辑或排序"
+                                      >
+                                        ···
+                                      </summary>
+                                      <div className="ep-menu-popover">
+                                        {choice && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              onOpenBook(choice.book)
+                                            }
+                                          >
+                                            打开阅读
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditingBookId(entry.id);
+                                            setAddingBookStageId('');
+                                            setTargetWords(
+                                              String(entry.targetWords),
+                                            );
+                                            setManualWords(
+                                              String(entry.manualWords),
+                                            );
+                                            setDueDate(entry.dueDate);
+                                          }}
+                                        >
+                                          编辑进度
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={bookIndex === 0}
+                                          onClick={() =>
+                                            updateStage(stage.id, (value) => ({
+                                              ...value,
+                                              books: move(
+                                                value.books,
+                                                bookIndex,
+                                                -1,
+                                              ),
+                                            }))
+                                          }
+                                        >
+                                          上移一位
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={
+                                            bookIndex === stage.books.length - 1
+                                          }
+                                          onClick={() =>
+                                            updateStage(stage.id, (value) => ({
+                                              ...value,
+                                              books: move(
+                                                value.books,
+                                                bookIndex,
+                                                1,
+                                              ),
+                                            }))
+                                          }
+                                        >
+                                          下移一位
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={stageIndex === 0}
+                                          onClick={() =>
+                                            moveBookToStage(
+                                              stageIndex,
+                                              entry,
+                                              -1,
+                                            )
+                                          }
+                                        >
+                                          移至上阶段
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={
+                                            stageIndex ===
+                                            selected.stages.length - 1
+                                          }
+                                          onClick={() =>
+                                            moveBookToStage(
+                                              stageIndex,
+                                              entry,
+                                              1,
+                                            )
+                                          }
+                                        >
+                                          移至下阶段
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="is-danger"
+                                          onClick={() =>
+                                            updateStage(stage.id, (value) => ({
+                                              ...value,
+                                              books: value.books.filter(
+                                                (book) => book.id !== entry.id,
+                                              ),
+                                            }))
+                                          }
+                                        >
+                                          移除书籍
+                                        </button>
+                                      </div>
+                                    </details>
+                                  </div>
+
+                                  <div className="ep-book-sub">
+                                    <span className="ep-book-words">
+                                      {formatWordsCompact(
+                                        progress.completedWords,
+                                      )}{' '}
+                                      / {formatWordsCompact(entry.targetWords)}
+                                      {entry.dueDate
+                                        ? ` · ${entry.dueDate}`
+                                        : ''}
+                                      {!choice ? ' · 已移出书架' : ''}
+                                    </span>
+                                    <span
+                                      className={`ep-book-status${done ? ' is-done' : isNext ? ' is-next' : ''}`}
+                                    >
+                                      {done
+                                        ? '已完成'
+                                        : isNext
+                                          ? '下一本'
+                                          : `${pct}%`}
+                                    </span>
+                                  </div>
+
+                                  <div
+                                    className="ep-meter is-slim"
+                                    role="progressbar"
+                                    aria-label={`${displayTitle}进度`}
+                                    aria-valuemin={0}
+                                    aria-valuemax={entry.targetWords}
+                                    aria-valuenow={progress.completedWords}
+                                  >
+                                    <i style={{ width: `${pct}%` }} />
+                                  </div>
+
+                                  {editingBookId === entry.id && (
+                                    <form
+                                      className="ep-form-card"
+                                      onSubmit={(event) =>
+                                        saveBookEdit(event, stage.id, entry)
+                                      }
+                                    >
+                                      <label>
+                                        计划字数
+                                        <input
+                                          type="number"
+                                          min="1"
+                                          max="100000000"
+                                          step="1"
+                                          required
+                                          value={targetWords}
+                                          onChange={(event) =>
+                                            setTargetWords(event.target.value)
+                                          }
+                                        />
+                                      </label>
+                                      <label>
+                                        手动已读
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          max="100000000"
+                                          step="1"
+                                          required
+                                          value={manualWords}
+                                          onChange={(event) =>
+                                            setManualWords(event.target.value)
+                                          }
+                                        />
+                                      </label>
+                                      <label>
+                                        目标日期
+                                        <input
+                                          type="date"
+                                          value={dueDate}
+                                          onChange={(event) =>
+                                            setDueDate(event.target.value)
+                                          }
+                                        />
+                                      </label>
+                                      <div className="ep-form-actions">
+                                        <button
+                                          type="submit"
+                                          className="ep-btn-primary"
+                                        >
+                                          保存
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="ep-btn-ghost"
+                                          onClick={() => setEditingBookId('')}
+                                        >
+                                          取消
+                                        </button>
+                                      </div>
+                                    </form>
+                                  )}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      ) : (
+                        <p className="ep-stage-empty">
+                          暂无书籍，点击右上角「＋」添加
+                        </p>
+                      )}
+
+                      {addingBookStageId === stage.id && (
+                        <form className="ep-form-card" onSubmit={addBook}>
+                          <label>
+                            选择书籍
+                            <select
+                              required
+                              value={bookKey}
+                              onChange={(event) =>
+                                selectBook(event.target.value)
+                              }
+                            >
+                              <option value="">选择书架中的 EPUB</option>
+                              {bookChoices
+                                .filter(
+                                  (choice) =>
+                                    !allEntries.some(
+                                      (entry) =>
+                                        entry.progressKey === choice.key,
+                                    ),
+                                )
+                                .map((choice) => (
+                                  <option key={choice.key} value={choice.key}>
+                                    {choice.title}
+                                  </option>
+                                ))}
+                            </select>
+                          </label>
+                          <label>
+                            计划字数
+                            <input
+                              type="number"
+                              min="1"
+                              max="100000000"
+                              step="1"
+                              required
+                              value={targetWords}
+                              onChange={(event) =>
+                                setTargetWords(event.target.value)
+                              }
+                              placeholder="例如 50000"
+                            />
+                          </label>
+                          <label>
+                            目标日期
+                            <input
+                              type="date"
+                              value={dueDate}
+                              onChange={(event) =>
+                                setDueDate(event.target.value)
+                              }
+                            />
+                          </label>
+                          <div className="ep-form-actions">
+                            <button type="submit" className="ep-btn-primary">
+                              加入阶段
+                            </button>
+                            <button
+                              type="button"
+                              className="ep-btn-ghost"
+                              onClick={() => setAddingBookStageId('')}
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
                   )}
                 </li>
-              ))}
-            </ol>
-            <form className="ebook-paths-add-stage" onSubmit={createStage}>
-              <label htmlFor="ebook-path-stage-title">添加阅读阶段</label>
-              <input
-                id="ebook-path-stage-title"
-                value={newStageTitle}
-                onChange={(event) => setNewStageTitle(event.target.value)}
-                maxLength={120}
-                placeholder="例如：基础概念 → 实战应用"
-                required
-              />
-              <button type="submit">添加阶段</button>
-            </form>
-          </>
-        ) : (
-          <div className="ebook-paths-empty">
-            <h2>从一个技能目标开始</h2>
-            <p>
-              创建路径后，添加阶段，再从书架选择书籍并设定计划字数和阅读顺序。
-            </p>
-          </div>
-        )}
-      </div>
+              );
+            })}
+          </ol>
+
+          {/* 4. Clear Terminal Milestone Boundary + Lightweight Add Stage */}
+          <footer
+            className={`ep-terminal${allCompleted ? ' is-complete' : ''}`}
+            aria-label="技能路径终点界限"
+          >
+            <div className="ep-terminal-line">
+              <span className="ep-terminal-dot" aria-hidden="true">
+                {allCompleted ? '✓' : '◆'}
+              </span>
+              <div className="ep-terminal-copy">
+                <strong>
+                  {allCompleted ? '路径目标已达成' : '终点 · 达成界限'}
+                </strong>
+                <span>
+                  {selected.stages.length > 0
+                    ? `完成全部 ${selected.stages.length} 个阶段（${completedBookCount}/${allEntries.length} 本）`
+                    : '添加第 1 个阶段以规划路线'}
+                </span>
+              </div>
+            </div>
+
+            {creatingStage ? (
+              <form className="ep-inline-form" onSubmit={createStage}>
+                <input
+                  autoFocus
+                  id="ebook-path-stage-title"
+                  value={newStageTitle}
+                  onChange={(event) => setNewStageTitle(event.target.value)}
+                  maxLength={120}
+                  placeholder="阶段名（如：基础概念 / 实战）"
+                  required
+                />
+                <button type="submit" className="ep-btn-primary">
+                  添加
+                </button>
+                <button
+                  type="button"
+                  className="ep-btn-ghost"
+                  onClick={() => {
+                    setCreatingStage(false);
+                    setNewStageTitle('');
+                  }}
+                >
+                  取消
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="ep-add-stage-btn"
+                onClick={() => setCreatingStage(true)}
+              >
+                ＋ 添加阅读阶段
+              </button>
+            )}
+          </footer>
+        </div>
+      ) : (
+        <div className="ep-empty-state">
+          <strong>还没有技能路径</strong>
+          <p>点击上方「＋ 新目标」，将多本电子书按阶段排程推进。</p>
+        </div>
+      )}
     </section>
   );
 }

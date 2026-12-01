@@ -57,6 +57,17 @@ export function IconNoteCard({ size = 14, className }: IconProps) {
   );
 }
 
+export function IconMemoCard({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M3 2.3h7.4L13.6 5.5v8.2H3V2.3Z" />
+      <path d="M10.2 2.3v3.3h3.4" />
+      <path d="M5.4 8h5.2" />
+      <path d="M5.4 10.8h3.8" />
+    </svg>
+  );
+}
+
 export function IconGroupFrame({ size = 14, className }: IconProps) {
   return (
     <svg {...baseProps(size, className)}>

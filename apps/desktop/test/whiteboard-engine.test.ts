@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { MapDocument } from '../src/library/library';
-import { extractWhiteboardLinks } from '../src/whiteboard/whiteboard-api';
+import {
+  extractWhiteboardLinks,
+  parseWhiteboardDocument,
+} from '../src/whiteboard/whiteboard-api';
 import {
   whiteboardToMindmapMarkdown,
   whiteboardToSvg,
@@ -347,5 +350,78 @@ describe('whiteboard backlink extraction & export', () => {
     expect(svg).toContain('视频精讲');
     expect(svg).toContain('<circle ');
     expect(svg).toContain('stroke="#2563eb"');
+  });
+
+  it('validates, indexes backlinks, and exports memo cards cleanly', () => {
+    const memoBoard: WhiteboardDocument = {
+      ...sampleBoard,
+      nodes: [
+        ...sampleBoard.nodes,
+        {
+          id: 'n-memo',
+          type: 'memo',
+          visual: 'box',
+          x: 420,
+          y: 280,
+          width: 210,
+          height: 84,
+          title: '',
+          markdown: '期权合约代码需大写\n参考 [[Transformer架构]]',
+          tone: 'amber',
+          zIndex: 3,
+        },
+      ],
+      edges: [
+        ...sampleBoard.edges,
+        {
+          id: 'e-memo',
+          fromNode: 'n-root',
+          fromSide: 'bottom',
+          toNode: 'n-memo',
+          toSide: 'top',
+          label: '',
+          style: 'curved',
+          dashed: true,
+          arrow: false,
+          mindmap: false,
+          tone: 'amber',
+        },
+      ],
+    };
+
+    const parsed = parseWhiteboardDocument({
+      summary: {
+        id: 'wb-1',
+        title: '注意力机制拆解',
+        category: '默认白板',
+        filePath: 'wb-1.smboard.json',
+        nodeCount: 3,
+        edgeCount: 2,
+        strokeCount: 1,
+        createdAt: 1,
+        updatedAt: 2,
+      },
+      contentJson: JSON.stringify(memoBoard),
+    });
+    expect(parsed.nodes.find((n) => n.id === 'n-memo')?.type).toBe('memo');
+
+    const links = extractWhiteboardLinks(memoBoard, sampleDocs);
+    expect(
+      links.some(
+        (l) =>
+          l.nodeId === 'n-memo' &&
+          l.nodeTitle === '备注卡片' &&
+          l.fieldKey === '备注' &&
+          l.targetRef === 'notes/Transformer架构.md',
+      ),
+    ).toBe(true);
+
+    const md = whiteboardToMindmapMarkdown(memoBoard);
+    expect(md).toContain('### 备注');
+    expect(md).toContain('- 期权合约代码需大写');
+
+    const svg = whiteboardToSvg(memoBoard);
+    expect(svg).toContain('期权合约代码需大写');
+    expect(svg).toContain('#fffbeb');
   });
 });

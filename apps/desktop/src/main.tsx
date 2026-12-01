@@ -1,19 +1,29 @@
-import React, { lazy, Suspense, useState } from 'react';
+import React, { lazy, Suspense, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { readTheme, type Theme } from './app/app-storage';
 import { LaunchSplash } from './app/LaunchSplash';
+import {
+  applyThemePaletteToDocument,
+  loadThemePaletteConfig,
+} from './ui/theme-engine';
 import type {
   TerminalCliPreset,
   TerminalCodeLabLanguage,
   TerminalShellType,
   TerminalTabKind,
 } from './terminal/terminal-types';
+import './ui/layers.css';
+import './ui/tokens/palette.css';
+import './ui/tokens/semantic.css';
+import './ui/tokens/themes.css';
 import './styles.css';
+import './app/app-frame.css';
 import './ebook/ebook-shelf-layout.css';
 import './knowledge/knowledge-surface.css';
 import './media/topbar-mini-player.css';
 import './themes-extended.css';
+import './ui/theme-unified-bridge.css';
 
 const TerminalWorkspace = lazy(() => import('./terminal/TerminalWorkspace'));
 
@@ -72,13 +82,22 @@ function Root() {
   const [initialTheme] = useState<Theme>(() => readTheme());
   if (isStandaloneTerminal) {
     const theme = parseThemeParam(searchParams.get('theme'));
+    const palette = loadThemePaletteConfig(theme);
+    const resolved = applyThemePaletteToDocument(palette);
     const cwd = searchParams.get('cwd') ?? '';
     const shell = parseShellParam(searchParams.get('shell'));
     const cli = parseCliParam(searchParams.get('cli'));
     const kind = parseKindParam(searchParams.get('kind'));
     const lab = parseLabParam(searchParams.get('lab'));
     return (
-      <div className="app-shell" data-theme={theme}>
+      <div
+        className="app-shell"
+        data-theme={resolved.legacyTheme}
+        data-theme-preset={palette.presetId}
+        data-theme-base={palette.baseId}
+        data-theme-accent={palette.accentId}
+        style={resolved.cssVars as CSSProperties}
+      >
         <Suspense
           fallback={
             <div className="seamind-terminal-loading">正在启动独立终端…</div>

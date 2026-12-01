@@ -237,13 +237,13 @@ export default function SubscriptionGroupsModal({
                   >
                     <span
                       className="sub-color-dot"
-                      style={{ background: group.color ?? '#df735b' }}
+                      style={{ background: group.color ?? '#8fd9c4' }}
                       title="点击更换颜色"
                       onClick={(e) => {
                         e.stopPropagation();
                         const nextColorIdx =
                           (SUBSCRIPTION_GROUP_COLORS.indexOf(
-                            group.color ?? '#df735b',
+                            group.color ?? '#8fd9c4',
                           ) +
                             1) %
                           SUBSCRIPTION_GROUP_COLORS.length;
@@ -317,7 +317,7 @@ export default function SubscriptionGroupsModal({
                   <div className="sub-content-title">
                     <span
                       className="sub-color-dot"
-                      style={{ background: activeGroup.color ?? '#df735b' }}
+                      style={{ background: activeGroup.color ?? '#8fd9c4' }}
                     />
                     <h4>{activeGroup.name}</h4>
                     <span className="sub-badge-pill">

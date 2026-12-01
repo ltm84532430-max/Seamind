@@ -1,0 +1,897 @@
+.app-shell[data-theme='dark'] .markmap {
+  --markmap-circle-open-bg: #171d21;
+  --markmap-text-color: #d7dfe4;
+}
+.app-shell[data-theme='dark'][data-map-style='gray']
+  .markmap-node
+  > foreignObject {
+  color: #f1f5f9;
+}
+.app-shell[data-theme='dark'][data-map-style='gray']
+  .markmap-node[data-depth='0']
+  > foreignObject
+  > div
+  > div {
+  border: 1.5px solid #475569;
+  color: #ffffff;
+  background: #1e293b;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.app-shell[data-theme='dark'][data-map-style='gray']
+  .markmap-node[data-depth='1']
+  > foreignObject
+  > div
+  > div {
+  border: 1.5px solid #475569;
+  color: #f8fafc;
+  background: #0f172a;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+.app-shell[data-theme='dark'][data-map-style='gray']
+  .markmap-node[data-depth='1']:hover
+  > foreignObject
+  > div
+  > div {
+  border-color: #64748b;
+}
+.app-shell[data-theme='dark'][data-map-style='gray']
+  .markmap-node[data-depth='2']
+  > foreignObject
+  > div
+  > div {
+  border: 1px solid #334155;
+  color: #f1f5f9;
+  background: #111827;
+}
+.app-shell[data-theme='dark'][data-map-style='gray']
+  .markmap-node[data-depth='2']:hover
+  > foreignObject
+  > div
+  > div {
+  border-color: #475569;
+  background: #1e293b;
+}
+.app-shell[data-theme='dark'][data-map-style='gray']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  )
+  > foreignObject
+  > div
+  > div {
+  border: 1px solid #334155;
+  color: #e2e8f0;
+  background: #0b0f14;
+}
+.app-shell[data-theme='dark'][data-map-style='gray']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  ):hover
+  > foreignObject
+  > div
+  > div {
+  border-style: solid;
+  border-color: #64748b;
+  color: #ffffff;
+}
+.app-shell[data-theme='dark']
+  .markmap-node
+  > foreignObject
+  > div
+  > div[contenteditable='true'] {
+  outline: none !important;
+  box-shadow: 0 0 0 2px var(--accent, #8fd9c4) !important;
+  background: #1e464b !important;
+}
+
+.app-shell[data-theme='dark'] .map-style-menu {
+  border-color: #3a444c;
+  background: #1e464b;
+  box-shadow: 0 10px 26px #0006;
+}
+.app-shell[data-theme='dark'] .map-style-current,
+.app-shell[data-theme='dark'] .map-style-caret {
+  color: #9aa6ae;
+}
+.app-shell[data-theme='dark'] .map-style-title-row strong {
+  color: #f1f5f9;
+}
+.app-shell[data-theme='dark'] .map-style-badge {
+  background: #252f36;
+  border-color: #384650;
+  color: #9cb3c1;
+}
+.app-shell[data-theme='dark'] .map-style-summary {
+  color: #9da9b1;
+}
+.app-shell[data-theme='dark'] .map-style-best-for {
+  color: #6f7f89;
+}
+.app-shell[data-theme='dark'] .map-style-best-for em {
+  color: #8da2af;
+}
+.app-shell[data-theme='dark'] .map-style-option-copy small {
+  color: #96a2aa;
+}
+.app-shell[data-theme='dark'] .map-style-check {
+  color: #78b28d;
+}
+.app-shell[data-theme='dark'] .canvas-tools .map-style-option {
+  color: #dce3e8;
+}
+.app-shell[data-theme='dark'] .canvas-tools .map-style-option:hover,
+.app-shell[data-theme='dark'] .canvas-tools .map-style-option.is-selected {
+  border-color: #39434a;
+  background: #252d32;
+}
+.app-shell[data-theme='dark'] .map-style-preview {
+  border-color: #2a5558;
+  background: #1e464b;
+}
+.app-shell[data-theme='dark'] .map-style-preview::before {
+  background: #1e464b;
+}
+.app-shell[data-theme='dark'] .map-style-preview.is-emerald::before {
+  background: #13382c;
+  border: 1px solid #2d7a58;
+}
+.app-shell[data-theme='dark'] .map-style-preview.is-emerald > i {
+  background: #13241e;
+  border-color: #244b3c;
+}
+.app-shell[data-theme='dark'] .map-style-preview.is-cobalt::before {
+  background: #172554;
+  border: 1px solid #3b82f6;
+}
+.app-shell[data-theme='dark'] .map-style-preview.is-cobalt > i {
+  background: #0f172a;
+  border-color: #1e3a8a;
+}
+
+/* ========== 样式 2: warm (暖色分支) ========== */
+.app-shell[data-map-style='warm'] .markmap-node > foreignObject {
+  color: #443731;
+}
+.app-shell[data-map-style='warm']
+  .markmap-node[data-depth='0']
+  > foreignObject
+  > div
+  > div {
+  min-width: 140px;
+  min-height: 44px;
+  padding: 8px 18px;
+  border: 1px solid #d56a47;
+  border-radius: 8px;
+  color: #fff;
+  background: #d56a47;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(213, 106, 71, 0.22);
+}
+.app-shell[data-map-style='warm']
+  .markmap-node[data-depth='1']
+  > foreignObject
+  > div
+  > div {
+  min-width: 96px;
+  min-height: 35px;
+  padding: 6px 14px;
+  border: 1px solid #f0dfd5;
+  border-radius: 6px;
+  color: #443731;
+  background: #fffcf9;
+  font-size: 13px;
+  font-weight: 650;
+  box-shadow: 0 1px 4px rgba(120, 80, 60, 0.05);
+}
+.app-shell[data-map-style='warm']
+  .markmap-node[data-depth='1']:hover
+  > foreignObject
+  > div
+  > div {
+  border-color: #e4c5b3;
+  box-shadow: 0 2px 8px rgba(120, 80, 60, 0.09);
+}
+.app-shell[data-map-style='warm']
+  .markmap-node[data-depth='2']
+  > foreignObject
+  > div
+  > div {
+  min-height: 29px;
+  padding: 4px 11px;
+  border: 1px solid #f4e9e2;
+  border-radius: 5px;
+  color: #594c44;
+  background: #fdfaf7;
+  font-size: 12px;
+  font-weight: 500;
+}
+.app-shell[data-map-style='warm']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  )
+  > foreignObject
+  > div
+  > div {
+  min-height: 27px;
+  padding: 3.5px 10px;
+  border: 1px solid #dfcfc4;
+  border-radius: 4px;
+  color: #554841;
+  background: #fff;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.app-shell[data-theme='dark'][data-map-style='warm']
+  .markmap-node
+  > foreignObject {
+  color: #d9d0ca;
+}
+.app-shell[data-theme='dark'][data-map-style='warm']
+  .markmap-node[data-depth='0']
+  > foreignObject
+  > div
+  > div {
+  border-color: #a74e30;
+  color: #fff;
+  background: #8b3e25;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+.app-shell[data-theme='dark'][data-map-style='warm']
+  .markmap-node[data-depth='1']
+  > foreignObject
+  > div
+  > div {
+  border-color: #4a3831;
+  color: #f1c3a9;
+  background: #2b211d;
+}
+.app-shell[data-theme='dark'][data-map-style='warm']
+  .markmap-node[data-depth='2']
+  > foreignObject
+  > div
+  > div {
+  border-color: #3b2e28;
+  color: #d8c8bf;
+  background: #201a18;
+}
+.app-shell[data-theme='dark'][data-map-style='warm']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  )
+  > foreignObject
+  > div
+  > div {
+  border: 1px solid #322621;
+  color: #cfc2ba;
+  background: #171312;
+}
+
+/* ========== 样式 3: cards (结构卡片 - 工整全卡片) ========== */
+.app-shell[data-map-style='cards'] .markmap-node > foreignObject {
+  color: #3c4850;
+}
+.app-shell[data-map-style='cards']
+  .markmap-node[data-depth='0']
+  > foreignObject
+  > div
+  > div {
+  min-width: 140px;
+  min-height: 44px;
+  padding: 8px 18px;
+  border: 1px solid #486370;
+  border-radius: 8px;
+  color: #fff;
+  background: #486370;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(72, 99, 112, 0.2);
+}
+.app-shell[data-map-style='cards']
+  .markmap-node[data-depth='1']
+  > foreignObject
+  > div
+  > div {
+  min-width: 96px;
+  min-height: 35px;
+  padding: 6px 14px;
+  border: 1px solid #dce4e8;
+  border-radius: 6px;
+  color: #2b3941;
+  background: #f1f5f7;
+  font-size: 13px;
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(30, 45, 55, 0.05);
+}
+.app-shell[data-map-style='cards']
+  .markmap-node[data-depth='1']:hover
+  > foreignObject
+  > div
+  > div {
+  border-color: #cbd7dd;
+  box-shadow: 0 2px 7px rgba(30, 45, 55, 0.08);
+}
+.app-shell[data-map-style='cards']
+  .markmap-node[data-depth='2']
+  > foreignObject
+  > div
+  > div {
+  min-height: 29px;
+  padding: 4px 11px;
+  border: 1px solid #e1e7ea;
+  border-radius: 5px;
+  color: #44545d;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+.app-shell[data-map-style='cards']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  )
+  > foreignObject
+  > div
+  > div {
+  min-height: 27px;
+  padding: 3.5px 10px;
+  border: 1px solid #b8c7ce;
+  border-radius: 4px;
+  color: #2b3941;
+  background: #fafcfd;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+/* Maintain pleasant proportional bounds for plain-text branch cards */
+.app-shell[data-map-style]
+  .markmap-node[data-depth='1']
+  > foreignObject
+  > div
+  > div:not(
+    :has(
+      .seamind-html-card-node,
+      .seamind-html-canvas-node,
+      .seamind-code-panel,
+      .katex,
+      svg,
+      table,
+      pre,
+      img
+    )
+  ) {
+  min-width: calc(5em + 30px);
+  max-width: 280px;
+  width: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.app-shell[data-map-style]
+  .markmap-node[data-depth='2']
+  > foreignObject
+  > div
+  > div:not(
+    :has(
+      .seamind-html-card-node,
+      .seamind-html-canvas-node,
+      .seamind-code-panel,
+      .katex,
+      svg,
+      table,
+      pre,
+      img
+    )
+  ) {
+  min-width: calc(4em + 24px);
+  max-width: 260px;
+  width: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.app-shell[data-map-style]
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  )
+  > foreignObject
+  > div
+  > div:not(
+    :has(
+      .seamind-html-card-node,
+      .seamind-html-canvas-node,
+      .seamind-code-panel,
+      .katex,
+      svg,
+      table,
+      pre,
+      img
+    )
+  ) {
+  min-width: calc(3.5em + 20px);
+  max-width: 260px;
+  width: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.app-shell[data-theme='dark'][data-map-style='cards']
+  .markmap-node
+  > foreignObject {
+  color: #d0d9de;
+}
+.app-shell[data-theme='dark'][data-map-style='cards']
+  .markmap-node[data-depth='0']
+  > foreignObject
+  > div
+  > div {
+  border-color: #557280;
+  color: #f0f3f5;
+  background: #31444e;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+.app-shell[data-theme='dark'][data-map-style='cards']
+  .markmap-node[data-depth='1']
+  > foreignObject
+  > div
+  > div {
+  border-color: #35434b;
+  color: #dce5ea;
+  background: #202b31;
+}
+.app-shell[data-theme='dark'][data-map-style='cards']
+  .markmap-node[data-depth='2']
+  > foreignObject
+  > div
+  > div {
+  border-color: #2b3840;
+  color: #bcc9cf;
+  background: #192227;
+}
+.app-shell[data-theme='dark'][data-map-style='cards']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  )
+  > foreignObject
+  > div
+  > div {
+  border: 1px solid #27333b;
+  color: #9aa9b0;
+  background: #141b1f;
+}
+
+/* ========== 样式 4: roots (树根架构 - 自顶向下垂直分叉) ========== */
+.app-shell[data-map-style='roots'] .markmap-node > foreignObject {
+  color: #0f172a;
+}
+.app-shell[data-map-style='roots']
+  .markmap-node[data-depth='0']
+  > foreignObject
+  > div
+  > div {
+  min-width: 140px;
+  min-height: 44px;
+  padding: 8px 22px;
+  border: 2px solid #0f172a;
+  border-radius: 6px;
+  color: #ffffff;
+  background: #0f172a;
+  font-size: 16px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  text-align: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+}
+.app-shell[data-map-style='roots']
+  .markmap-node[data-depth='1']
+  > foreignObject
+  > div
+  > div {
+  min-width: 100px;
+  min-height: 36px;
+  padding: 6px 16px;
+  border: 1.5px solid #334155;
+  border-radius: 5px;
+  color: #0f172a;
+  background: #ffffff;
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-align: center;
+  justify-content: center;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+.app-shell[data-map-style='roots']
+  .markmap-node[data-depth='1']:hover
+  > foreignObject
+  > div
+  > div {
+  border-color: #0f172a;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+}
+.app-shell[data-map-style='roots']
+  .markmap-node[data-depth='2']
+  > foreignObject
+  > div
+  > div {
+  min-height: 30px;
+  padding: 4.5px 12px;
+  border: 1px solid #64748b;
+  border-radius: 4px;
+  color: #1e293b;
+  background: #f8fafc;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  text-align: center;
+  justify-content: center;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.app-shell[data-map-style='roots']
+  .markmap-node[data-depth='2']:hover
+  > foreignObject
+  > div
+  > div {
+  border-color: #334155;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+.app-shell[data-map-style='roots']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  )
+  > foreignObject
+  > div
+  > div {
+  min-height: 27px;
+  padding: 3.5px 10px;
+  border: 1px solid #94a3b8;
+  border-radius: 4px;
+  color: #334155;
+  background: #ffffff;
+  font-size: 12px;
+  font-weight: 550;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+.app-shell[data-map-style='roots']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  ):hover
+  > foreignObject
+  > div
+  > div {
+  border-style: solid;
+  border-color: #475569;
+  color: #0f172a;
+}
+.app-shell[data-theme='dark'][data-map-style='roots']
+  .markmap-node
+  > foreignObject {
+  color: #f1f5f9;
+}
+.app-shell[data-theme='dark'][data-map-style='roots']
+  .markmap-node[data-depth='0']
+  > foreignObject
+  > div
+  > div {
+  border: 1.5px solid #475569;
+  color: #ffffff;
+  background: #1e293b;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.app-shell[data-theme='dark'][data-map-style='roots']
+  .markmap-node[data-depth='1']
+  > foreignObject
+  > div
+  > div {
+  border: 1.5px solid #475569;
+  color: #f8fafc;
+  background: #0f172a;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+.app-shell[data-theme='dark'][data-map-style='roots']
+  .markmap-node[data-depth='1']:hover
+  > foreignObject
+  > div
+  > div {
+  border-color: #64748b;
+}
+.app-shell[data-theme='dark'][data-map-style='roots']
+  .markmap-node[data-depth='2']
+  > foreignObject
+  > div
+  > div {
+  border: 1px solid #334155;
+  color: #f1f5f9;
+  background: #111827;
+}
+.app-shell[data-theme='dark'][data-map-style='roots']
+  .markmap-node[data-depth='2']:hover
+  > foreignObject
+  > div
+  > div {
+  border-color: #475569;
+  background: #1e293b;
+}
+.app-shell[data-theme='dark'][data-map-style='roots']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  )
+  > foreignObject
+  > div
+  > div {
+  border: 1px solid #334155;
+  color: #e2e8f0;
+  background: #0b0f14;
+}
+.app-shell[data-theme='dark'][data-map-style='roots']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  ):hover
+  > foreignObject
+  > div
+  > div {
+  border-style: solid;
+  border-color: #64748b;
+  color: #ffffff;
+}
+
+/* ========== 样式 5: emerald (青竹生机 - 清爽薄荷自然层级) ========== */
+.app-shell[data-map-style='emerald'] .markmap-node > foreignObject {
+  color: #14382c;
+}
+.app-shell[data-map-style='emerald']
+  .markmap-node[data-depth='0']
+  > foreignObject
+  > div
+  > div {
+  min-width: 140px;
+  min-height: 44px;
+  padding: 8px 18px;
+  border: 1px solid #1b4d3e;
+  border-radius: 8px;
+  color: #fff;
+  background: #1b4d3e;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(27, 77, 62, 0.22);
+}
+.app-shell[data-map-style='emerald']
+  .markmap-node[data-depth='1']
+  > foreignObject
+  > div
+  > div {
+  min-width: 96px;
+  min-height: 35px;
+  padding: 6px 14px;
+  border: 1px solid #cce5d8;
+  border-radius: 6px;
+  color: #14382c;
+  background: #f2f9f5;
+  font-size: 13px;
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(20, 60, 45, 0.05);
+}
+.app-shell[data-map-style='emerald']
+  .markmap-node[data-depth='1']:hover
+  > foreignObject
+  > div
+  > div {
+  border-color: #aed6c2;
+  box-shadow: 0 2px 7px rgba(20, 60, 45, 0.09);
+}
+.app-shell[data-map-style='emerald']
+  .markmap-node[data-depth='2']
+  > foreignObject
+  > div
+  > div {
+  min-height: 29px;
+  padding: 4px 11px;
+  border: 1px solid #dceee4;
+  border-radius: 5px;
+  color: #214b3c;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+.app-shell[data-map-style='emerald']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  )
+  > foreignObject
+  > div
+  > div {
+  min-height: 27px;
+  padding: 3.5px 10px;
+  border: 1px solid #b8decb;
+  border-radius: 4px;
+  color: #1d4234;
+  background: #f8fdfa;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.app-shell[data-theme='dark'][data-map-style='emerald']
+  .markmap-node
+  > foreignObject {
+  color: #c9e8dc;
+}
+.app-shell[data-theme='dark'][data-map-style='emerald']
+  .markmap-node[data-depth='0']
+  > foreignObject
+  > div
+  > div {
+  border-color: #2d7a58;
+  color: #ffffff;
+  background: #13382c;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.app-shell[data-theme='dark'][data-map-style='emerald']
+  .markmap-node[data-depth='1']
+  > foreignObject
+  > div
+  > div {
+  border-color: #244b3c;
+  color: #9fe0c5;
+  background: #13241e;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.app-shell[data-theme='dark'][data-map-style='emerald']
+  .markmap-node[data-depth='1']:hover
+  > foreignObject
+  > div
+  > div {
+  border-color: #356752;
+}
+.app-shell[data-theme='dark'][data-map-style='emerald']
+  .markmap-node[data-depth='2']
+  > foreignObject
+  > div
+  > div {
+  border-color: #1c382d;
+  color: #8acbb0;
+  background: #0f1c17;
+}
+.app-shell[data-theme='dark'][data-map-style='emerald']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  )
+  > foreignObject
+  > div
+  > div {
+  border: 1px solid #183026;
+  color: #7abda2;
+  background: #0b1512;
+}
+
+/* ========== 样式 6: cobalt (深海极客 - 钛蓝矩阵与硬核工程) ========== */
+.app-shell[data-map-style='cobalt'] .markmap-node > foreignObject {
+  color: #1e293b;
+}
+.app-shell[data-map-style='cobalt']
+  .markmap-node[data-depth='0']
+  > foreignObject
+  > div
+  > div {
+  min-width: 140px;
+  min-height: 44px;
+  padding: 8px 18px;
+  border: 1px solid #1e3a8a;
+  border-radius: 8px;
+  color: #fff;
+  background: #1e3a8a;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(30, 58, 138, 0.22);
+}
+.app-shell[data-map-style='cobalt']
+  .markmap-node[data-depth='1']
+  > foreignObject
+  > div
+  > div {
+  min-width: 96px;
+  min-height: 35px;
+  padding: 6px 14px;
+  border: 1px solid #c7dcfb;
+  border-radius: 6px;
+  color: #1e3a8a;
+  background: #f0f6ff;
+  font-size: 13px;
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(30, 58, 138, 0.05);
+}
+.app-shell[data-map-style='cobalt']
+  .markmap-node[data-depth='1']:hover
+  > foreignObject
+  > div
+  > div {
+  border-color: #93c5fd;
+  box-shadow: 0 2px 7px rgba(30, 58, 138, 0.1);
+}
+.app-shell[data-map-style='cobalt']
+  .markmap-node[data-depth='2']
+  > foreignObject
+  > div
+  > div {
+  min-height: 29px;
+  padding: 4px 11px;
+  border: 1px solid #dbeafe;
+  border-radius: 5px;
+  color: #1e293b;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+.app-shell[data-map-style='cobalt']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  )
+  > foreignObject
+  > div
+  > div {
+  min-height: 27px;
+  padding: 3.5px 10px;
+  border: 1px solid #bfdbfe;
+  border-radius: 4px;
+  color: #1e293b;
+  background: #f8fafc;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.app-shell[data-theme='dark'][data-map-style='cobalt']
+  .markmap-node
+  > foreignObject {
+  color: #e2e8f0;
+}
+.app-shell[data-theme='dark'][data-map-style='cobalt']
+  .markmap-node[data-depth='0']
+  > foreignObject
+  > div
+  > div {
+  border-color: #3b82f6;
+  color: #ffffff;
+  background: #172554;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.app-shell[data-theme='dark'][data-map-style='cobalt']
+  .markmap-node[data-depth='1']
+  > foreignObject
+  > div
+  > div {
+  border-color: #1e3a8a;
+  color: #bfdbfe;
+  background: #0f172a;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.app-shell[data-theme='dark'][data-map-style='cobalt']
+  .markmap-node[data-depth='1']:hover
+  > foreignObject
+  > div
+  > div {
+  border-color: #2563eb;
+}
+.app-shell[data-theme='dark'][data-map-style='cobalt']
+  .markmap-node[data-depth='2']
+  > foreignObject
+  > div
+  > div {
+  border-color: #1e293b;
+  color: #93c5fd;
+  background: #0a0f1d;
+}
+.app-shell[data-theme='dark'][data-map-style='cobalt']
+  .markmap-node:not([data-depth='0']):not([data-depth='1']):not(
+    [data-depth='2']
+  )
+  > foreignObject
+  > div
+  > div {
+  border: 1px solid #172554;
+  color: #60a5fa;
+  background: #060a14;
+}

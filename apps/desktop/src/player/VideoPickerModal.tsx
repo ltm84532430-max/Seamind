@@ -364,7 +364,7 @@ export function VideoPickerModal({
                       <span
                         className="vpick-cat-dot"
                         style={{
-                          background: colorMeta?.accent ?? '#df735b',
+                          background: colorMeta?.accent ?? '#8fd9c4',
                         }}
                       />
                       {cat.name} ({count})
@@ -749,7 +749,7 @@ export function VideoPickerModal({
           <div className="vpick-foot-stat">
             <span>
               已选择{' '}
-              <strong style={{ color: 'var(--player-accent, #df735b)' }}>
+              <strong style={{ color: 'var(--player-accent, #8fd9c4)' }}>
                 {selectedMap.size}
               </strong>{' '}
               个视频

@@ -288,7 +288,7 @@
 .app-shell[data-theme='dark'] .topbar-mini-btn.is-play {
   border-color: color-mix(in srgb, var(--accent) 48%, transparent);
   background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: #f0a18a;
+  color: #8fd9c4;
 }
 
 .app-shell[data-theme='dark'] .topbar-mini-btn.is-play:hover {

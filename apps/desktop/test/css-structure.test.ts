@@ -1,7 +1,23 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const sourceDirectory = new URL('../src/', import.meta.url);
+const sourceRootPath = fileURLToPath(sourceDirectory);
+
+function collectCssFiles(dir: string, prefix = ''): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      results.push(...collectCssFiles(path.join(dir, entry.name), rel));
+    } else if (entry.isFile() && entry.name.endsWith('.css')) {
+      results.push(rel);
+    }
+  }
+  return results.sort();
+}
 
 /**
  * Finds the first structural problem in a stylesheet: unbalanced braces, or a style rule nested in
@@ -56,42 +72,19 @@ function findCssStructureProblem(css: string): string | null {
 }
 
 describe('stylesheet structure', () => {
-  const stylesheets = [
-    ...readdirSync(sourceDirectory).filter((name) => name.endsWith('.css')),
-    ...readdirSync(new URL('workbench/', sourceDirectory))
-      .filter((name) => name.endsWith('.css'))
-      .map((name) => `workbench/${name}`),
-    ...readdirSync(new URL('player/', sourceDirectory))
-      .filter((name) => name.endsWith('.css'))
-      .map((name) => `player/${name}`),
-    ...readdirSync(new URL('ebook/', sourceDirectory))
-      .filter((name) => name.endsWith('.css'))
-      .map((name) => `ebook/${name}`),
-    ...readdirSync(new URL('knowledge/', sourceDirectory))
-      .filter((name) => name.endsWith('.css'))
-      .map((name) => `knowledge/${name}`),
-    ...readdirSync(new URL('exams/', sourceDirectory))
-      .filter((name) => name.endsWith('.css'))
-      .map((name) => `exams/${name}`),
-    ...readdirSync(new URL('media/', sourceDirectory))
-      .filter((name) => name.endsWith('.css'))
-      .map((name) => `media/${name}`),
-    ...readdirSync(new URL('app/', sourceDirectory))
-      .filter((name) => name.endsWith('.css'))
-      .map((name) => `app/${name}`),
-    ...readdirSync(new URL('terminal/', sourceDirectory))
-      .filter((name) => name.endsWith('.css'))
-      .map((name) => `terminal/${name}`),
-    ...readdirSync(new URL('browser/', sourceDirectory))
-      .filter((name) => name.endsWith('.css'))
-      .map((name) => `browser/${name}`),
-    ...readdirSync(new URL('whiteboard/', sourceDirectory))
-      .filter((name) => name.endsWith('.css'))
-      .map((name) => `whiteboard/${name}`),
-  ];
+  const stylesheets = collectCssFiles(sourceRootPath);
 
-  it('finds the stylesheets', () => {
+  it('finds all layered, shell, and domain stylesheets', () => {
     expect(stylesheets).toContain('styles.css');
+    expect(stylesheets).toContain('ui/layers.css');
+    expect(stylesheets).toContain('ui/tokens/palette.css');
+    expect(stylesheets).toContain('ui/tokens/semantic.css');
+    expect(stylesheets).toContain('ui/tokens/themes.css');
+    expect(stylesheets).toContain('app/app-frame.css');
+    expect(stylesheets).toContain('app/app-shell.css');
+    expect(stylesheets).toContain('app/app-split-layout.css');
+    expect(stylesheets).toContain('mindmap/mindmap-canvas.css');
+    expect(stylesheets).toContain('mindmap/mindmap-cards.css');
     expect(stylesheets).toContain('ebook/ebook-workspace.css');
     expect(stylesheets).toContain('workbench/workbench.css');
     expect(stylesheets).toContain('player/player-workspace.css');
@@ -126,10 +119,12 @@ describe('stylesheet structure', () => {
     );
   });
 
-  it('accepts media queries, keyframes, strings and comments', () => {
+  it('accepts media queries, keyframes, layers, strings and comments', () => {
     const css = [
+      '@layer reset, tokens, primitives;',
       '/* { not a block } */',
       '.a::before { content: "}{"; }',
+      '@layer tokens { :root { --ui-x: 1; } }',
       '@media (max-width: 680px) { .a { color: red; } .b { color: blue; } }',
       '@keyframes spin { from { opacity: 0; } to { opacity: 1; } }',
     ].join('\n');
@@ -147,8 +142,12 @@ describe('stylesheet structure', () => {
       new URL('knowledge/knowledge-surface.css', sourceDirectory),
       'utf8',
     );
-    const baseCss = readFileSync(
-      new URL('styles.css', sourceDirectory),
+    const appShellCss = readFileSync(
+      new URL('app/app-shell.css', sourceDirectory),
+      'utf8',
+    );
+    const mindmapCanvasCss = readFileSync(
+      new URL('mindmap/mindmap-canvas.css', sourceDirectory),
       'utf8',
     );
 
@@ -165,13 +164,15 @@ describe('stylesheet structure', () => {
       /@container canvas-pane \(max-width:\s*1040px\)\s*\{[^}]*\.workspace\.is-knowledge-map\s*>\s*\.preview-pane\s*>\s*\.pane-heading\s*\{[^}]*height:\s*auto;/s,
     );
 
-    expect(baseCss).toMatch(
+    expect(mindmapCanvasCss).toMatch(
       /\.editor-pane\.is-collapsed\s*>\s*\.markdown-pane-content\b/,
     );
-    expect(baseCss).toMatch(
+    expect(appShellCss).toMatch(
       /\.editor-pane\s*\{[^}]*container-name:\s*source-pane;[^}]*container-type:\s*inline-size;[^}]*overflow:\s*hidden;/s,
     );
-    expect(baseCss).toMatch(/@container canvas-pane \(max-width:\s*1040px\)/);
+    expect(mindmapCanvasCss).toMatch(
+      /@container canvas-pane \(max-width:\s*1040px\)/,
+    );
   });
 
   it('keeps Pele/document workbench full-height when opened in knowledge mindmap surface', () => {
@@ -183,8 +184,12 @@ describe('stylesheet structure', () => {
       new URL('workbench/workbench.css', sourceDirectory),
       'utf8',
     );
-    const baseCss = readFileSync(
-      new URL('styles.css', sourceDirectory),
+    const mindmapCanvasCss = readFileSync(
+      new URL('mindmap/mindmap-canvas.css', sourceDirectory),
+      'utf8',
+    );
+    const splitLayoutCss = readFileSync(
+      new URL('app/app-split-layout.css', sourceDirectory),
       'utf8',
     );
 
@@ -200,13 +205,13 @@ describe('stylesheet structure', () => {
     expect(workbenchCss).toMatch(
       /\.workbench-body\s*\{[^}]*overflow:\s*hidden;/s,
     );
-    expect(baseCss).toMatch(
+    expect(mindmapCanvasCss).toMatch(
       /\.app-shell\[data-theme='navy'\]\s+\.seamind-pele-panel\s*\{/,
     );
-    expect(baseCss).toMatch(
+    expect(mindmapCanvasCss).toMatch(
       /\.app-shell\[data-theme='purple'\]\s+\.seamind-pele-panel\s*\{/,
     );
-    expect(baseCss).toMatch(
+    expect(splitLayoutCss).toMatch(
       /\.app-shell\.is-universal-split\s*>\s*\.is-split-pane-secondary\s+\.terminal-left-rail/,
     );
   });

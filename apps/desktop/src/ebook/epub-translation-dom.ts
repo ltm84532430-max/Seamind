@@ -15,12 +15,12 @@ const BILINGUAL_CSS = `
   margin-top: 8px;
   margin-bottom: 16px;
   padding: 8px 14px;
-  border: 1px solid var(--seamind-trans-border, rgba(217, 87, 59, 0.24));
-  border-left: 3.5px solid var(--seamind-trans-accent, #d9573b);
+  border: 1px solid var(--seamind-trans-border, rgba(47, 93, 98, 0.24));
+  border-left: 3.5px solid var(--seamind-trans-accent, #2f5d62);
   border-radius: 4px 8px 8px 4px;
-  background-color: var(--seamind-trans-bg, rgba(217, 87, 59, 0.08));
+  background-color: var(--seamind-trans-bg, rgba(47, 93, 98, 0.08));
   color: var(--seamind-trans-fg, #1e293b) !important;
-  box-shadow: var(--seamind-trans-shadow, 0 2px 8px rgba(217, 87, 59, 0.07));
+  box-shadow: var(--seamind-trans-shadow, 0 2px 8px rgba(47, 93, 98, 0.07));
   font-size: 0.94em;
   line-height: 1.72;
   font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -34,7 +34,7 @@ const BILINGUAL_CSS = `
   margin-top: 6px;
   margin-bottom: 14px;
   padding: 7px 14px;
-  background-color: var(--seamind-trans-heading-bg, rgba(217, 87, 59, 0.12));
+  background-color: var(--seamind-trans-heading-bg, rgba(47, 93, 98, 0.12));
   font-size: 0.96em;
   line-height: 1.55;
   font-weight: 600;

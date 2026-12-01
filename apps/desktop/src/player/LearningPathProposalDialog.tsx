@@ -177,8 +177,8 @@ export default function LearningPathProposalDialog({
               style={{
                 minWidth: 140,
                 fontWeight: 600,
-                background: 'var(--player-accent, #df735b)',
-                borderColor: 'var(--player-accent, #df735b)',
+                background: 'var(--player-accent, #8fd9c4)',
+                borderColor: 'var(--player-accent, #8fd9c4)',
                 color: '#ffffff',
               }}
             >

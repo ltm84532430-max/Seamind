@@ -110,7 +110,7 @@ export function CategoryImportDialog({
                       <span
                         className="vpick-cat-dot"
                         style={{
-                          background: colorMeta?.accent ?? '#df735b',
+                          background: colorMeta?.accent ?? '#8fd9c4',
                         }}
                       />
                       <span>{cat.name}</span>

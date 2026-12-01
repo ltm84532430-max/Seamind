@@ -1,0 +1,652 @@
+/* Keep rectangular surfaces and controls on square pixel corners throughout the app. */
+.app-shell,
+.app-shell *,
+.app-shell *::before,
+.app-shell *::after {
+  border-radius: 0 !important;
+}
+
+/* Preserve circular status marks, loaders, and color swatches. */
+.app-shell .document-name i,
+.app-shell .sync-state b,
+.app-shell .hint-dot,
+.app-shell .status-indicator,
+.app-shell .model-dot,
+.app-shell .agent-action-status,
+.app-shell .spinner,
+.app-shell .map-style-trigger-swatch i,
+.app-shell .key-dot,
+.app-shell .youtube-player-loading::before,
+.app-shell .youtube-player-state-dot,
+.app-shell .epub-reader-annotation-color,
+.app-shell .epub-reader-selection-colors button {
+  border-radius: 50% !important;
+}
+
+.reader-knowledge-dock {
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--canvas-bg);
+  display: flex;
+  flex-direction: column;
+}
+.reader-knowledge-dock > .document-workbench {
+  height: 100%;
+  width: 100%;
+}
+.reader-knowledge-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.reader-chapter-dock-bar {
+  height: 38px;
+  flex: 0 0 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  z-index: 5;
+  user-select: none;
+}
+
+.reader-chapter-breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.reader-chapter-crumb-book {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.reader-chapter-crumb-book:hover {
+  text-decoration: underline;
+}
+
+.reader-chapter-crumb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.reader-chapter-crumb-sep {
+  opacity: 0.5;
+  font-size: 11px;
+}
+
+.reader-chapter-crumb-label {
+  color: var(--ink);
+  font-weight: 500;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reader-chapter-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.reader-chapter-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.15s ease;
+}
+
+.reader-chapter-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.reader-chapter-btn.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.app-shell.is-reader-knowledge {
+  grid-template-columns:
+    minmax(0, calc((100% - 3px) * var(--reader-knowledge-wide-ratio, 0.5)))
+    3px
+    minmax(0, 1fr);
+  grid-template-rows: var(--topbar-height, 36px) minmax(0, 1fr) 29px;
+}
+.app-shell.is-reader-knowledge > .topbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+.app-shell.is-reader-knowledge > .ebook-workspace-stage {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+  border-right: 0;
+}
+.app-shell.is-reader-knowledge > .reader-knowledge-divider {
+  grid-column: 2;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge > .reader-knowledge-dock {
+  grid-column: 3;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge > .statusbar {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+
+.app-shell.is-reader-knowledge.is-reader-knowledge-wide {
+  grid-template-columns:
+    minmax(0, calc((100% - 3px) * var(--reader-galaxy-wide-ratio, 0.34)))
+    3px
+    minmax(0, 1fr);
+}
+
+.app-shell.is-reader-knowledge.is-reader-split {
+  grid-template-columns:
+    minmax(0, calc((100% - 6px) * var(--reader-knowledge-wide-ratio, 0.38)))
+    3px
+    minmax(0, 1fr)
+    3px
+    minmax(0, 1fr);
+  grid-template-rows: var(--topbar-height, 36px) minmax(0, 1fr) 29px;
+}
+.app-shell.is-reader-knowledge.is-reader-split > .topbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+.app-shell.is-reader-knowledge.is-reader-split > .ebook-workspace-stage {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+}
+.app-shell.is-reader-knowledge.is-reader-split > .reader-knowledge-divider {
+  grid-column: 2;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge.is-reader-split > .reader-knowledge-dock {
+  grid-column: 3;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge.is-reader-split > .reader-mindmap-divider {
+  grid-column: 4;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge.is-reader-split > .workspace {
+  grid-column: 5;
+  grid-row: 2;
+}
+.app-shell.is-reader-knowledge.is-reader-split > .statusbar {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+
+.app-shell.is-reader-split {
+  grid-template-columns:
+    minmax(0, calc((100% - 3px) * var(--reader-split-wide-ratio, 0.45)))
+    3px
+    minmax(0, 1fr);
+  grid-template-rows: var(--topbar-height, 36px) minmax(0, 1fr) 29px;
+}
+.app-shell.is-reader-split > .topbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+.app-shell.is-reader-split > .ebook-workspace-stage {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+  border-right: 0;
+}
+.app-shell.is-reader-split > .reader-split-divider {
+  grid-column: 2;
+  grid-row: 2;
+}
+.app-shell.is-reader-split > .workspace {
+  grid-column: 3;
+  grid-row: 2;
+  --row-terminal: 0px;
+  min-width: 0;
+  grid-template-columns: minmax(240px, 0.78fr) minmax(0, 1fr) !important;
+  grid-template-rows: minmax(0, 1fr) !important;
+}
+.app-shell.is-reader-split > .workspace.is-source-collapsed {
+  grid-template-columns: 42px minmax(0, 1fr) !important;
+}
+.app-shell.is-reader-split .library-sidebar,
+.app-shell.is-reader-split .ai-sidebar {
+  display: none !important;
+}
+.app-shell.is-reader-split .editor-pane {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+}
+.app-shell.is-reader-split .preview-pane {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+.app-shell.is-reader-split > .statusbar {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.reader-split-divider {
+  position: relative;
+  z-index: 20;
+  min-width: 3px;
+  width: 3px;
+  min-height: 3px;
+  background: var(--line);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  transition: background-color 0.15s ease;
+}
+.reader-split-divider::before {
+  position: absolute;
+  inset: 0 -6px;
+  content: '';
+  cursor: col-resize;
+}
+.reader-split-divider::after {
+  position: absolute;
+  top: 50%;
+  left: 1px;
+  width: 1px;
+  height: 36px;
+  background: var(--muted);
+  content: '';
+  transform: translateY(-50%);
+  opacity: 0.6;
+}
+.reader-split-divider:hover,
+.reader-split-divider:focus-visible,
+.reader-split-divider.is-dragging {
+  background: color-mix(in srgb, var(--accent) 42%, var(--line));
+  outline: none;
+}
+.reader-split-divider:hover::after,
+.reader-split-divider:focus-visible::after,
+.reader-split-divider.is-dragging::after {
+  background: var(--accent);
+  border-color: var(--accent);
+  opacity: 1;
+}
+.app-shell.is-split-dragging {
+  cursor: col-resize;
+  user-select: none;
+}
+.app-shell.is-split-dragging foliate-view,
+.app-shell.is-split-dragging iframe,
+.app-shell.is-split-dragging video,
+.app-shell.is-split-dragging .book-galaxy-container {
+  pointer-events: none !important;
+  user-select: none !important;
+}
+
+/* ==========================================================================
+   Universal Dual-Workspace Split View (All Workspaces Compatible)
+   ========================================================================== */
+.app-shell.is-universal-split {
+  grid-template-columns:
+    minmax(0, calc((100% - 4px) * var(--universal-split-ratio, 0.5)))
+    4px
+    minmax(0, 1fr);
+  grid-template-rows: var(--topbar-height, 36px) minmax(0, 1fr) 29px;
+}
+
+.app-shell.is-universal-split.is-terminal-open {
+  grid-template-rows:
+    var(--topbar-height, 36px) minmax(0, 1fr) minmax(
+      160px,
+      var(--terminal-height, 280px)
+    )
+    29px;
+}
+
+.app-shell.is-universal-split > .topbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.app-shell.is-universal-split > .is-split-pane-primary {
+  grid-column: 1 !important;
+  grid-row: 2 !important;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.app-shell.is-universal-split > .universal-split-divider {
+  grid-column: 2 !important;
+  grid-row: 2 !important;
+  min-width: 4px;
+  width: 4px;
+  z-index: 30;
+}
+
+.app-shell.is-universal-split > .is-split-pane-secondary {
+  grid-column: 3 !important;
+  grid-row: 2 !important;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.app-shell.is-universal-split > .is-split-pane-focused {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* Primary-only sidebar policy: secondary split pane hides its sidebar and reclaims full width */
+.app-shell.is-universal-split > .is-split-pane-secondary .terminal-left-rail,
+.app-shell.is-universal-split > .is-split-pane-secondary .library-sidebar,
+.app-shell.is-universal-split > .is-split-pane-secondary .knowledge-sidebar,
+.app-shell.is-universal-split > .is-split-pane-secondary .exam-center-sidebar,
+.app-shell.is-universal-split > .is-split-pane-secondary .literature-sidebar,
+.app-shell.is-universal-split > .is-split-pane-secondary .feed-sidebar,
+.app-shell.is-universal-split > .is-split-pane-secondary .task-sidebar,
+.app-shell.is-universal-split > .is-split-pane-secondary .player-sidebar,
+.app-shell.is-universal-split > .is-split-pane-secondary .epub-reader-sidebar {
+  display: none !important;
+}
+
+.app-shell.is-universal-split > .workspace.is-split-pane-secondary {
+  --col-library: 0px;
+}
+
+.app-shell.is-universal-split
+  > .knowledge-workspace-stage.is-split-pane-secondary
+  .knowledge-workspace {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.app-shell.is-universal-split
+  > .exam-workspace-stage.is-split-pane-secondary
+  .exam-center-body {
+  grid-template-columns: minmax(0, 1fr) 236px;
+}
+
+.app-shell.is-universal-split > .workspace {
+  --col-library: 180px;
+  --col-source: minmax(190px, 28%);
+  --col-ai: 240px;
+}
+
+.app-shell.is-universal-split > .workspace.is-library-collapsed {
+  --col-library: 42px;
+}
+
+.app-shell.is-universal-split > .workspace.is-source-collapsed {
+  --col-source: 42px;
+}
+
+.app-shell.is-universal-split > .workspace.is-ai-collapsed {
+  --col-ai: 42px;
+}
+
+.app-shell.is-universal-split .exam-center-body {
+  grid-template-columns: 156px minmax(0, 1fr) 236px;
+}
+
+.task-workspace-stage,
+.literature-workspace-stage,
+.feed-workspace-stage,
+.browser-workspace-stage,
+.whiteboard-workspace-stage,
+.knowledge-workspace-stage,
+.player-workspace-stage {
+  grid-row: 2;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+}
+
+/* Topbar Split Pagination Controls */
+.workspace-switcher button.is-split-secondary {
+  color: #0284c7;
+  background: rgba(2, 132, 199, 0.06);
+  box-shadow: inset 0 -2px 0 #0284c7;
+  font-weight: 600;
+}
+
+.workspace-split-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 14px;
+  padding: 0 3px;
+  font: 700 9px/1 var(--mono);
+  border: 1px solid currentColor;
+  opacity: 0.88;
+}
+
+.workspace-split-tag.is-left {
+  color: var(--accent);
+}
+
+.workspace-split-tag.is-right {
+  color: #0284c7;
+}
+
+.topbar-split-controls {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 8px;
+  gap: 5px;
+  border-right: 1px solid var(--line, #e4e7ea);
+  flex: 0 0 auto;
+}
+
+.topbar-split-toggle-btn {
+  height: 24px !important;
+  min-width: 0 !important;
+  padding: 0 9px !important;
+  border: 1px solid var(--line, #dce2e5) !important;
+  background: #f8fafb !important;
+  color: #4b5563 !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  gap: 5px !important;
+}
+
+.topbar-split-toggle-btn:hover {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+  background: #ffffff !important;
+}
+
+.topbar-split-toggle-btn.is-active {
+  border-color: var(--accent) !important;
+  background: rgba(47, 93, 98, 0.1) !important;
+  color: var(--accent) !important;
+  box-shadow: none !important;
+}
+
+.topbar-split-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+}
+
+.topbar-split-slot {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  border: 1px solid var(--line, #dce2e5);
+  background: #ffffff;
+}
+
+.topbar-split-slot.is-focused {
+  border-color: var(--accent);
+}
+
+.topbar-split-slot.is-right.is-focused {
+  border-color: #0284c7;
+}
+
+.topbar-split-slot-label {
+  height: 22px !important;
+  min-width: 0 !important;
+  padding: 0 6px !important;
+  border: 0 !important;
+  border-right: 1px solid var(--line, #e4e7ea) !important;
+  font: 700 10px/1 var(--mono) !important;
+  color: #64748b !important;
+  background: #f8fafc !important;
+  cursor: pointer;
+}
+
+.topbar-split-slot.is-focused .topbar-split-slot-label {
+  color: var(--accent) !important;
+  background: rgba(47, 93, 98, 0.1) !important;
+}
+
+.topbar-split-slot.is-right.is-focused .topbar-split-slot-label {
+  color: #0284c7 !important;
+  background: rgba(2, 132, 199, 0.1) !important;
+}
+
+.topbar-split-select {
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink, #1e293b);
+  font: 600 11px var(--ui-font);
+  outline: none;
+  cursor: pointer;
+}
+
+.topbar-split-action-btn {
+  height: 24px !important;
+  min-width: 24px !important;
+  padding: 0 6px !important;
+  border: 1px solid var(--line, #dce2e5) !important;
+  background: #ffffff !important;
+  color: #52606d !important;
+  font-size: 11px !important;
+}
+
+.topbar-split-action-btn:hover {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+}
+
+.app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
+  .workspace-switcher
+  button.is-split-secondary {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
+  .workspace-split-tag.is-right {
+  color: var(--accent);
+}
+
+.app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
+  .topbar-split-toggle-btn,
+.app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
+  .topbar-split-slot,
+.app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
+  .topbar-split-action-btn {
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: #cbd5e1 !important;
+}
+
+.app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
+  .topbar-split-slot-label {
+  border-right-color: rgba(255, 255, 255, 0.12) !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  color: #94a3b8 !important;
+}
+
+.app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
+  .topbar-split-select {
+  color: #e2e8f0;
+  background: #1a2228;
+}
+@media (max-width: 1100px) {
+  .app-shell.is-reader-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows:
+      52px
+      minmax(180px, var(--reader-split-narrow-size, 42%))
+      8px
+      minmax(180px, 1fr)
+      29px;
+  }
+  .app-shell.is-reader-split > .ebook-workspace-stage {
+    grid-column: 1;
+    grid-row: 2;
+    border-right: 0;
+    border-bottom: 0;
+  }
+  .app-shell.is-reader-split > .reader-split-divider {
+    grid-column: 1;
+    grid-row: 3;
+    cursor: row-resize;
+  }
+  .app-shell.is-reader-split > .reader-split-divider::after {
+    top: 2px;
+    left: 50%;
+    width: 44px;
+    height: 4px;
+    border: 0;
+    border-top: 1px solid var(--muted);
+    border-bottom: 1px solid var(--muted);
+    transform: translateX(-50%);
+  }
+  .app-shell.is-reader-split > .workspace:not(.is-source-collapsed) {
+    grid-column: 1;
+    grid-row: 4;
+    grid-template-columns: minmax(210px, 0.78fr) minmax(0, 1fr) !important;
+  }
+  .app-shell.is-reader-split > .workspace.is-source-collapsed {
+    grid-column: 1;
+    grid-row: 4;
+  }
+  .app-shell.is-reader-split > .statusbar {
+    grid-row: 5;
+  }
+}

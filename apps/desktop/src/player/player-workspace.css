@@ -9,15 +9,15 @@
 }
 
 .player-workspace-stage {
-  --player-bg: #f4f6f7;
+  --player-bg: #f7f8fa;
   --player-panel: #fff;
-  --player-panel-alt: #f7f9fa;
-  --player-line: #e1e6e9;
-  --player-line-strong: #cfd7db;
-  --player-ink: #253039;
-  --player-muted: #6b7882;
-  --player-accent: #d9573b;
-  --player-accent-soft: #fbece8;
+  --player-panel-alt: #f1f5f9;
+  --player-line: #cbd5e1;
+  --player-line-strong: #94a3b8;
+  --player-ink: #0f172a;
+  --player-muted: #475569;
+  --player-accent: #2f5d62;
+  --player-accent-soft: #c7f2e3;
   --player-hover: #eef2f4;
   --player-danger: #b3362b;
   --player-scrollbar-slider: rgba(0, 0, 0, 0.2);
@@ -33,15 +33,15 @@
   font-family: var(--ui-font);
 }
 .app-shell[data-theme='dark'] .player-workspace-stage {
-  --player-bg: #1a2025;
-  --player-panel: #20282d;
-  --player-panel-alt: #1c2327;
-  --player-line: #30383f;
-  --player-line-strong: #3b454c;
-  --player-ink: #dce3e8;
-  --player-muted: #9aa6ae;
-  --player-accent: #df735b;
-  --player-accent-soft: #3a2a27;
+  --player-bg: #16383c;
+  --player-panel: #1e464b;
+  --player-panel-alt: #24555a;
+  --player-line: #2a5558;
+  --player-line-strong: #5ba7a0;
+  --player-ink: #f2fff9;
+  --player-muted: #8fb8b4;
+  --player-accent: #8fd9c4;
+  --player-accent-soft: rgba(143, 217, 196, 0.16);
   --player-hover: #273036;
   --player-danger: #f07a6c;
   --player-scrollbar-slider: rgba(255, 255, 255, 0.22);
@@ -733,8 +733,8 @@
 }
 
 .player-course-intro.is-empty:hover {
-  border-color: var(--player-accent, #df735b);
-  background: rgba(223, 115, 91, 0.05);
+  border-color: var(--player-accent, #8fd9c4);
+  background: rgba(143, 217, 196, 0.05);
 }
 
 .player-course-intro-empty-label {
@@ -744,17 +744,17 @@
 }
 
 .player-course-intro.is-empty:hover .player-course-intro-empty-label {
-  color: var(--player-accent, #df735b);
+  color: var(--player-accent, #8fd9c4);
 }
 
 .player-course-intro.is-saved {
   padding: 12px 16px;
-  border-left: 3px solid var(--player-accent, #df735b);
+  border-left: 3px solid var(--player-accent, #8fd9c4);
 }
 
 .player-course-intro.is-editing {
   padding: 14px 16px;
-  border-color: var(--player-accent, #df735b);
+  border-color: var(--player-accent, #8fd9c4);
 }
 
 .player-course-intro-head {
@@ -770,7 +770,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  color: var(--player-accent, #df735b);
+  color: var(--player-accent, #8fd9c4);
 }
 
 .player-course-intro-hint {
@@ -832,7 +832,7 @@
 
 .player-course-intro-input:focus {
   outline: none;
-  border-color: var(--player-accent, #df735b);
+  border-color: var(--player-accent, #8fd9c4);
 }
 
 .player-course-intro-actions {
@@ -1395,7 +1395,7 @@
 .player-queue-toggle-btn:hover {
   border-color: var(--player-accent);
   color: var(--player-accent);
-  background: rgba(223, 115, 91, 0.08);
+  background: rgba(143, 217, 196, 0.08);
 }
 .player-queue-toggle-btn.is-collapsed {
   margin: 0 auto;
@@ -1491,16 +1491,16 @@
   color: var(--player-accent);
 }
 .player-video-notes-context button.player-save-knowledge-btn {
-  background: rgba(217, 87, 59, 0.14);
-  border-color: rgba(217, 87, 59, 0.45);
+  background: rgba(47, 93, 98, 0.14);
+  border-color: rgba(47, 93, 98, 0.45);
   color: #f28b73;
   font-weight: 600;
   border-radius: 2px;
 }
 .player-video-notes-context
   button.player-save-knowledge-btn:hover:not(:disabled) {
-  background: rgba(217, 87, 59, 0.25);
-  border-color: #d9573b;
+  background: rgba(47, 93, 98, 0.25);
+  border-color: #2f5d62;
   color: #ffffff;
 }
 .player-video-notes-context button.player-save-knowledge-btn:disabled {
@@ -1654,8 +1654,8 @@
 }
 .player-watch-tab.is-active {
   color: var(--player-accent);
-  background: rgba(223, 115, 91, 0.12);
-  border-color: rgba(223, 115, 91, 0.3);
+  background: rgba(143, 217, 196, 0.12);
+  border-color: rgba(143, 217, 196, 0.3);
   font-weight: 600;
 }
 .player-watch-tab.is-static {
@@ -1943,8 +1943,8 @@
 
 .player-transcript-btn.is-active {
   color: var(--player-accent);
-  background: rgba(223, 115, 91, 0.12);
-  border-color: rgba(223, 115, 91, 0.35);
+  background: rgba(143, 217, 196, 0.12);
+  border-color: rgba(143, 217, 196, 0.35);
   font-weight: 600;
 }
 
@@ -1983,19 +1983,19 @@
 
 .player-transcript-tool-icon.is-export:not(:disabled) {
   color: #ffb093;
-  border-color: rgba(223, 115, 91, 0.36);
-  background: rgba(223, 115, 91, 0.08);
+  border-color: rgba(143, 217, 196, 0.36);
+  background: rgba(143, 217, 196, 0.08);
 }
 
 .player-transcript-tool-icon.is-export:hover:not(:disabled) {
   color: #fff;
   border-color: var(--player-accent);
-  background: rgba(223, 115, 91, 0.22);
+  background: rgba(143, 217, 196, 0.22);
 }
 
 .player-transcript-tool-icon.is-active {
   color: #ff9d79;
-  background: rgba(223, 115, 91, 0.15);
+  background: rgba(143, 217, 196, 0.15);
   border-color: var(--player-accent);
   font-weight: 600;
 }
@@ -2129,8 +2129,8 @@
 }
 
 .player-transcript-cue.is-active {
-  background: rgba(223, 115, 91, 0.09);
-  border-color: rgba(223, 115, 91, 0.3);
+  background: rgba(143, 217, 196, 0.09);
+  border-color: rgba(143, 217, 196, 0.3);
   box-shadow: inset 2px 0 0 var(--player-accent);
 }
 
@@ -2236,9 +2236,9 @@
   flex: none;
   height: 24px;
   padding: 0 10px;
-  border: 1px solid rgba(223, 115, 91, 0.45);
+  border: 1px solid rgba(143, 217, 196, 0.45);
   border-radius: 3px;
-  background: rgba(223, 115, 91, 0.16);
+  background: rgba(143, 217, 196, 0.16);
   color: #ffb89e;
   font: inherit;
   font-size: 11.5px;
@@ -2250,7 +2250,7 @@
     color 0.14s ease;
 }
 .player-toast-action:hover {
-  background: rgba(223, 115, 91, 0.28);
+  background: rgba(143, 217, 196, 0.28);
   border-color: var(--player-accent);
   color: #fff;
 }
@@ -2420,7 +2420,7 @@
 .player-sidebar-collapse-btn:hover {
   border-color: var(--player-accent);
   color: var(--player-accent);
-  background: rgba(223, 115, 91, 0.08);
+  background: rgba(143, 217, 196, 0.08);
 }
 
 .player-sidebar-collapse-btn.is-collapsed {

@@ -40,6 +40,27 @@ function inlineKatexFontsCss(): string {
   });
 }
 
+function readCssWithImports(
+  filePath: string,
+  visited = new Set<string>(),
+): { css: string; files: string[] } {
+  const abs = resolve(filePath);
+  if (visited.has(abs)) return { css: '', files: [] };
+  visited.add(abs);
+  const files = [abs];
+  const raw = readFileSync(abs, 'utf8');
+  const dir = dirname(abs);
+  const expanded = raw.replace(
+    /@import\s+['"](\.[^'"]+\.css)['"]\s*;/g,
+    (_match, rel: string) => {
+      const child = readCssWithImports(join(dir, rel), visited);
+      files.push(...child.files);
+      return child.css;
+    },
+  );
+  return { css: expanded, files };
+}
+
 function seamindOfflineViewerPlugin(): Plugin {
   let cachedModuleCode: string | null = null;
   let devServer: ViteDevServer | null = null;
@@ -130,14 +151,18 @@ function seamindOfflineViewerPlugin(): Plugin {
       },
     });
     const viewerScript = bundled.outputFiles[0]?.text ?? '';
+    const expandedStyles = readCssWithImports(
+      join(desktopRoot, 'src/styles.css'),
+    );
+    const stylesCss = expandedStyles.css;
     updateWatchedFiles([
       ...offlineStyleFiles,
+      ...expandedStyles.files,
       ...Object.keys(bundled.metafile.inputs)
         .filter((input) => !input.includes('node_modules'))
         .map((input) => resolve(repoRoot, input)),
     ]);
 
-    const stylesCss = readFileSync(join(desktopRoot, 'src/styles.css'), 'utf8');
     const extendedCss = readFileSync(
       join(desktopRoot, 'src/themes-extended.css'),
       'utf8',

@@ -381,8 +381,8 @@
 }
 
 .lp-btn:hover:not(:disabled) {
-  border-color: var(--lp-accent, var(--player-accent, #df735b));
-  color: var(--lp-accent, var(--player-accent, #df735b));
+  border-color: var(--lp-accent, var(--player-accent, #8fd9c4));
+  color: var(--lp-accent, var(--player-accent, #8fd9c4));
 }
 
 .lp-btn:disabled {
@@ -391,15 +391,15 @@
 }
 
 .lp-btn.is-primary {
-  border-color: var(--player-accent, var(--accent, #d9573b));
-  background: var(--player-accent, var(--accent, #d9573b));
+  border-color: var(--player-accent, var(--accent, #2f5d62));
+  background: var(--player-accent, var(--accent, #2f5d62));
   color: #fff;
   font-weight: 600;
 }
 
 .lp-btn.is-primary:hover:not(:disabled) {
-  border-color: var(--player-accent, var(--accent, #d9573b));
-  background: var(--player-accent, var(--accent, #d9573b));
+  border-color: var(--player-accent, var(--accent, #2f5d62));
+  background: var(--player-accent, var(--accent, #2f5d62));
   filter: brightness(1.08);
   color: #fff;
 }
@@ -1137,8 +1137,8 @@
 }
 
 .lp-proposal-modal {
-  --lp-accent: var(--player-accent, #df735b);
-  --lp-accent-soft: rgba(223, 115, 91, 0.16);
+  --lp-accent: var(--player-accent, #8fd9c4);
+  --lp-accent-soft: rgba(143, 217, 196, 0.16);
   --lp-border-strong: var(--player-line-strong, #3a444c);
   --lp-border: var(--player-line, #2c363e);
   --lp-card: var(--player-panel, #20282d);
@@ -1179,8 +1179,8 @@
   gap: 4px;
   padding: 2px 8px;
   border-radius: 4px;
-  background: var(--lp-accent-soft, rgba(223, 115, 91, 0.16));
-  color: var(--lp-accent, #df735b);
+  background: var(--lp-accent-soft, rgba(143, 217, 196, 0.16));
+  color: var(--lp-accent, #8fd9c4);
   font-size: 11px;
   font-weight: 600;
 }
@@ -1198,7 +1198,7 @@
 
 .lp-proposal-rationale {
   padding: 10px 12px;
-  border-left: 3px solid var(--lp-accent, #df735b);
+  border-left: 3px solid var(--lp-accent, #8fd9c4);
   background: var(--player-panel-alt, rgba(128, 128, 128, 0.08));
   font-size: 12.5px;
   line-height: 1.55;
@@ -1223,8 +1223,8 @@
 }
 
 .lp-proposal-item.is-stage {
-  background: var(--player-accent-soft, rgba(223, 115, 91, 0.1));
-  border-color: var(--lp-accent, #df735b);
+  background: var(--player-accent-soft, rgba(143, 217, 196, 0.1));
+  border-color: var(--lp-accent, #8fd9c4);
   font-weight: 600;
 }
 
@@ -1281,8 +1281,8 @@
   margin-top: 14px;
   padding: 14px 18px;
   border-radius: 8px;
-  border: 1px solid var(--player-accent, #df735b);
-  background: var(--player-accent-soft, rgba(223, 115, 91, 0.1));
+  border: 1px solid var(--player-accent, #8fd9c4);
+  background: var(--player-accent-soft, rgba(143, 217, 196, 0.1));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1340,8 +1340,8 @@
 }
 
 .vpick-tab.is-active {
-  color: var(--player-accent, #df735b);
-  border-bottom-color: var(--player-accent, #df735b);
+  color: var(--player-accent, #8fd9c4);
+  border-bottom-color: var(--player-accent, #8fd9c4);
   font-weight: 600;
 }
 
@@ -1389,9 +1389,9 @@
 }
 
 .vpick-cat-pill.is-active {
-  background: var(--player-accent-soft, rgba(223, 115, 91, 0.15));
-  border-color: var(--player-accent, #df735b);
-  color: var(--player-accent, #df735b);
+  background: var(--player-accent-soft, rgba(143, 217, 196, 0.15));
+  border-color: var(--player-accent, #8fd9c4);
+  color: var(--player-accent, #8fd9c4);
   font-weight: 600;
 }
 
@@ -1465,12 +1465,12 @@
 }
 
 .vpick-card.is-checked {
-  border-color: var(--player-accent, #df735b);
-  background: var(--player-accent-soft, rgba(223, 115, 91, 0.12));
+  border-color: var(--player-accent, #8fd9c4);
+  background: var(--player-accent-soft, rgba(143, 217, 196, 0.12));
 }
 
 .vpick-checkbox {
-  accent-color: var(--player-accent, #df735b);
+  accent-color: var(--player-accent, #8fd9c4);
   cursor: pointer;
 }
 
@@ -1562,7 +1562,7 @@
 }
 
 .lp-cat-import-card:hover {
-  border-color: var(--player-accent, #df735b);
+  border-color: var(--player-accent, #8fd9c4);
   transform: translateY(-1px);
 }
 
@@ -1613,9 +1613,9 @@
 }
 
 .lp-prereq-pill.is-selected {
-  border-color: var(--player-accent, #df735b);
-  background: var(--player-accent-soft, rgba(223, 115, 91, 0.14));
-  color: var(--player-accent, #df735b);
+  border-color: var(--player-accent, #8fd9c4);
+  background: var(--player-accent-soft, rgba(143, 217, 196, 0.14));
+  color: var(--player-accent, #8fd9c4);
   font-weight: 600;
 }
 
@@ -2845,7 +2845,7 @@
 }
 
 .lp-star-vcard-thumb-btn:hover .lp-star-vcard-play-pill {
-  background: #df735b;
+  background: #8fd9c4;
   border-color: #f59e0b;
   color: #fff;
 }
@@ -3761,15 +3761,15 @@
    that prefers it stays white when the shell theme changes. */
 .lp-studio .lp-btn.is-primary,
 .lp-workspace .lp-continue-btn {
-  border-color: var(--player-accent, var(--accent, #d9573b));
-  background: var(--player-accent, var(--accent, #d9573b));
+  border-color: var(--player-accent, var(--accent, #2f5d62));
+  background: var(--player-accent, var(--accent, #2f5d62));
   color: #fff;
 }
 
 .lp-studio .lp-btn.is-primary:hover:not(:disabled),
 .lp-workspace .lp-continue-btn:hover:not(:disabled) {
-  border-color: var(--player-accent, var(--accent, #d9573b));
-  background: var(--player-accent, var(--accent, #d9573b));
+  border-color: var(--player-accent, var(--accent, #2f5d62));
+  background: var(--player-accent, var(--accent, #2f5d62));
   color: #fff;
   filter: brightness(1.08);
 }

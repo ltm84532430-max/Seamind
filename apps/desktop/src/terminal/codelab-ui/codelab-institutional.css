@@ -19,10 +19,10 @@
   --cl-ink: #0f172a;
   --cl-ink-secondary: #334155;
   --cl-muted: #64748b;
-  --cl-accent: #2563eb;
-  --cl-accent-hover: #1d4ed8;
-  --cl-accent-soft: rgba(37, 99, 235, 0.08);
-  --cl-accent-border: rgba(37, 99, 235, 0.34);
+  --cl-accent: #2f5d62;
+  --cl-accent-hover: #245155;
+  --cl-accent-soft: rgba(47, 93, 98, 0.1);
+  --cl-accent-border: rgba(47, 93, 98, 0.34);
   --cl-success: #16805a;
   --cl-warning: #b45309;
   --cl-warning-soft: rgba(180, 83, 9, 0.09);
@@ -38,23 +38,23 @@
 
 .app-shell[data-theme='dark'] .terminal-workspace,
 .app-shell[data-theme='dark'] .codelab-root {
-  --cl-topbar-bg: #0b0f15;
-  --cl-canvas: #0d1117;
-  --cl-sheet: #141a22;
-  --cl-chrome: #18202a;
-  --cl-chrome-elev: #1d2632;
+  --cl-topbar-bg: #16383c;
+  --cl-canvas: #1a3330;
+  --cl-sheet: #1e464b;
+  --cl-chrome: #24555a;
+  --cl-chrome-elev: #2c6266;
   --cl-hover: #1f2937;
   --cl-active: #273445;
   --cl-hairline: rgba(226, 232, 240, 0.08);
   --cl-border: rgba(226, 232, 240, 0.13);
   --cl-border-strong: rgba(226, 232, 240, 0.22);
-  --cl-ink: #e6edf3;
-  --cl-ink-secondary: #c2cedb;
-  --cl-muted: #8b98a8;
-  --cl-accent: #60a5fa;
-  --cl-accent-hover: #3b82f6;
-  --cl-accent-soft: rgba(96, 165, 250, 0.13);
-  --cl-accent-border: rgba(96, 165, 250, 0.38);
+  --cl-ink: #f2fff9;
+  --cl-ink-secondary: #c7f2e3;
+  --cl-muted: #8fb8b4;
+  --cl-accent: #8fd9c4;
+  --cl-accent-hover: #c7f2e3;
+  --cl-accent-soft: rgba(143, 217, 196, 0.16);
+  --cl-accent-border: rgba(143, 217, 196, 0.4);
   --cl-success: #34d399;
   --cl-warning: #fbbf24;
   --cl-warning-soft: rgba(251, 191, 36, 0.12);
@@ -67,11 +67,11 @@
 
 .app-shell[data-theme='navy'] .terminal-workspace,
 .app-shell[data-theme='navy'] .codelab-root {
-  --cl-topbar-bg: #07101f;
-  --cl-canvas: #091324;
-  --cl-sheet: #101d34;
-  --cl-chrome: #142440;
-  --cl-chrome-elev: #1a2d4f;
+  --cl-topbar-bg: #0a1a4a;
+  --cl-canvas: #0e2452;
+  --cl-sheet: #102456;
+  --cl-chrome: #16305f;
+  --cl-chrome-elev: #1e3a6e;
   --cl-hover: #1c3156;
   --cl-active: #233c68;
   --cl-hairline: rgba(148, 190, 255, 0.1);
@@ -80,10 +80,10 @@
   --cl-ink: #e5effd;
   --cl-ink-secondary: #bfd4f2;
   --cl-muted: #86a4cc;
-  --cl-accent: #60a5fa;
-  --cl-accent-hover: #3b82f6;
-  --cl-accent-soft: rgba(96, 165, 250, 0.15);
-  --cl-accent-border: rgba(96, 165, 250, 0.42);
+  --cl-accent: #2abfd8;
+  --cl-accent-hover: #7fd4f5;
+  --cl-accent-soft: rgba(42, 191, 216, 0.16);
+  --cl-accent-border: rgba(42, 191, 216, 0.42);
   --cl-success: #34d399;
   --cl-warning: #fbbf24;
   --cl-warning-soft: rgba(251, 191, 36, 0.14);
@@ -95,11 +95,11 @@
 
 .app-shell[data-theme='purple'] .terminal-workspace,
 .app-shell[data-theme='purple'] .codelab-root {
-  --cl-topbar-bg: #0e091b;
-  --cl-canvas: #120c20;
-  --cl-sheet: #1a122d;
-  --cl-chrome: #211738;
-  --cl-chrome-elev: #281d44;
+  --cl-topbar-bg: #140e2e;
+  --cl-canvas: #1a1444;
+  --cl-sheet: #1c1540;
+  --cl-chrome: #261c52;
+  --cl-chrome-elev: #3a2c6e;
   --cl-hover: #2d214c;
   --cl-active: #37285c;
   --cl-hairline: rgba(216, 188, 255, 0.1);
@@ -108,10 +108,10 @@
   --cl-ink: #f1eaff;
   --cl-ink-secondary: #d5c4f5;
   --cl-muted: #a691c9;
-  --cl-accent: #7aa7ff;
-  --cl-accent-hover: #5b8ef7;
-  --cl-accent-soft: rgba(122, 167, 255, 0.15);
-  --cl-accent-border: rgba(122, 167, 255, 0.42);
+  --cl-accent: #b49cff;
+  --cl-accent-hover: #d4c4ff;
+  --cl-accent-soft: rgba(180, 156, 255, 0.16);
+  --cl-accent-border: rgba(180, 156, 255, 0.42);
   --cl-success: #34d399;
   --cl-warning: #fbbf24;
   --cl-warning-soft: rgba(251, 191, 36, 0.14);
@@ -1480,17 +1480,17 @@
 .app-shell[data-theme='dark'] .cl-ablock-btn.is-primary,
 .app-shell[data-theme='navy'] .cl-ablock-btn.is-primary,
 .app-shell[data-theme='purple'] .cl-ablock-btn.is-primary {
-  border-color: #2563eb;
-  background: #2563eb;
-  color: #ffffff;
+  border-color: var(--cl-accent);
+  background: var(--cl-accent);
+  color: #102018;
 }
 
 .app-shell[data-theme='dark'] .cl-ablock-btn.is-primary:hover:not(:disabled),
 .app-shell[data-theme='navy'] .cl-ablock-btn.is-primary:hover:not(:disabled),
 .app-shell[data-theme='purple'] .cl-ablock-btn.is-primary:hover:not(:disabled) {
-  border-color: #3b82f6;
-  background: #3b82f6;
-  color: #ffffff;
+  border-color: var(--cl-accent-hover);
+  background: var(--cl-accent-hover);
+  color: #102018;
 }
 
 /* Row 1: Recessed Institutional Notebook Tab Strip */
@@ -2046,9 +2046,9 @@
   .codelab-root
   .codelab-toolbar
   .codelab-tool-btn.is-primary {
-  border-color: #2563eb;
-  background: #2563eb;
-  color: #ffffff;
+  border-color: var(--cl-accent);
+  background: var(--cl-accent);
+  color: #102018;
 }
 
 .app-shell[data-theme='dark']
@@ -2063,9 +2063,9 @@
   .codelab-root
   .codelab-toolbar
   .codelab-tool-btn.is-primary:hover:not(:disabled) {
-  border-color: #3b82f6;
-  background: #3b82f6;
-  color: #ffffff;
+  border-color: var(--cl-accent-hover);
+  background: var(--cl-accent-hover);
+  color: #102018;
 }
 
 .codelab-root .codelab-toolbar .codelab-tool-btn.is-active {

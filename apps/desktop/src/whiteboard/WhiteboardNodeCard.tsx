@@ -34,7 +34,7 @@ interface WhiteboardNodeCardProps {
   selected: boolean;
   focusedPulse: boolean;
   autoFocusEdit?: boolean;
-  editRequest?: { id: number; target: 'title' | 'new-field' };
+  editRequest?: { id: number; target: 'title' | 'new-field' | 'memo-title' };
   onFinishEdit: () => void;
   childCount: number;
   onToggleCollapse: (nodeId: string) => void;
@@ -44,6 +44,7 @@ interface WhiteboardNodeCardProps {
   onSelectNode: (nodeId: string, additive: boolean) => void;
   onCreateChild?: (nodeId: string) => void;
   onCreateSibling?: (nodeId: string) => void;
+  onAttachMemo?: (nodeId: string) => void;
   onUpdateNode: (
     nodeId: string,
     patch: Partial<WhiteboardNode>,
@@ -216,6 +217,7 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
   onSelectNode,
   onCreateChild,
   onCreateSibling,
+  onAttachMemo,
   onUpdateNode,
   onSyncNodeSize,
   onStartConnect,
@@ -227,9 +229,13 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
   const [wikiMenuIndex, setWikiMenuIndex] = useState(0);
   const [editingRefTitle, setEditingRefTitle] = useState(false);
   const [editingNote, setEditingNote] = useState(false);
+  const [editingMemo, setEditingMemo] = useState(false);
+  const [showMemoTitle, setShowMemoTitle] = useState(false);
   const [showEmptyFields, setShowEmptyFields] = useState(false);
   const scalerRef = useRef<HTMLDivElement | null>(null);
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const memoTitleRef = useRef<HTMLTextAreaElement | null>(null);
+  const memoBodyRef = useRef<HTMLTextAreaElement | null>(null);
   const fieldTitleRef = useRef<HTMLTextAreaElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const refTitleRef = useRef<HTMLInputElement | null>(null);
@@ -237,11 +243,14 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
   const measureRef = useRef<HTMLDivElement | null>(null);
 
   const visual: WhiteboardNodeVisual =
-    node.visual ?? (node.type === 'field' ? 'box' : 'branch');
+    node.visual ??
+    (node.type === 'field' || node.type === 'memo' ? 'box' : 'branch');
   const scale =
     node.type === 'group' ? 1 : Math.max(0.45, Math.min(3, node.scale ?? 1));
   const framed = visual === 'box' || visual === 'branch';
   const logicalWidth = Math.max(18, (node.width - (framed ? 2 : 0)) / scale);
+  const hasMemoTitle =
+    node.type === 'memo' && (Boolean(node.title) || showMemoTitle);
   const visibleFields = (node.fields ?? []).filter(
     (row) => showEmptyFields || row.key || row.value,
   );
@@ -252,33 +261,46 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
     if (node.type === 'note' && noteInputRef.current) {
       setEditingNote(true);
       noteInputRef.current.focus();
+    } else if (node.type === 'memo' && memoBodyRef.current) {
+      setEditingMemo(true);
+      memoBodyRef.current.focus();
     } else if (node.type === 'field' && fieldTitleRef.current) {
       fieldTitleRef.current.focus();
     }
   }, [autoFocusEdit, node.type]);
 
   useLayoutEffect(() => {
-    if (!selected) setEditingNote(false);
-  }, [selected]);
+    if (!selected) {
+      setEditingNote(false);
+      setEditingMemo(false);
+      if (!node.title.trim()) setShowMemoTitle(false);
+    }
+  }, [selected, node.title]);
 
   useLayoutEffect(() => {
     if (!editRequest) return;
     if (editRequest.target === 'new-field') setShowEmptyFields(true);
+    if (editRequest.target === 'memo-title') setShowMemoTitle(true);
     if (node.type === 'ref') setEditingRefTitle(true);
     if (node.type === 'note') setEditingNote(true);
+    if (node.type === 'memo') setEditingMemo(true);
     const frame = window.requestAnimationFrame(() => {
       const target =
         editRequest.target === 'new-field'
           ? scalerRef.current?.querySelector<HTMLTextAreaElement>(
               '.wb-field-row:last-child .wb-field-key',
             )
-          : node.type === 'note'
-            ? noteInputRef.current
-            : node.type === 'field'
-              ? fieldTitleRef.current
-              : node.type === 'ref'
-                ? refTitleRef.current
-                : groupTitleRef.current;
+          : editRequest.target === 'memo-title'
+            ? memoTitleRef.current
+            : node.type === 'note'
+              ? noteInputRef.current
+              : node.type === 'memo'
+                ? memoBodyRef.current
+                : node.type === 'field'
+                  ? fieldTitleRef.current
+                  : node.type === 'ref'
+                    ? refTitleRef.current
+                    : groupTitleRef.current;
       target?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
@@ -313,6 +335,9 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
             ?.offsetWidth ?? 0,
         keys: widths('[data-measure-key]'),
         values: widths('[data-measure-value]'),
+        body:
+          measure.querySelector<HTMLElement>('[data-measure-memo]')
+            ?.offsetWidth ?? 0,
         refExtra:
           53 +
           (node.entityRef?.kind === 'video' &&
@@ -353,6 +378,7 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
     scale,
     logicalWidth,
     combinedNoteValue,
+    hasMemoTitle,
     showEmptyFields,
     onSyncNodeSize,
   ]);
@@ -362,10 +388,22 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
     if (activeWikiTarget === '__note__') {
       return detectOpenWikilinkQuery(combinedNoteValue);
     }
+    if (activeWikiTarget === '__memo_title__') {
+      return detectOpenWikilinkQuery(node.title);
+    }
+    if (activeWikiTarget === '__memo_body__') {
+      return detectOpenWikilinkQuery(node.markdown ?? '');
+    }
     const row = node.fields?.find((r) => r.id === activeWikiTarget);
     if (!row) return null;
     return detectOpenWikilinkQuery(row.value);
-  }, [activeWikiTarget, combinedNoteValue, node.fields]);
+  }, [
+    activeWikiTarget,
+    combinedNoteValue,
+    node.fields,
+    node.markdown,
+    node.title,
+  ]);
 
   const filteredSuggestions = useMemo(() => {
     if (activeWikiQuery === null) return [];
@@ -387,6 +425,17 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
         ? parseInlineEntityRefs(combinedNoteValue, suggestions)
         : [],
     [combinedNoteValue, node.type, suggestions],
+  );
+
+  const memoInlineRefs = useMemo(
+    () =>
+      node.type === 'memo'
+        ? parseInlineEntityRefs(
+            `${node.title}\n${node.markdown ?? ''}`,
+            suggestions,
+          )
+        : [],
+    [node.markdown, node.title, node.type, suggestions],
   );
 
   const handleNoteTextChange = (next: string) => {
@@ -440,6 +489,17 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
       handleNoteTextChange(
         applyWikilinkInsertion(combinedNoteValue, suggestion.insertText),
       );
+    } else if (targetId === '__memo_title__') {
+      onUpdateNode(node.id, {
+        title: applyWikilinkInsertion(node.title, suggestion.insertText),
+      });
+    } else if (targetId === '__memo_body__') {
+      onUpdateNode(node.id, {
+        markdown: applyWikilinkInsertion(
+          node.markdown ?? '',
+          suggestion.insertText,
+        ),
+      });
     } else {
       const target = (node.fields ?? []).find((r) => r.id === targetId);
       if (target) {
@@ -853,13 +913,216 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
           </div>
         </div>
       )}
+
+      {/* 5. Memo / Remark Card: soft tinted callout with left accent bar, optional title + multiline body */}
+      {node.type === 'memo' && (
+        <div
+          className="wb-memo-card"
+          onPointerDown={(e) => onPointerDownNode(e, node)}
+        >
+          {hasMemoTitle && (
+            <div className="wb-memo-head">
+              <PixelTextarea
+                inputRef={memoTitleRef}
+                className="wb-memo-title-input"
+                value={node.title}
+                measureText={node.title || '标题'}
+                placeholder="标题"
+                readOnly={!editingMemo}
+                tabIndex={editingMemo ? 0 : -1}
+                aria-label="备注标题"
+                onPointerDown={(e) => {
+                  if (editingMemo) e.stopPropagation();
+                }}
+                onFocus={() => {
+                  onBeginEdit();
+                  setEditingMemo(true);
+                  setActiveWikiTarget('__memo_title__');
+                  setWikiMenuIndex(0);
+                }}
+                onBlur={() => {
+                  setActiveWikiTarget((curr) =>
+                    curr === '__memo_title__' ? null : curr,
+                  );
+                }}
+                onChange={(e) => {
+                  onUpdateNode(node.id, { title: e.target.value });
+                  setActiveWikiTarget('__memo_title__');
+                  setWikiMenuIndex(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  const menuOpen =
+                    activeWikiTarget === '__memo_title__' &&
+                    activeWikiQuery !== null &&
+                    filteredSuggestions.length > 0;
+                  if (menuOpen) {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setWikiMenuIndex(
+                        (i) => (i + 1) % filteredSuggestions.length,
+                      );
+                      return;
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setWikiMenuIndex(
+                        (i) =>
+                          (i - 1 + filteredSuggestions.length) %
+                          filteredSuggestions.length,
+                      );
+                      return;
+                    }
+                    if (e.key === 'Enter' || e.key === 'Tab') {
+                      e.preventDefault();
+                      const chosen =
+                        filteredSuggestions[wikiMenuIndex] ??
+                        filteredSuggestions[0];
+                      if (chosen) {
+                        handlePickSuggestion('__memo_title__', chosen);
+                      }
+                      return;
+                    }
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setActiveWikiTarget(null);
+                      return;
+                    }
+                  }
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    memoBodyRef.current?.focus();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditingMemo(false);
+                    e.currentTarget.blur();
+                    onFinishEdit();
+                  }
+                }}
+              />
+              {renderWikiMenu('__memo_title__')}
+            </div>
+          )}
+          <div className="wb-memo-body">
+            <PixelTextarea
+              inputRef={memoBodyRef}
+              className="wb-memo-body-input"
+              value={node.markdown ?? ''}
+              measureText={node.markdown || '备注'}
+              placeholder="备注"
+              readOnly={!editingMemo}
+              tabIndex={editingMemo ? 0 : -1}
+              aria-label="备注内容"
+              onPointerDown={(e) => {
+                if (editingMemo) e.stopPropagation();
+              }}
+              onFocus={() => {
+                onBeginEdit();
+                setEditingMemo(true);
+                setActiveWikiTarget('__memo_body__');
+                setWikiMenuIndex(0);
+              }}
+              onBlur={() => {
+                setActiveWikiTarget((curr) =>
+                  curr === '__memo_body__' ? null : curr,
+                );
+                window.requestAnimationFrame(() => {
+                  if (!rootRef.current?.contains(document.activeElement)) {
+                    setEditingMemo(false);
+                  }
+                });
+              }}
+              onChange={(e) => {
+                onUpdateNode(node.id, { markdown: e.target.value });
+                setActiveWikiTarget('__memo_body__');
+                setWikiMenuIndex(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                const menuOpen =
+                  activeWikiTarget === '__memo_body__' &&
+                  activeWikiQuery !== null &&
+                  filteredSuggestions.length > 0;
+                if (menuOpen) {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setWikiMenuIndex(
+                      (i) => (i + 1) % filteredSuggestions.length,
+                    );
+                    return;
+                  }
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setWikiMenuIndex(
+                      (i) =>
+                        (i - 1 + filteredSuggestions.length) %
+                        filteredSuggestions.length,
+                    );
+                    return;
+                  }
+                  if (e.key === 'Enter' || e.key === 'Tab') {
+                    e.preventDefault();
+                    const chosen =
+                      filteredSuggestions[wikiMenuIndex] ??
+                      filteredSuggestions[0];
+                    if (chosen) handlePickSuggestion('__memo_body__', chosen);
+                    return;
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setActiveWikiTarget(null);
+                    return;
+                  }
+                }
+                if (
+                  e.key === 'Escape' ||
+                  ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
+                ) {
+                  e.preventDefault();
+                  setEditingMemo(false);
+                  e.currentTarget.blur();
+                  onFinishEdit();
+                }
+              }}
+            />
+            {renderWikiMenu('__memo_body__')}
+            {memoInlineRefs.length > 0 && (
+              <div
+                className="wb-inline-chips"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                {memoInlineRefs.map((ref) => {
+                  const ts = formatVideoTimestamp(ref.startSeconds);
+                  return (
+                    <button
+                      key={`${ref.kind}-${ref.targetRef}-${ref.startSeconds ?? 0}`}
+                      type="button"
+                      className="wb-link-chip"
+                      title={`分屏打开 ${ref.label}`}
+                      onClick={() => onOpenEntityRef(ref)}
+                    >
+                      <IconLink size={11} />
+                      <span className="wb-link-chip-text">
+                        {ref.label}
+                        {ts ? ` ${ts}` : ''}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </>
   );
+
+  const isEditingCard = editingNote || editingMemo;
 
   return (
     <div
       ref={rootRef}
-      className={`wb-node type-${node.type} visual-${visual} tone-${node.tone}${selected ? ' is-selected' : ''}${editingNote ? ' is-editing' : ''}${focusedPulse ? ' is-focused-pulse' : ''}`}
+      className={`wb-node type-${node.type} visual-${visual} tone-${node.tone}${selected ? ' is-selected' : ''}${isEditingCard ? ' is-editing' : ''}${focusedPulse ? ' is-focused-pulse' : ''}`}
       data-node-id={node.id}
       style={{
         left: Math.round(node.x),
@@ -873,9 +1136,21 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
         onSelectNode(node.id, e.shiftKey || e.ctrlKey || e.metaKey);
       }}
       onDoubleClick={(e) => {
-        if (node.type !== 'note' || (e.target as HTMLElement).closest('button'))
+        if (
+          (node.type !== 'note' && node.type !== 'memo') ||
+          (e.target as HTMLElement).closest('button')
+        )
           return;
         e.stopPropagation();
+        if (node.type === 'memo') {
+          setEditingMemo(true);
+          if ((e.target as HTMLElement).closest('.wb-memo-head')) {
+            memoTitleRef.current?.focus();
+          } else {
+            memoBodyRef.current?.focus();
+          }
+          return;
+        }
         setEditingNote(true);
         noteInputRef.current?.focus();
       }}
@@ -899,15 +1174,26 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
               className={
                 node.type === 'note'
                   ? 'wb-mm-note-input'
-                  : node.type === 'field'
-                    ? 'wb-field-title-input'
-                    : 'wb-ref-leaf-text'
+                  : node.type === 'memo'
+                    ? 'wb-memo-title-input'
+                    : node.type === 'field'
+                      ? 'wb-field-title-input'
+                      : 'wb-ref-leaf-text'
               }
             >
               {node.type === 'note'
                 ? combinedNoteValue || '主题'
-                : node.title || node.entityRef?.label || '主题'}
+                : node.type === 'memo'
+                  ? hasMemoTitle
+                    ? node.title || '标题'
+                    : ''
+                  : node.title || node.entityRef?.label || '主题'}
             </span>
+            {node.type === 'memo' && (
+              <span data-measure-memo className="wb-memo-body-input">
+                {node.markdown || '备注'}
+              </span>
+            )}
             {visibleFields.map((row) => (
               <div key={row.id}>
                 <span data-measure-key className="wb-field-key">
@@ -928,45 +1214,84 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
         </div>
       )}
 
-      {/* 4 Side Connection Anchors */}
-      {selected && !editingNote && node.type !== 'group' && (
+      {/* Contextual Floating Node Toolbar */}
+      {selected && !isEditingCard && node.type !== 'group' && (
         <div
           className="wb-node-toolbar"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          {onCreateChild && (
-            <button type="button" onClick={() => onCreateChild(node.id)}>
-              子主题
-            </button>
-          )}
-          {onCreateSibling && (
-            <button type="button" onClick={() => onCreateSibling(node.id)}>
-              同级
-            </button>
+          {node.type === 'memo' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingMemo(true);
+                  window.requestAnimationFrame(() =>
+                    memoBodyRef.current?.focus(),
+                  );
+                }}
+              >
+                编辑
+              </button>
+              {!hasMemoTitle && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMemoTitle(true);
+                    setEditingMemo(true);
+                    window.requestAnimationFrame(() =>
+                      memoTitleRef.current?.focus(),
+                    );
+                  }}
+                >
+                  + 标题
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              {onCreateChild && (
+                <button type="button" onClick={() => onCreateChild(node.id)}>
+                  子主题
+                </button>
+              )}
+              {onCreateSibling && (
+                <button type="button" onClick={() => onCreateSibling(node.id)}>
+                  同级
+                </button>
+              )}
+              {onAttachMemo && (
+                <button type="button" onClick={() => onAttachMemo(node.id)}>
+                  备注
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
-      {node.type !== 'group' && (childCount > 0 || onCreateChild) && (
-        <button
-          type="button"
-          className={childCount > 0 ? 'wb-branch-toggle' : 'wb-branch-add'}
-          title={
-            childCount > 0
-              ? node.collapsed
-                ? `展开 ${childCount} 个子主题`
-                : '折叠分支'
-              : '添加子主题'
-          }
-          aria-expanded={childCount > 0 ? !node.collapsed : undefined}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => {
-            if (childCount > 0) onToggleCollapse(node.id);
-            else onCreateChild?.(node.id);
-          }}
-        >
-          {childCount > 0 ? (node.collapsed ? childCount : '−') : '+'}
-        </button>
-      )}
+      {node.type !== 'group' &&
+        (childCount > 0 ||
+          (node.type !== 'memo' && Boolean(onCreateChild))) && (
+          <button
+            type="button"
+            className={childCount > 0 ? 'wb-branch-toggle' : 'wb-branch-add'}
+            title={
+              childCount > 0
+                ? node.collapsed
+                  ? `展开 ${childCount} 个子主题`
+                  : '折叠分支'
+                : '添加子主题'
+            }
+            aria-expanded={childCount > 0 ? !node.collapsed : undefined}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              if (childCount > 0) onToggleCollapse(node.id);
+              else onCreateChild?.(node.id);
+            }}
+          >
+            {childCount > 0 ? (node.collapsed ? childCount : '−') : '+'}
+          </button>
+        )}
       {node.type !== 'group' &&
         sides.map((side) => (
           <button

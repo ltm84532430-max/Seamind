@@ -1,8 +1,8 @@
 /* Infinite Whiteboard Workspace — Minimalist Mindmap Aesthetic (100% Flat CSS) */
 
 .wb-workspace {
-  --wb-bg: #f8fafc;
-  --wb-dot: rgba(100, 116, 139, 0.22);
+  --wb-bg: #f7f8fa;
+  --wb-dot: rgba(71, 85, 105, 0.22);
   --wb-surface: #ffffff;
   --wb-surface-2: #f1f5f9;
   --wb-surface-3: #e2e8f0;
@@ -10,10 +10,10 @@
   --wb-border: #e2e8f0;
   --wb-border-strong: #cbd5e1;
   --wb-text: #0f172a;
-  --wb-text-muted: #64748b;
-  --wb-accent: #2563eb;
-  --wb-accent-soft: rgba(37, 99, 235, 0.1);
-  --wb-accent-border: rgba(37, 99, 235, 0.35);
+  --wb-text-muted: #475569;
+  --wb-accent: #2f5d62;
+  --wb-accent-soft: rgba(47, 93, 98, 0.1);
+  --wb-accent-border: rgba(47, 93, 98, 0.35);
   --wb-root-bg: #0f172a;
   --wb-root-text: #ffffff;
   --wb-danger: #dc2626;
@@ -48,19 +48,19 @@
 }
 
 .wb-workspace[data-theme='dark'] {
-  --wb-bg: #161a20;
-  --wb-dot: rgba(148, 163, 184, 0.15);
-  --wb-surface: #1d222b;
-  --wb-surface-2: #242b36;
-  --wb-surface-3: #2d3544;
-  --wb-box-bg: rgba(27, 32, 41, 0.88);
-  --wb-border: #2a3140;
-  --wb-border-strong: #3e485c;
-  --wb-text: #f1f5f9;
-  --wb-text-muted: #94a3b8;
-  --wb-accent: #38bdf8;
-  --wb-accent-soft: rgba(56, 189, 248, 0.14);
-  --wb-accent-border: rgba(56, 189, 248, 0.42);
+  --wb-bg: #16383c;
+  --wb-dot: rgba(143, 217, 196, 0.16);
+  --wb-surface: #1e464b;
+  --wb-surface-2: #24555a;
+  --wb-surface-3: #2c6266;
+  --wb-box-bg: rgba(30, 70, 75, 0.9);
+  --wb-border: #2a5558;
+  --wb-border-strong: #5ba7a0;
+  --wb-text: #f2fff9;
+  --wb-text-muted: #8fb8b4;
+  --wb-accent: #8fd9c4;
+  --wb-accent-soft: rgba(143, 217, 196, 0.16);
+  --wb-accent-border: rgba(143, 217, 196, 0.42);
   --wb-root-bg: #f8fafc;
   --wb-root-text: #0f172a;
   --wb-danger: #f87171;
@@ -77,19 +77,19 @@
 }
 
 .wb-workspace[data-theme='navy'] {
-  --wb-bg: #101827;
-  --wb-dot: rgba(148, 179, 224, 0.16);
-  --wb-surface: #162136;
-  --wb-surface-2: #1d2b45;
-  --wb-surface-3: #253657;
-  --wb-box-bg: rgba(22, 33, 54, 0.88);
-  --wb-border: #283a5c;
-  --wb-border-strong: #3d5685;
-  --wb-text: #edf3fc;
-  --wb-text-muted: #94accf;
-  --wb-accent: #38bdf8;
-  --wb-accent-soft: rgba(56, 189, 248, 0.16);
-  --wb-accent-border: rgba(56, 189, 248, 0.45);
+  --wb-bg: #0a1a4a;
+  --wb-dot: rgba(42, 191, 216, 0.16);
+  --wb-surface: #102456;
+  --wb-surface-2: #16305f;
+  --wb-surface-3: #1e3a6e;
+  --wb-box-bg: rgba(16, 36, 86, 0.9);
+  --wb-border: #1e3a6e;
+  --wb-border-strong: #2a5088;
+  --wb-text: #e0f7ff;
+  --wb-text-muted: #8fb4d4;
+  --wb-accent: #2abfd8;
+  --wb-accent-soft: rgba(42, 191, 216, 0.16);
+  --wb-accent-border: rgba(42, 191, 216, 0.45);
   --wb-root-bg: #f8fafc;
   --wb-root-text: #0f172a;
   --wb-danger: #f87171;
@@ -106,19 +106,19 @@
 }
 
 .wb-workspace[data-theme='purple'] {
-  --wb-bg: #171324;
-  --wb-dot: rgba(192, 172, 232, 0.16);
-  --wb-surface: #201a32;
-  --wb-surface-2: #292140;
-  --wb-surface-3: #33294e;
-  --wb-box-bg: rgba(32, 26, 50, 0.88);
-  --wb-border: #3a2f59;
-  --wb-border-strong: #53447c;
-  --wb-text: #f3effc;
-  --wb-text-muted: #b0a3cd;
-  --wb-accent: #a78bfa;
-  --wb-accent-soft: rgba(167, 139, 250, 0.16);
-  --wb-accent-border: rgba(167, 139, 250, 0.45);
+  --wb-bg: #140e2e;
+  --wb-dot: rgba(180, 156, 255, 0.16);
+  --wb-surface: #1c1540;
+  --wb-surface-2: #261c52;
+  --wb-surface-3: #3a2c6e;
+  --wb-box-bg: rgba(28, 21, 64, 0.9);
+  --wb-border: #3a2c6e;
+  --wb-border-strong: #5b4a8a;
+  --wb-text: #f6f0ff;
+  --wb-text-muted: #b7a6d6;
+  --wb-accent: #b49cff;
+  --wb-accent-soft: rgba(180, 156, 255, 0.16);
+  --wb-accent-border: rgba(180, 156, 255, 0.45);
   --wb-root-bg: #f8fafc;
   --wb-root-text: #0f172a;
   --wb-danger: #f87171;
@@ -453,6 +453,7 @@
 
 .wb-canvas-viewport.tool-field,
 .wb-canvas-viewport.tool-note,
+.wb-canvas-viewport.tool-memo,
 .wb-canvas-viewport.tool-group,
 .wb-canvas-viewport.tool-edge,
 .wb-canvas-viewport.tool-pen,
@@ -1775,7 +1776,7 @@
   top: 45%;
   left: 50%;
   z-index: 3;
-  width: min(460px, calc(100% - 40px));
+  width: min(520px, calc(100% - 40px));
   transform: translate(-50%, -50%);
   background: var(--wb-bg);
   color: var(--wb-text);
@@ -1800,7 +1801,7 @@
 }
 .wb-empty-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin-bottom: 10px;
   border-top: 1px solid var(--wb-border);
   border-left: 1px solid var(--wb-border);
@@ -2115,4 +2116,113 @@
 .wb-ref-open:hover {
   border-color: var(--wb-border);
   background: var(--wb-surface-2);
+}
+
+/* ─── Memo / Remark Card (Soft Tinted Callout, Zero Scrollbars) ───────────── */
+
+.wb-workspace .wb-node.type-memo {
+  background: var(--wb-surface-2);
+  background: color-mix(in srgb, var(--wb-node-accent) 7%, var(--wb-surface));
+  border: 1px solid
+    color-mix(in srgb, var(--wb-node-accent) 42%, var(--wb-border));
+  border-radius: 5px;
+  overflow: visible;
+}
+
+.wb-workspace[data-theme='dark'] .wb-node.type-memo,
+.wb-workspace[data-theme='navy'] .wb-node.type-memo,
+.wb-workspace[data-theme='purple'] .wb-node.type-memo {
+  background: color-mix(in srgb, var(--wb-node-accent) 11%, var(--wb-surface));
+  border-color: color-mix(in srgb, var(--wb-node-accent) 46%, var(--wb-border));
+}
+
+.wb-workspace .wb-node.type-memo:hover {
+  border-color: var(--wb-node-accent);
+}
+
+.wb-memo-card {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px 8px 11px;
+  border-left: 3px solid var(--wb-node-accent);
+  border-radius: 4px 0 0 4px;
+  box-sizing: border-box;
+  cursor: grab;
+}
+
+.wb-node.is-editing .wb-memo-card,
+.wb-node.is-editing .wb-memo-title-input,
+.wb-node.is-editing .wb-memo-body-input {
+  cursor: text;
+}
+
+.wb-memo-head {
+  position: relative;
+  padding-bottom: 5px;
+  margin-bottom: 5px;
+  border-bottom: 1px dashed
+    color-mix(in srgb, var(--wb-node-accent) 32%, var(--wb-border));
+}
+
+.wb-memo-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.wb-memo-title-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 19px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--wb-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 19px;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  box-sizing: border-box;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  font-family: inherit;
+}
+
+.wb-memo-body-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--wb-text);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  box-sizing: border-box;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  font-family: inherit;
+}
+
+.wb-node:not(.is-editing) .wb-memo-title-input,
+.wb-node:not(.is-editing) .wb-memo-body-input {
+  pointer-events: none;
+  user-select: none;
+}
+
+.wb-memo-title-input::placeholder,
+.wb-memo-body-input::placeholder {
+  color: var(--wb-text-muted);
+  opacity: 0.7;
 }

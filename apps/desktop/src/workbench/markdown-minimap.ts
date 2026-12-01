@@ -202,7 +202,7 @@ class MarkdownMinimapView implements MarkdownMinimapController {
     // Keep the cursor indicator behind the miniature structure bars so it never hides
     // the source content represented by the minimap.
     context.globalAlpha = 0.16;
-    context.fillStyle = accentColor || '#d9573b';
+    context.fillStyle = accentColor || '#2f5d62';
     context.fillRect(
       0,
       activeRow * rowHeight,

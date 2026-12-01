@@ -105,6 +105,30 @@ describe('content-sized mindmap trees', () => {
     );
     expect(result.logicalWidth).toBeGreaterThanOrEqual(118);
   });
+  it('sizes memo cards with comfortable default width, auto-wrap cap, and manual width override', () => {
+    const emptyMemo = resolveNodeSizing(
+      { ...node('memo-1', 178, 44), type: 'memo', visual: 'box' },
+      { title: 0, keys: [], values: [], body: 28 },
+    );
+    expect(emptyMemo.logicalWidth).toBe(176);
+
+    const longMemo = resolveNodeSizing(
+      { ...node('memo-2', 178, 44), type: 'memo', visual: 'box' },
+      { title: 80, keys: [], values: [], body: 960 },
+    );
+    expect(longMemo.logicalWidth).toBe(320);
+
+    const narrowMemo = resolveNodeSizing(
+      {
+        ...node('memo-3', 90, 44),
+        type: 'memo',
+        visual: 'box',
+        autoSize: false,
+      },
+      { title: 0, keys: [], values: [], body: 220 },
+    );
+    expect(narrowMemo.logicalWidth).toBe(120);
+  });
   it('exports every row of a narrow scaled legacy card inside the SVG bounds', () => {
     const rows = Array.from({ length: 4 }, (_, index) => ({
       id: `legacy-row-${index}`,

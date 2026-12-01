@@ -3,13 +3,14 @@ export type WhiteboardTool =
   | 'pan'
   | 'field'
   | 'note'
+  | 'memo'
   | 'group'
   | 'edge'
   | 'pen'
   | 'highlighter'
   | 'eraser';
 
-export type WhiteboardNodeType = 'field' | 'note' | 'ref' | 'group';
+export type WhiteboardNodeType = 'field' | 'note' | 'memo' | 'ref' | 'group';
 
 export type WhiteboardNodeVisual = 'branch' | 'box' | 'root';
 

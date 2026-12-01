@@ -99,7 +99,7 @@ describe('mindmap node note full rendering & CSS invariants', () => {
 
   it('removes 2.8em CSS clipping and excludes note nodes from fixed plain-label width clamp', () => {
     const css = readFileSync(
-      new URL('../src/styles.css', import.meta.url),
+      new URL('../src/mindmap/mindmap-canvas.css', import.meta.url),
       'utf8',
     );
     expect(css).not.toMatch(

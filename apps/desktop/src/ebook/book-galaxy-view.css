@@ -101,9 +101,9 @@
   letter-spacing: 0.02em;
   padding: 2px 7px;
   border-radius: 2px;
-  background: rgba(217, 87, 59, 0.14);
+  background: rgba(47, 93, 98, 0.14);
   color: #e06c50;
-  border: 1px solid rgba(217, 87, 59, 0.32);
+  border: 1px solid rgba(47, 93, 98, 0.32);
   white-space: nowrap;
 }
 
@@ -171,8 +171,8 @@
 
 .book-galaxy-search-input:focus {
   background: rgba(8, 12, 20, 0.94);
-  border-color: #d9573b;
-  box-shadow: 0 0 0 1px rgba(217, 87, 59, 0.35);
+  border-color: #2f5d62;
+  box-shadow: 0 0 0 1px rgba(47, 93, 98, 0.35);
   color: #ffffff;
 }
 
@@ -294,20 +294,20 @@
 }
 
 .book-galaxy-btn.is-active {
-  border-color: #d9573b;
+  border-color: #2f5d62;
   color: #f28b73;
-  background: rgba(217, 87, 59, 0.15);
+  background: rgba(47, 93, 98, 0.15);
 }
 
 .app-shell[data-theme='light'] .book-galaxy-btn.is-active {
   border-color: #c84b31;
   color: #b53c22;
-  background: rgba(217, 87, 59, 0.1);
+  background: rgba(47, 93, 98, 0.1);
 }
 
 .book-galaxy-btn.is-primary {
-  background: #d9573b;
-  border-color: #d9573b;
+  background: #2f5d62;
+  border-color: #2f5d62;
   color: #ffffff;
 }
 
@@ -414,7 +414,7 @@
 }
 
 .book-galaxy-toggle-row input[type='checkbox'] {
-  accent-color: #d9573b;
+  accent-color: #2f5d62;
   width: 13px;
   height: 13px;
   margin: 0;
@@ -444,7 +444,7 @@
 .book-galaxy-slider-row input[type='range'] {
   width: 100%;
   height: 4px;
-  accent-color: #d9573b;
+  accent-color: #2f5d62;
   cursor: pointer;
   margin: 2px 0;
 }
@@ -570,7 +570,7 @@
 
 .galaxy-link-sequence {
   fill: none;
-  stroke: rgba(217, 87, 59, 0.32);
+  stroke: rgba(47, 93, 98, 0.32);
   stroke-width: 1.2;
   stroke-dasharray: 5 4;
   pointer-events: none;
@@ -637,7 +637,7 @@
   opacity: 1;
   stroke: #ffffff;
   stroke-width: 2px;
-  filter: drop-shadow(0 0 8px var(--node-color, #d9573b));
+  filter: drop-shadow(0 0 8px var(--node-color, #2f5d62));
 }
 
 .galaxy-node-group.is-neighbor .galaxy-node-circle {
@@ -794,7 +794,7 @@
 
 .galaxy-current-pulse {
   fill: none;
-  stroke: #d9573b;
+  stroke: #2f5d62;
   stroke-width: 1.8;
   animation: galaxyCurrentPulse 2s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
   pointer-events: none;
@@ -904,7 +904,7 @@
 }
 
 .book-galaxy-tooltip-current {
-  color: #d9573b;
+  color: #2f5d62;
   font-weight: 600;
   font-size: 11px;
 }
@@ -980,7 +980,7 @@
 .galaxy-node-group:hover .galaxy-node-diamond {
   stroke: #ffffff;
   stroke-width: 1.8px;
-  filter: drop-shadow(0 0 7px var(--node-color, #d9573b));
+  filter: drop-shadow(0 0 7px var(--node-color, #2f5d62));
 }
 
 .galaxy-footnote-halo {
@@ -1039,7 +1039,7 @@
 .book-galaxy-tooltip-quote {
   margin: 2px 0;
   padding: 4px 8px;
-  border-left: 2px solid #d9573b;
+  border-left: 2px solid #2f5d62;
   background: rgba(255, 255, 255, 0.05);
   color: #cbd5e1;
   font-size: 11px;

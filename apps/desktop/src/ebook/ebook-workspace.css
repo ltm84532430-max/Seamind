@@ -99,9 +99,9 @@
 }
 .ebook-shelf-actions .ebook-shelf-import,
 .ebook-shelf-empty button {
-  border-color: #ce6045;
+  border-color: #2f5d62;
   color: #fff;
-  background: #ce6045;
+  background: #2f5d62;
 }
 .ebook-shelf-actions .ebook-shelf-import:hover:not(:disabled),
 .ebook-shelf-empty button:hover {
@@ -191,7 +191,7 @@
   font-size: 11px;
 }
 .ebook-paths button:hover:not(:disabled) {
-  border-color: #ce6045;
+  border-color: #2f5d62;
   color: #bd563b;
 }
 .ebook-paths button:disabled {
@@ -202,9 +202,9 @@
 .ebook-paths-add-stage button,
 .ebook-paths-add-book button[type='submit'],
 .ebook-paths-book-editor button[type='submit'] {
-  border-color: #ce6045;
+  border-color: #2f5d62;
   color: #fff;
-  background: #ce6045;
+  background: #2f5d62;
 }
 .ebook-paths-list {
   display: grid;
@@ -218,7 +218,7 @@
   text-align: left;
 }
 .ebook-paths-list button.is-active {
-  border-color: #ce6045;
+  border-color: #2f5d62;
   background: #fff7f4;
 }
 .ebook-paths-list strong {
@@ -281,7 +281,7 @@
 .ebook-paths-meter i {
   display: block;
   height: 100%;
-  background: #ce6045;
+  background: #2f5d62;
 }
 .ebook-paths-tree,
 .ebook-paths-books {
@@ -361,7 +361,7 @@
   content: '';
 }
 .ebook-paths-book.is-next .ebook-paths-book-order {
-  border-color: #ce6045;
+  border-color: #2f5d62;
   color: #bd563b;
 }
 .ebook-paths-book.is-done .ebook-paths-book-order {
@@ -567,7 +567,7 @@
   font-size: 10px;
 }
 .ebook-dashboard-pages button.is-active {
-  border-color: #ce6045;
+  border-color: #2f5d62;
   color: #bd563b;
   background: #fff8f5;
   font-weight: 650;
@@ -845,7 +845,7 @@
   .ebook-dashboard-pages
   button.is-active {
   border-color: #bd5b42;
-  color: #f0a18a;
+  color: #8fd9c4;
   background: #302824;
 }
 .app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
@@ -1673,7 +1673,7 @@
   color: #bdc7cc;
 }
 .app-shell[data-theme='dark'] .epub-reader-toc-item:hover {
-  color: #f0a18a;
+  color: #8fd9c4;
   background: #312723;
 }
 .app-shell[data-theme='dark'] .epub-reader-main {
@@ -1685,7 +1685,7 @@
 }
 .app-shell[data-theme='dark'] .epub-reader-error {
   border-color: #74483d;
-  color: #f0a18a;
+  color: #8fd9c4;
   background: #332522;
 }
 .app-shell[data-theme='dark'] .epub-reader-chapter {
@@ -2170,7 +2170,7 @@
   background: #302824;
 }
 .app-shell[data-theme='dark'] .epub-reader-search-results strong {
-  color: #f0a18a;
+  color: #8fd9c4;
 }
 .app-shell[data-theme='dark'] .epub-reader-bookmark-row small,
 .app-shell[data-theme='dark'] .epub-reader-search-status {
@@ -3658,8 +3658,8 @@
 }
 
 .ebook-shelf-refresh-button:hover:not(:disabled) {
-  border-color: #ce6045;
-  color: #ce6045;
+  border-color: #2f5d62;
+  color: #2f5d62;
 }
 
 .ebook-shelf-refresh-button:disabled {
@@ -3702,9 +3702,9 @@
 }
 
 .ebook-book-add-card:hover:not(:disabled) .ebook-book-add-cover {
-  border-color: #ce6045;
+  border-color: #2f5d62;
   background: rgba(206, 96, 69, 0.06);
-  color: #ce6045;
+  color: #2f5d62;
 }
 
 .ebook-book-add-card:active:not(:disabled) .ebook-book-add-cover {
@@ -3769,8 +3769,8 @@
 }
 
 .epub-side-panel-tab.is-active {
-  color: #ce6045;
-  border-bottom-color: #ce6045;
+  color: #2f5d62;
+  border-bottom-color: #2f5d62;
 }
 
 .epub-tab-badge {
@@ -3780,7 +3780,7 @@
   padding: 1px 5px;
   border-radius: 9px;
   background: rgba(206, 96, 69, 0.12);
-  color: #ce6045;
+  color: #2f5d62;
   margin-left: 4px;
   vertical-align: middle;
 }
@@ -3833,9 +3833,9 @@
 .epub-online-search-btn {
   height: 30px;
   padding: 0 10px;
-  border: 1px solid #ce6045;
+  border: 1px solid #2f5d62;
   border-radius: 2px;
-  background: #ce6045;
+  background: #2f5d62;
   color: #fff;
   font: inherit;
   font-size: 11px;
@@ -3962,8 +3962,8 @@
 }
 
 .epub-online-download-btn:hover:not(:disabled) {
-  border-color: #ce6045;
-  color: #ce6045;
+  border-color: #2f5d62;
+  color: #2f5d62;
 }
 
 .epub-online-download-btn:disabled {
@@ -4003,8 +4003,8 @@
 }
 
 .epub-online-expand-btn:hover {
-  border-color: #ce6045;
-  color: #ce6045;
+  border-color: #2f5d62;
+  color: #2f5d62;
 }
 
 /* Dark theme overrides for Ebook & Online Search */

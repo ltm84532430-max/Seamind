@@ -136,8 +136,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 18px;
-  background: rgba(223, 115, 91, 0.1);
-  border-bottom: 1px solid rgba(223, 115, 91, 0.2);
+  background: rgba(143, 217, 196, 0.1);
+  border-bottom: 1px solid rgba(143, 217, 196, 0.2);
   font-size: 12px;
   color: var(--player-ink, #253039);
 }
@@ -235,7 +235,7 @@
 }
 
 .zlib-login-panel input:focus-visible {
-  border-color: var(--player-accent, #df735b);
+  border-color: var(--player-accent, #8fd9c4);
 }
 
 .zlib-login-panel .zlib-login-error {
@@ -263,9 +263,9 @@
 }
 
 .zlib-login-actions button[type='submit'] {
-  border-color: var(--player-accent, #df735b);
+  border-color: var(--player-accent, #8fd9c4);
   color: #fff;
-  background: var(--player-accent, #df735b);
+  background: var(--player-accent, #8fd9c4);
 }
 
 .zlib-login-actions button:disabled {
@@ -302,9 +302,9 @@
 .app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
   .zlib-login-actions
   button[type='submit'] {
-  border-color: var(--player-accent, #df735b);
+  border-color: var(--player-accent, #8fd9c4);
   color: #fff;
-  background: var(--player-accent, #df735b);
+  background: var(--player-accent, #8fd9c4);
 }
 
 /* 右侧目录占用书架原本预留的第三列，边界与左侧阅读计划对齐。 */
@@ -625,8 +625,8 @@
 
 .app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
   .zlib-side-mini-btn:hover:not(:disabled) {
-  border-color: var(--player-accent, #df735b);
-  color: var(--player-accent, #df735b);
+  border-color: var(--player-accent, #8fd9c4);
+  color: var(--player-accent, #8fd9c4);
 }
 
 .app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
@@ -651,9 +651,9 @@
 
 .app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
   .zlib-side-login.is-urgent {
-  border-color: var(--player-accent, #df735b);
+  border-color: var(--player-accent, #8fd9c4);
   color: #fff;
-  background: var(--player-accent, #df735b);
+  background: var(--player-accent, #8fd9c4);
 }
 
 .app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
@@ -694,7 +694,7 @@
 }
 
 .zlib-search-input:focus-visible {
-  outline: 2px solid var(--player-accent, #df735b);
+  outline: 2px solid var(--player-accent, #8fd9c4);
   outline-offset: -1px;
 }
 
@@ -719,8 +719,8 @@
   height: 32px;
   padding: 0 16px;
   border-radius: 4px;
-  border: 1px solid var(--player-accent, #df735b);
-  background: var(--player-accent, #df735b);
+  border: 1px solid var(--player-accent, #8fd9c4);
+  background: var(--player-accent, #8fd9c4);
   color: #ffffff;
   font-size: 12.5px;
   font-weight: 500;
@@ -791,8 +791,8 @@
 .zlib-spinner {
   width: 28px;
   height: 28px;
-  border: 3px solid rgba(223, 115, 91, 0.2);
-  border-top-color: var(--player-accent, #df735b);
+  border: 3px solid rgba(143, 217, 196, 0.2);
+  border-top-color: var(--player-accent, #8fd9c4);
   border-radius: 50%;
   animation: zlib-spin 800ms linear infinite;
   margin-bottom: 6px;
@@ -951,8 +951,8 @@
 }
 
 .zlib-download-btn:hover:not(:disabled) {
-  border-color: var(--player-accent, #df735b);
-  color: var(--player-accent, #df735b);
+  border-color: var(--player-accent, #8fd9c4);
+  color: var(--player-accent, #8fd9c4);
 }
 
 .zlib-download-btn:disabled {
@@ -976,8 +976,8 @@
   height: 24px;
   padding: 0 10px;
   border-radius: 4px;
-  border: 1px solid var(--player-accent, #df735b);
-  background: var(--player-accent, #df735b);
+  border: 1px solid var(--player-accent, #8fd9c4);
+  background: var(--player-accent, #8fd9c4);
   color: #ffffff;
   font-size: 11.5px;
   font-weight: 600;

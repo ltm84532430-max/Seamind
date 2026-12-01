@@ -1,0 +1,225 @@
+import {
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from 'react';
+import { useTerminalDockStore } from '../stores/use-terminal-dock-store';
+import { useWorkspaceStore } from '../stores/use-workspace-store';
+
+export interface UseShellResizeControlsOptions {
+  appShellRef: RefObject<HTMLDivElement | null>;
+  readerSplitActive: boolean;
+  isKnowledgeSurface: boolean;
+  terminalSideWidth: number;
+  setIsSplitDragging: (dragging: boolean) => void;
+}
+
+export function useShellResizeControls({
+  appShellRef,
+  readerSplitActive,
+  isKnowledgeSurface,
+  terminalSideWidth,
+  setIsSplitDragging,
+}: UseShellResizeControlsOptions) {
+  const universalSplitRatio = useWorkspaceStore((s) => s.universalSplitRatio);
+  const setUniversalSplitRatio = useWorkspaceStore(
+    (s) => s.setUniversalSplitRatio,
+  );
+  const terminalHeight = useTerminalDockStore((s) => s.terminalHeight);
+  const setTerminalHeight = useTerminalDockStore((s) => s.setTerminalHeight);
+  const terminalWidth = useTerminalDockStore((s) => s.terminalWidth);
+  const setTerminalWidth = useTerminalDockStore((s) => s.setTerminalWidth);
+
+  const universalSplitDragRef = useRef(false);
+  const terminalResizeRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startHeight: number;
+  } | null>(null);
+  const terminalWidthDragRef = useRef<{
+    pointerId: number;
+    x: number;
+    width: number;
+  } | null>(null);
+
+  const onUniversalSplitPointerDown = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    event.preventDefault();
+    universalSplitDragRef.current = true;
+    setIsSplitDragging(true);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const onUniversalSplitPointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (!universalSplitDragRef.current) return;
+    const bounds = appShellRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    const availableWidth = Math.max(1, bounds.width - 4);
+    const nextRatio = Math.min(
+      0.8,
+      Math.max(0.2, (event.clientX - bounds.left) / availableWidth),
+    );
+    setUniversalSplitRatio(nextRatio, false);
+  };
+
+  const onUniversalSplitPointerUp = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (!universalSplitDragRef.current) return;
+    universalSplitDragRef.current = false;
+    setIsSplitDragging(false);
+    setUniversalSplitRatio(
+      useWorkspaceStore.getState().universalSplitRatio,
+      true,
+    );
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const resetUniversalSplitRatio = () => {
+    setUniversalSplitRatio(0.5, true);
+  };
+
+  const onUniversalSplitKeyDown = (
+    event: ReactKeyboardEvent<HTMLDivElement>,
+  ) => {
+    const key = event.key;
+    if (key !== 'Home' && key !== 'ArrowLeft' && key !== 'ArrowRight') return;
+    event.preventDefault();
+    if (key === 'Home') {
+      resetUniversalSplitRatio();
+      return;
+    }
+    const delta = key === 'ArrowRight' ? 0.02 : -0.02;
+    setUniversalSplitRatio(universalSplitRatio + delta, true);
+  };
+
+  const clampTerminalHeight = (height: number) =>
+    Math.round(Math.max(160, Math.min(window.innerHeight * 0.72, height)));
+
+  const onTerminalResizePointerDown = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    terminalResizeRef.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startHeight: terminalHeight,
+    };
+  };
+
+  const onTerminalResizePointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    const drag = terminalResizeRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    setTerminalHeight(
+      clampTerminalHeight(drag.startHeight + drag.startY - event.clientY),
+      false,
+    );
+  };
+
+  const onTerminalResizePointerUp = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (terminalResizeRef.current?.pointerId !== event.pointerId) return;
+    terminalResizeRef.current = null;
+    setTerminalHeight(clampTerminalHeight(terminalHeight), true);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const onTerminalResizeKeyDown = (
+    event: ReactKeyboardEvent<HTMLDivElement>,
+  ) => {
+    const change =
+      event.key === 'ArrowUp' ? 24 : event.key === 'ArrowDown' ? -24 : 0;
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setTerminalHeight(280, true);
+    } else if (change !== 0) {
+      event.preventDefault();
+      setTerminalHeight(clampTerminalHeight(terminalHeight + change), true);
+    }
+  };
+
+  const clampTerminalWidth = (width: number) => {
+    const viewportMax = window.innerWidth * 0.62;
+    const splitMax = readerSplitActive
+      ? Math.min(viewportMax, window.innerWidth - 900)
+      : isKnowledgeSurface
+        ? Math.min(viewportMax, Math.max(360, window.innerWidth - 680))
+        : viewportMax;
+    return Math.round(Math.max(320, Math.min(splitMax, width)));
+  };
+
+  const onTerminalWidthPointerDown = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    terminalWidthDragRef.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      width: terminalSideWidth,
+    };
+  };
+
+  const onTerminalWidthPointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    const drag = terminalWidthDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    setTerminalWidth(
+      clampTerminalWidth(drag.width + drag.x - event.clientX),
+      false,
+    );
+  };
+
+  const onTerminalWidthPointerUp = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (terminalWidthDragRef.current?.pointerId !== event.pointerId) return;
+    terminalWidthDragRef.current = null;
+    setTerminalWidth(terminalWidth, true);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const onTerminalWidthKeyDown = (
+    event: ReactKeyboardEvent<HTMLDivElement>,
+  ) => {
+    const delta =
+      event.key === 'ArrowLeft' ? 24 : event.key === 'ArrowRight' ? -24 : 0;
+    if (event.key !== 'Home' && !delta) return;
+    event.preventDefault();
+    const width = clampTerminalWidth(
+      event.key === 'Home' ? 440 : terminalWidth + delta,
+    );
+    setTerminalWidth(width, true);
+  };
+
+  return {
+    onUniversalSplitPointerDown,
+    onUniversalSplitPointerMove,
+    onUniversalSplitPointerUp,
+    resetUniversalSplitRatio,
+    onUniversalSplitKeyDown,
+    onTerminalResizePointerDown,
+    onTerminalResizePointerMove,
+    onTerminalResizePointerUp,
+    onTerminalResizeKeyDown,
+    onTerminalWidthPointerDown,
+    onTerminalWidthPointerMove,
+    onTerminalWidthPointerUp,
+    onTerminalWidthKeyDown,
+  };
+}

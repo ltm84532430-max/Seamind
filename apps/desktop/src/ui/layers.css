@@ -1,0 +1,8 @@
+/* Seamind Global CSS Cascade Layer Contract
+ * Precedence (lowest -> highest):
+ *   reset < tokens < primitives < shell < workspaces < theme-compat
+ * Note: Unlayered legacy rules currently override layered tokens/primitives
+ * safely during gradual UI migration; new UI components should target
+ * `primitives`, `shell`, or `workspaces` and read `--ui-*` semantic tokens.
+ */
+@layer reset, tokens, primitives, shell, workspaces, theme-compat;

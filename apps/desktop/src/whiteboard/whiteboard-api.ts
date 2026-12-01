@@ -99,7 +99,7 @@ export function parseWhiteboardDocument(
         typeof node.id !== 'string' ||
         !node.id ||
         ids.has(node.id) ||
-        !['note', 'field', 'ref', 'group'].includes(node.type) ||
+        !['note', 'field', 'memo', 'ref', 'group'].includes(node.type) ||
         ![node.x, node.y, node.width, node.height].every(Number.isFinite) ||
         node.width <= 0 ||
         node.height <= 0 ||
@@ -293,7 +293,8 @@ export function extractWhiteboardLinks(
   };
 
   for (const node of doc.nodes) {
-    const nodeTitle = node.title.trim() || '未命名节点';
+    const nodeTitle =
+      node.title.trim() || (node.type === 'memo' ? '备注卡片' : '未命名节点');
     if (node.entityRef) {
       pushLink({
         nodeId: node.id,
@@ -340,7 +341,12 @@ export function extractWhiteboardLinks(
       }
     }
     if (node.markdown) {
-      scanTextForWikilinks(node.markdown, node.id, nodeTitle, '正文');
+      scanTextForWikilinks(
+        node.markdown,
+        node.id,
+        nodeTitle,
+        node.type === 'memo' ? '备注' : '正文',
+      );
     }
   }
 
