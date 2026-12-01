@@ -1,0 +1,34 @@
+{
+  "name": "@markmap/mobile",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 1421 --strictPort",
+    "build": "tsc -b && vite build",
+    "build:types": "tsc --noEmit",
+    "preview": "vite preview --host 127.0.0.1 --port 1421 --strictPort",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.12.4",
+    "markmap-common": "workspace:*",
+    "markmap-lib": "workspace:*",
+    "markmap-view": "workspace:*",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "shaka-player": "5.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.4",
+    "@types/node": "^24.0.1",
+    "@types/react": "19.1.8",
+    "@types/react-dom": "19.1.7",
+    "@vitejs/plugin-react": "4.7.0",
+    "typescript": "5.8.3",
+    "vite": "6.3.5"
+  }
+}

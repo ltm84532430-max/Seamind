@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Seamind",
+  "version": "0.1.0",
+  "identifier": "com.markmap.seamind",
+  "build": {
+    "beforeDevCommand": "corepack pnpm@9.15.9 dev",
+    "devUrl": "http://localhost:1421",
+    "beforeBuildCommand": "corepack pnpm@9.15.9 build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Seamind",
+        "width": 412,
+        "height": 860
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/icon.png"]
+  }
+}

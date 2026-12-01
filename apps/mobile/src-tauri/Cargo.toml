@@ -1,0 +1,20 @@
+[package]
+name = "markmap-mobile"
+version = "0.1.0"
+description = "Seamind mobile application"
+authors = ["Seamind"]
+edition = "2021"
+
+[lib]
+name = "markmap_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.3", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.4", features = [] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
