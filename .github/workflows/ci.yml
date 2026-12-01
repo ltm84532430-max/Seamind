@@ -43,3 +43,5 @@ jobs:
         run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Cargo Test
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib
+      - name: Seamind Core Test
+        run: cargo test --manifest-path crates/seamind-core/Cargo.toml --lib
