@@ -1,5 +1,4 @@
 import { memo } from 'react';
-import { METALLIC_BOOK_PIXEL_GRID } from '../terminal-agent-protocol';
 import { normalizeDisplayPath } from '../terminal-alacritty';
 import { AlertTriangleIcon, SparkCpuIcon } from './AgentIcons';
 
@@ -16,60 +15,6 @@ export interface AgentEmptyStateProps {
   onOpenModelModal: () => void;
   onOpenCommandPalette?: () => void;
 }
-
-function resolveSmallEmblemColor(code: string): string | null {
-  switch (code) {
-    case 'C':
-      return '#F1F5F9';
-    case 'T':
-      return '#CBD5E1';
-    case 'S':
-      return '#94A3B8';
-    case 'I':
-      return '#64748B';
-    case 'G':
-      return '#334155';
-    case 'B':
-      return '#D97757';
-    case 'A':
-      return '#F59E0B';
-    default:
-      return null;
-  }
-}
-
-const CompactBrandMark = memo(function CompactBrandMark() {
-  const cell = 2;
-  const rows = METALLIC_BOOK_PIXEL_GRID.length;
-  const cols = METALLIC_BOOK_PIXEL_GRID[0]?.length ?? 22;
-  return (
-    <svg
-      viewBox={`0 0 ${cols * cell} ${rows * cell}`}
-      width={30}
-      height={21}
-      shapeRendering="crispEdges"
-      className="ag-brand-mark"
-      aria-hidden="true"
-    >
-      {METALLIC_BOOK_PIXEL_GRID.map((rowStr, rIdx) =>
-        Array.from(rowStr).map((ch, cIdx) => {
-          const fill = resolveSmallEmblemColor(ch);
-          if (!fill) return null;
-          return (
-            <rect
-              key={`${rIdx}-${cIdx}`}
-              x={cIdx * cell}
-              y={rIdx * cell}
-              width={cell}
-              height={cell}
-              fill={fill}
-            />
-          );
-        }),
-      )}
-    </svg>
-  );
-});
 
 const STARTER_PROMPTS: ReadonlyArray<{
   id: string;
@@ -122,12 +67,17 @@ export const AgentEmptyState = memo(function AgentEmptyState({
     <section className="ag-empty" aria-label="空白会话引导">
       <div className="ag-empty-head">
         <div className="ag-empty-brand">
-          <CompactBrandMark />
+          <span className="ag-brand-mark ag-ascii-mark" aria-hidden="true">
+            [::]
+          </span>
           <div className="ag-empty-titles">
-            <h2 className="ag-empty-title">SEAMIND Research Workbench</h2>
+            <h2 className="ag-empty-title">
+              {compact ? 'RESEARCH / AGENT' : 'SEAMIND / RESEARCH AGENT'}
+            </h2>
             <p className="ag-empty-subtitle">
-              输入研究问题、`/` 调度命令或 `#`
-              挂载书籍、实验本、知识库与终端上下文。
+              {compact ? '当前分析区块 · ' : '输入研究问题，用 '}
+              <code>/</code> {compact ? '指令' : '调度命令'} · <code>#</code>{' '}
+              上下文
             </p>
           </div>
         </div>
@@ -188,18 +138,26 @@ export const AgentEmptyState = memo(function AgentEmptyState({
         </div>
       )}
 
-      <div className="ag-starter-row" role="group" aria-label="快捷起点">
-        {STARTER_PROMPTS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="ag-starter-chip"
-            onClick={() => onInsertPrompt(item.template)}
-          >
-            <span className="ag-starter-cmd">{item.command}</span>
-            <span className="ag-starter-label">{item.label}</span>
-          </button>
-        ))}
+      <div className="ag-starter-section">
+        {compact && (
+          <div className="ag-starter-caption" aria-hidden="true">
+            [ COMMANDS ]
+          </div>
+        )}
+        <div className="ag-starter-row" role="group" aria-label="快捷起点">
+          {STARTER_PROMPTS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="ag-starter-chip"
+              title={item.label}
+              onClick={() => onInsertPrompt(item.template)}
+            >
+              <span className="ag-starter-cmd">{item.command}</span>
+              <span className="ag-starter-label">{item.label}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {!compact && (

@@ -1,10 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatVideoTimestamp } from './whiteboard-geometry';
+import { resolveNodeSizing } from './whiteboard-node-sizing';
 import {
   ENTITY_KIND_LABEL_ZH,
-  WHITEBOARD_FIELD_TEMPLATES,
-  WHITEBOARD_TONE_OPTIONS,
-  type WhiteboardColorTone,
   type WhiteboardEntityKind,
   type WhiteboardEntityRef,
   type WhiteboardFieldRow,
@@ -16,12 +14,9 @@ import {
   IconBook,
   IconClose,
   IconDoc,
-  IconEdit,
   IconLink,
   IconMindmap,
   IconPaper,
-  IconPlus,
-  IconTrash,
   IconVideo,
 } from './WhiteboardIcons';
 
@@ -39,12 +34,22 @@ interface WhiteboardNodeCardProps {
   selected: boolean;
   focusedPulse: boolean;
   autoFocusEdit?: boolean;
+  editRequest?: { id: number; target: 'title' | 'new-field' };
+  onFinishEdit: () => void;
+  childCount: number;
+  onToggleCollapse: (nodeId: string) => void;
+  onBeginEdit: () => void;
   suggestions: readonly WhiteboardLinkSuggestion[];
   onPointerDownNode: (e: React.PointerEvent, node: WhiteboardNode) => void;
   onSelectNode: (nodeId: string, additive: boolean) => void;
-  onUpdateNode: (nodeId: string, patch: Partial<WhiteboardNode>) => void;
-  onSyncNodeHeight: (nodeId: string, height: number) => void;
-  onDeleteNode: (nodeId: string) => void;
+  onCreateChild?: (nodeId: string) => void;
+  onCreateSibling?: (nodeId: string) => void;
+  onUpdateNode: (
+    nodeId: string,
+    patch: Partial<WhiteboardNode>,
+    recordHistory?: boolean,
+  ) => void;
+  onSyncNodeSize: (nodeId: string, width: number, height: number) => void;
   onStartConnect: (
     e: React.PointerEvent,
     nodeId: string,
@@ -167,17 +172,52 @@ function createFieldRowId(): string {
   return `f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export function WhiteboardNodeCard({
+function PixelTextarea({
+  className,
+  measureText,
+  inputRef,
+  value,
+  placeholder,
+  ...rest
+}: Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'rows'> & {
+  className: string;
+  measureText: string;
+  inputRef?: React.Ref<HTMLTextAreaElement>;
+}) {
+  return (
+    <div className="wb-pixel-sizer">
+      <div className={`${className} wb-sizer-text`} aria-hidden="true">
+        {measureText || '\u00a0'}
+      </div>
+      <textarea
+        {...rest}
+        ref={inputRef}
+        className={className}
+        rows={1}
+        value={value}
+        placeholder={placeholder}
+      />
+    </div>
+  );
+}
+
+export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
   node,
   selected,
   focusedPulse,
   autoFocusEdit = false,
+  editRequest,
+  onFinishEdit,
+  childCount,
+  onToggleCollapse,
+  onBeginEdit,
   suggestions,
   onPointerDownNode,
   onSelectNode,
+  onCreateChild,
+  onCreateSibling,
   onUpdateNode,
-  onSyncNodeHeight,
-  onDeleteNode,
+  onSyncNodeSize,
   onStartConnect,
   onEndConnect,
   onStartResize,
@@ -186,26 +226,63 @@ export function WhiteboardNodeCard({
   const [activeWikiTarget, setActiveWikiTarget] = useState<string | null>(null);
   const [wikiMenuIndex, setWikiMenuIndex] = useState(0);
   const [editingRefTitle, setEditingRefTitle] = useState(false);
+  const [editingNote, setEditingNote] = useState(false);
+  const [showEmptyFields, setShowEmptyFields] = useState(false);
   const scalerRef = useRef<HTMLDivElement | null>(null);
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const fieldTitleRef = useRef<HTMLInputElement | null>(null);
+  const fieldTitleRef = useRef<HTMLTextAreaElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const refTitleRef = useRef<HTMLInputElement | null>(null);
+  const groupTitleRef = useRef<HTMLInputElement | null>(null);
+  const measureRef = useRef<HTMLDivElement | null>(null);
 
   const visual: WhiteboardNodeVisual =
     node.visual ?? (node.type === 'field' ? 'box' : 'branch');
   const scale =
     node.type === 'group' ? 1 : Math.max(0.45, Math.min(3, node.scale ?? 1));
-  const borderPad = visual === 'box' ? 3 : 0;
-  const logicalWidth = Math.max(88, (node.width - borderPad) / scale);
+  const framed = visual === 'box' || visual === 'branch';
+  const logicalWidth = Math.max(18, (node.width - (framed ? 2 : 0)) / scale);
+  const visibleFields = (node.fields ?? []).filter(
+    (row) => showEmptyFields || row.key || row.value,
+  );
 
   // Auto-focus newly created nodes so user can type immediately without extra click
   useLayoutEffect(() => {
     if (!autoFocusEdit) return;
     if (node.type === 'note' && noteInputRef.current) {
+      setEditingNote(true);
       noteInputRef.current.focus();
     } else if (node.type === 'field' && fieldTitleRef.current) {
       fieldTitleRef.current.focus();
     }
   }, [autoFocusEdit, node.type]);
+
+  useLayoutEffect(() => {
+    if (!selected) setEditingNote(false);
+  }, [selected]);
+
+  useLayoutEffect(() => {
+    if (!editRequest) return;
+    if (editRequest.target === 'new-field') setShowEmptyFields(true);
+    if (node.type === 'ref') setEditingRefTitle(true);
+    if (node.type === 'note') setEditingNote(true);
+    const frame = window.requestAnimationFrame(() => {
+      const target =
+        editRequest.target === 'new-field'
+          ? scalerRef.current?.querySelector<HTMLTextAreaElement>(
+              '.wb-field-row:last-child .wb-field-key',
+            )
+          : node.type === 'note'
+            ? noteInputRef.current
+            : node.type === 'field'
+              ? fieldTitleRef.current
+              : node.type === 'ref'
+                ? refTitleRef.current
+                : groupTitleRef.current;
+      target?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [editRequest, node.type]);
 
   // Auto-grow single-input mindmap node textarea height smoothly (zero scrollbars)
   const combinedNoteValue =
@@ -217,40 +294,67 @@ export function WhiteboardNodeCard({
         : node.title
       : '';
 
-  useLayoutEffect(() => {
-    const el = noteInputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.max(22, el.scrollHeight)}px`;
-  }, [combinedNoteValue, logicalWidth]);
-
-  // Keep outer node box tightly hugging scaled content height (zero empty void & zero scrollbars)
+  // Measure untransformed DOM text, then size the editor before measuring its wrapped height.
+  // This shrinks as well as grows and uses the actual CJK/font metrics, not character counts.
   useLayoutEffect(() => {
     if (node.type === 'group') return;
     const el = scalerRef.current;
     if (!el) return;
-    const syncHeight = () => {
-      const needed = Math.ceil(el.offsetHeight * scale) + borderPad;
-      if (Math.abs(needed - node.height) >= 2) {
-        onSyncNodeHeight(node.id, needed);
-      }
+    const syncSize = () => {
+      const measure = measureRef.current;
+      if (!measure) return;
+      const widths = (selector: string) =>
+        [...measure.querySelectorAll<HTMLElement>(selector)].map(
+          (item) => item.offsetWidth,
+        );
+      const layout = resolveNodeSizing(node, {
+        title:
+          measure.querySelector<HTMLElement>('[data-measure-title]')
+            ?.offsetWidth ?? 0,
+        keys: widths('[data-measure-key]'),
+        values: widths('[data-measure-value]'),
+        refExtra:
+          53 +
+          (node.entityRef?.kind === 'video' &&
+          (node.entityRef.startSeconds ?? 0) > 0
+            ? (measure.querySelector<HTMLElement>('[data-measure-ref-time]')
+                ?.offsetWidth ?? 0) + 12
+            : 0),
+      });
+      el.style.width = `${layout.logicalWidth}px`;
+      el.style.setProperty('--wb-field-key-width', `${layout.keyWidth}px`);
+      rootRef.current?.setAttribute(
+        'data-min-width',
+        String(layout.minimumWidth),
+      );
+      const height = Math.ceil(el.offsetHeight * scale) + layout.borderY;
+      onSyncNodeSize(node.id, layout.width, height);
     };
-    syncHeight();
+    syncSize();
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(syncHeight);
+    const ro = new ResizeObserver(syncSize);
     ro.observe(el);
-    return () => ro.disconnect();
+    const onFontsLoaded = () => syncSize();
+    document.fonts?.addEventListener('loadingdone', onFontsLoaded);
+    return () => {
+      ro.disconnect();
+      document.fonts?.removeEventListener('loadingdone', onFontsLoaded);
+    };
   }, [
     node.id,
     node.type,
     node.height,
+    node.width,
+    node.autoSize,
     node.fields,
     node.title,
     node.markdown,
     visual,
     scale,
-    borderPad,
-    onSyncNodeHeight,
+    logicalWidth,
+    combinedNoteValue,
+    showEmptyFields,
+    onSyncNodeSize,
   ]);
 
   const activeWikiQuery = useMemo(() => {
@@ -303,31 +407,29 @@ export function WhiteboardNodeCard({
   };
 
   const handleAddFieldRow = () => {
+    setShowEmptyFields(true);
     const rows = node.fields ?? [];
-    onUpdateNode(node.id, {
-      fields: [...rows, { id: createFieldRowId(), key: '', value: '' }],
-    });
+    onUpdateNode(
+      node.id,
+      { fields: [...rows, { id: createFieldRowId(), key: '', value: '' }] },
+      true,
+    );
+    window.requestAnimationFrame(() =>
+      scalerRef.current
+        ?.querySelector<HTMLTextAreaElement>(
+          '.wb-field-row:last-child .wb-field-key',
+        )
+        ?.focus(),
+    );
   };
 
   const handleDeleteFieldRow = (rowId: string) => {
     const rows = node.fields ?? [];
-    onUpdateNode(node.id, {
-      fields: rows.filter((row) => row.id !== rowId),
-    });
-  };
-
-  const handleApplyTemplate = (templateId: string) => {
-    const tpl = WHITEBOARD_FIELD_TEMPLATES.find((t) => t.id === templateId);
-    if (!tpl) return;
-    onUpdateNode(node.id, {
-      title: node.title.trim() ? node.title : tpl.defaultTitle,
-      tone: tpl.tone,
-      fields: tpl.fields.map((f) => ({
-        id: createFieldRowId(),
-        key: f.key,
-        value: f.value,
-      })),
-    });
+    onUpdateNode(
+      node.id,
+      { fields: rows.filter((row) => row.id !== rowId) },
+      true,
+    );
   };
 
   const handlePickSuggestion = (
@@ -396,10 +498,12 @@ export function WhiteboardNodeCard({
           onPointerDown={(e) => onPointerDownNode(e, node)}
         >
           <input
+            ref={groupTitleRef}
             type="text"
             className="wb-group-title-input"
             value={node.title}
             aria-label="分组名称"
+            onFocus={onBeginEdit}
             onPointerDown={(e) => e.stopPropagation()}
             onChange={(e) => onUpdateNode(node.id, { title: e.target.value })}
           />
@@ -412,20 +516,26 @@ export function WhiteboardNodeCard({
           className="wb-mm-note"
           onPointerDown={(e) => onPointerDownNode(e, node)}
         >
-          <textarea
-            ref={noteInputRef}
+          <PixelTextarea
+            inputRef={noteInputRef}
             className="wb-mm-note-input"
-            rows={1}
             value={combinedNoteValue}
+            measureText={combinedNoteValue || '主题'}
+            placeholder="主题"
+            readOnly={!editingNote}
+            tabIndex={editingNote ? 0 : -1}
             aria-label="节点内容"
             onPointerDown={(e) => {
               if (selected) e.stopPropagation();
             }}
             onFocus={() => {
+              onBeginEdit();
+              setEditingNote(true);
               setActiveWikiTarget('__note__');
               setWikiMenuIndex(0);
             }}
             onBlur={() => {
+              setEditingNote(false);
               setActiveWikiTarget((curr) =>
                 curr === '__note__' ? null : curr,
               );
@@ -436,6 +546,7 @@ export function WhiteboardNodeCard({
               setWikiMenuIndex(0);
             }}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (
                 activeWikiTarget === '__note__' &&
                 activeWikiQuery !== null &&
@@ -464,8 +575,29 @@ export function WhiteboardNodeCard({
                   return;
                 }
                 if (e.key === 'Escape') {
+                  e.preventDefault();
                   setActiveWikiTarget(null);
+                  return;
                 }
+              }
+              if (e.key === 'Tab' && !e.shiftKey && onCreateChild) {
+                e.preventDefault();
+                e.stopPropagation();
+                onCreateChild(node.id);
+              } else if (
+                e.key === 'Enter' &&
+                !e.shiftKey &&
+                !e.ctrlKey &&
+                !e.metaKey &&
+                onCreateSibling
+              ) {
+                e.preventDefault();
+                e.stopPropagation();
+                onCreateSibling(node.id);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                e.currentTarget.blur();
+                onFinishEdit();
               }
             }}
           />
@@ -509,34 +641,34 @@ export function WhiteboardNodeCard({
           </span>
           {editingRefTitle ? (
             <input
+              ref={refTitleRef}
               type="text"
               className="wb-ref-leaf-input"
               value={node.title}
               autoFocus
               aria-label="编辑链接显示名称"
+              onFocus={onBeginEdit}
               onPointerDown={(e) => e.stopPropagation()}
               onChange={(e) => onUpdateNode(node.id, { title: e.target.value })}
               onBlur={() => setEditingRefTitle(false)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter' || e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
                   setEditingRefTitle(false);
+                  onFinishEdit();
                 }
               }}
             />
           ) : (
-            <button
-              type="button"
+            <div
               className="wb-ref-leaf-link"
               title={
                 node.entityRef.subtitle
-                  ? `${node.entityRef.subtitle} · 点击分屏打开`
-                  : '点击分屏打开'
+                  ? `${node.entityRef.subtitle} · 双击编辑名称`
+                  : '双击编辑名称'
               }
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (node.entityRef) onOpenEntityRef(node.entityRef);
-              }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 setEditingRefTitle(true);
@@ -552,10 +684,19 @@ export function WhiteboardNodeCard({
                     {formatVideoTimestamp(node.entityRef.startSeconds)}
                   </span>
                 )}
-              <span className="wb-ref-leaf-ext" aria-hidden="true">
+              <button
+                type="button"
+                className="wb-ref-open"
+                title="打开引用资料"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (node.entityRef) onOpenEntityRef(node.entityRef);
+                }}
+              >
                 ↗
-              </span>
-            </button>
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -566,13 +707,17 @@ export function WhiteboardNodeCard({
           className="wb-field-card"
           onPointerDown={(e) => onPointerDownNode(e, node)}
         >
-          <div className="wb-field-head">
-            <input
-              ref={fieldTitleRef}
-              type="text"
+          <div
+            className={`wb-field-head${visibleFields.length ? '' : ' is-title-only'}`}
+          >
+            <PixelTextarea
+              inputRef={fieldTitleRef}
               className="wb-field-title-input"
               value={node.title}
+              measureText={node.title || '标题'}
+              placeholder="标题"
               aria-label="卡片标题"
+              onFocus={onBeginEdit}
               onPointerDown={(e) => {
                 if (selected) e.stopPropagation();
               }}
@@ -583,16 +728,21 @@ export function WhiteboardNodeCard({
             className="wb-fields-list"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            {(node.fields ?? []).map((row, idx) => {
+            {visibleFields.map((row, idx) => {
               const rowRefs = parseInlineEntityRefs(row.value, suggestions);
-              const isLast = idx === (node.fields?.length ?? 0) - 1;
+              const isLast = idx === visibleFields.length - 1;
               return (
-                <div key={row.id} className="wb-field-row">
-                  <input
-                    type="text"
+                <div
+                  key={row.id}
+                  data-field-id={row.id}
+                  className="wb-field-row"
+                >
+                  <PixelTextarea
                     className="wb-field-key"
                     value={row.key}
+                    measureText={row.key || '\u00a0'}
                     aria-label="字段名"
+                    onFocus={onBeginEdit}
                     onChange={(e) =>
                       handleFieldChange(row.id, 'key', e.target.value)
                     }
@@ -601,12 +751,14 @@ export function WhiteboardNodeCard({
                     :
                   </span>
                   <div className="wb-field-val-wrap">
-                    <input
-                      type="text"
+                    <PixelTextarea
                       className="wb-field-value"
                       value={row.value}
+                      measureText={row.value || '—'}
                       aria-label="字段值"
+                      placeholder="—"
                       onFocus={() => {
+                        onBeginEdit();
                         setActiveWikiTarget(row.id);
                         setWikiMenuIndex(0);
                       }}
@@ -621,6 +773,8 @@ export function WhiteboardNodeCard({
                         setWikiMenuIndex(0);
                       }}
                       onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229)
+                          return;
                         const menuOpen =
                           activeWikiTarget === row.id &&
                           activeWikiQuery !== null &&
@@ -655,7 +809,7 @@ export function WhiteboardNodeCard({
                             return;
                           }
                         }
-                        if (e.key === 'Enter' && isLast) {
+                        if (e.key === 'Enter' && !e.shiftKey && isLast) {
                           e.preventDefault();
                           handleAddFieldRow();
                         }
@@ -697,17 +851,6 @@ export function WhiteboardNodeCard({
               );
             })}
           </div>
-          {selected && (
-            <button
-              type="button"
-              className="wb-add-field-inline"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={handleAddFieldRow}
-            >
-              <IconPlus size={11} />
-              <span>字段</span>
-            </button>
-          )}
         </div>
       )}
     </>
@@ -715,132 +858,28 @@ export function WhiteboardNodeCard({
 
   return (
     <div
-      className={`wb-node type-${node.type} visual-${visual} tone-${node.tone}${selected ? ' is-selected' : ''}${focusedPulse ? ' is-focused-pulse' : ''}`}
+      ref={rootRef}
+      className={`wb-node type-${node.type} visual-${visual} tone-${node.tone}${selected ? ' is-selected' : ''}${editingNote ? ' is-editing' : ''}${focusedPulse ? ' is-focused-pulse' : ''}`}
       data-node-id={node.id}
       style={{
-        left: node.x,
-        top: node.y,
-        width: node.width,
-        height: node.height,
+        left: Math.round(node.x),
+        top: Math.round(node.y),
+        width: Math.round(node.width),
+        height: Math.round(node.height),
         zIndex: node.type === 'group' ? 1 : 10 + node.zIndex,
       }}
       onPointerDown={(e) => {
         e.stopPropagation();
         onSelectNode(node.id, e.shiftKey || e.ctrlKey || e.metaKey);
       }}
+      onDoubleClick={(e) => {
+        if (node.type !== 'note' || (e.target as HTMLElement).closest('button'))
+          return;
+        e.stopPropagation();
+        setEditingNote(true);
+        noteInputRef.current?.focus();
+      }}
     >
-      {/* Minimal Floating Quickbar ABOVE selected node */}
-      {selected && (
-        <div
-          className="wb-node-quickbar"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <div className="wb-tone-row" title="分支色">
-            {WHITEBOARD_TONE_OPTIONS.map((toneOpt) => (
-              <button
-                key={toneOpt.id}
-                type="button"
-                className={`wb-tone-dot${node.tone === toneOpt.id ? ' is-active' : ''}`}
-                style={{ backgroundColor: toneOpt.swatch }}
-                title={toneOpt.label}
-                onClick={() =>
-                  onUpdateNode(node.id, {
-                    tone: toneOpt.id as WhiteboardColorTone,
-                  })
-                }
-              />
-            ))}
-          </div>
-
-          {node.type !== 'group' && node.type !== 'field' && (
-            <div
-              className="wb-visual-switch"
-              role="group"
-              aria-label="节点外观"
-            >
-              {(
-                [
-                  { id: 'branch', label: '枝' },
-                  { id: 'box', label: '框' },
-                  { id: 'root', label: '根' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`wb-visual-btn${visual === opt.id ? ' is-active' : ''}`}
-                  title={
-                    opt.id === 'branch'
-                      ? '导图下划线分支节点'
-                      : opt.id === 'box'
-                        ? '描边方框节点'
-                        : '中心主题实心框'
-                  }
-                  onClick={() => onUpdateNode(node.id, { visual: opt.id })}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {node.type === 'ref' && (
-            <button
-              type="button"
-              className="wb-mini-btn"
-              title="重命名链接"
-              onClick={() => setEditingRefTitle(true)}
-            >
-              <IconEdit size={11} />
-            </button>
-          )}
-
-          {node.type === 'field' && (
-            <select
-              className="wb-template-select"
-              value=""
-              aria-label="套用字段模板"
-              onChange={(e) => {
-                if (e.target.value) handleApplyTemplate(e.target.value);
-              }}
-            >
-              <option value="">模板…</option>
-              {WHITEBOARD_FIELD_TEMPLATES.map((tpl) => (
-                <option key={tpl.id} value={tpl.id}>
-                  {tpl.label}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {node.type !== 'group' && Math.abs(scale - 1) >= 0.03 && (
-            <button
-              type="button"
-              className="wb-scale-pill"
-              title="重置 100%"
-              onClick={() =>
-                onUpdateNode(node.id, {
-                  width: Math.round(node.width / scale),
-                  height: Math.round(node.height / scale),
-                  scale: 1,
-                })
-              }
-            >
-              {Math.round(scale * 100)}%
-            </button>
-          )}
-
-          <button
-            type="button"
-            className="wb-mini-btn is-danger"
-            title="删除"
-            onClick={() => onDeleteNode(node.id)}
-          >
-            <IconTrash size={11} />
-          </button>
-        </div>
-      )}
-
       {/* Node Body */}
       {node.type === 'group' ? (
         cardInner
@@ -854,10 +893,80 @@ export function WhiteboardNodeCard({
           }}
         >
           {cardInner}
+          <div ref={measureRef} className="wb-node-measure" aria-hidden="true">
+            <span
+              data-measure-title
+              className={
+                node.type === 'note'
+                  ? 'wb-mm-note-input'
+                  : node.type === 'field'
+                    ? 'wb-field-title-input'
+                    : 'wb-ref-leaf-text'
+              }
+            >
+              {node.type === 'note'
+                ? combinedNoteValue || '主题'
+                : node.title || node.entityRef?.label || '主题'}
+            </span>
+            {visibleFields.map((row) => (
+              <div key={row.id}>
+                <span data-measure-key className="wb-field-key">
+                  {row.key}
+                </span>
+                <span data-measure-value className="wb-field-value">
+                  {row.value}
+                </span>
+              </div>
+            ))}
+            {node.entityRef?.kind === 'video' &&
+              (node.entityRef.startSeconds ?? 0) > 0 && (
+                <span className="wb-ref-leaf-ts" data-measure-ref-time>
+                  {formatVideoTimestamp(node.entityRef.startSeconds)}
+                </span>
+              )}
+          </div>
         </div>
       )}
 
       {/* 4 Side Connection Anchors */}
+      {selected && !editingNote && node.type !== 'group' && (
+        <div
+          className="wb-node-toolbar"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {onCreateChild && (
+            <button type="button" onClick={() => onCreateChild(node.id)}>
+              子主题
+            </button>
+          )}
+          {onCreateSibling && (
+            <button type="button" onClick={() => onCreateSibling(node.id)}>
+              同级
+            </button>
+          )}
+        </div>
+      )}
+      {node.type !== 'group' && (childCount > 0 || onCreateChild) && (
+        <button
+          type="button"
+          className={childCount > 0 ? 'wb-branch-toggle' : 'wb-branch-add'}
+          title={
+            childCount > 0
+              ? node.collapsed
+                ? `展开 ${childCount} 个子主题`
+                : '折叠分支'
+              : '添加子主题'
+          }
+          aria-expanded={childCount > 0 ? !node.collapsed : undefined}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            if (childCount > 0) onToggleCollapse(node.id);
+            else onCreateChild?.(node.id);
+          }}
+        >
+          {childCount > 0 ? (node.collapsed ? childCount : '−') : '+'}
+        </button>
+      )}
       {node.type !== 'group' &&
         sides.map((side) => (
           <button
@@ -901,4 +1010,4 @@ export function WhiteboardNodeCard({
       )}
     </div>
   );
-}
+});

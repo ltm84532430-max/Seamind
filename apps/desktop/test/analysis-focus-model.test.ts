@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   clampFocusRatio,
   collectAnalysisCharts,
+  resizeAnalysisFocusSplit,
+  toggleAnalysisFocusPane,
+  type AnalysisFocusSplitState,
 } from '../src/terminal/analysis-focus-model';
 import type { CodeLabCell } from '../src/terminal/terminal-codelab-model';
 
@@ -26,6 +29,34 @@ function cell(
 }
 
 describe('analysis focus model', () => {
+  const split: AnalysisFocusSplitState = { mode: 'split', topRatio: 57 };
+
+  it('snaps either pane at the edges and restores the previous split ratio', () => {
+    const bottom = resizeAnalysisFocusSplit(split, 12);
+    expect(bottom).toEqual({ mode: 'bottom', topRatio: 57 });
+    expect(toggleAnalysisFocusPane(bottom, 'bottom')).toEqual(split);
+    const top = resizeAnalysisFocusSplit(split, 88);
+    expect(top).toEqual({ mode: 'top', topRatio: 57 });
+    expect(toggleAnalysisFocusPane(top, 'top')).toEqual(split);
+    expect(resizeAnalysisFocusSplit(split, -20).mode).toBe('bottom');
+    expect(resizeAnalysisFocusSplit(split, 120).mode).toBe('top');
+  });
+
+  it('resizes normally between snap zones and ignores invalid coordinates', () => {
+    expect(resizeAnalysisFocusSplit(split, 13)).toEqual({
+      mode: 'split',
+      topRatio: 13,
+    });
+    expect(resizeAnalysisFocusSplit(split, 87)).toEqual({
+      mode: 'split',
+      topRatio: 87,
+    });
+    expect(resizeAnalysisFocusSplit(split, Number.NaN)).toBe(split);
+    expect(resizeAnalysisFocusSplit(split, Number.POSITIVE_INFINITY)).toBe(
+      split,
+    );
+  });
+
   it('collects only the focused block charts in cell and output order', () => {
     const cells = [
       cell('a', 'one', [

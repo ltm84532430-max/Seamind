@@ -7,6 +7,7 @@ import {
   type FormEvent,
 } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import type { Theme } from '../app/app-storage';
 import { browserApi, isTauriDesktopRuntime } from './browser-api';
 import {
   formatClipModeLabel,
@@ -17,15 +18,18 @@ import {
   type BrowserHistoryItem,
   type BrowserNavEventPayload,
   type BrowserOpenTabEventPayload,
+  type BrowserPageTheme,
   type BrowserProxyStatus,
   type BrowserTab,
   type BrowserViewportBounds,
 } from './browser-types';
 import {
   formatDisplayHost,
+  loadBrowserPageTheme,
   loadSavedBrowserSession,
   loadShowBookmarksBar,
   resolveOmniboxInput,
+  saveBrowserPageTheme,
   saveBrowserSession,
   saveShowBookmarksBar,
 } from './browser-url';
@@ -56,6 +60,7 @@ import './browser-workspace.css';
 interface BrowserWorkspaceProps {
   active: boolean;
   occluded?: boolean;
+  theme?: Theme;
   onSaveToKnowledge: (
     title: string,
     markdown: string,
@@ -122,9 +127,24 @@ function createInitialBrowserTabs(): {
   return { tabs: [blank], activeId: blank.id };
 }
 
+const PAGE_THEME_CYCLE: readonly BrowserPageTheme[] = [
+  'auto',
+  'light',
+  'warm',
+  'dark',
+];
+
+const PAGE_THEME_LABEL: Record<BrowserPageTheme, string> = {
+  auto: '网页·跟随',
+  light: '网页·浅色',
+  warm: '网页·柔白',
+  dark: '网页·深色',
+};
+
 export default function BrowserWorkspace({
   active,
   occluded = false,
+  theme = 'light',
   onSaveToKnowledge,
   onAppendToCurrentNote,
   onOpenMindmap,
@@ -132,6 +152,27 @@ export default function BrowserWorkspace({
   onSendToAgent,
 }: BrowserWorkspaceProps) {
   const isDesktop = isTauriDesktopRuntime();
+
+  const [pageTheme, setPageTheme] =
+    useState<BrowserPageTheme>(loadBrowserPageTheme);
+  const effectivePageScheme: 'light' | 'warm' | 'dark' =
+    pageTheme === 'auto' ? (theme === 'light' ? 'light' : 'dark') : pageTheme;
+  const effectivePageSchemeRef = useRef(effectivePageScheme);
+  effectivePageSchemeRef.current = effectivePageScheme;
+
+  const handleCyclePageTheme = useCallback(() => {
+    setPageTheme((prev) => {
+      const idx = PAGE_THEME_CYCLE.indexOf(prev);
+      const next = PAGE_THEME_CYCLE[(idx + 1) % PAGE_THEME_CYCLE.length];
+      saveBrowserPageTheme(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isDesktop) return;
+    void browserApi.setColorScheme(effectivePageScheme).catch(() => {});
+  }, [effectivePageScheme, isDesktop]);
 
   const initialSession = useMemo(() => createInitialBrowserTabs(), []);
   const [tabs, setTabs] = useState<BrowserTab[]>(() => initialSession.tabs);
@@ -284,6 +325,7 @@ export default function BrowserWorkspace({
               bounds,
               true,
               Boolean(currentTab.incognito),
+              effectivePageSchemeRef.current,
             )
             .finally(() => {
               openingTabsRef.current.delete(currentTab.id);
@@ -397,6 +439,7 @@ export default function BrowserWorkspace({
               bounds,
               visible,
               isIncognito,
+              effectivePageSchemeRef.current,
             );
           }
         } else {
@@ -406,6 +449,7 @@ export default function BrowserWorkspace({
             bounds,
             visible,
             isIncognito,
+            effectivePageSchemeRef.current,
           );
         }
         void browserApi
@@ -946,7 +990,7 @@ export default function BrowserWorkspace({
   );
 
   return (
-    <div className="browser-workspace">
+    <div className="browser-workspace" data-page-theme={effectivePageScheme}>
       {/* 1. Institutional Tab Strip */}
       <div className="br-tabbar" role="tablist" aria-label="浏览器标签页">
         <div className="br-tabs-scroll">
@@ -1015,6 +1059,18 @@ export default function BrowserWorkspace({
         </div>
 
         <div className="br-tabbar-actions">
+          <button
+            type="button"
+            className={`br-chrome-toggle br-page-theme-toggle${pageTheme !== 'auto' ? ' is-active' : ''}`}
+            onClick={handleCyclePageTheme}
+            title={`切换内置浏览器网页背景样式（当前：${PAGE_THEME_LABEL[pageTheme]}；支持 跟随主题 / 纯白浅色 / 柔白浅纸 / 深色）`}
+          >
+            <span
+              className={`br-theme-dot is-${effectivePageScheme}`}
+              aria-hidden="true"
+            />
+            <span>{PAGE_THEME_LABEL[pageTheme]}</span>
+          </button>
           {isDesktop && (
             <button
               type="button"

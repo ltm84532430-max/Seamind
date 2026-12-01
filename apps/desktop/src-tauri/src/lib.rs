@@ -414,6 +414,7 @@ pub fn run() {
             browser_manager::browser_set_visible,
             browser_manager::browser_close_tab,
             browser_manager::browser_open_external,
+            browser_manager::browser_set_color_scheme,
             browser_manager::browser_clear_profile,
             browser_clipper::browser_get_page_meta,
             browser_clipper::browser_clip_tab,

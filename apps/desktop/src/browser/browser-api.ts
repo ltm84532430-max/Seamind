@@ -31,6 +31,7 @@ export const browserApi = {
     bounds: BrowserViewportBounds,
     visible: boolean,
     incognito = false,
+    colorScheme?: string,
   ): Promise<void> {
     return invoke<void>('browser_open_tab', {
       tabId,
@@ -38,6 +39,7 @@ export const browserApi = {
       bounds,
       visible,
       incognito,
+      colorScheme,
     });
   },
 
@@ -87,6 +89,10 @@ export const browserApi = {
 
   openExternal(url: string): Promise<void> {
     return invoke<void>('browser_open_external', { url });
+  },
+
+  setColorScheme(scheme: string): Promise<void> {
+    return invoke<void>('browser_set_color_scheme', { scheme });
   },
 
   clearProfile(): Promise<void> {

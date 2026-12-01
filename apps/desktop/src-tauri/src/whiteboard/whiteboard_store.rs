@@ -5,6 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
+#[path = "whiteboard_persistence.rs"]
+mod persistence;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WhiteboardSummary {
@@ -103,6 +106,8 @@ fn boards_storage_dir(app: &AppHandle) -> Result<PathBuf, String> {
 fn open_db(app: &AppHandle) -> Result<Connection, String> {
     let path = db_path(app)?;
     let conn = Connection::open(&path).map_err(|e| format!("无法打开白板数据库：{e}"))?;
+    conn.busy_timeout(std::time::Duration::from_secs(3))
+        .map_err(|e| format!("设置白板数据库等待时间失败：{e}"))?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA foreign_keys = ON;
@@ -158,28 +163,6 @@ fn default_board_json(id: &str, title: &str, category: &str, ts: i64) -> String 
         "updatedAt": ts
     })
     .to_string()
-}
-
-fn count_elements_from_json(raw: &str) -> (i64, i64, i64) {
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return (0, 0, 0);
-    };
-    let nodes = val
-        .get("nodes")
-        .and_then(|v| v.as_array())
-        .map(|a| a.len() as i64)
-        .unwrap_or(0);
-    let edges = val
-        .get("edges")
-        .and_then(|v| v.as_array())
-        .map(|a| a.len() as i64)
-        .unwrap_or(0);
-    let strokes = val
-        .get("strokes")
-        .and_then(|v| v.as_array())
-        .map(|a| a.len() as i64)
-        .unwrap_or(0);
-    (nodes, edges, strokes)
 }
 
 fn read_summary_by_id(conn: &Connection, id: &str) -> Result<WhiteboardSummary, String> {
@@ -261,7 +244,7 @@ pub fn whiteboard_create(
     let file_path_str = file_path.to_string_lossy().to_string();
     let content_json = default_board_json(&id, &clean_title, &clean_cat, ts);
 
-    std::fs::write(&file_path, content_json.as_bytes())
+    persistence::atomic_write(&file_path, content_json.as_bytes())
         .map_err(|e| format!("写入白板文件失败：{e}"))?;
 
     conn.execute(
@@ -282,10 +265,9 @@ pub fn whiteboard_create(
 pub fn whiteboard_load(app: AppHandle, id: String) -> Result<WhiteboardRecord, String> {
     let conn = open_db(&app)?;
     let summary = read_summary_by_id(&conn, &id)?;
-    let content_json = match std::fs::read_to_string(&summary.file_path) {
-        Ok(raw) if !raw.trim().is_empty() => raw,
-        _ => default_board_json(&summary.id, &summary.title, &summary.category, summary.updated_at),
-    };
+    let content_json = std::fs::read_to_string(&summary.file_path)
+        .map_err(|e| format!("读取白板文件失败，原记录已保留：{e}"))?;
+    persistence::validate_scene(&content_json, &id)?;
     Ok(WhiteboardRecord {
         summary,
         content_json,
@@ -314,15 +296,12 @@ pub fn whiteboard_save(
         category.trim().to_string()
     };
     let ts = now_ms();
-    let (node_count, edge_count, stroke_count) = count_elements_from_json(&content_json);
+    let (node_count, edge_count, stroke_count) = persistence::validate_scene(&content_json, &id)?;
 
     let target_path = PathBuf::from(&existing.file_path);
     if let Some(parent) = target_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::write(&target_path, content_json.as_bytes())
-        .map_err(|e| format!("保存白板文件失败：{e}"))?;
-
     let tx = conn
         .transaction()
         .map_err(|e| format!("开启白板保存事务失败：{e}"))?;
@@ -334,8 +313,11 @@ pub fn whiteboard_save(
     )
     .map_err(|e| format!("更新白板元数据失败：{e}"))?;
 
-    tx.execute("DELETE FROM whiteboard_links WHERE board_id = ?1", params![id])
-        .map_err(|e| format!("刷新白板反链索引失败：{e}"))?;
+    tx.execute(
+        "DELETE FROM whiteboard_links WHERE board_id = ?1",
+        params![id],
+    )
+    .map_err(|e| format!("刷新白板反链索引失败：{e}"))?;
 
     {
         let mut insert_stmt = tx
@@ -345,7 +327,7 @@ pub fn whiteboard_save(
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )
             .map_err(|e| format!("准备写入白板反链失败：{e}"))?;
-        for link in links.into_iter().take(1000) {
+        for link in links {
             let norm = normalize_ref(&link.target_ref);
             if norm.is_empty() {
                 continue;
@@ -369,8 +351,17 @@ pub fn whiteboard_save(
         }
     }
 
-    tx.commit()
-        .map_err(|e| format!("提交白板保存事务失败：{e}"))?;
+    // Prepare the index first; a file-write failure rolls the transaction back.
+    let previous = std::fs::read(&target_path).ok();
+    persistence::atomic_write(&target_path, content_json.as_bytes())?;
+    if let Err(error) = tx.commit() {
+        let recovery = previous
+            .as_ref()
+            .map(|bytes| persistence::atomic_write(&target_path, bytes));
+        return Err(format!(
+            "提交白板保存事务失败：{error}；文件恢复结果：{recovery:?}"
+        ));
+    }
 
     read_summary_by_id(&conn, &id)
 }
@@ -415,8 +406,11 @@ pub fn whiteboard_delete(app: AppHandle, id: String) -> Result<(), String> {
     if let Ok(existing) = read_summary_by_id(&conn, &id) {
         let _ = std::fs::remove_file(&existing.file_path);
     }
-    conn.execute("DELETE FROM whiteboard_links WHERE board_id = ?1", params![id])
-        .map_err(|e| format!("清理白板反链失败：{e}"))?;
+    conn.execute(
+        "DELETE FROM whiteboard_links WHERE board_id = ?1",
+        params![id],
+    )
+    .map_err(|e| format!("清理白板反链失败：{e}"))?;
     conn.execute("DELETE FROM whiteboards WHERE id = ?1", params![id])
         .map_err(|e| format!("删除白板记录失败：{e}"))?;
     Ok(())

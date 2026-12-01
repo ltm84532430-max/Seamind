@@ -19,25 +19,50 @@ export interface Rect2D {
   height: number;
 }
 
+/** Inverse of SVG xMidYMid meet; account for unused letterbox space. */
+export function minimapPointToWorld(
+  point: Point2D,
+  size: { width: number; height: number },
+  bounds: Rect2D,
+): Point2D {
+  const scale = Math.min(
+    size.width / bounds.width,
+    size.height / bounds.height,
+  );
+  if (!Number.isFinite(scale) || scale <= 0)
+    return { x: bounds.x, y: bounds.y };
+  const offsetX = (size.width - bounds.width * scale) / 2;
+  const offsetY = (size.height - bounds.height * scale) / 2;
+  return {
+    x:
+      bounds.x +
+      Math.max(0, Math.min(bounds.width, (point.x - offsetX) / scale)),
+    y:
+      bounds.y +
+      Math.max(0, Math.min(bounds.height, (point.y - offsetY) / scale)),
+  };
+}
+
 export function getNodeAnchorPoint(
   node: Pick<WhiteboardNode, 'x' | 'y' | 'width' | 'height'> &
     Partial<Pick<WhiteboardNode, 'visual' | 'type'>>,
   side: WhiteboardSide,
 ): Point2D {
-  const isUnderlineBranch =
-    node.visual === 'branch' && node.type !== 'field' && node.type !== 'group';
-  const sideY = isUnderlineBranch
-    ? node.y + node.height - 1
-    : node.y + node.height / 2;
+  const x = Math.round(node.x);
+  const y = Math.round(node.y);
+  const width = Math.round(node.width);
+  const height = Math.round(node.height);
+  const cx = x + Math.round(width / 2);
+  const cy = y + Math.round(height / 2);
   switch (side) {
     case 'top':
-      return { x: node.x + node.width / 2, y: node.y };
+      return { x: cx, y };
     case 'right':
-      return { x: node.x + node.width, y: sideY };
+      return { x: x + width, y: cy };
     case 'bottom':
-      return { x: node.x + node.width / 2, y: node.y + node.height };
+      return { x: cx, y: y + height };
     case 'left':
-      return { x: node.x, y: sideY };
+      return { x, y: cy };
   }
 }
 
@@ -94,14 +119,76 @@ export function computeEdgePath(
   }
 
   if (style === 'orthogonal') {
-    const midX = (from.x + to.x) / 2;
-    const midY = (from.y + to.y) / 2;
-    const horizFirst = fromSide === 'left' || fromSide === 'right';
-    const d = horizFirst
-      ? `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} L ${midX.toFixed(1)} ${from.y.toFixed(1)} L ${midX.toFixed(1)} ${to.y.toFixed(1)} L ${to.x.toFixed(1)} ${to.y.toFixed(1)}`
-      : `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} L ${from.x.toFixed(1)} ${midY.toFixed(1)} L ${to.x.toFixed(1)} ${midY.toFixed(1)} L ${to.x.toFixed(1)} ${to.y.toFixed(1)}`;
-    const endAngleDeg = horizFirst ? (dx >= 0 ? 0 : 180) : dy >= 0 ? 90 : -90;
-    return { d, mid: { x: midX, y: midY }, endAngleDeg };
+    const horizontalFrom = fromSide === 'left' || fromSide === 'right';
+    const horizontalTo = toSide === 'left' || toSide === 'right';
+    const n1 = sideNormal(fromSide);
+    const n2 = sideNormal(toSide);
+    const a = { x: from.x + n1.x * 24, y: from.y + n1.y * 24 };
+    const b = { x: to.x + n2.x * 24, y: to.y + n2.y * 24 };
+    let points: Point2D[];
+    if (horizontalFrom && horizontalTo && dx * n1.x > 0 && dx * n2.x < 0) {
+      const x = (from.x + to.x) / 2;
+      points = [from, { x, y: from.y }, { x, y: to.y }, to];
+    } else if (
+      !horizontalFrom &&
+      !horizontalTo &&
+      dy * n1.y > 0 &&
+      dy * n2.y < 0
+    ) {
+      const y = (from.y + to.y) / 2;
+      points = [from, { x: from.x, y }, { x: to.x, y }, to];
+    } else if (horizontalFrom !== horizontalTo) {
+      const elbow = horizontalFrom
+        ? { x: to.x, y: from.y }
+        : { x: from.x, y: to.y };
+      const exits = (elbow.x - from.x) * n1.x + (elbow.y - from.y) * n1.y > 0;
+      const enters = (elbow.x - to.x) * n2.x + (elbow.y - to.y) * n2.y > 0;
+      points =
+        exits && enters
+          ? [from, elbow, to]
+          : [
+              from,
+              a,
+              horizontalFrom ? { x: a.x, y: b.y } : { x: b.x, y: a.y },
+              b,
+              to,
+            ];
+    } else if (horizontalFrom) {
+      const y = Math.min(from.y, to.y) - 48;
+      points = [from, a, { x: a.x, y }, { x: b.x, y }, b, to];
+    } else {
+      const x = Math.min(from.x, to.x) - 48;
+      points = [from, a, { x, y: a.y }, { x, y: b.y }, b, to];
+    }
+    points = points.filter(
+      (point, i) =>
+        !i || point.x !== points[i - 1].x || point.y !== points[i - 1].y,
+    );
+    const lengths = points
+      .slice(1)
+      .map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y));
+    let half = lengths.reduce((sum, length) => sum + length, 0) / 2;
+    let mid = from;
+    for (let i = 0; i < lengths.length; i += 1) {
+      if (half <= lengths[i]) {
+        const t = lengths[i] ? half / lengths[i] : 0;
+        mid = {
+          x: points[i].x + (points[i + 1].x - points[i].x) * t,
+          y: points[i].y + (points[i + 1].y - points[i].y) * t,
+        };
+        break;
+      }
+      half -= lengths[i];
+    }
+    const previous = points.at(-2) ?? from;
+    return {
+      d: points
+        .map((p, i) => `${i ? 'L' : 'M'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+        .join(' '),
+      mid,
+      endAngleDeg:
+        (Math.atan2(to.y - previous.y, to.x - previous.x) * 180) / Math.PI,
+    };
   }
 
   // Smooth cubic Bézier mindmap curve
@@ -131,35 +218,53 @@ export function simplifyPoints(
   epsilon = 1.6,
 ): WhiteboardStrokePoint[] {
   if (points.length <= 2) return [...points];
-
-  const first = points[0];
-  const last = points[points.length - 1];
-  let maxDist = 0;
-  let maxIdx = 0;
-  const lineDx = last.x - first.x;
-  const lineDy = last.y - first.y;
-  const denom = Math.hypot(lineDx, lineDy);
-
-  for (let i = 1; i < points.length - 1; i += 1) {
-    const p = points[i];
-    const dist =
-      denom < 1e-6
-        ? Math.hypot(p.x - first.x, p.y - first.y)
-        : Math.abs(
-            lineDy * p.x - lineDx * p.y + last.x * first.y - last.y * first.x,
-          ) / denom;
-    if (dist > maxDist) {
-      maxDist = dist;
-      maxIdx = i;
+  const tolerance =
+    Math.max(0.01, Number.isFinite(epsilon) ? epsilon : 1.6) ** 2;
+  const keep = new Uint8Array(points.length);
+  keep[0] = keep[points.length - 1] = 1;
+  const stack: Array<[number, number]> = [[0, points.length - 1]];
+  while (stack.length) {
+    const [start, end] = stack.pop()!;
+    let best = tolerance;
+    let index = -1;
+    for (let i = start + 1; i < end; i += 1) {
+      const distance = pointSegmentDistanceSquared(
+        points[i],
+        points[start],
+        points[end],
+      );
+      if (distance > best) {
+        best = distance;
+        index = i;
+      }
+    }
+    if (index !== -1) {
+      keep[index] = 1;
+      stack.push([start, index], [index, end]);
     }
   }
+  return points.filter((_, i) => keep[i]);
+}
 
-  if (maxDist > epsilon) {
-    const left = simplifyPoints(points.slice(0, maxIdx + 1), epsilon);
-    const right = simplifyPoints(points.slice(maxIdx), epsilon);
-    return [...left.slice(0, -1), ...right];
-  }
-  return [first, last];
+export function pointSegmentDistanceSquared(
+  point: Point2D,
+  start: Point2D,
+  end: Point2D,
+): number {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const length = dx * dx + dy * dy;
+  const t =
+    length === 0
+      ? 0
+      : Math.max(
+          0,
+          Math.min(
+            1,
+            ((point.x - start.x) * dx + (point.y - start.y) * dy) / length,
+          ),
+        );
+  return (point.x - start.x - t * dx) ** 2 + (point.y - start.y - t * dy) ** 2;
 }
 
 /** Converts freehand stroke points into a smooth quadratic Bézier SVG path string. */
@@ -202,10 +307,15 @@ export function strokeHitTest(
   radius = 12,
 ): boolean {
   const r2 = (radius + stroke.width / 2) ** 2;
-  for (const p of stroke.points) {
-    if ((p.x - point.x) ** 2 + (p.y - point.y) ** 2 <= r2) {
+  for (let i = 0; i < stroke.points.length; i += 1) {
+    if (
+      pointSegmentDistanceSquared(
+        point,
+        stroke.points[i],
+        stroke.points[Math.max(0, i - 1)],
+      ) <= r2
+    )
       return true;
-    }
   }
   return false;
 }

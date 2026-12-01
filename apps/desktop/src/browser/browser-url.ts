@@ -1,6 +1,29 @@
+import type { BrowserPageTheme } from './browser-types';
+
 const BOOKMARKS_BAR_KEY = 'seamind:browser-bookmarks-bar:v1';
 const BROWSER_SESSION_KEY = 'seamind:browser-session:v1';
+const BROWSER_PAGE_THEME_KEY = 'seamind:browser-page-theme:v1';
 const GOOGLE_SEARCH_TEMPLATE = 'https://www.google.com/search?q={q}';
+
+export function loadBrowserPageTheme(): BrowserPageTheme {
+  try {
+    const raw = localStorage.getItem(BROWSER_PAGE_THEME_KEY);
+    if (raw === 'auto' || raw === 'light' || raw === 'warm' || raw === 'dark') {
+      return raw;
+    }
+    return 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+export function saveBrowserPageTheme(theme: BrowserPageTheme): void {
+  try {
+    localStorage.setItem(BROWSER_PAGE_THEME_KEY, theme);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export interface SavedBrowserTabEntry {
   url: string;

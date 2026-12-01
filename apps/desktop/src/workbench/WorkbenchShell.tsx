@@ -20,6 +20,7 @@ export interface WorkbenchShellProps {
   summary?: string;
   layout: WorkbenchLayout;
   compact?: boolean;
+  fullscreen?: boolean;
   /** Buttons that belong to this kind of document, shown at the right of the header. */
   actions?: ReactNode;
   onSave(): void;
@@ -92,6 +93,7 @@ export default function WorkbenchShell({
   summary,
   layout,
   compact,
+  fullscreen,
   actions,
   onSave,
   onRename,
@@ -110,10 +112,11 @@ export default function WorkbenchShell({
 
   return (
     <section
-      className="document-workbench"
+      className={`document-workbench${fullscreen ? ' is-reading-fullscreen' : ''}`}
       aria-label={label}
       data-layout={layout}
-      data-compact={compact ? 'true' : undefined}
+      data-compact={compact && !fullscreen ? 'true' : undefined}
+      data-fullscreen={fullscreen ? 'true' : undefined}
       onKeyDown={onKeyDown}
     >
       <header className="workbench-header">
@@ -137,15 +140,17 @@ export default function WorkbenchShell({
       <div className="workbench-body">
         <div className="workbench-panes">{children}</div>
       </div>
-      <footer className="workbench-status">
-        <span>{statusText}</span>
-        <span className="workbench-status-right">
-          <span className="workbench-status-path" title={path}>
-            {path}
+      {!fullscreen && (
+        <footer className="workbench-status">
+          <span>{statusText}</span>
+          <span className="workbench-status-right">
+            <span className="workbench-status-path" title={path}>
+              {path}
+            </span>
+            {summary && <span>{summary}</span>}
           </span>
-          {summary && <span>{summary}</span>}
-        </span>
-      </footer>
+        </footer>
+      )}
     </section>
   );
 }

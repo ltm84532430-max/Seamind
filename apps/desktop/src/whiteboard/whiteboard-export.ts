@@ -11,6 +11,9 @@ import {
   type WhiteboardDocument,
   type WhiteboardNode,
 } from './whiteboard-types';
+import { hiddenMindmapNodes } from './whiteboard-mindmap';
+import { wrapWhiteboardText } from './whiteboard-text';
+import { resolveNodeSizing } from './whiteboard-node-sizing';
 
 const TONE_SVG_COLORS: Record<
   WhiteboardColorTone,
@@ -146,20 +149,297 @@ export function whiteboardToMindmapMarkdown(doc: WhiteboardDocument): string {
   return lines.join('\n').trim() + '\n';
 }
 
+function nodeFrame(
+  node: Pick<WhiteboardNode, 'x' | 'y' | 'width' | 'height'>,
+  isRoot: boolean,
+  accent: string,
+): string {
+  if (isRoot) {
+    return `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="5" fill="#0f172a"/>`;
+  }
+  return `<rect x="${node.x + 0.5}" y="${node.y + 0.5}" width="${Math.max(1, node.width - 1)}" height="${Math.max(1, node.height - 1)}" rx="5" fill="#ffffff" stroke="${accent}" stroke-width="1"/>`;
+}
+
 /** Exports the entire whiteboard as a crisp standalone vector SVG file. */
 export function whiteboardToSvg(doc: WhiteboardDocument): string {
+  const hidden = hiddenMindmapNodes(doc.nodes, doc.edges);
+  doc = {
+    ...doc,
+    nodes: doc.nodes.filter((n) => !hidden.has(n.id)),
+    edges: doc.edges.filter(
+      (e) => !hidden.has(e.fromNode) && !hidden.has(e.toNode),
+    ),
+  };
+  const fontFamily =
+    typeof document === 'undefined'
+      ? 'system-ui, sans-serif'
+      : getComputedStyle(
+          document.querySelector('.wb-workspace') ?? document.body,
+        ).fontFamily;
+  const textContext =
+    typeof document === 'undefined'
+      ? null
+      : document.createElement('canvas').getContext('2d');
+  const measureText = (text: string, size: number, weight = 400) => {
+    if (textContext) {
+      textContext.font = `${weight} ${size}px ${fontFamily}`;
+      return textContext.measureText(text).width;
+    }
+    return Array.from(text).reduce(
+      (sum, char) => sum + (/[\u2e80-\uffff]/.test(char) ? size : size * 0.6),
+      0,
+    );
+  };
+  const naturalWidth = (text: string, size: number, weight = 400) =>
+    Math.ceil(
+      Math.max(
+        0,
+        ...text.split(/\r?\n/).map((line) => measureText(line, size, weight)),
+      ),
+    );
+  const wrapText = (text: string, width: number, size: number, weight = 400) =>
+    wrapWhiteboardText(text, Math.max(1, width), (value) =>
+      measureText(value, size, weight),
+    );
+  type SvgTextBlock = {
+    lines: string[];
+    x: number;
+    y: number;
+    size: number;
+    lineHeight: number;
+    weight: number;
+    color?: string;
+    anchor?: 'start' | 'end';
+  };
+  type SvgCardLayout = {
+    blocks: SvgTextBlock[];
+    logicalHeight: number;
+    divider?: number;
+    reference?: {
+      timestamp: string;
+      timestampWidth: number;
+      logicalWidth: number;
+    };
+  };
+  const cardLayouts = new Map<string, SvgCardLayout>();
+  // A legacy/offscreen node may not have had a DOM measurement yet. Resolve its
+  // full text geometry before computing the SVG viewBox and connector anchors.
+  doc = {
+    ...doc,
+    nodes: doc.nodes.map((node) => {
+      if (node.type !== 'field' && node.type !== 'ref') return node;
+      const fields = (node.fields ?? []).filter((row) => row.key || row.value);
+      const title =
+        node.type === 'ref'
+          ? node.title || node.entityRef?.label || ''
+          : node.title;
+      const timestamp =
+        node.type === 'ref' && node.entityRef?.kind === 'video'
+          ? formatVideoTimestamp(node.entityRef.startSeconds)
+          : '';
+      const timestampWidth = timestamp ? naturalWidth(timestamp, 11) + 8 : 0;
+      const refExtra = 53 + (timestamp ? timestampWidth + 4 : 0);
+      const sizing = resolveNodeSizing(node, {
+        title: naturalWidth(
+          title || '主题',
+          14,
+          node.type === 'field' ? 600 : 500,
+        ),
+        keys: fields.map((row) => naturalWidth(row.key, 13, 500)),
+        values: fields.map((row) => naturalWidth(row.value, 13)),
+        refExtra,
+      });
+      const blocks: SvgTextBlock[] = [];
+      let cursor: number;
+      let divider: number | undefined;
+      if (node.type === 'field') {
+        const titleLines = wrapText(title, sizing.logicalWidth - 24, 14, 600);
+        blocks.push({
+          lines: titleLines.length ? titleLines : [' '],
+          x: 12,
+          y: 8,
+          size: 14,
+          lineHeight: 20,
+          weight: 600,
+        });
+        cursor = 8 + Math.max(1, titleLines.length) * 20;
+        if (fields.length) {
+          divider = cursor + 6;
+          cursor += 13;
+        }
+        const valueX = 12 + sizing.keyWidth + 16;
+        const valueWidth = Math.max(
+          1,
+          sizing.logicalWidth - sizing.keyWidth - 56,
+        );
+        for (let index = 0; index < fields.length; index++) {
+          const row = fields[index];
+          const keys = wrapText(row.key, sizing.keyWidth, 13, 500);
+          const values = wrapText(row.value || '—', valueWidth, 13);
+          blocks.push(
+            {
+              lines: keys.length ? keys : [' '],
+              x: 12 + sizing.keyWidth,
+              y: cursor,
+              size: 13,
+              lineHeight: 20,
+              weight: 500,
+              color: '#64748b',
+              anchor: 'end',
+            },
+            {
+              lines: [':'],
+              x: 12 + sizing.keyWidth + 4,
+              y: cursor,
+              size: 13,
+              lineHeight: 20,
+              weight: 400,
+              color: '#64748b',
+            },
+            {
+              lines: values.length ? values : ['—'],
+              x: valueX,
+              y: cursor,
+              size: 13,
+              lineHeight: 20,
+              weight: 400,
+              color: row.value ? '#0f172a' : '#64748b',
+            },
+          );
+          cursor += Math.max(keys.length, values.length, 1) * 20;
+          if (index < fields.length - 1) cursor += 2;
+        }
+        if (node.markdown?.trim()) {
+          cursor += 8;
+          const memoLines = wrapText(
+            node.markdown,
+            sizing.logicalWidth - 24,
+            13,
+          );
+          blocks.push({
+            lines: memoLines,
+            x: 12,
+            y: cursor,
+            size: 13,
+            lineHeight: 20,
+            weight: 400,
+            color: '#334155',
+          });
+          cursor += memoLines.length * 20;
+        }
+        cursor += 8;
+      } else {
+        const titleLines = wrapText(
+          title,
+          sizing.logicalWidth - refExtra,
+          14,
+          500,
+        );
+        blocks.push({
+          lines: titleLines.length ? titleLines : [' '],
+          x: 28,
+          y: 6,
+          size: 14,
+          lineHeight: 20,
+          weight: 500,
+        });
+        cursor = Math.max(32, titleLines.length * 20 + 12);
+        if (node.markdown?.trim()) {
+          cursor += 4;
+          const memoLines = wrapText(
+            node.markdown,
+            sizing.logicalWidth - 24,
+            13,
+          );
+          blocks.push({
+            lines: memoLines,
+            x: 12,
+            y: cursor,
+            size: 13,
+            lineHeight: 20,
+            weight: 400,
+            color: '#334155',
+          });
+          cursor += memoLines.length * 20 + 6;
+        }
+      }
+      cardLayouts.set(node.id, {
+        blocks,
+        logicalHeight: cursor,
+        divider,
+        reference:
+          node.type === 'ref'
+            ? { timestamp, timestampWidth, logicalWidth: sizing.logicalWidth }
+            : undefined,
+      });
+      return {
+        ...node,
+        width: sizing.width,
+        height: Math.max(
+          node.height,
+          Math.ceil(cursor * sizing.scale) + sizing.borderY,
+        ),
+      };
+    }),
+  };
+  const nodeById = new Map(doc.nodes.map((node) => [node.id, node]));
+  const edgeLayouts = doc.edges.flatMap((edge) => {
+    const fromNode = nodeById.get(edge.fromNode);
+    const toNode = nodeById.get(edge.toNode);
+    if (!fromNode || !toNode) return [];
+    const fromPt = getNodeAnchorPoint(fromNode, edge.fromSide);
+    const toPt = getNodeAnchorPoint(toNode, edge.toSide);
+    const geometry = computeEdgePath(
+      fromPt,
+      edge.fromSide,
+      toPt,
+      edge.toSide,
+      edge.style,
+    );
+    const label = edge.label.trim();
+    const lines = label ? wrapText(label, 204, 11) : [];
+    const width = Math.max(
+      24,
+      Math.ceil(Math.max(0, ...lines.map((line) => measureText(line, 11)))) +
+        16,
+    );
+    const height = Math.max(22, lines.length * 15 + 8);
+    const caption = label
+      ? {
+          lines,
+          width,
+          height,
+          x: geometry.mid.x - width / 2,
+          y: geometry.mid.y - height / 2,
+        }
+      : null;
+    return [{ edge, fromPt, toPt, ...geometry, caption }];
+  });
   const bounds = computeContentBounds(doc.nodes, doc.strokes) ?? {
     x: 0,
     y: 0,
     width: 800,
     height: 500,
   };
+  // Labels may extend well beyond nearby nodes, especially on short connectors.
+  // Include the entire measured caption instead of relying on fixed page padding.
+  for (const { caption } of edgeLayouts) {
+    if (!caption) continue;
+    const right = Math.max(bounds.x + bounds.width, caption.x + caption.width);
+    const bottom = Math.max(
+      bounds.y + bounds.height,
+      caption.y + caption.height,
+    );
+    bounds.x = Math.min(bounds.x, caption.x);
+    bounds.y = Math.min(bounds.y, caption.y);
+    bounds.width = right - bounds.x;
+    bounds.height = bottom - bounds.y;
+  }
   const pad = 48;
   const vx = bounds.x - pad;
   const vy = bounds.y - pad;
   const vw = bounds.width + pad * 2;
   const vh = bounds.height + pad * 2;
-  const nodeById = new Map(doc.nodes.map((n) => [n.id, n]));
 
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}" width="${Math.round(vw)}" height="${Math.round(vh)}">`,
@@ -171,38 +451,26 @@ export function whiteboardToSvg(doc: WhiteboardDocument): string {
   for (const node of doc.nodes.filter((n) => n.type === 'group')) {
     const palette = TONE_SVG_COLORS[node.tone] ?? TONE_SVG_COLORS.neutral;
     parts.push(
-      `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="8" fill="${palette.headerBg}" fill-opacity="0.55" stroke="${palette.border}" stroke-width="1.5" stroke-dasharray="6 4"/>`,
+      `<rect x="${node.x + 0.5}" y="${node.y + 0.5}" width="${Math.max(1, node.width - 1)}" height="${Math.max(1, node.height - 1)}" rx="5" fill="${palette.headerBg}" fill-opacity="0.55" stroke="${palette.border}" stroke-width="1" stroke-dasharray="6 4"/>`,
       `<text x="${node.x + 12}" y="${node.y + 22}" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="${palette.accent}">${escapeXml(node.title || '分组')}</text>`,
     );
   }
 
   // Edges
-  for (const edge of doc.edges) {
-    const fromNode = nodeById.get(edge.fromNode);
-    const toNode = nodeById.get(edge.toNode);
-    if (!fromNode || !toNode) continue;
-    const fromPt = getNodeAnchorPoint(fromNode, edge.fromSide);
-    const toPt = getNodeAnchorPoint(toNode, edge.toSide);
-    const { d, mid } = computeEdgePath(
-      fromPt,
-      edge.fromSide,
-      toPt,
-      edge.toSide,
-      edge.style,
-    );
+  for (const { edge, toPt, d, mid, caption } of edgeLayouts) {
     const palette = TONE_SVG_COLORS[edge.tone] ?? TONE_SVG_COLORS.neutral;
     parts.push(
-      `<path d="${d}" fill="none" stroke="${palette.accent}" stroke-width="1.8"${edge.dashed ? ' stroke-dasharray="6 4"' : ''}${edge.arrow ? ' marker-end="url(#wb-arrow)"' : ''}/>`,
+      `<path d="${d}" fill="none" stroke="${palette.accent}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${edge.dashed ? ' stroke-dasharray="6 4"' : ''}${edge.arrow ? ' marker-end="url(#wb-arrow)"' : ''}/>`,
     );
     if (!edge.arrow) {
       parts.push(
-        `<circle cx="${toPt.x.toFixed(1)}" cy="${toPt.y.toFixed(1)}" r="2.6" fill="${palette.accent}"/>`,
+        `<circle cx="${Math.round(toPt.x)}" cy="${Math.round(toPt.y)}" r="3" fill="${palette.accent}"/>`,
       );
     }
-    if (edge.label.trim()) {
+    if (caption) {
       parts.push(
-        `<rect x="${(mid.x - 36).toFixed(1)}" y="${(mid.y - 11).toFixed(1)}" width="72" height="20" rx="4" fill="#ffffff" stroke="${palette.border}" stroke-width="1"/>`,
-        `<text x="${mid.x.toFixed(1)}" y="${(mid.y + 3).toFixed(1)}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#334155">${escapeXml(edge.label.trim())}</text>`,
+        `<rect data-edge-caption="true" x="${caption.x.toFixed(1)}" y="${caption.y.toFixed(1)}" width="${caption.width}" height="${caption.height}" fill="#ffffff" stroke="${palette.border}" stroke-width="1"/>`,
+        `<text text-anchor="middle" font-family="${escapeXml(fontFamily)}" font-size="11" fill="#334155" xml:space="preserve">${caption.lines.map((line, index) => `<tspan x="${mid.x.toFixed(1)}" y="${(caption.y + 14.8 + index * 15).toFixed(1)}">${escapeXml(line || ' ')}</tspan>`).join('')}</text>`,
       );
     }
   }
@@ -212,59 +480,84 @@ export function whiteboardToSvg(doc: WhiteboardDocument): string {
     const palette = TONE_SVG_COLORS[node.tone] ?? TONE_SVG_COLORS.neutral;
     const s = Math.max(0.45, Math.min(3, node.scale ?? 1));
     const visual = node.visual ?? (node.type === 'field' ? 'box' : 'branch');
-    const titleSize = Number((13 * s).toFixed(1));
-    const bodySize = Number((11.5 * s).toFixed(1));
-    const lineStep = Math.round(18 * s);
-    const padX = Math.round(10 * s);
 
-    if (visual === 'branch' && node.type !== 'field') {
-      const label =
-        node.type === 'ref' && node.entityRef
-          ? `[${ENTITY_KIND_LABEL_ZH[node.entityRef.kind] ?? '链接'}] ${node.entityRef.label}`
-          : node.title || '';
+    if (node.type === 'note') {
+      const isRoot = visual === 'root';
+      const fontSize = isRoot ? 16 : 14;
+      const weight = isRoot ? 700 : 500;
+      const paddingX = isRoot ? 16 : 14;
+      const paddingY = isRoot ? 8 : 6;
+      const lineHeight = isRoot ? 24 : 20;
+      const border = isRoot ? 0 : 1;
+      const logicalWidth = (node.width - border * 2) / s - paddingX * 2;
+      const text = node.markdown?.trim()
+        ? [node.title, node.markdown].filter(Boolean).join('\n')
+        : node.title;
+      if (textContext)
+        textContext.font = `${weight} ${fontSize}px ${fontFamily}`;
+      const measure = (value: string) =>
+        textContext?.measureText(value).width ??
+        Array.from(value).reduce(
+          (sum, char) =>
+            sum + (/[\u2e80-\uffff]/.test(char) ? fontSize : fontSize * 0.6),
+          0,
+        );
+      const lines = wrapWhiteboardText(
+        text,
+        Math.max(1, logicalWidth),
+        measure,
+      );
+      parts.push(nodeFrame(node, isRoot, palette.accent));
+      const tx = isRoot
+        ? node.x + node.width / 2
+        : node.x + (border + paddingX) * s;
+      const baseline =
+        border + paddingY + (lineHeight - fontSize) / 2 + fontSize * 0.8;
       parts.push(
-        `<line x1="${node.x}" y1="${node.y + node.height}" x2="${node.x + node.width}" y2="${node.y + node.height}" stroke="${palette.accent}" stroke-width="${(1.8 * Math.min(1.5, s)).toFixed(1)}"/>`,
-        `<text x="${node.x + padX}" y="${node.y + node.height - Math.round(9 * s)}" font-family="system-ui, sans-serif" font-size="${titleSize}" font-weight="500" fill="#0f172a">${escapeXml(label)}</text>`,
+        `<text font-family="${escapeXml(fontFamily)}" font-size="${fontSize * s}" font-weight="${weight}" fill="${isRoot ? '#ffffff' : '#0f172a'}" text-anchor="${isRoot ? 'middle' : 'start'}" xml:space="preserve">${lines.map((line, i) => `<tspan x="${tx}" y="${node.y + (baseline + i * lineHeight) * s}">${escapeXml(line || ' ')}</tspan>`).join('')}</text>`,
       );
       continue;
     }
 
-    if (visual === 'root') {
+    const layout = cardLayouts.get(node.id);
+    if (!layout) continue;
+    const isRoot = visual === 'root';
+    const border = isRoot ? 0 : 1;
+    parts.push(nodeFrame(node, isRoot, palette.accent));
+    if (layout.divider !== undefined) {
+      const y = node.y + border + layout.divider * s;
       parts.push(
-        `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="${Math.round(5 * s)}" fill="#0f172a"/>`,
-        `<text x="${(node.x + node.width / 2).toFixed(1)}" y="${(node.y + node.height / 2 + 5 * s).toFixed(1)}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="${Number((15 * s).toFixed(1))}" font-weight="700" fill="#ffffff">${escapeXml(node.title || '')}</text>`,
+        `<line x1="${node.x + border + 12 * s}" y1="${y}" x2="${node.x + node.width - border - 12 * s}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>`,
       );
-      continue;
     }
-
-    const headH = Math.round(28 * s);
-    parts.push(
-      `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="${Math.round(5 * s)}" fill="#ffffff" stroke="${palette.accent}" stroke-width="${(1.4 * Math.min(1.5, s)).toFixed(1)}"/>`,
-      `<text x="${node.x + padX}" y="${node.y + Math.round(19 * s)}" font-family="system-ui, sans-serif" font-size="${titleSize}" font-weight="600" fill="#0f172a">${escapeXml(node.title || '')}</text>`,
-    );
-    let cy = node.y + headH + Math.round(14 * s);
-    if (node.fields) {
-      for (const f of node.fields) {
-        if (cy > node.y + node.height - Math.round(6 * s)) break;
-        const line = f.key ? `${f.key}: ${f.value || ''}` : f.value || '';
-        if (!line.trim()) continue;
-        parts.push(
-          `<text x="${node.x + padX}" y="${cy}" font-family="system-ui, sans-serif" font-size="${bodySize}" fill="#334155">${escapeXml(line.slice(0, 44))}</text>`,
-        );
-        cy += lineStep;
-      }
-    } else if (node.entityRef) {
-      const badge = ENTITY_KIND_LABEL_ZH[node.entityRef.kind] ?? '链接';
+    for (const block of layout.blocks) {
+      const x = node.x + border + block.x * s;
+      const baseline = (block.lineHeight - block.size) / 2 + block.size * 0.8;
       parts.push(
-        `<text x="${node.x + padX}" y="${cy}" font-family="system-ui, sans-serif" font-size="${bodySize}" fill="${palette.accent}">[${badge}] ${escapeXml(node.entityRef.label.slice(0, 40))}</text>`,
+        `<text font-family="${escapeXml(fontFamily)}" font-size="${block.size * s}" font-weight="${block.weight}" fill="${isRoot ? '#ffffff' : (block.color ?? '#0f172a')}" text-anchor="${block.anchor ?? 'start'}" xml:space="preserve">${block.lines.map((line, index) => `<tspan x="${x}" y="${node.y + border + (block.y + baseline + index * block.lineHeight) * s}">${escapeXml(line || ' ')}</tspan>`).join('')}</text>`,
       );
-    } else if (node.markdown) {
-      for (const line of node.markdown.split(/\r?\n/).slice(0, 8)) {
-        if (cy > node.y + node.height - Math.round(6 * s)) break;
+    }
+    if (layout.reference) {
+      const ref = layout.reference;
+      const labelBlock = layout.blocks[0];
+      const centerY =
+        labelBlock.y + (labelBlock.lines.length * labelBlock.lineHeight) / 2;
+      const iconY = node.y + border + (centerY - 6) * s;
+      parts.push(
+        `<rect x="${node.x + border + 6 * s}" y="${iconY}" width="${11 * s}" height="${12 * s}" fill="none" stroke="${palette.accent}" stroke-width="${s}"/>`,
+      );
+      const endX = node.x + border + (ref.logicalWidth - 18) * s;
+      parts.push(
+        `<text x="${endX}" y="${node.y + border + (centerY + 4) * s}" font-family="${escapeXml(fontFamily)}" font-size="${11 * s}" fill="${palette.accent}">↗</text>`,
+      );
+      if (ref.timestamp) {
+        const tx =
+          node.x + border + (ref.logicalWidth - 28 - ref.timestampWidth) * s;
+        const ty = node.y + border + (centerY - 8) * s;
         parts.push(
-          `<text x="${node.x + padX}" y="${cy}" font-family="system-ui, sans-serif" font-size="${bodySize}" fill="#334155">${escapeXml(line.slice(0, 44))}</text>`,
+          `<rect x="${tx}" y="${ty}" width="${ref.timestampWidth * s}" height="${16 * s}" fill="#f1f5f9"/>`,
+          `<text x="${tx + 4 * s}" y="${ty + 12 * s}" font-family="${escapeXml(fontFamily)}" font-size="${11 * s}" fill="#64748b">${escapeXml(ref.timestamp)}</text>`,
         );
-        cy += lineStep;
       }
     }
   }

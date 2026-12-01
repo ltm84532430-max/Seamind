@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -230,7 +231,40 @@ export const AgentComposer = memo(function AgentComposer({
     };
   }, [contextPickerOpen]);
 
-  const textareaRows = Math.min(6, Math.max(2, inputText.split('\n').length));
+  const textareaRows = Math.min(
+    6,
+    Math.max(compact ? 1 : 2, inputText.split('\n').length),
+  );
+
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!compact || !input) return;
+    const resize = () => {
+      if (!input.clientWidth) return;
+      const styles = getComputedStyle(input);
+      const min = Number.parseFloat(styles.minHeight) || 22;
+      const max = Number.parseFloat(styles.maxHeight) || 112;
+      input.style.height = '0px';
+      const height = input.scrollHeight;
+      input.style.height = `${Math.min(max, Math.max(min, height))}px`;
+      input.style.overflowY = height > max ? 'auto' : 'hidden';
+    };
+    resize();
+    let width = input.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = input.clientWidth;
+      if (nextWidth !== width) {
+        width = nextWidth;
+        resize();
+      }
+    });
+    observer.observe(input);
+    return () => {
+      observer.disconnect();
+      input.style.removeProperty('height');
+      input.style.removeProperty('overflow-y');
+    };
+  }, [compact, inputText, inputRef]);
 
   const handleInsertHashTrigger = () => {
     setContextPickerOpen(false);
@@ -247,7 +281,18 @@ export const AgentComposer = memo(function AgentComposer({
   };
 
   return (
-    <div className="ag-composer-region">
+    <div
+      className="ag-composer-region"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        if (contextPickerOpen || modelPopoverOpen) {
+          event.preventDefault();
+          event.stopPropagation();
+          setContextPickerOpen(false);
+          onToggleModelPopover(false);
+        }
+      }}
+    >
       {/* Floating / and # Autocomplete Menu */}
       {autocomplete && autocomplete.candidates.length > 0 && (
         <div
@@ -466,7 +511,12 @@ export const AgentComposer = memo(function AgentComposer({
                 }
               }
             }}
-            placeholder="输入研究问题、/ 调度命令或 # 挂载上下文（Enter 发送，Shift+Enter 换行）"
+            placeholder={
+              compact
+                ? '输入研究指令…'
+                : '输入研究问题、/ 调度命令或 # 挂载上下文（Enter 发送，Shift+Enter 换行）'
+            }
+            title="Enter 发送，Shift+Enter 换行"
           />
         </div>
 
@@ -486,7 +536,11 @@ export const AgentComposer = memo(function AgentComposer({
                   setContextPickerOpen((open) => !open);
                 }}
               >
-                <PlusIcon size={14} />
+                {compact ? (
+                  <span aria-hidden="true">[+]</span>
+                ) : (
+                  <PlusIcon size={14} />
+                )}
               </button>
 
               {contextPickerOpen && (
@@ -568,17 +622,29 @@ export const AgentComposer = memo(function AgentComposer({
                 title="切换当前模型、推理档位或运行内核 (Ctrl+M)"
               >
                 <span className="ag-model-trigger-engine">
-                  {engineShortBadge}
+                  {compact ? `[${engineShortBadge}]` : engineShortBadge}
                 </span>
                 <span className="ag-model-trigger-name">
                   {activeModelDisplay.family}
                 </span>
-                {activeModelDisplay.tier && (
-                  <span className="ag-model-trigger-tier">
-                    {activeModelDisplay.tier}
+                {activeModelDisplay.tier &&
+                  (!compact ||
+                    activeModelDisplay.tier.toLowerCase() !==
+                      engineShortBadge.toLowerCase()) && (
+                    <span className="ag-model-trigger-tier">
+                      {activeModelDisplay.tier}
+                    </span>
+                  )}
+                {compact ? (
+                  <span className="ag-model-trigger-caret" aria-hidden="true">
+                    v
                   </span>
+                ) : (
+                  <ChevronDownIcon
+                    size={12}
+                    className="ag-model-trigger-caret"
+                  />
                 )}
-                <ChevronDownIcon size={12} className="ag-model-trigger-caret" />
               </button>
 
               {modelPopoverOpen && (
@@ -991,6 +1057,9 @@ export const AgentComposer = memo(function AgentComposer({
           </div>
 
           <div className="ag-composer-toolbar-right">
+            {compact && (
+              <span className="ag-composer-key-hint">Shift+Enter 换行</span>
+            )}
             {isBusy ? (
               canCancelActive ? (
                 <button
@@ -999,7 +1068,11 @@ export const AgentComposer = memo(function AgentComposer({
                   onClick={onCancel}
                   title="中断当前执行"
                 >
-                  <StopSquareIcon size={11} />
+                  {compact ? (
+                    <span aria-hidden="true">[x]</span>
+                  ) : (
+                    <StopSquareIcon size={11} />
+                  )}
                   <span>停止</span>
                 </button>
               ) : (
@@ -1021,7 +1094,11 @@ export const AgentComposer = memo(function AgentComposer({
                 title="发送指令 (Enter)"
               >
                 <span>发送</span>
-                <SendIcon size={12} />
+                {compact ? (
+                  <span aria-hidden="true">-&gt;</span>
+                ) : (
+                  <SendIcon size={12} />
+                )}
               </button>
             )}
           </div>

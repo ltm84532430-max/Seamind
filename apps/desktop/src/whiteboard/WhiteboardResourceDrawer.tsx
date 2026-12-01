@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import type {
   EpubBookDocument,
   MapDocument,
@@ -25,6 +25,7 @@ interface WhiteboardResourceDrawerProps {
   videos: readonly VideoItem[];
   papers: readonly PaperItem[];
   loadingExternal: boolean;
+  externalError?: string | null;
   onRefreshExternal: () => void;
   onInsertEntity: (ref: WhiteboardEntityRef) => void;
   onClose: () => void;
@@ -46,18 +47,22 @@ export function WhiteboardResourceDrawer({
   videos,
   papers,
   loadingExternal,
+  externalError,
   onRefreshExternal,
   onInsertEntity,
   onClose,
 }: WhiteboardResourceDrawerProps) {
   const [activeTab, setActiveTab] = useState<WhiteboardEntityKind>('doc');
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
+  const [visibleCount, setVisibleCount] = useState(80);
+  useEffect(() => setVisibleCount(80), [activeTab, deferredQuery]);
   const [videoUrlInput, setVideoUrlInput] = useState('');
   const [videoTitleInput, setVideoTitleInput] = useState('');
   const [videoPasteError, setVideoPasteError] = useState<string | null>(null);
 
   const items = useMemo<WhiteboardEntityRef[]>(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     const matches = (label: string, subtitle?: string) =>
       !q ||
       label.toLowerCase().includes(q) ||
@@ -66,8 +71,10 @@ export function WhiteboardResourceDrawer({
     if (activeTab === 'doc') {
       return documents
         .filter((d) => d.kind === 'doc')
-        .filter((d) => matches(d.title, d.category || d.relativePath))
-        .slice(0, 80)
+        .filter((d) =>
+          matches(d.title, `${d.category ?? ''} ${d.relativePath}`),
+        )
+
         .map((d) => ({
           kind: 'doc',
           targetRef: d.relativePath,
@@ -79,8 +86,10 @@ export function WhiteboardResourceDrawer({
     if (activeTab === 'mindmap') {
       return documents
         .filter((d) => d.kind === 'mindmap')
-        .filter((d) => matches(d.title, d.category || d.relativePath))
-        .slice(0, 80)
+        .filter((d) =>
+          matches(d.title, `${d.category ?? ''} ${d.relativePath}`),
+        )
+
         .map((d) => ({
           kind: 'mindmap',
           targetRef: d.relativePath,
@@ -92,7 +101,7 @@ export function WhiteboardResourceDrawer({
     if (activeTab === 'video') {
       return videos
         .filter((v) => matches(v.title, v.channelName ?? v.videoId))
-        .slice(0, 80)
+
         .map((v) => {
           const progress = Math.floor(v.progressSeconds ?? 0);
           const ts = formatVideoTimestamp(progress);
@@ -122,7 +131,7 @@ export function WhiteboardResourceDrawer({
           subtitle: `PDF · ${p.category || '书架'}`,
         })),
       ];
-      return merged.filter((b) => matches(b.label, b.subtitle)).slice(0, 80);
+      return merged.filter((b) => matches(b.label, b.subtitle));
     }
 
     return papers
@@ -134,7 +143,7 @@ export function WhiteboardResourceDrawer({
             .join(' · '),
         ),
       )
-      .slice(0, 80)
+
       .map((p) => ({
         kind: 'paper',
         targetRef: p.id,
@@ -144,7 +153,7 @@ export function WhiteboardResourceDrawer({
             .filter(Boolean)
             .join(' · ') || p.citeKey,
       }));
-  }, [activeTab, books, documents, papers, pdfBooks, query, videos]);
+  }, [activeTab, books, documents, papers, pdfBooks, deferredQuery, videos]);
 
   const handlePasteVideo = () => {
     const parsed = parseVideoLinkInput(videoUrlInput);
@@ -197,7 +206,7 @@ export function WhiteboardResourceDrawer({
         </div>
       </div>
 
-      <div className="wb-drawer-tabs" role="tablist">
+      <div className="wb-drawer-tabs" role="tablist" aria-label="素材类型">
         {DRAWER_TABS.map((tab) => (
           <button
             key={tab.id}
@@ -217,6 +226,7 @@ export function WhiteboardResourceDrawer({
         <input
           type="search"
           className="wb-drawer-search-input"
+          aria-label="筛选白板素材"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="筛选标题、频道或路径…"
@@ -271,6 +281,14 @@ export function WhiteboardResourceDrawer({
         </div>
       )}
 
+      {externalError && (activeTab === 'video' || activeTab === 'paper') && (
+        <div className="wb-resource-error" role="alert">
+          {externalError}
+        </div>
+      )}
+      <div className="wb-resource-result-count" role="status">
+        [ {items.length} ITEMS ] <span>拖入画布 / 点击插入</span>
+      </div>
       <div className="wb-drawer-list">
         {items.length === 0 ? (
           <div className="wb-drawer-empty">
@@ -279,7 +297,7 @@ export function WhiteboardResourceDrawer({
               : '未找到匹配条目。'}
           </div>
         ) : (
-          items.map((item) => (
+          items.slice(0, visibleCount).map((item) => (
             <div
               key={`${item.kind}-${item.targetRef}`}
               className="wb-resource-row"
@@ -303,12 +321,22 @@ export function WhiteboardResourceDrawer({
               <button
                 type="button"
                 className="wb-resource-insert-btn"
+                aria-label={`插入素材：${item.label}`}
                 onClick={() => onInsertEntity(item)}
               >
                 + 插入
               </button>
             </div>
           ))
+        )}
+        {items.length > visibleCount && (
+          <button
+            type="button"
+            className="wb-resource-more"
+            onClick={() => setVisibleCount((count) => count + 80)}
+          >
+            加载更多（已显示 {visibleCount} / {items.length}）
+          </button>
         )}
       </div>
     </aside>

@@ -1,6 +1,8 @@
 export type BrowserClipMode =
   'article' | 'selection' | 'tables' | 'code' | 'links' | 'picker';
 
+export type BrowserPageTheme = 'auto' | 'light' | 'warm' | 'dark';
+
 export const CLIP_MODE_LABEL_ZH: Record<string, string> = {
   article: '正文',
   selection: '选区',

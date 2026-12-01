@@ -1,5 +1,35 @@
 import type { CodeLabCell } from './terminal-codelab-model';
 
+export type AnalysisFocusPane = 'top' | 'bottom';
+
+export interface AnalysisFocusSplitState {
+  mode: 'split' | AnalysisFocusPane;
+  topRatio: number;
+}
+
+export const ANALYSIS_FOCUS_SNAP_THRESHOLD = 12;
+
+export function resizeAnalysisFocusSplit(
+  state: AnalysisFocusSplitState,
+  topRatio: number,
+): AnalysisFocusSplitState {
+  if (!Number.isFinite(topRatio)) return state;
+  if (topRatio <= ANALYSIS_FOCUS_SNAP_THRESHOLD) {
+    return { ...state, mode: 'bottom' };
+  }
+  if (topRatio >= 100 - ANALYSIS_FOCUS_SNAP_THRESHOLD) {
+    return { ...state, mode: 'top' };
+  }
+  return { mode: 'split', topRatio };
+}
+
+export function toggleAnalysisFocusPane(
+  state: AnalysisFocusSplitState,
+  pane: AnalysisFocusPane,
+): AnalysisFocusSplitState {
+  return { ...state, mode: state.mode === pane ? 'split' : pane };
+}
+
 export interface AnalysisChart {
   id: string;
   cellId: string;

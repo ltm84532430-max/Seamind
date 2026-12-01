@@ -1,0 +1,344 @@
+import {
+  WHITEBOARD_FIELD_TEMPLATES,
+  WHITEBOARD_PEN_COLORS,
+  WHITEBOARD_TONE_OPTIONS,
+  type WhiteboardEdge,
+  type WhiteboardNode,
+  type WhiteboardTool,
+} from './whiteboard-types';
+
+export type WhiteboardInspectorAction =
+  'edit' | 'child' | 'sibling' | 'add-field' | 'convert' | 'locate' | 'delete';
+
+interface Props {
+  node: WhiteboardNode | null;
+  edge: WhiteboardEdge | null;
+  selectedCount: number;
+  tool: WhiteboardTool;
+  penColor: string;
+  penWidth: number;
+  onPenColor: (color: string) => void;
+  onPenWidth: (width: number) => void;
+  onUpdateNode: (patch: Partial<WhiteboardNode>) => void;
+  onUpdateEdge: (
+    patch: Partial<WhiteboardEdge>,
+    recordHistory?: boolean,
+  ) => void;
+  onBeginEdit: () => void;
+  onAction: (action: WhiteboardInspectorAction) => void;
+  onApplyTemplate: (id: string) => void;
+}
+
+const NODE_LABEL = {
+  note: '主题',
+  field: '字段卡片',
+  ref: '资料引用',
+  group: '分组',
+};
+
+/** Workbench chrome: never portaled into or transformed with the drawing surface. */
+export function WhiteboardInspector({
+  node,
+  edge,
+  selectedCount,
+  tool,
+  penColor,
+  penWidth,
+  onPenColor,
+  onPenWidth,
+  onUpdateNode,
+  onUpdateEdge,
+  onAction,
+  onApplyTemplate,
+  onBeginEdit,
+}: Props) {
+  const isPen = tool === 'pen' || tool === 'highlighter';
+  const scale = Math.round((node?.scale ?? 1) * 100);
+  const scales = [...new Set([75, 100, 125, 150, 200, scale])].sort(
+    (a, b) => a - b,
+  );
+  return (
+    <div className="wb-inspector" role="toolbar" aria-label="白板上下文工具">
+      {isPen ? (
+        <>
+          <span className="wb-inspector-kind">
+            {tool === 'pen' ? '画笔' : '荧光笔'}
+          </span>
+          <div
+            className="wb-inspector-section"
+            role="group"
+            aria-label="画笔颜色"
+          >
+            {WHITEBOARD_PEN_COLORS.map((color) => (
+              <button
+                key={color.id}
+                type="button"
+                className="wb-inspector-swatch"
+                aria-label={color.label}
+                aria-pressed={penColor === color.value}
+                title={color.label}
+                style={{ '--swatch': color.value } as React.CSSProperties}
+                onClick={() => onPenColor(color.value)}
+              />
+            ))}
+          </div>
+          <label className="wb-inspector-section">
+            粗细{' '}
+            <select
+              aria-label="画笔粗细"
+              value={penWidth}
+              onChange={(e) => onPenWidth(Number(e.target.value))}
+            >
+              {[2, 3.5, 6].map((width) => (
+                <option key={width} value={width}>
+                  {width} px
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      ) : node ? (
+        <>
+          <span className="wb-inspector-kind">{NODE_LABEL[node.type]}</span>
+          <div className="wb-inspector-section">
+            <button
+              type="button"
+              onClick={() => onAction('edit')}
+              title="编辑 · F2"
+            >
+              编辑
+            </button>
+            {node.type !== 'group' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onAction('child')}
+                  title="添加子主题 · Tab"
+                >
+                  + 子主题
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onAction('sibling')}
+                  title="添加同级主题 · Enter"
+                >
+                  + 同级
+                </button>
+              </>
+            )}
+            <button type="button" onClick={() => onAction('locate')}>
+              定位
+            </button>
+          </div>
+          {node.type !== 'group' && (
+            <>
+              {node.type !== 'field' && (
+                <label className="wb-inspector-section">
+                  外观{' '}
+                  <select
+                    aria-label="节点外观"
+                    value={node.visual ?? 'branch'}
+                    onChange={(e) =>
+                      onUpdateNode({
+                        visual: e.target.value as WhiteboardNode['visual'],
+                      })
+                    }
+                  >
+                    <option value="branch">分支</option>
+                    <option value="box">边框</option>
+                    <option value="root">中心主题</option>
+                  </select>
+                </label>
+              )}
+              <div
+                className="wb-inspector-section"
+                role="group"
+                aria-label="分支颜色"
+              >
+                {WHITEBOARD_TONE_OPTIONS.map((tone) => (
+                  <button
+                    key={tone.id}
+                    type="button"
+                    className="wb-inspector-swatch"
+                    title={tone.label}
+                    aria-label={tone.label}
+                    aria-pressed={node.tone === tone.id}
+                    style={{ '--swatch': tone.swatch } as React.CSSProperties}
+                    onClick={() => onUpdateNode({ tone: tone.id })}
+                  />
+                ))}
+              </div>
+              <label className="wb-inspector-section">
+                文字{' '}
+                <select
+                  aria-label="节点文字比例"
+                  value={scale}
+                  onChange={(e) => {
+                    const next = Number(e.target.value) / 100;
+                    const ratio = next / (node.scale ?? 1);
+                    onUpdateNode({
+                      scale: next,
+                      width: Math.round(node.width * ratio),
+                      height: Math.round(node.height * ratio),
+                    });
+                  }}
+                >
+                  {scales.map((value) => (
+                    <option key={value} value={value}>
+                      {value}%
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                title="适应文字大小"
+                aria-pressed={node.autoSize !== false}
+                onClick={() => onUpdateNode({ autoSize: true })}
+              >
+                适应文字
+              </button>
+            </>
+          )}
+          {node.type === 'field' && (
+            <div className="wb-inspector-section">
+              <button
+                type="button"
+                title="添加字段"
+                onClick={() => onAction('add-field')}
+              >
+                + 字段
+              </button>
+              <select
+                aria-label="套用字段模板"
+                value=""
+                onChange={(e) => onApplyTemplate(e.target.value)}
+              >
+                <option value="">补充模板…</option>
+                {WHITEBOARD_FIELD_TEMPLATES.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {tpl.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                title="转为普通主题（保留字段文字）"
+                onClick={() => onAction('convert')}
+              >
+                转为主题
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="is-danger"
+            title="删除所选 · Delete"
+            onClick={() => onAction('delete')}
+          >
+            删除
+          </button>
+        </>
+      ) : edge ? (
+        <>
+          <span className="wb-inspector-kind">
+            {edge.mindmap ? '分支连线' : '关联连线'}
+          </span>
+          <input
+            className="wb-inspector-edge-label"
+            aria-label="连线标签"
+            placeholder="关系标签…"
+            value={edge.label}
+            onFocus={onBeginEdit}
+            onChange={(e) => onUpdateEdge({ label: e.target.value }, false)}
+          />
+          <label className="wb-inspector-section">
+            线型{' '}
+            <select
+              aria-label="连线样式"
+              value={edge.style}
+              onChange={(e) =>
+                onUpdateEdge({
+                  style: e.target.value as WhiteboardEdge['style'],
+                })
+              }
+            >
+              <option value="curved">曲线</option>
+              <option value="orthogonal">折线</option>
+              <option value="straight">直线</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            aria-pressed={Boolean(edge.arrow)}
+            onClick={() => onUpdateEdge({ arrow: !edge.arrow })}
+          >
+            箭头
+          </button>
+          <button
+            type="button"
+            aria-pressed={Boolean(edge.dashed)}
+            onClick={() => onUpdateEdge({ dashed: !edge.dashed })}
+          >
+            虚线
+          </button>
+          <div
+            className="wb-inspector-section"
+            role="group"
+            aria-label="连线颜色"
+          >
+            {WHITEBOARD_TONE_OPTIONS.map((tone) => (
+              <button
+                key={tone.id}
+                type="button"
+                className="wb-inspector-swatch"
+                aria-label={tone.label}
+                title={tone.label}
+                aria-pressed={edge.tone === tone.id}
+                style={{ '--swatch': tone.swatch } as React.CSSProperties}
+                onClick={() => onUpdateEdge({ tone: tone.id })}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            className="is-danger"
+            onClick={() => onAction('delete')}
+          >
+            删除
+          </button>
+        </>
+      ) : selectedCount > 1 ? (
+        <>
+          <span className="wb-inspector-kind">已选 {selectedCount} 项</span>
+          <span className="wb-inspector-hint">
+            拖动所选节点，Delete 删除，Ctrl+D 复制
+          </span>
+          <button
+            type="button"
+            className="is-danger"
+            onClick={() => onAction('delete')}
+          >
+            删除所选
+          </button>
+        </>
+      ) : (
+        <>
+          <span className="wb-inspector-kind">
+            {tool === 'pan'
+              ? '平移'
+              : tool === 'edge'
+                ? '连线'
+                : tool === 'eraser'
+                  ? '橡皮'
+                  : '就绪'}
+          </span>
+          <span className="wb-inspector-hint">
+            单击选择 · 双击编辑 · Tab 子主题 · Enter 同级 · 滚轮平移 ·
+            Ctrl+滚轮缩放
+          </span>
+        </>
+      )}
+    </div>
+  );
+}

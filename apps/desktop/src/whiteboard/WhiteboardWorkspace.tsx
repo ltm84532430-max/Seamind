@@ -2,11 +2,11 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useId,
   useRef,
   useState,
   type DragEvent as ReactDragEvent,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from 'react';
 import type { Theme } from '../app/app-storage';
 import type {
@@ -28,11 +28,24 @@ import {
   whiteboardToSvg,
 } from './whiteboard-export';
 import {
+  WhiteboardInspector,
+  type WhiteboardInspectorAction,
+} from './WhiteboardInspector';
+import {
+  layoutMindmap,
+  layoutMindmapComponents,
+  mindmapForest,
+  mindmapNeighbor,
+  hiddenMindmapNodes,
+  managedBranchIds,
+} from './whiteboard-mindmap';
+import {
   computeContentBounds,
   computeEdgePath,
   edgeMatchesNode,
   findGroupChildIds,
   getNodeAnchorPoint,
+  minimapPointToWorld,
   pickNearestSide,
   pointsToSmoothSvgPath,
   rectIntersects,
@@ -43,11 +56,10 @@ import {
 } from './whiteboard-geometry';
 import {
   WHITEBOARD_PEN_COLORS,
-  WHITEBOARD_TONE_OPTIONS,
+  WHITEBOARD_FIELD_TEMPLATES,
   type WhiteboardColorTone,
   type WhiteboardDocument,
   type WhiteboardEdge,
-  type WhiteboardEdgeStyle,
   type WhiteboardEntityRef,
   type WhiteboardFocusRequest,
   type WhiteboardNode,
@@ -86,6 +98,8 @@ import {
   WB_DRAG_REF_MIME,
   WhiteboardResourceDrawer,
 } from './WhiteboardResourceDrawer';
+import { WhiteboardSaveQueue } from './whiteboard-save-queue';
+import { WhiteboardStrokeLayer } from './WhiteboardStrokeLayer';
 import './whiteboard-workspace.css';
 
 export interface WhiteboardWorkspaceProps {
@@ -182,7 +196,7 @@ function createFieldNode(
     tone,
     zIndex,
     scale: s,
-    fields: [{ id: makeId('f'), key: '', value: '' }],
+    fields: [],
   };
 }
 
@@ -274,15 +288,22 @@ export default function WhiteboardWorkspace({
   onOpenEntityRef,
   onExportMindmap,
 }: WhiteboardWorkspaceProps) {
+  const markerPrefix = useId().replace(/:/g, '');
   const [boards, setBoards] = useState<WhiteboardSummary[]>([]);
   const [doc, setDoc] = useState<WhiteboardDocument | null>(null);
   const [loadingBoard, setLoadingBoard] = useState(false);
+  const [boardError, setBoardError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<WhiteboardSummary | null>(
+    null,
+  );
+  const [boardQuery, setBoardQuery] = useState('');
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>(
     'saved',
   );
   const [showBoardsRail, setShowBoardsRail] = useState(true);
   const [showResourceDrawer, setShowResourceDrawer] = useState(true);
-  const [showGrid, setShowGrid] = useState(false);
+  const [showGrid, setShowGrid] = useState(true);
 
   // Tools & drawing settings
   const [tool, setTool] = useState<WhiteboardTool>('select');
@@ -295,6 +316,11 @@ export default function WhiteboardWorkspace({
   // Selection & focus highlight
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   const [autoFocusNodeId, setAutoFocusNodeId] = useState<string | null>(null);
+  const [nodeEditRequest, setNodeEditRequest] = useState<{
+    id: number;
+    nodeId: string;
+    target: 'title' | 'new-field';
+  } | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [focusedPulseNodeId, setFocusedPulseNodeId] = useState<string | null>(
     null,
@@ -308,6 +334,7 @@ export default function WhiteboardWorkspace({
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [papers, setPapers] = useState<PaperItem[]>([]);
   const [loadingExternal, setLoadingExternal] = useState(false);
+  const [externalError, setExternalError] = useState<string | null>(null);
 
   // Live interaction states
   const [isPanning, setIsPanning] = useState(false);
@@ -327,6 +354,32 @@ export default function WhiteboardWorkspace({
   const initializedRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
+  const saveQueueRef = useRef(new WhiteboardSaveQueue());
+  const saveRevisionRef = useRef(0);
+  const loadRequestRef = useRef(0);
+  const failedLoadRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  const emptyStrokes = useMemo<WhiteboardStroke[]>(() => [], []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadRequestRef.current += 1;
+      initializedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    const element = viewportRef.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setViewportSize({
+        width: entry.contentRect.width,
+        height: entry.contentRect.height,
+      });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   // Pointer gesture ref (keeps move listeners allocation-light)
   const gestureRef = useRef<
@@ -346,6 +399,7 @@ export default function WhiteboardWorkspace({
         startW: number;
         startH: number;
         startScale: number;
+        minimumWidth: number;
         historyPushed: boolean;
       }
     | {
@@ -383,6 +437,13 @@ export default function WhiteboardWorkspace({
         playerApi.feed({ limit: 40 }),
         literatureApi.list({}),
       ]);
+      setExternalError(
+        [histRes, feedRes, papersRes].some(
+          (result) => result.status === 'rejected',
+        )
+          ? '部分播放器或论文素材暂时不可用，可刷新重试。'
+          : null,
+      );
       const mergedVideos: VideoItem[] = [];
       const seenVid = new Set<string>();
       for (const res of [histRes, feedRes]) {
@@ -463,45 +524,61 @@ export default function WhiteboardWorkspace({
   // ─── Persistence & Board Loading ──────────────────────────────────────────
 
   const flushSaveNow = useCallback(
-    async (targetDoc?: WhiteboardDocument | null) => {
+    async (targetDoc?: WhiteboardDocument | null): Promise<boolean> => {
       const current = targetDoc ?? docRef.current;
-      if (!current) return;
+      if (!current) return true;
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
       setSaveState('saving');
-      try {
-        const links = extractWhiteboardLinks(current, documentsRef.current);
-        const summary = await whiteboardApi.save(
-          current.id,
-          current.title.trim() || '未命名白板',
-          current.category || '默认白板',
-          JSON.stringify(current),
-          links,
-        );
-        dirtyRef.current = false;
-        setSaveState('saved');
-        setBoards((prev) => {
-          const exists = prev.some((b) => b.id === summary.id);
-          if (!exists) return [summary, ...prev];
-          return prev
-            .map((b) => (b.id === summary.id ? summary : b))
-            .sort((a, b) => b.updatedAt - a.updatedAt);
-        });
-      } catch {
-        setSaveState('error');
-      }
+      const links = extractWhiteboardLinks(current, documentsRef.current);
+      const revision = saveRevisionRef.current;
+      return saveQueueRef.current.run(async () => {
+        try {
+          const summary = await whiteboardApi.save(
+            current.id,
+            current.title.trim() || '未命名白板',
+            current.category || '默认白板',
+            JSON.stringify(current),
+            links,
+          );
+          if (!mountedRef.current) return true;
+          if (docRef.current?.id === current.id) {
+            // Acknowledging an older snapshot must never clear newer pending edits.
+            const clean =
+              docRef.current === current &&
+              saveRevisionRef.current === revision;
+            dirtyRef.current = !clean;
+            setSaveState(clean ? 'saved' : 'saving');
+            setBoardError(null);
+          }
+          setBoards((prev) =>
+            [summary, ...prev.filter((b) => b.id !== summary.id)].sort(
+              (a, b) => b.updatedAt - a.updatedAt,
+            ),
+          );
+          return true;
+        } catch (error) {
+          if (mountedRef.current && docRef.current?.id === current.id) {
+            setSaveState('error');
+            setBoardError(
+              `保存失败，编辑内容仍保留在当前白板：${String(error)}`,
+            );
+          }
+          return false;
+        }
+      });
     },
     [],
   );
 
   const scheduleAutosave = useCallback(() => {
+    saveRevisionRef.current += 1;
     dirtyRef.current = true;
     setSaveState('saving');
-    if (saveTimerRef.current !== null) {
+    if (saveTimerRef.current !== null)
       window.clearTimeout(saveTimerRef.current);
-    }
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
       void flushSaveNow();
@@ -510,25 +587,39 @@ export default function WhiteboardWorkspace({
 
   const openBoardById = useCallback(
     async (boardId: string): Promise<WhiteboardDocument | null> => {
-      if (dirtyRef.current && docRef.current && docRef.current.id !== boardId) {
-        await flushSaveNow(docRef.current);
-      }
+      const request = ++loadRequestRef.current;
       setLoadingBoard(true);
       try {
+        if (
+          dirtyRef.current &&
+          docRef.current &&
+          !(await flushSaveNow(docRef.current))
+        )
+          return null;
+        if (request !== loadRequestRef.current || dirtyRef.current) return null;
         const record = await whiteboardApi.load(boardId);
         const parsed = parseWhiteboardDocument(record);
+        if (request !== loadRequestRef.current || !mountedRef.current)
+          return null;
+        docRef.current = parsed;
         setDoc(parsed);
         setSelectedNodeIds([]);
         setSelectedEdgeId(null);
+        setAutoFocusNodeId(null);
         setUndoStack([]);
         setRedoStack([]);
         setSaveState('saved');
+        setBoardError(null);
         dirtyRef.current = false;
         return parsed;
-      } catch {
+      } catch (error) {
+        if (request === loadRequestRef.current) {
+          failedLoadRef.current = boardId;
+          setBoardError(String(error));
+        }
         return null;
       } finally {
-        setLoadingBoard(false);
+        if (request === loadRequestRef.current) setLoadingBoard(false);
       }
     },
     [flushSaveNow],
@@ -536,23 +627,37 @@ export default function WhiteboardWorkspace({
 
   const createNewBoard = useCallback(
     async (title = '未命名白板') => {
-      if (dirtyRef.current && docRef.current) {
-        await flushSaveNow(docRef.current);
-      }
+      const request = ++loadRequestRef.current;
       setLoadingBoard(true);
       try {
+        if (
+          dirtyRef.current &&
+          docRef.current &&
+          !(await flushSaveNow(docRef.current))
+        )
+          return;
+        if (request !== loadRequestRef.current || dirtyRef.current) return;
         const record = await whiteboardApi.create(title);
         const parsed = parseWhiteboardDocument(record);
+        setBoards((prev) => [
+          record.summary,
+          ...prev.filter((b) => b.id !== record.summary.id),
+        ]);
+        if (request !== loadRequestRef.current || !mountedRef.current) return;
+        docRef.current = parsed;
         setDoc(parsed);
-        setBoards((prev) => [record.summary, ...prev]);
         setSelectedNodeIds([]);
         setSelectedEdgeId(null);
+        setAutoFocusNodeId(null);
         setUndoStack([]);
         setRedoStack([]);
         setSaveState('saved');
+        setBoardError(null);
         dirtyRef.current = false;
+      } catch (error) {
+        if (request === loadRequestRef.current) setBoardError(String(error));
       } finally {
-        setLoadingBoard(false);
+        if (request === loadRequestRef.current) setLoadingBoard(false);
       }
     },
     [flushSaveNow],
@@ -560,19 +665,47 @@ export default function WhiteboardWorkspace({
 
   const deleteBoard = useCallback(
     async (boardId: string) => {
-      await whiteboardApi.delete(boardId);
-      const remaining = boards.filter((b) => b.id !== boardId);
-      setBoards(remaining);
-      if (docRef.current?.id === boardId) {
-        if (remaining.length > 0) {
-          await openBoardById(remaining[0].id);
-        } else {
-          await createNewBoard('未命名白板');
+      try {
+        if (saveTimerRef.current !== null) {
+          window.clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
         }
+        await saveQueueRef.current.run(() => whiteboardApi.delete(boardId));
+        const remaining = boards.filter((b) => b.id !== boardId);
+        setBoards(remaining);
+        setPendingDelete(null);
+        if (docRef.current?.id === boardId) {
+          dirtyRef.current = false;
+          docRef.current = null;
+          setDoc(null);
+          if (remaining.length) await openBoardById(remaining[0].id);
+          else await createNewBoard();
+        }
+      } catch (error) {
+        setBoardError(String(error));
       }
     },
     [boards, createNewBoard, openBoardById],
   );
+
+  const retryBoardOperation = useCallback(async () => {
+    if (failedLoadRef.current) {
+      await openBoardById(failedLoadRef.current);
+      return;
+    }
+    if (docRef.current && dirtyRef.current) {
+      await flushSaveNow();
+      return;
+    }
+    try {
+      const list = await whiteboardApi.list();
+      setBoards(list);
+      if (list.length) await openBoardById(list[0].id);
+      else await createNewBoard();
+    } catch (error) {
+      setBoardError(String(error));
+    }
+  }, [openBoardById, createNewBoard, flushSaveNow]);
 
   // Initial load on first activation
   useEffect(() => {
@@ -580,10 +713,12 @@ export default function WhiteboardWorkspace({
     void loadExternalResources();
     if (initializedRef.current) return;
     initializedRef.current = true;
+    const request = ++loadRequestRef.current;
     void (async () => {
       setLoadingBoard(true);
       try {
         const list = await whiteboardApi.list();
+        if (request !== loadRequestRef.current || !mountedRef.current) return;
         setBoards(list);
         if (list.length > 0) {
           const targetId =
@@ -592,14 +727,22 @@ export default function WhiteboardWorkspace({
               ? focusRequest.boardId
               : list[0].id;
           const record = await whiteboardApi.load(targetId);
-          setDoc(parseWhiteboardDocument(record));
+          if (request !== loadRequestRef.current || !mountedRef.current) return;
+          const parsed = parseWhiteboardDocument(record);
+          docRef.current = parsed;
+          setDoc(parsed);
         } else {
           const record = await whiteboardApi.create('思维白板 1');
           setBoards([record.summary]);
-          setDoc(parseWhiteboardDocument(record));
+          if (request !== loadRequestRef.current || !mountedRef.current) return;
+          const parsed = parseWhiteboardDocument(record);
+          docRef.current = parsed;
+          setDoc(parsed);
         }
+      } catch (error) {
+        if (request === loadRequestRef.current) setBoardError(String(error));
       } finally {
-        setLoadingBoard(false);
+        if (request === loadRequestRef.current) setLoadingBoard(false);
       }
     })();
   }, [active, focusRequest?.boardId, loadExternalResources]);
@@ -613,13 +756,17 @@ export default function WhiteboardWorkspace({
       if (dirtyRef.current && docRef.current) {
         const current = docRef.current;
         const links = extractWhiteboardLinks(current, documentsRef.current);
-        void whiteboardApi.save(
-          current.id,
-          current.title.trim() || '未命名白板',
-          current.category || '默认白板',
-          JSON.stringify(current),
-          links,
-        );
+        void saveQueueRef.current
+          .run(() =>
+            whiteboardApi.save(
+              current.id,
+              current.title.trim() || '未命名白板',
+              current.category || '默认白板',
+              JSON.stringify(current),
+              links,
+            ),
+          )
+          .catch(() => undefined);
       }
     };
   }, []);
@@ -641,12 +788,14 @@ export default function WhiteboardWorkspace({
       updater: (prev: WhiteboardDocument) => WhiteboardDocument,
       recordHistory = true,
     ) => {
-      setDoc((prev) => {
-        if (!prev) return prev;
-        if (recordHistory) pushHistorySnapshot(prev);
-        const next = { ...updater(prev), updatedAt: Date.now() };
-        return next;
-      });
+      const previous = docRef.current;
+      if (!previous) return;
+      const updated = updater(previous);
+      if (updated === previous) return;
+      if (recordHistory) pushHistorySnapshot(previous);
+      const next = { ...updated, updatedAt: Date.now() };
+      docRef.current = next;
+      setDoc(next);
       scheduleAutosave();
     },
     [pushHistorySnapshot, scheduleAutosave],
@@ -752,7 +901,11 @@ export default function WhiteboardWorkspace({
     const current = docRef.current;
     const rect = viewportRef.current?.getBoundingClientRect();
     if (!current || !rect) return;
-    const bounds = computeContentBounds(current.nodes, current.strokes);
+    const hidden = hiddenMindmapNodes(current.nodes, current.edges);
+    const bounds = computeContentBounds(
+      current.nodes.filter((n) => !hidden.has(n.id)),
+      current.strokes,
+    );
     if (!bounds) {
       setViewport(() => ({ x: 0, y: 0, zoom: 1 }));
       return;
@@ -852,7 +1005,7 @@ export default function WhiteboardWorkspace({
   }, []);
 
   const handleUpdateNode = useCallback(
-    (nodeId: string, patch: Partial<WhiteboardNode>) => {
+    (nodeId: string, patch: Partial<WhiteboardNode>, recordHistory = false) => {
       mutateDoc(
         (prev) => ({
           ...prev,
@@ -860,28 +1013,60 @@ export default function WhiteboardWorkspace({
             n.id === nodeId ? { ...n, ...patch } : n,
           ),
         }),
-        false,
+        recordHistory,
       );
     },
     [mutateDoc],
   );
 
-  const handleSyncNodeHeight = useCallback((nodeId: string, height: number) => {
-    setDoc((prev) => {
-      if (!prev) return prev;
-      const target = prev.nodes.find((n) => n.id === nodeId);
-      if (!target || Math.abs(height - target.height) < 2) return prev;
-      return {
-        ...prev,
-        nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, height } : n)),
-      };
-    });
-  }, []);
+  const pendingSizes = useRef(
+    new Map<string, { width: number; height: number }>(),
+  );
+  const sizeFrame = useRef<number | null>(null);
+  const handleSyncNodeSize = useCallback(
+    (nodeId: string, width: number, height: number) => {
+      pendingSizes.current.set(nodeId, { width, height });
+      if (sizeFrame.current !== null) return;
+      const boardId = docRef.current?.id;
+      sizeFrame.current = window.requestAnimationFrame(() => {
+        sizeFrame.current = null;
+        const sizes = new Map(pendingSizes.current);
+        pendingSizes.current.clear();
+        if (docRef.current?.id !== boardId) return;
+        mutateDoc((prev) => {
+          const changedIds: string[] = [];
+          const nodes = prev.nodes.map((n) => {
+            const size = sizes.get(n.id);
+            if (!size || (n.width === size.width && n.height === size.height))
+              return n;
+            changedIds.push(n.id);
+            return { ...n, ...size };
+          });
+          return changedIds.length
+            ? layoutMindmapComponents({ ...prev, nodes }, changedIds)
+            : prev;
+        }, false);
+      });
+    },
+    [mutateDoc],
+  );
+  useEffect(
+    () => () => {
+      if (sizeFrame.current !== null)
+        window.cancelAnimationFrame(sizeFrame.current);
+      sizeFrame.current = null;
+      pendingSizes.current.clear();
+    },
+    [],
+  );
 
   const handleDeleteNodes = useCallback(
-    (ids: string[]) => {
+    (ids: string[], includeDescendants = true) => {
       if (ids.length === 0) return;
-      const idSet = new Set(ids);
+      const idSet =
+        includeDescendants && docRef.current
+          ? managedBranchIds(docRef.current, ids)
+          : new Set(ids);
       mutateDoc((prev) => ({
         ...prev,
         nodes: prev.nodes.filter((n) => !idSet.has(n.id)),
@@ -890,30 +1075,66 @@ export default function WhiteboardWorkspace({
         ),
       }));
       setSelectedNodeIds((prev) => prev.filter((id) => !idSet.has(id)));
+      setAutoFocusNodeId(null);
     },
     [mutateDoc],
   );
 
   const handleDuplicateSelected = useCallback(() => {
     const current = docRef.current;
-    if (!current || selectedNodeIds.length === 0) return;
-    const selectedSet = new Set(selectedNodeIds);
+    if (!current || !selectedNodeIds.length) return;
+    const seeds = new Set(selectedNodeIds);
+    for (const node of current.nodes) {
+      if (seeds.has(node.id) && node.type === 'group') {
+        for (const id of findGroupChildIds(node, current.nodes)) seeds.add(id);
+      }
+    }
+    const selected = managedBranchIds(current, [...seeds]);
     const copies: WhiteboardNode[] = [];
+    const ids = new Map<string, string>();
     let z = nextZIndex(current.nodes);
-    for (const n of current.nodes) {
-      if (!selectedSet.has(n.id)) continue;
+    for (const node of current.nodes) {
+      if (!selected.has(node.id)) continue;
+      const id = makeId('node');
+      ids.set(node.id, id);
       copies.push({
-        ...n,
-        id: makeId('node'),
-        x: n.x + 28,
-        y: n.y + 28,
-        zIndex: n.type === 'group' ? 0 : z++,
-        fields: n.fields?.map((f) => ({ ...f, id: makeId('f') })),
+        ...node,
+        id,
+        x: node.x + 40,
+        y: node.y + 40,
+        zIndex: node.type === 'group' ? 0 : z++,
+        fields: node.fields?.map((field) => ({ ...field, id: makeId('f') })),
       });
     }
-    if (copies.length === 0) return;
-    mutateDoc((prev) => ({ ...prev, nodes: [...prev.nodes, ...copies] }));
-    setSelectedNodeIds(copies.map((c) => c.id));
+    const edges = current.edges
+      .filter(
+        (edge) =>
+          selected.has(edge.toNode) &&
+          (selected.has(edge.fromNode) || edge.mindmap === true),
+      )
+      .map((edge) => ({
+        ...edge,
+        id: makeId('edge'),
+        fromNode: ids.get(edge.fromNode) ?? edge.fromNode,
+        toNode: ids.get(edge.toNode)!,
+      }));
+    mutateDoc((prev) =>
+      layoutMindmapComponents(
+        {
+          ...prev,
+          nodes: [...prev.nodes, ...copies],
+          edges: [...prev.edges, ...edges],
+        },
+        edges
+          .filter((edge) => !ids.has(edge.fromNode))
+          .map((edge) => edge.fromNode),
+      ),
+    );
+    setSelectedNodeIds(
+      selectedNodeIds.map((id) => ids.get(id)!).filter(Boolean),
+    );
+    setAutoFocusNodeId(null);
+    setSelectedEdgeId(null);
   }, [mutateDoc, nextZIndex, selectedNodeIds]);
 
   const handleInsertEntityAt = useCallback(
@@ -947,6 +1168,24 @@ export default function WhiteboardWorkspace({
     [mutateDoc, nextZIndex],
   );
 
+  const handleCardSelect = useCallback(
+    (id: string, additive: boolean) => {
+      setAutoFocusNodeId((current) =>
+        current && current !== id ? null : current,
+      );
+      handleSelectNode(id, additive);
+    },
+    [handleSelectNode],
+  );
+  const handleCardOpen = useCallback(
+    (ref: WhiteboardEntityRef) => onOpenEntityRef(ref, { split: true }),
+    [onOpenEntityRef],
+  );
+
+  const handleBeginEdit = useCallback(() => {
+    if (docRef.current) pushHistorySnapshot(docRef.current);
+  }, [pushHistorySnapshot]);
+
   // ─── Node Drag / Resize / Anchor Connect Handlers ─────────────────────────
 
   const handlePointerDownNodeHeader = useCallback(
@@ -965,7 +1204,7 @@ export default function WhiteboardWorkspace({
           : [node.id];
 
       // If dragging a group frame, include enclosed child nodes automatically
-      const expandedIds = new Set<string>(dragIds);
+      const expandedIds = managedBranchIds(current, dragIds);
       for (const id of dragIds) {
         const target = current.nodes.find((n) => n.id === id);
         if (target?.type === 'group') {
@@ -990,7 +1229,8 @@ export default function WhiteboardWorkspace({
         initialPositions,
         historyPushed: false,
       };
-      viewportRef.current?.setPointerCapture(e.pointerId);
+      // Capture only after the drag threshold; capturing here retargets clicks
+      // to the canvas and turns a node double-click into a new empty topic.
     },
     [clientToWorld, selectedNodeIds, spacePressed, tool],
   );
@@ -1012,6 +1252,12 @@ export default function WhiteboardWorkspace({
         startW: node.width,
         startH: node.height,
         startScale: node.scale ?? 1,
+        minimumWidth:
+          Number(
+            viewportRef.current?.querySelector<HTMLElement>(
+              `[data-node-id="${CSS.escape(node.id)}"]`,
+            )?.dataset.minWidth,
+          ) || 32,
         historyPushed: false,
       };
       viewportRef.current?.setPointerCapture(e.pointerId);
@@ -1070,6 +1316,7 @@ export default function WhiteboardWorkspace({
         label: '',
         style: 'curved',
         arrow: false,
+        mindmap: false,
         tone: edgeTone,
       };
       mutateDoc((prev) => ({ ...prev, edges: [...prev.edges, edge] }));
@@ -1147,7 +1394,9 @@ export default function WhiteboardWorkspace({
 
       if (tool === 'eraser') {
         gestureRef.current = { kind: 'erase', erasedAny: false };
-        const hits = current.strokes.filter((s) => strokeHitTest(s, world, 14));
+        const hits = current.strokes.filter((s) =>
+          strokeHitTest(s, world, 14 / current.viewport.zoom),
+        );
         if (hits.length > 0) {
           const hitIds = new Set(hits.map((h) => h.id));
           mutateDoc((prev) => ({
@@ -1197,12 +1446,18 @@ export default function WhiteboardWorkspace({
       const world = clientToWorld(e.clientX, e.clientY);
 
       if (g.kind === 'drag-nodes') {
+        if (e.buttons === 0) {
+          gestureRef.current = null;
+          return;
+        }
         const dx = world.x - g.startWorld.x;
         const dy = world.y - g.startWorld.y;
         if (!g.historyPushed && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) {
           if (docRef.current) pushHistorySnapshot(docRef.current);
           g.historyPushed = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
         }
+        if (!g.historyPushed) return;
         setDoc((prev) =>
           prev
             ? {
@@ -1243,9 +1498,10 @@ export default function WhiteboardWorkspace({
                     };
                   }
                   if (g.mode === 'width') {
-                    const minW = Math.round(180 * g.startScale);
+                    const minW = g.minimumWidth;
                     return {
                       ...n,
+                      autoSize: false,
                       width: Math.max(minW, Math.round(g.startW + dx)),
                     };
                   }
@@ -1264,8 +1520,8 @@ export default function WhiteboardWorkspace({
                   return {
                     ...n,
                     scale: Number(nextScale.toFixed(3)),
-                    width: Math.max(96, Math.round(g.startW * effectiveRatio)),
-                    height: Math.max(64, Math.round(g.startH * effectiveRatio)),
+                    width: Math.max(16, Math.round(g.startW * effectiveRatio)),
+                    height: Math.max(16, Math.round(g.startH * effectiveRatio)),
                   };
                 }),
               }
@@ -1320,7 +1576,9 @@ export default function WhiteboardWorkspace({
       if (g.kind === 'erase') {
         const current = docRef.current;
         if (!current) return;
-        const hits = current.strokes.filter((s) => strokeHitTest(s, world, 14));
+        const hits = current.strokes.filter((s) =>
+          strokeHitTest(s, world, 14 / current.viewport.zoom),
+        );
         if (hits.length > 0) {
           const hitIds = new Set(hits.map((h) => h.id));
           if (!g.erasedAny) {
@@ -1391,50 +1649,26 @@ export default function WhiteboardWorkspace({
         const isFirstNode = (current?.nodes.length ?? 0) === 0;
         let created: WhiteboardNode;
         if (g.boxType === 'field') {
-          if (rawW < 24 && rawH < 24) {
-            created = createFieldNode(x, y, 216, 74, z, 1);
-          } else {
-            const fitScale = clampCardScale(Math.min(rawW / 216, 2.2));
-            created = createFieldNode(
-              x,
-              y,
-              Math.max(rawW, 140 * fitScale),
-              Math.max(rawH, 74 * fitScale),
-              z,
-              Number(fitScale.toFixed(3)),
-            );
-          }
+          created = createFieldNode(x, y, rawW < 24 ? 216 : rawW, 40, z, 1);
+          if (rawW >= 24) created.autoSize = false;
         } else if (g.boxType === 'note') {
-          const defaultVisual = isFirstNode ? 'root' : 'branch';
-          const defaultTone: WhiteboardColorTone = isFirstNode
+          const visual = isFirstNode ? 'root' : 'branch';
+          const tone = isFirstNode
             ? 'neutral'
             : BRANCH_TONE_CYCLE[
                 (current?.nodes.length ?? 0) % BRANCH_TONE_CYCLE.length
               ];
-          if (rawW < 24 && rawH < 24) {
-            created = createNoteNode(
-              x,
-              y,
-              isFirstNode ? 136 : 148,
-              isFirstNode ? 40 : 34,
-              z,
-              1,
-              defaultTone,
-              defaultVisual,
-            );
-          } else {
-            const fitScale = clampCardScale(Math.min(rawW / 148, 2.2));
-            created = createNoteNode(
-              x,
-              y,
-              Math.max(rawW, 96 * fitScale),
-              Math.max(34 * fitScale, 30),
-              z,
-              Number(fitScale.toFixed(3)),
-              defaultTone,
-              defaultVisual,
-            );
-          }
+          created = createNoteNode(
+            x,
+            y,
+            rawW < 24 ? 148 : rawW,
+            34,
+            z,
+            1,
+            tone,
+            visual,
+          );
+          if (rawW >= 24) created.autoSize = false;
         } else {
           created = createGroupNode(
             x,
@@ -1552,6 +1786,7 @@ export default function WhiteboardWorkspace({
             label: '',
             style: 'curved',
             arrow: false,
+            mindmap: true,
             tone: childTone,
           };
           mutateDoc((prev) => ({
@@ -1578,24 +1813,41 @@ export default function WhiteboardWorkspace({
   );
 
   const handleViewportWheel = useCallback(
-    (e: ReactWheelEvent<HTMLDivElement>) => {
+    (e: WheelEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (isEditableEventTarget(e.target) && !mod) return;
       e.preventDefault();
-      const rect = e.currentTarget.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      const factor = e.deltaY < 0 ? 1.09 : 0.915;
+      const rect = viewportRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+      if (!mod) {
+        const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit;
+        const dy = e.shiftKey && !e.deltaX ? 0 : e.deltaY * unit;
+        setViewport((vp) => ({ ...vp, x: vp.x - dx, y: vp.y - dy }));
+        return;
+      }
+      const sx = e.clientX - rect.left,
+        sy = e.clientY - rect.top;
+      const factor = Math.exp(-e.deltaY * unit * 0.0015);
       setViewport((vp) => {
-        const nextZoom = clampZoom(vp.zoom * factor);
-        const ratio = nextZoom / vp.zoom;
+        const zoom = clampZoom(vp.zoom * factor),
+          ratio = zoom / vp.zoom;
         return {
           x: sx - (sx - vp.x) * ratio,
           y: sy - (sy - vp.y) * ratio,
-          zoom: nextZoom,
+          zoom,
         };
       });
     },
     [setViewport],
   );
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!active || !viewport) return;
+    viewport.addEventListener('wheel', handleViewportWheel, { passive: false });
+    return () => viewport.removeEventListener('wheel', handleViewportWheel);
+  }, [active, handleViewportWheel]);
 
   const handleCanvasDragOver = useCallback((e: ReactDragEvent) => {
     if (e.dataTransfer.types.includes(WB_DRAG_REF_MIME)) {
@@ -1620,12 +1872,161 @@ export default function WhiteboardWorkspace({
     [clientToWorld, handleInsertEntityAt],
   );
 
+  const handleCreateChild = useCallback(
+    (parentId: string, afterId?: string) => {
+      const current = docRef.current;
+      const parentNode = current?.nodes.find(
+        (n) => n.id === parentId && n.type !== 'group',
+      );
+      if (current && parentNode) {
+        const outgoing = current.edges.filter(
+          (ed) => ed.fromNode === parentNode.id,
+        );
+        const childTone: WhiteboardColorTone =
+          parentNode.tone !== 'neutral' && parentNode.visual !== 'root'
+            ? parentNode.tone
+            : BRANCH_TONE_CYCLE[outgoing.length % BRANCH_TONE_CYCLE.length];
+        const childY = parentNode.y + (outgoing.length - 0.5) * 52;
+        const child = createNoteNode(
+          parentNode.x + parentNode.width + 92,
+          childY,
+          148,
+          34,
+          nextZIndex(current.nodes),
+          1,
+          childTone,
+          'branch',
+        );
+        const edge: WhiteboardEdge = {
+          id: makeId('edge'),
+          fromNode: parentNode.id,
+          fromSide: 'right',
+          toNode: child.id,
+          toSide: 'left',
+          label: '',
+          style: 'curved',
+          arrow: false,
+          mindmap: true,
+          tone: childTone,
+        };
+        mutateDoc((prev) => {
+          const edges = [...prev.edges];
+          const siblingEdge = afterId
+            ? edges.findIndex(
+                (e) => e.fromNode === parentId && e.toNode === afterId,
+              )
+            : -1;
+          edges.splice(
+            siblingEdge < 0 ? edges.length : siblingEdge + 1,
+            0,
+            edge,
+          );
+          return layoutMindmap(
+            {
+              ...prev,
+              nodes: [
+                ...prev.nodes.map((n) =>
+                  n.id === parentId ? { ...n, collapsed: false } : n,
+                ),
+                child,
+              ],
+              edges,
+            },
+            parentId,
+            true,
+          );
+        });
+        setSelectedNodeIds([child.id]);
+        setAutoFocusNodeId(child.id);
+        setSelectedEdgeId(null);
+      }
+    },
+    [mutateDoc, nextZIndex],
+  );
+
+  const handleCreateSibling = useCallback(
+    (nodeId: string) => {
+      const current = docRef.current;
+      if (!current) return;
+      const parentId = mindmapForest(current.nodes, current.edges).parent.get(
+        nodeId,
+      );
+      handleCreateChild(parentId ?? nodeId, parentId ? nodeId : undefined);
+    },
+    [handleCreateChild],
+  );
+
+  const handleArrangeMindmap = useCallback(() => {
+    mutateDoc((prev) =>
+      layoutMindmap(
+        prev,
+        selectedNodeIds.length === 1 ? selectedNodeIds[0] : undefined,
+      ),
+    );
+  }, [mutateDoc, selectedNodeIds]);
+
+  const handleToggleCollapse = useCallback(
+    (nodeId: string) => {
+      mutateDoc((prev) =>
+        layoutMindmap(
+          {
+            ...prev,
+            nodes: prev.nodes.map((n) =>
+              n.id === nodeId ? { ...n, collapsed: !n.collapsed } : n,
+            ),
+          },
+          nodeId,
+        ),
+      );
+      setSelectedNodeIds([nodeId]);
+      setAutoFocusNodeId(null);
+      viewportRef.current?.focus();
+    },
+    [mutateDoc],
+  );
+
+  const requestNodeEdit = useCallback(
+    (nodeId: string, target: 'title' | 'new-field' = 'title') => {
+      setSelectedNodeIds([nodeId]);
+      setSelectedEdgeId(null);
+      setNodeEditRequest((previous) => ({
+        id: (previous?.id ?? 0) + 1,
+        nodeId,
+        target,
+      }));
+    },
+    [],
+  );
+  const handleFinishEdit = useCallback(() => viewportRef.current?.focus(), []);
+
   // ─── Keyboard Shortcuts ───────────────────────────────────────────────────
 
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void flushSaveNow();
+        return;
+      }
       if (isEditableEventTarget(e.target)) return;
+      const chrome = (e.target as HTMLElement | null)?.closest(
+        '.wb-inspector, .wb-topbar, .wb-boards-rail, .wb-resource-drawer',
+      );
+      if (chrome && !e.ctrlKey && !e.metaKey) return;
+      if (
+        (e.target as HTMLElement | null)?.closest('button, [role="button"]') &&
+        [
+          'Enter',
+          ' ',
+          'ArrowLeft',
+          'ArrowRight',
+          'ArrowUp',
+          'ArrowDown',
+        ].includes(e.key)
+      )
+        return;
       if (e.code === 'Space') {
         e.preventDefault();
         setSpacePressed(true);
@@ -1654,57 +2055,48 @@ export default function WhiteboardWorkspace({
         fitContentToView();
         return;
       }
-      if (e.key === 'Tab' && selectedNodeIds.length === 1) {
-        const current = docRef.current;
-        const parentNode = current?.nodes.find(
-          (n) => n.id === selectedNodeIds[0] && n.type !== 'group',
-        );
-        if (current && parentNode) {
+      if (mod && k === 'l') {
+        e.preventDefault();
+        handleArrangeMindmap();
+        return;
+      }
+      if (!mod && !e.altKey && selectedNodeIds.length === 1) {
+        const id = selectedNodeIds[0];
+        if (e.key === '/') {
           e.preventDefault();
-          const outgoing = current.edges.filter(
-            (ed) => ed.fromNode === parentNode.id,
-          );
-          const childTone: WhiteboardColorTone =
-            parentNode.tone !== 'neutral' && parentNode.visual !== 'root'
-              ? parentNode.tone
-              : BRANCH_TONE_CYCLE[outgoing.length % BRANCH_TONE_CYCLE.length];
-          const childY = parentNode.y + (outgoing.length - 0.5) * 52;
-          const child = createNoteNode(
-            parentNode.x + parentNode.width + 92,
-            childY,
-            148,
-            34,
-            nextZIndex(current.nodes),
-            1,
-            childTone,
-            'branch',
-          );
-          const edge: WhiteboardEdge = {
-            id: makeId('edge'),
-            fromNode: parentNode.id,
-            fromSide: 'right',
-            toNode: child.id,
-            toSide: 'left',
-            label: '',
-            style: 'curved',
-            arrow: false,
-            tone: childTone,
-          };
-          mutateDoc((prev) => ({
-            ...prev,
-            nodes: [...prev.nodes, child],
-            edges: [...prev.edges, edge],
-          }));
-          setSelectedNodeIds([child.id]);
-          setAutoFocusNodeId(child.id);
-          setSelectedEdgeId(null);
+          handleToggleCollapse(id);
           return;
         }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleCreateSibling(id);
+          return;
+        }
+        if (e.key === 'F2') {
+          e.preventDefault();
+          requestNodeEdit(id);
+          return;
+        }
+        if (e.key.startsWith('Arrow') && docRef.current) {
+          const next = mindmapNeighbor(docRef.current, id, e.key);
+          if (next) {
+            e.preventDefault();
+            setSelectedNodeIds([next]);
+            setAutoFocusNodeId(null);
+            centerOnNode(docRef.current, next);
+          }
+          return;
+        }
+      }
+      if (e.key === 'Tab' && !e.shiftKey && selectedNodeIds.length === 1) {
+        e.preventDefault();
+        handleCreateChild(selectedNodeIds[0]);
+        return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedNodeIds.length > 0) {
           e.preventDefault();
-          handleDeleteNodes(selectedNodeIds);
+          handleDeleteNodes(selectedNodeIds, !e.shiftKey);
         } else if (selectedEdgeId) {
           e.preventDefault();
           mutateDoc((prev) => ({
@@ -1736,9 +2128,20 @@ export default function WhiteboardWorkspace({
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    const onBlur = () => {
+      setSpacePressed(false);
+      setIsPanning(false);
+      gestureRef.current = null;
+      setLiveStroke(null);
+      setDrawBoxPreview(null);
+      setMarqueeRect(null);
+      setConnectDraft(null);
+    };
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [
     active,
@@ -1747,6 +2150,13 @@ export default function WhiteboardWorkspace({
     handleDuplicateSelected,
     handleRedo,
     handleUndo,
+    handleCreateChild,
+    handleCreateSibling,
+    handleArrangeMindmap,
+    handleToggleCollapse,
+    requestNodeEdit,
+    centerOnNode,
+    flushSaveNow,
     mutateDoc,
     selectedEdgeId,
     selectedNodeIds,
@@ -1779,13 +2189,32 @@ export default function WhiteboardWorkspace({
     [doc?.nodes],
   );
 
+  const hierarchy = useMemo(
+    () => mindmapForest(doc?.nodes ?? [], doc?.edges ?? []),
+    [doc?.nodes, doc?.edges],
+  );
+  const hiddenNodeIds = useMemo(
+    () => hiddenMindmapNodes(doc?.nodes ?? [], doc?.edges ?? []),
+    [doc?.nodes, doc?.edges],
+  );
+  const sceneNodes = useMemo(
+    () => (doc?.nodes ?? []).filter((n) => !hiddenNodeIds.has(n.id)),
+    [doc?.nodes, hiddenNodeIds],
+  );
+
   const renderedEdges = useMemo(() => {
     if (!doc) return [];
     return doc.edges
       .map((edge) => {
         const fromNode = nodeMap.get(edge.fromNode);
         const toNode = nodeMap.get(edge.toNode);
-        if (!fromNode || !toNode) return null;
+        if (
+          !fromNode ||
+          !toNode ||
+          hiddenNodeIds.has(fromNode.id) ||
+          hiddenNodeIds.has(toNode.id)
+        )
+          return null;
         const fromPt = getNodeAnchorPoint(fromNode, edge.fromSide);
         const toPt = getNodeAnchorPoint(toNode, edge.toSide);
         const geom = computeEdgePath(
@@ -1798,7 +2227,7 @@ export default function WhiteboardWorkspace({
         return { edge, ...geom };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [doc, nodeMap]);
+  }, [doc?.edges, nodeMap, hiddenNodeIds]);
 
   const selectedEdge = useMemo(
     () => doc?.edges.find((e) => e.id === selectedEdgeId) ?? null,
@@ -1807,7 +2236,7 @@ export default function WhiteboardWorkspace({
 
   const minimapBounds = useMemo(() => {
     if (!doc) return { x: -400, y: -300, width: 1200, height: 800 };
-    const b = computeContentBounds(doc.nodes, doc.strokes);
+    const b = computeContentBounds(sceneNodes, doc.strokes);
     if (!b) return { x: -200, y: -150, width: 1200, height: 800 };
     const pad = 160;
     return {
@@ -1816,11 +2245,141 @@ export default function WhiteboardWorkspace({
       width: Math.max(800, b.width + pad * 2),
       height: Math.max(520, b.height + pad * 2),
     };
-  }, [doc]);
+  }, [sceneNodes, doc?.strokes]);
 
   const vp = doc?.viewport ?? { x: 0, y: 0, zoom: 1 };
+  const selectedSet = useMemo(
+    () => new Set(selectedNodeIds),
+    [selectedNodeIds],
+  );
+  const visibleNodes = useMemo(() => {
+    if (!doc || !viewportSize.width || !viewportSize.height) return sceneNodes;
+    const margin = 160 / doc.viewport.zoom;
+    const view = {
+      x: -doc.viewport.x / doc.viewport.zoom - margin,
+      y: -doc.viewport.y / doc.viewport.zoom - margin,
+      width: viewportSize.width / doc.viewport.zoom + 2 * margin,
+      height: viewportSize.height / doc.viewport.zoom + 2 * margin,
+    };
+    return sceneNodes.filter(
+      (node) =>
+        selectedSet.has(node.id) ||
+        autoFocusNodeId === node.id ||
+        rectIntersects(view, node),
+    );
+  }, [sceneNodes, doc?.viewport, viewportSize, selectedSet, autoFocusNodeId]);
   const effectiveTool: WhiteboardTool = spacePressed ? 'pan' : tool;
-  const gridSpacing = Math.max(12, 24 * vp.zoom);
+  const gridSpacing =
+    24 * vp.zoom * Math.pow(2, Math.ceil(Math.log2(18 / (24 * vp.zoom))));
+  const inspectorNode =
+    selectedNodeIds.length === 1
+      ? (nodeMap.get(selectedNodeIds[0]) ?? null)
+      : null;
+  const updateInspectorNode = useCallback(
+    (patch: Partial<WhiteboardNode>) => {
+      if (selectedNodeIds.length === 1)
+        handleUpdateNode(selectedNodeIds[0], patch, true);
+    },
+    [selectedNodeIds, handleUpdateNode],
+  );
+  const updateInspectorEdge = useCallback(
+    (patch: Partial<WhiteboardEdge>, recordHistory = true) => {
+      if (!selectedEdgeId) return;
+      mutateDoc(
+        (prev) => ({
+          ...prev,
+          edges: prev.edges.map((e) =>
+            e.id === selectedEdgeId ? { ...e, ...patch } : e,
+          ),
+        }),
+        recordHistory,
+      );
+    },
+    [selectedEdgeId, mutateDoc],
+  );
+  const applyInspectorTemplate = useCallback(
+    (templateId: string) => {
+      if (!inspectorNode) return;
+      const template = WHITEBOARD_FIELD_TEMPLATES.find(
+        (t) => t.id === templateId,
+      );
+      if (!template) return;
+      const fields = inspectorNode.fields ?? [],
+        keys = new Set(fields.map((f) => f.key.trim()));
+      updateInspectorNode({
+        title: inspectorNode.title.trim() || template.defaultTitle,
+        fields: [
+          ...fields,
+          ...template.fields
+            .filter((f) => !keys.has(f.key.trim()))
+            .map((f) => ({ ...f, id: makeId('f') })),
+        ],
+      });
+    },
+    [inspectorNode, updateInspectorNode],
+  );
+  const inspectorAction = useCallback(
+    (action: WhiteboardInspectorAction) => {
+      if (action === 'delete') {
+        if (selectedNodeIds.length) handleDeleteNodes(selectedNodeIds);
+        else if (selectedEdgeId) {
+          mutateDoc((prev) => ({
+            ...prev,
+            edges: prev.edges.filter((e) => e.id !== selectedEdgeId),
+          }));
+          setSelectedEdgeId(null);
+        }
+        return;
+      }
+      if (!inspectorNode) return;
+      const node = inspectorNode;
+      if (action === 'edit') requestNodeEdit(node.id);
+      if (action === 'locate' && docRef.current)
+        centerOnNode(docRef.current, node.id);
+      if (action === 'child') handleCreateChild(node.id);
+      if (action === 'sibling') handleCreateSibling(node.id);
+      if (action === 'add-field') {
+        updateInspectorNode({
+          fields: [
+            ...(node.fields ?? []),
+            { id: makeId('f'), key: '', value: '' },
+          ],
+        });
+        requestNodeEdit(node.id, 'new-field');
+      }
+      if (action === 'convert') {
+        updateInspectorNode({
+          type: 'note',
+          visual: 'box',
+          autoSize: true,
+          fields: undefined,
+          markdown: '',
+          title: [
+            node.title,
+            ...(node.fields ?? [])
+              .filter((f) => f.key || f.value)
+              .map((f) => `${f.key}${f.key && f.value ? '：' : ''}${f.value}`),
+            node.markdown,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        });
+        requestNodeEdit(node.id);
+      }
+    },
+    [
+      inspectorNode,
+      selectedNodeIds,
+      selectedEdgeId,
+      handleDeleteNodes,
+      mutateDoc,
+      requestNodeEdit,
+      centerOnNode,
+      handleCreateChild,
+      handleCreateSibling,
+      updateInspectorNode,
+    ],
+  );
   const edgePalette =
     theme === 'light' ? TONE_EDGE_COLOR_LIGHT : TONE_EDGE_COLOR_DARK;
 
@@ -1829,6 +2388,7 @@ export default function WhiteboardWorkspace({
       {/* Top Institutional Toolbar */}
       <header className="wb-topbar">
         <div className="wb-topbar-group">
+          <span className="wb-workspace-label">[ WB ]</span>
           <button
             type="button"
             className={`wb-tool-btn is-icon-only${showBoardsRail ? ' is-active' : ''}`}
@@ -1842,13 +2402,19 @@ export default function WhiteboardWorkspace({
             className="wb-board-title-input"
             value={doc?.title ?? ''}
             placeholder="白板标题…"
+            aria-label="白板标题"
+            disabled={!doc || loadingBoard}
             onChange={(e) => {
               const title = e.target.value;
               setDoc((prev) => (prev ? { ...prev, title } : prev));
               scheduleAutosave();
             }}
           />
-          <span className="wb-save-pill">
+          <span
+            className={`wb-save-pill is-${saveState}`}
+            role="status"
+            aria-live="polite"
+          >
             {loadingBoard
               ? '加载中…'
               : saveState === 'saving'
@@ -1867,6 +2433,7 @@ export default function WhiteboardWorkspace({
           <button
             type="button"
             className={`wb-tool-btn${effectiveTool === 'select' ? ' is-active' : ''}`}
+            aria-pressed={effectiveTool === 'select'}
             title="选择与框选 (V)"
             onClick={() => setTool('select')}
           >
@@ -1876,6 +2443,7 @@ export default function WhiteboardWorkspace({
           <button
             type="button"
             className={`wb-tool-btn${effectiveTool === 'pan' ? ' is-active' : ''}`}
+            aria-pressed={effectiveTool === 'pan'}
             title="抓手平移 (H / 空格)"
             onClick={() => setTool('pan')}
           >
@@ -1887,6 +2455,7 @@ export default function WhiteboardWorkspace({
           <button
             type="button"
             className={`wb-tool-btn${tool === 'note' ? ' is-active' : ''}`}
+            aria-pressed={tool === 'note'}
             title="新建思维导图节点 (N，或双击空白画布 / 选中节点按 Tab)"
             onClick={() => setTool('note')}
           >
@@ -1896,6 +2465,7 @@ export default function WhiteboardWorkspace({
           <button
             type="button"
             className={`wb-tool-btn${tool === 'field' ? ' is-active' : ''}`}
+            aria-pressed={tool === 'field'}
             title="拖拽拉出结构化字段框 (B)"
             onClick={() => setTool('field')}
           >
@@ -1905,6 +2475,7 @@ export default function WhiteboardWorkspace({
           <button
             type="button"
             className={`wb-tool-btn${tool === 'group' ? ' is-active' : ''}`}
+            aria-pressed={tool === 'group'}
             title="拖拽拉出分组大框 (F)"
             onClick={() => setTool('group')}
           >
@@ -1914,6 +2485,7 @@ export default function WhiteboardWorkspace({
           <button
             type="button"
             className={`wb-tool-btn${tool === 'edge' ? ' is-active' : ''}`}
+            aria-pressed={tool === 'edge'}
             title="点击卡片四周锚点拖拽连线 (A)"
             onClick={() => setTool('edge')}
           >
@@ -1926,6 +2498,7 @@ export default function WhiteboardWorkspace({
           <button
             type="button"
             className={`wb-tool-btn${tool === 'pen' ? ' is-active' : ''}`}
+            aria-pressed={tool === 'pen'}
             title="手绘自由画笔 (P)"
             onClick={() => setTool('pen')}
           >
@@ -1935,6 +2508,7 @@ export default function WhiteboardWorkspace({
           <button
             type="button"
             className={`wb-tool-btn${tool === 'highlighter' ? ' is-active' : ''}`}
+            aria-pressed={tool === 'highlighter'}
             title="荧光标记笔"
             onClick={() => setTool('highlighter')}
           >
@@ -1943,41 +2517,12 @@ export default function WhiteboardWorkspace({
           <button
             type="button"
             className={`wb-tool-btn${tool === 'eraser' ? ' is-active' : ''}`}
+            aria-pressed={tool === 'eraser'}
             title="橡皮擦除手绘笔画 (E)"
             onClick={() => setTool('eraser')}
           >
             <IconEraser />
           </button>
-
-          {(tool === 'pen' || tool === 'highlighter') && (
-            <div className="wb-pen-controls" aria-label="画笔颜色与粗细">
-              {WHITEBOARD_PEN_COLORS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`wb-color-swatch${penColor === c.value ? ' is-active' : ''}`}
-                  style={{ backgroundColor: c.value }}
-                  title={c.label}
-                  onClick={() => setPenColor(c.value)}
-                />
-              ))}
-              <span className="wb-topbar-divider" />
-              {[2, 3.5, 6].map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  className={`wb-width-btn${Math.abs(penWidth - w) < 0.8 ? ' is-active' : ''}`}
-                  title={`笔触 ${w}px`}
-                  onClick={() => setPenWidth(w)}
-                >
-                  <span
-                    className="wb-width-dot"
-                    style={{ width: w + 3, height: w + 3 }}
-                  />
-                </button>
-              ))}
-            </div>
-          )}
         </div>
 
         <div className="wb-topbar-group">
@@ -1989,6 +2534,15 @@ export default function WhiteboardWorkspace({
             onClick={handleUndo}
           >
             <IconUndo />
+          </button>
+          <button
+            type="button"
+            className="wb-tool-btn"
+            title="整理当前分支；未选中时整理全部 · Ctrl+L"
+            onClick={handleArrangeMindmap}
+            disabled={!doc?.nodes.length}
+          >
+            <IconMindmap /> 整理分支
           </button>
           <button
             type="button"
@@ -2010,11 +2564,20 @@ export default function WhiteboardWorkspace({
           >
             -
           </button>
-          <span className="wb-zoom-readout">{Math.round(vp.zoom * 100)}%</span>
+          <button
+            type="button"
+            className="wb-tool-btn wb-zoom-readout"
+            title="重置视图为 100%"
+            aria-label={`画布缩放 ${Math.round(vp.zoom * 100)}%，重置视图为 100%`}
+            onClick={() => zoomAtCenter(1 / vp.zoom)}
+          >
+            {Math.round(vp.zoom * 100)}%
+          </button>
           <button
             type="button"
             className="wb-tool-btn is-icon-only"
             title="放大"
+            aria-label="放大白板"
             onClick={() => zoomAtCenter(1.18)}
           >
             +
@@ -2066,7 +2629,90 @@ export default function WhiteboardWorkspace({
           </button>
         </div>
       </header>
+      <WhiteboardInspector
+        node={inspectorNode}
+        edge={selectedEdge}
+        selectedCount={selectedNodeIds.length}
+        tool={effectiveTool}
+        penColor={penColor}
+        penWidth={penWidth}
+        onPenColor={setPenColor}
+        onPenWidth={setPenWidth}
+        onUpdateNode={updateInspectorNode}
+        onUpdateEdge={updateInspectorEdge}
+        onAction={inspectorAction}
+        onApplyTemplate={applyInspectorTemplate}
+        onBeginEdit={handleBeginEdit}
+      />
 
+      {boardError && (
+        <div className="wb-error-banner" role="alert">
+          <span>{boardError}</span>
+          <button type="button" onClick={() => void retryBoardOperation()}>
+            重试
+          </button>
+          <button
+            type="button"
+            aria-label="关闭白板错误提示"
+            onClick={() => setBoardError(null)}
+          >
+            [x]
+          </button>
+        </div>
+      )}
+      {pendingDelete && (
+        <div
+          className="wb-dialog-backdrop"
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === 'Tab') {
+              const buttons =
+                event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                  'button',
+                );
+              const first = buttons[0],
+                last = buttons[buttons.length - 1];
+              if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last?.focus();
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first?.focus();
+              }
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              setPendingDelete(null);
+            }
+          }}
+        >
+          <section
+            className="wb-confirm-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="wb-delete-title"
+          >
+            <h2 id="wb-delete-title">删除白板「{pendingDelete.title}」？</h2>
+            <p>这会删除白板文件及其反链索引。</p>
+            <div>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setPendingDelete(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="is-danger"
+                onClick={() => void deleteBoard(pendingDelete.id)}
+              >
+                删除白板
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       {/* Main 3-Pane Body */}
       <div className="wb-body">
         {/* Left Board List Rail */}
@@ -2085,42 +2731,57 @@ export default function WhiteboardWorkspace({
                 <span>新建</span>
               </button>
             </div>
+            <input
+              className="wb-board-search"
+              aria-label="搜索白板"
+              placeholder="搜索白板…"
+              value={boardQuery}
+              onChange={(event) => setBoardQuery(event.target.value)}
+            />
             <div className="wb-boards-list">
-              {boards.map((b) => (
-                <div
-                  key={b.id}
-                  className={`wb-board-item${doc?.id === b.id ? ' is-active' : ''}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    if (doc?.id !== b.id) void openBoardById(b.id);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && doc?.id !== b.id) {
-                      void openBoardById(b.id);
-                    }
-                  }}
-                >
-                  <div className="wb-board-item-main">
-                    <span className="wb-board-item-name">{b.title}</span>
-                    <span className="wb-board-item-meta">
-                      {b.nodeCount} 卡片 · {b.edgeCount} 连线 · {b.strokeCount}{' '}
-                      笔迹
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="wb-board-delete-btn"
-                    title="删除该白板"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void deleteBoard(b.id);
+              {boards
+                .filter(
+                  (b) =>
+                    !boardQuery.trim() ||
+                    `${b.title} ${b.category}`
+                      .toLowerCase()
+                      .includes(boardQuery.trim().toLowerCase()),
+                )
+                .map((b) => (
+                  <div
+                    key={b.id}
+                    className={`wb-board-item${doc?.id === b.id ? ' is-active' : ''}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      if (doc?.id !== b.id) void openBoardById(b.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && doc?.id !== b.id) {
+                        void openBoardById(b.id);
+                      }
                     }}
                   >
-                    <IconTrash size={12} />
-                  </button>
-                </div>
-              ))}
+                    <div className="wb-board-item-main">
+                      <span className="wb-board-item-name">{b.title}</span>
+                      <span className="wb-board-item-meta">
+                        {b.nodeCount} 卡片 · {b.edgeCount} 连线 ·{' '}
+                        {b.strokeCount} 笔迹
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="wb-board-delete-btn"
+                      title="删除该白板"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPendingDelete(b);
+                      }}
+                    >
+                      <IconTrash size={12} />
+                    </button>
+                  </div>
+                ))}
             </div>
           </aside>
         )}
@@ -2128,6 +2789,10 @@ export default function WhiteboardWorkspace({
         {/* Center Infinite Canvas */}
         <div
           ref={viewportRef}
+          role="region"
+          aria-label="白板画布"
+          tabIndex={0}
+          aria-busy={loadingBoard}
           className={`wb-canvas-viewport tool-${effectiveTool}${showGrid ? ' is-grid' : ''}${isPanning ? ' is-panning' : ''}${connectDraft ? ' is-connecting' : ''}`}
           style={
             showGrid
@@ -2140,6 +2805,15 @@ export default function WhiteboardWorkspace({
           onPointerDown={handleViewportPointerDown}
           onPointerMove={handleViewportPointerMove}
           onPointerUp={handleViewportPointerUp}
+          onPointerCancel={() => {
+            gestureRef.current = null;
+            setIsPanning(false);
+            setDrawBoxPreview(null);
+            setMarqueeRect(null);
+            setLiveStroke(null);
+            setConnectDraft(null);
+            if (docRef.current) scheduleAutosave();
+          }}
           onDoubleClick={(e) => {
             if (e.target !== e.currentTarget) return;
             const current = docRef.current;
@@ -2166,134 +2840,77 @@ export default function WhiteboardWorkspace({
             setAutoFocusNodeId(created.id);
             setSelectedEdgeId(null);
           }}
-          onWheel={handleViewportWheel}
           onDragOver={handleCanvasDragOver}
           onDrop={handleCanvasDrop}
         >
-          {/* Floating Edge Inspector when an edge is selected */}
-          {selectedEdge && (
-            <div
-              className="wb-edge-inspector"
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <input
-                type="text"
-                className="wb-edge-label-input"
-                value={selectedEdge.label}
-                placeholder="连线关系标签…"
-                onChange={(e) => {
-                  const label = e.target.value;
-                  mutateDoc(
-                    (prev) => ({
-                      ...prev,
-                      edges: prev.edges.map((ed) =>
-                        ed.id === selectedEdge.id ? { ...ed, label } : ed,
-                      ),
-                    }),
-                    false,
-                  );
-                }}
-              />
-              {(
-                ['curved', 'orthogonal', 'straight'] as WhiteboardEdgeStyle[]
-              ).map((styleOpt) => (
-                <button
-                  key={styleOpt}
-                  type="button"
-                  className={`wb-tool-btn${selectedEdge.style === styleOpt ? ' is-active' : ''}`}
-                  onClick={() =>
-                    mutateDoc((prev) => ({
-                      ...prev,
-                      edges: prev.edges.map((ed) =>
-                        ed.id === selectedEdge.id
-                          ? { ...ed, style: styleOpt }
-                          : ed,
-                      ),
-                    }))
-                  }
-                >
-                  {styleOpt === 'curved'
-                    ? '曲线'
-                    : styleOpt === 'orthogonal'
-                      ? '折线'
-                      : '直线'}
-                </button>
-              ))}
-              <button
-                type="button"
-                className={`wb-tool-btn${selectedEdge.arrow ? ' is-active' : ''}`}
-                onClick={() =>
-                  mutateDoc((prev) => ({
-                    ...prev,
-                    edges: prev.edges.map((ed) =>
-                      ed.id === selectedEdge.id
-                        ? { ...ed, arrow: !ed.arrow }
-                        : ed,
-                    ),
-                  }))
-                }
+          {!loadingBoard &&
+            doc &&
+            !doc.nodes.length &&
+            !doc.strokes.length &&
+            tool === 'select' &&
+            !marqueeRect && (
+              <div
+                className="wb-empty-canvas"
+                onPointerDown={(event) => event.stopPropagation()}
               >
-                箭头
-              </button>
-              <button
-                type="button"
-                className={`wb-tool-btn${selectedEdge.dashed ? ' is-active' : ''}`}
-                onClick={() =>
-                  mutateDoc((prev) => ({
-                    ...prev,
-                    edges: prev.edges.map((ed) =>
-                      ed.id === selectedEdge.id
-                        ? { ...ed, dashed: !ed.dashed }
-                        : ed,
-                    ),
-                  }))
-                }
-              >
-                虚线
-              </button>
-              <div className="wb-tone-row">
-                {WHITEBOARD_TONE_OPTIONS.map((t) => (
+                <div className="wb-empty-eyebrow">
+                  [ WHITEBOARD / RESEARCH ]
+                </div>
+                <h2>把资料组织成可以推演的结构</h2>
+                <p>建立主题、连接依据，在同一画布上展开你的研究。</p>
+                <div className="wb-empty-actions">
                   <button
-                    key={t.id}
                     type="button"
-                    className={`wb-tone-dot${selectedEdge.tone === t.id ? ' is-active' : ''}`}
-                    style={{ backgroundColor: t.swatch }}
-                    title={t.label}
-                    onClick={() =>
+                    onClick={() => {
+                      const rect = viewportRef.current?.getBoundingClientRect();
+                      if (!rect || !docRef.current) return;
+                      const world = clientToWorld(
+                        rect.left + rect.width / 2,
+                        rect.top + rect.height / 2,
+                      );
+                      const node = createNoteNode(
+                        world.x - 74,
+                        world.y - 20,
+                        148,
+                        40,
+                        1,
+                        1,
+                        'neutral',
+                        'root',
+                      );
                       mutateDoc((prev) => ({
                         ...prev,
-                        edges: prev.edges.map((ed) =>
-                          ed.id === selectedEdge.id
-                            ? { ...ed, tone: t.id }
-                            : ed,
-                        ),
-                      }))
-                    }
-                  />
-                ))}
+                        nodes: [...prev.nodes, node],
+                      }));
+                      setSelectedNodeIds([node.id]);
+                      setAutoFocusNodeId(node.id);
+                    }}
+                  >
+                    <code>[N]</code> 建立主题
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTool('field');
+                    }}
+                  >
+                    <code>[B]</code> 绘制字段框
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowResourceDrawer(true)}
+                  >
+                    <code>[+]</code> 引入素材
+                  </button>
+                </div>
+                <small>双击画布建立节点 · Tab 延展分支 · 空格拖动画布</small>
               </div>
-              <button
-                type="button"
-                className="wb-mini-btn is-danger"
-                title="删除连线"
-                onClick={() => {
-                  mutateDoc((prev) => ({
-                    ...prev,
-                    edges: prev.edges.filter((ed) => ed.id !== selectedEdge.id),
-                  }));
-                  setSelectedEdgeId(null);
-                }}
-              >
-                <IconTrash size={13} />
-              </button>
-            </div>
-          )}
-
+            )}
           {/* World Transform Container */}
           <div
             className="wb-world"
             style={{
-              transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})`,
+              transform: `translate(${Math.round(vp.x)}px, ${Math.round(vp.y)}px) scale(${vp.zoom})`,
             }}
           >
             {/* Edges SVG Layer */}
@@ -2302,7 +2919,7 @@ export default function WhiteboardWorkspace({
                 {Object.entries(edgePalette).map(([toneKey, color]) => (
                   <marker
                     key={toneKey}
-                    id={`wb-arrow-${toneKey}`}
+                    id={`wb-arrow-${markerPrefix}-${toneKey}`}
                     viewBox="0 0 10 10"
                     refX="8"
                     refY="5"
@@ -2338,14 +2955,16 @@ export default function WhiteboardWorkspace({
                       stroke={color}
                       strokeDasharray={edge.dashed ? '6 4' : undefined}
                       markerEnd={
-                        edge.arrow ? `url(#wb-arrow-${edge.tone})` : undefined
+                        edge.arrow
+                          ? `url(#wb-arrow-${markerPrefix}-${edge.tone})`
+                          : undefined
                       }
                     />
                     {!edge.arrow && endPt && (
                       <circle
                         cx={endPt.x}
                         cy={endPt.y}
-                        r={isSelected ? 3.4 : 2.6}
+                        r={isSelected ? 4 : 3}
                         fill={color}
                       />
                     )}
@@ -2400,57 +3019,41 @@ export default function WhiteboardWorkspace({
             )}
 
             {/* Node Cards Layer */}
-            {(doc?.nodes ?? []).map((node) => (
+            {visibleNodes.map((node) => (
               <WhiteboardNodeCard
                 key={node.id}
                 node={node}
                 selected={selectedNodeIds.includes(node.id)}
                 focusedPulse={focusedPulseNodeId === node.id}
                 autoFocusEdit={autoFocusNodeId === node.id}
+                editRequest={
+                  nodeEditRequest?.nodeId === node.id
+                    ? nodeEditRequest
+                    : undefined
+                }
+                onFinishEdit={handleFinishEdit}
+                childCount={hierarchy.children.get(node.id)?.length ?? 0}
+                onToggleCollapse={handleToggleCollapse}
+                onBeginEdit={handleBeginEdit}
                 suggestions={linkSuggestions}
                 onPointerDownNode={handlePointerDownNodeHeader}
-                onSelectNode={(id, additive) => {
-                  if (autoFocusNodeId && autoFocusNodeId !== id) {
-                    setAutoFocusNodeId(null);
-                  }
-                  handleSelectNode(id, additive);
-                }}
+                onSelectNode={handleCardSelect}
+                onCreateChild={handleCreateChild}
+                onCreateSibling={handleCreateSibling}
                 onUpdateNode={handleUpdateNode}
-                onSyncNodeHeight={handleSyncNodeHeight}
-                onDeleteNode={(id) => handleDeleteNodes([id])}
+                onSyncNodeSize={handleSyncNodeSize}
                 onStartConnect={handleStartConnect}
                 onEndConnect={handleEndConnect}
                 onStartResize={handleStartResize}
-                onOpenEntityRef={(ref) => onOpenEntityRef(ref, { split: true })}
+                onOpenEntityRef={handleCardOpen}
               />
             ))}
 
             {/* Freehand Strokes SVG Layer */}
-            <svg className="wb-svg-layer wb-svg-strokes">
-              {(doc?.strokes ?? []).map((stroke) => (
-                <path
-                  key={stroke.id}
-                  d={pointsToSmoothSvgPath(stroke.points)}
-                  fill="none"
-                  stroke={stroke.color}
-                  strokeWidth={stroke.width}
-                  strokeOpacity={stroke.opacity}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              ))}
-              {liveStroke && (
-                <path
-                  d={pointsToSmoothSvgPath(liveStroke.points)}
-                  fill="none"
-                  stroke={liveStroke.color}
-                  strokeWidth={liveStroke.width}
-                  strokeOpacity={liveStroke.opacity}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              )}
-            </svg>
+            <WhiteboardStrokeLayer
+              strokes={doc?.strokes ?? emptyStrokes}
+              liveStroke={liveStroke}
+            />
 
             {/* Drag-to-draw Box Preview */}
             {drawBoxPreview && (
@@ -2488,7 +3091,7 @@ export default function WhiteboardWorkspace({
           <div className="wb-bottom-bar">
             <span>双击建节点</span>
             <span>·</span>
-            <span>Tab 生子节点</span>
+            <span>双击或 F2 编辑 · Tab 子主题 · Enter 同级 · 悬停 +</span>
             <span>·</span>
             <span>B 字段框</span>
             <span>·</span>
@@ -2516,13 +3119,18 @@ export default function WhiteboardWorkspace({
               title="点击缩略图快速跳转视野"
               onPointerDown={(e) => {
                 e.stopPropagation();
-                const box = e.currentTarget.getBoundingClientRect();
+                const box =
+                  e.currentTarget
+                    .querySelector('svg')
+                    ?.getBoundingClientRect() ??
+                  e.currentTarget.getBoundingClientRect();
                 const rect = viewportRef.current?.getBoundingClientRect();
                 if (!rect) return;
-                const rx = (e.clientX - box.left) / box.width;
-                const ry = (e.clientY - box.top) / box.height;
-                const targetX = minimapBounds.x + rx * minimapBounds.width;
-                const targetY = minimapBounds.y + ry * minimapBounds.height;
+                const { x: targetX, y: targetY } = minimapPointToWorld(
+                  { x: e.clientX - box.left, y: e.clientY - box.top },
+                  box,
+                  minimapBounds,
+                );
                 setViewport((curr) => ({
                   ...curr,
                   x: rect.width / 2 - targetX * curr.zoom,
@@ -2535,7 +3143,18 @@ export default function WhiteboardWorkspace({
                 viewBox={`${minimapBounds.x} ${minimapBounds.y} ${minimapBounds.width} ${minimapBounds.height}`}
                 preserveAspectRatio="xMidYMid meet"
               >
-                {doc.nodes.map((n) => (
+                <rect
+                  className="wb-minimap-view"
+                  x={-vp.x / vp.zoom}
+                  y={-vp.y / vp.zoom}
+                  width={viewportSize.width / vp.zoom}
+                  height={viewportSize.height / vp.zoom}
+                  fill="none"
+                  stroke="var(--wb-text-muted)"
+                  strokeWidth={1}
+                  vectorEffect="non-scaling-stroke"
+                />
+                {sceneNodes.map((n) => (
                   <rect
                     key={n.id}
                     x={n.x}
@@ -2575,6 +3194,7 @@ export default function WhiteboardWorkspace({
             videos={videos}
             papers={papers}
             loadingExternal={loadingExternal}
+            externalError={externalError}
             onRefreshExternal={() => void loadExternalResources()}
             onInsertEntity={(ref) => handleInsertEntityAt(ref)}
             onClose={() => setShowResourceDrawer(false)}

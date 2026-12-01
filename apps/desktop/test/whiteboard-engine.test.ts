@@ -68,8 +68,8 @@ describe('whiteboard geometry helpers', () => {
       visual: 'branch' as const,
       type: 'note' as const,
     };
-    expect(getNodeAnchorPoint(branchNode, 'left')).toEqual({ x: 100, y: 231 });
-    expect(getNodeAnchorPoint(branchNode, 'right')).toEqual({ x: 240, y: 231 });
+    expect(getNodeAnchorPoint(branchNode, 'left')).toEqual({ x: 100, y: 216 });
+    expect(getNodeAnchorPoint(branchNode, 'right')).toEqual({ x: 240, y: 216 });
   });
 
   it('computes curved, orthogonal, and straight edge paths', () => {

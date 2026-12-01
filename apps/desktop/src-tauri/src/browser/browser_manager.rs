@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::window::Color;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, State, WebviewBuilder,
     WebviewUrl,
@@ -92,6 +93,71 @@ struct BrowserInner {
     /// Proxy URL locked into the active WebView2 browser-profile environment.
     env_proxy: Option<String>,
     env_proxy_initialized: bool,
+    /// Active page color scheme ("light" | "warm" | "dark").
+    color_scheme: String,
+}
+
+fn normalize_color_scheme(raw: Option<&str>) -> &'static str {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("dark") => "dark",
+        Some("warm") => "warm",
+        _ => "light",
+    }
+}
+
+fn background_color_for_scheme(scheme: &str) -> Color {
+    match scheme {
+        "dark" => Color(15, 20, 29, 255),
+        "warm" => Color(248, 244, 236, 255),
+        _ => Color(255, 255, 255, 255),
+    }
+}
+
+fn page_theme_eval_script(scheme: &str) -> &'static str {
+    match scheme {
+        "warm" => {
+            "(function(){try{var id='__seamind_page_theme__';var el=document.getElementById(id);if(!el){el=document.createElement('style');el.id=id;(document.head||document.documentElement).appendChild(el);}el.textContent='html{color-scheme:light !important;background-color:#f8f4ec !important;filter:sepia(0.075) brightness(0.985) !important;}body{background-color:#f8f4ec;}';}catch(_){}})();"
+        }
+        "light" => {
+            "(function(){try{var el=document.getElementById('__seamind_page_theme__');if(el)el.remove();document.documentElement.style.colorScheme='light';}catch(_){}})();"
+        }
+        _ => {
+            "(function(){try{var el=document.getElementById('__seamind_page_theme__');if(el)el.remove();document.documentElement.style.colorScheme='';}catch(_){}})();"
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn apply_native_preferred_color_scheme(wv: &tauri::Webview, scheme: &str) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_13, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+    };
+    use windows_core::Interface;
+
+    let target = if scheme == "dark" {
+        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+    } else {
+        COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
+    };
+    let _ = wv.with_webview(move |platform_wv| unsafe {
+        if let Ok(core) = platform_wv.controller().CoreWebView2() {
+            if let Ok(core13) = core.cast::<ICoreWebView2_13>() {
+                if let Ok(profile) = core13.Profile() {
+                    let _ = profile.SetPreferredColorScheme(target);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn apply_native_preferred_color_scheme(_wv: &tauri::Webview, _scheme: &str) {}
+
+fn apply_webview_color_scheme(wv: &tauri::Webview, scheme: &str) {
+    let _ = wv.set_background_color(Some(background_color_for_scheme(scheme)));
+    apply_native_preferred_color_scheme(wv, scheme);
+    let _ = wv.eval(page_theme_eval_script(scheme));
 }
 
 pub fn webview_label_for_tab(tab_id: &str) -> String {
@@ -308,6 +374,7 @@ pub async fn browser_open_tab(
     bounds: BrowserViewportBounds,
     visible: bool,
     incognito: Option<bool>,
+    color_scheme: Option<String>,
 ) -> Result<(), String> {
     let _create_guard = state.create_lock.lock().await;
     let parsed_url = validate_navigable_url(&url)?;
@@ -317,11 +384,22 @@ pub async fn browser_open_tab(
         .ok_or_else(|| "无法定位 Seamind 主窗口".to_string())?;
 
     // Hide all other live browser tabs first and resolve environment proxy consistently
-    let env_proxy: Option<String> = {
+    let (env_proxy, active_scheme): (Option<String>, &'static str) = {
         let mut inner = state
             .inner
             .lock()
             .map_err(|_| "浏览器状态锁异常".to_string())?;
+        let scheme = if let Some(req) = color_scheme.as_deref() {
+            let norm = normalize_color_scheme(Some(req));
+            inner.color_scheme = norm.to_string();
+            norm
+        } else if inner.color_scheme.is_empty() {
+            inner.color_scheme = "light".to_string();
+            "light"
+        } else {
+            normalize_color_scheme(Some(inner.color_scheme.as_str()))
+        };
+
         for (other_id, entry) in &inner.tabs {
             if other_id != &tab_id {
                 if let Some(wv) = app.get_webview(&entry.label) {
@@ -335,6 +413,7 @@ pub async fn browser_open_tab(
 
         if let Some(existing) = app.get_webview(&label) {
             let _ = existing.set_bounds(to_tauri_rect(bounds));
+            apply_webview_color_scheme(&existing, scheme);
             let _ = existing.navigate(parsed_url);
             if visible && bounds.width >= 40.0 && bounds.height >= 40.0 {
                 let _ = existing.show();
@@ -354,7 +433,7 @@ pub async fn browser_open_tab(
             inner.env_proxy = resolve_effective_browser_proxy();
             inner.env_proxy_initialized = true;
         }
-        inner.env_proxy.clone()
+        (inner.env_proxy.clone(), scheme)
     };
 
     let tab_id_nav = tab_id.clone();
@@ -367,6 +446,7 @@ pub async fn browser_open_tab(
     // Keep WebView2's native Edge/Chromium User-Agent intact so Sec-CH-UA client hints match the
     // actual runtime version (improves Google / GitHub / WebAuthn sign-in compatibility).
     let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
+        .background_color(background_color_for_scheme(active_scheme))
         .on_navigation(move |target_url| {
             let scheme = target_url.scheme();
             if scheme == "http" || scheme == "https" || scheme == "about" {
@@ -385,10 +465,18 @@ pub async fn browser_open_tab(
                 false
             }
         })
-        .on_page_load(move |_wv, payload| {
+        .on_page_load(move |wv, payload| {
             let stage = match payload.event() {
                 PageLoadEvent::Started => "started",
-                PageLoadEvent::Finished => "finished",
+                PageLoadEvent::Finished => {
+                    if let Some(mgr) = app_load.try_state::<BrowserManagerState>() {
+                        if let Ok(inner) = mgr.inner.lock() {
+                            let scheme = normalize_color_scheme(Some(inner.color_scheme.as_str()));
+                            let _ = wv.eval(page_theme_eval_script(scheme));
+                        }
+                    }
+                    "finished"
+                }
             };
             let _ = app_load.emit(
                 "browser://nav-state",
@@ -437,6 +525,8 @@ pub async fn browser_open_tab(
     })
     .await
     .map_err(|e| format!("浏览器视图初始化任务异常：{e}"))??;
+
+    apply_webview_color_scheme(&child, active_scheme);
 
     if visible && bounds.width >= 40.0 && bounds.height >= 40.0 {
         let _ = child.set_bounds(to_tauri_rect(bounds));
@@ -688,6 +778,29 @@ pub fn browser_open_external(url: String) -> Result<(), String> {
             .map_err(|e| format!("无法拉起系统浏览器：{e}"))?;
         return Ok(());
     }
+}
+
+#[tauri::command]
+pub fn browser_set_color_scheme(
+    app: AppHandle,
+    state: State<'_, BrowserManagerState>,
+    scheme: String,
+) -> Result<(), String> {
+    let normalized = normalize_color_scheme(Some(scheme.as_str()));
+    let labels: Vec<String> = {
+        let mut inner = state
+            .inner
+            .lock()
+            .map_err(|_| "浏览器状态锁异常".to_string())?;
+        inner.color_scheme = normalized.to_string();
+        inner.tabs.values().map(|e| e.label.clone()).collect()
+    };
+    for label in labels {
+        if let Some(wv) = app.get_webview(&label) {
+            apply_webview_color_scheme(&wv, normalized);
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]

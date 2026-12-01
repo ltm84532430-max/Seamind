@@ -111,6 +111,48 @@
   --br-err-border: rgba(248, 113, 113, 0.34);
 }
 
+/* Soft Warm Light Paper Style (柔白浅纸背景) */
+.app-shell .browser-workspace[data-page-theme='warm'],
+.browser-workspace[data-page-theme='warm'] {
+  --br-bg: #f5f0e6;
+  --br-surface: #faf6ee;
+  --br-surface-subtle: #f1eadc;
+  --br-surface-hover: #e8decb;
+  --br-omnibox-bg: #f3ede0;
+  --br-border: #e1d7c4;
+  --br-border-strong: #cfc1a8;
+  --br-row-divider: #ece4d4;
+  --br-ink: #241f18;
+  --br-ink-secondary: #4a4033;
+  --br-muted: #786b58;
+  --br-accent: #2563eb;
+  --br-accent-hover: #1d4ed8;
+  --br-accent-soft: #ebeef8;
+  --br-accent-border: #bfd0f3;
+}
+
+.br-theme-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1px solid var(--br-border-strong);
+  flex-shrink: 0;
+}
+
+.br-theme-dot.is-light {
+  background: #ffffff;
+}
+
+.br-theme-dot.is-warm {
+  background: #f5ecd9;
+  border-color: #c8b28a;
+}
+
+.br-theme-dot.is-dark {
+  background: #1e293b;
+  border-color: #64748b;
+}
+
 /* 1. Institutional Tab Strip */
 .br-tabbar {
   display: flex;

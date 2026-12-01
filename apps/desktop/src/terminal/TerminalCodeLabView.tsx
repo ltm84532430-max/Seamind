@@ -10,6 +10,7 @@ import {
 import type { Theme } from '../app/app-storage';
 import { systemApi } from '../system/system-api';
 import { AnalysisChartGallery } from './AnalysisChartGallery';
+import { AnalysisFocusPanels } from './AnalysisFocusPanels';
 import { clampFocusRatio, collectAnalysisCharts } from './analysis-focus-model';
 import {
   CodeLogicDockPanel,
@@ -466,10 +467,8 @@ export const TerminalCodeLabView = forwardRef<
   const [focusKnowledgeMounted, setFocusKnowledgeMounted] = useState(false);
   const [focusErMounted, setFocusErMounted] = useState(false);
   const [focusLeftRatio, setFocusLeftRatio] = useState(60);
-  const [focusTopRatio, setFocusTopRatio] = useState(46);
   const focusReturnScrollRef = useRef(0);
   const focusReturnCellRef = useRef<string | null>(null);
-  const focusRightRef = useRef<HTMLDivElement>(null);
 
   // Python & R Kernels + Data Lab state
   const [localPythonEnvs, setLocalPythonEnvs] = useState<PythonEnvInfo[]>([]);
@@ -4061,7 +4060,6 @@ export const TerminalCodeLabView = forwardRef<
         {
           ...mergedRootStyle,
           '--analysis-left': `${focusLeftRatio}%`,
-          '--analysis-top': `${focusTopRatio}%`,
         } as React.CSSProperties
       }
       onMouseDown={() => onFocusPane?.()}
@@ -5708,17 +5706,10 @@ export const TerminalCodeLabView = forwardRef<
                 }
               }}
             />
-            <aside
-              ref={focusRightRef}
-              className="codelab-focus-right"
-              aria-label="分析辅助面板"
-            >
-              <div className="codelab-focus-top">
-                <div
-                  className="codelab-focus-tabs"
-                  role="tablist"
-                  aria-label="分析辅助窗口"
-                >
+            <AnalysisFocusPanels
+              active={Boolean(focusedGroupId)}
+              topTabs={
+                <>
                   <button
                     type="button"
                     role="tab"
@@ -5765,8 +5756,10 @@ export const TerminalCodeLabView = forwardRef<
                   >
                     知识库
                   </button>
-                </div>
-                <div className="codelab-focus-top-content">
+                </>
+              }
+              topContent={
+                <>
                   <div
                     className={`codelab-focus-agent${focusTopTab === 'agent' ? ' is-active' : ''}`}
                     role="tabpanel"
@@ -5850,55 +5843,10 @@ export const TerminalCodeLabView = forwardRef<
                       />
                     </div>
                   )}
-                </div>
-              </div>
-              <div
-                className="codelab-focus-row-resizer"
-                role="separator"
-                aria-label="调整辅助窗口和图表区域高度"
-                aria-orientation="horizontal"
-                tabIndex={focusedGroupId ? 0 : -1}
-                aria-valuenow={focusTopRatio}
-                aria-valuemin={25}
-                aria-valuemax={75}
-                onPointerDown={(event) => {
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                  event.preventDefault();
-                }}
-                onPointerMove={(event) => {
-                  if (!event.currentTarget.hasPointerCapture(event.pointerId))
-                    return;
-                  const rect = focusRightRef.current?.getBoundingClientRect();
-                  if (rect) {
-                    setFocusTopRatio(
-                      clampFocusRatio(
-                        ((event.clientY - rect.top) / rect.height) * 100,
-                        25,
-                        75,
-                      ),
-                    );
-                  }
-                }}
-                onDoubleClick={() => setFocusTopRatio(48)}
-                onKeyDown={(event) => {
-                  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-                    event.preventDefault();
-                    setFocusTopRatio((current) =>
-                      clampFocusRatio(
-                        current + (event.key === 'ArrowDown' ? 2 : -2),
-                        25,
-                        75,
-                      ),
-                    );
-                  }
-                }}
-              />
-              <div className="lg-focus-bottom-wrap">
-                <div
-                  className="lg-focus-bottom-tabs"
-                  role="tablist"
-                  aria-label="全屏分析可视化图谱切换"
-                >
+                </>
+              }
+              bottomTabs={
+                <>
                   <button
                     type="button"
                     role="tab"
@@ -5937,20 +5885,10 @@ export const TerminalCodeLabView = forwardRef<
                       {focusedCharts.length}
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    className="lg-focus-expand-btn"
-                    title={
-                      focusTopRatio <= 26
-                        ? '恢复上下均分'
-                        : '放大图谱区占比以便深度查看'
-                    }
-                    onClick={() => setFocusTopRatio((r) => (r <= 26 ? 46 : 22))}
-                  >
-                    {focusTopRatio <= 26 ? '还原占比' : '放大图谱'}
-                  </button>
-                </div>
-                <div className="lg-focus-bottom-body">
+                </>
+              }
+              bottomContent={
+                <>
                   {focusBottomTab === 'logic' && (
                     <CodeLogicDockPanel
                       theme={theme}
@@ -5994,9 +5932,9 @@ export const TerminalCodeLabView = forwardRef<
                       onNotify={showTempNotice}
                     />
                   )}
-                </div>
-              </div>
-            </aside>
+                </>
+              }
+            />
           </>
         )}
       </div>

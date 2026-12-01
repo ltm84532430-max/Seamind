@@ -2489,3 +2489,509 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ─── Knowledge Base Book Paginated Reading Mode (100% Flat CSS) ──────────── */
+
+.workbench-reading-controls {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workbench-reading-controls > button {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.workbench-reading-controls > button:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.workbench-reading-controls > button.is-active {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.document-workbench[data-compact='true'] .workbench-reading-controls > button {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
+.workbench-reading-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 248px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface-panel, var(--panel));
+  color: var(--ink);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.workbench-reading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.workbench-reading-label {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.workbench-reading-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.workbench-reading-pills button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.workbench-reading-pills button.is-active {
+  border-color: var(--accent, #2563eb);
+  background: color-mix(in srgb, var(--accent, #2563eb) 14%, transparent);
+  color: var(--accent, #2563eb);
+  font-weight: 600;
+}
+
+.workbench-reading-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workbench-reading-stepper button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.workbench-reading-stepper button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.workbench-reading-stepper span {
+  min-width: 38px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.workbench-reading-toggle {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.workbench-reading-toggle.is-active {
+  border-color: var(--accent, #2563eb);
+  background: color-mix(in srgb, var(--accent, #2563eb) 14%, transparent);
+  color: var(--accent, #2563eb);
+  font-weight: 600;
+}
+
+.workbench-reading-foot {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.workbench-reading-reset {
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.workbench-reading-reset:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+/* Custom paper overrides (only when explicitly chosen; default 'theme' follows global theme) */
+
+.markdown-preview-frame[data-book-paper='cream'] {
+  background: #f8f5ee;
+  color: #1f2328;
+}
+
+.markdown-preview-frame[data-book-paper='cream'] .markdown-rendered-preview {
+  color: #1f2328;
+}
+
+.markdown-preview-frame[data-book-paper='cream'] .kb-book-sheet {
+  background: #fdfbf6;
+  border-color: #e6dfd1;
+}
+
+.markdown-preview-frame[data-book-paper='sepia'] {
+  background: #eee4cf;
+  color: #2c2419;
+}
+
+.markdown-preview-frame[data-book-paper='sepia'] .markdown-rendered-preview {
+  color: #2c2419;
+}
+
+.markdown-preview-frame[data-book-paper='sepia'] .kb-book-sheet {
+  background: #f5ecd9;
+  border-color: #dfd2b8;
+}
+
+/* Apply reading typography cleanly in both scroll and book reading views */
+
+.workbench-preview-pane.is-centered-paper .markdown-rendered-preview {
+  font-size: var(--kb-read-font-size, 15.5px);
+  line-height: var(--kb-read-line-height, 1.8);
+}
+
+/* Book Shell Layout */
+
+.markdown-preview-frame.is-book-paginated {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kb-book-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kb-book-header {
+  height: 30px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 28px;
+  font-size: 11.5px;
+  color: var(--muted);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  user-select: none;
+}
+
+.kb-book-header-doc,
+.kb-book-header-chapter {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-book-header-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.kb-book-header-chapter {
+  opacity: 0.82;
+}
+
+.kb-book-header-page {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+
+.kb-book-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 36px 14px;
+  overflow: hidden;
+}
+
+.kb-book-sheet {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 20px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  background: color-mix(in srgb, var(--panel) 96%, var(--ink) 1%);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
+  box-sizing: border-box;
+}
+
+.kb-book-sheet.is-spread {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+}
+
+.kb-book-spine {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--line) 85%, transparent);
+  box-shadow: 0 0 12px 2px rgba(0, 0, 0, 0.08);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.kb-book-viewport {
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.kb-book-edge-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 76px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.35;
+  z-index: 10;
+  transition:
+    opacity 0.14s ease,
+    background 0.14s ease,
+    color 0.14s ease;
+}
+
+.kb-book-edge-btn.is-prev {
+  left: 6px;
+}
+
+.kb-book-edge-btn.is-next {
+  right: 6px;
+}
+
+.kb-book-stage:hover .kb-book-edge-btn:not(:disabled) {
+  opacity: 0.78;
+}
+
+.kb-book-edge-btn:hover:not(:disabled) {
+  opacity: 1;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+
+.kb-book-edge-btn:disabled {
+  opacity: 0.12;
+  cursor: default;
+}
+
+/* Multi-Column Paginated Article + Anti-Truncation Typography Guardrails */
+
+.workbench-preview-pane.is-centered-paper
+  .markdown-rendered-preview.is-paginated,
+.markdown-rendered-preview.is-paginated {
+  padding: 0;
+  margin: 0;
+  max-width: none;
+  overflow: visible;
+  column-fill: auto;
+  box-sizing: border-box;
+  will-change: transform;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  font-size: var(--kb-read-font-size, 16px);
+  line-height: var(--kb-read-line-height, 1.82);
+}
+
+.workbench-preview-pane.is-centered-paper
+  .markdown-rendered-preview.is-paginated
+  > * {
+  max-width: 100%;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.markdown-rendered-preview.is-paginated > :first-child {
+  margin-top: 0;
+}
+
+/* Orphan heading & widow/orphan line protection */
+
+.markdown-rendered-preview.is-paginated h1,
+.markdown-rendered-preview.is-paginated h2,
+.markdown-rendered-preview.is-paginated h3,
+.markdown-rendered-preview.is-paginated h4,
+.markdown-rendered-preview.is-paginated h5,
+.markdown-rendered-preview.is-paginated h6 {
+  break-after: avoid;
+  page-break-after: avoid;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.markdown-rendered-preview.is-paginated p,
+.markdown-rendered-preview.is-paginated li {
+  orphans: 3;
+  widows: 3;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+/* Images & Diagrams: never split across pages, fitted cleanly to page height */
+
+.markdown-rendered-preview.is-paginated img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(var(--kb-page-inner-h, 520px) - 52px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  margin: 8px auto;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.markdown-rendered-preview.is-paginated .is-kb-media-block,
+.markdown-rendered-preview.is-paginated figure,
+.markdown-rendered-preview.is-paginated .katex-display,
+.markdown-rendered-preview.is-paginated .is-kb-keep-whole {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.markdown-rendered-preview.is-paginated .seamind-mermaid-card svg,
+.markdown-rendered-preview.is-paginated .seamind-plantuml-card svg,
+.markdown-rendered-preview.is-paginated .seamind-pele-card svg {
+  max-width: 100%;
+  max-height: calc(var(--kb-page-inner-h, 520px) - 72px);
+  height: auto;
+}
+
+/* Tables: column-safe wrapper; tall tables split cleanly at row boundaries */
+
+.markdown-rendered-preview.is-paginated .kb-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 12px 0;
+}
+
+.markdown-rendered-preview.is-paginated .kb-table-scroll table {
+  width: 100%;
+  margin: 0;
+}
+
+.markdown-rendered-preview.is-paginated .is-kb-split-table {
+  break-inside: auto;
+  page-break-inside: auto;
+}
+
+.markdown-rendered-preview.is-paginated .is-kb-split-table thead {
+  display: table-header-group;
+}
+
+.markdown-rendered-preview.is-paginated .is-kb-split-table tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+/* Oversized code blocks scroll internally inside the page instead of clipping */
+
+.markdown-rendered-preview.is-paginated .is-kb-tall-code {
+  max-height: calc(var(--kb-page-inner-h, 520px) - 24px);
+  overflow-y: auto;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.markdown-rendered-preview.is-paginated .is-kb-flow-block {
+  break-inside: auto;
+  page-break-inside: auto;
+}
+
+/* ─── Immersive Fullscreen Reading Mode (Flat CSS) ────────────────────────── */
+
+.document-workbench.is-reading-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  width: 100vw;
+  height: 100vh;
+  background: var(--bg, var(--panel));
+}
+
+.document-workbench.is-reading-fullscreen .workbench-header {
+  height: 44px;
+  padding: 0 20px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.document-workbench.is-reading-fullscreen .workbench-badge,
+.document-workbench.is-reading-fullscreen .workbench-dirty,
+.document-workbench.is-reading-fullscreen .workbench-meta-bar,
+.document-workbench.is-reading-fullscreen .workbench-path {
+  display: none;
+}
+
+.document-workbench.is-reading-fullscreen .workbench-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.document-workbench.is-reading-fullscreen .kb-book-stage {
+  padding: 12px 48px 18px;
+}

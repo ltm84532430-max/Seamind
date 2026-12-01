@@ -10473,6 +10473,7 @@ function AppContent() {
             <BrowserWorkspace
               active={isWorkspaceVisible('browser')}
               occluded={browserOccluded}
+              theme={theme}
               onSaveToKnowledge={async (title, markdown, category) => {
                 try {
                   await libraryApi.createTextDocument({

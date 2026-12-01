@@ -49,10 +49,13 @@ export interface WhiteboardNode {
   title: string;
   tone: WhiteboardColorTone;
   zIndex: number;
-  /** Visual presentation: sleek underline branch, bordered box, or solid root topic */
+  /** Visual presentation: bordered topic, field box, or solid root topic */
   visual?: WhiteboardNodeVisual;
   /** Proportional zoom scale for card content (default 1, range 0.45..3.0) */
   scale?: number;
+  /** Content-sized by default; explicit width dragging opts out. */
+  autoSize?: boolean;
+  collapsed?: boolean;
   /** Structured key-value fields (used when type === 'field') */
   fields?: WhiteboardFieldRow[];
   /** Markdown or freeform body (used on note/field memo/ref memo) */
@@ -74,6 +77,8 @@ export interface WhiteboardEdge {
   dashed?: boolean;
   /** Show directional arrowhead (defaults to false for clean organic mindmap branches) */
   arrow?: boolean;
+  /** Hierarchical branch managed by the mindmap layout, rather than a free relation. */
+  mindmap?: boolean;
   tone: WhiteboardColorTone;
 }
 

@@ -18,7 +18,23 @@ import type { CodeBlockHandlers } from './code-blocks';
 import MarkdownEditor from './MarkdownEditor';
 import type { MarkdownEditorHandle, MarkdownSelection } from './MarkdownEditor';
 import MarkdownPreview from './MarkdownPreview';
-import type { PreviewFootnoteJumpRequest } from './MarkdownPreview';
+import type {
+  MarkdownPreviewHandle,
+  PreviewFootnoteJumpRequest,
+} from './MarkdownPreview';
+import {
+  clampBookFontSize,
+  DEFAULT_DOC_READING_PREFS,
+  MAX_BOOK_FONT_SIZE,
+  MIN_BOOK_FONT_SIZE,
+  readDocReadingPrefs,
+  writeDocReadingPrefs,
+  type DocBookLineHeight,
+  type DocBookPageLayout,
+  type DocBookPaper,
+  type DocReadingFlow,
+  type DocReadingPrefs,
+} from './markdown-book-pagination';
 import type { ActiveDocument } from './active-document';
 import {
   extractFootnoteAnchorContext,
@@ -142,8 +158,6 @@ export interface MarkdownDocWorkbenchProps {
   /** Turns the file into a mind map for good. */
   onConvertToMindmap(): void;
 }
-
-const headingSelector = 'h1, h2, h3, h4, h5, h6';
 
 interface PendingKnowledgePaste extends KnowledgePasteDraft {
   session: number;
@@ -290,7 +304,9 @@ export default function MarkdownDocWorkbench({
   onConvertToMindmap,
 }: MarkdownDocWorkbenchProps) {
   const editorRef = useRef<MarkdownEditorHandle | null>(null);
+  const previewRef = useRef<MarkdownPreviewHandle | null>(null);
   const panesRef = useRef<HTMLDivElement>(null);
+  const readingPopoverRef = useRef<HTMLDivElement>(null);
   const sourceRef = useRef(document.source);
   const documentsRef = useRef<readonly MapDocument[]>(documents ?? []);
   sourceRef.current = document.source;
@@ -306,6 +322,71 @@ export default function MarkdownDocWorkbench({
     readStoredViewMode(),
   );
   const viewMode = controlledViewMode ?? internalViewMode;
+  const [readingPrefs, setReadingPrefs] = useState<DocReadingPrefs>(() =>
+    readDocReadingPrefs(),
+  );
+  const [readingSettingsOpen, setReadingSettingsOpen] = useState(false);
+  const [readingFullscreen, setReadingFullscreen] = useState(false);
+
+  const updateReadingPrefs = useCallback((patch: Partial<DocReadingPrefs>) => {
+    setReadingPrefs((prev) => {
+      const next: DocReadingPrefs = {
+        ...prev,
+        ...patch,
+        fontSize: clampBookFontSize(patch.fontSize ?? prev.fontSize),
+      };
+      writeDocReadingPrefs(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!readingSettingsOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        readingPopoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setReadingSettingsOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setReadingSettingsOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [readingSettingsOpen]);
+
+  useEffect(() => {
+    if (viewMode !== 'read') {
+      setReadingSettingsOpen(false);
+      setReadingFullscreen(false);
+    }
+  }, [viewMode]);
+
+  useEffect(() => {
+    if (!readingFullscreen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (
+        readingSettingsOpen ||
+        window.document.querySelector('.seamind-image-lightbox') ||
+        window.document.querySelector('.seamind-fn-hover-card.is-pinned')
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setReadingFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [readingFullscreen, readingSettingsOpen]);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [outlineWidth, setOutlineWidth] = useState<number>(() =>
     readStoredOutlineWidth(),
@@ -1500,26 +1581,22 @@ export default function MarkdownDocWorkbench({
       editorRef.current?.selectLine(item.lineIndex, viewMode === 'edit');
     }
     if (showPreview) {
+      if (
+        item.isHeading &&
+        item.headingIndex >= 0 &&
+        previewRef.current?.jumpToHeadingIndex(item.headingIndex)
+      ) {
+        return;
+      }
+      const totalLines = Math.max(1, document.source.split(/\r?\n/).length - 1);
+      if (previewRef.current) {
+        previewRef.current.jumpToFraction(item.lineIndex / totalLines);
+        return;
+      }
       const previewEl = panesRef.current?.querySelector<HTMLElement>(
         '.markdown-rendered-preview',
       );
       if (!previewEl) return;
-      if (item.isHeading && item.headingIndex >= 0) {
-        const target =
-          previewEl.querySelectorAll(headingSelector)[item.headingIndex];
-        if (target) {
-          previewEl.scrollTo({
-            top:
-              target.getBoundingClientRect().top -
-              previewEl.getBoundingClientRect().top +
-              previewEl.scrollTop -
-              16,
-            behavior: 'smooth',
-          });
-          return;
-        }
-      }
-      const totalLines = Math.max(1, document.source.split(/\r?\n/).length - 1);
       const scrollRange = Math.max(
         0,
         previewEl.scrollHeight - previewEl.clientHeight,
@@ -1573,6 +1650,7 @@ export default function MarkdownDocWorkbench({
       summary={`${lineCount} 行 · ${document.source.length} 字`}
       layout="source-preview-outline"
       compact={compactSplit}
+      fullscreen={viewMode === 'read' && readingFullscreen}
       onSave={onSave}
       onRename={onRename}
       meta={
@@ -1686,53 +1764,263 @@ export default function MarkdownDocWorkbench({
       }
       actions={
         <>
-          <div
-            className="workbench-view-segmented"
-            role="group"
-            aria-label="文档视图模式"
-          >
-            <button
-              type="button"
-              className={viewMode === 'edit' ? 'is-active' : ''}
-              aria-pressed={viewMode === 'edit'}
-              onClick={() => switchViewMode('edit')}
-              title="清爽单栏写作视图"
+          {!readingFullscreen && (
+            <div
+              className="workbench-view-segmented"
+              role="group"
+              aria-label="文档视图模式"
             >
-              编辑
-            </button>
-            <button
-              type="button"
-              className={viewMode === 'split' ? 'is-active' : ''}
-              aria-pressed={viewMode === 'split'}
-              onClick={() => switchViewMode('split')}
-              title="源码与预览并排对照"
-            >
-              分栏
-            </button>
-            <button
-              type="button"
-              className={viewMode === 'read' ? 'is-active' : ''}
-              aria-pressed={viewMode === 'read'}
-              onClick={() => switchViewMode('read')}
-              title="纯净阅读视图（支持点击双链跳转）"
-            >
-              阅读
-            </button>
-          </div>
-          <button
-            type="button"
-            onClick={openCodeComposer}
-            title="在光标处新建代码块，或编辑光标所在代码块"
-          >
-            + 代码块
-          </button>
-          <button
-            type="button"
-            onClick={handleInsertFootnote}
-            title="在光标处插入 Markdown 脚注 [^n] (Ctrl+Alt+F)"
-          >
-            + 脚注
-          </button>
+              <button
+                type="button"
+                className={viewMode === 'edit' ? 'is-active' : ''}
+                aria-pressed={viewMode === 'edit'}
+                onClick={() => switchViewMode('edit')}
+                title="清爽单栏写作视图"
+              >
+                编辑
+              </button>
+              <button
+                type="button"
+                className={viewMode === 'split' ? 'is-active' : ''}
+                aria-pressed={viewMode === 'split'}
+                onClick={() => switchViewMode('split')}
+                title="源码与预览并排对照"
+              >
+                分栏
+              </button>
+              <button
+                type="button"
+                className={viewMode === 'read' ? 'is-active' : ''}
+                aria-pressed={viewMode === 'read'}
+                onClick={() => switchViewMode('read')}
+                title="纯净阅读视图（支持滚动与书籍翻页两种方式）"
+              >
+                阅读
+              </button>
+            </div>
+          )}
+          {viewMode === 'read' && (
+            <div className="workbench-reading-controls" ref={readingPopoverRef}>
+              <div
+                className="workbench-view-segmented"
+                role="group"
+                aria-label="阅读方式"
+              >
+                {(
+                  [
+                    { id: 'scroll', label: '滚动', title: '连续上下滚动阅读' },
+                    {
+                      id: 'paginated',
+                      label: '翻页',
+                      title: '书籍式左右翻页阅读（支持键盘与滚轮）',
+                    },
+                  ] as Array<{
+                    id: DocReadingFlow;
+                    label: string;
+                    title: string;
+                  }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={readingPrefs.flow === opt.id ? 'is-active' : ''}
+                    aria-pressed={readingPrefs.flow === opt.id}
+                    title={opt.title}
+                    onClick={() => updateReadingPrefs({ flow: opt.id })}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className={readingSettingsOpen ? 'is-active' : ''}
+                aria-expanded={readingSettingsOpen}
+                title="调整阅读字号、行距、单双页与纸色"
+                onClick={() => setReadingSettingsOpen((open) => !open)}
+              >
+                排版
+              </button>
+              <button
+                type="button"
+                className={readingFullscreen ? 'is-active' : ''}
+                aria-pressed={readingFullscreen}
+                title={
+                  readingFullscreen ? '退出全屏阅读 (Esc)' : '进入沉浸全屏阅读'
+                }
+                onClick={() => setReadingFullscreen((prev) => !prev)}
+              >
+                {readingFullscreen ? '退出全屏' : '全屏'}
+              </button>
+              {readingSettingsOpen && (
+                <div
+                  className="workbench-reading-popover"
+                  role="dialog"
+                  aria-label="阅读排版设置"
+                >
+                  {readingPrefs.flow === 'paginated' && (
+                    <div className="workbench-reading-row">
+                      <span className="workbench-reading-label">页式</span>
+                      <div className="workbench-reading-pills">
+                        {(
+                          [
+                            { id: 'single', label: '单页' },
+                            { id: 'spread', label: '双页' },
+                          ] as Array<{ id: DocBookPageLayout; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={
+                              readingPrefs.pageLayout === opt.id
+                                ? 'is-active'
+                                : ''
+                            }
+                            onClick={() =>
+                              updateReadingPrefs({ pageLayout: opt.id })
+                            }
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="workbench-reading-row">
+                    <span className="workbench-reading-label">字号</span>
+                    <div className="workbench-reading-stepper">
+                      <button
+                        type="button"
+                        disabled={readingPrefs.fontSize <= MIN_BOOK_FONT_SIZE}
+                        onClick={() =>
+                          updateReadingPrefs({
+                            fontSize: readingPrefs.fontSize - 1,
+                          })
+                        }
+                      >
+                        −
+                      </button>
+                      <span>{readingPrefs.fontSize}px</span>
+                      <button
+                        type="button"
+                        disabled={readingPrefs.fontSize >= MAX_BOOK_FONT_SIZE}
+                        onClick={() =>
+                          updateReadingPrefs({
+                            fontSize: readingPrefs.fontSize + 1,
+                          })
+                        }
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="workbench-reading-row">
+                    <span className="workbench-reading-label">行距</span>
+                    <div className="workbench-reading-pills">
+                      {(
+                        [
+                          { id: 'compact', label: '紧凑' },
+                          { id: 'standard', label: '标准' },
+                          { id: 'relaxed', label: '宽松' },
+                        ] as Array<{ id: DocBookLineHeight; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={
+                            readingPrefs.lineHeight === opt.id
+                              ? 'is-active'
+                              : ''
+                          }
+                          onClick={() =>
+                            updateReadingPrefs({ lineHeight: opt.id })
+                          }
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="workbench-reading-row">
+                    <span className="workbench-reading-label">纸色</span>
+                    <div className="workbench-reading-pills">
+                      {(
+                        [
+                          { id: 'theme', label: '跟随主题' },
+                          { id: 'cream', label: '米纸' },
+                          { id: 'sepia', label: '羊皮纸' },
+                        ] as Array<{ id: DocBookPaper; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={
+                            readingPrefs.paper === opt.id ? 'is-active' : ''
+                          }
+                          onClick={() => updateReadingPrefs({ paper: opt.id })}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {readingPrefs.flow === 'paginated' && (
+                    <div className="workbench-reading-row">
+                      <span className="workbench-reading-label">滚轮翻页</span>
+                      <button
+                        type="button"
+                        className={`workbench-reading-toggle${readingPrefs.wheelTurn ? ' is-active' : ''}`}
+                        onClick={() =>
+                          updateReadingPrefs({
+                            wheelTurn: !readingPrefs.wheelTurn,
+                          })
+                        }
+                      >
+                        {readingPrefs.wheelTurn ? '已开启' : '已关闭'}
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="workbench-reading-foot">
+                    <button
+                      type="button"
+                      className="workbench-reading-reset"
+                      onClick={() =>
+                        updateReadingPrefs({
+                          ...DEFAULT_DOC_READING_PREFS,
+                          flow: readingPrefs.flow,
+                        })
+                      }
+                    >
+                      恢复默认排版
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {!readingFullscreen && (
+            <>
+              <button
+                type="button"
+                onClick={openCodeComposer}
+                title="在光标处新建代码块，或编辑光标所在代码块"
+              >
+                + 代码块
+              </button>
+              <button
+                type="button"
+                onClick={handleInsertFootnote}
+                title="在光标处插入 Markdown 脚注 [^n] (Ctrl+Alt+F)"
+              >
+                + 脚注
+              </button>
+            </>
+          )}
           <button
             type="button"
             className={outlineOpen && railTab === 'outline' ? 'is-active' : ''}
@@ -1787,7 +2075,7 @@ export default function MarkdownDocWorkbench({
             双链
             {totalKnowledgeLinksCount > 0 ? ` ${totalKnowledgeLinksCount}` : ''}
           </button>
-          {Boolean(document.id) && (
+          {!readingFullscreen && Boolean(document.id) && (
             <button
               type="button"
               className={historyOpen ? 'is-active' : ''}
@@ -1797,20 +2085,24 @@ export default function MarkdownDocWorkbench({
               历史
             </button>
           )}
-          <button
-            type="button"
-            onClick={onOpenAsMindmap}
-            title="在思维导图画布上查看这份笔记（保持文档类型不变）"
-          >
-            导图预览
-          </button>
-          <button
-            type="button"
-            onClick={onConvertToMindmap}
-            title="将该笔记转换为思维导图文件"
-          >
-            转为导图
-          </button>
+          {!readingFullscreen && (
+            <>
+              <button
+                type="button"
+                onClick={onOpenAsMindmap}
+                title="在思维导图画布上查看这份笔记（保持文档类型不变）"
+              >
+                导图预览
+              </button>
+              <button
+                type="button"
+                onClick={onConvertToMindmap}
+                title="将该笔记转换为思维导图文件"
+              >
+                转为导图
+              </button>
+            </>
+          )}
         </>
       }
     >
@@ -1950,9 +2242,17 @@ export default function MarkdownDocWorkbench({
               </div>
             )}
             <MarkdownPreview
+              ref={previewRef}
               html={preview.html}
               source={preview.source}
               theme={theme}
+              documentTitle={document.title}
+              readingPrefs={viewMode === 'read' ? readingPrefs : undefined}
+              onToggleFullscreen={
+                viewMode === 'read'
+                  ? () => setReadingFullscreen((prev) => !prev)
+                  : undefined
+              }
               mediaDocumentPath={document.relativePath}
               hideMinimap
               scrollToFootnoteRequest={activeFootnoteJump}

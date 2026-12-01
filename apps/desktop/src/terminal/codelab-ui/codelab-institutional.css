@@ -487,6 +487,12 @@
     box-shadow 0.14s ease;
 }
 
+/* content-visibility: auto clips menus at the cell's paint boundary. */
+.codelab-root .codelab-cell:has(.cl-dropdown-root.is-open) {
+  content-visibility: visible;
+  z-index: 10;
+}
+
 .codelab-root .codelab-cell::before {
   top: 6px;
   bottom: 6px;

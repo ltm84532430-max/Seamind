@@ -2710,6 +2710,339 @@
   display: none;
 }
 
+/* Research terminal: shared rules, ASCII controls and a single-line composer. */
+.codelab-focus-agent {
+  container: analysis-agent / inline-size;
+}
+
+.ag-ascii-mark {
+  color: var(--agent-accent);
+  font: 500 12px/18px var(--mono);
+  letter-spacing: -0.08em;
+  white-space: nowrap;
+}
+
+.codelab-focus-agent .ag-workbench.is-compact {
+  --agent-bg: var(--term-surface);
+  --agent-surface: var(--term-surface);
+  --agent-surface-subtle: var(--term-subtle);
+  --agent-border: var(--term-border);
+  --agent-border-strong: var(--term-border-strong);
+  --agent-ink: var(--term-ink);
+  --agent-ink-secondary: var(--term-ink);
+  --agent-muted: var(--term-muted);
+  --agent-accent: var(--term-accent);
+  --agent-radius-sm: 0px;
+  --agent-radius-md: 0px;
+  --agent-radius-lg: 0px;
+  font-family: var(--mono);
+}
+
+.codelab-focus-agent .ag-workbench.is-compact .ag-stream-scroll {
+  padding: 12px 10px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.codelab-focus-agent .ag-workbench.is-compact .ag-empty {
+  gap: 12px;
+  padding: 0;
+}
+
+.codelab-focus-agent .ag-empty-brand {
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.codelab-focus-agent .ag-empty-title {
+  font: 600 11px/18px var(--mono);
+  letter-spacing: 0.06em;
+}
+
+.codelab-focus-agent .ag-empty-subtitle {
+  margin-top: 3px;
+  font: 400 11px/18px var(--mono);
+}
+
+.codelab-focus-agent .ag-empty-subtitle code {
+  color: var(--agent-accent);
+  font: inherit;
+}
+
+.codelab-focus-agent .ag-starter-caption {
+  margin-bottom: 5px;
+  color: var(--agent-muted);
+  font: 400 9px/14px var(--mono);
+  letter-spacing: 0.06em;
+}
+
+.codelab-focus-agent .ag-workbench .ag-starter-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  border-top: 1px solid var(--agent-border);
+  border-left: 1px solid var(--agent-border);
+}
+
+.codelab-focus-agent .ag-starter-chip {
+  min-height: 30px;
+  height: auto;
+  padding: 5px 8px;
+  gap: 8px;
+  border: 0;
+  border-right: 1px solid var(--agent-border);
+  border-bottom: 1px solid var(--agent-border);
+  background: transparent;
+}
+
+.codelab-focus-agent .ag-starter-chip:hover {
+  background: var(--agent-surface-subtle);
+}
+
+.codelab-focus-agent .ag-starter-cmd {
+  min-width: 38px;
+  padding: 0;
+  background: transparent;
+  font: 500 11px/18px var(--mono);
+}
+
+.codelab-focus-agent .ag-starter-label {
+  font: 400 11px/18px var(--mono);
+}
+
+.codelab-focus-agent .ag-workbench.is-compact .ag-composer-region {
+  padding: 0;
+  border-top: 1px solid var(--agent-border-strong);
+}
+
+.codelab-focus-agent .ag-composer-region:focus-within {
+  border-top-color: var(--agent-accent);
+}
+
+.codelab-focus-agent .ag-composer-shell {
+  gap: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-sizing: border-box;
+  box-shadow: none;
+}
+
+.codelab-focus-agent .ag-composer-shell:focus-within {
+  box-shadow: none;
+}
+
+.codelab-focus-agent .ag-composer-input-row {
+  gap: 6px;
+  padding: 6px 10px;
+}
+
+.codelab-focus-agent .ag-composer-prompt {
+  padding: 0;
+  font: 500 12px/22px var(--mono);
+}
+
+.codelab-focus-agent .ag-composer-textarea {
+  min-height: 22px;
+  max-height: 112px;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  font: 400 12px/20px var(--mono);
+}
+
+.codelab-focus-agent .ag-workbench .ag-composer-textarea:focus-visible {
+  outline: none;
+}
+
+.codelab-focus-agent .ag-composer-toolbar {
+  min-height: 27px;
+  gap: 0;
+  padding: 0;
+}
+
+.codelab-focus-agent .ag-composer-toolbar-left {
+  flex: 1 1 0;
+  gap: 0;
+}
+
+.codelab-focus-agent .ag-composer-toolbar-right {
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.codelab-focus-agent .ag-composer-icon-btn {
+  width: 32px;
+  height: 26px;
+  border: 0;
+  border-right: 1px solid var(--agent-border);
+  font: 400 11px var(--mono);
+}
+
+.codelab-focus-agent .ag-workbench .ag-model-trigger {
+  height: 26px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  font: 400 11px var(--mono);
+}
+
+.codelab-focus-agent .ag-model-trigger-engine {
+  height: auto;
+  padding: 0;
+  background: transparent;
+  color: var(--agent-muted);
+  font: 400 10px var(--mono);
+}
+
+.codelab-focus-agent .ag-model-trigger-caret {
+  font: 400 10px var(--mono);
+}
+
+.codelab-focus-agent .ag-composer-key-hint {
+  display: none;
+  color: var(--agent-muted);
+  font: 400 9px var(--mono);
+  white-space: nowrap;
+}
+
+.codelab-focus-agent .ag-send-btn,
+.codelab-focus-agent .ag-stop-btn {
+  height: 26px;
+  min-width: 62px;
+  padding: 0 8px;
+  border: 0;
+  border-left: 1px solid var(--agent-border);
+  background: transparent;
+  color: var(--agent-accent);
+  font: 500 11px var(--mono);
+}
+
+.codelab-focus-agent .ag-send-btn:disabled {
+  border: 0;
+  border-left: 1px solid var(--agent-border);
+  background: transparent;
+  color: var(--agent-muted);
+  opacity: 0.6;
+}
+
+.codelab-focus-agent .ag-send-btn:hover:not(:disabled),
+.codelab-focus-agent .ag-stop-btn:hover {
+  background: var(--agent-surface-subtle);
+  filter: none;
+}
+
+.codelab-focus-agent .ag-mounted-strip {
+  width: auto;
+  margin: 6px 10px 0;
+}
+
+.codelab-focus-agent .ag-workbench.is-compact .ag-autocomplete {
+  left: 8px;
+  right: 8px;
+}
+
+.codelab-focus-agent .ag-autocomplete,
+.codelab-focus-agent .ag-context-picker,
+.codelab-focus-agent .t-agent-model-popover,
+.codelab-focus-agent .t-agent-model-flyout {
+  border-radius: 0;
+  border-color: var(--agent-border-strong);
+  box-shadow: none;
+}
+
+.codelab-focus-agent .ag-turn-list {
+  gap: 12px;
+}
+
+.codelab-focus-agent .ag-turn {
+  gap: 8px;
+  padding-bottom: 12px;
+}
+
+.codelab-focus-agent .ag-turn-user-block {
+  gap: 6px;
+  padding: 6px 0 8px;
+  border: 0;
+  border-bottom: 1px solid var(--agent-border);
+  background: transparent;
+}
+
+.codelab-focus-agent .ag-user-prompt-text {
+  font: 400 12px/1.7 var(--mono);
+}
+
+.codelab-focus-agent .ag-status-badge,
+.codelab-focus-agent .ag-turn-tag,
+.codelab-focus-agent .ag-step-kind,
+.codelab-focus-agent .ag-turn-context-pill {
+  height: auto;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  font: 400 10px/16px var(--mono);
+}
+
+.codelab-focus-agent .ag-status-badge::before {
+  content: '[';
+}
+
+.codelab-focus-agent .ag-status-badge::after {
+  content: ']';
+}
+
+.codelab-focus-agent .ag-exec-head {
+  padding: 4px 8px;
+  background: transparent;
+}
+
+.codelab-focus-agent .ag-step-row {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.codelab-focus-agent .ag-assistant-block .tui-book-prose {
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.codelab-focus-agent .ag-assistant-block .tui-code-btn {
+  border-radius: 0;
+}
+
+.codelab-focus-agent .ag-assistant-block .tui-table code {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.codelab-focus-agent .ag-scroll-bottom-btn {
+  right: 10px;
+  bottom: 8px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 0;
+  box-shadow: none;
+  font: 400 10px var(--mono);
+}
+
+.codelab-focus-agent .ag-turn-footer-meta,
+.codelab-focus-agent .ag-foot-btn {
+  font-size: 10px;
+}
+
+@container analysis-agent (min-width: 420px) {
+  .codelab-focus-agent .ag-workbench .ag-starter-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container analysis-agent (min-width: 560px) {
+  .codelab-focus-agent .ag-composer-key-hint {
+    display: inline;
+  }
+}
+
 @media (max-width: 720px) {
   .ag-starter-row {
     grid-template-columns: minmax(0, 1fr);
