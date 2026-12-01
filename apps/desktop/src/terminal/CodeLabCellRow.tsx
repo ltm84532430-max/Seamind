@@ -18,23 +18,20 @@ import {
   LabTrashIcon,
 } from './CodeLabIcons';
 import { CodeLabDropdown, CodeLabMenuItem } from './codelab-ui/CodeLabDropdown';
+import { renderCodeLabOutputItem } from './codelab-ui/CodeLabOutputRegistry';
 import { QuantDataGrid } from './codelab-ui/QuantDataGrid';
 import { SqlCommandRibbon } from './codelab-ui/SqlCommandRibbon';
 import './codelab-ui/codelab-institutional.css';
+import './codelab-ui/codelab-rich-renderers.css';
+import type { DataScalarValue } from './terminal-api';
 import {
   formatDurationCompact,
   formatTableToMarkdown,
-  truncateOutputForDisplay,
   type CodeLabCell,
   type CodeLabOutputItem,
   type DataLabDbConnection,
 } from './terminal-codelab-model';
-import {
-  BookProseView,
-  KatexOutputBlock,
-  SafeSvgOutput,
-  SandboxedHtmlTableFrame,
-} from './TerminalRichContent';
+import { BookProseView } from './TerminalRichContent';
 import type { TerminalCodeLabLanguage } from './terminal-types';
 
 const LANG_LABEL: Record<TerminalCodeLabLanguage, string> = {
@@ -67,54 +64,13 @@ const LEGACY_STARTER_NOTES = new Set([
   '### C++ 交互实验本\n支持省略 `int main()` 直接写算法语句段，也可完整编写类与 STL 容器代码并通过 G++ 实时编译运行。',
 ]);
 
-const GuardedTextOutput = memo(function GuardedTextOutput({
-  text,
-  className,
-}: {
-  text: string;
-  className: string;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const slice = truncateOutputForDisplay(text);
-
-  if (!slice.truncated || expanded) {
-    return (
-      <div className="codelab-text-block">
-        <pre className={className}>{text}</pre>
-        {slice.truncated && expanded && (
-          <button
-            type="button"
-            className="codelab-output-expand-btn"
-            onClick={() => setExpanded(false)}
-          >
-            收起长输出（共 {slice.totalLines.toLocaleString()} 行）
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div className="codelab-text-block">
-      <pre className={className}>{slice.previewText}</pre>
-      <button
-        type="button"
-        className="codelab-output-expand-btn"
-        onClick={() => setExpanded(true)}
-      >
-        展开全部输出（共 {slice.totalLines.toLocaleString()} 行 ·{' '}
-        {(slice.totalChars / 1024).toFixed(1)} KB）
-      </button>
-    </div>
-  );
-});
-
 export const CellOutputList = memo(function CellOutputList({
   cellId,
   outputs,
   durationMs,
   stage,
   theme,
+  cellParams,
   onClearOutputs,
   onZoomImage,
   onPinOutput,
@@ -122,12 +78,15 @@ export const CellOutputList = memo(function CellOutputList({
   stale = false,
   isRunning = false,
   onChangeSqlPage,
+  onChangeCellParams,
+  onInspectBusVar,
 }: {
   cellId: string;
   outputs: CodeLabOutputItem[];
   durationMs?: number;
   stage?: string;
   theme: Theme;
+  cellParams?: Record<string, DataScalarValue>;
   onClearOutputs: (cellId: string) => void;
   onZoomImage: (src: string) => void;
   onPinOutput?: (cellId: string) => void;
@@ -135,6 +94,12 @@ export const CellOutputList = memo(function CellOutputList({
   stale?: boolean;
   isRunning?: boolean;
   onChangeSqlPage?: (cellId: string, nextPage: number) => void;
+  onChangeCellParams?: (
+    cellId: string,
+    nextParams: Record<string, DataScalarValue>,
+    autoRun: boolean,
+  ) => void;
+  onInspectBusVar?: (varName: string) => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -145,6 +110,14 @@ export const CellOutputList = memo(function CellOutputList({
       if (o.kind === 'error') return o.message;
       if (o.kind === 'text/latex') return o.latex;
       if (o.kind === 'table') return formatTableToMarkdown(o.columns, o.rows);
+      if (o.kind === 'seamind/plot') {
+        return `[Plot: ${o.spec.title || o.spec.chartType}]`;
+      }
+      if (o.kind === 'seamind/form') {
+        return o.spec.fields
+          .map((f) => `${f.name}=${String(f.value ?? '')}`)
+          .join(', ');
+      }
       return '';
     })
     .filter(Boolean)
@@ -161,7 +134,7 @@ export const CellOutputList = memo(function CellOutputList({
   const durationText = formatDurationCompact(durationMs);
 
   // Single-table output renders the unified single-header QuantDataGrid directly
-  // (eliminating redundant OUT + PostgreSQL duplicate chrome bars)
+  // (eliminating redundant OUT + PostgreSQL/pandas duplicate chrome bars)
   if (outputs.length === 1 && outputs[0].kind === 'table') {
     return (
       <QuantDataGrid
@@ -177,6 +150,7 @@ export const CellOutputList = memo(function CellOutputList({
         }
         onPinOutput={onPinOutput ? () => onPinOutput(cellId) : undefined}
         onClearOutputs={() => onClearOutputs(cellId)}
+        onInspectBusVar={onInspectBusVar}
       />
     );
   }
@@ -235,101 +209,19 @@ export const CellOutputList = memo(function CellOutputList({
 
       {!collapsed && (
         <div className="codelab-outputs-body">
-          {outputs.map((out, oIdx) => {
-            if (out.kind === 'stream') {
-              return (
-                <GuardedTextOutput
-                  key={oIdx}
-                  text={out.text}
-                  className={`codelab-stream is-${out.name}`}
-                />
-              );
-            }
-            if (out.kind === 'text') {
-              return (
-                <GuardedTextOutput
-                  key={oIdx}
-                  text={out.text}
-                  className="codelab-text-out"
-                />
-              );
-            }
-            if (out.kind === 'image/png') {
-              const handleDownloadImage = () => {
-                const a = document.createElement('a');
-                a.href = out.dataUrl;
-                const ext = out.dataUrl.startsWith('data:image/jpeg')
-                  ? 'jpg'
-                  : out.dataUrl.startsWith('data:image/webp')
-                    ? 'webp'
-                    : 'png';
-                a.download = `seamind_chart_${oIdx + 1}.${ext}`;
-                a.click();
-              };
-              return (
-                <div key={oIdx} className="codelab-image-wrap">
-                  <div className="codelab-image-toolbar">
-                    <button
-                      type="button"
-                      className="codelab-image-action-btn"
-                      onClick={() => onZoomImage(out.dataUrl)}
-                    >
-                      放大查看
-                    </button>
-                    <button
-                      type="button"
-                      className="codelab-image-action-btn"
-                      onClick={handleDownloadImage}
-                    >
-                      下载图片
-                    </button>
-                  </div>
-                  <img
-                    src={out.dataUrl}
-                    alt="实验绘图输出（点击放大）"
-                    title="点击放大查看图表"
-                    onClick={() => onZoomImage(out.dataUrl)}
-                  />
-                </div>
-              );
-            }
-            if (out.kind === 'image/svg+xml') {
-              return <SafeSvgOutput key={oIdx} svg={out.svg} />;
-            }
-            if (out.kind === 'text/html') {
-              return (
-                <SandboxedHtmlTableFrame
-                  key={oIdx}
-                  html={out.html}
-                  theme={theme}
-                />
-              );
-            }
-            if (out.kind === 'text/latex') {
-              return <KatexOutputBlock key={oIdx} latex={out.latex} />;
-            }
-            if (out.kind === 'table') {
-              return (
-                <QuantDataGrid
-                  key={oIdx}
-                  table={out}
-                  isRunning={isRunning}
-                  onChangePage={
-                    onChangeSqlPage
-                      ? (nextPage) => onChangeSqlPage(cellId, nextPage)
-                      : undefined
-                  }
-                />
-              );
-            }
-            return (
-              <GuardedTextOutput
-                key={oIdx}
-                text={out.message}
-                className="codelab-error-out"
-              />
-            );
-          })}
+          {outputs.map((out, oIdx) =>
+            renderCodeLabOutputItem(out, {
+              cellId,
+              index: oIdx,
+              theme,
+              isRunning,
+              cellParams,
+              onZoomImage,
+              onChangeSqlPage,
+              onChangeCellParams,
+              onInspectBusVar,
+            }),
+          )}
         </div>
       )}
     </div>
@@ -395,6 +287,12 @@ export interface CodeLabCellRowProps {
   onClearOutputs: (cellId: string) => void;
   onZoomImage: (src: string) => void;
   onPinOutput: (cellId: string) => void;
+  onChangeCellParams?: (
+    cellId: string,
+    nextParams: Record<string, DataScalarValue>,
+    autoRun: boolean,
+  ) => void;
+  onInspectBusVar?: (varName: string) => void;
   pinnedOutputCellId: string | null;
   nested?: boolean;
   hideSource?: boolean;
@@ -440,6 +338,8 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
   onClearOutputs,
   onZoomImage,
   onPinOutput,
+  onChangeCellParams,
+  onInspectBusVar,
   pinnedOutputCellId,
   nested = false,
   hideSource = false,
@@ -814,6 +714,7 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
               isRunning={cell.status === 'running'}
               onChangeSqlConfig={onChangeSqlConfig}
               onCancelSqlCell={onCancelSqlCell}
+              onInspectBusVar={onInspectBusVar}
             />
           )}
 
@@ -852,6 +753,7 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
               durationMs={cell.durationMs}
               stage={cell.stage}
               theme={theme}
+              cellParams={cell.paramValues}
               onClearOutputs={onClearOutputs}
               onZoomImage={onZoomImage}
               onPinOutput={hideChartOutputs ? undefined : onPinOutput}
@@ -863,6 +765,8 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
               onChangeSqlPage={
                 cell.language === 'sql' ? onChangeSqlPage : undefined
               }
+              onChangeCellParams={onChangeCellParams}
+              onInspectBusVar={onInspectBusVar}
             />
           ))}
 

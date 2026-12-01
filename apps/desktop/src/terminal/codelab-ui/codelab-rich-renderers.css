@@ -1,0 +1,605 @@
+/* ==========================================================================
+   Seamind CodeLab — Rich Renderers & BeakerX TableDisplay Enhancements
+   100% flat CSS (zero nested rules), bound exclusively to unified --cl-* / --ui-* tokens.
+   ========================================================================== */
+
+/* --- QuantDataGrid Visual Controls (Data Bars, Sign Color, Quick Chart, Pin Left) --- */
+
+.cl-qgrid-viz-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 5px;
+  border: 1px solid var(--cl-hairline);
+  background: var(--cl-sheet);
+}
+
+.cl-qgrid-viz-btn {
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--cl-muted);
+  font-family: var(--ui-font);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.cl-qgrid-viz-btn:hover {
+  background: var(--cl-hover);
+  color: var(--cl-ink);
+}
+
+.cl-qgrid-viz-btn.is-active {
+  background: var(--cl-accent-soft);
+  color: var(--cl-accent);
+  font-weight: 600;
+}
+
+.cl-qgrid-bus-pill.is-clickable {
+  cursor: pointer;
+  border: 1px solid var(--cl-accent-border);
+  background: var(--cl-accent-soft);
+  color: var(--cl-accent);
+  font-family: var(--cl-mono);
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.cl-qgrid-bus-pill.is-clickable:hover {
+  background: color-mix(in srgb, var(--cl-accent) 18%, transparent);
+  border-color: var(--cl-accent);
+}
+
+.cl-qgrid-col-pin {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--cl-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity 0.12s ease,
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.cl-qgrid-th:hover .cl-qgrid-col-pin,
+.cl-qgrid-col-pin.is-active {
+  opacity: 1;
+}
+
+.cl-qgrid-col-pin:hover {
+  background: var(--cl-hover);
+  color: var(--cl-ink);
+}
+
+.cl-qgrid-col-pin.is-active {
+  color: var(--cl-accent);
+  background: var(--cl-accent-soft);
+}
+
+.cl-qgrid-th.is-col-pinned {
+  position: sticky;
+  z-index: 4;
+  background: var(--cl-chrome);
+}
+
+.cl-qgrid-td.is-col-pinned {
+  position: sticky;
+  z-index: 2;
+  background-color: var(--cl-sheet);
+}
+
+.cl-qgrid-row:hover .cl-qgrid-td.is-col-pinned {
+  background-color: var(--cl-hover);
+}
+
+.cl-qgrid-th.is-last-pinned,
+.cl-qgrid-td.is-last-pinned {
+  border-right: 2px solid var(--cl-accent-border);
+}
+
+.cl-qgrid-td.is-sign-pos {
+  color: var(--cl-success);
+  font-weight: 550;
+}
+
+.cl-qgrid-td.is-sign-neg {
+  color: var(--cl-danger);
+  font-weight: 550;
+}
+
+/* Inline Quick Chart Drawer inside QuantDataGrid */
+
+.cl-qgrid-quickchart {
+  border-bottom: 1px solid var(--cl-hairline);
+  background: var(--cl-chrome);
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cl-qgrid-quickchart-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cl-qgrid-quickchart-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 5px;
+  border: 1px solid var(--cl-hairline);
+  background: var(--cl-sheet);
+}
+
+.cl-qgrid-quickchart-pickers {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cl-qgrid-quickchart-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--cl-mono);
+  font-size: 10.5px;
+  color: var(--cl-muted);
+}
+
+.cl-qgrid-quickchart-field select {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--cl-border);
+  background: var(--cl-sheet);
+  color: var(--cl-ink);
+  font-family: var(--cl-mono);
+  font-size: 11px;
+  outline: none;
+}
+
+.cl-qgrid-quickchart-field select:focus {
+  border-color: var(--cl-accent);
+}
+
+/* --- Interactive Financial Plot Card (sm_plot / sm_candlestick / sm_heatmap) --- */
+
+.cl-iplot-card {
+  border: 1px solid var(--cl-border);
+  border-radius: 7px;
+  background: var(--cl-sheet);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.cl-iplot-card.is-compact {
+  border-color: var(--cl-hairline);
+}
+
+.cl-iplot-head {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--cl-hairline);
+  background: var(--cl-chrome);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cl-iplot-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cl-iplot-badge {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--cl-accent-soft);
+  color: var(--cl-accent);
+  font-family: var(--cl-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  flex: none;
+}
+
+.cl-iplot-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cl-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cl-iplot-stats {
+  font-family: var(--cl-mono);
+  font-size: 10.5px;
+  color: var(--cl-muted);
+  white-space: nowrap;
+}
+
+.cl-iplot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.cl-iplot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--cl-border);
+  background: var(--cl-sheet);
+  color: var(--cl-ink-secondary);
+  font-family: var(--ui-font);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.cl-iplot-btn:hover {
+  background: var(--cl-hover);
+  border-color: var(--cl-border-strong);
+  color: var(--cl-ink);
+}
+
+.cl-iplot-canvas {
+  width: 100%;
+  min-height: 210px;
+}
+
+/* --- Declarative Parameter Control Bar (sm_param / sm_form) --- */
+
+.cl-param-form {
+  border: 1px solid var(--cl-border);
+  border-radius: 7px;
+  background: var(--cl-sheet);
+  overflow: hidden;
+}
+
+.cl-param-form-head {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--cl-hairline);
+  background: var(--cl-chrome);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cl-param-form-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cl-param-badge {
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--cl-accent-soft);
+  color: var(--cl-accent);
+  font-family: var(--cl-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.cl-param-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cl-ink);
+}
+
+.cl-param-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cl-param-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--cl-border);
+  background: var(--cl-sheet);
+  color: var(--cl-ink-secondary);
+  font-family: var(--ui-font);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.cl-param-btn:hover:not(:disabled) {
+  background: var(--cl-hover);
+  color: var(--cl-ink);
+}
+
+.cl-param-btn.is-primary {
+  border-color: var(--cl-accent);
+  background: var(--cl-accent);
+  color: var(--ui-accent-contrast, #ffffff);
+  font-weight: 550;
+}
+
+.cl-param-btn.is-primary:hover:not(:disabled) {
+  background: var(--cl-accent-hover);
+  border-color: var(--cl-accent-hover);
+}
+
+.cl-param-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cl-param-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 10px 12px;
+}
+
+.cl-param-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 148px;
+  flex: 1 1 168px;
+  max-width: 260px;
+}
+
+.cl-param-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--cl-ink-secondary);
+  font-weight: 500;
+}
+
+.cl-param-readout {
+  font-family: var(--cl-mono);
+  font-size: 11px;
+  color: var(--cl-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.cl-param-slider {
+  width: 100%;
+  accent-color: var(--cl-accent);
+  cursor: pointer;
+}
+
+.cl-param-input,
+.cl-param-select {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--cl-border);
+  background: var(--cl-chrome);
+  color: var(--cl-ink);
+  font-family: var(--cl-mono);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.cl-param-input:focus,
+.cl-param-select:focus {
+  border-color: var(--cl-accent);
+  background: var(--cl-sheet);
+}
+
+.cl-param-check-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  font-size: 11.5px;
+  color: var(--cl-ink);
+  cursor: pointer;
+}
+
+.cl-param-check-wrap input {
+  accent-color: var(--cl-accent);
+}
+
+/* --- Bus Dataset Inspector Modal (P2) --- */
+
+.cl-bus-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  background: rgba(15, 23, 42, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.cl-bus-modal {
+  width: min(980px, 92vw);
+  max-height: 84vh;
+  border-radius: 10px;
+  border: 1px solid var(--cl-border-strong);
+  background: var(--cl-sheet);
+  box-shadow: var(--cl-shadow-menu);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cl-bus-modal-head {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--cl-hairline);
+  background: var(--cl-chrome);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cl-bus-modal-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cl-bus-modal-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--cl-ink);
+  font-family: var(--cl-mono);
+}
+
+.cl-bus-modal-sub {
+  font-family: var(--cl-mono);
+  font-size: 10.5px;
+  color: var(--cl-muted);
+}
+
+.cl-bus-modal-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cl-bus-modal-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--cl-hairline);
+  background: var(--cl-canvas);
+  overflow-x: auto;
+}
+
+.cl-bus-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--cl-border);
+  background: var(--cl-sheet);
+  color: var(--cl-ink-secondary);
+  font-family: var(--cl-mono);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cl-bus-tab-chip:hover {
+  background: var(--cl-hover);
+  color: var(--cl-ink);
+}
+
+.cl-bus-tab-chip.is-active {
+  border-color: var(--cl-accent);
+  background: var(--cl-accent-soft);
+  color: var(--cl-accent);
+  font-weight: 600;
+}
+
+.cl-bus-modal-body {
+  padding: 12px 14px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cl-bus-schema-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cl-bus-col-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--cl-hairline);
+  background: var(--cl-chrome);
+  font-family: var(--cl-mono);
+  font-size: 10.5px;
+  color: var(--cl-ink);
+}
+
+.cl-bus-col-type {
+  color: var(--cl-muted);
+  font-size: 9.5px;
+}
+
+.cl-bus-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--cl-muted);
+  font-size: 12px;
+}
+
+.cl-bus-inspect-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--cl-accent);
+  font-family: var(--cl-mono);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cl-bus-inspect-btn:hover {
+  background: var(--cl-accent-soft);
+}

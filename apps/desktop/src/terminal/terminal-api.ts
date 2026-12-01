@@ -26,6 +26,59 @@ export interface PythonVarSummary {
   preview: string;
 }
 
+export interface PythonTableOutput {
+  columns: DataColumnInfo[];
+  rows: DataScalarValue[][];
+  totalRows?: number | null;
+  truncated?: boolean;
+  engine?: string;
+  boundVar?: string | null;
+  message?: string | null;
+}
+
+export interface CodeLabPlotSeriesSpec {
+  name: string;
+  data: Array<number | null>;
+  yAxisIndex?: number;
+  type?: 'line' | 'bar' | 'scatter';
+}
+
+export interface CodeLabPlotSpec {
+  chartType: 'line' | 'bar' | 'scatter' | 'area' | 'candlestick' | 'heatmap';
+  title?: string;
+  height?: number;
+  stacked?: boolean;
+  dualAxis?: boolean;
+  xLabel?: string;
+  yLabel?: string;
+  x?: DataScalarValue[];
+  series?: CodeLabPlotSeriesSpec[];
+  ohlc?: Array<[number | null, number | null, number | null, number | null]>;
+  volume?: Array<number | null> | null;
+  xLabels?: string[];
+  yLabels?: string[];
+  matrix?: Array<[number, number, number | null]>;
+  minVal?: number;
+  maxVal?: number;
+}
+
+export interface CodeLabFormFieldSpec {
+  name: string;
+  label: string;
+  kind: 'slider' | 'number' | 'select' | 'text' | 'checkbox';
+  value: DataScalarValue;
+  defaultValue?: DataScalarValue;
+  min?: number | null;
+  max?: number | null;
+  step?: number | null;
+  options?: DataScalarValue[] | null;
+}
+
+export interface CodeLabFormSpec {
+  title?: string;
+  fields: CodeLabFormFieldSpec[];
+}
+
 export interface PythonEvalResult {
   ok: boolean;
   stdout: string;
@@ -36,6 +89,10 @@ export interface PythonEvalResult {
   svgs: string[];
   htmls: string[];
   latexes: string[];
+  tables?: PythonTableOutput[];
+  plots?: CodeLabPlotSpec[];
+  forms?: CodeLabFormSpec[];
+  savedBusTables?: string[];
   variables: PythonVarSummary[];
   error?: string | null;
   durationMs: number;
@@ -363,8 +420,16 @@ export const terminalApi = {
       cwd: args?.cwd ?? null,
       sessionId: args?.sessionId ?? null,
     }),
-  evalPythonKernel: (args: { kernelId: string; code: string }) =>
-    invoke<PythonEvalResult>('python_kernel_eval', args),
+  evalPythonKernel: (args: {
+    kernelId: string;
+    code: string;
+    params?: Record<string, DataScalarValue> | null;
+  }) =>
+    invoke<PythonEvalResult>('python_kernel_eval', {
+      kernelId: args.kernelId,
+      code: args.code,
+      params: args.params ?? null,
+    }),
   resetPythonKernel: (args: { kernelId: string }) =>
     invoke<PythonEvalResult>('python_kernel_reset', args),
   varsPythonKernel: (args: { kernelId: string }) =>

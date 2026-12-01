@@ -2694,11 +2694,33 @@ def _query_sql(req):
         fpath = (conn_cfg.get('filePath') or '').strip() if conn_cfg else ''
         con = duckdb.connect(fpath or ':memory:', read_only=(read_only and bool(fpath) and fpath != ':memory:' and os.path.exists(fpath)))
         try:
+            registered_views = set()
+            # Auto-mount shared data-bus tables (Parquet preferred, CSV fallback) written by Python sm_save() or prior SQL cells
+            if tables_dir and os.path.isdir(tables_dir):
+                for fn in sorted(os.listdir(tables_dir)):
+                    full = os.path.join(tables_dir, fn)
+                    if not os.path.isfile(full):
+                        continue
+                    low = fn.lower()
+                    alias = _safe_alias(os.path.splitext(fn)[0])
+                    p_sql = _quote_str(full)
+                    try:
+                        if low.endswith('.parquet'):
+                            con.execute(f"CREATE OR REPLACE TEMP VIEW {_quote_ident(alias)} AS SELECT * FROM read_parquet({p_sql})")
+                            registered_views.add(alias.lower())
+                        elif low.endswith('.csv') and alias.lower() not in registered_views:
+                            con.execute(f"CREATE OR REPLACE TEMP VIEW {_quote_ident(alias)} AS SELECT * FROM read_csv_auto({p_sql})")
+                            registered_views.add(alias.lower())
+                    except Exception:
+                        pass
+
             for item in mounted:
                 p = item.get('path') or ''
                 if not p or not os.path.exists(p):
                     continue
                 alias = _safe_alias(item.get('alias') or os.path.splitext(os.path.basename(p))[0])
+                if alias.lower() in registered_views:
+                    continue
                 fmt = (item.get('format') or '').lower()
                 p_sql = _quote_str(p)
                 if fmt == 'parquet':

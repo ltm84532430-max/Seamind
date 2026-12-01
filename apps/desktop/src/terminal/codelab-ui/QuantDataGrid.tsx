@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
@@ -23,8 +24,14 @@ import {
   type CodeLabTableOutput,
 } from '../terminal-codelab-model';
 import { CodeLabDropdown, CodeLabMenuItem } from './CodeLabDropdown';
+import { CodeLabInteractivePlot } from './CodeLabInteractivePlot';
 import {
   abbreviateSqlType,
+  buildQuickChartPlotSpec,
+  classifyNumericSign,
+  computeDataBarRatio,
+  computeNumericColumnExtents,
+  computePinnedLeftOffsets,
   computeQuantColumnSummary,
   computeVirtualWindow,
   formatQuantStatValue,
@@ -32,16 +39,18 @@ import {
 } from './quant-grid-model';
 
 /* ==========================================================================
-   Seamind CodeLab — Institutional Quantitative Data Grid
+   Seamind CodeLab — Institutional Quantitative Data Grid (BeakerX-upgraded)
    Features:
-   - Single unified 34px header bar (eliminates duplicate OUT + engine toolbars)
-   - 60fps virtualized row windowing (fixed 27px rows, zero 1000-row DOM bloat)
-   - Tabular numeric right-alignment, crisp NULL pills, draggable column widths
-   - Live O(N) column quick-stats footer (non-null%, distinct, min/avg/max)
-   - Inline cell inspector + Export dropdown (CSV / Markdown / TSV)
+   - Single unified 34px header bar (SQL / pandas / polars / pyarrow)
+   - 60fps virtualized row windowing (fixed 27px rows)
+   - Multi-state sorting, column Pin Left, draggable column widths
+   - BeakerX-style Data Bars & +/- Diverging conditional formatting toggles
+   - 1-click inline Quick Chart (Line / Bar / Histogram via ECharts)
+   - Live O(N) column quick-stats footer + CSV / Markdown / TSV export
    ========================================================================== */
 
 const ROW_HEIGHT_PX = 27;
+const INDEX_COL_WIDTH = 42;
 const DEFAULT_COL_WIDTH = 136;
 const MIN_COL_WIDTH = 72;
 const MAX_COL_WIDTH = 440;
@@ -55,6 +64,7 @@ export interface QuantDataGridProps {
   onChangePage?: (nextPage: number) => void;
   onPinOutput?: () => void;
   onClearOutputs?: () => void;
+  onInspectBusVar?: (varName: string) => void;
 }
 
 function engineBadgeColor(engine?: string): string {
@@ -62,6 +72,10 @@ function engineBadgeColor(engine?: string): string {
   if (e.includes('postgres')) return '#2563eb';
   if (e.includes('duck')) return '#d97706';
   if (e.includes('mysql')) return '#0891b2';
+  if (e.includes('pandas')) return '#10b981';
+  if (e.includes('polars')) return '#8b5cf6';
+  if (e.includes('pyarrow') || e.includes('arrow')) return '#ec4899';
+  if (e.includes('python')) return '#10b981';
   return '#64748b';
 }
 
@@ -71,7 +85,16 @@ function shortEngineName(engine?: string): string {
   if (/postgres/i.test(e)) return 'PostgreSQL';
   if (/duckdb/i.test(e)) return 'DuckDB';
   if (/sqlite/i.test(e)) return 'SQLite';
+  if (/pandas/i.test(e)) return 'pandas';
+  if (/polars/i.test(e)) return 'polars';
+  if (/pyarrow/i.test(e)) return 'PyArrow';
   return e.slice(0, 18);
+}
+
+function extractCleanBusVarName(rawBoundVar?: string): string {
+  if (!rawBoundVar) return '';
+  const match = /^([a-zA-Z_][a-zA-Z0-9_]*)/.exec(rawBoundVar.trim());
+  return match ? match[1] : rawBoundVar.trim();
 }
 
 export const QuantDataGrid = memo(function QuantDataGrid({
@@ -83,6 +106,7 @@ export const QuantDataGrid = memo(function QuantDataGrid({
   onChangePage,
   onPinOutput,
   onClearOutputs,
+  onInspectBusVar,
 }: QuantDataGridProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -93,6 +117,13 @@ export const QuantDataGrid = memo(function QuantDataGrid({
     dir: 'asc' | 'desc';
   } | null>(null);
   const [activeColIdx, setActiveColIdx] = useState<number>(0);
+  const [pinnedColIndices, setPinnedColIndices] = useState<number[]>([]);
+  const [showDataBars, setShowDataBars] = useState(false);
+  const [showSignColor, setShowSignColor] = useState(false);
+  const [showQuickChart, setShowQuickChart] = useState(false);
+  const [chartMode, setChartMode] = useState<'line' | 'bar' | 'hist'>('line');
+  const [chartXColIdx, setChartXColIdx] = useState<number>(-1);
+  const [chartYColIdx, setChartYColIdx] = useState<number>(-1);
   const [selectedCell, setSelectedCell] = useState<{
     rowIdx: number;
     colIdx: number;
@@ -150,6 +181,39 @@ export const QuantDataGrid = memo(function QuantDataGrid({
     [table.columns],
   );
 
+  // Filter valid pinned columns & keep pinned columns contiguously on the left
+  const validPinnedCols = useMemo(
+    () => pinnedColIndices.filter((idx) => idx >= 0 && idx < colMeta.length),
+    [pinnedColIndices, colMeta.length],
+  );
+
+  const pinnedSet = useMemo(() => new Set(validPinnedCols), [validPinnedCols]);
+
+  const orderedColMeta = useMemo(() => {
+    if (validPinnedCols.length === 0) return colMeta;
+    const pinnedList = validPinnedCols
+      .map((idx) => colMeta[idx])
+      .filter((c): c is (typeof colMeta)[number] => Boolean(c));
+    const rest = colMeta.filter((c) => !pinnedSet.has(c.idx));
+    return [...pinnedList, ...rest];
+  }, [colMeta, validPinnedCols, pinnedSet]);
+
+  const pinnedOffsets = useMemo(
+    () =>
+      computePinnedLeftOffsets(
+        validPinnedCols,
+        colWidths,
+        INDEX_COL_WIDTH,
+        DEFAULT_COL_WIDTH,
+      ),
+    [validPinnedCols, colWidths],
+  );
+
+  const lastPinnedColIdx =
+    validPinnedCols.length > 0
+      ? validPinnedCols[validPinnedCols.length - 1]
+      : -1;
+
   const displayRows = useMemo(() => {
     const q = filterText.trim().toLowerCase();
     let indexed = table.rows.map((row, idx) => ({ row, idx }));
@@ -184,6 +248,51 @@ export const QuantDataGrid = memo(function QuantDataGrid({
     () => displayRows.map((x) => x.row),
     [displayRows],
   );
+
+  const numericExtents = useMemo(
+    () => computeNumericColumnExtents(table.columns, rawDisplayMatrix),
+    [table.columns, rawDisplayMatrix],
+  );
+
+  const numericColIndices = useMemo(
+    () => Object.keys(numericExtents).map((k) => Number(k)),
+    [numericExtents],
+  );
+
+  const hasNumericCols = numericColIndices.length > 0;
+
+  // Smart defaults for Quick Chart X / Y columns
+  const effectiveChartYCol = useMemo(() => {
+    if (chartYColIdx >= 0 && numericExtents[chartYColIdx]) return chartYColIdx;
+    if (numericExtents[activeColIdx]) return activeColIdx;
+    return numericColIndices[0] ?? -1;
+  }, [chartYColIdx, numericExtents, activeColIdx, numericColIndices]);
+
+  const effectiveChartXCol = useMemo(() => {
+    if (chartXColIdx >= 0 && chartXColIdx < colMeta.length) return chartXColIdx;
+    const dateOrText = colMeta.find(
+      (c) =>
+        c.idx !== effectiveChartYCol &&
+        (c.family === 'date' || c.family === 'text'),
+    );
+    return dateOrText ? dateOrText.idx : -1;
+  }, [chartXColIdx, colMeta, effectiveChartYCol]);
+
+  const quickChartSpec = useMemo(() => {
+    if (!showQuickChart || effectiveChartYCol < 0) return null;
+    return buildQuickChartPlotSpec(table.columns, rawDisplayMatrix, {
+      mode: chartMode,
+      xColIdx: effectiveChartXCol,
+      yColIdx: effectiveChartYCol,
+    });
+  }, [
+    showQuickChart,
+    effectiveChartYCol,
+    effectiveChartXCol,
+    table.columns,
+    rawDisplayMatrix,
+    chartMode,
+  ]);
 
   const safeActiveCol =
     activeColIdx >= 0 && activeColIdx < colMeta.length ? activeColIdx : 0;
@@ -221,6 +330,14 @@ export const QuantDataGrid = memo(function QuantDataGrid({
       if (prev.dir === 'asc') return { colIdx, dir: 'desc' };
       return null;
     });
+  };
+
+  const togglePinColumn = (colIdx: number) => {
+    setPinnedColIndices((prev) =>
+      prev.includes(colIdx)
+        ? prev.filter((id) => id !== colIdx)
+        : [...prev, colIdx],
+    );
   };
 
   const handleStartColResize = (
@@ -283,6 +400,7 @@ export const QuantDataGrid = memo(function QuantDataGrid({
   };
 
   const durationText = formatDurationCompact(durationMs);
+  const cleanBusVar = extractCleanBusVarName(table.boundVar);
 
   return (
     <div className="cl-qgrid-root">
@@ -306,7 +424,10 @@ export const QuantDataGrid = memo(function QuantDataGrid({
           <span className="cl-qgrid-shape">
             {displayRows.length === table.rows.length
               ? table.rows.length.toLocaleString('en-US')
-              : `${displayRows.length.toLocaleString('en-US')}/${table.rows.length.toLocaleString('en-US')}`}{' '}
+              : `${displayRows.length.toLocaleString('en-US')}/${table.rows.length.toLocaleString('en-US')}`}
+            {table.totalRows != null && table.totalRows > table.rows.length
+              ? `/${table.totalRows.toLocaleString('en-US')}`
+              : ''}{' '}
             × {table.columns.length}
           </span>
           {durationText && (
@@ -318,17 +439,30 @@ export const QuantDataGrid = memo(function QuantDataGrid({
               {hasMore ? '+' : ''}
             </span>
           )}
-          {table.boundVar && (
-            <span
-              className="cl-qgrid-bus-pill"
-              title={`结果已注入共享总线变量 ${table.boundVar}`}
-            >
-              → {table.boundVar}
-              {table.exportedRows != null
-                ? ` (${table.exportedRows.toLocaleString('en-US')})`
-                : ''}
-            </span>
-          )}
+          {table.boundVar &&
+            (onInspectBusVar && cleanBusVar ? (
+              <button
+                type="button"
+                className="cl-qgrid-bus-pill is-clickable"
+                onClick={() => onInspectBusVar(cleanBusVar)}
+                title={`点击检查共享总线变量 ${cleanBusVar} 的结构与样本`}
+              >
+                → {table.boundVar}
+                {table.exportedRows != null
+                  ? ` (${table.exportedRows.toLocaleString('en-US')})`
+                  : ''}
+              </button>
+            ) : (
+              <span
+                className="cl-qgrid-bus-pill"
+                title={`结果已注入共享总线变量 ${table.boundVar}`}
+              >
+                → {table.boundVar}
+                {table.exportedRows != null
+                  ? ` (${table.exportedRows.toLocaleString('en-US')})`
+                  : ''}
+              </span>
+            ))}
           {stale && (
             <span
               className="cl-stale-tag"
@@ -341,6 +475,42 @@ export const QuantDataGrid = memo(function QuantDataGrid({
         </div>
 
         <div className="cl-qgrid-tools">
+          {hasNumericCols && table.rows.length > 0 && (
+            <div
+              className="cl-qgrid-viz-group"
+              role="group"
+              aria-label="表格视觉增强"
+            >
+              <button
+                type="button"
+                className={`cl-qgrid-viz-btn${showDataBars ? ' is-active' : ''}`}
+                onClick={() => setShowDataBars((v) => !v)}
+                aria-pressed={showDataBars}
+                title="数值列显示行内数据热力条 (BeakerX Data Bars)"
+              >
+                热力条
+              </button>
+              <button
+                type="button"
+                className={`cl-qgrid-viz-btn${showSignColor ? ' is-active' : ''}`}
+                onClick={() => setShowSignColor((v) => !v)}
+                aria-pressed={showSignColor}
+                title="正负数值自动着色 (+/- 涨跌色)"
+              >
+                涨跌色
+              </button>
+              <button
+                type="button"
+                className={`cl-qgrid-viz-btn${showQuickChart ? ' is-active' : ''}`}
+                onClick={() => setShowQuickChart((v) => !v)}
+                aria-pressed={showQuickChart}
+                title="一键绘制当前数据表的交互式快速图表"
+              >
+                快图
+              </button>
+            </div>
+          )}
+
           {table.rows.length > 5 && (
             <div className="cl-qgrid-search">
               <LabSearchIcon size={11} />
@@ -458,6 +628,64 @@ export const QuantDataGrid = memo(function QuantDataGrid({
         </div>
       </div>
 
+      {/* Inline 1-Click Quick Chart Drawer */}
+      {showQuickChart && quickChartSpec && (
+        <div className="cl-qgrid-quickchart">
+          <div className="cl-qgrid-quickchart-bar">
+            <div className="cl-qgrid-quickchart-modes">
+              {(
+                [
+                  { id: 'line', label: '折线' },
+                  { id: 'bar', label: '柱状' },
+                  { id: 'hist', label: '直方图' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`cl-qgrid-viz-btn${chartMode === m.id ? ' is-active' : ''}`}
+                  onClick={() => setChartMode(m.id)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <div className="cl-qgrid-quickchart-pickers">
+              {chartMode !== 'hist' && (
+                <label className="cl-qgrid-quickchart-field">
+                  <span>X</span>
+                  <select
+                    value={effectiveChartXCol}
+                    onChange={(e) => setChartXColIdx(Number(e.target.value))}
+                  >
+                    <option value={-1}>行号 (#)</option>
+                    {colMeta.map((c) => (
+                      <option key={c.idx} value={c.idx}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="cl-qgrid-quickchart-field">
+                <span>Y</span>
+                <select
+                  value={effectiveChartYCol}
+                  onChange={(e) => setChartYColIdx(Number(e.target.value))}
+                >
+                  {numericColIndices.map((idx) => (
+                    <option key={idx} value={idx}>
+                      {colMeta[idx]?.name ?? `col_${idx}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </div>
+          <CodeLabInteractivePlot spec={quickChartSpec} compact />
+        </div>
+      )}
+
       {/* Virtualized High-Precision Quantitative Table */}
       {table.columns.length > 0 && (
         <div
@@ -469,19 +697,30 @@ export const QuantDataGrid = memo(function QuantDataGrid({
             <thead>
               <tr>
                 <th className="cl-qgrid-idx-col">#</th>
-                {colMeta.map((col) => {
+                {orderedColMeta.map((col) => {
                   const activeSort =
                     sortState?.colIdx === col.idx ? sortState.dir : null;
                   const customW = colWidths[col.idx];
                   const isActiveCol = safeActiveCol === col.idx;
+                  const isPinnedCol = pinnedSet.has(col.idx);
+                  const pinnedLeft = pinnedOffsets[col.idx];
+                  const thStyle: CSSProperties = {};
+                  if (customW) {
+                    thStyle.width = `${customW}px`;
+                    thStyle.minWidth = `${customW}px`;
+                  } else if (isPinnedCol) {
+                    thStyle.width = `${DEFAULT_COL_WIDTH}px`;
+                    thStyle.minWidth = `${DEFAULT_COL_WIDTH}px`;
+                  }
+                  if (isPinnedCol && pinnedLeft !== undefined) {
+                    thStyle.left = `${pinnedLeft}px`;
+                  }
                   return (
                     <th
                       key={`${col.name}-${col.idx}`}
-                      className={`cl-qgrid-th${col.family === 'num' ? ' is-num' : ''}${isActiveCol ? ' is-col-active' : ''}`}
+                      className={`cl-qgrid-th${col.family === 'num' ? ' is-num' : ''}${isActiveCol ? ' is-col-active' : ''}${isPinnedCol ? ' is-col-pinned' : ''}${col.idx === lastPinnedColIdx ? ' is-last-pinned' : ''}`}
                       style={
-                        customW
-                          ? { width: `${customW}px`, minWidth: `${customW}px` }
-                          : undefined
+                        Object.keys(thStyle).length > 0 ? thStyle : undefined
                       }
                     >
                       <button
@@ -502,6 +741,22 @@ export const QuantDataGrid = memo(function QuantDataGrid({
                         <span className={`cl-qgrid-th-type is-${col.family}`}>
                           {col.abbr}
                         </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`cl-qgrid-col-pin${isPinnedCol ? ' is-active' : ''}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          togglePinColumn(col.idx);
+                        }}
+                        title={isPinnedCol ? '取消固定此列' : '固定此列到左侧'}
+                        aria-label={
+                          isPinnedCol
+                            ? `取消固定列 ${col.name}`
+                            : `固定列 ${col.name} 到左侧`
+                        }
+                      >
+                        <LabPinIcon size={9.5} />
                       </button>
                       <span
                         className="cl-qgrid-col-resizer"
@@ -541,20 +796,50 @@ export const QuantDataGrid = memo(function QuantDataGrid({
                       <td className="cl-qgrid-idx-col">
                         {rowOffset + origIdx + 1}
                       </td>
-                      {colMeta.map((col) => {
+                      {orderedColMeta.map((col) => {
                         const val = row[col.idx];
                         const isNull = val === null || val === undefined;
+                        const extent = numericExtents[col.idx];
                         const isNum =
                           !isNull &&
-                          (typeof val === 'number' || col.family === 'num');
+                          (typeof val === 'number' ||
+                            col.family === 'num' ||
+                            Boolean(extent));
                         const textVal = isNull ? 'NULL' : String(val);
                         const isSelected =
                           selectedCell?.rowIdx === origIdx &&
                           selectedCell?.colIdx === col.idx;
+                        const isPinnedCol = pinnedSet.has(col.idx);
+                        const pinnedLeft = pinnedOffsets[col.idx];
+                        const barRatio =
+                          showDataBars && extent && !isNull
+                            ? computeDataBarRatio(val, extent)
+                            : 0;
+                        const sign =
+                          showSignColor && extent && !isNull
+                            ? classifyNumericSign(val)
+                            : null;
+                        const tdStyle: CSSProperties = {};
+                        if (isPinnedCol && pinnedLeft !== undefined) {
+                          tdStyle.left = `${pinnedLeft}px`;
+                        }
+                        if (barRatio > 0) {
+                          const pct = `${Math.round(barRatio * 100)}%`;
+                          const barColor =
+                            sign === 'neg'
+                              ? 'color-mix(in srgb, var(--cl-danger) 18%, transparent)'
+                              : 'color-mix(in srgb, var(--cl-accent) 18%, transparent)';
+                          tdStyle.backgroundImage = `linear-gradient(to left, ${barColor} ${pct}, transparent ${pct})`;
+                        }
                         return (
                           <td
                             key={col.idx}
-                            className={`cl-qgrid-td${isNull ? ' is-null' : isNum ? ' is-num' : ''}${isSelected ? ' is-selected' : ''}`}
+                            className={`cl-qgrid-td${isNull ? ' is-null' : isNum ? ' is-num' : ''}${isSelected ? ' is-selected' : ''}${isPinnedCol ? ' is-col-pinned' : ''}${col.idx === lastPinnedColIdx ? ' is-last-pinned' : ''}${sign === 'pos' ? ' is-sign-pos' : sign === 'neg' ? ' is-sign-neg' : ''}`}
+                            style={
+                              Object.keys(tdStyle).length > 0
+                                ? tdStyle
+                                : undefined
+                            }
                             title={textVal}
                             onClick={() => {
                               setActiveColIdx(col.idx);

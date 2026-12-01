@@ -1,96 +1,88 @@
 import { describe, expect, it } from 'vitest';
 import {
-  abbreviateSqlType,
-  computeQuantColumnSummary,
-  computeVirtualWindow,
-  formatQuantStatValue,
-  formatTableToTsv,
+  buildQuickChartPlotSpec,
+  classifyNumericSign,
+  computeDataBarRatio,
+  computeNumericColumnExtents,
+  computePinnedLeftOffsets,
 } from '../src/terminal/codelab-ui/quant-grid-model';
 
-describe('Institutional Quant Data Grid Model', () => {
-  it('computes bounded virtual windows in O(1) across 1,000+ row results', () => {
-    // Top of 1,000-row table
-    const top = computeVirtualWindow(1000, 0, 324, 27, 8);
-    expect(top.startIndex).toBe(0);
-    expect(top.endIndex).toBe(20);
-    expect(top.topSpacerPx).toBe(0);
-    expect(top.totalHeightPx).toBe(27_000);
-    expect(top.bottomSpacerPx).toBe((1000 - 20) * 27);
+describe('QuantDataGrid BeakerX model helpers', () => {
+  const columns = [
+    { name: 'date', dataType: 'date' },
+    { name: 'ret', dataType: 'float64' },
+    { name: 'vol', dataType: 'int64' },
+  ];
+  const rows = [
+    ['2026-01-01', 1.5, 100],
+    ['2026-01-02', -3.0, 250],
+    ['2026-01-03', 0, 50],
+    ['2026-01-04', null, 200],
+  ];
 
-    // Mid-table scroll
-    const mid = computeVirtualWindow(1000, 27 * 400, 270, 27, 6);
-    expect(mid.startIndex).toBe(394);
-    expect(mid.endIndex).toBe(416);
-    expect(mid.topSpacerPx).toBe(394 * 27);
-    expect(mid.bottomSpacerPx).toBe((1000 - 416) * 27);
-
-    // Empty table edge case
-    const empty = computeVirtualWindow(0, 100, 300);
-    expect(empty.startIndex).toBe(0);
-    expect(empty.endIndex).toBe(0);
-    expect(empty.totalHeightPx).toBe(0);
+  it('computes numeric column extents and skips non-numeric columns', () => {
+    const extents = computeNumericColumnExtents(columns, rows);
+    expect(extents[0]).toBeUndefined();
+    expect(extents[1]).toEqual({
+      min: -3,
+      max: 1.5,
+      maxAbs: 3,
+      hasNegative: true,
+      hasPositive: true,
+    });
+    expect(extents[2]).toEqual({
+      min: 50,
+      max: 250,
+      maxAbs: 250,
+      hasNegative: false,
+      hasPositive: true,
+    });
   });
 
-  it('computes accurate single-pass numeric and date column summaries including null rates', () => {
-    const rows: unknown[][] = [
-      ['1981-02-11', 0.118304, 13843200],
-      ['1981-02-12', 0.117188, 14560000],
-      ['1981-02-13', null, 11155200],
-      ['1981-02-17', '0.116629', 12275200],
-    ];
+  it('normalizes Data Bar ratios and classifies +/- numeric signs', () => {
+    const extents = computeNumericColumnExtents(columns, rows);
+    expect(computeDataBarRatio(1.5, extents[1])).toBeCloseTo(0.5);
+    expect(computeDataBarRatio(-3, extents[1])).toBeCloseTo(1);
+    expect(computeDataBarRatio(null, extents[1])).toBe(0);
 
-    const closeStats = computeQuantColumnSummary(rows, 1, 'NUMERIC');
-    expect(closeStats.isNumeric).toBe(true);
-    expect(closeStats.totalCount).toBe(4);
-    expect(closeStats.nonNullCount).toBe(3);
-    expect(closeStats.nullCount).toBe(1);
-    expect(closeStats.nullRate).toBeCloseTo(0.25, 5);
-    expect(closeStats.min).toBeCloseTo(0.116629, 6);
-    expect(closeStats.max).toBeCloseTo(0.118304, 6);
-    expect(closeStats.mean).toBeCloseTo(
-      (0.118304 + 0.117188 + 0.116629) / 3,
-      6,
-    );
-
-    const dateStats = computeQuantColumnSummary(rows, 0, 'DATE');
-    expect(dateStats.isNumeric).toBe(false);
-    expect(dateStats.minText).toBe('1981-02-11');
-    expect(dateStats.maxText).toBe('1981-02-17');
-    expect(dateStats.distinctCount).toBe(4);
+    expect(classifyNumericSign(1.5)).toBe('pos');
+    expect(classifyNumericSign(-3)).toBe('neg');
+    expect(classifyNumericSign(0)).toBe('zero');
+    expect(classifyNumericSign('abc')).toBeNull();
   });
 
-  it('abbreviates verbose SQL types and formats compact quantitative stat values and TSV', () => {
-    expect(abbreviateSqlType('DOUBLE PRECISION')).toEqual({
-      label: 'NUM',
-      family: 'num',
+  it('computes cumulative sticky left offsets for pinned columns', () => {
+    const offsets = computePinnedLeftOffsets([2, 0], { 2: 110 }, 42, 136);
+    expect(offsets).toEqual({
+      2: 42,
+      0: 152,
     });
-    expect(abbreviateSqlType('TIMESTAMP WITHOUT TIME ZONE')).toEqual({
-      label: 'TS',
-      family: 'date',
-    });
-    expect(abbreviateSqlType('BIGINT')).toEqual({
-      label: 'INT',
-      family: 'num',
-    });
-    expect(abbreviateSqlType('CHARACTER VARYING')).toEqual({
-      label: 'STR',
-      family: 'text',
-    });
+  });
 
-    expect(formatQuantStatValue(14_560_000)).toBe('14.56M');
-    expect(formatQuantStatValue(0.118304)).toBe('0.118304');
-    expect(formatQuantStatValue(252)).toBe('252');
+  it('builds Quick Chart specs for line, bar, and histogram modes', () => {
+    const lineSpec = buildQuickChartPlotSpec(columns, rows, {
+      mode: 'line',
+      xColIdx: 0,
+      yColIdx: 1,
+    });
+    expect(lineSpec?.chartType).toBe('line');
+    expect(lineSpec?.x).toEqual([
+      '2026-01-01',
+      '2026-01-02',
+      '2026-01-03',
+      '2026-01-04',
+    ]);
+    expect(lineSpec?.series?.[0]?.data).toEqual([1.5, -3, 0, null]);
 
-    const tsv = formatTableToTsv(
-      [
-        { name: 'symbol', dataType: 'TEXT' },
-        { name: 'close', dataType: 'NUMERIC' },
-      ],
-      [
-        ['AAPL', 228.5],
-        ['MSFT', null],
-      ],
-    );
-    expect(tsv).toBe('symbol\tclose\nAAPL\t228.5\nMSFT\t');
+    const histSpec = buildQuickChartPlotSpec(columns, rows, {
+      mode: 'hist',
+      xColIdx: 0,
+      yColIdx: 2,
+      bins: 4,
+    });
+    expect(histSpec?.chartType).toBe('bar');
+    expect(
+      histSpec?.series?.[0]?.data.reduce((a, b) => (a ?? 0) + (b ?? 0), 0),
+    ).toBe(4);
   });
 });

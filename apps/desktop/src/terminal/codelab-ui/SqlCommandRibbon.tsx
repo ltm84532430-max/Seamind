@@ -33,6 +33,7 @@ export interface SqlCommandRibbonProps {
     },
   ) => void;
   onCancelSqlCell?: (cellId: string) => void;
+  onInspectBusVar?: (varName: string) => void;
 }
 
 const PAGE_SIZE_OPTIONS = [100, 200, 500, 1000] as const;
@@ -58,6 +59,7 @@ export const SqlCommandRibbon = memo(function SqlCommandRibbon({
   isRunning,
   onChangeSqlConfig,
   onCancelSqlCell,
+  onInspectBusVar,
 }: SqlCommandRibbonProps) {
   const [copiedLoad, setCopiedLoad] = useState(false);
 
@@ -172,6 +174,16 @@ export const SqlCommandRibbon = memo(function SqlCommandRibbon({
           placeholder="写入总线变量…"
           aria-label="共享总线变量名"
         />
+        {trimmedVar && onInspectBusVar && (
+          <button
+            type="button"
+            className="cl-bus-inspect-btn"
+            onClick={() => onInspectBusVar(trimmedVar)}
+            title={`检查总线表 ${trimmedVar} 的列结构与数据样本`}
+          >
+            预览
+          </button>
+        )}
         {trimmedVar && (
           <button
             type="button"

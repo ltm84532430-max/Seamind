@@ -1,6 +1,8 @@
 import type { TerminalCodeLabLanguage } from './terminal-types';
 import { cascadeDeleteLogicGraphForFile } from './logic-graph/persistence/logic-graph-store';
 import type {
+  CodeLabFormSpec,
+  CodeLabPlotSpec,
   DataColumnInfo,
   DataDbCustomType,
   DataDbTableSchema,
@@ -33,6 +35,16 @@ export interface CodeLabTableOutput {
   exportedRows?: number | null;
 }
 
+export interface CodeLabPlotOutput {
+  kind: 'seamind/plot';
+  spec: CodeLabPlotSpec;
+}
+
+export interface CodeLabFormOutput {
+  kind: 'seamind/form';
+  spec: CodeLabFormSpec;
+}
+
 export type CodeLabOutputItem =
   | { kind: 'stream'; name: 'stdout' | 'stderr'; text: string }
   | { kind: 'text'; text: string }
@@ -41,6 +53,8 @@ export type CodeLabOutputItem =
   | { kind: 'text/html'; html: string }
   | { kind: 'text/latex'; latex: string }
   | CodeLabTableOutput
+  | CodeLabPlotOutput
+  | CodeLabFormOutput
   | { kind: 'error'; message: string };
 
 export interface CodeLabCell {
@@ -61,6 +75,7 @@ export interface CodeLabCell {
   sqlResultVar?: string;
   sqlPageSize?: number;
   sqlAttachDbIds?: string[];
+  paramValues?: Record<string, DataScalarValue>;
   groupId?: string;
   groupTitle?: string;
   groupCollapsed?: boolean;
@@ -409,6 +424,24 @@ export function serializeIpynbJson(
               'text/plain': formatTableToMarkdown(out.columns, out.rows),
             },
           });
+        } else if (out.kind === 'seamind/plot') {
+          nbOutputs.push({
+            output_type: 'display_data',
+            metadata: {},
+            data: {
+              'application/vnd.seamind.plot+json': out.spec,
+              'text/plain': `[Seamind Interactive Plot: ${out.spec.chartType}${out.spec.title ? ` · ${out.spec.title}` : ''}]`,
+            },
+          });
+        } else if (out.kind === 'seamind/form') {
+          nbOutputs.push({
+            output_type: 'display_data',
+            metadata: {},
+            data: {
+              'application/vnd.seamind.form+json': out.spec,
+              'text/plain': `[Seamind Params: ${out.spec.fields.map((f) => `${f.name}=${String(f.value ?? '')}`).join(', ')}]`,
+            },
+          });
         }
       }
       return {
@@ -630,6 +663,14 @@ export function exportCodeLabToMarkdown(
         parts.push(`$$\n${out.latex.replace(/^\$+|\$+$/g, '').trim()}\n$$`);
       } else if (out.kind === 'table') {
         parts.push(formatTableToMarkdown(out.columns, out.rows.slice(0, 30)));
+      } else if (out.kind === 'seamind/plot') {
+        parts.push(
+          `> 交互图表：${out.spec.title || out.spec.chartType} (${out.spec.chartType})`,
+        );
+      } else if (out.kind === 'seamind/form') {
+        parts.push(
+          `> 参数面板：${out.spec.fields.map((f) => `\`${f.name}=${String(f.value ?? '')}\``).join(' · ')}`,
+        );
       } else if (out.kind === 'error' && out.message.trim()) {
         parts.push(`\`\`\`text\n[Error]\n${out.message.trimEnd()}\n\`\`\``);
       }
@@ -747,6 +788,14 @@ export function formatCellStudyExportMarkdown(
       parts.push(`$$\n${out.latex.replace(/^\$+|\$+$/g, '').trim()}\n$$`);
     } else if (out.kind === 'table') {
       parts.push(formatTableToMarkdown(out.columns, out.rows.slice(0, 30)));
+    } else if (out.kind === 'seamind/plot') {
+      parts.push(
+        `> 交互图表：${out.spec.title || out.spec.chartType} (${out.spec.chartType})`,
+      );
+    } else if (out.kind === 'seamind/form') {
+      parts.push(
+        `> 参数面板：${out.spec.fields.map((f) => `\`${f.name}=${String(f.value ?? '')}\``).join(' · ')}`,
+      );
     } else if (out.kind === 'error' && out.message.trim()) {
       parts.push(`\`\`\`text\n[Error]\n${out.message.trimEnd()}\n\`\`\``);
     }
@@ -1088,6 +1137,21 @@ export function stripHeavyOutputsForStorage(
           ...out,
           rows: out.rows.slice(0, 30),
           truncated: out.truncated || out.rows.length > 30,
+        });
+      } else if (out.kind === 'seamind/plot') {
+        const spec = out.spec;
+        slimOutputs.push({
+          kind: 'seamind/plot',
+          spec: {
+            ...spec,
+            x: spec.x?.slice(0, 200),
+            series: spec.series?.map((s) => ({
+              ...s,
+              data: s.data.slice(0, 200),
+            })),
+            ohlc: spec.ohlc?.slice(0, 200),
+            volume: spec.volume ? spec.volume.slice(0, 200) : spec.volume,
+          },
         });
       } else {
         slimOutputs.push(out);
@@ -2049,6 +2113,14 @@ export function summarizeCellOutputsForAgent(
       const md = formatTableToMarkdown(out.columns, out.rows.slice(0, 30));
       result.push(
         `[TABLE ${out.engine ?? 'SQL'} · ${out.rows.length}×${out.columns.length}${out.boundVar ? ` -> ${out.boundVar}` : ''}]\n${md}`,
+      );
+    } else if (out.kind === 'seamind/plot') {
+      result.push(
+        `[INTERACTIVE PLOT · ${out.spec.chartType}${out.spec.title ? ` · ${out.spec.title}` : ''}]`,
+      );
+    } else if (out.kind === 'seamind/form') {
+      result.push(
+        `[PARAMS · ${out.spec.fields.map((f) => `${f.name}=${String(f.value ?? '')}`).join(', ')}]`,
       );
     } else if (out.kind === 'error' && out.message.trim()) {
       result.push(`[ERROR] ${out.message.trim().slice(0, 1500)}`);

@@ -41,6 +41,23 @@ pub struct PythonVarSummary {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PythonTableOutput {
+    pub columns: Vec<crate::data_lab::DataColumnInfo>,
+    pub rows: Vec<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub total_rows: Option<u64>,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub engine: String,
+    #[serde(default)]
+    pub bound_var: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PythonEvalResult {
     pub ok: bool,
     pub stdout: String,
@@ -51,6 +68,14 @@ pub struct PythonEvalResult {
     pub svgs: Vec<String>,
     pub htmls: Vec<String>,
     pub latexes: Vec<String>,
+    #[serde(default)]
+    pub tables: Vec<PythonTableOutput>,
+    #[serde(default)]
+    pub plots: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub forms: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub saved_bus_tables: Vec<String>,
     pub variables: Vec<PythonVarSummary>,
     pub error: Option<String>,
     pub duration_ms: u64,
@@ -201,6 +226,13 @@ def sm_tables():
             names.append(alias)
     return names
 
+def _sm_record_bus_save(safe_name):
+    collector = _ACTIVE_COLLECTOR
+    if collector is not None and safe_name:
+        saved = collector.get('saved_bus_tables')
+        if isinstance(saved, list) and safe_name not in saved:
+            saved.append(safe_name)
+
 def sm_save(name, df):
     if not SEAMIND_TABLES_DIR:
         raise RuntimeError('SEAMIND_TABLES_DIR 未初始化')
@@ -216,6 +248,7 @@ def sm_save(name, df):
                 os.remove(csv_path)
             except Exception:
                 pass
+        _sm_record_bus_save(safe)
         return pq_path
     # Convert plain list/dict to pandas if available
     if not hasattr(df, 'to_parquet') and not hasattr(df, 'to_csv'):
@@ -231,6 +264,7 @@ def sm_save(name, df):
                 os.remove(csv_path)
             except Exception:
                 pass
+        _sm_record_bus_save(safe)
         return pq_path
     except Exception:
         df.to_csv(csv_path, index=False)
@@ -239,6 +273,7 @@ def sm_save(name, df):
                 os.remove(pq_path)
             except Exception:
                 pass
+        _sm_record_bus_save(safe)
         return csv_path
 
 def sm_load(name):
@@ -618,6 +653,476 @@ def _render_mpl_figure_into_collector(fig, collector):
     except Exception:
         return False
 
+def _sm_json_scalar(val):
+    if val is None:
+        return None
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, int):
+        if abs(val) > 9007199254740991:
+            return str(val)
+        return val
+    if isinstance(val, float):
+        if val != val or val == float('inf') or val == float('-inf'):
+            return None
+        return val
+    cls = type(val)
+    cls_mod = getattr(cls, '__module__', '') or ''
+    cls_name = getattr(cls, '__name__', '') or ''
+    if cls_name == 'NaTType' or cls_name == 'NAType':
+        return None
+    if cls_mod.startswith('numpy') and hasattr(val, 'item') and callable(val.item):
+        try:
+            return _sm_json_scalar(val.item())
+        except Exception:
+            pass
+    if cls_name == 'Decimal':
+        try:
+            if val.is_nan() or val.is_infinite():
+                return None
+            return float(val)
+        except Exception:
+            return str(val)
+    if hasattr(val, 'isoformat') and callable(val.isoformat):
+        try:
+            s = val.isoformat()
+            return None if s == 'NaT' else s
+        except Exception:
+            pass
+    if isinstance(val, (bytes, bytearray)):
+        try:
+            return val.decode('utf-8', errors='replace')[:500]
+        except Exception:
+            return f'<bytes:{len(val)}>'
+    try:
+        if val != val:
+            return None
+    except Exception:
+        pass
+    if isinstance(val, str):
+        return val[:2000] if len(val) > 2000 else val
+    try:
+        s = str(val)
+        return s[:1000] if len(s) > 1000 else s
+    except Exception:
+        return '<unprintable>'
+
+def _extract_dataframe_table(val, max_rows=500):
+    cls = type(val)
+    cls_mod = getattr(cls, '__module__', '') or ''
+    cls_name = getattr(cls, '__name__', '') or ''
+    limit = max(1, min(2000, int(max_rows or 500)))
+
+    # 1. pandas.DataFrame
+    if 'pandas' in cls_mod and cls_name == 'DataFrame':
+        try:
+            total_rows = int(len(val))
+            sub = val.iloc[:limit]
+            idx = sub.index
+            idx_cls = type(idx).__name__
+            include_idx = False
+            try:
+                if getattr(idx, 'name', None) is not None:
+                    include_idx = True
+                elif idx_cls != 'RangeIndex':
+                    include_idx = True
+                elif getattr(idx, 'start', 0) != 0 or getattr(idx, 'step', 1) != 1:
+                    include_idx = True
+            except Exception:
+                include_idx = False
+
+            cols = []
+            if include_idx:
+                idx_name = str(getattr(idx, 'name', None) or 'index')
+                idx_dtype = str(getattr(idx, 'dtype', 'index'))
+                cols.append({'name': idx_name, 'dataType': idx_dtype})
+            for col_name, dtype in zip(sub.columns, sub.dtypes):
+                cols.append({'name': str(col_name), 'dataType': str(dtype)})
+
+            rows = []
+            if include_idx:
+                idx_vals = list(idx)
+                for i, tup in enumerate(sub.itertuples(index=False, name=None)):
+                    rows.append([_sm_json_scalar(idx_vals[i])] + [_sm_json_scalar(x) for x in tup])
+            else:
+                for tup in sub.itertuples(index=False, name=None):
+                    rows.append([_sm_json_scalar(x) for x in tup])
+            return {
+                'columns': cols,
+                'rows': rows,
+                'totalRows': total_rows,
+                'truncated': total_rows > len(rows),
+                'engine': 'pandas',
+                'message': f'pandas DataFrame ({total_rows} × {len(val.columns)})',
+            }
+        except Exception:
+            return None
+
+    # 2. pandas.Series
+    if 'pandas' in cls_mod and cls_name == 'Series':
+        try:
+            total_rows = int(len(val))
+            sub = val.iloc[:limit]
+            idx_name = str(getattr(sub.index, 'name', None) or 'index')
+            val_name = str(getattr(sub, 'name', None) or 'value')
+            cols = [
+                {'name': idx_name, 'dataType': str(getattr(sub.index, 'dtype', 'index'))},
+                {'name': val_name, 'dataType': str(getattr(sub, 'dtype', 'object'))},
+            ]
+            rows = [[_sm_json_scalar(k), _sm_json_scalar(v)] for k, v in sub.items()]
+            return {
+                'columns': cols,
+                'rows': rows,
+                'totalRows': total_rows,
+                'truncated': total_rows > len(rows),
+                'engine': 'pandas',
+                'message': f'pandas Series ({total_rows})',
+            }
+        except Exception:
+            return None
+
+    # 3. polars.DataFrame
+    if 'polars' in cls_mod and cls_name == 'DataFrame':
+        try:
+            total_rows = int(val.height)
+            sub = val.head(limit)
+            cols = [{'name': str(c), 'dataType': str(dt)} for c, dt in zip(sub.columns, sub.dtypes)]
+            rows = [[_sm_json_scalar(x) for x in r] for r in sub.iter_rows()]
+            return {
+                'columns': cols,
+                'rows': rows,
+                'totalRows': total_rows,
+                'truncated': total_rows > len(rows),
+                'engine': 'polars',
+                'message': f'polars DataFrame ({total_rows} × {val.width})',
+            }
+        except Exception:
+            return None
+
+    # 4. pyarrow.Table
+    if 'pyarrow' in cls_mod and cls_name == 'Table':
+        try:
+            total_rows = int(val.num_rows)
+            sub = val.slice(0, limit)
+            cols = [{'name': str(f.name), 'dataType': str(f.type)} for f in sub.schema]
+            pydict = sub.to_pydict()
+            col_names = [c['name'] for c in cols]
+            n_rows = int(sub.num_rows)
+            rows = [
+                [_sm_json_scalar(pydict[cn][r_idx]) for cn in col_names]
+                for r_idx in range(n_rows)
+            ]
+            return {
+                'columns': cols,
+                'rows': rows,
+                'totalRows': total_rows,
+                'truncated': total_rows > len(rows),
+                'engine': 'pyarrow',
+                'message': f'pyarrow Table ({total_rows} × {len(cols)})',
+            }
+        except Exception:
+            return None
+
+    return None
+
+def sm_table(val, max_rows=1000, title=None):
+    collector = _ACTIVE_COLLECTOR
+    if collector is None:
+        return None
+    tbl = _extract_dataframe_table(val, max_rows=max_rows)
+    if tbl is None:
+        try:
+            import pandas as _pd
+            tbl = _extract_dataframe_table(_pd.DataFrame(val), max_rows=max_rows)
+        except Exception:
+            tbl = None
+    if tbl is None and isinstance(val, list) and val and isinstance(val[0], dict):
+        keys = list(val[0].keys())
+        lim = max(1, min(2000, int(max_rows or 1000)))
+        tbl = {
+            'columns': [{'name': str(k), 'dataType': 'ANY'} for k in keys],
+            'rows': [[_sm_json_scalar(r.get(k)) for k in keys] for r in val[:lim]],
+            'totalRows': len(val),
+            'truncated': len(val) > lim,
+            'engine': 'python',
+        }
+    if tbl is not None:
+        if title:
+            tbl['message'] = str(title)
+        collector['tables'].append(tbl)
+    return None
+
+def _sm_to_df(data):
+    cls = type(data)
+    cls_mod = getattr(cls, '__module__', '') or ''
+    cls_name = getattr(cls, '__name__', '') or ''
+    if 'pandas' in cls_mod and cls_name == 'DataFrame':
+        return data
+    if 'polars' in cls_mod and cls_name == 'DataFrame':
+        return data.to_pandas()
+    if 'pyarrow' in cls_mod and cls_name == 'Table':
+        return data.to_pandas()
+    import pandas as _pd
+    if 'pandas' in cls_mod and cls_name == 'Series':
+        return data.to_frame(name=str(data.name or 'value'))
+    if isinstance(data, dict):
+        return _pd.DataFrame(data)
+    if isinstance(data, (list, tuple)):
+        if data and isinstance(data[0], dict):
+            return _pd.DataFrame(data)
+        return _pd.DataFrame({'value': list(data)})
+    return _pd.DataFrame(data)
+
+def _sm_num_or_none(v):
+    sc = _sm_json_scalar(v)
+    if isinstance(sc, bool):
+        return None
+    if isinstance(sc, (int, float)):
+        return float(sc)
+    try:
+        f = float(sc)
+        if f != f or f == float('inf') or f == float('-inf'):
+            return None
+        return f
+    except Exception:
+        return None
+
+def sm_plot(data=None, *, x=None, y=None, kind='line', title='', y2=None, stacked=False, height=320, x_label='', y_label='', max_points=4000):
+    collector = _ACTIVE_COLLECTOR
+    if collector is None or data is None:
+        return None
+    df = _sm_to_df(data)
+    if len(df) > max_points:
+        step = max(1, len(df) // int(max_points))
+        df = df.iloc[::step]
+
+    chart_type = str(kind or 'line').lower()
+    if chart_type not in ('line', 'bar', 'scatter', 'area'):
+        chart_type = 'line'
+
+    if x is not None and x in df.columns:
+        x_vals = [_sm_json_scalar(v) for v in df[x].tolist()]
+        used_x = x
+    else:
+        idx = df.index
+        idx_cls = type(idx).__name__
+        if idx_cls != 'RangeIndex' or getattr(idx, 'name', None) is not None:
+            x_vals = [_sm_json_scalar(v) for v in idx.tolist()]
+            used_x = None
+        else:
+            date_or_str = None
+            for col in df.columns:
+                dt = str(df[col].dtype).lower()
+                if 'date' in dt or 'time' in dt or dt == 'object' or 'str' in dt or 'category' in dt:
+                    date_or_str = col
+                    break
+            if date_or_str is not None and (y is None or (isinstance(y, str) and y != date_or_str) or (isinstance(y, (list, tuple)) and date_or_str not in y)):
+                x_vals = [_sm_json_scalar(v) for v in df[date_or_str].tolist()]
+                used_x = date_or_str
+            else:
+                x_vals = list(range(len(df)))
+                used_x = None
+
+    def _norm_cols(spec):
+        if spec is None:
+            return []
+        if isinstance(spec, str):
+            return [spec]
+        return [str(c) for c in spec]
+
+    y_cols = _norm_cols(y)
+    y2_cols = _norm_cols(y2)
+    if not y_cols:
+        for col in df.columns:
+            if col == used_x or col in y2_cols:
+                continue
+            dt = str(df[col].dtype).lower()
+            if any(k in dt for k in ('int', 'float', 'double', 'dec', 'num')):
+                y_cols.append(col)
+            if len(y_cols) >= 12:
+                break
+
+    series = []
+    for col in y_cols:
+        if col in df.columns:
+            series.append({
+                'name': str(col),
+                'data': [_sm_num_or_none(v) for v in df[col].tolist()],
+                'yAxisIndex': 0,
+            })
+    for col in y2_cols:
+        if col in df.columns:
+            series.append({
+                'name': str(col),
+                'data': [_sm_num_or_none(v) for v in df[col].tolist()],
+                'yAxisIndex': 1,
+            })
+
+    collector['plots'].append({
+        'chartType': chart_type,
+        'title': str(title or ''),
+        'height': max(220, min(720, int(height or 320))),
+        'stacked': bool(stacked),
+        'dualAxis': len(y2_cols) > 0,
+        'xLabel': str(x_label or (used_x or '')),
+        'yLabel': str(y_label or ''),
+        'x': x_vals,
+        'series': series,
+    })
+    return None
+
+def sm_candlestick(data, *, x=None, open='open', high='high', low='low', close='close', volume=None, title='', height=360, max_points=3000):
+    collector = _ACTIVE_COLLECTOR
+    if collector is None or data is None:
+        return None
+    df = _sm_to_df(data)
+    if len(df) > max_points:
+        df = df.iloc[-int(max_points):]
+    col_map = {str(c).lower(): c for c in df.columns}
+
+    def _pick(name):
+        if name is None:
+            return None
+        if name in df.columns:
+            return name
+        return col_map.get(str(name).lower())
+
+    c_open = _pick(open)
+    c_high = _pick(high)
+    c_low = _pick(low)
+    c_close = _pick(close)
+    c_vol = _pick(volume) if volume is not None else (_pick('volume') or _pick('vol'))
+    if not all([c_open, c_high, c_low, c_close]):
+        raise ValueError(f'sm_candlestick 需要 open/high/low/close 列，当前列：{list(df.columns)}')
+
+    c_x = _pick(x) if x is not None else (_pick('date') or _pick('datetime') or _pick('time') or _pick('mon'))
+    if c_x is not None:
+        x_vals = [_sm_json_scalar(v) for v in df[c_x].tolist()]
+    else:
+        x_vals = [_sm_json_scalar(v) for v in df.index.tolist()]
+
+    # ECharts candlestick expects [open, close, lowest, highest]
+    ohlc = [
+        [
+            _sm_num_or_none(o),
+            _sm_num_or_none(c),
+            _sm_num_or_none(l),
+            _sm_num_or_none(h),
+        ]
+        for o, h, l, c in zip(df[c_open], df[c_high], df[c_low], df[c_close])
+    ]
+    vol_vals = [_sm_num_or_none(v) for v in df[c_vol].tolist()] if c_vol is not None else None
+
+    collector['plots'].append({
+        'chartType': 'candlestick',
+        'title': str(title or 'K 线图 (OHLC)'),
+        'height': max(260, min(760, int(height or 360))),
+        'x': x_vals,
+        'ohlc': ohlc,
+        'volume': vol_vals,
+    })
+    return None
+
+def sm_heatmap(data, *, title='', height=340, min_val=None, max_val=None):
+    collector = _ACTIVE_COLLECTOR
+    if collector is None or data is None:
+        return None
+    df = _sm_to_df(data)
+    x_labels = [str(c) for c in df.columns]
+    y_labels = [str(i) for i in df.index]
+    matrix = []
+    vmin = None
+    vmax = None
+    for y_idx in range(len(y_labels)):
+        for x_idx in range(len(x_labels)):
+            val = _sm_num_or_none(df.iloc[y_idx, x_idx])
+            if val is not None:
+                val = round(val, 4)
+                if vmin is None or val < vmin:
+                    vmin = val
+                if vmax is None or val > vmax:
+                    vmax = val
+            matrix.append([x_idx, y_idx, val])
+    collector['plots'].append({
+        'chartType': 'heatmap',
+        'title': str(title or '矩阵热力图'),
+        'height': max(240, min(720, int(height or 340))),
+        'xLabels': x_labels,
+        'yLabels': y_labels,
+        'matrix': matrix,
+        'minVal': float(min_val) if min_val is not None else (vmin if vmin is not None else -1.0),
+        'maxVal': float(max_val) if max_val is not None else (vmax if vmax is not None else 1.0),
+    })
+    return None
+
+_SM_PARAMS = {}
+
+def sm_form(title=''):
+    collector = _ACTIVE_COLLECTOR
+    if collector is not None:
+        collector['form_title'] = str(title or '')
+    return None
+
+def sm_param(name, default=None, *, label=None, kind=None, min=None, max=None, step=None, options=None):
+    key = str(name)
+    raw = _SM_PARAMS.get(key, default)
+    inferred = str(kind).lower() if kind else ''
+    if not inferred:
+        if options is not None:
+            inferred = 'select'
+        elif isinstance(default, bool):
+            inferred = 'checkbox'
+        elif isinstance(default, (int, float)) and min is not None and max is not None:
+            inferred = 'slider'
+        elif isinstance(default, (int, float)):
+            inferred = 'number'
+        else:
+            inferred = 'text'
+
+    val = raw
+    try:
+        if inferred == 'checkbox':
+            if isinstance(raw, str):
+                val = raw.strip().lower() in ('1', 'true', 'yes', 'on')
+            else:
+                val = bool(raw)
+        elif inferred in ('slider', 'number'):
+            if isinstance(default, int) and not isinstance(default, bool) and (step is None or float(step).is_integer()):
+                val = int(round(float(raw)))
+            else:
+                val = float(raw)
+        elif inferred == 'select':
+            opt_list = list(options) if options is not None else []
+            if raw not in opt_list and opt_list:
+                # Try matching stringified value
+                matched = next((o for o in opt_list if str(o) == str(raw)), None)
+                val = matched if matched is not None else default
+        else:
+            val = '' if raw is None else str(raw)
+    except Exception:
+        val = default
+
+    collector = _ACTIVE_COLLECTOR
+    if collector is not None:
+        fields = collector.setdefault('form_fields', [])
+        entry = {
+            'name': key,
+            'label': str(label or key),
+            'kind': inferred,
+            'value': _sm_json_scalar(val),
+            'defaultValue': _sm_json_scalar(default),
+            'min': float(min) if min is not None else None,
+            'max': float(max) if max is not None else None,
+            'step': float(step) if step is not None else None,
+            'options': [_sm_json_scalar(o) for o in options] if options is not None else None,
+        }
+        existing_idx = next((i for i, f in enumerate(fields) if f.get('name') == key), None)
+        if existing_idx is not None:
+            fields[existing_idx] = entry
+        else:
+            fields.append(entry)
+    return val
+
 def _extract_rich(val, collector):
     if val is None or collector is None:
         return ''
@@ -652,6 +1157,12 @@ def _extract_rich(val, collector):
                 return ''
         except Exception:
             pass
+
+    # 3.5 Structured tabular objects (pandas/polars/pyarrow) -> native QuantDataGrid
+    df_table = _extract_dataframe_table(val, max_rows=500)
+    if df_table is not None:
+        collector['tables'].append(df_table)
+        return ''
 
     # 4. Standard IPython rich representation hooks
     try:
@@ -830,6 +1341,12 @@ def _make_base_ns():
         'sm_save': sm_save,
         'sm_load': sm_load,
         'sm_sql': sm_sql,
+        'sm_table': sm_table,
+        'sm_plot': sm_plot,
+        'sm_candlestick': sm_candlestick,
+        'sm_heatmap': sm_heatmap,
+        'sm_param': sm_param,
+        'sm_form': sm_form,
         'sm_show_image': sm_show_image,
         'display': display,
     }
@@ -859,10 +1376,12 @@ def _collect_vars(env):
             break
     return items
 
-def _run_code(code):
-    global _ACTIVE_COLLECTOR
+def _run_code(code, params=None):
+    global _ACTIVE_COLLECTOR, _SM_PARAMS
     ns['SEAMIND_FILES'] = sm_files()
     ns['SEAMIND_DBS'] = sm_dbs()
+    _SM_PARAMS = dict(params) if isinstance(params, dict) else {}
+    ns['SEAMIND_PARAMS'] = _SM_PARAMS
     _install_runtime_hooks()
     out_buf = io.StringIO()
     err_buf = io.StringIO()
@@ -872,6 +1391,12 @@ def _run_code(code):
         'svgs': [],
         'htmls': [],
         'latexes': [],
+        'tables': [],
+        'plots': [],
+        'forms': [],
+        'form_fields': [],
+        'form_title': '',
+        'saved_bus_tables': [],
         'seen_hashes': set(),
         'savefig_paths': [],
     }
@@ -901,6 +1426,11 @@ def _run_code(code):
         ok = False
         err_text = traceback.format_exc(limit=12)[-8000:]
     finally:
+        if collector['form_fields']:
+            collector['forms'].append({
+                'title': collector.get('form_title') or '',
+                'fields': collector['form_fields'],
+            })
         _ACTIVE_COLLECTOR = None
     return {
         'ok': ok,
@@ -912,6 +1442,10 @@ def _run_code(code):
         'svgs': collector['svgs'],
         'htmls': collector['htmls'],
         'latexes': collector['latexes'],
+        'tables': collector['tables'],
+        'plots': collector['plots'],
+        'forms': collector['forms'],
+        'savedBusTables': collector['saved_bus_tables'],
         'variables': _collect_vars(ns),
         'error': err_text,
     }
@@ -939,23 +1473,26 @@ for raw in sys.stdin:
             payload = {
                 'id': req_id, 'ok': True, 'stdout': '', 'stderr': '',
                 'resultText': '', 'images': [], 'savedImages': [], 'svgs': [], 'htmls': [],
-                'latexes': [], 'variables': [], 'error': None
+                'latexes': [], 'tables': [], 'plots': [], 'forms': [], 'savedBusTables': [],
+                'variables': [], 'error': None
             }
         elif op == 'vars':
             payload = {
                 'id': req_id, 'ok': True, 'stdout': '', 'stderr': '',
                 'resultText': '', 'images': [], 'savedImages': [], 'svgs': [], 'htmls': [],
-                'latexes': [], 'variables': _collect_vars(ns), 'error': None
+                'latexes': [], 'tables': [], 'plots': [], 'forms': [], 'savedBusTables': [],
+                'variables': _collect_vars(ns), 'error': None
             }
         else:
-            res = _run_code(str(req.get('code', '')))
+            res = _run_code(str(req.get('code', '')), params=req.get('params'))
             res['id'] = req_id
             payload = res
     except Exception as exc:
         payload = {
             'id': req_id, 'ok': False, 'stdout': '', 'stderr': '',
             'resultText': '', 'images': [], 'savedImages': [], 'svgs': [], 'htmls': [],
-            'latexes': [], 'variables': [], 'error': str(exc)
+            'latexes': [], 'tables': [], 'plots': [], 'forms': [], 'savedBusTables': [],
+            'variables': [], 'error': str(exc)
         }
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + '\n')
     sys.stdout.flush()
@@ -1638,6 +2175,19 @@ async fn send_kernel_request(
             .unwrap_or_default(),
         latexes: serde_json::from_value(parsed.get("latexes").cloned().unwrap_or(serde_json::json!([])))
             .unwrap_or_default(),
+        tables: serde_json::from_value(parsed.get("tables").cloned().unwrap_or(serde_json::json!([])))
+            .unwrap_or_default(),
+        plots: serde_json::from_value(parsed.get("plots").cloned().unwrap_or(serde_json::json!([])))
+            .unwrap_or_default(),
+        forms: serde_json::from_value(parsed.get("forms").cloned().unwrap_or(serde_json::json!([])))
+            .unwrap_or_default(),
+        saved_bus_tables: serde_json::from_value(
+            parsed
+                .get("savedBusTables")
+                .cloned()
+                .unwrap_or(serde_json::json!([])),
+        )
+        .unwrap_or_default(),
         variables: serde_json::from_value(
             parsed.get("variables").cloned().unwrap_or(serde_json::json!([])),
         )
@@ -1728,6 +2278,7 @@ pub async fn python_kernel_eval(
     state: State<'_, PythonKernelState>,
     kernel_id: String,
     code: String,
+    params: Option<serde_json::Value>,
 ) -> Result<PythonEvalResult, String> {
     if code.as_bytes().len() > MAX_CODE_BYTES {
         return Err("单格 Python 代码不能超过 120 KB。".to_string());
@@ -1736,7 +2287,7 @@ pub async fn python_kernel_eval(
     let req_id = Uuid::new_v4().to_string();
     send_kernel_request(
         &kernel,
-        serde_json::json!({ "id": req_id, "op": "exec", "code": code }),
+        serde_json::json!({ "id": req_id, "op": "exec", "code": code, "params": params }),
     )
     .await
 }
@@ -1778,6 +2329,10 @@ pub async fn python_kernel_reset(
         svgs: Vec::new(),
         htmls: Vec::new(),
         latexes: Vec::new(),
+        tables: Vec::new(),
+        plots: Vec::new(),
+        forms: Vec::new(),
+        saved_bus_tables: Vec::new(),
         variables: Vec::new(),
         error: None,
         duration_ms: 0,
@@ -1829,6 +2384,13 @@ mod tests {
         assert!(EMBEDDED_KERNEL_DRIVER.contains("_seamind_savefig_hooked"));
         assert!(EMBEDDED_KERNEL_DRIVER.contains("_seamind_show_hooked"));
         assert!(EMBEDDED_KERNEL_DRIVER.contains("_seamind_display_hooked"));
+        assert!(EMBEDDED_KERNEL_DRIVER.contains("def _extract_dataframe_table("));
+        assert!(EMBEDDED_KERNEL_DRIVER.contains("def sm_table("));
+        assert!(EMBEDDED_KERNEL_DRIVER.contains("def sm_plot("));
+        assert!(EMBEDDED_KERNEL_DRIVER.contains("def sm_candlestick("));
+        assert!(EMBEDDED_KERNEL_DRIVER.contains("def sm_heatmap("));
+        assert!(EMBEDDED_KERNEL_DRIVER.contains("def sm_param("));
+        assert!(EMBEDDED_KERNEL_DRIVER.contains("'savedBusTables'"));
     }
 
     #[test]

@@ -63,9 +63,11 @@ import {
   LabTrashIcon,
   LabVarsIcon,
 } from './CodeLabIcons';
+import { BusDatasetInspectorModal } from './codelab-ui/BusDatasetInspectorModal';
 import {
   terminalApi,
   type DataDbConnectionInput,
+  type DataScalarValue,
   type PythonEnvInfo,
   type REnvInfo,
 } from './terminal-api';
@@ -451,6 +453,7 @@ export const TerminalCodeLabView = forwardRef<
   } | null>(null);
   const [variablePreviewLoading, setVariablePreviewLoading] = useState(false);
   const [zoomedImageSrc, setZoomedImageSrc] = useState<string | null>(null);
+  const [inspectedBusVar, setInspectedBusVar] = useState<string | null>(null);
   const [blockResultsOnly, setBlockResultsOnly] = useState<
     Record<string, boolean>
   >({});
@@ -1384,17 +1387,20 @@ export const TerminalCodeLabView = forwardRef<
   const executePythonSnippet = useCallback(
     async (
       code: string,
+      params?: Record<string, DataScalarValue>,
     ): Promise<{
       ok: boolean;
       outputs: CodeLabOutputItem[];
       durationMs: number;
       vars: PythonWorkerVarSummary[];
       plainError: string;
+      savedBusTables?: string[];
     }> => {
       const started = performance.now();
       const outputs: CodeLabOutputItem[] = [];
       let vars: PythonWorkerVarSummary[] = [];
       let plainError = '';
+      let savedBusTables: string[] = [];
       let ok = true;
 
       if (selectedPyRuntime === 'pyodide') {
@@ -1434,7 +1440,11 @@ export const TerminalCodeLabView = forwardRef<
       } else {
         const kernelId = await ensureLocalPythonKernel();
         const res = await terminalApi
-          .evalPythonKernel({ kernelId, code })
+          .evalPythonKernel({
+            kernelId,
+            code,
+            params: params && Object.keys(params).length > 0 ? params : null,
+          })
           .catch((error: unknown) => {
             const message =
               error instanceof Error ? error.message : String(error);
@@ -1456,11 +1466,40 @@ export const TerminalCodeLabView = forwardRef<
             }
             throw error;
           });
+        savedBusTables = res.savedBusTables ?? [];
+        for (const formSpec of res.forms ?? []) {
+          if (formSpec?.fields?.length) {
+            outputs.push({ kind: 'seamind/form', spec: formSpec });
+          }
+        }
         if (res.stdout.trim()) {
           outputs.push({ kind: 'stream', name: 'stdout', text: res.stdout });
         }
         if (res.stderr.trim()) {
           outputs.push({ kind: 'stream', name: 'stderr', text: res.stderr });
+        }
+        const pyTables = res.tables ?? [];
+        for (let tIdx = 0; tIdx < pyTables.length; tIdx += 1) {
+          const tbl = pyTables[tIdx];
+          const inferredBound =
+            tbl.boundVar ??
+            (savedBusTables.length > 0 && tIdx === pyTables.length - 1
+              ? savedBusTables[savedBusTables.length - 1]
+              : undefined);
+          outputs.push({
+            kind: 'table',
+            columns: tbl.columns,
+            rows: tbl.rows,
+            totalRows: tbl.totalRows ?? null,
+            truncated: Boolean(tbl.truncated),
+            engine: tbl.engine || 'pandas',
+            boundVar: inferredBound ?? undefined,
+            message: tbl.message ?? undefined,
+          });
+        }
+        const pyPlots = res.plots ?? [];
+        for (const plotSpec of pyPlots) {
+          outputs.push({ kind: 'seamind/plot', spec: plotSpec });
         }
         for (const img of res.images) {
           outputs.push({ kind: 'image/png', dataUrl: img });
@@ -1478,7 +1517,9 @@ export const TerminalCodeLabView = forwardRef<
           res.resultText.trim() &&
           res.htmls.length === 0 &&
           res.svgs.length === 0 &&
-          res.images.length === 0
+          res.images.length === 0 &&
+          pyTables.length === 0 &&
+          pyPlots.length === 0
         ) {
           outputs.push({ kind: 'text', text: res.resultText });
         }
@@ -1496,13 +1537,19 @@ export const TerminalCodeLabView = forwardRef<
         durationMs: Math.round(performance.now() - started),
         vars,
         plainError,
+        savedBusTables,
       };
     },
     [ensureLocalPythonKernel, runWorkerRequest, selectedPyRuntime],
   );
 
   const runCellById = useCallback(
-    async (cellId: string, advance = false, sqlPageOverride?: number) => {
+    async (
+      cellId: string,
+      advance = false,
+      sqlPageOverride?: number,
+      paramsOverride?: Record<string, DataScalarValue>,
+    ) => {
       const targetIndex = cellsRef.current.findIndex((c) => c.id === cellId);
       if (targetIndex < 0) return;
       const cell = cellsRef.current[targetIndex];
@@ -1542,7 +1589,8 @@ export const TerminalCodeLabView = forwardRef<
 
       try {
         if (cell.language === 'python') {
-          const res = await executePythonSnippet(liveSource);
+          const activeParams = paramsOverride ?? cell.paramValues;
+          const res = await executePythonSnippet(liveSource, activeParams);
           setVariables(res.vars);
           setCells((prev) =>
             prev.map((item) =>
@@ -1554,14 +1602,19 @@ export const TerminalCodeLabView = forwardRef<
                     outputs: res.outputs,
                     lastExecutedSource: liveSource,
                     durationMs: res.durationMs,
+                    paramValues: activeParams ?? item.paramValues,
                   }
                 : item,
             ),
           );
+          const busTag =
+            res.savedBusTables && res.savedBusTables.length > 0
+              ? ` · 总线已写入 ${res.savedBusTables.join(', ')}`
+              : '';
           onStatusChange?.(
             res.ok ? 'ready' : 'error',
             res.ok
-              ? `PY [${runNumber}] · ${formatDurationCompact(res.durationMs)}`
+              ? `PY [${runNumber}] · ${formatDurationCompact(res.durationMs)}${busTag}`
               : 'Python 运行出错',
           );
         } else if (cell.language === 'r') {
@@ -2523,6 +2576,26 @@ export const TerminalCodeLabView = forwardRef<
   const handleChangeSqlPage = useCallback(
     (cellId: string, nextPage: number) => {
       void runCellById(cellId, false, nextPage);
+    },
+    [runCellById],
+  );
+
+  const handleChangeCellParams = useCallback(
+    (
+      cellId: string,
+      nextParams: Record<string, DataScalarValue>,
+      autoRun: boolean,
+    ) => {
+      setCells((prev) => {
+        const updated = prev.map((item) =>
+          item.id === cellId ? { ...item, paramValues: nextParams } : item,
+        );
+        cellsRef.current = updated;
+        return updated;
+      });
+      if (autoRun) {
+        void runCellById(cellId, false, undefined, nextParams);
+      }
     },
     [runCellById],
   );
@@ -5058,6 +5131,8 @@ export const TerminalCodeLabView = forwardRef<
                           onCursorLineChange={handleCursorLineChange}
                           onClearOutputs={handleClearCellOutputs}
                           onZoomImage={setZoomedImageSrc}
+                          onChangeCellParams={handleChangeCellParams}
+                          onInspectBusVar={setInspectedBusVar}
                           onPinOutput={(cellId) => {
                             setPinnedCellId((current) =>
                               current === cellId ? null : cellId,
@@ -5435,6 +5510,8 @@ export const TerminalCodeLabView = forwardRef<
                                 onCursorLineChange={handleCursorLineChange}
                                 onClearOutputs={handleClearCellOutputs}
                                 onZoomImage={setZoomedImageSrc}
+                                onChangeCellParams={handleChangeCellParams}
+                                onInspectBusVar={setInspectedBusVar}
                                 onPinOutput={(cellId) => {
                                   setPinnedCellId((current) =>
                                     current === cellId ? null : cellId,
@@ -5546,8 +5623,11 @@ export const TerminalCodeLabView = forwardRef<
                       durationMs={pinnedCell.durationMs}
                       stage={pinnedCell.stage}
                       theme={theme}
+                      cellParams={pinnedCell.paramValues}
                       onClearOutputs={handleClearCellOutputs}
                       onZoomImage={setZoomedImageSrc}
+                      onChangeCellParams={handleChangeCellParams}
+                      onInspectBusVar={setInspectedBusVar}
                       stale={Boolean(
                         pinnedCell.lastExecutedSource !== undefined &&
                         pinnedCell.lastExecutedSource !== pinnedCell.source,
@@ -5617,8 +5697,11 @@ export const TerminalCodeLabView = forwardRef<
                 durationMs={pinnedCell.durationMs}
                 stage={pinnedCell.stage}
                 theme={theme}
+                cellParams={pinnedCell.paramValues}
                 onClearOutputs={handleClearCellOutputs}
                 onZoomImage={setZoomedImageSrc}
+                onChangeCellParams={handleChangeCellParams}
+                onInspectBusVar={setInspectedBusVar}
                 stale={Boolean(
                   pinnedCell.lastExecutedSource !== undefined &&
                   pinnedCell.lastExecutedSource !== pinnedCell.source,
@@ -6189,6 +6272,14 @@ export const TerminalCodeLabView = forwardRef<
                   <button
                     type="button"
                     className="codelab-float-btn"
+                    onClick={() => setInspectedBusVar('__bus__')}
+                    title="查看当前会话的共享 Parquet/CSV 数据总线表（SQL 与 Python 互通）"
+                  >
+                    <span>共享总线表</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="codelab-float-btn"
                     onClick={() => void handleResetPythonKernel()}
                     title="清空并重置 Python 内核变量"
                   >
@@ -6317,6 +6408,17 @@ export const TerminalCodeLabView = forwardRef<
           </div>
         )}
       </section>
+
+      {/* Bus Dataset Variable Inspector Modal (P2) */}
+      {inspectedBusVar && (
+        <BusDatasetInspectorModal
+          initialVarName={inspectedBusVar}
+          pythonPath={
+            selectedPyRuntime !== 'pyodide' ? selectedPyRuntime : null
+          }
+          onClose={() => setInspectedBusVar(null)}
+        />
+      )}
 
       {/* Institutional Chart Lightbox */}
       {zoomedImageSrc && (
