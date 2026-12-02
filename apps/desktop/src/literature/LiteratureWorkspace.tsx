@@ -6,6 +6,13 @@ import React, {
   useState,
 } from 'react';
 import { literatureApi } from './literature-api';
+import PaperDiscoveryView, {
+  isPaperDiscoveryQueryTooLong,
+} from './PaperDiscoveryView';
+import type {
+  PaperDiscoveryOperation,
+  PaperDiscoverySearch,
+} from './PaperDiscoveryView';
 import type {
   LiteratureOverview,
   PaperFilter,
@@ -21,7 +28,6 @@ import {
   RailFolderIcon,
   RailInboxIcon,
   RailPlusIcon,
-  RailSparklesIcon,
   RailStarIcon,
   RailTagIcon,
   SidebarCollapseButton,
@@ -104,6 +110,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     }
   });
   const [loading, setLoading] = useState(false);
+  const listRequest = useRef(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Filters
@@ -156,18 +163,21 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   // Copy notice toast
   const [copyNotice, setCopyNotice] = useState<string | null>(null);
 
-  // AI Paper Discovery State
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const explorationOpener = useRef<HTMLElement | null>(null);
+  const [exploring, setExploring] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
-  const [aiSearching, setAiSearching] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiSearch, setAiSearch] = useState<PaperDiscoverySearch>({
+    status: 'idle',
+  });
   const [aiResults, setAiResults] = useState<LiteratureSearchResult[]>([]);
   const [selectedAiIndices, setSelectedAiIndices] = useState<Set<number>>(
     new Set(),
   );
-  const [aiBatchImporting, setAiBatchImporting] = useState(false);
-  const [expandedAiAbstractIndex, setExpandedAiAbstractIndex] = useState<
-    number | null
-  >(null);
+  const [aiImportError, setAiImportError] = useState<string | null>(null);
+  const [aiOperation, setAiOperation] =
+    useState<PaperDiscoveryOperation | null>(null);
+  const aiOperationRef = useRef<PaperDiscoveryOperation | null>(null);
 
   const showToast = (text: string) => {
     setCopyNotice(text);
@@ -186,34 +196,43 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     }
   }, []);
 
-  const loadPapers = useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const filter: PaperFilter = {
-        query: searchQuery.trim() || undefined,
-        collectionId: activeCollectionId || undefined,
-        tag: activeTag || undefined,
-        readStatus: statusFilter,
-        sortBy,
-        sortOrder: sortBy === 'title' ? 'asc' : 'desc',
-      };
-      const list = await literatureApi.list(filter);
-      setPapers(list);
-      if (list.length > 0) {
-        setSelectedPaperId((prev) => {
-          if (prev && list.some((p) => p.id === prev)) return prev;
-          return list[0].id;
-        });
-      } else {
-        setSelectedPaperId(null);
+  const loadPapers = useCallback(
+    async (background = false) => {
+      const request = ++listRequest.current;
+      if (!background) setLoading(true);
+      setErrorMsg(null);
+      try {
+        const filter: PaperFilter = {
+          query: searchQuery.trim() || undefined,
+          collectionId: activeCollectionId || undefined,
+          tag: activeTag || undefined,
+          readStatus: statusFilter,
+          sortBy,
+          sortOrder: sortBy === 'title' ? 'asc' : 'desc',
+        };
+        const list = await literatureApi.list(filter);
+        if (request !== listRequest.current) return;
+        setPapers(list);
+        if (list.length > 0) {
+          setSelectedPaperId((prev) => {
+            if (prev && list.some((p) => p.id === prev)) return prev;
+            return list[0].id;
+          });
+        } else {
+          setSelectedPaperId(null);
+        }
+      } catch (e: any) {
+        if (request === listRequest.current)
+          setErrorMsg(e?.toString() || '加载文献列表失败');
+      } finally {
+        if (request === listRequest.current) setLoading(false);
       }
-    } catch (e: any) {
-      setErrorMsg(e?.toString() || '加载文献列表失败');
-    } finally {
-      setLoading(false);
-    }
-  }, [searchQuery, activeCollectionId, activeTag, statusFilter, sortBy]);
+    },
+    [searchQuery, activeCollectionId, activeTag, statusFilter, sortBy],
+  );
+
+  const latestListLoad = useRef(loadPapers);
+  latestListLoad.current = loadPapers;
 
   useEffect(() => {
     loadOverview();
@@ -432,7 +451,6 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     });
   }, []);
 
-  const aiPromptInputRef = useRef<HTMLTextAreaElement>(null);
   useSidebarCollapseShortcut(toggleSidebarCollapsed, !readerPaper);
 
   const handleReaderStarted = useCallback(
@@ -573,154 +591,242 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     }
   };
 
-  const handleAiDiscover = async () => {
-    const prompt = aiPrompt.trim();
-    if (!prompt) return;
-    setAiSearching(true);
-    setAiError(null);
+  const openExploration = (opener?: HTMLElement) => {
+    if (exploring) {
+      workspaceRef.current
+        ?.querySelector<HTMLTextAreaElement>('.lit-discovery-form textarea')
+        ?.focus();
+      return;
+    }
+    explorationOpener.current =
+      opener ??
+      workspaceRef.current
+        ?.querySelector('.lit-discovery-rail-text')
+        ?.closest('button') ??
+      null;
+    setExploring(true);
+  };
+
+  const returnToLibrary = () => {
+    setExploring(false);
+    requestAnimationFrame(() => {
+      const opener = explorationOpener.current;
+      if (opener?.isConnected && opener.getClientRects().length) {
+        opener.focus();
+      } else {
+        const entries = workspaceRef.current?.querySelectorAll<HTMLElement>(
+          '[data-paper-discovery-entry], button:has(.lit-discovery-rail-text), .lit-search-input',
+        );
+        Array.from(entries ?? [])
+          .find((entry) => entry.getClientRects().length)
+          ?.focus();
+      }
+    });
+  };
+
+  const openLibraryList = () => {
+    if (!exploring) return;
+    setExploring(false);
+    setCompactPane('list');
+  };
+
+  const beginAiOperation = (operation: PaperDiscoveryOperation) => {
+    if (aiOperationRef.current !== null) return false;
+    aiOperationRef.current = operation;
+    setAiOperation(operation);
+    setAiImportError(null);
+    return true;
+  };
+
+  const finishAiOperation = () => {
+    aiOperationRef.current = null;
+    setAiOperation(null);
+  };
+
+  const handleAiDiscover = async (query: string) => {
+    const prompt = query.trim();
+    if (
+      !prompt ||
+      isPaperDiscoveryQueryTooLong(prompt) ||
+      !beginAiOperation('search')
+    )
+      return;
+    setAiSearch({ status: 'searching', query: prompt });
     setAiResults([]);
     setSelectedAiIndices(new Set());
-    setExpandedAiAbstractIndex(null);
     try {
       const results = await literatureApi.aiDiscover(prompt);
       setAiResults(results);
-      if (results.length === 0) {
-        setAiError('未检索到匹配的学术论文，请尝试调整研究主题或关键词。');
-      } else {
-        const unaddedIndices = new Set<number>();
-        results.forEach((r, idx) => {
-          if (!r.existingPaperId) unaddedIndices.add(idx);
-        });
-        setSelectedAiIndices(unaddedIndices);
-      }
-    } catch (err: unknown) {
-      setAiError(
-        err instanceof Error
-          ? err.message
-          : String(err) || 'AI 检索失败，请检查网络或模型设置。',
-      );
+      setAiSearch({ status: 'complete', query: prompt });
+    } catch (error) {
+      setAiSearch({
+        status: 'error',
+        query: prompt,
+        message:
+          error instanceof Error
+            ? error.message
+            : String(error ?? '请检查模型设置与网络连接。'),
+      });
     } finally {
-      setAiSearching(false);
+      finishAiOperation();
     }
   };
 
+  const clearAiResults = () => {
+    if (aiOperationRef.current !== null) return;
+    setAiSearch({ status: 'idle' });
+    setAiResults([]);
+    setSelectedAiIndices(new Set());
+    setAiImportError(null);
+  };
+
   const handleToggleSelectAiResult = (index: number) => {
-    setSelectedAiIndices((prev) => {
-      const next = new Set(prev);
-      if (next.has(index)) {
-        next.delete(index);
-      } else {
-        next.add(index);
-      }
+    const result = aiResults[index];
+    if (aiOperationRef.current !== null || !result || result.existingPaperId)
+      return;
+    setSelectedAiIndices((current) => {
+      const next = new Set(current);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
       return next;
     });
   };
 
   const handleToggleSelectAllAiResults = () => {
-    const unaddedIndices = aiResults
-      .map((r, i) => (!r.existingPaperId ? i : -1))
-      .filter((i) => i >= 0);
-    if (selectedAiIndices.size === unaddedIndices.length) {
-      setSelectedAiIndices(new Set());
-    } else {
-      setSelectedAiIndices(new Set(unaddedIndices));
-    }
+    if (aiOperationRef.current !== null) return;
+    const unadded = aiResults.flatMap((result, index) =>
+      result.existingPaperId ? [] : [index],
+    );
+    setSelectedAiIndices((current) =>
+      current.size === unadded.length ? new Set() : new Set(unadded),
+    );
   };
 
-  const handleImportSingleAiResult = async (
-    result: LiteratureSearchResult,
-    index: number,
-  ) => {
-    if (result.existingPaperId) {
-      await handleOpenDiscoveredPaper(result);
-      return;
+  const registerAddedAiPaper = (index: number, saved: PaperItem) => {
+    setAiResults((current) =>
+      current.map((result, position) =>
+        position === index ? { ...result, existingPaperId: saved.id } : result,
+      ),
+    );
+    setSelectedAiIndices((current) => {
+      const next = new Set(current);
+      next.delete(index);
+      return next;
+    });
+  };
+
+  const saveAiResult = (result: LiteratureSearchResult) =>
+    literatureApi.save({
+      ...result.paper,
+      collectionIds: activeCollectionId ? [activeCollectionId] : undefined,
+    });
+
+  const showAiPaperInLibrary = (paper: PaperItem) => {
+    if (!papers.some((item) => item.id === paper.id)) {
+      setSearchQuery('');
+      setActiveTag(null);
+      setStatusFilter('all');
+      if (
+        activeCollectionId &&
+        !paper.collectionIds.includes(activeCollectionId)
+      )
+        setActiveCollectionId(null);
     }
+    setPapers((current) =>
+      current.some((item) => item.id === paper.id)
+        ? current
+        : [paper, ...current],
+    );
+    setSelectedPaperId(paper.id);
+    selectedRef.current = paper.id;
+    setCompactPane('detail');
+    setExploring(false);
+  };
+
+  const handleImportSingleAiResult = async (index: number, read: boolean) => {
+    const result = aiResults[index];
+    if (!result || result.existingPaperId || !beginAiOperation(index)) return;
     try {
-      const saved = await literatureApi.save({
-        ...result.paper,
-        collectionIds: activeCollectionId ? [activeCollectionId] : undefined,
-      });
-      setPapers((current) => [
-        saved,
-        ...current.filter((p) => p.id !== saved.id),
-      ]);
-      setSelectedPaperId(saved.id);
-      selectedRef.current = saved.id;
-      setCompactPane('detail');
-      setAiResults((prev) =>
-        prev.map((item, i) =>
-          i === index ? { ...item, existingPaperId: saved.id } : item,
-        ),
-      );
-      setSelectedAiIndices((prev) => {
-        const next = new Set(prev);
-        next.delete(index);
-        return next;
-      });
-      if (result.source.toLowerCase() === 'arxiv' || result.pdfUrl) {
-        void acquireAndRead(saved);
-      }
-      showToast(`已添加《${saved.title}》到文献库。`);
+      const saved = await saveAiResult(result);
+      registerAddedAiPaper(index, saved);
+      showToast('已加入文献库。');
       void loadOverview();
-    } catch (err: unknown) {
-      setAiError(
-        err instanceof Error ? err.message : String(err) || '添加文献失败。',
+      if (read) {
+        showAiPaperInLibrary(saved);
+        void acquireAndRead(saved);
+      } else {
+        void latestListLoad.current(true);
+      }
+    } catch (error) {
+      setAiImportError(
+        '加入文献库失败。' +
+          (error instanceof Error ? error.message : String(error ?? '')),
       );
+    } finally {
+      finishAiOperation();
     }
   };
 
   const handleBatchImportAiResults = async () => {
-    const indices = Array.from(selectedAiIndices);
-    if (indices.length === 0) return;
-    setAiBatchImporting(true);
-    let successCount = 0;
+    const indices = Array.from(selectedAiIndices).filter(
+      (index) => aiResults[index] && !aiResults[index].existingPaperId,
+    );
+    if (!indices.length || !beginAiOperation('batch')) return;
+    let added = 0;
     try {
-      for (const idx of indices) {
-        const result = aiResults[idx];
-        if (!result || result.existingPaperId) continue;
+      for (const index of indices) {
+        const result = aiResults[index];
         try {
-          const saved = await literatureApi.save({
-            ...result.paper,
-            collectionIds: activeCollectionId
-              ? [activeCollectionId]
-              : undefined,
-          });
-          setPapers((current) => [
-            saved,
-            ...current.filter((p) => p.id !== saved.id),
-          ]);
-          setAiResults((prev) =>
-            prev.map((item, i) =>
-              i === idx ? { ...item, existingPaperId: saved.id } : item,
-            ),
-          );
-          if (result.source.toLowerCase() === 'arxiv' || result.pdfUrl) {
+          const saved = await saveAiResult(result);
+          registerAddedAiPaper(index, saved);
+          if (result.source === 'arXiv' || result.pdfUrl) {
             void literatureApi.acquirePdf(saved.id).catch(() => undefined);
           }
-          successCount++;
+          added += 1;
         } catch {
-          // continue
+          // Retain this selection so it can be retried after the rest of the batch.
         }
       }
-      setSelectedAiIndices(new Set());
-      showToast(`成功导入 ${successCount} 篇文献！`);
-      void loadOverview();
+      if (added) {
+        showToast('已加入 ' + added + ' 篇论文。');
+        void loadOverview();
+        void latestListLoad.current(true);
+      }
+      if (added !== indices.length)
+        setAiImportError(
+          '已加入 ' +
+            added +
+            ' 篇，' +
+            (indices.length - added) +
+            ' 篇加入失败。失败条目仍保持选中，可再次提交。',
+        );
     } finally {
-      setAiBatchImporting(false);
+      finishAiOperation();
     }
   };
 
-  const handleJumpToExistingPaper = async (paperId: string) => {
-    const existing =
-      papers.find((p) => p.id === paperId) ||
-      (await literatureApi.get(paperId));
-    if (existing) {
-      if (!papers.some((p) => p.id === existing.id)) {
-        setPapers((current) => [existing, ...current]);
+  const handleOpenAiResult = async (index: number) => {
+    const id = aiResults[index]?.existingPaperId;
+    if (!id || !beginAiOperation(index)) return;
+    try {
+      const existing = await literatureApi.get(id);
+      if (existing) {
+        showAiPaperInLibrary(existing);
+      } else {
+        setAiResults((current) =>
+          current.map((result, position) =>
+            position === index ? { ...result, existingPaperId: null } : result,
+          ),
+        );
+        setAiImportError('该论文已从文献库移除，可以重新加入。');
       }
-      setSelectedPaperId(existing.id);
-      selectedRef.current = existing.id;
-      setCompactPane('detail');
+    } catch (error) {
+      setAiImportError(
+        '打开文献失败。' +
+          (error instanceof Error ? error.message : String(error ?? '')),
+      );
+    } finally {
+      finishAiOperation();
     }
   };
 
@@ -748,7 +854,11 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   // Render
   // ---------------------------------------------------------------------------
   return (
-    <div className="literature-workspace" data-compact-pane={compactPane}>
+    <div
+      className="literature-workspace"
+      ref={workspaceRef}
+      data-compact-pane={exploring ? 'list' : compactPane}
+    >
       {/* -------------------------------------------------------------------- */}
       {/* Left Sidebar                                                         */}
       {/* -------------------------------------------------------------------- */}
@@ -776,11 +886,13 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                     key: 'all',
                     label: `全部文献 (${overview?.totalPapers || 0})`,
                     active:
+                      !exploring &&
                       statusFilter === 'all' &&
                       !activeCollectionId &&
                       !activeTag,
                     icon: <RailBookIcon />,
                     onClick: () => {
+                      openLibraryList();
                       setStatusFilter('all');
                       setActiveCollectionId(null);
                       setActiveTag(null);
@@ -789,10 +901,11 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                   {
                     key: 'unread',
                     label: `未读 (${overview?.unreadCount || 0})`,
-                    active: statusFilter === 'unread',
+                    active: !exploring && statusFilter === 'unread',
                     icon: <RailInboxIcon />,
                     dot: (overview?.unreadCount || 0) > 0,
                     onClick: () => {
+                      openLibraryList();
                       setStatusFilter('unread');
                       setActiveCollectionId(null);
                       setActiveTag(null);
@@ -801,9 +914,10 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                   {
                     key: 'reading',
                     label: `在读 (${overview?.readingCount || 0})`,
-                    active: statusFilter === 'reading',
+                    active: !exploring && statusFilter === 'reading',
                     icon: <RailBookOpenIcon />,
                     onClick: () => {
+                      openLibraryList();
                       setStatusFilter('reading');
                       setActiveCollectionId(null);
                       setActiveTag(null);
@@ -812,13 +926,14 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                   {
                     key: 'completed',
                     label: `已读 (${overview?.completedCount || 0})`,
-                    active: statusFilter === 'completed',
+                    active: !exploring && statusFilter === 'completed',
                     icon: (
                       <RailCheckCircleIcon
                         filled={statusFilter === 'completed'}
                       />
                     ),
                     onClick: () => {
+                      openLibraryList();
                       setStatusFilter('completed');
                       setActiveCollectionId(null);
                       setActiveTag(null);
@@ -827,9 +942,10 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                   {
                     key: 'starred',
                     label: `星标文献 (${overview?.starredCount || 0})`,
-                    active: statusFilter === 'starred',
+                    active: !exploring && statusFilter === 'starred',
                     icon: <RailStarIcon filled={statusFilter === 'starred'} />,
                     onClick: () => {
+                      openLibraryList();
                       setStatusFilter('starred');
                       setActiveCollectionId(null);
                       setActiveTag(null);
@@ -842,13 +958,14 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                 items: (overview?.collections ?? []).map((col) => ({
                   key: `col:${col.id}`,
                   label: `${col.name} (${col.paperCount})`,
-                  active: activeCollectionId === col.id,
+                  active: !exploring && activeCollectionId === col.id,
                   thumb: {
                     name: col.name,
                     shape: 'square' as const,
                     tone: 'index' as const,
                   },
                   onClick: () => {
+                    openLibraryList();
                     setActiveCollectionId(col.id);
                     setActiveTag(null);
                     setStatusFilter('all');
@@ -863,7 +980,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                         {
                           key: 'tags',
                           label: `标签筛选 (${overview.allTags.length})`,
-                          active: Boolean(activeTag),
+                          active: !exploring && Boolean(activeTag),
                           icon: <RailTagIcon />,
                           onClick: () => {
                             setSidebarCollapsed(false);
@@ -875,15 +992,16 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                   {
                     key: 'ai-discover',
                     label: 'AI 论文探索',
-                    active: aiResults.length > 0,
-                    icon: <RailSparklesIcon />,
-                    onClick: () => {
-                      setSidebarCollapsed(false);
-                      writeLiteratureSidebarCollapsed(false);
-                      window.requestAnimationFrame(() =>
-                        aiPromptInputRef.current?.focus(),
-                      );
-                    },
+                    active: exploring,
+                    icon: (
+                      <span
+                        className="lit-discovery-rail-text"
+                        aria-hidden="true"
+                      >
+                        AI
+                      </span>
+                    ),
+                    onClick: () => openExploration(),
                   },
                 ],
               },
@@ -900,6 +1018,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                 label: 'DOI / arXiv 检索添加',
                 icon: <RailPlusIcon />,
                 onClick: () => {
+                  openLibraryList();
                   setFetchMode('identifier');
                   setShowFetchModal(true);
                 },
@@ -922,17 +1041,32 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
           </div>
 
           <div className="lit-sidebar-scroll" id="literature-sidebar-scroll">
+            <div className="lit-nav-section lit-discovery-nav">
+              <button
+                type="button"
+                className={'lit-nav-item' + (exploring ? ' is-active' : '')}
+                aria-current={exploring ? 'page' : undefined}
+                data-paper-discovery-entry="sidebar"
+                onClick={(event) => openExploration(event.currentTarget)}
+              >
+                <span className="lit-nav-name">AI 论文探索</span>
+              </button>
+            </div>
             {/* Main categories */}
             <div className="lit-nav-section">
               <div className="lit-section-label">分类</div>
               <button
                 type="button"
                 className={`lit-nav-item ${
-                  statusFilter === 'all' && !activeCollectionId && !activeTag
+                  !exploring &&
+                  statusFilter === 'all' &&
+                  !activeCollectionId &&
+                  !activeTag
                     ? 'is-active'
                     : ''
                 }`}
                 onClick={() => {
+                  openLibraryList();
                   setStatusFilter('all');
                   setActiveCollectionId(null);
                   setActiveTag(null);
@@ -946,8 +1080,9 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
 
               <button
                 type="button"
-                className={`lit-nav-item ${statusFilter === 'unread' ? 'is-active' : ''}`}
+                className={`lit-nav-item ${!exploring && statusFilter === 'unread' ? 'is-active' : ''}`}
                 onClick={() => {
+                  openLibraryList();
                   setStatusFilter('unread');
                   setActiveCollectionId(null);
                   setActiveTag(null);
@@ -961,8 +1096,9 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
 
               <button
                 type="button"
-                className={`lit-nav-item ${statusFilter === 'reading' ? 'is-active' : ''}`}
+                className={`lit-nav-item ${!exploring && statusFilter === 'reading' ? 'is-active' : ''}`}
                 onClick={() => {
+                  openLibraryList();
                   setStatusFilter('reading');
                   setActiveCollectionId(null);
                   setActiveTag(null);
@@ -976,8 +1112,9 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
 
               <button
                 type="button"
-                className={`lit-nav-item ${statusFilter === 'completed' ? 'is-active' : ''}`}
+                className={`lit-nav-item ${!exploring && statusFilter === 'completed' ? 'is-active' : ''}`}
                 onClick={() => {
+                  openLibraryList();
                   setStatusFilter('completed');
                   setActiveCollectionId(null);
                   setActiveTag(null);
@@ -991,8 +1128,9 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
 
               <button
                 type="button"
-                className={`lit-nav-item ${statusFilter === 'starred' ? 'is-active' : ''}`}
+                className={`lit-nav-item ${!exploring && statusFilter === 'starred' ? 'is-active' : ''}`}
                 onClick={() => {
+                  openLibraryList();
                   setStatusFilter('starred');
                   setActiveCollectionId(null);
                   setActiveTag(null);
@@ -1024,9 +1162,12 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                     key={col.id}
                     type="button"
                     className={`lit-nav-item ${
-                      activeCollectionId === col.id ? 'is-active' : ''
+                      !exploring && activeCollectionId === col.id
+                        ? 'is-active'
+                        : ''
                     }`}
                     onClick={() => {
+                      openLibraryList();
                       setActiveCollectionId(col.id);
                       setActiveTag(null);
                       setStatusFilter('all');
@@ -1049,8 +1190,9 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                   {overview.allTags.slice(0, 16).map((t) => (
                     <span
                       key={t.name}
-                      className={`lit-tag-pill ${activeTag === t.name ? 'is-active' : ''}`}
+                      className={`lit-tag-pill ${!exploring && activeTag === t.name ? 'is-active' : ''}`}
                       onClick={() => {
+                        openLibraryList();
                         setActiveTag((prev) =>
                           prev === t.name ? null : t.name,
                         );
@@ -1062,231 +1204,6 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                 </div>
               </div>
             )}
-
-            {/* AI Literature Discovery Section */}
-            <div className="lit-nav-section lit-ai-section">
-              <div className="lit-section-label lit-ai-section-label">
-                <span className="lit-ai-badge">✨ AI 论文探索</span>
-                {aiResults.length > 0 && (
-                  <button
-                    type="button"
-                    className="lit-section-btn"
-                    title="清空搜索结果"
-                    onClick={() => {
-                      setAiResults([]);
-                      setSelectedAiIndices(new Set());
-                      setAiError(null);
-                    }}
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-
-              <div className="lit-ai-input-wrap">
-                <textarea
-                  ref={aiPromptInputRef}
-                  className="lit-ai-prompt-input"
-                  placeholder="描述研究课题或需求，如：大模型长文本外推代表作..."
-                  value={aiPrompt}
-                  onChange={(e) => setAiPrompt(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void handleAiDiscover();
-                    }
-                  }}
-                  rows={2}
-                />
-                <button
-                  type="button"
-                  className="lit-ai-submit-btn"
-                  onClick={() => void handleAiDiscover()}
-                  disabled={aiSearching || !aiPrompt.trim()}
-                >
-                  {aiSearching ? '检索中…' : '🔍 检索'}
-                </button>
-              </div>
-
-              {/* Topic inspiration pills */}
-              {!aiResults.length && !aiSearching && (
-                <div className="lit-ai-pills">
-                  {[
-                    '长文本LLM',
-                    '多模态扩散',
-                    '代码Agent',
-                    '时序Transformer',
-                  ].map((topic) => (
-                    <button
-                      key={topic}
-                      type="button"
-                      className="lit-ai-pill"
-                      onClick={() => {
-                        setAiPrompt(topic);
-                      }}
-                    >
-                      {topic}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Status / Loading */}
-              {aiSearching && (
-                <div className="lit-ai-loading">
-                  <span className="lit-ai-spinner" aria-hidden="true" />
-                  <span>AI 正在分析主题并检索学术库…</span>
-                </div>
-              )}
-
-              {/* Error notice */}
-              {aiError && (
-                <div className="lit-ai-error" role="alert">
-                  {aiError}
-                </div>
-              )}
-
-              {/* Results count & batch toolbar */}
-              {aiResults.length > 0 && (
-                <div className="lit-ai-results-header">
-                  <span className="lit-ai-count">
-                    找到 {aiResults.length} 篇相关论文
-                  </span>
-                  <div className="lit-ai-batch-actions">
-                    <button
-                      type="button"
-                      className="lit-ai-link-btn"
-                      onClick={handleToggleSelectAllAiResults}
-                    >
-                      {selectedAiIndices.size ===
-                      aiResults.filter((r) => !r.existingPaperId).length
-                        ? '取消'
-                        : '全选'}
-                    </button>
-                    <button
-                      type="button"
-                      className="lit-ai-import-btn"
-                      disabled={
-                        selectedAiIndices.size === 0 || aiBatchImporting
-                      }
-                      onClick={() => void handleBatchImportAiResults()}
-                    >
-                      {aiBatchImporting
-                        ? '导入中…'
-                        : `导入 (${selectedAiIndices.size})`}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Results list */}
-              {aiResults.length > 0 && (
-                <div className="lit-ai-cards-list">
-                  {aiResults.map((result, idx) => (
-                    <div
-                      key={`${result.paper.arxivId || result.paper.doi || result.paper.title}-${idx}`}
-                      className={`lit-ai-card ${
-                        selectedAiIndices.has(idx) ? 'is-selected' : ''
-                      } ${result.existingPaperId ? 'is-existing-card' : ''}`}
-                    >
-                      <div className="lit-ai-card-top">
-                        <input
-                          type="checkbox"
-                          checked={selectedAiIndices.has(idx)}
-                          onChange={() => handleToggleSelectAiResult(idx)}
-                          disabled={!!result.existingPaperId}
-                          aria-label={`选择论文 ${result.paper.title}`}
-                        />
-                        <div
-                          className="lit-ai-card-title"
-                          title={result.paper.title}
-                          onClick={() =>
-                            setExpandedAiAbstractIndex((prev) =>
-                              prev === idx ? null : idx,
-                            )
-                          }
-                        >
-                          {result.paper.title}
-                        </div>
-                      </div>
-
-                      <div className="lit-ai-card-meta">
-                        <span className="lit-ai-card-authors">
-                          {result.paper.authors.slice(0, 2).join(', ')}
-                          {result.paper.authors.length > 2 ? ' 等' : ''}
-                        </span>
-                        {result.paper.year && (
-                          <span> · {result.paper.year}</span>
-                        )}
-                        <span className="lit-ai-card-source">
-                          {result.source}
-                        </span>
-                        {result.pdfUrl && (
-                          <span
-                            className="lit-ai-pdf-tag"
-                            title="官方 PDF 可下载"
-                          >
-                            PDF
-                          </span>
-                        )}
-                      </div>
-
-                      {result.aiRecommendation && (
-                        <div className="lit-ai-card-reason">
-                          💡 {result.aiRecommendation}
-                        </div>
-                      )}
-
-                      {expandedAiAbstractIndex === idx &&
-                        result.paper.abstractText && (
-                          <div className="lit-ai-card-abstract">
-                            {result.paper.abstractText}
-                          </div>
-                        )}
-
-                      <div className="lit-ai-card-actions">
-                        {result.existingPaperId ? (
-                          <button
-                            type="button"
-                            className="lit-ai-card-btn is-existing"
-                            onClick={() =>
-                              void handleJumpToExistingPaper(
-                                result.existingPaperId!,
-                              )
-                            }
-                          >
-                            已在库中（定位）
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="lit-ai-card-btn is-add"
-                            onClick={() =>
-                              void handleImportSingleAiResult(result, idx)
-                            }
-                          >
-                            + 添加至文献库
-                          </button>
-                        )}
-                        {result.paper.abstractText && (
-                          <button
-                            type="button"
-                            className="lit-ai-card-toggle-abs"
-                            onClick={() =>
-                              setExpandedAiAbstractIndex((prev) =>
-                                prev === idx ? null : idx,
-                              )
-                            }
-                          >
-                            {expandedAiAbstractIndex === idx ? '收起' : '摘要'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
         </aside>
       )}
@@ -1294,20 +1211,48 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       {/* -------------------------------------------------------------------- */}
       {/* Center Main List                                                     */}
       {/* -------------------------------------------------------------------- */}
-      <main className="lit-main">
+      {exploring && (
+        <PaperDiscoveryView
+          draft={aiPrompt}
+          search={aiSearch}
+          results={aiResults}
+          selected={selectedAiIndices}
+          operation={aiOperation}
+          importError={aiImportError}
+          onDraftChange={setAiPrompt}
+          onSearch={(query) => void handleAiDiscover(query)}
+          onClear={clearAiResults}
+          onBack={returnToLibrary}
+          onToggle={handleToggleSelectAiResult}
+          onToggleAll={handleToggleSelectAllAiResults}
+          onImportSelected={() => void handleBatchImportAiResults()}
+          onOpen={(index) => void handleOpenAiResult(index)}
+          onAdd={(index, read) => void handleImportSingleAiResult(index, read)}
+        />
+      )}
+      <main className="lit-main lit-library-main" hidden={exploring}>
         {/* Toolbar */}
         <div className="lit-toolbar">
           <div className="lit-search-wrap">
             <input
               type="text"
               className="lit-search-input"
-              placeholder="搜索标题、作者、CiteKey、摘要、期刊..."
+              placeholder="搜索文献库的标题、作者或期刊"
+              aria-label="搜索本地文献库"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
 
           <div className="lit-toolbar-actions">
+            <button
+              type="button"
+              className="lit-btn"
+              data-paper-discovery-entry="toolbar"
+              onClick={(event) => openExploration(event.currentTarget)}
+            >
+              AI 论文探索
+            </button>
             <select
               className="lit-select"
               value={sortBy}
@@ -1483,7 +1428,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
       {/* Right Inspector                                                      */}
       {/* -------------------------------------------------------------------- */}
       {selectedPaper && (
-        <aside className="lit-inspector">
+        <aside className="lit-inspector" hidden={exploring}>
           <div className="lit-inspector-head">
             <button
               type="button"
