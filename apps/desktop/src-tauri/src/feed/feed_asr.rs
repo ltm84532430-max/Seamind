@@ -408,6 +408,22 @@ fn read_cues(path: &Path) -> Vec<StoredCue> {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
+pub(crate) fn remove_cached_article_audio(
+    app: &AppHandle,
+    article_id: &str,
+    audio_url: Option<&str>,
+) {
+    let audio_str = audio_url.unwrap_or("");
+    let key = cache_key(Some(article_id), audio_str);
+    if let Ok(audio_dir) = audio_cache_dir(app) {
+        let _ = fs::remove_file(audio_dir.join(format!("{key}.wav")));
+        let _ = fs::remove_file(audio_dir.join(format!("{key}.partial.wav")));
+    }
+    if let Ok(cue_path) = cue_store_path(app, &key) {
+        let _ = fs::remove_file(cue_path);
+    }
+}
+
 fn write_cues(path: &Path, cues: &[StoredCue]) {
     if let Ok(text) = serde_json::to_string(cues) {
         let _ = fs::write(path, text);

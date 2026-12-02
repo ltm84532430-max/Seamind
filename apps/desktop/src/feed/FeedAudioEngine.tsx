@@ -9,6 +9,7 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { feedApi } from './feed-api';
 import {
   useGlobalMedia,
   type MediaProgressSnapshot,
@@ -732,7 +733,12 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
         onLoadedMetadata={handleLoadedMetadata}
         onEnded={() => {
           const current = articleRef.current;
-          if (current) resumeMapRef.current.delete(current.id);
+          if (current) {
+            resumeMapRef.current.delete(current.id);
+            void feedApi
+              .markEngaged(current.id)
+              .catch((error) => console.error('记录播客完播失败：', error));
+          }
           setIsPlaying(false);
           media.updateMeta('podcast', { status: 'ended' });
         }}

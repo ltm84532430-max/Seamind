@@ -1,190 +1,323 @@
-import React from 'react';
-import type { FeedArticle } from './types';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import type { UIEvent } from 'react';
+import { RailStarIcon } from '../components/WorkspaceSidebarRail';
+import { hasFeedCover } from './feed-home-model';
+import type { ArticleFilter, FeedArticle, FeedChannel } from './types';
+import './feed-article-list.css';
+
+type SortOrder = NonNullable<ArticleFilter['sortOrder']>;
+type FilterMode = 'all' | 'unread' | 'starred' | 'audio';
+
+const filters: { id: FilterMode; label: string }[] = [
+  { id: 'all', label: '全部' },
+  { id: 'unread', label: '未读' },
+  { id: 'starred', label: '星标' },
+  { id: 'audio', label: '音频' },
+];
 
 interface FeedArticleListProps {
   articles: FeedArticle[];
+  sources?: Pick<FeedChannel, 'id' | 'icon'>[];
+  scopeKey: string;
+  markReadScope: string;
   selectedArticleId: string | null;
-  filterMode: 'all' | 'unread' | 'starred' | 'audio';
+  filterMode: FilterMode;
   searchQuery: string;
   loading: boolean;
-  onSelectArticle: (article: FeedArticle) => void;
-  onChangeFilterMode: (mode: 'all' | 'unread' | 'starred' | 'audio') => void;
-  onChangeSearchQuery: (query: string) => void;
-  onMarkAllRead: () => void;
-  onOpenGalaxy: () => void;
-  onPlayAudio?: (article: FeedArticle) => void;
+  failed: boolean;
+  loadingMore?: boolean;
+  hasMore?: boolean;
+  sortOrder?: SortOrder;
+  hideDuplicates?: boolean;
   translatedIds?: ReadonlySet<string>;
+  onSelectArticle(article: FeedArticle): void;
+  onChangeFilterMode(mode: FilterMode): void;
+  onChangeSearchQuery(query: string): void;
+  onChangeSortOrder(order: SortOrder): void;
+  onToggleHideDuplicates(): void;
+  onLoadMore(): void;
+  onRetry(): void;
+  onMarkAllRead(): void;
+  onToggleStar(articleId: string, starred: boolean): void;
+  onPlayAudio(article: FeedArticle): void;
 }
 
-function formatRelativeTime(timestamp: number): string {
-  if (!timestamp) return '';
-  const now = Math.floor(Date.now() / 1000);
-  const diff = now - timestamp;
+const fullDateFormat = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
 
-  if (diff < 60) return '刚刚';
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)} 天前`;
-
+function articleTime(timestamp: number) {
+  if (!timestamp) return null;
   const date = new Date(timestamp * 1000);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-    date.getDate(),
-  ).padStart(2, '0')}`;
+  if (!Number.isFinite(date.getTime())) return null;
+  const now = new Date();
+  const elapsed = (now.getTime() - date.getTime()) / 1000;
+  const absolute = fullDateFormat.format(date);
+  const monthDay = [date.getMonth() + 1, date.getDate()]
+    .map((part) => String(part).padStart(2, '0'))
+    .join('-');
+  let label =
+    date.getFullYear() === now.getFullYear()
+      ? monthDay
+      : date.getFullYear() + '-' + monthDay;
+  if (elapsed >= 0 && elapsed < 60) label = '刚刚';
+  else if (elapsed >= 0 && elapsed < 3600)
+    label = Math.floor(elapsed / 60) + ' 分钟前';
+  else if (elapsed >= 0 && elapsed < 86400)
+    label = Math.floor(elapsed / 3600) + ' 小时前';
+  else if (elapsed >= 0 && elapsed < 86400 * 30)
+    label = Math.floor(elapsed / 86400) + ' 天前';
+  return { label, absolute, iso: date.toISOString() };
 }
 
-export const FeedArticleList: React.FC<FeedArticleListProps> = ({
+const FeedArticleRow = memo(function FeedArticleRow({
+  article,
+  active,
+  translated,
+  sourceIcon,
+  onSelect,
+  onPlay,
+  onStar,
+}: {
+  article: FeedArticle;
+  active: boolean;
+  translated: boolean;
+  sourceIcon?: string;
+  onSelect(article: FeedArticle): void;
+  onPlay(article: FeedArticle): void;
+  onStar(id: string, starred: boolean): void;
+}) {
+  const [failedIcon, setFailedIcon] = useState<string | undefined>();
+  const [failedCover, setFailedCover] = useState<string | undefined>();
+  const unread = article.readStatus === 'unread';
+  const time = articleTime(article.publishedAt);
+  const coverUrl =
+    hasFeedCover(article.imageUrl) && failedCover !== article.imageUrl
+      ? article.imageUrl
+      : undefined;
+  const summary = article.summary.trim();
+  const metadata = [
+    article.author?.trim(),
+    article.readingTimeMin > 0 && article.readingTimeMin + ' 分钟',
+    translated && '已译',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const audioLabel = article.audioDuration
+    ? Math.floor(article.audioDuration / 60) +
+      ':' +
+      String(Math.floor(article.audioDuration % 60)).padStart(2, '0')
+    : '播客';
+
+  return (
+    <li
+      className={
+        'feed-article-card' +
+        (active ? ' is-active' : '') +
+        (unread ? '' : ' is-read')
+      }
+      data-has-audio={Boolean(article.audioUrl)}
+    >
+      <button
+        type="button"
+        className="feed-article-open"
+        aria-current={active ? 'true' : undefined}
+        aria-label={
+          article.title +
+          (unread ? '，未读' : '，已读') +
+          (translated ? '，已翻译' : '')
+        }
+        onClick={() => onSelect(article)}
+      >
+        <span className="feed-article-card-meta">
+          <span
+            className="feed-article-unread-dot"
+            data-unread={unread}
+            aria-hidden="true"
+          />
+          {sourceIcon && sourceIcon !== failedIcon && (
+            <img
+              className="feed-article-source-icon"
+              src={sourceIcon}
+              alt=""
+              onError={() => setFailedIcon(sourceIcon)}
+            />
+          )}
+          <span className="feed-card-channel-name" title={article.channelTitle}>
+            {article.channelTitle}
+          </span>
+          {time && (
+            <time dateTime={time.iso} title={time.absolute}>
+              {time.label}
+            </time>
+          )}
+        </span>
+        <span className="feed-article-row-body">
+          <span className="feed-article-row-copy">
+            <span className="feed-article-card-title" title={article.title}>
+              {article.title}
+            </span>
+            {summary && summary !== article.title.trim() && (
+              <span className="feed-article-card-summary">{summary}</span>
+            )}
+          </span>
+          {coverUrl && (
+            <img
+              className="feed-article-thumbnail"
+              src={coverUrl}
+              alt=""
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={() => setFailedCover(coverUrl)}
+            />
+          )}
+        </span>
+        {(metadata || article.audioUrl) && (
+          <span className="feed-card-footer" title={metadata}>
+            {metadata}
+          </span>
+        )}
+      </button>
+      <button
+        type="button"
+        className="feed-article-star"
+        aria-pressed={article.starred}
+        aria-label={
+          (article.starred ? '取消星标' : '添加星标') + ' ' + article.title
+        }
+        title={article.starred ? '取消星标' : '添加星标'}
+        onClick={() => onStar(article.id, article.starred)}
+      >
+        <RailStarIcon filled={article.starred} />
+      </button>
+      {article.audioUrl && (
+        <button
+          type="button"
+          className="feed-article-play"
+          aria-label={'播放播客 ' + article.title}
+          onClick={() => onPlay(article)}
+        >
+          播放 {audioLabel}
+        </button>
+      )}
+    </li>
+  );
+});
+
+export function FeedArticleList({
   articles,
+  sources,
+  scopeKey,
+  markReadScope,
   selectedArticleId,
   filterMode,
   searchQuery,
   loading,
+  failed,
+  loadingMore = false,
+  hasMore = false,
+  sortOrder = 'newest',
+  hideDuplicates = false,
+  translatedIds,
   onSelectArticle,
   onChangeFilterMode,
   onChangeSearchQuery,
+  onChangeSortOrder,
+  onToggleHideDuplicates,
+  onLoadMore,
+  onRetry,
   onMarkAllRead,
-  onOpenGalaxy,
+  onToggleStar,
   onPlayAudio,
-  translatedIds,
-}) => {
+}: FeedArticleListProps) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const icons = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const source of sources ?? []) {
+      if (source.icon?.startsWith('data:image/'))
+        byId.set(source.id, source.icon);
+    }
+    return byId;
+  }, [sources]);
+
+  useEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [scopeKey]);
+
+  const resetSearch = () => {
+    onChangeSearchQuery('');
+    searchInput.current?.focus();
+  };
+  const handleListScroll = (event: UIEvent<HTMLDivElement>) => {
+    if (!hasMore || loadingMore || loading) return;
+    const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
+    if (scrollHeight - scrollTop - clientHeight < 180) onLoadMore();
+  };
+
   return (
-    <section className="feed-article-pane">
-      {/* 栏目 Header：与相邻栏目保持 48px 完全一致的水平线高度 */}
+    <section className="feed-article-pane" aria-label="文章列表">
       <div className="feed-article-header">
         <div
-          className="feed-filter-segmented"
-          role="tablist"
+          className="feed-article-filters"
+          role="group"
           aria-label="文章筛选"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filterMode === 'all'}
-            className={`feed-segmented-item ${filterMode === 'all' ? 'is-active' : ''}`}
-            onClick={() => onChangeFilterMode('all')}
-          >
-            全部
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filterMode === 'unread'}
-            className={`feed-segmented-item ${filterMode === 'unread' ? 'is-active' : ''}`}
-            onClick={() => onChangeFilterMode('unread')}
-          >
-            未读
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filterMode === 'starred'}
-            className={`feed-segmented-item ${filterMode === 'starred' ? 'is-active' : ''}`}
-            onClick={() => onChangeFilterMode('starred')}
-          >
-            星标
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filterMode === 'audio'}
-            className={`feed-segmented-item ${filterMode === 'audio' ? 'is-active' : ''}`}
-            onClick={() => onChangeFilterMode('audio')}
-          >
-            音频
-          </button>
-        </div>
-
-        <div className="feed-article-toolbar-actions">
-          <button
-            type="button"
-            className="feed-action-btn"
-            onClick={onOpenGalaxy}
-            title="查看订阅源星系分布拓扑"
-          >
-            <svg
-              viewBox="0 0 16 16"
-              width="12"
-              height="12"
-              aria-hidden="true"
-              className="feed-btn-icon"
+          {filters.map((filter) => (
+            <button
+              key={filter.id}
+              type="button"
+              aria-pressed={filterMode === filter.id}
+              onClick={() => onChangeFilterMode(filter.id)}
             >
-              <circle
-                cx="8"
-                cy="8"
-                r="3"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-              />
-              <circle cx="3" cy="5" r="1.4" fill="currentColor" />
-              <circle cx="13" cy="11" r="1.4" fill="currentColor" />
-              <circle cx="12" cy="4" r="1" fill="currentColor" />
-            </svg>
-            <span>星系</span>
-          </button>
-          <button
-            type="button"
-            className="feed-action-btn"
-            onClick={onMarkAllRead}
-            title="将当前列表文章全部标记为已读"
-          >
-            <svg
-              viewBox="0 0 16 16"
-              width="12"
-              height="12"
-              aria-hidden="true"
-              className="feed-btn-icon"
-            >
-              <path
-                d="M2.5 8.5l3.5 3.5 7.5-7.5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span>全部已读</span>
-          </button>
+              {filter.label}
+            </button>
+          ))}
         </div>
+        <button
+          type="button"
+          className="feed-article-mark-all"
+          aria-label={'将' + markReadScope + '全部标为已读'}
+          title={'将' + markReadScope + '全部标为已读'}
+          disabled={loading}
+          onClick={onMarkAllRead}
+        >
+          全部已读
+        </button>
       </div>
 
-      {/* 搜索工具条：置顶且平滑连接列表 */}
       <div className="feed-article-search-bar">
-        <div className="feed-search-input-wrap">
-          <svg
-            className="feed-search-icon"
-            viewBox="0 0 16 16"
-            width="12"
-            height="12"
-            aria-hidden="true"
-          >
-            <circle
-              cx="7"
-              cy="7"
-              r="4.5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-            />
-            <path
-              d="M10.5 10.5L14 14"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-            />
-          </svg>
+        <div className="feed-article-query-field" role="search">
           <input
-            type="text"
-            className="feed-search-input"
-            placeholder="搜索文章标题与正文关键词..."
+            ref={searchInput}
+            type="search"
+            placeholder="搜索文章"
+            aria-label="搜索标题或正文"
+            autoComplete="off"
+            spellCheck={false}
             value={searchQuery}
-            onChange={(e) => onChangeSearchQuery(e.target.value)}
+            onChange={(event) => onChangeSearchQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (
+                event.key === 'Escape' &&
+                searchQuery &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+                resetSearch();
+              }
+            }}
           />
           {searchQuery && (
             <button
               type="button"
-              className="feed-search-clear"
-              onClick={() => onChangeSearchQuery('')}
+              className="feed-article-query-clear"
+              onClick={resetSearch}
               title="清空搜索"
               aria-label="清空搜索"
             >
@@ -192,107 +325,82 @@ export const FeedArticleList: React.FC<FeedArticleListProps> = ({
             </button>
           )}
         </div>
+        <div className="feed-article-order">
+          <select
+            aria-label="文章排序"
+            value={sortOrder}
+            onChange={(event) =>
+              onChangeSortOrder(event.target.value as SortOrder)
+            }
+          >
+            <option value="newest">最新优先</option>
+            <option value="oldest">最早优先</option>
+            <option value="smart">智能排序</option>
+          </select>
+          <button
+            type="button"
+            aria-pressed={hideDuplicates}
+            onClick={onToggleHideDuplicates}
+            title={hideDuplicates ? '已折叠跨源重复文章' : '折叠跨源重复文章'}
+          >
+            去重
+          </button>
+        </div>
       </div>
 
-      <div className="feed-article-scroll">
-        {loading && articles.length === 0 ? (
-          <div
-            style={{
-              padding: '24px',
-              textAlign: 'center',
-              color: 'var(--muted)',
-              fontSize: '13px',
-            }}
-          >
-            加载文章列表中...
+      <div
+        ref={scroller}
+        className="feed-article-scroll"
+        onScroll={handleListScroll}
+        aria-busy={loading}
+      >
+        {!loading && failed && (
+          <div className="feed-article-empty feed-article-error" role="alert">
+            <span>文章列表加载失败</span>
+            <button type="button" className="feed-action-btn" onClick={onRetry}>
+              重试
+            </button>
           </div>
-        ) : articles.length === 0 ? (
-          <div
-            style={{
-              padding: '36px 20px',
-              textAlign: 'center',
-              color: 'var(--muted)',
-              fontSize: '13px',
-            }}
-          >
-            暂无匹配文章
-          </div>
-        ) : (
-          articles.map((article) => {
-            const isActive = selectedArticleId === article.id;
-            const isUnread = article.readStatus === 'unread';
-
-            return (
-              <div
+        )}
+        {articles.length > 0 ? (
+          <ul className="feed-article-items">
+            {articles.map((article) => (
+              <FeedArticleRow
                 key={article.id}
-                className={`feed-article-card ${isActive ? 'is-active' : ''} ${
-                  !isUnread ? 'is-read' : ''
-                }`}
-                onClick={() => onSelectArticle(article)}
-              >
-                <div className="feed-article-card-meta">
-                  <span className="feed-card-channel-name">
-                    {article.channelTitle}
-                  </span>
-                  <span>{formatRelativeTime(article.publishedAt)}</span>
-                </div>
-
-                <h4 className="feed-article-card-title">{article.title}</h4>
-
-                {article.summary && (
-                  <p className="feed-article-card-summary">{article.summary}</p>
-                )}
-
-                <div className="feed-card-footer">
-                  {article.audioUrl && (
-                    <button
-                      type="button"
-                      className="feed-tag-pill is-audio-badge"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onPlayAudio?.(article);
-                      }}
-                      title="点击播放播客原声"
-                    >
-                      <svg
-                        viewBox="0 0 16 16"
-                        width="10"
-                        height="10"
-                        fill="currentColor"
-                        aria-hidden="true"
-                      >
-                        <path d="M4 3.5l9 4.5-9 4.5V3.5z" />
-                      </svg>
-                      <span>
-                        {article.audioDuration
-                          ? `${Math.floor(article.audioDuration / 60)}:${String(article.audioDuration % 60).padStart(2, '0')}`
-                          : '播客'}
-                      </span>
-                    </button>
-                  )}
-                  {isUnread && (
-                    <span className="feed-tag-pill is-unread">未读</span>
-                  )}
-                  {translatedIds?.has(article.id) && (
-                    <span className="feed-tag-pill is-translated">已译</span>
-                  )}
-                  {article.starred && (
-                    <span className="feed-tag-pill is-starred">★ 星标</span>
-                  )}
-                  {article.author && (
-                    <span className="feed-tag-pill">
-                      作者: {article.author}
-                    </span>
-                  )}
-                  <span className="feed-tag-pill">
-                    {article.readingTimeMin} 分钟读完
-                  </span>
-                </div>
-              </div>
-            );
-          })
+                article={article}
+                active={selectedArticleId === article.id}
+                translated={translatedIds?.has(article.id) ?? false}
+                sourceIcon={icons.get(article.channelId)}
+                onSelect={onSelectArticle}
+                onPlay={onPlayAudio}
+                onStar={onToggleStar}
+              />
+            ))}
+          </ul>
+        ) : (
+          (!failed || loading) && (
+            <p className="feed-article-empty" role="status">
+              {loading
+                ? '正在加载文章…'
+                : searchQuery.trim()
+                  ? '未找到匹配的文章'
+                  : '此筛选下暂无文章'}
+            </p>
+          )
+        )}
+        {hasMore && articles.length > 0 && (
+          <div className="feed-list-load-more">
+            <button
+              type="button"
+              className="feed-action-btn"
+              disabled={loading || loadingMore}
+              onClick={onLoadMore}
+            >
+              {loadingMore ? '正在加载更多…' : '加载更多文章'}
+            </button>
+          </div>
         )}
       </div>
     </section>
   );
-};
+}

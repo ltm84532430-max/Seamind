@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { FeedChannelWithStats, FeedOverview } from './types';
 import {
   RailAudioIcon,
@@ -12,6 +19,73 @@ import {
 } from '../components/WorkspaceSidebarRail';
 
 const COLLAPSED_CATEGORIES_KEY = 'seamind:feed-collapsed-categories:v1';
+const DEFAULT_CATEGORY = '默认分类';
+
+function FeedSourceIcon({
+  channel,
+  syncing,
+}: {
+  channel: FeedChannelWithStats;
+  syncing: boolean;
+}) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const icon =
+    channel.icon?.startsWith('data:image/') && channel.icon !== failed
+      ? channel.icon
+      : null;
+  return (
+    <span className="feed-channel-symbol" aria-hidden="true">
+      {icon ? (
+        <img
+          className="feed-channel-favicon"
+          src={icon}
+          alt=""
+          onError={() => setFailed(icon)}
+        />
+      ) : (
+        <RailRssIcon />
+      )}
+      {syncing ? (
+        <span className="feed-channel-sync-mark" />
+      ) : (
+        channel.syncStatus === 'error' && (
+          <span className="feed-channel-error-dot" />
+        )
+      )}
+    </span>
+  );
+}
+
+function FeedSourceTitle({ title }: { title: string }) {
+  const separator = title.indexOf(' · ');
+  if (separator < 1 || separator + 3 >= title.length)
+    return <span className="feed-channel-name">{title}</span>;
+  return (
+    <span className="feed-channel-name is-qualified">
+      <span className="feed-channel-publisher">
+        {title.slice(0, separator)}
+      </span>
+      <span className="feed-channel-separator" aria-hidden="true">
+        ·
+      </span>
+      <span className="feed-channel-topic">{title.slice(separator + 3)}</span>
+    </span>
+  );
+}
+
+function menuCoordinates(event: React.MouseEvent<HTMLElement>, height: number) {
+  const anchor = event.currentTarget.getBoundingClientRect();
+  return {
+    x: Math.max(
+      8,
+      Math.min(event.clientX || anchor.left, window.innerWidth - 234),
+    ),
+    y: Math.max(
+      8,
+      Math.min(event.clientY || anchor.bottom, window.innerHeight - height - 8),
+    ),
+  };
+}
 
 // 从本机偏好恢复已收起的分类，避免每次打开订阅页都重新整理列表。
 function readCollapsedCategories(): Set<string> {
@@ -33,6 +107,8 @@ function readCollapsedCategories(): Set<string> {
 
 interface FeedSidebarProps {
   overview: FeedOverview | null;
+  active: boolean;
+  listActive: boolean;
   selectedChannelId: string | null;
   selectedCategory: string | null;
   currentFilterMode: 'all' | 'unread' | 'starred' | 'audio';
@@ -46,15 +122,37 @@ interface FeedSidebarProps {
   onOpenCreateCategory: () => void;
   onOpenImportOpml: () => void;
   onOpenExportOpml: () => void;
+  onOpenStorage?: () => void;
   onRefreshAll: () => void;
+  onRefreshChannel?: (channelId: string) => void;
+  onUpdateChannel?: (
+    channelId: string,
+    title: string,
+    category?: string,
+  ) => Promise<void>;
+  onSetChannelOptions?: (
+    channelId: string,
+    options: {
+      pinned?: boolean;
+      alwaysLoadFull?: boolean;
+      keepLimit?: number;
+    },
+  ) => Promise<void>;
+  onMarkChannelRead?: (channelId: string) => Promise<void>;
   onDeleteChannel: (channelId: string) => void;
   onMarkCategoryRead?: (category: string) => void;
+  onDeleteCategory?: (category: string) => Promise<void>;
+  onRenameCategory?: (category: string, title: string) => Promise<void>;
   onRestoreDefaultFeeds?: () => void;
   isRestoring?: boolean;
+  isRefreshing?: boolean;
+  refreshingChannelId?: string | null;
 }
 
 export const FeedSidebar: React.FC<FeedSidebarProps> = ({
   overview,
+  active,
+  listActive,
   selectedChannelId,
   selectedCategory,
   currentFilterMode,
@@ -68,12 +166,120 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
   onOpenCreateCategory,
   onOpenImportOpml,
   onOpenExportOpml,
+  onOpenStorage,
   onRefreshAll,
+  onRefreshChannel,
+  onUpdateChannel,
+  onSetChannelOptions,
+  onMarkChannelRead,
   onDeleteChannel,
   onMarkCategoryRead,
+  onDeleteCategory,
+  onRenameCategory,
   onRestoreDefaultFeeds,
   isRestoring = false,
+  isRefreshing = false,
+  refreshingChannelId = null,
 }) => {
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    channel: FeedChannelWithStats;
+  } | null>(null);
+  const [categoryMenu, setCategoryMenu] = useState<{
+    x: number;
+    y: number;
+    name: string;
+  } | null>(null);
+  const [menuError, setMenuError] = useState('');
+  const treeId = useId();
+  const menuElement = useRef<HTMLDivElement>(null);
+  const menuTrigger = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!contextMenu && !categoryMenu) return;
+    menuElement.current
+      ?.querySelector<HTMLButtonElement>('[role="menuitem"]:enabled')
+      ?.focus({ preventScroll: true });
+    const dismiss = () => {
+      setContextMenu(null);
+      setCategoryMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        dismiss();
+        menuTrigger.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (!menuElement.current?.contains(document.activeElement)) return;
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const items = Array.from(
+        menuElement.current.querySelectorAll<HTMLButtonElement>(
+          '[role="menuitem"]:enabled',
+        ),
+      );
+      const current = items.findIndex(
+        (item) => item === document.activeElement,
+      );
+      const index =
+        e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+            ? items.length - 1
+            : e.key === 'ArrowDown'
+              ? (current + 1) % items.length
+              : (current + items.length - 1) % items.length;
+      e.preventDefault();
+      items[index]?.focus();
+    };
+    window.addEventListener('click', dismiss);
+    window.addEventListener('contextmenu', dismiss);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', dismiss);
+      window.removeEventListener('contextmenu', dismiss);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu, categoryMenu]);
+
+  const openChannelMenu = (
+    event: React.MouseEvent<HTMLElement>,
+    channel: FeedChannelWithStats,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menuTrigger.current =
+      event.currentTarget instanceof HTMLButtonElement
+        ? event.currentTarget
+        : event.currentTarget.querySelector('button[data-feed-select]');
+    setCategoryMenu(null);
+    setContextMenu({ ...menuCoordinates(event, 340), channel });
+  };
+
+  const openCategoryMenu = (
+    event: React.MouseEvent<HTMLElement>,
+    name: string,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menuTrigger.current =
+      event.currentTarget instanceof HTMLButtonElement
+        ? event.currentTarget
+        : event.currentTarget.querySelector('button[data-feed-select]');
+    setContextMenu(null);
+    setCategoryMenu({
+      name,
+      ...menuCoordinates(event, 112),
+    });
+  };
+
+  const runMenuAction = (action: () => void | Promise<void>) => {
+    setMenuError('');
+    void Promise.resolve()
+      .then(action)
+      .catch((error) => setMenuError(String(error)));
+  };
   // 进入订阅页时默认显示订阅源列表，避免旧版本收起状态造成数据已丢失的错觉。
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [collapsedCategories, setCollapsedCategories] = useState(
@@ -93,10 +299,12 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
   }, [collapsedCategories]);
 
   const toggleSidebar = useCallback(() => {
+    setContextMenu(null);
+    setCategoryMenu(null);
     setSidebarCollapsed((current) => !current);
   }, []);
 
-  useSidebarCollapseShortcut(toggleSidebar, true);
+  useSidebarCollapseShortcut(toggleSidebar, active);
 
   const toggleCategoryCollapse = (categoryName: string) => {
     setCollapsedCategories((current) => {
@@ -109,13 +317,19 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
 
   // Group channels by category
   const channelsByCategory = useMemo(() => {
-    if (!overview?.channels) return {};
-    const grouped: Record<string, FeedChannelWithStats[]> = {};
-    for (const ch of overview.channels) {
+    const grouped = new Map<string, FeedChannelWithStats[]>();
+    for (const ch of overview?.channels ?? []) {
       if (currentFilterMode === 'audio' && ch.audioCount === 0) continue;
-      const cat = ch.category || '默认分类';
-      if (!grouped[cat]) grouped[cat] = [];
-      grouped[cat].push(ch);
+      const name = ch.category || DEFAULT_CATEGORY;
+      const channels = grouped.get(name);
+      if (channels) channels.push(ch);
+      else grouped.set(name, [ch]);
+    }
+    for (const channels of grouped.values()) {
+      channels.sort(
+        (first, second) =>
+          Number(Boolean(second.pinned)) - Number(Boolean(first.pinned)),
+      );
     }
     return grouped;
   }, [overview?.channels, currentFilterMode]);
@@ -124,11 +338,53 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
     currentFilterMode === 'audio'
       ? categories.filter((category) => category.audioCount > 0)
       : categories;
-  const allCategoriesCollapsed =
-    visibleCategories.length > 0 &&
-    visibleCategories.every((category) =>
-      collapsedCategories.has(category.name),
-    );
+  const expandables = visibleCategories.filter((category) =>
+    channelsByCategory.has(category.name),
+  );
+  const allCategoriesCollapsed = expandables.every((category) =>
+    collapsedCategories.has(category.name),
+  );
+  const scopeItems = [
+    {
+      key: 'all',
+      label: '全部文章',
+      count: overview?.totalArticles ?? 0,
+      icon: <RailRssIcon />,
+      select: onSelectAll,
+    },
+    {
+      key: 'unread',
+      label: '未读文章',
+      count: overview?.totalUnread ?? 0,
+      icon: <RailInboxIcon />,
+      select: onSelectUnread,
+    },
+    {
+      key: 'starred',
+      label: '星标收藏',
+      count: overview?.totalStarred ?? 0,
+      icon: <RailStarIcon />,
+      select: onSelectStarred,
+    },
+    ...(onSelectAudio
+      ? [
+          {
+            key: 'audio',
+            label: '播客与音频',
+            count: overview?.totalAudios ?? 0,
+            icon: <RailAudioIcon />,
+            select: onSelectAudio,
+          },
+        ]
+      : []),
+  ].map((scope) => ({
+    ...scope,
+    active:
+      listActive &&
+      currentFilterMode === scope.key &&
+      !selectedChannelId &&
+      !selectedCategory,
+  }));
 
   if (sidebarCollapsed) {
     return (
@@ -142,53 +398,25 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
           sections={[
             {
               key: 'filters',
-              items: [
-                {
-                  key: 'all',
-                  label: `全部文章 (${overview?.totalArticles ?? 0})`,
-                  active:
-                    currentFilterMode === 'all' &&
-                    !selectedChannelId &&
-                    !selectedCategory,
-                  icon: <RailRssIcon />,
-                  onClick: onSelectAll,
-                },
-                {
-                  key: 'unread',
-                  label: `未读文章 (${overview?.totalUnread ?? 0})`,
-                  active: currentFilterMode === 'unread',
-                  icon: <RailInboxIcon />,
-                  dot: (overview?.totalUnread ?? 0) > 0,
-                  onClick: onSelectUnread,
-                },
-                {
-                  key: 'starred',
-                  label: `星标收藏 (${overview?.totalStarred ?? 0})`,
-                  active: currentFilterMode === 'starred',
-                  icon: (
-                    <RailStarIcon filled={currentFilterMode === 'starred'} />
-                  ),
-                  onClick: onSelectStarred,
-                },
-                ...(onSelectAudio
-                  ? [
-                      {
-                        key: 'audio',
-                        label: `播客与音频 (${overview?.totalAudios ?? 0})`,
-                        active: currentFilterMode === 'audio',
-                        icon: <RailAudioIcon />,
-                        onClick: onSelectAudio,
-                      },
-                    ]
-                  : []),
-              ],
+              items: scopeItems.map((scope) => ({
+                key: scope.key,
+                label:
+                  scope.label +
+                  (scope.count
+                    ? ' (' + scope.count.toLocaleString('zh-CN') + ')'
+                    : ''),
+                active: scope.active,
+                icon: scope.icon,
+                dot: scope.key === 'unread' && scope.count > 0,
+                onClick: scope.select,
+              })),
             },
             {
               key: 'channels',
               items: (overview?.channels ?? []).map((channel) => ({
                 key: `ch:${channel.id}`,
                 label: `${channel.title}${channel.unreadCount > 0 ? ` (${channel.unreadCount} 未读)` : ''}`,
-                active: selectedChannelId === channel.id,
+                active: listActive && selectedChannelId === channel.id,
                 thumb: {
                   name: channel.title,
                   shape: 'square' as const,
@@ -228,11 +456,12 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
           </button>
           <button
             type="button"
-            className="feed-header-btn"
+            className={`feed-header-btn ${isRefreshing ? 'is-refreshing' : ''}`}
             onClick={onRefreshAll}
+            disabled={isRefreshing}
             title="刷新全部订阅源"
           >
-            刷新
+            {isRefreshing ? '刷新中...' : '刷新'}
           </button>
           <SidebarCollapseButton
             collapsed={false}
@@ -250,142 +479,44 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
         </div>
 
         <nav className="feed-nav-list" aria-label="阅读视图导航">
-          <button
-            type="button"
-            className={`feed-nav-row ${
-              currentFilterMode === 'all' &&
-              !selectedChannelId &&
-              !selectedCategory
-                ? 'is-active'
-                : ''
-            }`}
-            onClick={onSelectAll}
-          >
-            <span className="feed-nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 16 16" width="13" height="13">
-                <path
-                  d="M2.5 4h11M2.5 8h11M2.5 12h8"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </span>
-            <span className="feed-nav-label">全部文章</span>
-            <span className="feed-nav-count">
-              {overview?.totalArticles ?? 0}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className={`feed-nav-row ${
-              currentFilterMode === 'unread' &&
-              !selectedChannelId &&
-              !selectedCategory
-                ? 'is-active'
-                : ''
-            }`}
-            onClick={onSelectUnread}
-          >
-            <span className="feed-nav-icon is-unread-dot" aria-hidden="true">
-              <svg viewBox="0 0 16 16" width="13" height="13">
-                <circle cx="4.5" cy="8" r="2.5" fill="currentColor" />
-                <path
-                  d="M8.5 5h5M8.5 8h5M8.5 11h4"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </span>
-            <span className="feed-nav-label">未读文章</span>
-            <span
-              className={`feed-nav-count ${(overview?.totalUnread ?? 0) > 0 ? 'has-unread' : ''}`}
-            >
-              {overview?.totalUnread ?? 0}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className={`feed-nav-row ${
-              currentFilterMode === 'starred' &&
-              !selectedChannelId &&
-              !selectedCategory
-                ? 'is-active'
-                : ''
-            }`}
-            onClick={onSelectStarred}
-          >
-            <span className="feed-nav-icon is-star" aria-hidden="true">
-              <svg viewBox="0 0 16 16" width="13" height="13">
-                <path
-                  d="M8 1.5l1.9 4.3 4.6.4-3.4 3.1 1 4.6L8 11.5l-4.1 2.4 1-4.6-3.4-3.1 4.6-.4L8 1.5z"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </span>
-            <span className="feed-nav-label">星标收藏</span>
-            <span className="feed-nav-count">
-              {overview?.totalStarred ?? 0}
-            </span>
-          </button>
-
-          {onSelectAudio && (
+          {scopeItems.map((scope) => (
             <button
+              key={scope.key}
               type="button"
-              className={`feed-nav-row ${
-                currentFilterMode === 'audio' &&
-                !selectedChannelId &&
-                !selectedCategory
-                  ? 'is-active'
-                  : ''
-              }`}
-              onClick={onSelectAudio}
+              className={'feed-nav-row' + (scope.active ? ' is-active' : '')}
+              aria-current={scope.active ? 'true' : undefined}
+              onClick={scope.select}
             >
-              <span className="feed-nav-icon is-audio" aria-hidden="true">
-                <svg
-                  viewBox="0 0 16 16"
-                  width="13"
-                  height="13"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                >
-                  <path d="M2.5 8v0M5 5.5v5M7.5 3v10M10 5.5v5M12.5 7v2" />
-                </svg>
+              <span className="feed-nav-icon" aria-hidden="true">
+                {scope.icon}
               </span>
-              <span className="feed-nav-label">播客与音频</span>
+              <span className="feed-nav-label">{scope.label}</span>
               <span className="feed-nav-count">
-                {overview?.totalAudios ?? 0}
+                {scope.count > 0 ? scope.count.toLocaleString('zh-CN') : ''}
               </span>
             </button>
-          )}
+          ))}
         </nav>
 
         {/* 当前阅读视图对应的分类导航 */}
         <div className="feed-section-header is-collapsible">
           <span className="feed-section-label">
-            {currentFilterMode === 'audio' ? '播客分类' : '分类订阅源'}
+            {currentFilterMode === 'audio' ? '播客订阅' : '订阅源'}
           </span>
           <div className="feed-section-controls">
-            {visibleCategories.length > 1 && (
+            {expandables.length > 0 && (
               <button
                 type="button"
                 className="feed-mini-btn"
                 onClick={() =>
-                  setCollapsedCategories(
-                    allCategoriesCollapsed
-                      ? new Set()
-                      : new Set(
-                          visibleCategories.map((category) => category.name),
-                        ),
-                  )
+                  setCollapsedCategories((previous) => {
+                    const next = new Set(previous);
+                    for (const { name } of expandables) {
+                      if (allCategoriesCollapsed) next.delete(name);
+                      else next.add(name);
+                    }
+                    return next;
+                  })
                 }
                 title={allCategoriesCollapsed ? '展开全部分类' : '收起全部分类'}
                 aria-label={
@@ -401,7 +532,7 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
               onClick={onOpenCreateCategory}
               title="新建分类"
             >
-              + 分类
+              新建分类
             </button>
           </div>
         </div>
@@ -437,246 +568,539 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
           </div>
         )}
 
-        {/* 分类列表（一体化机构级树形结构） */}
-        <div
-          className="feed-category-tree"
-          role="tree"
-          aria-label={
-            currentFilterMode === 'audio' ? '播客分类树' : '订阅源分类树'
-          }
+        <nav
+          className="feed-category-scroll"
+          aria-label={currentFilterMode === 'audio' ? '播客分类' : '订阅源分类'}
+          onScroll={() => {
+            if (contextMenu) setContextMenu(null);
+            if (categoryMenu) setCategoryMenu(null);
+          }}
         >
-          {visibleCategories.map((category) => {
-            const channels = channelsByCategory[category.name] ?? [];
-            const isCatActive =
-              selectedCategory === category.name && !selectedChannelId;
-            const isCollapsed = collapsedCategories.has(category.name);
-            const channelsPanelId = `feed-category-${encodeURIComponent(category.name)}`;
-            const catUnread = channels.reduce(
-              (sum, ch) => sum + ch.unreadCount,
-              0,
-            );
-            const categoryCount =
-              currentFilterMode === 'audio' ? category.audioCount : catUnread;
-
-            return (
-              <div
-                key={category.name}
-                className={`feed-category-group ${isCollapsed ? 'is-collapsed' : ''}`}
-                role="treeitem"
-                aria-expanded={!isCollapsed}
-                aria-selected={isCatActive}
-              >
-                {/* 一体化分类行 */}
-                <div
-                  className={`feed-category-row ${isCatActive ? 'is-active' : ''}`}
-                  onClick={() => onSelectCategory(category.name)}
-                  onDoubleClick={() => toggleCategoryCollapse(category.name)}
-                  title={`点击查看「${category.name}」，双击${isCollapsed ? '展开' : '折叠'}`}
-                >
-                  {/* 折叠切换图标按钮 */}
-                  <button
-                    type="button"
-                    className="feed-category-expander"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleCategoryCollapse(category.name);
-                    }}
-                    title={
-                      isCollapsed
-                        ? `展开「${category.name}」`
-                        : `折叠「${category.name}」`
-                    }
-                    aria-label={
-                      isCollapsed
-                        ? `展开「${category.name}」`
-                        : `折叠「${category.name}」`
-                    }
-                    aria-controls={channelsPanelId}
-                  >
-                    <svg
-                      className={`feed-chevron-icon ${isCollapsed ? '' : 'is-expanded'}`}
-                      viewBox="0 0 16 16"
-                      width="10"
-                      height="10"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M5.5 3.5l4.5 4.5-4.5 4.5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </button>
-
-                  {/* 机构级分类精致色标 */}
-                  <span
-                    className="feed-category-indicator"
-                    style={{ backgroundColor: category.color || '#3b82f6' }}
-                    aria-hidden="true"
-                  />
-
-                  {/* 分类标题 */}
-                  <span className="feed-category-name">{category.name}</span>
-
-                  {/* 悬浮快捷操作 */}
+          <ul className="feed-category-tree">
+            {visibleCategories.map((category) => {
+              const channels = channelsByCategory.get(category.name) ?? [];
+              const active =
+                listActive &&
+                selectedCategory === category.name &&
+                !selectedChannelId;
+              const current =
+                active ||
+                (listActive &&
+                  channels.some((channel) => channel.id === selectedChannelId));
+              const expanded =
+                channels.length > 0 && !collapsedCategories.has(category.name);
+              const panelId = treeId + '-' + encodeURIComponent(category.name);
+              const podcastsOnly = currentFilterMode === 'audio';
+              const count = podcastsOnly
+                ? category.audioCount
+                : category.unreadCount;
+              const countLabel = podcastsOnly
+                ? count + ' 个播客节目'
+                : count + ' 篇未读';
+              return (
+                <li className="feed-category-group" key={category.name}>
                   <div
-                    className="feed-category-actions"
-                    onClick={(e) => e.stopPropagation()}
+                    className={
+                      'feed-category-row' + (active ? ' is-active' : '')
+                    }
+                    data-current-branch={current}
+                    onContextMenu={(event) =>
+                      openCategoryMenu(event, category.name)
+                    }
                   >
-                    {currentFilterMode !== 'audio' &&
-                      catUnread > 0 &&
-                      onMarkCategoryRead && (
-                        <button
-                          type="button"
-                          className="feed-category-action-icon"
-                          onClick={() => onMarkCategoryRead(category.name)}
-                          title={`将「${category.name}」分类下所有文章标记为已读`}
-                          aria-label={`标记「${category.name}」已读`}
+                    {channels.length > 0 ? (
+                      <button
+                        type="button"
+                        className="feed-category-expander"
+                        aria-expanded={expanded}
+                        aria-controls={panelId}
+                        aria-label={
+                          (expanded ? '折叠' : '展开') +
+                          '「' +
+                          category.name +
+                          '」'
+                        }
+                        onClick={() => toggleCategoryCollapse(category.name)}
+                      >
+                        <svg
+                          className="feed-chevron-icon"
+                          viewBox="0 0 16 16"
+                          width="13"
+                          height="13"
+                          aria-hidden="true"
                         >
-                          <svg viewBox="0 0 16 16" width="11" height="11">
-                            <path
-                              d="M2.5 8.5l3.5 3.5 7.5-7.5"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="1.8"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                          </svg>
-                        </button>
-                      )}
+                          <path
+                            d="M6 4.5 9.5 8 6 11.5"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.65"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+                    ) : (
+                      <span className="feed-category-expander-placeholder" />
+                    )}
+                    <button
+                      className="feed-category-select"
+                      type="button"
+                      data-feed-select
+                      aria-current={active ? 'true' : undefined}
+                      aria-label={category.name + '，' + countLabel}
+                      title={category.name + ' · ' + countLabel}
+                      onClick={() => onSelectCategory(category.name)}
+                      onDoubleClick={() => {
+                        if (channels.length)
+                          toggleCategoryCollapse(category.name);
+                      }}
+                      onKeyDown={(event) => {
+                        if (!channels.length) return;
+                        if (
+                          event.key === 'ArrowRight' ||
+                          event.key === 'ArrowLeft'
+                        ) {
+                          event.preventDefault();
+                          if (expanded !== (event.key === 'ArrowRight'))
+                            toggleCategoryCollapse(category.name);
+                        }
+                      }}
+                    >
+                      <span className="feed-category-name">
+                        {category.name}
+                      </span>
+                      <span
+                        className="feed-subscription-count"
+                        aria-hidden="true"
+                      >
+                        {count > 0 ? count.toLocaleString('zh-CN') : ''}
+                      </span>
+                    </button>
+                    <button
+                      className="feed-subscription-more"
+                      type="button"
+                      aria-label={'管理「' + category.name + '」'}
+                      aria-haspopup="menu"
+                      aria-expanded={categoryMenu?.name === category.name}
+                      title="分类操作"
+                      onClick={(event) =>
+                        openCategoryMenu(event, category.name)
+                      }
+                    >
+                      ⋯
+                    </button>
                   </div>
-
-                  {/* 等宽未读计数胶囊 */}
-                  <span
-                    className={`feed-category-pill ${categoryCount > 0 ? 'has-unread' : 'is-zero'}`}
-                    title={
-                      currentFilterMode === 'audio'
-                        ? `${categoryCount} 个播客节目`
-                        : `${categoryCount} 篇未读`
-                    }
-                  >
-                    {categoryCount}
-                  </span>
-                </div>
-
-                {/* 子订阅源列表（带树状导引线） */}
-                {!isCollapsed && channels.length > 0 && (
-                  <div
-                    id={channelsPanelId}
-                    className="feed-category-channels"
-                    role="group"
-                  >
-                    <div className="feed-tree-guide" aria-hidden="true" />
-                    <div className="feed-channel-list">
-                      {channels.map((ch) => {
-                        const isChActive = selectedChannelId === ch.id;
-                        return (
-                          <div
-                            key={ch.id}
-                            className={`feed-channel-row ${isChActive ? 'is-active' : ''}`}
-                            onClick={() => onSelectChannel(ch.id)}
-                            role="treeitem"
-                            aria-selected={isChActive}
-                            title={ch.url}
-                          >
-                            <svg
-                              className="feed-channel-icon"
-                              viewBox="0 0 16 16"
-                              width="12"
-                              height="12"
-                              aria-hidden="true"
-                            >
-                              <circle
-                                cx="3"
-                                cy="13"
-                                r="1.5"
-                                fill="currentColor"
-                              />
-                              <path
-                                d="M2 8a6 6 0 0 1 6 6M2 4a10 10 0 0 1 10 10"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                                strokeLinecap="round"
-                              />
-                            </svg>
-                            <span className="feed-channel-name">
-                              {ch.title || '未命名订阅源'}
-                            </span>
-
-                            <div
-                              className="feed-channel-actions"
-                              onClick={(e) => e.stopPropagation()}
+                  {channels.length > 0 && (
+                    <ul
+                      className="feed-category-channels"
+                      id={panelId}
+                      hidden={!expanded}
+                    >
+                      {expanded &&
+                        channels.map((channel) => {
+                          const channelActive =
+                            listActive && selectedChannelId === channel.id;
+                          const syncing =
+                            channel.syncStatus === 'syncing' ||
+                            refreshingChannelId === channel.id;
+                          const error =
+                            !syncing && channel.syncStatus === 'error';
+                          const channelCount = podcastsOnly
+                            ? channel.audioCount
+                            : channel.unreadCount;
+                          const title = channel.title || '未命名订阅源';
+                          const detail =
+                            (podcastsOnly
+                              ? channelCount + ' 个播客节目'
+                              : channelCount + ' 篇未读') +
+                            (channel.pinned ? '，已置顶' : '') +
+                            (syncing
+                              ? '，正在同步'
+                              : error
+                                ? '，同步失败'
+                                : '');
+                          const tooltip =
+                            title +
+                            ' · ' +
+                            detail +
+                            '\n' +
+                            channel.url +
+                            (error
+                              ? '\n' +
+                                (channel.errorMessage || '网络或格式异常')
+                              : '');
+                          return (
+                            <li
+                              className={
+                                'feed-channel-row' +
+                                (channelActive ? ' is-active' : '')
+                              }
+                              key={channel.id}
+                              data-sync={
+                                syncing ? 'syncing' : error ? 'error' : 'idle'
+                              }
+                              onContextMenu={(event) =>
+                                openChannelMenu(event, channel)
+                              }
                             >
                               <button
+                                className="feed-channel-select"
                                 type="button"
-                                className="feed-channel-unsub-btn"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  if (
-                                    window.confirm(`确认退订「${ch.title}」？`)
-                                  ) {
-                                    onDeleteChannel(ch.id);
-                                  }
-                                }}
-                                title={`退订「${ch.title}」`}
-                                aria-label={`退订「${ch.title}」`}
+                                data-feed-select
+                                aria-current={
+                                  channelActive ? 'true' : undefined
+                                }
+                                aria-label={title + '，' + detail}
+                                onClick={() => onSelectChannel(channel.id)}
+                                title={tooltip}
                               >
-                                <svg viewBox="0 0 16 16" width="9" height="9">
-                                  <path
-                                    d="M3.5 3.5l9 9M12.5 3.5l-9 9"
-                                    stroke="currentColor"
-                                    strokeWidth="1.6"
-                                    strokeLinecap="round"
-                                  />
-                                </svg>
+                                <FeedSourceIcon
+                                  channel={channel}
+                                  syncing={syncing}
+                                />
+                                <FeedSourceTitle title={title} />
+                                {channel.pinned && (
+                                  <span
+                                    className="feed-channel-pin-mark"
+                                    aria-hidden="true"
+                                  >
+                                    置顶
+                                  </span>
+                                )}
+                                <span
+                                  className="feed-subscription-count"
+                                  aria-hidden="true"
+                                >
+                                  {channelCount > 0
+                                    ? channelCount.toLocaleString('zh-CN')
+                                    : ''}
+                                </span>
                               </button>
-                            </div>
-
-                            {(currentFilterMode === 'audio'
-                              ? ch.audioCount
-                              : ch.unreadCount) > 0 && (
-                              <span className="feed-channel-pill has-unread">
-                                {currentFilterMode === 'audio'
-                                  ? ch.audioCount
-                                  : ch.unreadCount}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* 底部 OPML 机构级工具栏 */}
-        <div className="feed-sidebar-footer">
-          <button
-            type="button"
-            className="feed-footer-btn"
-            onClick={onOpenImportOpml}
-            title="导入 OPML 订阅清单"
-          >
-            导入 OPML
-          </button>
-          <button
-            type="button"
-            className="feed-footer-btn"
-            onClick={onOpenExportOpml}
-            title="导出 OPML 订阅清单"
-          >
-            导出 OPML
-          </button>
-        </div>
+                              <button
+                                className="feed-subscription-more"
+                                type="button"
+                                aria-label={'管理「' + title + '」'}
+                                aria-haspopup="menu"
+                                aria-expanded={
+                                  contextMenu?.channel.id === channel.id
+                                }
+                                title={
+                                  error
+                                    ? '同步失败，可打开菜单重试'
+                                    : '订阅源操作'
+                                }
+                                onClick={(event) =>
+                                  openChannelMenu(event, channel)
+                                }
+                              >
+                                ⋯
+                              </button>
+                            </li>
+                          );
+                        })}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
       </div>
+      <footer className="feed-sidebar-footer" aria-label="订阅管理">
+        <button
+          type="button"
+          className="feed-footer-btn"
+          onClick={onOpenImportOpml}
+          title="导入 OPML 订阅清单"
+        >
+          导入 OPML
+        </button>
+        <button
+          type="button"
+          className="feed-footer-btn"
+          onClick={onOpenExportOpml}
+          title="导出 OPML 订阅清单"
+        >
+          导出 OPML
+        </button>
+        {onOpenStorage && (
+          <button
+            type="button"
+            className="feed-footer-btn"
+            onClick={onOpenStorage}
+            title="存储空间治理、过期清理与后台自动同步设置"
+          >
+            存储
+          </button>
+        )}
+      </footer>
+
+      {menuError && (
+        <div role="alert" className="feed-menu-notice">
+          <span>{menuError}</span>
+          <button
+            type="button"
+            className="feed-action-btn"
+            onClick={() => setMenuError('')}
+          >
+            关闭
+          </button>
+        </div>
+      )}
+      {categoryMenu && (
+        <div
+          ref={menuElement}
+          className="feed-context-menu"
+          role="menu"
+          aria-label={'分类 ' + categoryMenu.name}
+          style={{ left: categoryMenu.x, top: categoryMenu.y }}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {onMarkCategoryRead && (
+            <button
+              type="button"
+              role="menuitem"
+              className="feed-context-item"
+              onClick={() => {
+                const name = categoryMenu.name;
+                setCategoryMenu(null);
+                runMenuAction(() => onMarkCategoryRead(name));
+              }}
+            >
+              将分类标为已读
+            </button>
+          )}
+          {categoryMenu.name !== DEFAULT_CATEGORY && onRenameCategory && (
+            <button
+              type="button"
+              role="menuitem"
+              className="feed-context-item"
+              onClick={() => {
+                const name = categoryMenu.name;
+                setCategoryMenu(null);
+                const title = window.prompt('重命名分类', name)?.trim();
+                if (title && title !== name)
+                  runMenuAction(() => onRenameCategory(name, title));
+              }}
+            >
+              重命名分类
+            </button>
+          )}
+          {categoryMenu.name !== DEFAULT_CATEGORY && onDeleteCategory && (
+            <button
+              type="button"
+              role="menuitem"
+              className="feed-context-item is-danger"
+              onClick={() => {
+                const name = categoryMenu.name;
+                setCategoryMenu(null);
+                if (
+                  window.confirm('删除「' + name + '」并将订阅移至默认分类？')
+                )
+                  runMenuAction(() => onDeleteCategory(name));
+              }}
+            >
+              删除分类
+            </button>
+          )}
+        </div>
+      )}
+
+      {contextMenu && (
+        <div
+          ref={menuElement}
+          className="feed-context-menu"
+          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+          role="menu"
+          aria-label={'订阅源 ' + contextMenu.channel.title}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {onRefreshChannel && (
+            <button
+              type="button"
+              role="menuitem"
+              className="feed-context-item"
+              disabled={
+                contextMenu.channel.syncStatus === 'syncing' ||
+                refreshingChannelId === contextMenu.channel.id
+              }
+              onClick={() => {
+                const id = contextMenu.channel.id;
+                setContextMenu(null);
+                onRefreshChannel(id);
+              }}
+            >
+              <span>
+                {contextMenu.channel.syncStatus === 'error'
+                  ? '重试刷新此源'
+                  : '立即刷新此源'}
+              </span>
+            </button>
+          )}
+          {onMarkChannelRead && (
+            <button
+              type="button"
+              role="menuitem"
+              className="feed-context-item"
+              onClick={() => {
+                const id = contextMenu.channel.id;
+                setContextMenu(null);
+                runMenuAction(() => onMarkChannelRead(id));
+              }}
+            >
+              <span>标为此源全部已读</span>
+            </button>
+          )}
+          {onSetChannelOptions && (
+            <>
+              <div className="feed-context-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                className="feed-context-item"
+                onClick={() => {
+                  const ch = contextMenu.channel;
+                  setContextMenu(null);
+                  runMenuAction(() =>
+                    onSetChannelOptions(ch.id, { pinned: !ch.pinned }),
+                  );
+                }}
+              >
+                <span>
+                  {contextMenu.channel.pinned ? '取消置顶' : '置顶此源'}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="feed-context-item"
+                onClick={() => {
+                  const ch = contextMenu.channel;
+                  setContextMenu(null);
+                  runMenuAction(() =>
+                    onSetChannelOptions(ch.id, {
+                      alwaysLoadFull: !ch.alwaysLoadFull,
+                    }),
+                  );
+                }}
+              >
+                <span>始终自动提取全文</span>
+                {contextMenu.channel.alwaysLoadFull && <em>✓</em>}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="feed-context-item"
+                onClick={() => {
+                  const ch = contextMenu.channel;
+                  setContextMenu(null);
+                  const current = ch.keepLimit ?? 0;
+                  const input = window.prompt(
+                    `设置「${ch.title}」保留文章上限（0 表示不限，星标文章永不删除）：`,
+                    String(current),
+                  );
+                  if (input === null) return;
+                  const parsed = Number(input.trim());
+                  if (
+                    !/^\d+$/.test(input.trim()) ||
+                    !Number.isSafeInteger(parsed)
+                  ) {
+                    setMenuError('保留篇数请输入 0 或正整数。');
+                    return;
+                  }
+                  runMenuAction(() =>
+                    onSetChannelOptions(ch.id, { keepLimit: parsed }),
+                  );
+                }}
+              >
+                <span>保留篇数上限</span>
+                <em>
+                  {contextMenu.channel.keepLimit
+                    ? `${contextMenu.channel.keepLimit}`
+                    : '不限'}
+                </em>
+              </button>
+            </>
+          )}
+          {onUpdateChannel && (
+            <>
+              <div className="feed-context-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                className="feed-context-item"
+                onClick={() => {
+                  const ch = contextMenu.channel;
+                  setContextMenu(null);
+                  const nextTitle = window.prompt('重命名订阅源：', ch.title);
+                  if (!nextTitle || !nextTitle.trim()) return;
+                  runMenuAction(() =>
+                    onUpdateChannel(ch.id, nextTitle.trim(), ch.category),
+                  );
+                }}
+              >
+                <span>重命名订阅源</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="feed-context-item"
+                onClick={() => {
+                  const ch = contextMenu.channel;
+                  setContextMenu(null);
+                  const nextCat = window.prompt(
+                    '移动到分类（输入已有或新分类名）：',
+                    ch.category,
+                  );
+                  if (!nextCat || !nextCat.trim()) return;
+                  runMenuAction(() =>
+                    onUpdateChannel(ch.id, ch.title, nextCat.trim()),
+                  );
+                }}
+              >
+                <span>移动到分类...</span>
+              </button>
+            </>
+          )}
+          {onDeleteCategory &&
+            contextMenu.channel.category &&
+            contextMenu.channel.category !== DEFAULT_CATEGORY && (
+              <button
+                type="button"
+                role="menuitem"
+                className="feed-context-item"
+                onClick={() => {
+                  const cat = contextMenu.channel.category;
+                  setContextMenu(null);
+                  if (
+                    window.confirm(
+                      `确认删除分类「${cat}」？该分类下的订阅源将移回「默认分类」。`,
+                    )
+                  ) {
+                    runMenuAction(() => onDeleteCategory(cat));
+                  }
+                }}
+              >
+                <span>删除所在分类「{contextMenu.channel.category}」</span>
+              </button>
+            )}
+          <div className="feed-context-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="feed-context-item is-danger"
+            onClick={() => {
+              const ch = contextMenu.channel;
+              setContextMenu(null);
+              if (window.confirm(`确认退订「${ch.title}」？`)) {
+                onDeleteChannel(ch.id);
+              }
+            }}
+          >
+            <span>退订此源</span>
+          </button>
+        </div>
+      )}
     </aside>
   );
 };

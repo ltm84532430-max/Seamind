@@ -87,10 +87,32 @@ fn take_chars(value: &str, limit: usize) -> String {
 fn store_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let root = app
         .path()
-        .app_data_dir()
-        .or_else(|_| app.path().app_local_data_dir())
+        .app_local_data_dir()
+        .or_else(|_| app.path().app_data_dir())
         .map_err(|error| format!("无法找到译文本地存储目录：{error}"))?;
     Ok(root.join(STORE_DIRECTORY))
+}
+
+fn legacy_store_dir(app: &AppHandle) -> Option<PathBuf> {
+    let local = app.path().app_local_data_dir().ok();
+    let roaming = app.path().app_data_dir().ok()?;
+    if local.as_ref() == Some(&roaming) {
+        return None;
+    }
+    Some(roaming.join(STORE_DIRECTORY))
+}
+
+pub(crate) fn remove_article_translation_files(app: &AppHandle, article_id: &str) {
+    if let Ok(dir) = store_dir(app) {
+        if let Ok(path) = article_store_path(&dir, article_id) {
+            let _ = fs::remove_file(path);
+        }
+    }
+    if let Some(legacy_dir) = legacy_store_dir(app) {
+        if let Ok(path) = article_store_path(&legacy_dir, article_id) {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 fn article_store_path(dir: &Path, article_id: &str) -> Result<PathBuf, String> {
@@ -240,6 +262,9 @@ pub async fn save_feed_article_translation(
         paragraphs,
     };
     write_record(&path, &record)?;
+    if let Err(error) = crate::feed::feed_mark_engaged(app, record.article_id.clone()).await {
+        eprintln!("记录双语阅读失败：{error}");
+    }
     Ok(record)
 }
 
@@ -250,7 +275,14 @@ pub async fn get_feed_article_translation(
 ) -> Result<Option<FeedArticleTranslationRecord>, String> {
     let dir = store_dir(&app)?;
     let path = article_store_path(&dir, &article_id)?;
-    read_record(&path)
+    if let Some(record) = read_record(&path)? {
+        return Ok(Some(record));
+    }
+    if let Some(legacy_dir) = legacy_store_dir(&app) {
+        let legacy_path = article_store_path(&legacy_dir, &article_id)?;
+        return read_record(&legacy_path);
+    }
+    Ok(None)
 }
 
 #[tauri::command]
@@ -258,41 +290,58 @@ pub async fn delete_feed_article_translation(
     app: AppHandle,
     article_id: String,
 ) -> Result<bool, String> {
+    let mut removed = false;
     let dir = store_dir(&app)?;
     let path = article_store_path(&dir, &article_id)?;
     match fs::remove_file(&path) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!("无法清除译文：{error}")),
+        Ok(()) => removed = true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("无法清除译文：{error}")),
     }
+    if let Some(legacy_dir) = legacy_store_dir(&app) {
+        let legacy_path = article_store_path(&legacy_dir, &article_id)?;
+        if fs::remove_file(&legacy_path).is_ok() {
+            removed = true;
+        }
+    }
+    Ok(removed)
 }
 
 #[tauri::command]
 pub async fn list_feed_translation_index(
     app: AppHandle,
 ) -> Result<Vec<FeedTranslationIndexEntry>, String> {
-    let dir = store_dir(&app)?;
-    if !dir.exists() {
-        return Ok(Vec::new());
+    let mut dirs = vec![store_dir(&app)?];
+    if let Some(legacy_dir) = legacy_store_dir(&app) {
+        dirs.push(legacy_dir);
     }
-    let entries = fs::read_dir(&dir).map_err(|error| format!("无法读取译文目录：{error}"))?;
+    let mut seen = std::collections::HashSet::new();
     let mut index = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("无法读取译文目录：{error}"))?;
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+    for dir in dirs {
+        if !dir.exists() {
             continue;
         }
-        let Some(record) = read_record(&path)? else {
-            continue;
-        };
-        index.push(FeedTranslationIndexEntry {
-            article_id: record.article_id,
-            channel_id: record.channel_id,
-            content_hash: record.content_hash,
-            translated_at: record.translated_at,
-            paragraph_count: record.paragraphs.len(),
-        });
+        let entries = fs::read_dir(&dir).map_err(|error| format!("无法读取译文目录：{error}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("无法读取译文目录：{error}"))?;
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(record) = read_record(&path)? else {
+                continue;
+            };
+            if !seen.insert(record.article_id.clone()) {
+                continue;
+            }
+            index.push(FeedTranslationIndexEntry {
+                article_id: record.article_id,
+                channel_id: record.channel_id,
+                content_hash: record.content_hash,
+                translated_at: record.translated_at,
+                paragraph_count: record.paragraphs.len(),
+            });
+        }
     }
     index.sort_by(|left, right| right.translated_at.cmp(&left.translated_at));
     Ok(index)

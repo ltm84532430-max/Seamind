@@ -1,7 +1,10 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
+
+pub const SCHEMA_VERSION: i64 = 2;
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS feed_channels (
@@ -16,7 +19,15 @@ CREATE TABLE IF NOT EXISTS feed_channels (
     error_message TEXT,
     last_sync_at INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    etag TEXT,
+    last_modified TEXT,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    pinned_at INTEGER,
+    keep_limit INTEGER NOT NULL DEFAULT 0,
+    pruned_before INTEGER,
+    always_load_full INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_feed_channels_url ON feed_channels(url);
@@ -26,7 +37,8 @@ CREATE TABLE IF NOT EXISTS feed_categories (
     name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
     color TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    home_layout TEXT
 );
 
 CREATE TABLE IF NOT EXISTS feed_seed_state (
@@ -52,6 +64,12 @@ CREATE TABLE IF NOT EXISTS feed_articles (
     audio_type TEXT,
     audio_duration INTEGER,
     image_url TEXT,
+    dedupe_hash TEXT NOT NULL DEFAULT '',
+    feed_content TEXT,
+    hidden INTEGER NOT NULL DEFAULT 0,
+    engaged INTEGER NOT NULL DEFAULT 0,
+    has_translation INTEGER NOT NULL DEFAULT 0,
+    plain_text TEXT NOT NULL DEFAULT '',
     FOREIGN KEY(channel_id) REFERENCES feed_channels(id) ON DELETE CASCADE,
     UNIQUE(channel_id, guid)
 );
@@ -61,6 +79,154 @@ CREATE INDEX IF NOT EXISTS idx_feed_articles_published_at ON feed_articles(publi
 CREATE INDEX IF NOT EXISTS idx_feed_articles_read_status ON feed_articles(read_status);
 CREATE INDEX IF NOT EXISTS idx_feed_articles_starred ON feed_articles(starred);
 ";
+
+const FTS_AND_V2_INDEXES_SQL: &str = "
+CREATE INDEX IF NOT EXISTS idx_feed_articles_channel_state
+    ON feed_articles(channel_id, read_status, hidden);
+CREATE INDEX IF NOT EXISTS idx_feed_articles_pub_read
+    ON feed_articles(published_at DESC, read_status);
+CREATE INDEX IF NOT EXISTS idx_feed_articles_hidden_pub
+    ON feed_articles(hidden, published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_feed_articles_dedupe
+    ON feed_articles(dedupe_hash);
+CREATE INDEX IF NOT EXISTS idx_feed_articles_starred_only
+    ON feed_articles(starred) WHERE starred = 1;
+
+CREATE VIRTUAL TABLE IF NOT EXISTS feed_articles_fts USING fts5(
+    title,
+    author,
+    summary,
+    plain_text,
+    content='feed_articles',
+    content_rowid='rowid',
+    tokenize='trigram'
+);
+";
+
+const FTS_TRIGGERS_SQL: &str = "
+CREATE TRIGGER IF NOT EXISTS feed_articles_ai AFTER INSERT ON feed_articles BEGIN
+    INSERT INTO feed_articles_fts(rowid, title, author, summary, plain_text)
+    VALUES (new.rowid, new.title, COALESCE(new.author, ''), new.summary, new.plain_text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS feed_articles_ad AFTER DELETE ON feed_articles BEGIN
+    INSERT INTO feed_articles_fts(feed_articles_fts, rowid, title, author, summary, plain_text)
+    VALUES ('delete', old.rowid, old.title, COALESCE(old.author, ''), old.summary, old.plain_text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS feed_articles_au
+AFTER UPDATE OF title, author, summary, plain_text ON feed_articles BEGIN
+    INSERT INTO feed_articles_fts(feed_articles_fts, rowid, title, author, summary, plain_text)
+    VALUES ('delete', old.rowid, old.title, COALESCE(old.author, ''), old.summary, old.plain_text);
+    INSERT INTO feed_articles_fts(rowid, title, author, summary, plain_text)
+    VALUES (new.rowid, new.title, COALESCE(new.author, ''), new.summary, new.plain_text);
+END;
+";
+
+pub fn strip_html_to_plain(input: &str) -> String {
+    if input.is_empty() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut inside_tag = false;
+    for ch in input.chars() {
+        if ch == '<' {
+            inside_tag = true;
+            if !out.ends_with(' ') && !out.ends_with('\n') {
+                out.push(' ');
+            }
+        } else if ch == '>' {
+            inside_tag = false;
+        } else if !inside_tag {
+            out.push(ch);
+        }
+    }
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&rsquo;", "'")
+        .replace("&lsquo;", "'")
+        .replace("&rdquo;", "\"")
+        .replace("&ldquo;", "\"")
+        .replace("&hellip;", "...")
+        .replace("&mdash;", "—")
+        .replace("&ndash;", "–")
+        .replace("&#8217;", "'")
+        .replace("&#8216;", "'")
+        .replace("&#8220;", "\"")
+        .replace("&#8221;", "\"")
+        .replace("&#8230;", "...")
+        .replace("&#8212;", "—")
+        .replace("&#8211;", "–");
+
+    let mut normalized = String::with_capacity(decoded.len());
+    let mut prev_ws = false;
+    for ch in decoded.chars() {
+        if ch.is_whitespace() {
+            if !prev_ws {
+                normalized.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            normalized.push(ch);
+            prev_ws = false;
+        }
+    }
+    normalized.trim().to_string()
+}
+
+pub fn normalise_link(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let Ok(mut parsed) = url::Url::parse(trimmed) else {
+        return trimmed.trim_end_matches('/').to_ascii_lowercase();
+    };
+    let kept_pairs: Vec<(String, String)> = parsed
+        .query_pairs()
+        .filter(|(k, _)| {
+            let lower = k.to_ascii_lowercase();
+            !(lower.starts_with("utm_")
+                || matches!(
+                    lower.as_str(),
+                    "fbclid" | "gclid" | "mc_eid" | "mc_cid" | "spm" | "ref" | "from"
+                ))
+        })
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    if kept_pairs.is_empty() {
+        parsed.set_query(None);
+    } else {
+        let mut serializer = parsed.query_pairs_mut();
+        serializer.clear();
+        for (k, v) in kept_pairs {
+            serializer.append_pair(&k, &v);
+        }
+    }
+    parsed.set_fragment(None);
+    parsed
+        .as_str()
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+pub fn compute_dedupe_hash(url: &str, title: &str) -> String {
+    let norm_link = normalise_link(url);
+    let norm_title = title.trim().to_lowercase();
+    let mut hasher = Sha256::new();
+    hasher.update(norm_link.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(norm_title.as_bytes());
+    hasher.update([0u8]);
+    let digest = format!("{:x}", hasher.finalize());
+    digest.chars().take(32).collect()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,6 +243,22 @@ pub struct FeedChannel {
     pub last_sync_at: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    #[serde(default)]
+    pub etag: Option<String>,
+    #[serde(default)]
+    pub last_modified: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub pinned_at: Option<i64>,
+    #[serde(default)]
+    pub keep_limit: i64,
+    #[serde(default)]
+    pub pruned_before: Option<i64>,
+    #[serde(default)]
+    pub always_load_full: bool,
+    #[serde(default)]
+    pub sort_order: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +303,21 @@ pub struct FeedArticle {
     pub audio_type: Option<String>,
     pub audio_duration: Option<i64>,
     pub image_url: Option<String>,
+    #[serde(default)]
+    pub has_full_content: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedStorageStats {
+    pub db_bytes: u64,
+    pub wal_bytes: u64,
+    pub reclaimable_bytes: u64,
+    pub total_articles: usize,
+    pub full_text_count: usize,
+    pub full_text_bytes: u64,
+    pub audio_cache_bytes: u64,
+    pub translation_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -133,11 +330,17 @@ pub struct ArticleInput {
     pub content: String,
     pub summary: String,
     pub published_at: i64,
+    #[serde(default)]
+    pub has_explicit_published_at: bool,
     pub reading_time_min: i64,
     pub audio_url: Option<String>,
     pub audio_type: Option<String>,
     pub audio_duration: Option<i64>,
     pub image_url: Option<String>,
+    #[serde(default)]
+    pub dedupe_hash: String,
+    #[serde(default)]
+    pub plain_text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -151,6 +354,11 @@ pub struct ArticleFilter {
     pub limit: Option<usize>,
     pub offset: Option<usize>,
     pub has_audio: Option<bool>,
+    pub include_content: Option<bool>,
+    pub dedupe: Option<bool>,
+    pub sort_order: Option<String>, // "newest" | "oldest" | "smart"
+    pub rank_rules: Option<crate::feed_home::RankRules>,
+    pub rank_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,64 +405,210 @@ fn ensure_column(
     Ok(())
 }
 
+fn migrate_to_v2(conn: &Connection) -> Result<(), String> {
+    ensure_column(conn, "feed_channels", "etag", "TEXT")?;
+    ensure_column(conn, "feed_channels", "last_modified", "TEXT")?;
+    ensure_column(conn, "feed_channels", "pinned", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(conn, "feed_channels", "pinned_at", "INTEGER")?;
+    ensure_column(
+        conn,
+        "feed_channels",
+        "keep_limit",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(conn, "feed_channels", "pruned_before", "INTEGER")?;
+    ensure_column(
+        conn,
+        "feed_channels",
+        "always_load_full",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        conn,
+        "feed_channels",
+        "sort_order",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+
+    ensure_column(conn, "feed_categories", "home_layout", "TEXT")?;
+
+    ensure_column(
+        conn,
+        "feed_articles",
+        "dedupe_hash",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    ensure_column(conn, "feed_articles", "feed_content", "TEXT")?;
+    ensure_column(conn, "feed_articles", "hidden", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(conn, "feed_articles", "engaged", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(
+        conn,
+        "feed_articles",
+        "has_translation",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        conn,
+        "feed_articles",
+        "plain_text",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+
+    // External-content FTS5 can only delete terms that were indexed first.
+    // A legacy database already has articles, but its search index is empty.
+    // Keep synchronization disabled until the history has been backfilled.
+    conn.execute_batch(
+        "DROP TRIGGER IF EXISTS feed_articles_ai;
+         DROP TRIGGER IF EXISTS feed_articles_ad;
+         DROP TRIGGER IF EXISTS feed_articles_au;",
+    )
+    .map_err(|e| format!("暂停订阅 FTS5 同步失败：{e}"))?;
+
+    // Backfill dedupe_hash & plain_text for pre-V2 rows before rebuilding FTS5.
+    let rows: Vec<(String, String, String, String, String)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, url, title, content, summary
+                 FROM feed_articles
+                 WHERE dedupe_hash = '' OR (plain_text = '' AND (content != '' OR summary != ''))",
+            )
+            .map_err(|e| format!("读取历史文章用于 V2 回填失败：{e}"))?;
+        let iter = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(|e| format!("遍历历史文章失败：{e}"))?;
+        iter.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("解析历史文章失败：{e}"))?
+    };
+
+    if !rows.is_empty() {
+        let mut update_stmt = conn
+            .prepare("UPDATE feed_articles SET dedupe_hash = ?1, plain_text = ?2 WHERE id = ?3")
+            .map_err(|e| format!("准备回填历史文章语句失败：{e}"))?;
+        for (id, url, title, content, summary) in rows {
+            let dedupe = compute_dedupe_hash(&url, &title);
+            let plain = if !content.is_empty() {
+                strip_html_to_plain(&content)
+            } else {
+                strip_html_to_plain(&summary)
+            };
+            update_stmt
+                .execute(params![dedupe, plain, id])
+                .map_err(|e| format!("回填历史文章索引字段失败：{e}"))?;
+        }
+    }
+
+    conn.execute_batch(FTS_AND_V2_INDEXES_SQL)
+        .map_err(|e| format!("初始化订阅 FTS5 与 V2 索引失败：{e}"))?;
+    conn.execute(
+        "INSERT INTO feed_articles_fts(feed_articles_fts) VALUES('rebuild')",
+        [],
+    )
+    .map_err(|e| format!("重建订阅 FTS5 全文索引失败：{e}"))?;
+    conn.execute_batch(FTS_TRIGGERS_SQL)
+        .map_err(|e| format!("启用订阅 FTS5 同步失败：{e}"))?;
+
+    Ok(())
+}
+
+pub fn init_schema_in_memory(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch("PRAGMA foreign_keys = ON;")
+        .map_err(|e| format!("启用内存库外键约束失败：{e}"))?;
+    conn.execute_batch(SCHEMA)
+        .map_err(|e| format!("初始化内存订阅数据库失败：{e}"))?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_feed_articles_audio ON feed_articles(audio_url) WHERE audio_url IS NOT NULL;",
+        [],
+    )
+    .map_err(|e| format!("创建音频索引失败：{e}"))?;
+    migrate_to_v2(conn)?;
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+        .map_err(|e| format!("写入内存库版本号失败：{e}"))?;
+    Ok(())
+}
+
 pub fn open(path: &std::path::Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| format!("无法打开订阅数据库：{e}"))?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
          PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
-         PRAGMA busy_timeout = 5000;",
+         PRAGMA busy_timeout = 5000;
+         PRAGMA journal_size_limit = 8388608;",
     )
     .map_err(|e| format!("启用订阅数据库关联约束失败：{e}"))?;
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(|e| format!("Cannot read feed schema version: {e}"))?;
-    if version > 1 {
+    if version > SCHEMA_VERSION {
         return Err(format!("Unsupported feed database version: {version}"));
     }
-    if version == 0 {
+    if version < SCHEMA_VERSION {
         conn.execute_batch("BEGIN IMMEDIATE")
             .map_err(|e| format!("Cannot begin feed migration: {e}"))?;
-        let current_version: i64 = conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|e| format!("Cannot read feed schema version: {e}"))?;
-        if current_version == 0 {
-            conn.execute_batch(SCHEMA)
-                .map_err(|e| format!("初始化订阅数据库结构失败：{e}"))?;
+        let migrate_result = (|| -> Result<(), String> {
+            let mut current_version: i64 = conn
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .map_err(|e| format!("Cannot read feed schema version: {e}"))?;
+            if current_version == 0 {
+                conn.execute_batch(SCHEMA)
+                    .map_err(|e| format!("初始化订阅数据库结构失败：{e}"))?;
 
-            // 增量热迁移：为已有数据库扩展音频支持字段
-            ensure_column(&conn, "feed_articles", "audio_url", "TEXT")?;
-            ensure_column(&conn, "feed_articles", "audio_type", "TEXT")?;
-            ensure_column(&conn, "feed_articles", "audio_duration", "INTEGER")?;
-            // 旧订阅库启动时补齐封面地址列，不丢失已有文章数据。
-            ensure_column(&conn, "feed_articles", "image_url", "TEXT")?;
-            // 旧库先补齐音频列，再创建依赖新列的索引，避免启动时整库打不开。
-            conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_feed_articles_audio ON feed_articles(audio_url) WHERE audio_url IS NOT NULL;",
-        [],
-    ).map_err(|e| format!("Cannot create feed audio index: {e}"))?;
+                // 增量热迁移：为已有数据库扩展音频与封面字段
+                ensure_column(&conn, "feed_articles", "audio_url", "TEXT")?;
+                ensure_column(&conn, "feed_articles", "audio_type", "TEXT")?;
+                ensure_column(&conn, "feed_articles", "audio_duration", "INTEGER")?;
+                ensure_column(&conn, "feed_articles", "image_url", "TEXT")?;
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_feed_articles_audio ON feed_articles(audio_url) WHERE audio_url IS NOT NULL;",
+                    [],
+                )
+                .map_err(|e| format!("Cannot create feed audio index: {e}"))?;
 
-            conn.execute(
-                "UPDATE feed_channels SET category = CASE
-            WHEN trim(category) = '' THEN '默认分类'
-            ELSE trim(category)
-         END",
-                [],
-            )
-            .map_err(|e| format!("规范化订阅分类失败：{e}"))?;
-            backfill_categories(&conn)?;
-            repair_category_color_collisions(&conn)?;
-            conn.execute_batch(
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_feed_categories_color
-         ON feed_categories(color);",
-            )
-            .map_err(|e| format!("建立订阅分类颜色唯一约束失败：{e}"))?;
+                conn.execute(
+                    "UPDATE feed_channels SET category = CASE
+                        WHEN trim(category) = '' THEN '默认分类'
+                        ELSE trim(category)
+                     END",
+                    [],
+                )
+                .map_err(|e| format!("规范化订阅分类失败：{e}"))?;
+                backfill_categories(&conn)?;
+                repair_category_color_collisions(&conn)?;
+                conn.execute_batch(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_feed_categories_color
+                     ON feed_categories(color);",
+                )
+                .map_err(|e| format!("建立订阅分类颜色唯一约束失败：{e}"))?;
 
-            conn.pragma_update(None, "user_version", 1)
-                .map_err(|e| format!("Cannot record feed schema version: {e}"))?;
+                conn.pragma_update(None, "user_version", 1)
+                    .map_err(|e| format!("Cannot record feed schema version: {e}"))?;
+                current_version = 1;
+            }
+            if current_version == 1 {
+                migrate_to_v2(&conn)?;
+                conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+                    .map_err(|e| format!("Cannot record feed V2 schema version: {e}"))?;
+            }
+            Ok(())
+        })();
+        match migrate_result {
+            Ok(()) => {
+                conn.execute_batch("COMMIT")
+                    .map_err(|e| format!("Cannot commit feed migration: {e}"))?;
+            }
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(err);
+            }
         }
-        conn.execute_batch("COMMIT")
-            .map_err(|e| format!("Cannot commit feed migration: {e}"))?;
     }
 
     let now = std::time::SystemTime::now()
@@ -819,6 +1173,8 @@ pub fn seed_default_sources(
     Ok(added_ids)
 }
 
+const CHANNEL_SELECT_COLS: &str = "id, url, title, description, site_url, category, icon, sync_status, error_message, last_sync_at, created_at, updated_at, etag, last_modified, pinned, pinned_at, keep_limit, pruned_before, always_load_full, sort_order";
+
 pub fn upsert_channel(
     conn: &Connection,
     input: &ChannelInput,
@@ -833,11 +1189,12 @@ pub fn upsert_channel(
     ensure_category(conn, category, now)?;
 
     if let Some(existing_id) = &input.id {
+        // 使用 COALESCE 避免编辑标题/分类时把已抓取的简介与站点地址覆盖为 NULL。
         conn.execute(
             "UPDATE feed_channels SET
                 title = ?1,
-                description = ?2,
-                site_url = ?3,
+                description = COALESCE(?2, description),
+                site_url = COALESCE(?3, site_url),
                 category = ?4,
                 updated_at = ?5
             WHERE id = ?6",
@@ -856,8 +1213,7 @@ pub fn upsert_channel(
     } else {
         let existing: Option<FeedChannel> = conn
             .query_row(
-                "SELECT id, url, title, description, site_url, category, icon, sync_status, error_message, last_sync_at, created_at, updated_at
-                 FROM feed_channels WHERE url = ?1",
+                &format!("SELECT {CHANNEL_SELECT_COLS} FROM feed_channels WHERE url = ?1"),
                 params![input.url.trim()],
                 map_row_to_channel,
             )
@@ -898,10 +1254,33 @@ pub fn upsert_channel(
     }
 }
 
+pub fn batch_import_channels(
+    conn: &Connection,
+    inputs: &[ChannelInput],
+    now: i64,
+) -> Result<Vec<String>, String> {
+    if inputs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("开启 OPML 批量导入事务失败：{e}"))?;
+    let mut imported_ids = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        if input.url.trim().is_empty() {
+            continue;
+        }
+        let ch = upsert_channel(&tx, input, now)?;
+        imported_ids.push(ch.id);
+    }
+    tx.commit()
+        .map_err(|e| format!("提交 OPML 批量导入事务失败：{e}"))?;
+    Ok(imported_ids)
+}
+
 pub fn get_channel(conn: &Connection, id: &str) -> Result<Option<FeedChannel>, String> {
     conn.query_row(
-        "SELECT id, url, title, description, site_url, category, icon, sync_status, error_message, last_sync_at, created_at, updated_at
-         FROM feed_channels WHERE id = ?1",
+        &format!("SELECT {CHANNEL_SELECT_COLS} FROM feed_channels WHERE id = ?1"),
         params![id],
         map_row_to_channel,
     )
@@ -909,10 +1288,398 @@ pub fn get_channel(conn: &Connection, id: &str) -> Result<Option<FeedChannel>, S
     .map_err(|e| format!("获取订阅源失败：{e}"))
 }
 
+pub fn list_channel_article_assets(
+    conn: &Connection,
+    channel_id: &str,
+) -> Result<Vec<(String, Option<String>)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, audio_url FROM feed_articles WHERE channel_id = ?1")
+        .map_err(|e| format!("查询待清理频道文章失败：{e}"))?;
+    let rows = stmt
+        .query_map(params![channel_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })
+        .map_err(|e| format!("遍历待清理频道文章失败：{e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("解析待清理频道文章失败：{e}"))?;
+    Ok(rows)
+}
+
 pub fn delete_channel(conn: &Connection, id: &str) -> Result<(), String> {
     conn.execute("DELETE FROM feed_channels WHERE id = ?1", params![id])
         .map_err(|e| format!("删除订阅源失败：{e}"))?;
     Ok(())
+}
+
+pub fn delete_category(conn: &Connection, name: &str) -> Result<(), String> {
+    let clean = name.trim();
+    if clean.is_empty() || clean == "默认分类" {
+        return Err("默认分类不可删除".to_string());
+    }
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("开启删除分类事务失败：{e}"))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    ensure_category(&tx, "默认分类", now)?;
+    tx.execute(
+        "UPDATE feed_channels SET category = '默认分类', updated_at = ?1 WHERE category = ?2",
+        params![now, clean],
+    )
+    .map_err(|e| format!("迁移该分类下订阅源失败：{e}"))?;
+    tx.execute("DELETE FROM feed_categories WHERE name = ?1", params![clean])
+        .map_err(|e| format!("删除订阅分类失败：{e}"))?;
+    tx.commit()
+        .map_err(|e| format!("提交删除分类事务失败：{e}"))?;
+    Ok(())
+}
+
+pub fn rename_category(conn: &Connection, name: &str, new_name: &str, now: i64) -> Result<(), String> {
+    let name = name.trim();
+    let new_name = new_name.trim();
+    if name == new_name { return Ok(()); }
+    if name.is_empty() || name == "默认分类" || new_name.is_empty() ||
+        new_name.chars().count() > 40 || new_name.chars().any(char::is_control) {
+        return Err("保留默认分类，新名称需为 1–40 个字符".into());
+    }
+    let tx = conn.unchecked_transaction().map_err(|error| error.to_string())?;
+    let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM feed_categories WHERE name = ?1)", [new_name], |row| row.get(0))
+        .map_err(|error| error.to_string())?;
+    if exists || new_name == "默认分类" { return Err("目标分类已存在".into()); }
+    let changed = tx.execute("UPDATE feed_categories SET name = ?1 WHERE name = ?2", params![new_name, name])
+        .map_err(|error| error.to_string())?;
+    if changed == 0 { return Err("原分类不存在".into()); }
+    tx.execute("UPDATE feed_channels SET category = ?1, updated_at = ?2 WHERE category = ?3", params![new_name, now, name])
+        .map_err(|error| error.to_string())?;
+    tx.commit().map_err(|error| error.to_string())
+}
+
+pub fn set_channel_icon(conn: &Connection, id: &str, icon: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE feed_channels SET icon = ?1 WHERE id = ?2",
+        params![icon, id],
+    )
+    .map_err(|e| format!("保存订阅源图标失败：{e}"))?;
+    Ok(())
+}
+
+pub fn list_channels_missing_icon(conn: &Connection) -> Result<Vec<(String, String)>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, COALESCE(NULLIF(trim(site_url), ''), url)
+             FROM feed_channels
+             WHERE icon IS NULL",
+        )
+        .map_err(|e| format!("查询缺失图标的订阅源失败：{e}"))?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .map_err(|e| format!("遍历缺失图标的订阅源失败：{e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("解析缺失图标的订阅源失败：{e}"))?;
+    Ok(rows)
+}
+
+pub fn set_channel_options(
+    conn: &Connection,
+    id: &str,
+    pinned: Option<bool>,
+    always_load_full: Option<bool>,
+    keep_limit: Option<i64>,
+    now: i64,
+) -> Result<FeedChannel, String> {
+    if let Some(pin) = pinned {
+        let pin_int = if pin { 1 } else { 0 };
+        let pin_at = if pin { Some(now) } else { None };
+        conn.execute(
+            "UPDATE feed_channels SET pinned = ?1, pinned_at = ?2, updated_at = ?3 WHERE id = ?4",
+            params![pin_int, pin_at, now, id],
+        )
+        .map_err(|e| format!("更新订阅源置顶状态失败：{e}"))?;
+    }
+    if let Some(full) = always_load_full {
+        conn.execute(
+            "UPDATE feed_channels SET always_load_full = ?1, updated_at = ?2 WHERE id = ?3",
+            params![if full { 1 } else { 0 }, now, id],
+        )
+        .map_err(|e| format!("更新始终加载全文开关失败：{e}"))?;
+    }
+    if let Some(limit) = keep_limit {
+        let clamped = limit.max(0);
+        conn.execute(
+            "UPDATE feed_channels SET keep_limit = ?1, updated_at = ?2 WHERE id = ?3",
+            params![clamped, now, id],
+        )
+        .map_err(|e| format!("更新单源文章保留上限失败：{e}"))?;
+        if clamped > 0 {
+            let _ = enforce_channel_keep_limit(conn, id)?;
+        }
+    }
+    get_channel(conn, id)?.ok_or_else(|| "订阅源不存在".to_string())
+}
+
+pub fn enforce_channel_keep_limit(
+    conn: &Connection,
+    channel_id: &str,
+) -> Result<Vec<(String, Option<String>)>, String> {
+    let keep_limit: i64 = conn
+        .query_row(
+            "SELECT keep_limit FROM feed_channels WHERE id = ?1",
+            params![channel_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("读取订阅源保留上限失败：{e}"))?
+        .unwrap_or(0);
+
+    if keep_limit <= 0 {
+        return Ok(Vec::new());
+    }
+
+    let to_delete: Vec<(String, Option<String>)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, audio_url FROM feed_articles
+                 WHERE channel_id = ?1
+                   AND starred = 0
+                   AND id NOT IN (
+                       SELECT id FROM feed_articles
+                       WHERE channel_id = ?1
+                       ORDER BY published_at DESC, created_at DESC
+                       LIMIT ?2
+                   )",
+            )
+            .map_err(|e| format!("查询超限文章失败：{e}"))?;
+        let iter = stmt
+            .query_map(params![channel_id, keep_limit], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })
+            .map_err(|e| format!("遍历超限文章失败：{e}"))?;
+        iter.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("解析超限文章失败：{e}"))?
+    };
+
+    if to_delete.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("开启保留清理事务失败：{e}"))?;
+    {
+        let mut del = tx
+            .prepare_cached("DELETE FROM feed_articles WHERE id = ?1")
+            .map_err(|e| format!("准备删除超限文章失败：{e}"))?;
+        for (id, _) in &to_delete {
+            del.execute(params![id])
+                .map_err(|e| format!("删除超限文章失败：{e}"))?;
+        }
+    }
+    tx.commit()
+        .map_err(|e| format!("提交保留清理事务失败：{e}"))?;
+    Ok(to_delete)
+}
+
+pub fn stored_guids_for_channel(
+    conn: &Connection,
+    channel_id: &str,
+    guids: &[String],
+) -> HashSet<String> {
+    let mut known = HashSet::new();
+    let Ok(mut stmt) =
+        conn.prepare_cached("SELECT 1 FROM feed_articles WHERE channel_id = ?1 AND guid = ?2")
+    else {
+        return known;
+    };
+    for guid in guids {
+        if stmt
+            .query_row(params![channel_id, guid], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            known.insert(guid.clone());
+        }
+    }
+    known
+}
+
+pub fn save_article_full_content(
+    conn: &Connection,
+    article_id: &str,
+    full_html: &str,
+    plain_text: &str,
+    reading_time_min: i64,
+) -> Result<FeedArticle, String> {
+    conn.execute(
+        "UPDATE feed_articles SET
+            feed_content = COALESCE(feed_content, content),
+            content = ?1,
+            plain_text = ?2,
+            reading_time_min = ?3,
+            engaged = 1
+         WHERE id = ?4",
+        params![full_html, plain_text, reading_time_min, article_id],
+    )
+    .map_err(|e| format!("保存提取后的全文失败：{e}"))?;
+
+    get_article(conn, article_id)?.ok_or_else(|| "文章不存在".to_string())
+}
+
+pub fn revert_article_full_content(
+    conn: &Connection,
+    article_id: &str,
+) -> Result<FeedArticle, String> {
+    let backup: Option<String> = conn
+        .query_row(
+            "SELECT feed_content FROM feed_articles WHERE id = ?1",
+            params![article_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("读取原始摘要备份失败：{e}"))?
+        .flatten();
+
+    if let Some(orig) = backup {
+        let plain = strip_html_to_plain(&orig);
+        let mins = (plain.chars().filter(|c| !c.is_whitespace()).count() as f64 / 450.0)
+            .ceil()
+            .max(1.0) as i64;
+        conn.execute(
+            "UPDATE feed_articles SET content = ?1, feed_content = NULL, plain_text = ?2, reading_time_min = ?3 WHERE id = ?4",
+            params![orig, plain, mins, article_id],
+        )
+        .map_err(|e| format!("恢复原始 RSS 内容失败：{e}"))?;
+    }
+
+    get_article(conn, article_id)?.ok_or_else(|| "文章不存在".to_string())
+}
+
+pub fn clear_all_full_text_cache(conn: &Connection) -> Result<usize, String> {
+    let rows: Vec<(String, String)> = {
+        let mut stmt = conn
+            .prepare("SELECT id, feed_content FROM feed_articles WHERE feed_content IS NOT NULL")
+            .map_err(|e| format!("查询全文缓存列表失败：{e}"))?;
+        let iter = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| format!("遍历全文缓存列表失败：{e}"))?;
+        iter.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("解析全文缓存列表失败：{e}"))?
+    };
+
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let count = rows.len();
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("开启释放全文缓存事务失败：{e}"))?;
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "UPDATE feed_articles SET content = ?1, feed_content = NULL, plain_text = ?2 WHERE id = ?3",
+            )
+            .map_err(|e| format!("准备恢复全文缓存语句失败：{e}"))?;
+        for (id, orig) in rows {
+            let plain = strip_html_to_plain(&orig);
+            stmt.execute(params![orig, plain, id])
+                .map_err(|e| format!("恢复原始摘要失败：{e}"))?;
+        }
+    }
+    tx.commit()
+        .map_err(|e| format!("提交释放全文缓存事务失败：{e}"))?;
+    Ok(count)
+}
+
+pub fn prune_old_read_articles(
+    conn: &Connection,
+    days: i64,
+    now: i64,
+) -> Result<Vec<(String, Option<String>)>, String> {
+    let cutoff = now - days.max(1) * 86_400;
+    let doomed: Vec<(String, Option<String>)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, audio_url FROM feed_articles
+                 WHERE read_status = 'read' AND starred = 0 AND published_at > 0 AND published_at < ?1",
+            )
+            .map_err(|e| format!("查询待清理过期已读文章失败：{e}"))?;
+        let iter = stmt
+            .query_map(params![cutoff], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })
+            .map_err(|e| format!("遍历待清理过期已读文章失败：{e}"))?;
+        iter.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("解析待清理过期已读文章失败：{e}"))?
+    };
+
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("开启过期清理事务失败：{e}"))?;
+    if !doomed.is_empty() {
+        tx.execute(
+            "DELETE FROM feed_articles
+             WHERE read_status = 'read' AND starred = 0 AND published_at > 0 AND published_at < ?1",
+            params![cutoff],
+        )
+        .map_err(|e| format!("删除过期已读文章失败：{e}"))?;
+    }
+    // 记录清理水位，防止旧文在下次刷新时从 XML 中再次复活为未读。
+    tx.execute(
+        "UPDATE feed_channels SET pruned_before = MAX(COALESCE(pruned_before, 0), ?1)",
+        params![cutoff],
+    )
+    .map_err(|e| format!("更新订阅源清理水位失败：{e}"))?;
+    tx.commit()
+        .map_err(|e| format!("提交过期清理事务失败：{e}"))?;
+    Ok(doomed)
+}
+
+pub fn compact_database(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "PRAGMA wal_checkpoint(TRUNCATE);
+         INSERT INTO feed_articles_fts(feed_articles_fts) VALUES('optimize');
+         VACUUM;
+         PRAGMA wal_checkpoint(TRUNCATE);",
+    )
+    .map_err(|e| format!("压缩订阅数据库失败：{e}"))
+}
+
+pub fn wal_checkpoint_truncate(conn: &Connection) {
+    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+}
+
+pub fn db_storage_metrics(conn: &Connection) -> Result<(u64, usize, usize, u64), String> {
+    let page_size: i64 = conn
+        .pragma_query_value(None, "page_size", |r| r.get(0))
+        .unwrap_or(4096);
+    let freelist_count: i64 = conn
+        .pragma_query_value(None, "freelist_count", |r| r.get(0))
+        .unwrap_or(0);
+    let reclaimable_bytes = (page_size.max(0) as u64).saturating_mul(freelist_count.max(0) as u64);
+
+    let (total_articles, full_text_count, full_text_bytes): (usize, usize, i64) = conn
+        .query_row(
+            "SELECT COUNT(*),
+                    COUNT(feed_content),
+                    COALESCE(SUM(CASE WHEN feed_content IS NOT NULL
+                                      THEN MAX(LENGTH(content) - LENGTH(feed_content), 0)
+                                      ELSE 0 END), 0)
+             FROM feed_articles",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|e| format!("统计订阅数据库占用失败：{e}"))?;
+
+    Ok((
+        reclaimable_bytes,
+        total_articles,
+        full_text_count,
+        full_text_bytes.max(0) as u64,
+    ))
 }
 
 pub fn update_channel_sync_status(
@@ -922,11 +1689,38 @@ pub fn update_channel_sync_status(
     error: Option<&str>,
     last_sync_at: i64,
 ) -> Result<(), String> {
+    if status == "syncing" {
+        conn.execute(
+            "UPDATE feed_channels SET sync_status = 'syncing', error_message = NULL WHERE id = ?1",
+            params![id],
+        )
+        .map_err(|e| format!("更新同步中状态失败：{e}"))?;
+        return Ok(());
+    }
     conn.execute(
         "UPDATE feed_channels SET sync_status = ?1, error_message = ?2, last_sync_at = ?3, updated_at = ?3 WHERE id = ?4",
         params![status, error, last_sync_at, id],
     )
     .map_err(|e| format!("更新同步状态失败：{e}"))?;
+    Ok(())
+}
+
+pub fn update_channel_http_cache(
+    conn: &Connection,
+    id: &str,
+    etag: Option<&str>,
+    last_modified: Option<&str>,
+    now: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "UPDATE feed_channels SET
+            etag = COALESCE(?1, etag),
+            last_modified = COALESCE(?2, last_modified),
+            updated_at = ?3
+         WHERE id = ?4",
+        params![etag, last_modified, now, id],
+    )
+    .map_err(|e| format!("更新 HTTP 缓存头失败：{e}"))?;
     Ok(())
 }
 
@@ -964,10 +1758,11 @@ pub fn update_channel_metadata(
 
 pub fn list_channels(conn: &Connection) -> Result<Vec<FeedChannel>, String> {
     let mut stmt = conn
-        .prepare(
-            "SELECT id, url, title, description, site_url, category, icon, sync_status, error_message, last_sync_at, created_at, updated_at
-             FROM feed_channels ORDER BY category ASC, title COLLATE NOCASE ASC",
-        )
+        .prepare(&format!(
+            "SELECT {CHANNEL_SELECT_COLS}
+             FROM feed_channels
+             ORDER BY category ASC, sort_order ASC, title COLLATE NOCASE ASC"
+        ))
         .map_err(|e| format!("查询订阅列表失败：{e}"))?;
 
     let iter = stmt
@@ -987,93 +1782,234 @@ pub fn upsert_articles(
     articles: &[ArticleInput],
     now: i64,
 ) -> Result<usize, String> {
-    let mut inserted_count = 0;
-    for a in articles {
-        let existing: Option<String> = conn
-            .query_row(
-                "SELECT id FROM feed_articles WHERE channel_id = ?1 AND guid = ?2",
-                params![channel_id, a.guid],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| format!("检测文章是否存在失败：{e}"))?;
+    if articles.is_empty() {
+        return Ok(0);
+    }
 
-        if let Some(existing_id) = existing {
-            // Update article content/summary/published_at without overwriting read_status or starred
-            conn.execute(
+    let pruned_before: Option<i64> = conn
+        .query_row(
+            "SELECT pruned_before FROM feed_channels WHERE id = ?1",
+            params![channel_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("读取订阅源清理水位失败：{e}"))?
+        .flatten();
+
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("开启文章批量入库事务失败：{e}"))?;
+
+    let mut inserted_count = 0;
+    {
+        let mut find_stmt = tx
+            .prepare_cached(
+                "SELECT id, feed_content IS NOT NULL FROM feed_articles WHERE channel_id = ?1 AND guid = ?2",
+            )
+            .map_err(|e| format!("准备检测文章语句失败：{e}"))?;
+        let mut update_stmt = tx
+            .prepare_cached(
                 "UPDATE feed_articles SET
                     title = ?1,
                     author = ?2,
                     url = ?3,
                     content = CASE WHEN ?4 != '' THEN ?4 ELSE content END,
                     summary = CASE WHEN ?5 != '' THEN ?5 ELSE summary END,
-                    published_at = CASE WHEN ?6 > 0 THEN ?6 ELSE published_at END,
-                    reading_time_min = ?7,
+                    published_at = CASE WHEN ?6 = 1 AND ?7 > 0 THEN ?7 ELSE published_at END,
+                    reading_time_min = ?8,
+                    audio_url = COALESCE(?9, audio_url),
+                    audio_type = COALESCE(?10, audio_type),
+                    audio_duration = COALESCE(?11, audio_duration),
+                    image_url = COALESCE(?12, image_url),
+                    dedupe_hash = CASE WHEN ?13 != '' THEN ?13 ELSE dedupe_hash END,
+                    plain_text = CASE WHEN ?14 != '' THEN ?14 ELSE plain_text END
+                WHERE id = ?15",
+            )
+            .map_err(|e| format!("准备更新文章语句失败：{e}"))?;
+        let mut update_full_preserved_stmt = tx
+            .prepare_cached(
+                "UPDATE feed_articles SET
+                    title = ?1,
+                    author = ?2,
+                    url = ?3,
+                    feed_content = CASE WHEN ?4 != '' THEN ?4 ELSE feed_content END,
+                    summary = CASE WHEN ?5 != '' THEN ?5 ELSE summary END,
+                    published_at = CASE WHEN ?6 = 1 AND ?7 > 0 THEN ?7 ELSE published_at END,
                     audio_url = COALESCE(?8, audio_url),
                     audio_type = COALESCE(?9, audio_type),
                     audio_duration = COALESCE(?10, audio_duration),
-                    image_url = COALESCE(?11, image_url)
-                WHERE id = ?12",
-                params![
-                    a.title,
-                    a.author.as_deref(),
-                    a.url,
-                    a.content,
-                    a.summary,
-                    a.published_at,
-                    a.reading_time_min,
-                    a.audio_url.as_deref(),
-                    a.audio_type.as_deref(),
-                    a.audio_duration,
-                    a.image_url.as_deref(),
-                    existing_id
-                ],
+                    image_url = COALESCE(?11, image_url),
+                    dedupe_hash = CASE WHEN ?12 != '' THEN ?12 ELSE dedupe_hash END
+                WHERE id = ?13",
             )
-            .map_err(|e| format!("更新文章内容失败：{e}"))?;
-        } else {
-            let id = Uuid::new_v4().to_string();
-            conn.execute(
+            .map_err(|e| format!("准备保留全文更新语句失败：{e}"))?;
+        let mut insert_stmt = tx
+            .prepare_cached(
                 "INSERT INTO feed_articles (
                     id, channel_id, guid, title, author, url, content, summary,
                     published_at, read_status, starred, reading_time_min, created_at,
-                    audio_url, audio_type, audio_duration, image_url
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'unread', 0, ?10, ?11, ?12, ?13, ?14, ?15)",
-                params![
-                    id,
-                    channel_id,
-                    a.guid,
-                    a.title,
-                    a.author.as_deref(),
-                    a.url,
-                    a.content,
-                    a.summary,
-                    a.published_at,
-                    a.reading_time_min,
-                    now,
-                    a.audio_url.as_deref(),
-                    a.audio_type.as_deref(),
-                    a.audio_duration,
-                    a.image_url.as_deref(),
-                ],
+                    audio_url, audio_type, audio_duration, image_url,
+                    dedupe_hash, plain_text
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'unread', 0, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             )
-            .map_err(|e| format!("插入文章失败：{e}"))?;
-            inserted_count += 1;
+            .map_err(|e| format!("准备插入文章语句失败：{e}"))?;
+
+        for a in articles {
+            let dedupe_hash = if a.dedupe_hash.is_empty() {
+                compute_dedupe_hash(&a.url, &a.title)
+            } else {
+                a.dedupe_hash.clone()
+            };
+            let plain_text = if a.plain_text.is_empty() {
+                if !a.content.is_empty() {
+                    strip_html_to_plain(&a.content)
+                } else {
+                    strip_html_to_plain(&a.summary)
+                }
+            } else {
+                a.plain_text.clone()
+            };
+
+            let existing: Option<(String, bool)> = find_stmt
+                .query_row(params![channel_id, a.guid], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+                .map_err(|e| format!("检测文章是否存在失败：{e}"))?;
+
+            if let Some((existing_id, has_full_backup)) = existing {
+                let explicit_flag = if a.has_explicit_published_at { 1 } else { 0 };
+                if has_full_backup {
+                    update_full_preserved_stmt
+                        .execute(params![
+                            a.title,
+                            a.author.as_deref(),
+                            a.url,
+                            a.content,
+                            a.summary,
+                            explicit_flag,
+                            a.published_at,
+                            a.audio_url.as_deref(),
+                            a.audio_type.as_deref(),
+                            a.audio_duration,
+                            a.image_url.as_deref(),
+                            dedupe_hash,
+                            existing_id
+                        ])
+                        .map_err(|e| format!("更新已抓取全文文章元数据失败：{e}"))?;
+                } else {
+                    update_stmt
+                        .execute(params![
+                            a.title,
+                            a.author.as_deref(),
+                            a.url,
+                            a.content,
+                            a.summary,
+                            explicit_flag,
+                            a.published_at,
+                            a.reading_time_min,
+                            a.audio_url.as_deref(),
+                            a.audio_type.as_deref(),
+                            a.audio_duration,
+                            a.image_url.as_deref(),
+                            dedupe_hash,
+                            plain_text,
+                            existing_id
+                        ])
+                        .map_err(|e| format!("更新文章内容失败：{e}"))?;
+                }
+            } else {
+                if let Some(cutoff) = pruned_before {
+                    if a.published_at > 0 && a.published_at < cutoff {
+                        continue;
+                    }
+                }
+                let id = Uuid::new_v4().to_string();
+                let effective_pub = if a.published_at > 0 { a.published_at } else { now };
+                insert_stmt
+                    .execute(params![
+                        id,
+                        channel_id,
+                        a.guid,
+                        a.title,
+                        a.author.as_deref(),
+                        a.url,
+                        a.content,
+                        a.summary,
+                        effective_pub,
+                        a.reading_time_min,
+                        now,
+                        a.audio_url.as_deref(),
+                        a.audio_type.as_deref(),
+                        a.audio_duration,
+                        a.image_url.as_deref(),
+                        dedupe_hash,
+                        plain_text,
+                    ])
+                    .map_err(|e| format!("插入文章失败：{e}"))?;
+                inserted_count += 1;
+            }
         }
     }
+
+    tx.commit()
+        .map_err(|e| format!("提交文章批量入库事务失败：{e}"))?;
     Ok(inserted_count)
+}
+
+pub fn build_fts_query(raw: &str) -> (Option<String>, Vec<String>) {
+    let mut fts_terms = Vec::new();
+    let mut short_terms = Vec::new();
+    for token in raw.split_whitespace() {
+        let cleaned: String = token.chars().filter(|ch| *ch != '"' && *ch != '\0').collect();
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.chars().count() >= 3 {
+            fts_terms.push(format!("\"{trimmed}\""));
+        } else {
+            short_terms.push(trimmed.to_string());
+        }
+    }
+    let fts_match = if fts_terms.is_empty() {
+        None
+    } else {
+        Some(fts_terms.join(" "))
+    };
+    (fts_match, short_terms)
 }
 
 pub fn list_articles(
     conn: &Connection,
     filter: &ArticleFilter,
 ) -> Result<Vec<FeedArticle>, String> {
-    let mut sql = String::from(
+    let smart = filter.sort_order.as_deref() == Some("smart");
+    let source_stats = if smart {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs() as i64);
+        crate::feed_home::configure_list_rank(conn, filter.rank_rules.as_ref(), filter.rank_at.unwrap_or(now))?;
+        "LEFT JOIN (
+           SELECT channel_id, COUNT(*) AS total,
+                  SUM(CASE WHEN engaged = 1 OR starred = 1 OR has_translation = 1 THEN 1 ELSE 0 END) AS engaged
+           FROM feed_articles WHERE hidden = 0 GROUP BY channel_id
+         ) AS src ON src.channel_id = a.channel_id"
+    } else {
+        ""
+    };
+    let include_content = filter.include_content.unwrap_or(true);
+    let content_expr = if include_content {
+        "a.content"
+    } else {
+        "'' AS content"
+    };
+
+    let mut sql = format!(
         "SELECT a.id, a.channel_id, c.title as channel_title, a.guid, a.title, a.author, a.url,
-                a.content, a.summary, a.published_at, a.read_status, a.starred, a.reading_time_min, a.created_at,
-                a.audio_url, a.audio_type, a.audio_duration, a.image_url
+                {content_expr}, a.summary, a.published_at, a.read_status, a.starred, a.reading_time_min, a.created_at,
+                a.audio_url, a.audio_type, a.audio_duration, a.image_url, (a.feed_content IS NOT NULL) as has_full_content
          FROM feed_articles a
          JOIN feed_channels c ON a.channel_id = c.id
-         WHERE 1=1",
+         {source_stats}
+         WHERE a.hidden = 0"
     );
 
     let mut param_values: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
@@ -1109,20 +2045,51 @@ pub fn list_articles(
         sql.push_str(" AND a.audio_url IS NOT NULL AND trim(a.audio_url) != ''");
     }
 
+    if filter.dedupe == Some(true) {
+        sql.push_str(
+            " AND (a.dedupe_hash = '' OR a.rowid IN (
+                SELECT MIN(rowid) FROM feed_articles WHERE hidden = 0 AND dedupe_hash != '' GROUP BY dedupe_hash
+            ))",
+        );
+    }
+
     if let Some(search) = &filter.search {
         let q = search.trim();
         if !q.is_empty() {
-            sql.push_str(" AND (a.title LIKE ? OR a.summary LIKE ? OR a.content LIKE ?)");
-            let pattern = format!("%{q}%");
-            param_values.push(Box::new(pattern.clone()));
-            param_values.push(Box::new(pattern.clone()));
-            param_values.push(Box::new(pattern));
+            let (fts_match, short_terms) = build_fts_query(q);
+            if let Some(fts_expr) = fts_match {
+                sql.push_str(
+                    " AND a.rowid IN (SELECT rowid FROM feed_articles_fts WHERE feed_articles_fts MATCH ?)",
+                );
+                param_values.push(Box::new(fts_expr));
+            }
+            for term in short_terms {
+                sql.push_str(
+                    " AND (a.title LIKE ? OR COALESCE(a.author, '') LIKE ? OR a.summary LIKE ? OR a.plain_text LIKE ?)",
+                );
+                let pattern = format!("%{term}%");
+                param_values.push(Box::new(pattern.clone()));
+                param_values.push(Box::new(pattern.clone()));
+                param_values.push(Box::new(pattern.clone()));
+                param_values.push(Box::new(pattern));
+            }
         }
     }
 
-    sql.push_str(" ORDER BY a.published_at DESC, a.created_at DESC");
+    if smart {
+        sql.push_str(" ORDER BY seamind_feed_rank(a.published_at, a.read_status = 'unread',
+            a.audio_url IS NOT NULL OR a.image_url IS NOT NULL, c.pinned,
+            a.dedupe_hash != '' AND EXISTS(SELECT 1 FROM feed_articles d
+                WHERE d.dedupe_hash = a.dedupe_hash AND d.channel_id != a.channel_id AND d.hidden = 0),
+            COALESCE(src.engaged, 0), COALESCE(src.total, 0), a.title, a.summary) DESC,
+            a.published_at DESC, a.id ASC");
+    } else if filter.sort_order.as_deref() == Some("oldest") {
+        sql.push_str(" ORDER BY a.published_at ASC, a.created_at ASC, a.id ASC");
+    } else {
+        sql.push_str(" ORDER BY a.published_at DESC, a.created_at DESC, a.id DESC");
+    }
 
-    let limit = filter.limit.unwrap_or(80);
+    let limit = filter.limit.unwrap_or(80).clamp(1, 500);
     sql.push_str(&format!(" LIMIT {limit}"));
 
     if let Some(offset) = filter.offset {
@@ -1150,7 +2117,7 @@ pub fn get_article(conn: &Connection, id: &str) -> Result<Option<FeedArticle>, S
     conn.query_row(
         "SELECT a.id, a.channel_id, c.title as channel_title, a.guid, a.title, a.author, a.url,
                 a.content, a.summary, a.published_at, a.read_status, a.starred, a.reading_time_min, a.created_at,
-                a.audio_url, a.audio_type, a.audio_duration, a.image_url
+                a.audio_url, a.audio_type, a.audio_duration, a.image_url, (a.feed_content IS NOT NULL) as has_full_content
          FROM feed_articles a
          JOIN feed_channels c ON a.channel_id = c.id
          WHERE a.id = ?1",
@@ -1176,7 +2143,7 @@ pub fn set_article_read_status(
 
 pub fn set_article_starred(conn: &Connection, id: &str, starred: bool) -> Result<(), String> {
     conn.execute(
-        "UPDATE feed_articles SET starred = ?1 WHERE id = ?2",
+        "UPDATE feed_articles SET starred = ?1, engaged = CASE WHEN ?1 = 1 THEN 1 ELSE engaged END WHERE id = ?2",
         params![if starred { 1 } else { 0 }, id],
     )
     .map_err(|e| format!("更新文章收藏状态失败：{e}"))?;
@@ -1190,69 +2157,88 @@ pub fn mark_all_read(
 ) -> Result<(), String> {
     if let Some(ch_id) = channel_id {
         conn.execute(
-            "UPDATE feed_articles SET read_status = 'read' WHERE channel_id = ?1",
+            "UPDATE feed_articles SET read_status = 'read' WHERE channel_id = ?1 AND read_status != 'read'",
             params![ch_id],
         )
         .map_err(|e| format!("标记订阅源全部已读失败：{e}"))?;
     } else if let Some(cat) = category {
         conn.execute(
             "UPDATE feed_articles SET read_status = 'read'
-             WHERE channel_id IN (SELECT id FROM feed_channels WHERE category = ?1)",
+             WHERE read_status != 'read'
+               AND channel_id IN (SELECT id FROM feed_channels WHERE category = ?1)",
             params![cat],
         )
         .map_err(|e| format!("标记分类全部已读失败：{e}"))?;
     } else {
-        conn.execute("UPDATE feed_articles SET read_status = 'read'", [])
-            .map_err(|e| format!("标记所有文章已读失败：{e}"))?;
+        conn.execute(
+            "UPDATE feed_articles SET read_status = 'read' WHERE read_status != 'read'",
+            [],
+        )
+        .map_err(|e| format!("标记所有文章已读失败：{e}"))?;
     }
     Ok(())
 }
 
 pub fn get_feed_overview(conn: &Connection) -> Result<FeedOverview, String> {
-    let total_unread: usize = conn
-        .query_row(
-            "SELECT count(*) FROM feed_articles WHERE read_status = 'unread'",
+    // 1. 单次聚合全局统计，彻底消除 4 次独立全表扫描。
+    let (total_articles, total_unread, total_starred, total_audios): (usize, usize, usize, usize) =
+        conn.query_row(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(CASE WHEN read_status = 'unread' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN audio_url IS NOT NULL AND trim(audio_url) != '' THEN 1 ELSE 0 END), 0)
+             FROM feed_articles
+             WHERE hidden = 0",
             [],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
-        .unwrap_or(0);
+        .unwrap_or((0, 0, 0, 0));
 
-    let total_articles: usize = conn
-        .query_row("SELECT count(*) FROM feed_articles", [], |r| r.get(0))
-        .unwrap_or(0);
-
-    let total_starred: usize = conn
-        .query_row(
-            "SELECT count(*) FROM feed_articles WHERE starred = 1",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
-
-    let total_audios: usize = conn
-        .query_row(
-            "SELECT count(*) FROM feed_articles WHERE audio_url IS NOT NULL AND trim(audio_url) != ''",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
+    // 2. 单次 GROUP BY 聚合所有频道计数，消除 N+1 SQL 查询。
+    let mut channel_stats_map: HashMap<String, (usize, usize, usize)> = HashMap::new();
+    {
+        let mut stats_stmt = conn
+            .prepare_cached(
+                "SELECT channel_id,
+                        COUNT(*),
+                        COALESCE(SUM(CASE WHEN read_status = 'unread' THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN audio_url IS NOT NULL AND trim(audio_url) != '' THEN 1 ELSE 0 END), 0)
+                 FROM feed_articles
+                 WHERE hidden = 0
+                 GROUP BY channel_id",
+            )
+            .map_err(|e| format!("聚合订阅源文章计数失败：{e}"))?;
+        let rows = stats_stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, usize>(1)?,
+                    r.get::<_, usize>(2)?,
+                    r.get::<_, usize>(3)?,
+                ))
+            })
+            .map_err(|e| format!("遍历订阅源文章计数失败：{e}"))?;
+        for row in rows {
+            let (ch_id, total, unread, audio) =
+                row.map_err(|e| format!("解析订阅源计数失败：{e}"))?;
+            channel_stats_map.insert(ch_id, (total, unread, audio));
+        }
+    }
 
     let channels_raw = list_channels(conn)?;
     let mut channels = Vec::with_capacity(channels_raw.len());
+    let mut cat_agg: HashMap<String, (usize, usize, usize)> = HashMap::new();
 
     for ch in channels_raw {
-        // 同一次聚合查询统计来源文章、未读文章和可播放音频，供播客分类侧栏直接使用。
-        let (total, unread, audio): (usize, usize, usize) = conn
-            .query_row(
-                "SELECT COUNT(*),
-                        COUNT(CASE WHEN read_status = 'unread' THEN 1 END),
-                        COUNT(CASE WHEN audio_url IS NOT NULL AND trim(audio_url) != '' THEN 1 END)
-                 FROM feed_articles WHERE channel_id = ?1",
-                params![ch.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
+        let (total, unread, audio) = channel_stats_map
+            .get(&ch.id)
+            .copied()
             .unwrap_or((0, 0, 0));
-
+        let cat_key = ch.category.to_lowercase();
+        let entry = cat_agg.entry(cat_key).or_insert((0, 0, 0));
+        entry.0 += 1;
+        entry.1 += unread;
+        entry.2 += audio;
         channels.push(FeedChannelWithStats {
             channel: ch,
             unread_count: unread,
@@ -1261,37 +2247,33 @@ pub fn get_feed_overview(conn: &Connection) -> Result<FeedOverview, String> {
         });
     }
 
-    // Include empty categories so users can keep and organize them before subscribing.
+    // 3. 读取分类元数据并在内存中直接拼装计数，避免三表 LEFT JOIN 全表扫描。
     let mut cat_stmt = conn
-        .prepare(
-            "SELECT categories.name,
-                    categories.color,
-                    COUNT(DISTINCT channels.id) as channel_cnt,
-                    COUNT(CASE WHEN articles.read_status = 'unread' THEN 1 END) as unread_cnt,
-                    COUNT(CASE WHEN articles.audio_url IS NOT NULL AND trim(articles.audio_url) != '' THEN 1 END) as audio_cnt
-             FROM feed_categories categories
-             LEFT JOIN feed_channels channels ON channels.category = categories.name
-             LEFT JOIN feed_articles articles ON channels.id = articles.channel_id
-             GROUP BY categories.name, categories.color, categories.sort_order
-             ORDER BY categories.sort_order ASC, categories.name COLLATE NOCASE ASC",
+        .prepare_cached(
+            "SELECT name, color
+             FROM feed_categories
+             ORDER BY sort_order ASC, name COLLATE NOCASE ASC",
         )
         .map_err(|e| format!("统计分类数据失败：{e}"))?;
 
     let cat_iter = cat_stmt
-        .query_map([], |r| {
-            Ok(CategoryStats {
-                name: r.get(0)?,
-                color: r.get(1)?,
-                channel_count: r.get(2)?,
-                unread_count: r.get(3)?,
-                audio_count: r.get(4)?,
-            })
-        })
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
         .map_err(|e| format!("遍历分类数据失败：{e}"))?;
 
     let mut categories = Vec::new();
     for c in cat_iter {
-        categories.push(c.map_err(|e| format!("解析分类行失败：{e}"))?);
+        let (name, color) = c.map_err(|e| format!("解析分类行失败：{e}"))?;
+        let (channel_count, unread_count, audio_count) = cat_agg
+            .get(&name.to_lowercase())
+            .copied()
+            .unwrap_or((0, 0, 0));
+        categories.push(CategoryStats {
+            name,
+            color,
+            unread_count,
+            channel_count,
+            audio_count,
+        });
     }
 
     Ok(FeedOverview {
@@ -1305,6 +2287,8 @@ pub fn get_feed_overview(conn: &Connection) -> Result<FeedOverview, String> {
 }
 
 fn map_row_to_channel(row: &rusqlite::Row) -> rusqlite::Result<FeedChannel> {
+    let pinned_int: i64 = row.get(14)?;
+    let always_full_int: i64 = row.get(18)?;
     Ok(FeedChannel {
         id: row.get(0)?,
         url: row.get(1)?,
@@ -1318,11 +2302,20 @@ fn map_row_to_channel(row: &rusqlite::Row) -> rusqlite::Result<FeedChannel> {
         last_sync_at: row.get(9)?,
         created_at: row.get(10)?,
         updated_at: row.get(11)?,
+        etag: row.get(12)?,
+        last_modified: row.get(13)?,
+        pinned: pinned_int != 0,
+        pinned_at: row.get(15)?,
+        keep_limit: row.get(16)?,
+        pruned_before: row.get(17)?,
+        always_load_full: always_full_int != 0,
+        sort_order: row.get(19)?,
     })
 }
 
-fn map_row_to_article(row: &rusqlite::Row) -> rusqlite::Result<FeedArticle> {
+pub(crate) fn map_row_to_article(row: &rusqlite::Row) -> rusqlite::Result<FeedArticle> {
     let starred_int: i64 = row.get(11)?;
+    let has_full: i64 = row.get(18).unwrap_or(0);
     Ok(FeedArticle {
         id: row.get(0)?,
         channel_id: row.get(1)?,
@@ -1342,6 +2335,7 @@ fn map_row_to_article(row: &rusqlite::Row) -> rusqlite::Result<FeedArticle> {
         audio_type: row.get(15)?,
         audio_duration: row.get(16)?,
         image_url: row.get(17)?,
+        has_full_content: has_full != 0,
     })
 }
 
@@ -1349,11 +2343,30 @@ fn map_row_to_article(row: &rusqlite::Row) -> rusqlite::Result<FeedArticle> {
 mod tests {
     use super::*;
 
+    fn sample_article(guid: &str, title: &str, url: &str, content: &str, pub_at: i64) -> ArticleInput {
+        ArticleInput {
+            guid: guid.to_string(),
+            title: title.to_string(),
+            author: Some("Author A".to_string()),
+            url: url.to_string(),
+            content: content.to_string(),
+            summary: strip_html_to_plain(content),
+            published_at: pub_at,
+            has_explicit_published_at: true,
+            reading_time_min: 2,
+            audio_url: None,
+            audio_type: None,
+            audio_duration: None,
+            image_url: None,
+            dedupe_hash: String::new(),
+            plain_text: String::new(),
+        }
+    }
+
     #[test]
     fn test_in_memory_store_lifecycle() {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-        conn.execute_batch(SCHEMA).unwrap();
+        init_schema_in_memory(&conn).unwrap();
 
         let ch = upsert_channel(
             &conn,
@@ -1372,38 +2385,47 @@ mod tests {
         assert_eq!(ch.title, "Example Feed");
         assert_eq!(ch.category, "Tech");
 
+        // Editing title/category must preserve existing description & site_url
+        let updated_ch = upsert_channel(
+            &conn,
+            &ChannelInput {
+                id: Some(ch.id.clone()),
+                url: String::new(),
+                title: "Renamed Feed".to_string(),
+                description: None,
+                site_url: None,
+                category: Some("Tech".to_string()),
+            },
+            105,
+        )
+        .unwrap();
+        assert_eq!(updated_ch.title, "Renamed Feed");
+        assert_eq!(updated_ch.description.as_deref(), Some("Description"));
+        assert_eq!(updated_ch.site_url.as_deref(), Some("https://example.com"));
+
+        let mut second = sample_article(
+            "guid-2",
+            "Second Article 大模型前沿",
+            "https://example.com/art-2?utm_source=twitter",
+            "<p class=\"secret-tag\">Content 2 量化策略解析</p>",
+            105,
+        );
+        second.audio_url = Some("https://example.com/art-2.mp3".to_string());
+        second.audio_type = Some("audio/mpeg".to_string());
+        second.audio_duration = Some(180);
+
         let inserted = upsert_articles(
             &conn,
             &ch.id,
             &[
-                ArticleInput {
-                    guid: "guid-1".to_string(),
-                    title: "First Article".to_string(),
-                    author: Some("Author A".to_string()),
-                    url: "https://example.com/art-1".to_string(),
-                    content: "<p>Content 1</p>".to_string(),
-                    summary: "Summary 1".to_string(),
-                    published_at: 100,
-                    reading_time_min: 2,
-                    audio_url: None,
-                    audio_type: None,
-                    audio_duration: None,
-                    image_url: None,
-                },
-                ArticleInput {
-                    guid: "guid-2".to_string(),
-                    title: "Second Article".to_string(),
-                    author: None,
-                    url: "https://example.com/art-2".to_string(),
-                    content: "<p>Content 2</p>".to_string(),
-                    summary: "Summary 2".to_string(),
-                    published_at: 105,
-                    reading_time_min: 3,
-                    audio_url: Some("https://example.com/art-2.mp3".to_string()),
-                    audio_type: Some("audio/mpeg".to_string()),
-                    audio_duration: Some(180),
-                    image_url: None,
-                },
+                sample_article(
+                    "guid-1",
+                    "First Article",
+                    "https://example.com/art-1",
+                    "<p>Content 1 Rust async runtime</p>",
+                    100,
+                ),
+                second,
             ],
             110,
         )
@@ -1418,8 +2440,66 @@ mod tests {
         assert_eq!(overview.categories.len(), 1);
         assert_eq!(overview.categories[0].name, "Tech");
 
+        // Lightweight list omits content when include_content = false
+        let light_list = list_articles(
+            &conn,
+            &ArticleFilter {
+                include_content: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(light_list.len(), 2);
+        assert!(light_list[0].content.is_empty());
+
+        // Full FTS5 trigram search (3+ chars CJK & English) + 2-char CJK fallback + zero HTML tag match
+        let fts_en = list_articles(
+            &conn,
+            &ArticleFilter {
+                search: Some("async".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(fts_en.len(), 1);
+        assert_eq!(fts_en[0].guid, "guid-1");
+
+        let fts_cjk3 = list_articles(
+            &conn,
+            &ArticleFilter {
+                search: Some("大模型".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(fts_cjk3.len(), 1);
+        assert_eq!(fts_cjk3[0].guid, "guid-2");
+
+        let cjk2 = list_articles(
+            &conn,
+            &ArticleFilter {
+                search: Some("量化".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(cjk2.len(), 1);
+        assert_eq!(cjk2[0].guid, "guid-2");
+
+        let html_attr_noise = list_articles(
+            &conn,
+            &ArticleFilter {
+                search: Some("secret-tag".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            html_attr_noise.is_empty(),
+            "FTS5 search must not match raw HTML attribute names"
+        );
+
         let list = list_articles(&conn, &ArticleFilter::default()).unwrap();
-        assert_eq!(list.len(), 2);
         set_article_read_status(&conn, &list[0].id, "read").unwrap();
 
         let audio_list = list_articles(
@@ -1442,6 +2522,86 @@ mod tests {
         mark_all_read(&conn, None, None).unwrap();
         let overview3 = get_feed_overview(&conn).unwrap();
         assert_eq!(overview3.total_unread, 0);
+    }
+
+    #[test]
+    fn undated_articles_keep_original_timestamp_and_dedupe_collapses_syndicated_copies() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema_in_memory(&conn).unwrap();
+
+        let ch1 = upsert_channel(
+            &conn,
+            &ChannelInput {
+                id: None,
+                url: "https://a.example.com/rss".to_string(),
+                title: "Feed A".to_string(),
+                description: None,
+                site_url: None,
+                category: Some("News".to_string()),
+            },
+            1000,
+        )
+        .unwrap();
+        let ch2 = upsert_channel(
+            &conn,
+            &ChannelInput {
+                id: None,
+                url: "https://b.example.com/rss".to_string(),
+                title: "Feed B".to_string(),
+                description: None,
+                site_url: None,
+                category: Some("News".to_string()),
+            },
+            1000,
+        )
+        .unwrap();
+
+        let mut undated = sample_article(
+            "no-date-1",
+            "Breaking Story",
+            "https://news.example.com/story?utm_source=rss&fbclid=xyz",
+            "<p>Same syndicated story</p>",
+            1000,
+        );
+        undated.has_explicit_published_at = false;
+        upsert_articles(&conn, &ch1.id, &[undated.clone()], 1000).unwrap();
+
+        // Re-refreshing much later with no explicit date must NOT bump published_at
+        undated.published_at = 9999;
+        upsert_articles(&conn, &ch1.id, &[undated], 9999).unwrap();
+
+        let articles_ch1 = list_articles(
+            &conn,
+            &ArticleFilter {
+                channel_id: Some(ch1.id.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(articles_ch1[0].published_at, 1000);
+
+        // Second channel syndicates same story with different tracking params
+        let dup = sample_article(
+            "dup-guid",
+            "Breaking Story",
+            "https://news.example.com/story/?ref=home#top",
+            "<p>Same syndicated story</p>",
+            1005,
+        );
+        upsert_articles(&conn, &ch2.id, &[dup], 1005).unwrap();
+
+        let all = list_articles(&conn, &ArticleFilter::default()).unwrap();
+        assert_eq!(all.len(), 2);
+
+        let deduped = list_articles(
+            &conn,
+            &ArticleFilter {
+                dedupe: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(deduped.len(), 1);
     }
 
     #[test]
@@ -1484,25 +2644,151 @@ mod tests {
              );",
             )
             .unwrap();
+        legacy.execute_batch(SCHEMA).unwrap();
+        legacy
+            .execute_batch(
+                "INSERT INTO feed_channels (id, url, title, created_at, updated_at)
+                    VALUES ('source', 'https://example.com/feed', 'Legacy RSS', 1, 1);
+                 INSERT INTO feed_articles (id, channel_id, guid, title, url, content, summary,
+                                            published_at, read_status, starred, reading_time_min, created_at)
+                    VALUES ('legacy', 'source', 'guid', 'Historical title', 'https://example.com/legacy',
+                            '<p>离岸风电阅读笔记</p>', 'Archived summary', 1, 'read', 1, 1, 1);",
+            )
+            .unwrap();
         drop(legacy);
 
         let conn = open(&db_path).unwrap();
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, SCHEMA_VERSION);
         let mut stmt = conn.prepare("PRAGMA table_info(feed_articles)").unwrap();
         let columns = stmt
             .query_map([], |row| row.get::<_, String>(1))
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        for column in ["audio_url", "audio_type", "audio_duration", "image_url"] {
+        for column in [
+            "audio_url",
+            "audio_type",
+            "audio_duration",
+            "image_url",
+            "dedupe_hash",
+            "feed_content",
+            "hidden",
+            "engaged",
+            "plain_text",
+        ] {
             assert!(columns.iter().any(|name| name == column));
         }
         drop(stmt);
+        let article = get_article(&conn, "legacy").unwrap().unwrap();
+        assert_eq!(article.content, "<p>离岸风电阅读笔记</p>");
+        assert_eq!(article.read_status, "read");
+        assert!(article.starred);
+        let contains = |term: &str| -> bool {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM feed_articles_fts WHERE feed_articles_fts MATCH ?1)",
+                [term],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert!(contains("离岸风电"));
+        conn.execute(
+            "UPDATE feed_articles SET plain_text = 'new test term' WHERE id = 'legacy'",
+            [],
+        )
+        .unwrap();
+        assert!(!contains("离岸风电"));
+        assert!(contains("new"));
+        conn.execute("DELETE FROM feed_articles WHERE id = 'legacy'", [])
+            .unwrap();
+        assert!(!contains("new"));
         drop(conn);
         assert!(open(&db_path).is_ok());
         std::fs::remove_file(db_path).unwrap();
+    }
+
+    #[test]
+    fn full_content_backup_revert_and_pruned_before_watermark_work() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema_in_memory(&conn).unwrap();
+
+        let ch = upsert_channel(
+            &conn,
+            &ChannelInput {
+                id: None,
+                url: "https://keep.example.com/rss".to_string(),
+                title: "Keep Feed".to_string(),
+                description: None,
+                site_url: None,
+                category: Some("Tech".to_string()),
+            },
+            1000,
+        )
+        .unwrap();
+
+        upsert_articles(
+            &conn,
+            &ch.id,
+            &[
+                sample_article("g1", "Old Read", "https://keep.example.com/1", "<p>Teaser 1</p>", 100),
+                sample_article("g2", "Old Starred", "https://keep.example.com/2", "<p>Teaser 2</p>", 110),
+                sample_article("g3", "Recent", "https://keep.example.com/3", "<p>Teaser 3</p>", 900_000),
+            ],
+            1000,
+        )
+        .unwrap();
+
+        let all = list_articles(&conn, &ArticleFilter::default()).unwrap();
+        let g1 = all.iter().find(|a| a.guid == "g1").unwrap();
+        let g2 = all.iter().find(|a| a.guid == "g2").unwrap();
+        let g3 = all.iter().find(|a| a.guid == "g3").unwrap();
+
+        // Save full content on g3, verify backup + revert
+        let full = save_article_full_content(
+            &conn,
+            &g3.id,
+            "<article><p>Much longer full extracted article content.</p></article>",
+            "Much longer full extracted article content.",
+            5,
+        )
+        .unwrap();
+        assert!(full.has_full_content);
+        assert!(full.content.contains("Much longer full"));
+
+        let reverted = revert_article_full_content(&conn, &g3.id).unwrap();
+        assert!(!reverted.has_full_content);
+        assert_eq!(reverted.content, "<p>Teaser 3</p>");
+
+        // Mark g1 & g2 read, star g2, prune > 7 days old at now = 1_000_000
+        set_article_read_status(&conn, &g1.id, "read").unwrap();
+        set_article_read_status(&conn, &g2.id, "read").unwrap();
+        set_article_starred(&conn, &g2.id, true).unwrap();
+
+        let pruned = prune_old_read_articles(&conn, 7, 1_000_000).unwrap();
+        assert_eq!(pruned.len(), 1);
+        assert_eq!(pruned[0].0, g1.id);
+
+        // Re-inserting g1 (published_at = 100 < pruned_before) must be skipped!
+        let re_inserted = upsert_articles(
+            &conn,
+            &ch.id,
+            &[sample_article(
+                "g1",
+                "Old Read",
+                "https://keep.example.com/1",
+                "<p>Teaser 1</p>",
+                100,
+            )],
+            1_000_050,
+        )
+        .unwrap();
+        assert_eq!(re_inserted, 0);
+
+        // Starred g2 and recent g3 must remain intact
+        let remaining = list_articles(&conn, &ArticleFilter::default()).unwrap();
+        assert_eq!(remaining.len(), 2);
     }
 }

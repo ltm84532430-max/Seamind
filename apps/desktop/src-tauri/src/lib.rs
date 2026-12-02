@@ -32,6 +32,12 @@ mod zlib_bridge;
 mod feed;
 #[path = "feed/feed_asr.rs"]
 mod feed_asr;
+#[path = "feed/feed_discover.rs"]
+mod feed_discover;
+#[path = "feed/feed_home.rs"]
+mod feed_home;
+#[path = "feed/feed_readable.rs"]
+mod feed_readable;
 #[path = "feed/feed_store.rs"]
 mod feed_store;
 #[path = "feed/feed_translation.rs"]
@@ -129,6 +135,7 @@ pub fn run() {
         .manage(youtube_embed_transcript::YouTubeEmbedTranscriptState::default())
         .manage(youtube_net::YouTubeNet::default())
         .manage(youtube_transcript::TranscriptState::default())
+        .manage(feed::FeedDbState::default())
         .manage(feed_asr::FeedAsrState::default())
         .manage(browser_manager::BrowserManagerState::default())
         .manage(browser_clipper::ExternalImageCacheState::default())
@@ -402,6 +409,11 @@ pub fn run() {
             paper_mineru::export_paper_mineru_epub,
             paper_mineru::export_paper_mineru_files,
             feed::feed_get_overview,
+            feed::feed_get_home,
+            feed::feed_validate_home_rules,
+            feed::feed_set_home_layout,
+            feed::feed_mark_engaged,
+            feed::feed_rename_category,
             feed::feed_list_channels,
             feed::feed_create_category,
             feed::feed_seed_default_sources,
@@ -416,6 +428,16 @@ pub fn run() {
             feed::feed_set_article_read,
             feed::feed_set_article_starred,
             feed::feed_mark_all_read,
+            feed::feed_save_opml_file,
+            feed::feed_load_full_article,
+            feed::feed_revert_full_article,
+            feed::feed_set_channel_options,
+            feed::feed_delete_category,
+            feed::feed_sync_missing_icons,
+            feed::feed_storage_info,
+            feed::feed_prune_old_read,
+            feed::feed_clear_full_text_cache,
+            feed::feed_compact_database,
             browser_manager::browser_open_tab,
             browser_manager::browser_get_proxy_status,
             browser_manager::browser_reload_proxy,

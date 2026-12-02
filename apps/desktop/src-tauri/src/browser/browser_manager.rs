@@ -756,10 +756,17 @@ pub fn browser_open_external(url: String) -> Result<(), String> {
     let target = parsed.to_string();
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &target])
-            .spawn()
-            .map_err(|e| format!("无法拉起系统浏览器：{e}"))?;
+        use std::ptr::null;
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let target = target.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let operation = [b'o' as u16, b'p' as u16, b'e' as u16, b'n' as u16, 0];
+        // ShellExecuteW hands the URL directly to the registered handler.
+        let result = unsafe {
+            ShellExecuteW(std::ptr::null_mut(), operation.as_ptr(), target.as_ptr(), null(), null(), SW_SHOWNORMAL)
+        };
+        if (result as isize) <= 32 {
+            return Err(format!("无法拉起系统浏览器（错误码 {}）", result as isize));
+        }
         return Ok(());
     }
     #[cfg(target_os = "macos")]

@@ -11,6 +11,14 @@ export interface FeedChannel {
   lastSyncAt: number;
   createdAt: number;
   updatedAt: number;
+  etag?: string | null;
+  lastModified?: string | null;
+  pinned?: boolean;
+  pinnedAt?: number | null;
+  keepLimit?: number;
+  prunedBefore?: number | null;
+  alwaysLoadFull?: boolean;
+  sortOrder?: number;
 }
 
 export interface FeedChannelWithStats extends FeedChannel {
@@ -38,6 +46,18 @@ export interface FeedArticle {
   audioType?: string | null;
   audioDuration?: number | null;
   imageUrl?: string | null;
+  hasFullContent?: boolean;
+}
+
+export interface FeedStorageStats {
+  dbBytes: number;
+  walBytes: number;
+  reclaimableBytes: number;
+  totalArticles: number;
+  fullTextCount: number;
+  fullTextBytes: number;
+  audioCacheBytes: number;
+  translationBytes: number;
 }
 
 export interface ArticleFilter {
@@ -49,6 +69,11 @@ export interface ArticleFilter {
   limit?: number;
   offset?: number;
   hasAudio?: boolean;
+  includeContent?: boolean;
+  dedupe?: boolean;
+  sortOrder?: 'newest' | 'oldest' | 'smart';
+  rankAt?: number;
+  rankRules?: { interests: string; mutes: string };
 }
 
 export interface CategoryStats {

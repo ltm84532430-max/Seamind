@@ -1,12 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { parseYouTubeEmbedInput } from '../player/youtube';
 import { createMarkdownPreviewMinimap } from '../workbench/markdown-minimap';
 import { FeedTranslationControls } from './FeedTranslationControls';
+import { FeedVideoBlock, openFeedWebLink } from './FeedVideoBlock';
+import type { FeedReadingPreferences } from './feed-reading-preferences';
 import type { FeedProviderSettings } from './feed-translation-api';
 import type { FeedArticle } from './types';
 import { useFeedArticleTranslation } from './use-feed-article-translation';
 
 interface FeedReaderViewProps {
   article: FeedArticle | null;
+  focusReading: boolean;
+  onToggleFocus(): void;
+  preferences: FeedReadingPreferences;
+  onPreferencesChange(preferences: FeedReadingPreferences): void;
+  loadingContent?: boolean;
+  loadingFullArticle?: boolean;
+  fullArticleNotice?: string;
   hasChannels?: boolean;
   provider: FeedProviderSettings;
   channelSelected: boolean;
@@ -22,6 +32,8 @@ interface FeedReaderViewProps {
   onArticleTranslationCleared: (articleId: string) => void;
   onToggleRead: (articleId: string, currentStatus: 'read' | 'unread') => void;
   onToggleStar: (articleId: string, currentStarred: boolean) => void;
+  onLoadFullArticle?: (articleId: string) => void;
+  onRevertFullArticle?: (articleId: string) => void;
   onGenerateMindmap: (articleId: string, title: string) => void;
   onAnalyzeArticle?: (articleId: string) => void;
   onAddPreset?: (url: string, category: string, title: string) => void;
@@ -126,6 +138,13 @@ function extractArticleText(article: FeedArticle): string {
 
 export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
   article,
+  focusReading,
+  onToggleFocus,
+  preferences,
+  onPreferencesChange,
+  loadingContent = false,
+  loadingFullArticle = false,
+  fullArticleNotice = '',
   hasChannels = false,
   provider,
   channelSelected,
@@ -141,6 +160,8 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
   onArticleTranslationCleared,
   onToggleRead,
   onToggleStar,
+  onLoadFullArticle,
+  onRevertFullArticle,
   onGenerateMindmap,
   onAnalyzeArticle,
   onAddPreset,
@@ -149,6 +170,10 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
   isRestoring = false,
 }) => {
   const [generatingMap, setGeneratingMap] = useState(false);
+  const [linkError, setLinkError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const minimapHostRef = useRef<HTMLDivElement>(null);
   const contentWrapRef = useRef<HTMLElement>(null);
@@ -339,14 +364,40 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
     }
   };
 
+  const openLink = (href: string) => {
+    setLinkError(null);
+    void openFeedWebLink(href).catch((error) =>
+      setLinkError({ id: article.id, message: String(error) }),
+    );
+  };
   const handleOpenOriginal = () => {
-    if (article.url) {
-      window.open(article.url, '_blank');
-    }
+    if (article.url) openLink(article.url);
   };
 
+  // 拦截正文中的所有超链接点击，防止不可信 RSS 链接劫持主 Tauri 窗口导航。
+  const handleArticleBodyClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    const anchor =
+      event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (!anchor) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const href = anchor.getAttribute('href')?.trim();
+    if (href && (event.button === 0 || event.button === 1)) openLink(href);
+  };
+
+  const video = parseYouTubeEmbedInput(article.url);
+
   return (
-    <main className="feed-reader-pane">
+    <main
+      className="feed-reader-pane"
+      data-paper={preferences.paper}
+      data-line-width={preferences.width}
+      style={
+        {
+          '--feed-reading-font': preferences.fontSize + 'px',
+        } as React.CSSProperties
+      }
+    >
       {/* 栏目 Header：与侧边栏、文章列表栏保持 48px 完全一致的水平线高度 */}
       <div className="feed-reader-toolbar">
         <div className="feed-reader-toolbar-left">
@@ -410,6 +461,85 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
         <div className="feed-reader-toolbar-right">
           <button
             type="button"
+            className="feed-action-btn"
+            aria-pressed={focusReading}
+            onClick={onToggleFocus}
+            title="专注阅读 (Z)"
+          >
+            {focusReading ? '退出专注' : '专注'}
+          </button>
+          <details className="feed-reader-settings">
+            <summary className="feed-action-btn">排版</summary>
+            <div className="feed-reader-setting-panel">
+              <label>
+                列表密度{' '}
+                <select
+                  value={preferences.density}
+                  onChange={(event) =>
+                    onPreferencesChange({
+                      ...preferences,
+                      density: event.target
+                        .value as FeedReadingPreferences['density'],
+                    })
+                  }
+                >
+                  <option value="comfortable">舒适</option>
+                  <option value="compact">紧凑</option>
+                </select>
+              </label>
+              <label>
+                正文字号{' '}
+                <input
+                  type="range"
+                  min="13"
+                  max="24"
+                  value={preferences.fontSize}
+                  onChange={(event) =>
+                    onPreferencesChange({
+                      ...preferences,
+                      fontSize: Number(event.target.value),
+                    })
+                  }
+                />{' '}
+                {preferences.fontSize}px
+              </label>
+              <label>
+                行宽{' '}
+                <select
+                  value={preferences.width}
+                  onChange={(event) =>
+                    onPreferencesChange({
+                      ...preferences,
+                      width: event.target
+                        .value as FeedReadingPreferences['width'],
+                    })
+                  }
+                >
+                  <option value="narrow">窄</option>
+                  <option value="standard">标准</option>
+                  <option value="wide">宽</option>
+                </select>
+              </label>
+              <label>
+                正文底色{' '}
+                <select
+                  value={preferences.paper}
+                  onChange={(event) =>
+                    onPreferencesChange({
+                      ...preferences,
+                      paper: event.target
+                        .value as FeedReadingPreferences['paper'],
+                    })
+                  }
+                >
+                  <option value="theme">跟随主题</option>
+                  <option value="warm">暖纸</option>
+                </select>
+              </label>
+            </div>
+          </details>
+          <button
+            type="button"
             className={`feed-action-btn ${article.starred ? 'is-starred-active' : ''}`}
             onClick={() => onToggleStar(article.id, article.starred)}
             title={article.starred ? '取消星标收藏' : '添加星标收藏'}
@@ -463,6 +593,34 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
             </span>
           </button>
 
+          {article.url && (onLoadFullArticle || onRevertFullArticle) && (
+            <button
+              type="button"
+              className={`feed-action-btn ${article.hasFullContent ? 'is-read-active' : ''}`}
+              disabled={loadingFullArticle}
+              onClick={() => {
+                if (article.hasFullContent && onRevertFullArticle) {
+                  onRevertFullArticle(article.id);
+                } else if (onLoadFullArticle) {
+                  onLoadFullArticle(article.id);
+                }
+              }}
+              title={
+                article.hasFullContent
+                  ? '恢复原始 RSS 摘要内容'
+                  : '抓取原网页并提取完整正文 (快捷键 F)'
+              }
+            >
+              <span>
+                {loadingFullArticle
+                  ? '提取中...'
+                  : article.hasFullContent
+                    ? '恢复摘要'
+                    : '加载全文'}
+              </span>
+            </button>
+          )}
+
           {article.url && (
             <button
               type="button"
@@ -492,8 +650,9 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
         </div>
       </div>
 
-      {(channelStatus || translation.notice) && (
+      {(channelStatus || translation.notice || fullArticleNotice) && (
         <div className="feed-translation-status" role="status">
+          {fullArticleNotice && <span>{fullArticleNotice}</span>}
           {channelStatus && <span>{channelStatus}</span>}
           {translation.notice && <span>{translation.notice}</span>}
         </div>
@@ -518,6 +677,20 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
                 预计阅读：{article.readingTimeMin} 分钟
               </span>
             </div>
+
+            {linkError?.id === article.id && (
+              <p role="alert" className="feed-phase-error">
+                {linkError.message}
+              </p>
+            )}
+            {video && (
+              <FeedVideoBlock
+                key={article.id + ':' + video.id}
+                id={video.id}
+                startSeconds={video.startSeconds}
+                title={article.title}
+              />
+            )}
 
             {article.audioUrl && (
               <div className="feed-article-audio-hero">
@@ -562,9 +735,20 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
               </div>
             )}
 
-            {articleHtml ? (
+            {loadingContent && !articleHtml ? (
+              <div className="feed-article-body">
+                <p
+                  className="feed-article-placeholder"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  正在加载正文内容...
+                </p>
+              </div>
+            ) : articleHtml ? (
               <div
                 className="feed-article-body"
+                onClick={handleArticleBodyClick}
+                onAuxClick={handleArticleBodyClick}
                 dangerouslySetInnerHTML={articleHtml}
               />
             ) : article.summary ? (
@@ -572,14 +756,31 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
                 <p>{article.summary}</p>
                 <div
                   className="feed-article-original-link"
-                  style={{ marginTop: '24px' }}
+                  style={{
+                    marginTop: '24px',
+                    display: 'flex',
+                    gap: '8px',
+                    flexWrap: 'wrap',
+                  }}
                 >
+                  {article.url && onLoadFullArticle && (
+                    <button
+                      type="button"
+                      className="feed-header-btn is-primary"
+                      disabled={loadingFullArticle}
+                      onClick={() => onLoadFullArticle(article.id)}
+                    >
+                      {loadingFullArticle
+                        ? '正在提取全文...'
+                        : '提取全文到阅读器'}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="feed-header-btn is-primary"
+                    className="feed-header-btn"
                     onClick={handleOpenOriginal}
                   >
-                    本文章仅提供摘要，点击前往原文阅读全文
+                    前往原文查看
                   </button>
                 </div>
               </div>

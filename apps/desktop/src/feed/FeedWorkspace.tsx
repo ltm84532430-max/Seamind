@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { feedApi } from './feed-api';
+import { readFeedHomeRules } from './feed-home-model';
+import type { FeedHomeWindow } from './feed-home-model';
 import {
   feedTranslationErrorMessage,
   listFeedTranslationIndex,
@@ -13,12 +15,43 @@ import { useFeedAudio } from './FeedAudioEngine';
 import { FeedAudioPlayerBar } from './FeedAudioPlayerBar';
 import { FeedCategoryDialog } from './FeedCategoryDialog';
 import { FeedGalaxyGraphView } from './FeedGalaxyGraphView';
+import { FeedHomeView } from './FeedHomeView';
 import { FeedOpmlDialog } from './FeedOpmlDialog';
 import { FeedReaderView } from './FeedReaderView';
 import { FeedSidebar } from './FeedSidebar';
+import { FeedStorageDialog } from './FeedStorageDialog';
 import { DEFAULT_STARTER_FEEDS } from './default-starter-feeds';
+import {
+  persistFeedReadingPreferences,
+  readFeedReadingPreferences,
+} from './feed-reading-preferences';
 import type { FeedArticle, FeedOverview } from './types';
 import './feed-workspace.css';
+import './feed-phase-three.css';
+
+const feedShortcuts = [
+  ['J / ↓', '下一篇'],
+  ['K / ↑', '上一篇'],
+  ['S', '切换星标'],
+  ['M', '切换已读'],
+  ['F', '提取全文或恢复摘要'],
+  ['D', '折叠或展开重复文章'],
+  ['Z', '切换专注阅读'],
+  ['Esc', '退出专注或关闭面板'],
+  ['?', '显示此面板'],
+];
+
+const REFRESH_INTERVAL_KEY = 'seamind:feed-refresh-interval-min';
+
+function readRefreshIntervalMin(): number {
+  try {
+    const raw = Number(localStorage.getItem(REFRESH_INTERVAL_KEY));
+    if (Number.isFinite(raw) && raw >= 0 && raw <= 240) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 0;
+}
 
 let defaultFeedSeedPromise: Promise<string[]> | null = null;
 let defaultFeedRefreshPromise: Promise<void> | null = null;
@@ -72,6 +105,22 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   onFocusArticleRequestHandled,
 }) => {
   const { article: playingArticle, playArticle } = useFeedAudio();
+  const [view, setView] = useState<'home' | 'list'>('home');
+  const [homeRange, setHomeRange] = useState<FeedHomeWindow>('today');
+  const [homeRules, setHomeRules] = useState(readFeedHomeRules);
+  const [focusReading, setFocusReading] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [readingPreferences, setReadingPreferences] = useState(
+    readFeedReadingPreferences,
+  );
+  const shortcutsDialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    if (showShortcuts) shortcutsDialog.current?.showModal();
+  }, [showShortcuts]);
+  useEffect(() => {
+    persistFeedReadingPreferences(readingPreferences);
+  }, [readingPreferences]);
   const [overview, setOverview] = useState<FeedOverview | null>(null);
   const [articles, setArticles] = useState<FeedArticle[]>([]);
   const [selectedArticle, setSelectedArticle] = useState<FeedArticle | null>(
@@ -83,12 +132,18 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   // 终端通过 MCP 读取当前文章时，始终使用阅读区实际选中的文章 ID。
   useEffect(() => {
     onSelectedArticleChange?.(
-      selectedArticle?.id ?? null,
-      selectedArticle?.title ?? '',
+      view === 'list' ? (selectedArticle?.id ?? null) : null,
+      view === 'list' ? (selectedArticle?.title ?? '') : '',
     );
-  }, [onSelectedArticleChange, selectedArticle?.id, selectedArticle?.title]);
+  }, [
+    onSelectedArticleChange,
+    view,
+    selectedArticle?.id,
+    selectedArticle?.title,
+  ]);
 
-  // Filters
+  // Filters & Pagination
+  const PAGE_SIZE = 80;
   const [filterMode, setFilterMode] = useState<
     'all' | 'unread' | 'starred' | 'audio'
   >('all');
@@ -97,7 +152,44 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   );
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [sortOrder, setSortOrder] = useState<'newest' | 'oldest' | 'smart'>(
+    'newest',
+  );
+  const rankRequest = useRef<
+    | { rankAt: number; rankRules: ReturnType<typeof readFeedHomeRules> }
+    | undefined
+  >(undefined);
+  const [hideDuplicates, setHideDuplicates] = useState(true);
+  const articleScopeKey = JSON.stringify([
+    selectedChannelId,
+    selectedCategory,
+    filterMode,
+    debouncedSearch,
+    sortOrder,
+    hideDuplicates,
+  ]);
+  const [loadedArticleScope, setLoadedArticleScope] = useState<string | null>(
+    null,
+  );
+  const [failedArticleScope, setFailedArticleScope] = useState<string | null>(
+    null,
+  );
+  const articlesInScope = loadedArticleScope === articleScopeKey;
+  const articleListFailed = failedArticleScope === articleScopeKey;
   const [loadingArticles, setLoadingArticles] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingArticleContent, setLoadingArticleContent] = useState(false);
+  const [loadingFullArticle, setLoadingFullArticle] = useState(false);
+  const [fullArticleNotice, setFullArticleNotice] = useState('');
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshingChannelId, setRefreshingChannelId] = useState<string | null>(
+    null,
+  );
+  const [refreshIntervalMin, setRefreshIntervalMin] = useState<number>(() =>
+    readRefreshIntervalMin(),
+  );
   const [channelJob, setChannelJob] =
     useState<FeedChannelTranslationProgress | null>(null);
   const [channelStatus, setChannelStatus] = useState('');
@@ -108,8 +200,26 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   const cancelChannelRef = useRef(false);
   const channelRunningRef = useRef(false);
   const articleBusyRef = useRef(false);
+  const articleReqSeqRef = useRef(0);
+  const nextOffset = useRef(0);
+  const articleDetailCacheRef = useRef<Map<string, FeedArticle>>(new Map());
+  const autoFullTriedRef = useRef<Set<string>>(new Set());
+  const iconSyncAttemptedRef = useRef(false);
   const selectedArticleRef = useRef<FeedArticle | null>(null);
+  const directArticleId = useRef<string | null>(null);
   selectedArticleRef.current = selectedArticle;
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   useEffect(() => {
     let cancelled = false;
@@ -131,6 +241,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   }, []);
 
   useEffect(() => {
+    setFullArticleNotice('');
     if (channelRunningRef.current) return;
     setChannelStatus('');
   }, [selectedArticle?.id]);
@@ -138,6 +249,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   // Dialogs
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isOpmlOpen, setIsOpmlOpen] = useState(false);
+  const [isStorageOpen, setIsStorageOpen] = useState(false);
   const [isCreateCategoryOpen, setIsCreateCategoryOpen] = useState(false);
   const [isGalaxyOpen, setIsGalaxyOpen] = useState(false);
   const [opmlMode, setOpmlMode] = useState<'import' | 'export'>('import');
@@ -146,6 +258,42 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   // ---------------------------------------------------------------------------
   // Data Loaders
   // ---------------------------------------------------------------------------
+  const hydrateSelectedArticle = useCallback(async (article: FeedArticle) => {
+    if (article.content) {
+      articleDetailCacheRef.current.set(article.id, article);
+      setLoadingArticleContent(false);
+      return;
+    }
+    const cached = articleDetailCacheRef.current.get(article.id);
+    if (cached && cached.content) {
+      setSelectedArticle((curr) =>
+        curr?.id === article.id ? { ...curr, content: cached.content } : curr,
+      );
+      setLoadingArticleContent(false);
+      return;
+    }
+    setLoadingArticleContent(true);
+    try {
+      const full = await feedApi.getArticle(article.id);
+      if (full) {
+        articleDetailCacheRef.current.set(full.id, full);
+        setSelectedArticle((curr) =>
+          curr?.id === full.id
+            ? {
+                ...full,
+                readStatus: curr.readStatus,
+                starred: curr.starred,
+              }
+            : curr,
+        );
+      }
+    } catch (err) {
+      console.error('加载文章正文失败：', err);
+    } finally {
+      setLoadingArticleContent(false);
+    }
+  }, []);
+
   const reloadOverview = useCallback(async () => {
     try {
       const data = await feedApi.getOverview();
@@ -155,8 +303,17 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     }
   }, []);
 
+  const listRankRules = sortOrder === 'smart' ? homeRules : null;
   const reloadArticles = useCallback(async () => {
+    const reqSeq = ++articleReqSeqRef.current;
+    rankRequest.current = listRankRules
+      ? {
+          rankAt: Math.floor(Date.now() / 1000),
+          rankRules: listRankRules,
+        }
+      : undefined;
     setLoadingArticles(true);
+    setFailedArticleScope(null);
     try {
       const list = await feedApi.listArticles({
         channelId: selectedChannelId || undefined,
@@ -164,23 +321,108 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
         readStatus: filterMode === 'unread' ? 'unread' : undefined,
         starred: filterMode === 'starred' ? true : undefined,
         hasAudio: filterMode === 'audio' ? true : undefined,
-        search: searchQuery.trim() || undefined,
-        limit: 100,
+        search: debouncedSearch || undefined,
+        includeContent: false,
+        dedupe: hideDuplicates,
+        sortOrder,
+        ...rankRequest.current,
+        limit: PAGE_SIZE,
+        offset: 0,
       });
+      if (reqSeq !== articleReqSeqRef.current) return;
       setArticles(list);
+      setLoadedArticleScope(articleScopeKey);
+      nextOffset.current = list.length;
+      setHasMore(list.length === PAGE_SIZE);
 
-      // Keep selection or pick first
-      setSelectedArticle((curr) => {
-        if (!curr) return list[0] || null;
-        const found = list.find((a) => a.id === curr.id);
-        return found || list[0] || null;
-      });
+      // Keep selection (preserving hydrated body) or pick first
+      const curr = selectedArticleRef.current;
+      const found = curr ? list.find((a) => a.id === curr.id) : null;
+      const nextSelection = found
+        ? {
+            ...found,
+            content:
+              curr?.content ||
+              articleDetailCacheRef.current.get(found.id)?.content ||
+              '',
+          }
+        : curr && curr.id === directArticleId.current
+          ? curr
+          : list[0]
+            ? {
+                ...list[0],
+                content:
+                  articleDetailCacheRef.current.get(list[0].id)?.content || '',
+              }
+            : null;
+      setSelectedArticle(nextSelection);
+      if (nextSelection && !nextSelection.content) {
+        void hydrateSelectedArticle(nextSelection);
+      }
     } catch (err) {
+      if (reqSeq !== articleReqSeqRef.current) return;
+      setFailedArticleScope(articleScopeKey);
       console.error('加载文章列表失败：', err);
     } finally {
-      setLoadingArticles(false);
+      if (reqSeq === articleReqSeqRef.current) {
+        setLoadingArticles(false);
+      }
     }
-  }, [selectedChannelId, selectedCategory, filterMode, searchQuery]);
+  }, [
+    selectedChannelId,
+    selectedCategory,
+    filterMode,
+    debouncedSearch,
+    hideDuplicates,
+    sortOrder,
+    listRankRules,
+    articleScopeKey,
+    hydrateSelectedArticle,
+  ]);
+
+  const handleLoadMoreArticles = useCallback(async () => {
+    if (loadingMore || loadingArticles || !hasMore) return;
+    const reqSeq = articleReqSeqRef.current;
+    setLoadingMore(true);
+    try {
+      const nextBatch = await feedApi.listArticles({
+        channelId: selectedChannelId || undefined,
+        category: selectedCategory || undefined,
+        readStatus: filterMode === 'unread' ? 'unread' : undefined,
+        starred: filterMode === 'starred' ? true : undefined,
+        hasAudio: filterMode === 'audio' ? true : undefined,
+        search: debouncedSearch || undefined,
+        includeContent: false,
+        dedupe: hideDuplicates,
+        sortOrder,
+        ...rankRequest.current,
+        limit: PAGE_SIZE,
+        offset: nextOffset.current,
+      });
+      if (reqSeq !== articleReqSeqRef.current) return;
+      nextOffset.current += nextBatch.length;
+      setArticles((prev) => {
+        const existingIds = new Set(prev.map((a) => a.id));
+        const unique = nextBatch.filter((a) => !existingIds.has(a.id));
+        return unique.length > 0 ? [...prev, ...unique] : prev;
+      });
+      setHasMore(nextBatch.length === PAGE_SIZE);
+    } catch (err) {
+      console.error('加载更多文章失败：', err);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [
+    loadingMore,
+    loadingArticles,
+    hasMore,
+    selectedChannelId,
+    selectedCategory,
+    filterMode,
+    debouncedSearch,
+    hideDuplicates,
+    sortOrder,
+  ]);
 
   const loadGalaxyChannelArticles = useCallback(
     (channelId: string) => feedApi.listArticles({ channelId, limit: 20 }),
@@ -202,29 +444,11 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     const initialize = async () => {
       let refreshPromise: Promise<void> | null = null;
       try {
-        const seedResult = await seedDefaultSourcesOnce();
+        // 仅由后端依据 feed_seed_state 控制首次预置，尊重用户主动清空所有订阅源。
+        const seedResult = await seedDefaultSourcesOnce(false);
         refreshPromise = seedResult.refreshPromise;
       } catch (err) {
         console.warn('初始化预置订阅源失败：', err);
-      }
-
-      if (!active) return;
-
-      // 检查当前是否有订阅频道，如果为空则立即触发直通注入，绝不留白
-      try {
-        const initialOverview = await feedApi.getOverview();
-        if (
-          active &&
-          (!initialOverview || initialOverview.channels.length === 0)
-        ) {
-          console.info('检测到订阅源为空，正在自动直通恢复推荐源与播客...');
-          await feedApi.importOpml(DEFAULT_STARTER_FEEDS);
-          void feedApi.refreshAllChannels().then(async () => {
-            if (active) await Promise.all([reloadOverview(), reloadArticles()]);
-          });
-        }
-      } catch (e) {
-        console.warn('直通检测订阅源失败：', e);
       }
 
       if (!active) return;
@@ -247,8 +471,18 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   // Article Actions
   // ---------------------------------------------------------------------------
   const handleSelectArticle = useCallback(
-    async (article: FeedArticle) => {
-      setSelectedArticle(article);
+    async (article: FeedArticle, fromAnotherView = false) => {
+      const cached = articleDetailCacheRef.current.get(article.id);
+      const nextArticle =
+        !article.content && cached?.content
+          ? { ...article, content: cached.content }
+          : article;
+      directArticleId.current = fromAnotherView ? article.id : null;
+      selectedArticleRef.current = nextArticle;
+      setSelectedArticle(nextArticle);
+      if (!nextArticle.content) {
+        void hydrateSelectedArticle(nextArticle);
+      }
       // Auto-mark as read if unread
       if (article.readStatus === 'unread') {
         try {
@@ -261,30 +495,49 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           setSelectedArticle((curr) =>
             curr?.id === article.id ? { ...curr, readStatus: 'read' } : curr,
           );
-          reloadOverview();
+          void reloadOverview();
         } catch (e) {
           console.error('标记文章已读失败：', e);
         }
       }
     },
-    [reloadOverview],
+    [reloadOverview, hydrateSelectedArticle],
   );
 
   const handlePlayAudio = useCallback(
     (article: FeedArticle) => {
-      setSelectedArticle(article);
-      playArticle(article);
+      const cached = articleDetailCacheRef.current.get(article.id);
+      const nextArticle =
+        !article.content && cached?.content
+          ? { ...article, content: cached.content }
+          : article;
+      directArticleId.current = article.id;
+      selectedArticleRef.current = nextArticle;
+      setSelectedArticle(nextArticle);
+      if (!nextArticle.content) {
+        void hydrateSelectedArticle(nextArticle);
+      }
+      playArticle(nextArticle);
     },
-    [playArticle],
+    [playArticle, hydrateSelectedArticle],
   );
 
   useEffect(() => {
     const request = focusArticleRequest;
     if (!request || handledFocusRequestRef.current === request.id) return;
     handledFocusRequestRef.current = request.id;
+    directArticleId.current = request.article.id;
+    setView('list');
     setSelectedArticle(request.article);
+    if (!request.article.content) {
+      void hydrateSelectedArticle(request.article);
+    }
     onFocusArticleRequestHandled?.(request.id);
-  }, [focusArticleRequest, onFocusArticleRequestHandled]);
+  }, [
+    focusArticleRequest,
+    onFocusArticleRequestHandled,
+    hydrateSelectedArticle,
+  ]);
 
   const handleToggleRead = useCallback(
     async (articleId: string, currentStatus: 'read' | 'unread') => {
@@ -446,22 +699,206 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   }, [reloadOverview, reloadArticles]);
 
   const handleRefreshAll = useCallback(async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
     try {
       if ((overview?.channels?.length ?? 0) === 0) {
         await handleRestoreDefaultFeeds();
         return;
       }
       await feedApi.refreshAllChannels();
+      articleDetailCacheRef.current.clear();
       await Promise.all([reloadOverview(), reloadArticles()]);
     } catch (e) {
       console.error('刷新订阅源失败：', e);
+    } finally {
+      setIsRefreshing(false);
     }
   }, [
+    isRefreshing,
     overview?.channels?.length,
     handleRestoreDefaultFeeds,
     reloadOverview,
     reloadArticles,
   ]);
+
+  const handleLoadFullArticle = useCallback(
+    async (articleId: string, silentSuccess = false) => {
+      if (loadingFullArticle) return;
+      setLoadingFullArticle(true);
+      setFullArticleNotice(silentSuccess ? '' : '正在抓取原网页并提取全文...');
+      try {
+        const updated = await feedApi.loadFullArticle(articleId);
+        articleDetailCacheRef.current.set(updated.id, updated);
+        setSelectedArticle((curr) =>
+          curr?.id === updated.id
+            ? {
+                ...updated,
+                readStatus: curr.readStatus,
+                starred: curr.starred,
+              }
+            : curr,
+        );
+        setArticles((prev) =>
+          prev.map((a) =>
+            a.id === updated.id
+              ? {
+                  ...a,
+                  hasFullContent: true,
+                  readingTimeMin: updated.readingTimeMin,
+                }
+              : a,
+          ),
+        );
+        setFullArticleNotice(silentSuccess ? '' : '已提取完整正文到阅读器。');
+      } catch (err) {
+        setFullArticleNotice(err instanceof Error ? err.message : String(err));
+      } finally {
+        setLoadingFullArticle(false);
+      }
+    },
+    [loadingFullArticle],
+  );
+
+  const handleRevertFullArticle = useCallback(async (articleId: string) => {
+    setLoadingFullArticle(true);
+    setFullArticleNotice('');
+    try {
+      const reverted = await feedApi.revertFullArticle(articleId);
+      articleDetailCacheRef.current.set(reverted.id, reverted);
+      setSelectedArticle((curr) =>
+        curr?.id === reverted.id
+          ? {
+              ...reverted,
+              readStatus: curr.readStatus,
+              starred: curr.starred,
+            }
+          : curr,
+      );
+      setArticles((prev) =>
+        prev.map((a) =>
+          a.id === reverted.id
+            ? {
+                ...a,
+                hasFullContent: false,
+                readingTimeMin: reverted.readingTimeMin,
+              }
+            : a,
+        ),
+      );
+      setFullArticleNotice('已恢复原始 RSS 摘要内容。');
+    } catch (err) {
+      setFullArticleNotice(
+        `恢复摘要失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setLoadingFullArticle(false);
+    }
+  }, []);
+
+  // 订阅源开启“始终自动提取全文”时，点开尚未抓取全文的文章自动静默提取。
+  useEffect(() => {
+    if (!selectedArticle || !overview || loadingArticleContent) return;
+    if (!selectedArticle.url || selectedArticle.hasFullContent) return;
+    const ch = overview.channels.find(
+      (c) => c.id === selectedArticle.channelId,
+    );
+    if (!ch?.alwaysLoadFull) return;
+    if (autoFullTriedRef.current.has(selectedArticle.id)) return;
+    autoFullTriedRef.current.add(selectedArticle.id);
+    void handleLoadFullArticle(selectedArticle.id, true);
+  }, [selectedArticle, overview, loadingArticleContent, handleLoadFullArticle]);
+
+  // 首次检测到有缺失图标的订阅源时，静默异步拉取站点 Favicon。
+  useEffect(() => {
+    if (!overview || iconSyncAttemptedRef.current) return;
+    const hasMissing = overview.channels.some((c) => c.icon === null);
+    if (!hasMissing) return;
+    iconSyncAttemptedRef.current = true;
+    void feedApi
+      .syncMissingIcons()
+      .then((count) => {
+        if (count > 0) void reloadOverview();
+      })
+      .catch(() => undefined);
+  }, [overview, reloadOverview]);
+
+  const handleUpdateChannel = useCallback(
+    async (channelId: string, title: string, category?: string) => {
+      await feedApi.updateChannel(channelId, title, category);
+      await Promise.all([reloadOverview(), reloadArticles()]);
+    },
+    [reloadOverview, reloadArticles],
+  );
+
+  const handleSetChannelOptions = useCallback(
+    async (
+      channelId: string,
+      options: {
+        pinned?: boolean;
+        alwaysLoadFull?: boolean;
+        keepLimit?: number;
+      },
+    ) => {
+      await feedApi.setChannelOptions(channelId, options);
+      await Promise.all([reloadOverview(), reloadArticles()]);
+    },
+    [reloadOverview, reloadArticles],
+  );
+
+  const handleMarkChannelRead = useCallback(
+    async (channelId: string) => {
+      await feedApi.markAllRead(channelId, undefined);
+      await Promise.all([reloadOverview(), reloadArticles()]);
+    },
+    [reloadOverview, reloadArticles],
+  );
+
+  const handleDeleteCategory = useCallback(
+    async (category: string) => {
+      await feedApi.deleteCategory(category);
+      if (selectedCategory === category) {
+        setSelectedCategory(null);
+      }
+      await Promise.all([reloadOverview(), reloadArticles()]);
+    },
+    [selectedCategory, reloadOverview, reloadArticles],
+  );
+
+  const handleRenameCategory = useCallback(
+    async (category: string, name: string) => {
+      await feedApi.renameCategory(category, name);
+      if (selectedCategory === category) setSelectedCategory(name);
+      await reloadOverview();
+    },
+    [reloadOverview, selectedCategory],
+  );
+
+  const handleChangeRefreshInterval = useCallback((minutes: number) => {
+    setRefreshIntervalMin(minutes);
+    try {
+      localStorage.setItem(REFRESH_INTERVAL_KEY, String(minutes));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleRefreshSingleChannel = useCallback(
+    async (channelId: string) => {
+      if (refreshingChannelId) return;
+      setRefreshingChannelId(channelId);
+      try {
+        await feedApi.refreshChannel(channelId);
+        articleDetailCacheRef.current.clear();
+      } catch (e) {
+        console.warn('刷新单个订阅源失败：', e);
+      } finally {
+        setRefreshingChannelId(null);
+        await Promise.all([reloadOverview(), reloadArticles()]);
+      }
+    },
+    [refreshingChannelId, reloadOverview, reloadArticles],
+  );
 
   const handleOpenExportOpml = useCallback(async () => {
     try {
@@ -474,19 +911,74 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     }
   }, []);
 
+  // 可选后台定时静默刷新（仅当用户在存储设置中开启）
+  useEffect(() => {
+    if (!refreshIntervalMin || refreshIntervalMin <= 0) return;
+    const ms = refreshIntervalMin * 60 * 1000;
+    const timer = window.setInterval(() => {
+      void feedApi
+        .refreshAllChannels()
+        .then((newCount) => {
+          if (newCount > 0) {
+            articleDetailCacheRef.current.clear();
+            void Promise.all([reloadOverview(), reloadArticles()]);
+          }
+        })
+        .catch(() => undefined);
+    }, ms);
+    return () => window.clearInterval(timer);
+  }, [refreshIntervalMin, reloadOverview, reloadArticles]);
+
   // ---------------------------------------------------------------------------
-  // Keyboard Shortcuts (J/K navigation, S star, M read)
+  // Keyboard Shortcuts (J/K navigation, S star, M read, F full article)
   // ---------------------------------------------------------------------------
   useEffect(() => {
     if (!active) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      const activeEl = document.activeElement;
       if (
-        activeEl &&
-        (activeEl.tagName === 'INPUT' ||
-          activeEl.tagName === 'TEXTAREA' ||
-          (activeEl as HTMLElement).isContentEditable)
-      ) {
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey
+      )
+        return;
+      if (
+        document.querySelector('dialog[open]') ||
+        isAddOpen ||
+        isOpmlOpen ||
+        isStorageOpen ||
+        isCreateCategoryOpen
+      )
+        return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.closest('input, textarea, select, [role="menu"]'))
+      )
+        return;
+      if (e.key === '?') {
+        e.preventDefault();
+        setShowShortcuts(true);
+        return;
+      }
+      if (isGalaxyOpen || view !== 'list') return;
+      if (e.key === 'Escape' && focusReading) {
+        e.preventDefault();
+        setFocusReading(false);
+        return;
+      }
+      if (e.key.toLowerCase() === 'z') {
+        if (selectedArticle) {
+          e.preventDefault();
+          setFocusReading((current) => !current);
+        }
+        return;
+      }
+      if (e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        setHideDuplicates((current) => !current);
         return;
       }
 
@@ -516,6 +1008,15 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           e.preventDefault();
           handleToggleRead(selectedArticle.id, selectedArticle.readStatus);
         }
+      } else if (e.key === 'f') {
+        if (selectedArticle?.url) {
+          e.preventDefault();
+          if (selectedArticle.hasFullContent) {
+            void handleRevertFullArticle(selectedArticle.id);
+          } else {
+            void handleLoadFullArticle(selectedArticle.id);
+          }
+        }
       }
     };
 
@@ -523,11 +1024,20 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     active,
+    view,
+    focusReading,
+    isGalaxyOpen,
+    isAddOpen,
+    isOpmlOpen,
+    isStorageOpen,
+    isCreateCategoryOpen,
     articles,
     selectedArticle,
     handleSelectArticle,
     handleToggleStar,
     handleToggleRead,
+    handleLoadFullArticle,
+    handleRevertFullArticle,
   ]);
 
   const handleTranslateChannel = async () => {
@@ -616,176 +1126,359 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   };
 
   return (
-    <div className="feed-workspace">
-      <FeedSidebar
-        overview={overview}
-        selectedChannelId={selectedChannelId}
-        selectedCategory={selectedCategory}
-        currentFilterMode={filterMode}
-        onSelectAll={() => {
-          setSelectedChannelId(null);
-          setSelectedCategory(null);
-          setFilterMode('all');
-        }}
-        onSelectUnread={() => {
-          setSelectedChannelId(null);
-          setSelectedCategory(null);
-          setFilterMode('unread');
-        }}
-        onSelectStarred={() => {
-          setSelectedChannelId(null);
-          setSelectedCategory(null);
-          setFilterMode('starred');
-        }}
-        onSelectAudio={() => {
-          setSelectedChannelId(null);
-          setSelectedCategory(null);
-          setFilterMode('audio');
-        }}
-        onSelectCategory={(cat) => {
-          setSelectedChannelId(null);
-          setSelectedCategory(cat);
-        }}
-        onSelectChannel={(chId) => {
-          setSelectedChannelId(chId);
-          setSelectedCategory(null);
-        }}
-        onOpenAddDialog={() => setIsAddOpen(true)}
-        onOpenCreateCategory={() => setIsCreateCategoryOpen(true)}
-        onOpenImportOpml={() => {
-          setOpmlMode('import');
-          setIsOpmlOpen(true);
-        }}
-        onOpenExportOpml={handleOpenExportOpml}
-        onRefreshAll={handleRefreshAll}
-        onDeleteChannel={handleDeleteChannel}
-        onMarkCategoryRead={handleMarkCategoryRead}
-        onRestoreDefaultFeeds={handleRestoreDefaultFeeds}
-        isRestoring={loadingArticles}
-      />
-
-      <FeedArticleList
-        articles={articles}
-        selectedArticleId={selectedArticle?.id ?? null}
-        filterMode={filterMode}
-        searchQuery={searchQuery}
-        loading={loadingArticles}
-        onSelectArticle={handleSelectArticle}
-        onChangeFilterMode={(m) => setFilterMode(m)}
-        onChangeSearchQuery={(q) => setSearchQuery(q)}
-        onMarkAllRead={handleMarkAllRead}
-        onOpenGalaxy={() => setIsGalaxyOpen(true)}
-        onPlayAudio={handlePlayAudio}
-        translatedIds={translatedIds}
-      />
-
-      {/* 播放器打开时与阅读区按相同权重上下分屏。 */}
-      <div className="feed-reader-stack">
-        <FeedReaderView
-          article={selectedArticle}
-          hasChannels={(overview?.channels?.length ?? 0) > 0}
-          provider={provider}
-          channelSelected={Boolean(selectedChannelId)}
-          channelBusy={Boolean(channelJob)}
-          channelDone={channelJob?.done ?? 0}
-          channelTotal={channelJob?.total ?? 0}
-          channelStatus={channelStatus}
-          translationEpoch={translationEpoch}
-          onTranslateChannel={() => void handleTranslateChannel()}
-          onCancelChannel={() => {
-            cancelChannelRef.current = true;
+    <div className="feed-workspace-frame">
+      <nav className="feed-view-nav" aria-label="RSS 视图">
+        <button
+          type="button"
+          aria-pressed={view === 'home' && !isGalaxyOpen}
+          onClick={() => {
+            setView('home');
+            setIsGalaxyOpen(false);
+            setFocusReading(false);
           }}
-          onArticleBusyChange={(busy) => {
-            articleBusyRef.current = busy;
+        >
+          今日简报
+        </button>
+        <button
+          type="button"
+          aria-pressed={view === 'list' && !isGalaxyOpen}
+          onClick={() => {
+            setView('list');
+            setIsGalaxyOpen(false);
           }}
-          onArticleTranslated={(articleId) => {
-            setTranslatedIds((current) => {
-              if (current.has(articleId)) return current;
-              const next = new Set(current);
-              next.add(articleId);
-              return next;
-            });
+        >
+          列表阅读
+        </button>
+        <button
+          type="button"
+          aria-pressed={isGalaxyOpen}
+          onClick={() => setIsGalaxyOpen((current) => !current)}
+        >
+          星系图谱
+        </button>
+        <button
+          type="button"
+          className="feed-view-help"
+          onClick={() => setShowShortcuts(true)}
+        >
+          快捷键
+        </button>
+      </nav>
+      <div
+        className="feed-workspace"
+        data-view={view}
+        data-density={readingPreferences.density}
+        data-focus={focusReading && view === 'list' && Boolean(selectedArticle)}
+      >
+        <FeedSidebar
+          overview={overview}
+          active={active && !isGalaxyOpen}
+          listActive={view === 'list' && !isGalaxyOpen}
+          selectedChannelId={selectedChannelId}
+          selectedCategory={selectedCategory}
+          currentFilterMode={filterMode}
+          onSelectAll={() => {
+            directArticleId.current = null;
+            setView('list');
+            setSelectedChannelId(null);
+            setSelectedCategory(null);
+            setFilterMode('all');
           }}
-          onArticleTranslationCleared={(articleId) => {
-            setTranslatedIds((current) => {
-              if (!current.has(articleId)) return current;
-              const next = new Set(current);
-              next.delete(articleId);
-              return next;
-            });
+          onSelectUnread={() => {
+            directArticleId.current = null;
+            setView('list');
+            setSelectedChannelId(null);
+            setSelectedCategory(null);
+            setFilterMode('unread');
           }}
-          onToggleRead={handleToggleRead}
-          onToggleStar={handleToggleStar}
-          onGenerateMindmap={handleGenerateMindmap}
-          onAddPreset={handleAddChannel}
-          onAnalyzeArticle={onAnalyzeArticle}
-          onPlayAudio={handlePlayAudio}
+          onSelectStarred={() => {
+            directArticleId.current = null;
+            setView('list');
+            setSelectedChannelId(null);
+            setSelectedCategory(null);
+            setFilterMode('starred');
+          }}
+          onSelectAudio={() => {
+            directArticleId.current = null;
+            setView('list');
+            setSelectedChannelId(null);
+            setSelectedCategory(null);
+            setFilterMode('audio');
+          }}
+          onSelectCategory={(cat) => {
+            directArticleId.current = null;
+            setView('list');
+            setSelectedChannelId(null);
+            setSelectedCategory(cat);
+            setFilterMode((prev) =>
+              prev === 'starred' || prev === 'audio' ? 'all' : prev,
+            );
+          }}
+          onSelectChannel={(chId) => {
+            directArticleId.current = null;
+            setView('list');
+            setSelectedChannelId(chId);
+            setSelectedCategory(null);
+            setFilterMode((prev) =>
+              prev === 'starred' || prev === 'audio' ? 'all' : prev,
+            );
+          }}
+          onOpenAddDialog={() => setIsAddOpen(true)}
+          onOpenCreateCategory={() => setIsCreateCategoryOpen(true)}
+          onOpenImportOpml={() => {
+            setOpmlMode('import');
+            setIsOpmlOpen(true);
+          }}
+          onOpenExportOpml={handleOpenExportOpml}
+          onOpenStorage={() => setIsStorageOpen(true)}
+          onRefreshAll={handleRefreshAll}
+          onRefreshChannel={(chId) => void handleRefreshSingleChannel(chId)}
+          onUpdateChannel={handleUpdateChannel}
+          onSetChannelOptions={handleSetChannelOptions}
+          onMarkChannelRead={handleMarkChannelRead}
+          onDeleteChannel={handleDeleteChannel}
+          onMarkCategoryRead={handleMarkCategoryRead}
+          onDeleteCategory={handleDeleteCategory}
+          onRenameCategory={handleRenameCategory}
           onRestoreDefaultFeeds={handleRestoreDefaultFeeds}
           isRestoring={loadingArticles}
+          isRefreshing={isRefreshing}
+          refreshingChannelId={refreshingChannelId}
         />
 
-        {playingArticle && (
-          <FeedAudioPlayerBar onGenerateMindmap={handleGenerateMindmap} />
+        {view === 'home' && (
+          <FeedHomeView
+            overview={overview}
+            onRefresh={handleRefreshAll}
+            refreshing={isRefreshing}
+            range={homeRange}
+            rules={homeRules}
+            onChangeRange={setHomeRange}
+            onChangeRules={setHomeRules}
+            onOpenArticle={(article) => {
+              setView('list');
+              void handleSelectArticle(article, true);
+            }}
+            onOpenChannel={(id) => {
+              directArticleId.current = null;
+              setSelectedChannelId(id);
+              setSelectedCategory(null);
+              setFilterMode('all');
+              setSearchQuery('');
+              setView('list');
+            }}
+          />
+        )}
+        <FeedArticleList
+          articles={articlesInScope ? articles : []}
+          sources={overview?.channels}
+          scopeKey={articleScopeKey}
+          markReadScope={
+            selectedChannelId
+              ? '「' +
+                (overview?.channels.find(
+                  (channel) => channel.id === selectedChannelId,
+                )?.title || '当前订阅源') +
+                '」中的文章'
+              : selectedCategory
+                ? '「' + selectedCategory + '」中的文章'
+                : '订阅库中的文章'
+          }
+          selectedArticleId={selectedArticle?.id ?? null}
+          filterMode={filterMode}
+          searchQuery={searchQuery}
+          loading={loadingArticles || (!articlesInScope && !articleListFailed)}
+          failed={articleListFailed}
+          loadingMore={loadingMore}
+          hasMore={articlesInScope && hasMore && !articleListFailed}
+          sortOrder={sortOrder}
+          hideDuplicates={hideDuplicates}
+          onSelectArticle={handleSelectArticle}
+          onChangeFilterMode={(m) => setFilterMode(m)}
+          onChangeSearchQuery={(q) => setSearchQuery(q)}
+          onChangeSortOrder={setSortOrder}
+          onToggleHideDuplicates={() => setHideDuplicates((prev) => !prev)}
+          onLoadMore={() => void handleLoadMoreArticles()}
+          onRetry={reloadArticles}
+          onMarkAllRead={handleMarkAllRead}
+          onToggleStar={handleToggleStar}
+          onPlayAudio={handlePlayAudio}
+          translatedIds={translatedIds}
+        />
+
+        {/* 播放器打开时与阅读区按相同权重上下分屏。 */}
+        <div className="feed-reader-stack">
+          <FeedReaderView
+            article={selectedArticle}
+            focusReading={focusReading}
+            onToggleFocus={() => setFocusReading((current) => !current)}
+            preferences={readingPreferences}
+            onPreferencesChange={setReadingPreferences}
+            loadingContent={loadingArticleContent}
+            loadingFullArticle={loadingFullArticle}
+            fullArticleNotice={fullArticleNotice}
+            hasChannels={(overview?.channels?.length ?? 0) > 0}
+            provider={provider}
+            channelSelected={Boolean(selectedChannelId)}
+            channelBusy={Boolean(channelJob)}
+            channelDone={channelJob?.done ?? 0}
+            channelTotal={channelJob?.total ?? 0}
+            channelStatus={channelStatus}
+            translationEpoch={translationEpoch}
+            onTranslateChannel={() => void handleTranslateChannel()}
+            onCancelChannel={() => {
+              cancelChannelRef.current = true;
+            }}
+            onArticleBusyChange={(busy) => {
+              articleBusyRef.current = busy;
+            }}
+            onArticleTranslated={(articleId) => {
+              setTranslatedIds((current) => {
+                if (current.has(articleId)) return current;
+                const next = new Set(current);
+                next.add(articleId);
+                return next;
+              });
+            }}
+            onArticleTranslationCleared={(articleId) => {
+              setTranslatedIds((current) => {
+                if (!current.has(articleId)) return current;
+                const next = new Set(current);
+                next.delete(articleId);
+                return next;
+              });
+            }}
+            onToggleRead={handleToggleRead}
+            onToggleStar={handleToggleStar}
+            onLoadFullArticle={(articleId) =>
+              void handleLoadFullArticle(articleId)
+            }
+            onRevertFullArticle={(articleId) =>
+              void handleRevertFullArticle(articleId)
+            }
+            onGenerateMindmap={handleGenerateMindmap}
+            onAddPreset={handleAddChannel}
+            onAnalyzeArticle={onAnalyzeArticle}
+            onPlayAudio={handlePlayAudio}
+            onRestoreDefaultFeeds={handleRestoreDefaultFeeds}
+            isRestoring={loadingArticles}
+          />
+
+          {playingArticle && (
+            <FeedAudioPlayerBar onGenerateMindmap={handleGenerateMindmap} />
+          )}
+        </div>
+
+        <FeedAddDialog
+          isOpen={isAddOpen}
+          categories={overview?.categories.map((c) => c.name) ?? []}
+          onClose={() => setIsAddOpen(false)}
+          onAdd={handleAddChannel}
+        />
+
+        <FeedStorageDialog
+          isOpen={isStorageOpen}
+          refreshIntervalMin={refreshIntervalMin}
+          onChangeRefreshInterval={handleChangeRefreshInterval}
+          onDataChanged={async () => {
+            articleDetailCacheRef.current.clear();
+            await Promise.all([reloadOverview(), reloadArticles()]);
+          }}
+          onClose={() => setIsStorageOpen(false)}
+        />
+
+        <FeedOpmlDialog
+          isOpen={isOpmlOpen}
+          mode={opmlMode}
+          exportData={exportData}
+          existingUrls={
+            overview?.channels && Array.isArray(overview.channels)
+              ? overview.channels
+                  .map((c) => (c && typeof c.url === 'string' ? c.url : ''))
+                  .filter(Boolean)
+              : []
+          }
+          onClose={() => setIsOpmlOpen(false)}
+          onFeedAdded={async () => {
+            await Promise.all([reloadOverview(), reloadArticles()]);
+          }}
+        />
+
+        <FeedCategoryDialog
+          isOpen={isCreateCategoryOpen}
+          onClose={() => setIsCreateCategoryOpen(false)}
+          onCreate={handleCreateCategory}
+        />
+
+        {isGalaxyOpen && (
+          <FeedGalaxyGraphView
+            categories={overview?.categories ?? []}
+            channels={overview?.channels ?? []}
+            loadChannelArticles={loadGalaxyChannelArticles}
+            onPlayAudio={(article) => {
+              setView('list');
+              handlePlayAudio(article);
+              setIsGalaxyOpen(false);
+            }}
+            onClose={() => setIsGalaxyOpen(false)}
+            onSelectCategory={(category) => {
+              directArticleId.current = null;
+              setFocusReading(false);
+              setView('list');
+              setSelectedChannelId(null);
+              setSelectedCategory(category);
+              setFilterMode('all');
+              setIsGalaxyOpen(false);
+            }}
+            onSelectChannel={(channelId) => {
+              directArticleId.current = null;
+              setFocusReading(false);
+              setView('list');
+              setSelectedCategory(null);
+              setSelectedChannelId(channelId);
+              setFilterMode('all');
+              setIsGalaxyOpen(false);
+            }}
+            onSelectArticle={(article) => {
+              setView('list');
+              void handleSelectArticle(article, true);
+              setIsGalaxyOpen(false);
+            }}
+          />
+        )}
+        {showShortcuts && (
+          <dialog
+            ref={shortcutsDialog}
+            className="feed-shortcuts-dialog"
+            aria-labelledby="feed-shortcuts-title"
+            onCancel={(event) => {
+              event.preventDefault();
+              setShowShortcuts(false);
+            }}
+          >
+            <header>
+              <h2 id="feed-shortcuts-title">RSS 快捷键</h2>
+              <button
+                type="button"
+                className="feed-action-btn"
+                onClick={() => setShowShortcuts(false)}
+              >
+                关闭
+              </button>
+            </header>
+            <dl>
+              {feedShortcuts.map(([key, label]) => (
+                <div key={key}>
+                  <dt>
+                    <kbd>{key}</kbd>
+                  </dt>
+                  <dd>{label}</dd>
+                </div>
+              ))}
+            </dl>
+          </dialog>
         )}
       </div>
-
-      <FeedAddDialog
-        isOpen={isAddOpen}
-        onClose={() => setIsAddOpen(false)}
-        onAdd={handleAddChannel}
-      />
-
-      <FeedOpmlDialog
-        isOpen={isOpmlOpen}
-        mode={opmlMode}
-        exportData={exportData}
-        existingUrls={
-          overview?.channels && Array.isArray(overview.channels)
-            ? overview.channels
-                .map((c) => (c && typeof c.url === 'string' ? c.url : ''))
-                .filter(Boolean)
-            : []
-        }
-        onClose={() => setIsOpmlOpen(false)}
-        onFeedAdded={async () => {
-          await Promise.all([reloadOverview(), reloadArticles()]);
-        }}
-      />
-
-      <FeedCategoryDialog
-        isOpen={isCreateCategoryOpen}
-        onClose={() => setIsCreateCategoryOpen(false)}
-        onCreate={handleCreateCategory}
-      />
-
-      {isGalaxyOpen && (
-        <FeedGalaxyGraphView
-          categories={overview?.categories ?? []}
-          channels={overview?.channels ?? []}
-          loadChannelArticles={loadGalaxyChannelArticles}
-          onPlayAudio={(article) => {
-            handlePlayAudio(article);
-            setIsGalaxyOpen(false);
-          }}
-          onClose={() => setIsGalaxyOpen(false)}
-          onSelectCategory={(category) => {
-            setSelectedChannelId(null);
-            setSelectedCategory(category);
-            setFilterMode('all');
-            setIsGalaxyOpen(false);
-          }}
-          onSelectChannel={(channelId) => {
-            setSelectedCategory(null);
-            setSelectedChannelId(channelId);
-            setFilterMode('all');
-            setIsGalaxyOpen(false);
-          }}
-          onSelectArticle={(article) => {
-            void handleSelectArticle(article);
-            setIsGalaxyOpen(false);
-          }}
-        />
-      )}
     </div>
   );
 };

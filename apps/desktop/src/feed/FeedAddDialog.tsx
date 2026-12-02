@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 
 interface FeedAddDialogProps {
   isOpen: boolean;
+  categories?: string[];
   onClose: () => void;
   onAdd: (
     url: string,
@@ -40,6 +41,7 @@ const PRESET_FEEDS = [
 
 export const FeedAddDialog: React.FC<FeedAddDialogProps> = ({
   isOpen,
+  categories = [],
   onClose,
   onAdd,
 }) => {
@@ -102,12 +104,13 @@ export const FeedAddDialog: React.FC<FeedAddDialogProps> = ({
 
             <div className="feed-dialog-field">
               <label className="feed-dialog-label">
-                订阅源或博客链接 (RSS / Atom / JSON Feed)
+                网站主页、YouTube 频道或订阅链接（自动发现 RSS / Atom / JSON
+                Feed）
               </label>
               <input
                 type="text"
                 className="feed-dialog-input"
-                placeholder="https://example.com/feed.xml"
+                placeholder="例如 blog.rust-lang.org 或 https://example.com/feed.xml"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 autoFocus
@@ -148,11 +151,19 @@ export const FeedAddDialog: React.FC<FeedAddDialogProps> = ({
               <label className="feed-dialog-label">归类分组</label>
               <input
                 type="text"
+                list="feed-category-suggestions"
                 className="feed-dialog-input"
-                placeholder="技术博客 / 业界资讯 / 学术前沿"
+                placeholder="选择已有分类或输入新分类名称"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
               />
+              {categories.length > 0 && (
+                <datalist id="feed-category-suggestions">
+                  {categories.map((cat) => (
+                    <option key={cat} value={cat} />
+                  ))}
+                </datalist>
+              )}
             </div>
           </div>
 

@@ -66,7 +66,8 @@ function truncate(text: string, limit: number) {
 
 function formatDate(timestamp?: number) {
   if (!timestamp) return '日期未知';
-  const date = new Date(timestamp);
+  const ms = timestamp < 1_000_000_000_000 ? timestamp * 1000 : timestamp;
+  const date = new Date(ms);
   return Number.isNaN(date.getTime())
     ? '日期未知'
     : new Intl.DateTimeFormat('zh-CN', {
@@ -416,7 +417,8 @@ export function FeedGalaxyGraphView({
   useEffect(() => {
     if (!fullscreenFallback) return;
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || document.querySelector('dialog[open]'))
+        return;
       event.preventDefault();
       setFullscreenFallback(false);
       setIsFullscreen(false);

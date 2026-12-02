@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { save } from '@tauri-apps/plugin-dialog';
 import { feedApi } from './feed-api';
 import type { OpmlOutlineItem } from './types';
 
@@ -29,6 +30,7 @@ export const FeedOpmlDialog: React.FC<FeedOpmlDialogProps> = ({
   const [addedUrls, setAddedUrls] = useState<Record<string, boolean>>({});
   const [message, setMessage] = useState('');
   const [copyFeedback, setCopyFeedback] = useState(false);
+  const [savingFile, setSavingFile] = useState(false);
   const [batchAdding, setBatchAdding] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -118,26 +120,31 @@ export const FeedOpmlDialog: React.FC<FeedOpmlDialogProps> = ({
     if (remaining.length === 0) return;
 
     setBatchAdding(true);
-    setMessage(`正在批量添加 ${remaining.length} 个订阅源...`);
-    let count = 0;
-
-    for (const item of remaining) {
-      const urlKey = item.xmlUrl.toLowerCase().trim();
-      setAddingUrls((prev) => ({ ...prev, [urlKey]: true }));
-      try {
-        await feedApi.addChannel(item.xmlUrl, item.category, item.title);
-        setAddedUrls((prev) => ({ ...prev, [urlKey]: true }));
-        count += 1;
-      } catch (err) {
-        console.warn(`添加 ${item.title} 失败：`, err);
-      } finally {
-        setAddingUrls((prev) => ({ ...prev, [urlKey]: false }));
+    setMessage(`正在秒速批量写入 ${remaining.length} 个订阅源...`);
+    try {
+      const count = await feedApi.importOpml(remaining);
+      const nextAdded: Record<string, boolean> = {};
+      for (const item of remaining) {
+        nextAdded[item.xmlUrl.toLowerCase().trim()] = true;
       }
+      setAddedUrls((prev) => ({ ...prev, ...nextAdded }));
+      await onFeedAdded();
+      setMessage(
+        `批量导入完成！已写入 ${count} 个订阅源，正在后台并发拉取最新文章...`,
+      );
+      void feedApi
+        .refreshAllChannels()
+        .then(() => onFeedAdded())
+        .catch((err) => {
+          console.warn('OPML 导入后后台刷新失败：', err);
+        });
+    } catch (err) {
+      setMessage(
+        `批量导入失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setBatchAdding(false);
     }
-
-    setBatchAdding(false);
-    await onFeedAdded();
-    setMessage(`批量添加完成！成功订阅 ${count} 个新源。`);
   };
 
   const filteredItems = useMemo(() => {
@@ -169,6 +176,26 @@ export const FeedOpmlDialog: React.FC<FeedOpmlDialogProps> = ({
       setTimeout(() => setCopyFeedback(false), 2000);
     } catch {
       setMessage('复制到剪贴板失败，请手动全选复制');
+    }
+  };
+
+  const handleSaveOpmlFile = async () => {
+    setSavingFile(true);
+    try {
+      const filePath = await save({
+        title: '导出 OPML 订阅清单',
+        defaultPath: 'seamind-feeds.opml',
+        filters: [{ name: 'OPML 订阅清单', extensions: ['opml', 'xml'] }],
+      });
+      if (!filePath) return;
+      await feedApi.saveOpmlFile(filePath);
+      setMessage(`已保存 OPML 订阅清单至：${filePath}`);
+    } catch (err) {
+      setMessage(
+        `保存文件失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setSavingFile(false);
     }
   };
 
@@ -434,14 +461,26 @@ export const FeedOpmlDialog: React.FC<FeedOpmlDialogProps> = ({
               </div>
               <div
                 className="feed-dialog-footer"
-                style={{ padding: '0', background: 'transparent' }}
+                style={{
+                  padding: '0',
+                  background: 'transparent',
+                  gap: '8px',
+                }}
               >
                 <button
                   type="button"
-                  className="feed-text-btn is-primary"
+                  className="feed-text-btn"
                   onClick={handleCopyExport}
                 >
                   {copyFeedback ? '已复制到剪贴板！' : '复制到剪贴板'}
+                </button>
+                <button
+                  type="button"
+                  className="feed-text-btn is-primary"
+                  disabled={savingFile}
+                  onClick={() => void handleSaveOpmlFile()}
+                >
+                  {savingFile ? '正在保存...' : '保存为 .opml 文件'}
                 </button>
               </div>
             </div>
