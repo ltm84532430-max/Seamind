@@ -30,8 +30,40 @@ export function parseDateKey(
   return { year, month, day };
 }
 
+export function parseDateInput(value: string): string | null {
+  const match = /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})$/.exec(value.trim());
+  if (!match) return null;
+  const date = dateKey(Number(match[1]), Number(match[3]), Number(match[4]));
+  return parseDateKey(date) ? date : null;
+}
+
 export function localToday(now = new Date()): string {
   return dateKey(now.getFullYear(), now.getMonth() + 1, now.getDate());
+}
+
+export const CALENDAR_WEEKDAYS = [
+  '周一',
+  '周二',
+  '周三',
+  '周四',
+  '周五',
+  '周六',
+  '周日',
+];
+
+export function formatCalendarDay(value: string, includeYear = false): string {
+  const date = parseDateKey(value);
+  if (!date) return value;
+  const year = includeYear ? `${date.year}年` : '';
+  return `${year}${date.month}月${date.day}日`;
+}
+
+export function formatAgendaDay(value: string): string {
+  const date = parseDateKey(value);
+  if (!date) return value;
+  const day = new Date(0);
+  day.setUTCFullYear(date.year, date.month - 1, date.day);
+  return `${formatCalendarDay(value)} · ${CALENDAR_WEEKDAYS[(day.getUTCDay() + 6) % 7]}`;
 }
 
 export function monthGrid(
@@ -99,10 +131,16 @@ export function weekGrid(
   const selected = new Date(0);
   selected.setUTCFullYear(parsed.year, parsed.month - 1, parsed.day);
   const mondayOffset = (selected.getUTCDay() + 6) % 7;
+  selected.setUTCDate(selected.getUTCDate() - mondayOffset);
   return Array.from({ length: 7 }, (_, index) => {
-    const date = shiftedDateByDays(value, index - mondayOffset);
-    const day = parseDateKey(date)!;
-    return { date, day: day.day, inMonth: day.month === parsed.month };
+    if (index > 0) selected.setUTCDate(selected.getUTCDate() + 1);
+    const month = selected.getUTCMonth() + 1;
+    const day = selected.getUTCDate();
+    return {
+      date: dateKey(selected.getUTCFullYear(), month, day),
+      day,
+      inMonth: month === parsed.month,
+    };
   });
 }
 
@@ -112,15 +150,17 @@ export function formatCalendarPeriod(
   month: { year: number; month: number },
   weekStart?: string,
   weekEnd?: string,
+  includeYear = false,
 ): string {
   if (mode === 'month') return `${month.year}年${month.month}月`;
   const start = weekStart ? parseDateKey(weekStart) : null;
   const end = weekEnd ? parseDateKey(weekEnd) : null;
   if (!start || !end) return `${weekStart ?? ''} – ${weekEnd ?? ''}`;
   const sameYear = start.year === end.year;
-  const startLabel = sameYear
-    ? `${start.month}月${start.day}日`
-    : `${start.year}年${start.month}月${start.day}日`;
+  const startLabel =
+    sameYear && !includeYear
+      ? `${start.month}月${start.day}日`
+      : `${start.year}年${start.month}月${start.day}日`;
   const endLabel =
     sameYear && start.month === end.month
       ? `${end.day}日`

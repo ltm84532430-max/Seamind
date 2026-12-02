@@ -3497,12 +3497,14 @@ export function useAppController() {
     }
   };
 
-  const createNewDocument = async () => {
+  const createNewDocument = async (targetFolder?: string) => {
     if (!leavePlantUmlSession()) return;
     if (!(await workbench.controller.leave())) return;
     if (draftRef.current.dirty && !(await saveDraft())) return;
     const revision = draftRef.current.revision + 1;
-    const category = categoryFilter || '未分类';
+    const explicitFolder =
+      typeof targetFolder === 'string' ? targetFolder.trim() : '';
+    const category = explicitFolder || categoryFilter || '未分类';
     installDraft(
       createDraft({
         title: '新建思维导图',
@@ -4368,6 +4370,30 @@ export function useAppController() {
     }
   };
 
+  const createMindmapCategory = async (
+    rawCategory: string,
+  ): Promise<boolean> => {
+    const clean = rawCategory.trim();
+    if (!clean) return false;
+    if (!librarySnapshotRef.current?.rootPath) {
+      setLibraryError('请先选择文件库目录，再新建分类。');
+      return false;
+    }
+    try {
+      const snapshot = await libraryApi.createCategory({
+        category: clean,
+        kind: 'mindmap',
+      });
+      installLibrarySnapshot(snapshot);
+      setLibraryError('');
+      setSaveMessage(`已创建分类「${clean}」`);
+      return true;
+    } catch (error) {
+      setLibraryError(errorMessage(error, '创建分类失败'));
+      return false;
+    }
+  };
+
   const openWikilinkTarget = async (
     rawTarget: string,
     options?: OpenKnowledgeNoteOptions,
@@ -4455,14 +4481,16 @@ export function useAppController() {
   };
 
   // The "新建" menu: a file of the chosen kind, from its template, in the current folder.
-  const createFileOfKind = async (kind: NewFileKind) => {
+  const createFileOfKind = async (kind: NewFileKind, targetFolder?: string) => {
     if (!librarySnapshotRef.current?.rootPath) {
       setLibraryError('请先选择文件库目录，再新建文件。');
       return;
     }
     if (!leavePlantUmlSession()) return;
     if (draftRef.current.dirty && !(await saveDraft())) return;
-    const category = categoryFilter || '未分类';
+    const explicitFolder =
+      typeof targetFolder === 'string' ? targetFolder.trim() : '';
+    const category = explicitFolder || categoryFilter || '未分类';
     if (kind === 'plantuml') {
       if (!(await workbench.controller.leave())) return;
       try {
@@ -7269,10 +7297,8 @@ export function useAppController() {
   const showAppSecondaryLogicDock =
     logicGraphDock.open && labUniversalSplitRight;
   const hasActiveMiniMedia = Boolean(miniPlayerState?.meta);
-  const showMindmapSaveButton =
-    isWorkspaceVisible('mindmap') && !plantUmlSession;
   const slimUtilityBarVisible = Boolean(
-    universalSplitActive || hasActiveMiniMedia || showMindmapSaveButton,
+    universalSplitActive || hasActiveMiniMedia,
   );
   const browserOccluded = Boolean(
     settingsOpen ||
@@ -7417,13 +7443,7 @@ export function useAppController() {
   };
 
   const slimBarProps: SlimUtilityBarProps = {
-    showMindmapSave: showMindmapSaveButton,
-    saveDisabled: saveMessage === '正在保存…' || isDocumentMapPreview,
     hasActiveMedia: hasActiveMiniMedia,
-    onSaveMindmap: () => {
-      if (activeDocument) void workbench.controller.save({ manual: true });
-      else void saveDraft(true);
-    },
     onJumpToMediaSource: (kind) => {
       if (kind === 'video') {
         setPlayerOpened(true);
@@ -7545,20 +7565,21 @@ export function useAppController() {
       setExternalAgentPrompt((curr) => (curr?.id === id ? null : curr)),
     onFocusSlot: () => focusSplitSlotForWorkspace('mindmap'),
     onSwitchToDocuments: () => void showKnowledgeDocuments(),
+    saveDisabled: saveMessage === '正在保存…' || isDocumentMapPreview,
+    onSaveMindmap: () => {
+      if (activeDocument) void workbench.controller.save({ manual: true });
+      else void saveDraft(true);
+    },
     onChooseRoot: () => void chooseLibraryRoot(),
     onRefreshLibrary: () => void loadLibrary(false),
-    onCreateDocument: createNewDocument,
+    onCreateDocument: (folder) => void createNewDocument(folder),
     onCreateWithAi: () => {
       setPrompt('');
       setGenerationError('');
       setGenerationDialogOpen(true);
     },
     onImportEpub: () => void importEpub(),
-    onCreateCategory: () => {
-      setCategoryDraft('');
-      setLibraryError('');
-      setCategoryDialogOpen(true);
-    },
+    onCreateCategory: createMindmapCategory,
     onRenameFolder: renameLibraryFolder,
     onOpenDocument: (document) => void openMap(document),
     onDeleteDocument: (document) => void deleteMap(document),
@@ -7567,7 +7588,7 @@ export function useAppController() {
     onDeletePlantUmlFile: (file) => void deleteLibraryPlantUmlFile(file),
     onOpenTextDocument: (file) => void openLibraryTextDocument(file),
     onDeleteTextDocument: (file) => void deleteLibraryTextDocument(file),
-    onCreateOfKind: (kind) => void createFileOfKind(kind),
+    onCreateOfKind: (kind, folder) => void createFileOfKind(kind, folder),
     renderDocumentPreview,
     onOpenWikilink: (target) => void openWikilinkTarget(target),
     onOpenYouTubeLink: openYouTubeVideoInPlayer,

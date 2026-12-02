@@ -1,16 +1,124 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   blankTask,
+  buildTaskTreeEntries,
   collectTaskDescendantIds,
   compareTasksBy,
   countPlanActiveTasks,
   extractSortedVideoIds,
   groupArchivedTasks,
   readTaskView,
+  todayTaskGroup,
   writeTaskView,
 } from '../src/tasks/task-list-model';
+import type { LearningTask } from '../src/tasks/types';
 
 describe('task list model', () => {
+  function treeTask(
+    id: string,
+    parentId: string | null,
+    position: number,
+  ): LearningTask {
+    return {
+      id,
+      title: id,
+      parentId,
+      position,
+      priority: 0,
+      dueDate: null,
+      createdAt: 1,
+      updatedAt: 1,
+    } as LearningTask;
+  }
+
+  it('keeps hidden descendants in their collapsed branch', () => {
+    const tasks = [
+      treeTask('leaf', 'child', 0),
+      treeTask('child', 'stage', 1),
+      treeTask('stage', null, 2),
+      treeTask('next stage', null, 3),
+    ];
+    const collapsed = new Set(['stage']);
+    expect(
+      buildTaskTreeEntries(tasks, collapsed, new Set(), 'position').map(
+        ({ task }) => task.id,
+      ),
+    ).toEqual(['stage', 'next stage']);
+    expect(
+      buildTaskTreeEntries(
+        tasks,
+        new Set(),
+        new Set(['stage', 'child']),
+        'position',
+      ).map(({ task, depth, context }) => [task.id, depth, context]),
+    ).toEqual([
+      ['stage', 0, true],
+      ['child', 1, true],
+      ['leaf', 2, false],
+      ['next stage', 0, false],
+    ]);
+    expect([...collapsed]).toEqual(['stage']);
+  });
+
+  it('sorts siblings and shows orphaned or cyclic records only once', () => {
+    const tasks = [
+      treeTask('child 2', 'stage', 3),
+      treeTask('orphan', 'missing', 4),
+      treeTask('child 1', 'stage', 2),
+      treeTask('stage', null, 0),
+      treeTask('cycle a', 'cycle b', 5),
+      treeTask('cycle b', 'cycle a', 6),
+    ];
+    expect(
+      buildTaskTreeEntries(tasks, new Set(), new Set(), 'position').map(
+        ({ task, depth }) => [task.id, depth],
+      ),
+    ).toEqual([
+      ['stage', 0],
+      ['child 1', 1],
+      ['child 2', 1],
+      ['orphan', 0],
+      ['cycle a', 0],
+      ['cycle b', 1],
+    ]);
+  });
+
+  it('shows due and overdue tasks and keeps completions in today’s list', () => {
+    const today = '2026-12-02';
+    const task = {
+      status: 'todo' as const,
+      dueDate: today,
+      archivedAt: null,
+      completedAt: null,
+    };
+    const completedAt = new Date(2026, 11, 2, 10).getTime();
+    expect(todayTaskGroup(task, today)).toBe('due');
+    expect(todayTaskGroup({ ...task, dueDate: '2026-11-30' }, today)).toBe(
+      'overdue',
+    );
+    for (const dueDate of [null, '2026-12-03', '2026-11-31']) {
+      expect(todayTaskGroup({ ...task, dueDate }, today)).toBeNull();
+    }
+    expect(todayTaskGroup({ ...task, status: 'cancelled' }, today)).toBeNull();
+    expect(
+      todayTaskGroup({ ...task, archivedAt: completedAt }, today),
+    ).toBeNull();
+    for (const timestamp of [completedAt / 1000, completedAt]) {
+      expect(
+        todayTaskGroup(
+          { ...task, status: 'done', completedAt: timestamp },
+          today,
+        ),
+      ).toBe('completed');
+    }
+    expect(
+      todayTaskGroup(
+        { ...task, status: 'done', completedAt: completedAt / 1000 - 86_400 },
+        today,
+      ),
+    ).toBeNull();
+  });
+
   it('counts only non-archived tasks belonging to a plan', () => {
     const tasks = [
       { planId: 'p1', archivedAt: null },
@@ -115,7 +223,7 @@ describe('task list model', () => {
       {
         id: 'b',
         title: '较晚',
-        archivedAt: Date.parse('2026-11-15T08:00:00'),
+        archivedAt: Date.parse('2026-11-15T08:00:00') / 1000,
         completedAt: null,
         position: 2,
       } as never,

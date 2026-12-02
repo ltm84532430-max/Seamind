@@ -589,6 +589,28 @@ export function WorkspaceStagesSection({
                   statusMessage: '已从文献解构为思维导图草稿',
                 })
               }
+              onOpenKnowledgeDoc={async (relativePath, title) => {
+                await onRefreshLibrary();
+                const openedDoc = await libraryApi.openDocument({
+                  relativePath,
+                });
+                onOpenKnowledgeWorkspaceNote(openedDoc.document);
+                onSetSaveMessage(`已导入并在知识库打开「${title}」`);
+              }}
+              onImportEpubToShelf={async (epubPath, title) => {
+                const imported = await libraryApi.importEpubBook({
+                  sourcePath: epubPath,
+                });
+                await onRefreshLibrary();
+                onOpenLibraryEpub(imported);
+                onSetSaveMessage(`已将论文 EPUB「${title}」导入书架并打开阅读`);
+              }}
+              onPushCodeToLab={(code, title) => {
+                dispatchCrossPushToLab('python', code, false);
+                onSetSaveMessage(
+                  `已将表格「${title}」转为 Pandas 代码并推送至代码实验室`,
+                );
+              }}
             />
           </Suspense>
         )}

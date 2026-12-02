@@ -2060,11 +2060,11 @@ export default function KnowledgeWorkspace({
                       <span className="knowledge-fab-context-label">
                         {effectiveSelectedFolder ? (
                           <>
-                            目标目录：<strong>{effectiveSelectedFolder}</strong>
+                            目录 · <strong>{effectiveSelectedFolder}</strong>
                           </>
                         ) : (
                           <>
-                            目标位置：<strong>根目录（顶级）</strong>
+                            位置 · <strong>根目录</strong>
                           </>
                         )}
                       </span>
@@ -2076,7 +2076,7 @@ export default function KnowledgeWorkspace({
                         title="清除目录选中状态，切换为根目录新建"
                         onClick={() => setSelectedFolder(null)}
                       >
-                        × 置空
+                        置空
                       </button>
                     )}
                   </div>
@@ -2153,9 +2153,7 @@ export default function KnowledgeWorkspace({
                           </span>
                           <span className="knowledge-fab-action-body">
                             <strong>新建笔记</strong>
-                            <span>
-                              在「{effectiveFolder}」下创建 Markdown 文档
-                            </span>
+                            <span>保存至「{effectiveFolder}」</span>
                           </span>
                           <span
                             className="knowledge-fab-action-arrow"
@@ -2177,12 +2175,12 @@ export default function KnowledgeWorkspace({
                             <strong>
                               {effectiveSelectedFolder
                                 ? '新建子文件夹'
-                                : '新建根目录文件夹'}
+                                : '新建文件夹'}
                             </strong>
                             <span>
                               {effectiveSelectedFolder
-                                ? `在「${effectiveSelectedFolder}」下生成子目录`
-                                : '当前未选中目录，生成全新顶级目录'}
+                                ? `创建于「${effectiveSelectedFolder}」`
+                                : '新建顶级分类目录'}
                             </span>
                           </span>
                           <span
@@ -2199,7 +2197,7 @@ export default function KnowledgeWorkspace({
                         aria-label="从模板快速新建笔记"
                       >
                         <div className="knowledge-fab-template-head">
-                          <span>从模板快速起笔</span>
+                          <span>快速模板</span>
                           <small>{effectiveFolder}</small>
                         </div>
                         <div className="knowledge-fab-templates">
@@ -2335,7 +2333,7 @@ export default function KnowledgeWorkspace({
                   <span>取消选中（恢复根目录态）</span>
                 </button>
               </div>,
-              document.body,
+              document.querySelector('.app-shell') ?? document.body,
             )}
 
           {renamingFolder &&
@@ -2400,7 +2398,7 @@ export default function KnowledgeWorkspace({
                   </div>
                 </form>
               </div>,
-              document.body,
+              document.querySelector('.app-shell') ?? document.body,
             )}
 
           <div

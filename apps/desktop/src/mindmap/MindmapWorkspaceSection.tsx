@@ -232,12 +232,14 @@ export interface MindmapWorkspaceSectionProps {
   onClearExternalAgentPrompt: (id: number) => void;
   onFocusSlot: () => void;
   onSwitchToDocuments: () => void;
+  saveDisabled: boolean;
+  onSaveMindmap: () => void;
   onChooseRoot: () => void;
   onRefreshLibrary: () => void;
-  onCreateDocument: () => void;
+  onCreateDocument: (folder?: string) => void;
   onCreateWithAi: () => void;
   onImportEpub: () => void;
-  onCreateCategory: () => void;
+  onCreateCategory: (category: string) => Promise<boolean>;
   onRenameFolder: (path: string, newName: string) => Promise<boolean>;
   onOpenDocument: (
     document: Pick<MapDocument, 'relativePath' | 'kind'>,
@@ -248,7 +250,7 @@ export interface MindmapWorkspaceSectionProps {
   onDeletePlantUmlFile: (file: PlantUmlDocument) => void;
   onOpenTextDocument: (file: TextDocument) => void;
   onDeleteTextDocument: (file: TextDocument) => void;
-  onCreateOfKind: (kind: NewFileKind) => void;
+  onCreateOfKind: (kind: NewFileKind, folder?: string) => void;
   renderDocumentPreview: (markdown: string) => { html: string; source: string };
   onOpenWikilink: (target: string) => void;
   onOpenYouTubeLink: (
@@ -395,6 +397,8 @@ export function MindmapWorkspaceSection(props: MindmapWorkspaceSectionProps) {
     onClearExternalAgentPrompt,
     onFocusSlot,
     onSwitchToDocuments,
+    saveDisabled,
+    onSaveMindmap,
     onChooseRoot,
     onRefreshLibrary,
     onCreateDocument,
@@ -557,6 +561,21 @@ export function MindmapWorkspaceSection(props: MindmapWorkspaceSectionProps) {
           <span className="knowledge-file-save-state" role="status">
             {saveMessage}
           </span>
+          {!isStandalonePlantUml && (
+            <button
+              type="button"
+              className="knowledge-file-save-btn"
+              onClick={onSaveMindmap}
+              disabled={saveDisabled}
+              title={
+                isDocumentMapPreview
+                  ? '当前为文档导图预览'
+                  : '保存当前思维导图 (Ctrl+S)'
+              }
+            >
+              保存
+            </button>
+          )}
         </div>
       )}
 

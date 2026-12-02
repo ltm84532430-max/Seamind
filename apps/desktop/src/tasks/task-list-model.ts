@@ -9,6 +9,7 @@ import {
   sameEpubProgressFile,
 } from '../ebook/ebook-storage';
 import type { WatchState } from '../player/types';
+import { localToday, parseDateKey } from './calendar-model';
 import type {
   LearningTask,
   TaskInput,
@@ -19,6 +20,27 @@ import type {
 export type TaskSortBy = 'position' | 'priority' | 'dueDate' | 'updatedAt';
 
 export type TaskQuickFilter = 'all' | 'high' | 'unblocked' | 'cancelled';
+
+function taskTimestampMs(timestamp: number): number {
+  // Tauri uses Unix seconds. Older task payloads may contain milliseconds.
+  return Math.abs(timestamp) < 10_000_000_000 ? timestamp * 1000 : timestamp;
+}
+
+export function todayTaskGroup(
+  task: Pick<LearningTask, 'status' | 'dueDate' | 'archivedAt' | 'completedAt'>,
+  today: string,
+): 'overdue' | 'due' | 'completed' | null {
+  if (task.archivedAt != null || task.status === 'cancelled') return null;
+  if (task.status === 'done') {
+    return task.completedAt != null &&
+      localToday(new Date(taskTimestampMs(task.completedAt))) === today
+      ? 'completed'
+      : null;
+  }
+  if (!task.dueDate || !parseDateKey(task.dueDate) || task.dueDate > today)
+    return null;
+  return task.dueDate === today ? 'due' : 'overdue';
+}
 
 export const TASK_PRIORITY_LABELS: Record<number, string> = {
   0: '普通',
@@ -55,13 +77,13 @@ export function compareTasksBy(
     const rightDate = right.dueDate ?? '\uffff';
     if (leftDate !== rightDate) return leftDate.localeCompare(rightDate);
   } else if (sortBy === 'updatedAt') {
-    if (left.updatedAt !== right.updatedAt) {
-      return right.updatedAt - left.updatedAt;
-    }
+    const difference =
+      taskTimestampMs(right.updatedAt) - taskTimestampMs(left.updatedAt);
+    if (difference) return difference;
   }
   return (
     left.position - right.position ||
-    left.createdAt - right.createdAt ||
+    taskTimestampMs(left.createdAt) - taskTimestampMs(right.createdAt) ||
     left.title.localeCompare(right.title, 'zh-CN')
   );
 }
@@ -122,6 +144,7 @@ export type TaskResourceDraft = {
 export type StatusUndo = {
   taskId: string;
   previousStatus: TaskStatus;
+  previousCompletedAt: number | null;
   nextStatus: TaskStatus;
   title: string;
 };
@@ -217,6 +240,58 @@ export interface TaskTreeEntry {
   context: boolean;
 }
 
+export function buildTaskTreeEntries(
+  tasks: readonly LearningTask[],
+  collapsedIds: ReadonlySet<string>,
+  contextIds: ReadonlySet<string>,
+  sortBy: TaskSortBy,
+): TaskTreeEntry[] {
+  const ordered = [...tasks].sort((a, b) => compareTasksBy(a, b, sortBy));
+  const taskIds = new Set(ordered.map((task) => task.id));
+  const children = new Map<string, LearningTask[]>();
+  const roots: LearningTask[] = [];
+  for (const task of ordered) {
+    if (!task.parentId || !taskIds.has(task.parentId)) {
+      roots.push(task);
+      continue;
+    }
+    const siblings = children.get(task.parentId) ?? [];
+    siblings.push(task);
+    children.set(task.parentId, siblings);
+  }
+
+  const visited = new Set<string>();
+  const entries: TaskTreeEntry[] = [];
+  for (const root of [...roots, ...ordered]) {
+    if (visited.has(root.id)) continue;
+    const stack = [{ task: root, depth: 0, visible: true }];
+    while (stack.length > 0) {
+      const { task, depth, visible } = stack.pop()!;
+      if (visited.has(task.id)) continue;
+      visited.add(task.id);
+      const descendants = children.get(task.id) ?? [];
+      if (visible) {
+        entries.push({
+          task,
+          depth,
+          hasChildren: descendants.length > 0,
+          context: contextIds.has(task.id),
+        });
+      }
+      const showChildren = visible && !collapsedIds.has(task.id);
+      // Hidden descendants still belong to the same branch. This also bounds traversal of older cyclic records.
+      for (let index = descendants.length - 1; index >= 0; index -= 1) {
+        stack.push({
+          task: descendants[index],
+          depth: depth + 1,
+          visible: showChildren,
+        });
+      }
+    }
+  }
+  return entries;
+}
+
 export interface TaskSourceGroup {
   key: string;
   collapseKey: string;
@@ -256,9 +331,9 @@ export function readCollapsedTaskState() {
 export function readTaskView(): 'board' | 'list' | 'calendar' {
   try {
     const stored = localStorage.getItem(TASK_VIEW_KEY);
-    return stored === 'list' || stored === 'calendar' ? stored : 'board';
+    return stored === 'board' || stored === 'calendar' ? stored : 'list';
   } catch {
-    return 'board';
+    return 'list';
   }
 }
 
@@ -288,16 +363,13 @@ export function errorText(error: unknown) {
 
 export function formatTimestamp(t: number | null | undefined): string {
   if (!t) return '';
-  const d = new Date(t);
+  const d = new Date(taskTimestampMs(t));
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function formatDateOnly(t: number | null | undefined): string {
-  if (!t) return '';
-  const d = new Date(t);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return t ? localToday(new Date(taskTimestampMs(t))) : '';
 }
 
 interface ArchiveGroup {
@@ -310,18 +382,15 @@ export function groupArchivedTasks(tasks: LearningTask[]): ArchiveGroup[] {
   const sorted = [...tasks].sort((a, b) => {
     const timeA = a.archivedAt ?? a.completedAt ?? a.position;
     const timeB = b.archivedAt ?? b.completedAt ?? b.position;
-    return timeB - timeA;
+    return taskTimestampMs(timeB) - taskTimestampMs(timeA);
   });
 
-  const today = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const todayKey = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+  const todayKey = localToday();
   const groupsMap = new Map<string, { label: string; tasks: LearningTask[] }>();
 
   sorted.forEach((task) => {
     const t = task.archivedAt ?? task.completedAt ?? Date.now();
-    const d = new Date(t);
-    const dateKey = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const dateKey = localToday(new Date(taskTimestampMs(t)));
     const label = dateKey === todayKey ? `今日归档 (${dateKey})` : dateKey;
 
     const current = groupsMap.get(dateKey) ?? { label, tasks: [] };
@@ -445,38 +514,46 @@ export function resourceProgress(
   resource: TaskResource,
   library: LibrarySnapshot | null,
   watch: Record<string, WatchState | null | 'error'>,
+  compact = false,
 ): string {
   if (resource.kind === 'youtube') {
     const state = watch[resource.resourceId];
-    if (state === undefined) return '正在读取观看进度';
-    if (state === 'error') return '观看进度暂时不可用';
+    if (state === undefined)
+      return compact ? '读取进度中…' : '正在读取观看进度';
+    if (state === 'error') return compact ? '进度不可用' : '观看进度暂时不可用';
     if (!state) return '暂无观看记录';
     const targetProgress = resourceTargetProgress(resource, library, watch);
     if (resource.targetUnit === 'seconds' && resource.targetValue) {
       const completed = targetProgress ?? 0;
-      return `目标进度 ${formatSeconds(completed)} / ${formatSeconds(resource.targetValue)}${completed >= resource.targetValue ? ' · 已达成' : ''}`;
+      const times = `${formatSeconds(completed)} / ${formatSeconds(resource.targetValue)}`;
+      return compact
+        ? times
+        : `目标进度 ${times}${completed >= resource.targetValue ? ' · 已达成' : ''}`;
     }
     const duration = state.durationSeconds
       ? ` / ${formatSeconds(state.durationSeconds)}`
       : '';
-    return `观看 ${formatSeconds(state.progressSeconds)}${duration}${state.finished ? ' · 视频已看完' : ''}`;
+    const times = `${formatSeconds(state.progressSeconds)}${duration}`;
+    return compact
+      ? times
+      : `观看 ${times}${state.finished ? ' · 视频已看完' : ''}`;
   }
   if (!library?.rootPath || library.rootPath !== resource.rootPath)
-    return '书库未打开或已切换';
+    return compact ? '书库不可用' : '书库未打开或已切换';
   const book = findLibraryEpubForTask(library.books, resource);
-  if (!book) return '书籍未找到，可编辑任务重新关联';
+  if (!book) return compact ? '书籍未找到' : '书籍未找到，可编辑任务重新关联';
   const currentKey = epubProgressKey(book);
   if (
     resource.progressKey &&
     !sameEpubProgressFile(currentKey, resource.progressKey)
   )
-    return '书籍文件已变化，请确认并重新关联';
+    return compact ? '书籍需重绑' : '书籍文件已变化，请确认并重新关联';
   const key = resource.progressKey || currentKey;
   const metadata = loadEpubBookMetadata(key);
   if (resource.targetUnit === 'words' && resource.targetValue) {
     const estimate = resourceTargetProgress(resource, library, watch) ?? 0;
     const completed = Math.min(resource.targetValue, estimate);
-    return `估算 / 手动 ${completed.toLocaleString()} / ${resource.targetValue.toLocaleString()} 字`;
+    return `${compact ? '' : '估算 / 手动 '}${completed.toLocaleString()} / ${resource.targetValue.toLocaleString()} 字`;
   }
   if (resource.targetUnit === 'chapters' && resource.targetValue) {
     const readingPlan = loadEpubReadingPlan(key);
@@ -485,9 +562,12 @@ export function resourceProgress(
       readingPlan.targetChapters === resource.targetValue &&
       readingPlan.startChapterIndex === resource.baseline;
     const chapters = resourceTargetProgress(resource, library, watch) ?? 0;
-    return `${matchesPlan ? '章节进度' : '当前章节估算'} ${Math.min(chapters, resource.targetValue)} / ${resource.targetValue}`;
+    const chaptersSummary = `${Math.min(chapters, resource.targetValue)} / ${resource.targetValue} 章`;
+    return compact
+      ? chaptersSummary
+      : `${matchesPlan ? '章节进度' : '当前章节估算'} ${chaptersSummary}`;
   }
   return metadata
-    ? `阅读位置 ${Math.round(metadata.progress * 100)}%`
+    ? `${compact ? '' : '阅读位置 '}${Math.round(metadata.progress * 100)}%`
     : '暂无阅读记录';
 }

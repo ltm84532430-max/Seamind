@@ -105,6 +105,8 @@ import type {
   TerminalTab,
   TerminalTabKind,
   TerminalWorkspaceBridge,
+  WslDistroInfo,
+  WslDistroScanResult,
 } from './terminal-types';
 import {
   COMMAND_LIBRARY_SHORTCUT_LABEL,
@@ -479,6 +481,17 @@ export function TerminalWorkspace({
   }
 
   const [shells, setShells] = useState<TerminalShellOption[]>(DEFAULT_SHELLS);
+  const [wslScan, setWslScan] = useState<WslDistroScanResult | null>(null);
+  const [wslScanning, setWslScanning] = useState(false);
+  const [wslTerminating, setWslTerminating] = useState<string | null>(null);
+  const [wslStartInHome, setWslStartInHome] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('seamind.terminal.wslStartInHome');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
   const [tabs, setTabs] = useState<TerminalTab[]>(
     initialWorkspaceRef.current.tabs,
   );
@@ -890,6 +903,32 @@ export function TerminalWorkspace({
     if (!result.open) focusActiveTerminal();
   };
 
+  const refreshWslDistros = useCallback(async () => {
+    setWslScanning(true);
+    try {
+      const result = await terminalApi.listWslDistros();
+      setWslScan(result);
+    } catch (err) {
+      setWslScan({
+        wslAvailable: false,
+        distros: [],
+        defaultDistro: null,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setWslScanning(false);
+    }
+  }, []);
+
+  const handleToggleWslStartInHome = useCallback((next: boolean) => {
+    setWslStartInHome(next);
+    try {
+      localStorage.setItem('seamind.terminal.wslStartInHome', next ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
   useEffect(() => {
     if (!active) return;
     terminalApi
@@ -902,7 +941,8 @@ export function TerminalWorkspace({
       .catch(() => {
         // Fallback to defaults
       });
-  }, [active]);
+    void refreshWslDistros();
+  }, [active, refreshWslDistros]);
 
   useEffect(() => {
     try {
@@ -1187,17 +1227,40 @@ export function TerminalWorkspace({
     shell: TerminalShellType = activeTab?.shell ?? 'powershell',
     cliPreset?: TerminalCliPreset,
     targetPaneIdx?: number,
+    options?: {
+      wslDistro?: string;
+      wslStartInHome?: boolean;
+    },
   ): TerminalTab | null => {
     if (tabs.length >= MAX_WORKSPACE_TABS) return null;
     const nextIndex = tabs.length + 1;
     const shellDef = shells.find((s) => s.id === shell);
-    const title = cliPreset
-      ? `${cliPreset.toUpperCase()} · ${nextIndex}`
-      : `${shellDef?.name ?? shell.toUpperCase()} ${nextIndex}`;
+    const resolvedWslDistro =
+      shell === 'wsl'
+        ? (options?.wslDistro ?? wslScan?.defaultDistro ?? undefined)
+        : undefined;
+    const resolvedWslHome =
+      shell === 'wsl' ? (options?.wslStartInHome ?? wslStartInHome) : undefined;
+    let title: string;
+    if (cliPreset) {
+      title = `${cliPreset.toUpperCase()} · ${nextIndex}`;
+    } else if (resolvedWslDistro) {
+      const sameDistroCount = tabs.filter(
+        (t) => t.shell === 'wsl' && t.wslDistro === resolvedWslDistro,
+      ).length;
+      title =
+        sameDistroCount > 0
+          ? `${resolvedWslDistro} · ${sameDistroCount + 1}`
+          : resolvedWslDistro;
+    } else {
+      title = `${shellDef?.name ?? shell.toUpperCase()} ${nextIndex}`;
+    }
     const newTab: TerminalTab = {
       id: makeTabId(),
       title,
       shell,
+      wslDistro: resolvedWslDistro,
+      wslStartInHome: resolvedWslHome,
       cwd: normalizeDisplayPath(focusedLiveCwd),
       initialCli: cliPreset,
       status: 'starting',
@@ -1212,7 +1275,46 @@ export function TerminalWorkspace({
     });
     setFocusedPaneIndex(slot);
     setShowShellMenu(false);
+    if (shell === 'wsl') {
+      window.setTimeout(() => {
+        void refreshWslDistros();
+      }, 1600);
+    }
     return newTab;
+  };
+
+  const handleLaunchWslDistro = (distro: WslDistroInfo) => {
+    const created = createNewTab('wsl', undefined, undefined, {
+      wslDistro: distro.name,
+      wslStartInHome,
+    });
+    if (created) {
+      showTempNotice(
+        `已进入 ${distro.name} (${wslStartInHome ? '~ 主目录' : '工作区'})`,
+      );
+    }
+  };
+
+  const handleTerminateWslDistro = async (distroName: string) => {
+    if (wslTerminating) return;
+    setWslTerminating(distroName);
+    try {
+      await terminalApi.terminateWslDistro({ distro: distroName });
+      showTempNotice(`已停止 WSL 发行版 ${distroName}`);
+      await refreshWslDistros();
+    } catch (err) {
+      showTempNotice(
+        `停止 ${distroName} 失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setWslTerminating(null);
+    }
+  };
+
+  const handleOpenLinuxStudyDrawer = () => {
+    setDrawerTab('linux');
+    setDrawerOpen(true);
+    setToolsMenuOpen(false);
   };
 
   /**
@@ -3286,6 +3388,43 @@ export function TerminalWorkspace({
                         <span className="option-desc">{opt.description}</span>
                       </button>
                     ))}
+                    {(wslScan?.distros ?? []).some((d) => !d.isSystem) && (
+                      <>
+                        <div className="shell-menu-header">
+                          WSL Linux 发行版（一键进入）
+                        </div>
+                        {(wslScan?.distros ?? [])
+                          .filter((d) => !d.isSystem)
+                          .map((distro) => (
+                            <button
+                              key={`menu-wsl-${distro.name}`}
+                              type="button"
+                              className="shell-menu-option"
+                              disabled={tabs.length >= MAX_WORKSPACE_TABS}
+                              onClick={() => handleLaunchWslDistro(distro)}
+                            >
+                              <div className="option-main">
+                                <span className="option-badge">
+                                  WSL{distro.version}
+                                </span>
+                                <strong className="option-name">
+                                  {distro.name}
+                                </strong>
+                                {distro.isRunning && (
+                                  <span className="option-status">运行中</span>
+                                )}
+                              </div>
+                              <span className="option-desc">
+                                {distro.isDefault ? '默认发行版 · ' : ''}
+                                进入{' '}
+                                {wslStartInHome
+                                  ? 'Linux 主目录 (~)'
+                                  : '当前工作区'}
+                              </span>
+                            </button>
+                          ))}
+                      </>
+                    )}
                   </>
                 )}
               </div>
@@ -4021,11 +4160,22 @@ export function TerminalWorkspace({
                       activeTabId={activeTabId}
                       shells={shells}
                       cliPresets={CLI_PRESETS}
+                      wslScan={wslScan}
+                      wslScanning={wslScanning}
+                      wslTerminating={wslTerminating}
+                      wslStartInHome={wslStartInHome}
                       tabLimitReached={tabs.length >= MAX_WORKSPACE_TABS}
                       drawerOpen={drawerOpen}
                       onCreateShellTab={(shellId, cliId) =>
                         createNewTab(shellId, cliId)
                       }
+                      onLaunchWslDistro={handleLaunchWslDistro}
+                      onTerminateWslDistro={(name) =>
+                        void handleTerminateWslDistro(name)
+                      }
+                      onRefreshWslDistros={() => void refreshWslDistros()}
+                      onToggleWslStartInHome={handleToggleWslStartInHome}
+                      onOpenLinuxStudyDrawer={handleOpenLinuxStudyDrawer}
                       onSelectTab={(tabId) =>
                         activateOrCreateTabInFocusedPane(tabId)
                       }

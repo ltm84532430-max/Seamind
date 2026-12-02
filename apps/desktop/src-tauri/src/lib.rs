@@ -50,6 +50,8 @@ mod literature;
 mod literature_resolver;
 #[path = "literature/literature_store.rs"]
 mod literature_store;
+#[path = "literature/paper_mineru.rs"]
+mod paper_mineru;
 #[path = "literature/paper_translation.rs"]
 mod paper_translation;
 
@@ -130,6 +132,7 @@ pub fn run() {
         .manage(feed_asr::FeedAsrState::default())
         .manage(browser_manager::BrowserManagerState::default())
         .manage(browser_clipper::ExternalImageCacheState::default())
+        .manage(paper_mineru::MineruState::default())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.state::<agent_bridge::AgentBridgeState>()
@@ -216,6 +219,8 @@ pub fn run() {
             library::knowledge_writing_day_detail,
             terminal::terminal_start,
             terminal::terminal_detect_shells,
+            terminal::terminal_list_wsl_distros,
+            terminal::terminal_terminate_wsl_distro,
             terminal::terminal_write,
             terminal::terminal_stage_script,
             terminal::terminal_remove_script,
@@ -385,6 +390,17 @@ pub fn run() {
             paper_translation::list_paper_translated_pages,
             paper_translation::check_pdf2zh_status,
             paper_translation::generate_bilingual_paper_pdf,
+            paper_mineru::get_mineru_config,
+            paper_mineru::save_mineru_config,
+            paper_mineru::check_mineru_status,
+            paper_mineru::get_paper_mineru_parse,
+            paper_mineru::start_paper_mineru_parse,
+            paper_mineru::cancel_paper_mineru_parse,
+            paper_mineru::delete_paper_mineru_parse,
+            paper_mineru::install_mineru_local_env,
+            paper_mineru::cancel_mineru_local_install,
+            paper_mineru::export_paper_mineru_epub,
+            paper_mineru::export_paper_mineru_files,
             feed::feed_get_overview,
             feed::feed_list_channels,
             feed::feed_create_category,

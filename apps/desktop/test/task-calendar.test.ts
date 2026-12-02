@@ -5,6 +5,7 @@ import {
   formatCalendarPeriod,
   localToday,
   monthGrid,
+  parseDateInput,
   parseDateKey,
   shiftedDateByDays,
   shiftedDateByMonth,
@@ -46,6 +47,13 @@ describe('task deadline calendar', () => {
     ]) {
       expect(parseDateKey(value)).toBeNull();
     }
+  });
+
+  it('normalizes typed dates without shifting the selected day', () => {
+    expect(parseDateInput(' 2026/12/2 ')).toBe('2026-12-02');
+    expect(parseDateInput('2028-2-29')).toBe('2028-02-29');
+    expect(parseDateInput('2026-2-29')).toBeNull();
+    expect(parseDateInput('2026/12-2')).toBeNull();
   });
 
   it('keeps the selected day when moving months and clamps short months', () => {

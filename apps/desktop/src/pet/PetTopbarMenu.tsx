@@ -58,52 +58,55 @@ export function PetTopbarMenu({
         className={`pet-topbar-btn${activeCount > 0 ? ' is-active' : ''}${open ? ' is-open' : ''}`}
         aria-expanded={open}
         aria-haspopup="menu"
+        data-tooltip="双宠"
         title={`应用内双宠（哈吉米 + 哈吉汪 · 当前开启 ${activeCount}/2）`}
         aria-label="应用内双宠开关菜单"
         onClick={() => setOpen((v) => !v)}
       >
-        <svg
-          viewBox="0 0 20 20"
-          width="14"
-          height="14"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          {/* Cute paw print icon representing both companions */}
-          <circle
-            cx="5.2"
-            cy="7.2"
-            r="1.45"
-            fill="currentColor"
-            stroke="none"
-          />
-          <circle
-            cx="8.6"
-            cy="5.0"
-            r="1.45"
-            fill="currentColor"
-            stroke="none"
-          />
-          <circle
-            cx="12.2"
-            cy="5.2"
-            r="1.45"
-            fill="currentColor"
-            stroke="none"
-          />
-          <circle
-            cx="15.0"
-            cy="7.6"
-            r="1.4"
-            fill="currentColor"
-            stroke="none"
-          />
-          <path d="M 6.2 13.8 C 5.8 11.4, 7.6 9.6, 10.0 9.6 C 12.4 9.6, 14.2 11.4, 13.8 13.8 C 13.5 15.2, 12.0 15.4, 10.0 15.0 C 8.0 15.4, 6.5 15.2, 6.2 13.8 Z" />
-        </svg>
+        <span className="primary-nav-icon" aria-hidden="true">
+          <svg
+            viewBox="0 0 20 20"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            {/* Cute paw print icon representing both companions */}
+            <circle
+              cx="5.2"
+              cy="7.2"
+              r="1.35"
+              fill="currentColor"
+              stroke="none"
+            />
+            <circle
+              cx="8.6"
+              cy="5.0"
+              r="1.35"
+              fill="currentColor"
+              stroke="none"
+            />
+            <circle
+              cx="12.2"
+              cy="5.2"
+              r="1.35"
+              fill="currentColor"
+              stroke="none"
+            />
+            <circle
+              cx="15.0"
+              cy="7.6"
+              r="1.3"
+              fill="currentColor"
+              stroke="none"
+            />
+            <path d="M 6.2 13.8 C 5.8 11.4, 7.6 9.6, 10.0 9.6 C 12.4 9.6, 14.2 11.4, 13.8 13.8 C 13.5 15.2, 12.0 15.4, 10.0 15.0 C 8.0 15.4, 6.5 15.2, 6.2 13.8 Z" />
+          </svg>
+        </span>
         <span className="pet-topbar-label">双宠</span>
         {activeCount > 0 && (
           <span className="pet-topbar-count" aria-hidden="true">

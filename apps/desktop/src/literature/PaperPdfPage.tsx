@@ -22,6 +22,9 @@ interface PaperPdfPageProps {
   pageTranslations?: Record<number, string>;
   translationDisplayMode?: PaperTranslationDisplayMode;
   activeTranslatedBlockId?: number | null;
+  mineruHighlightRect?: PaperAnnotationRect | null;
+  mineruHighlightNonce?: number;
+  hasMineruParse?: boolean;
   onSelectTranslatedBlock?: (pageNumber: number, blockId: number) => void;
   onSizeMeasured?: (pageNumber: number, height: number) => void;
 }
@@ -42,6 +45,9 @@ export const PaperPdfPage: React.FC<PaperPdfPageProps> = ({
   pageTranslations,
   translationDisplayMode = 'off',
   activeTranslatedBlockId = null,
+  mineruHighlightRect = null,
+  mineruHighlightNonce = 0,
+  hasMineruParse = false,
   onSelectTranslatedBlock,
   onSizeMeasured,
 }) => {
@@ -198,6 +204,18 @@ export const PaperPdfPage: React.FC<PaperPdfPageProps> = ({
                 />
               )),
             )}
+        {mineruHighlightRect && (
+          <span
+            key={`mineru-focus-${mineruHighlightNonce}`}
+            className="paper-pdf-mineru-focus"
+            style={{
+              left: `${mineruHighlightRect.x * 100}%`,
+              top: `${mineruHighlightRect.y * 100}%`,
+              width: `${mineruHighlightRect.width * 100}%`,
+              height: `${mineruHighlightRect.height * 100}%`,
+            }}
+          />
+        )}
       </div>
       <div className="textLayer" ref={textLayerRef} />
       {translationDisplayMode !== 'off' &&
@@ -311,8 +329,12 @@ export const PaperPdfPage: React.FC<PaperPdfPageProps> = ({
         </div>
       )}
       {renderStatus === 'ready' && !hasText && (
-        <div className="paper-pdf-scan-note">
-          此页没有可选文字，可能是扫描版 PDF；目前只能阅读，不能直接选词批注。
+        <div
+          className={`paper-pdf-scan-note${hasMineruParse ? ' is-mineru-ocr' : ''}`}
+        >
+          {hasMineruParse
+            ? '扫描版 PDF · 已由本地 MinerU OCR 完成结构化解析（可对照阅读与翻译）'
+            : '此页没有可选文字，可能是扫描版 PDF；可使用上方「MinerU 解析」进行本地 OCR 结构化提取。'}
         </div>
       )}
     </div>

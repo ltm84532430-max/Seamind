@@ -28,6 +28,21 @@ import type {
   PaperItem,
 } from './types';
 import { PaperPdfPage, type PaperTranslationDisplayMode } from './PaperPdfPage';
+import { PaperPdfThumbnails } from './PaperPdfThumbnails';
+import { PaperPixelProgressBar } from './PaperPixelProgressBar';
+import { PaperMineruPanel } from './PaperMineruPanel';
+import { PaperMineruSettingsModal } from './PaperMineruSettingsModal';
+import type {
+  MineruConfig,
+  MineruContentBlock,
+  MineruParsedDocument,
+  MineruProgressEvent,
+  MineruStatus,
+} from './mineru-types';
+import {
+  importMineruPaperToKnowledge,
+  mineruBlocksToParagraphBlocks,
+} from './paper-mineru-utils';
 import {
   buildPdfPageOffsets,
   pdfPageAtOffset,
@@ -82,6 +97,7 @@ import {
   translatePaperSelection,
 } from './paper-translator';
 import './paper-pdf-reader.css';
+import './paper-mineru.css';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -92,6 +108,17 @@ type PaperPdfReaderProps = (
       rootPath?: never;
       onClose: () => void;
       onReadStarted: (paperId: string) => void;
+      initialMineruViewMode?: 'pdf' | 'split' | 'markdown';
+      onOpenMindmap?: (markdown: string, title: string) => void;
+      onOpenKnowledgeDoc?: (
+        relativePath: string,
+        title: string,
+      ) => Promise<void> | void;
+      onImportEpubToShelf?: (
+        epubPath: string,
+        title: string,
+      ) => Promise<void> | void;
+      onPushCodeToLab?: (code: string, title: string) => void;
     }
   | {
       paper?: never;
@@ -99,6 +126,11 @@ type PaperPdfReaderProps = (
       rootPath: string;
       onClose: () => void;
       onReadStarted?: never;
+      initialMineruViewMode?: never;
+      onOpenMindmap?: never;
+      onOpenKnowledgeDoc?: never;
+      onImportEpubToShelf?: never;
+      onPushCodeToLab?: never;
     }
 ) & { onSendSelectionToCodeLab?: CodeLabSelectionHandler };
 
@@ -122,6 +154,11 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   rootPath,
   onClose,
   onReadStarted,
+  initialMineruViewMode,
+  onOpenMindmap,
+  onOpenKnowledgeDoc,
+  onImportEpubToShelf,
+  onPushCodeToLab,
   onSendSelectionToCodeLab,
 }) => {
   const isBook = Boolean(book);
@@ -157,6 +194,11 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   const [zoomMode, setZoomMode] = useState<ZoomMode>('fitPage');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('annotations');
+  const [outlineViewMode, setOutlineViewMode] = useState<'thumbnails' | 'toc'>(
+    'thumbnails',
+  );
+  const [thumbColumns, setThumbColumns] = useState<2 | 3>(3);
+  const [scrubbingPage, setScrubbingPage] = useState<number | null>(null);
   const [outline, setOutline] = useState<PdfOutlineEntry[]>([]);
   const [bookmarks, setBookmarks] = useState<PaperBookmark[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -201,6 +243,29 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   );
   const [viewingDualPdf, setViewingDualPdf] = useState(false);
   const [dualPdfError, setDualPdfError] = useState<string | null>(null);
+  const [mineruStatus, setMineruStatus] = useState<MineruStatus | null>(null);
+  const [checkingMineruStatus, setCheckingMineruStatus] = useState(false);
+  const [mineruConfig, setMineruConfig] = useState<MineruConfig | null>(null);
+  const [mineruSettingsOpen, setMineruSettingsOpen] = useState(false);
+  const [mineruDoc, setMineruDoc] = useState<MineruParsedDocument | null>(null);
+  const [mineruParsing, setMineruParsing] = useState(false);
+  const [mineruProgress, setMineruProgress] =
+    useState<MineruProgressEvent | null>(null);
+  const [mineruError, setMineruError] = useState('');
+  const [mineruViewMode, setMineruViewMode] = useState<
+    'pdf' | 'split' | 'markdown'
+  >(initialMineruViewMode ?? 'pdf');
+  const [mineruActiveBlock, setMineruActiveBlock] = useState<{
+    id: number;
+    pageNumber: number;
+    bbox: PaperAnnotationRect;
+    nonce: number;
+  } | null>(null);
+  const [mineruImportingKnowledge, setMineruImportingKnowledge] =
+    useState(false);
+  const [mineruExportingEpub, setMineruExportingEpub] = useState(false);
+  const [mineruExportingFiles, setMineruExportingFiles] = useState(false);
+  const [mineruActionNotice, setMineruActionNotice] = useState('');
   const effectiveMode = resolvedMode(
     mode,
     stageSize.width || window.innerWidth,
@@ -217,6 +282,8 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   const pageTextCacheRef = useRef(new Map<number, string>());
   const scrollFrameRef = useRef<number | null>(null);
   const progressTimerRef = useRef<number | null>(null);
+  const wheelAccumRef = useRef(0);
+  const wheelCooldownUntilRef = useRef(0);
   const restoredBookOffsetRef = useRef<{ page: number; ratio: number } | null>(
     null,
   );
@@ -266,6 +333,24 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     }
     return map;
   }, [annotations]);
+
+  const annotationCountByPage = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const [pageKey, items] of annotationsByPage.entries()) {
+      counts.set(pageKey, items.length);
+    }
+    return counts;
+  }, [annotationsByPage]);
+
+  const bookmarkPages = useMemo(
+    () => bookmarks.map((bookmark) => bookmark.pageNumber),
+    [bookmarks],
+  );
+
+  const bookmarkedPageSet = useMemo(
+    () => new Set(bookmarkPages),
+    [bookmarkPages],
+  );
 
   const translationMapsByPage = useMemo(() => {
     const result: Record<number, Record<number, string>> = {};
@@ -533,6 +618,79 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     // Initial positioning belongs to the opened document, not later page-size updates.
   }, [effectiveMode, loading, pdf]);
 
+  const showMineruNotice = useCallback((text: string) => {
+    setMineruActionNotice(text);
+    window.setTimeout(() => {
+      setMineruActionNotice((current) => (current === text ? '' : current));
+    }, 3600);
+  }, []);
+
+  const refreshMineruStatus = useCallback(async () => {
+    setCheckingMineruStatus(true);
+    try {
+      const next = await literatureApi.checkMineruStatus();
+      setMineruStatus(next);
+    } catch {
+      // Keep previous status if probe fails transiently.
+    } finally {
+      setCheckingMineruStatus(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isBook || !paper) return;
+    let cancelled = false;
+    setMineruDoc(null);
+    setMineruError('');
+    setMineruProgress(null);
+    setMineruActiveBlock(null);
+
+    void Promise.all([
+      literatureApi.getPaperMineruParse(paper.id).catch(() => null),
+      literatureApi.getMineruConfig().catch(() => null),
+      literatureApi.checkMineruStatus().catch(() => null),
+    ]).then(([cached, cfg, status]) => {
+      if (cancelled) return;
+      if (cached) {
+        setMineruDoc(cached);
+        if (initialMineruViewMode && initialMineruViewMode !== 'pdf') {
+          setMineruViewMode(initialMineruViewMode);
+        }
+      }
+      if (cfg) setMineruConfig(cfg);
+      if (status) setMineruStatus(status);
+    });
+
+    let unlisten: (() => void) | null = null;
+    void literatureApi
+      .listenMineruProgress((event) => {
+        if (cancelled || event.paperId !== paper.id) return;
+        setMineruProgress(event);
+        if (event.stage === 'error') {
+          setMineruError(event.message);
+          setMineruParsing(false);
+        } else if (event.stage === 'cancelled') {
+          setMineruParsing(false);
+        }
+      })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [initialMineruViewMode, isBook, paper?.id]);
+
+  // Upgrade bilingual translation paragraph extraction whenever MinerU cache becomes ready
+  useEffect(() => {
+    if (!mineruDoc) return;
+    setBlocksByPage({});
+  }, [mineruDoc?.parsedAt]);
+
   const ensurePageLayoutAndCache = useCallback(
     async (targetPage: number): Promise<PaperParagraphBlock[]> => {
       if (!pdf) return [];
@@ -540,8 +698,15 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
       let resolvedBlocks = cachedBlocks;
       if (!resolvedBlocks) {
         try {
-          const pdfPage = await pdf.getPage(targetPage);
-          resolvedBlocks = await extractPageParagraphBlocks(pdfPage);
+          const mineruBlocks = mineruDoc
+            ? mineruBlocksToParagraphBlocks(mineruDoc, targetPage)
+            : [];
+          if (mineruBlocks.length > 0) {
+            resolvedBlocks = mineruBlocks;
+          } else {
+            const pdfPage = await pdf.getPage(targetPage);
+            resolvedBlocks = await extractPageParagraphBlocks(pdfPage);
+          }
           setBlocksByPage((prev) =>
             prev[targetPage]
               ? prev
@@ -568,7 +733,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
       }
       return resolvedBlocks;
     },
-    [blocksByPage, pdf, pdfSha256, translationsByPage],
+    [blocksByPage, mineruDoc, pdf, pdfSha256, translationsByPage],
   );
 
   useEffect(() => {
@@ -722,16 +887,104 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     }
   }, [effectiveMode, goToPage, pageNumber]);
 
-  const changeScale = (nextScale: number) => {
-    const safeScale = clamp(
-      Math.round(nextScale * 100) / 100,
-      MIN_SCALE,
-      MAX_SCALE,
-    );
-    setZoomMode('manual');
-    setScale(safeScale);
-    persistProgress(pageNumber, safeScale);
-  };
+  const changeScale = useCallback(
+    (nextScale: number) => {
+      const safeScale = clamp(
+        Math.round(nextScale * 100) / 100,
+        MIN_SCALE,
+        MAX_SCALE,
+      );
+      setZoomMode('manual');
+      setScale(safeScale);
+      persistProgress(pageNumberRef.current, safeScale);
+    },
+    [persistProgress],
+  );
+
+  // Smooth mouse-wheel page turning in single/spread modes (+ Ctrl+Wheel zoom)
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !pdf || loading) return;
+
+    const onStageWheel = (event: WheelEvent) => {
+      const rawDy =
+        event.deltaMode === 1
+          ? event.deltaY * 24
+          : event.deltaMode === 2
+            ? event.deltaY * 240
+            : event.deltaY;
+      if (!Number.isFinite(rawDy) || rawDy === 0) return;
+
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        changeScale(scale + (rawDy < 0 ? 0.1 : -0.1));
+        return;
+      }
+
+      if (effectiveMode === 'scroll' || pageCount < 2) return;
+      if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+
+      const maxScrollTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
+      if (rawDy > 0 && stage.scrollTop < maxScrollTop - 2) {
+        wheelAccumRef.current = 0;
+        return;
+      }
+      if (rawDy < 0 && stage.scrollTop > 2) {
+        wheelAccumRef.current = 0;
+        return;
+      }
+
+      if (rawDy > 0 && pageNumberRef.current >= lastNavigationPage) return;
+      if (rawDy < 0 && pageNumberRef.current <= 1) return;
+
+      event.preventDefault();
+
+      const now = performance.now();
+      if (now < wheelCooldownUntilRef.current) return;
+
+      if (
+        (rawDy > 0 && wheelAccumRef.current < 0) ||
+        (rawDy < 0 && wheelAccumRef.current > 0)
+      ) {
+        wheelAccumRef.current = 0;
+      }
+      wheelAccumRef.current += rawDy;
+
+      if (Math.abs(wheelAccumRef.current) < 40) return;
+
+      const forward = wheelAccumRef.current > 0;
+      wheelAccumRef.current = 0;
+      wheelCooldownUntilRef.current = now + 180;
+
+      if (forward) {
+        nextPage();
+        window.requestAnimationFrame(() => {
+          stage.scrollTop = 0;
+        });
+      } else {
+        previousPage();
+        window.requestAnimationFrame(() => {
+          const nextMax = Math.max(0, stage.scrollHeight - stage.clientHeight);
+          stage.scrollTop = nextMax > 2 ? nextMax : 0;
+        });
+      }
+    };
+
+    stage.addEventListener('wheel', onStageWheel, { passive: false });
+    return () => {
+      stage.removeEventListener('wheel', onStageWheel);
+    };
+  }, [
+    changeScale,
+    effectiveMode,
+    lastNavigationPage,
+    loading,
+    nextPage,
+    pageCount,
+    pdf,
+    previousPage,
+    scale,
+  ]);
 
   const chooseFit = (fit: Exclude<ZoomMode, 'manual'>) => {
     setZoomMode(fit);
@@ -1072,6 +1325,169 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
       }
     } else {
       setTranslationDisplayMode('off');
+    }
+  };
+
+  // -------------------------------------------------------------------------
+  // Local MinerU Parsing, Bbox Sync & Phase 2 Cross-Workspace Flows
+  // -------------------------------------------------------------------------
+  const handleStartMineruParse = async (force = false) => {
+    if (!paper) return;
+    setMineruError('');
+    setMineruParsing(true);
+    setMineruProgress({
+      paperId: paper.id,
+      pdfSha256,
+      stage: 'probing',
+      percent: 5,
+      message: '正在启动本地 MinerU 解析引擎…',
+      logLine: null,
+    });
+    if (mineruViewMode === 'pdf') {
+      setMineruViewMode('split');
+    }
+    try {
+      const parsed = await literatureApi.startPaperMineruParse(paper.id, force);
+      setMineruDoc(parsed);
+      showMineruNotice(
+        `本地解析完成：${parsed.pageCount} 页 · ${parsed.stats.imageCount} 图 · ${parsed.stats.tableCount} 表 · ${parsed.stats.equationCount} 公式`,
+      );
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : String(cause);
+      if (!msg.includes('已取消')) {
+        setMineruError(msg);
+      }
+    } finally {
+      setMineruParsing(false);
+    }
+  };
+
+  const handleCancelMineruParse = async () => {
+    if (!paper) return;
+    try {
+      await literatureApi.cancelPaperMineruParse(paper.id);
+    } catch {
+      // Ignore cancel failure when process already exited.
+    }
+  };
+
+  const handleClearMineruCache = async () => {
+    if (!paper) return;
+    try {
+      await literatureApi.deletePaperMineruParse(paper.id);
+      setMineruDoc(null);
+      setMineruActiveBlock(null);
+      setBlocksByPage({});
+      showMineruNotice('已清除本篇论文的本地 MinerU 缓存');
+    } catch (cause) {
+      setMineruError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const handleFocusMineruBlock = (block: MineruContentBlock) => {
+    setMineruActiveBlock({
+      id: block.id,
+      pageNumber: block.pageNumber,
+      bbox: block.bbox,
+      nonce: Date.now(),
+    });
+    if (mineruViewMode === 'markdown') {
+      setMineruViewMode('split');
+    }
+    goToPage(block.pageNumber);
+    window.setTimeout(() => {
+      const focusNode = stageRef.current?.querySelector<HTMLElement>(
+        `[data-paper-page-number="${block.pageNumber}"] .paper-pdf-mineru-focus`,
+      );
+      focusNode?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 80);
+  };
+
+  const handleImportMineruToKnowledge = async () => {
+    if (!paper || !mineruDoc) return;
+    setMineruImportingKnowledge(true);
+    setMineruError('');
+    try {
+      const res = await importMineruPaperToKnowledge(paper, mineruDoc);
+      showMineruNotice(
+        `已导入知识库「${res.title}」（托管 ${res.importedImages} 张图片，零断链）`,
+      );
+      if (onOpenKnowledgeDoc) {
+        await onOpenKnowledgeDoc(res.relativePath, res.title);
+      }
+    } catch (cause) {
+      setMineruError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setMineruImportingKnowledge(false);
+    }
+  };
+
+  const handleExportMineruEpubToShelf = async () => {
+    if (!paper || !mineruDoc) return;
+    setMineruExportingEpub(true);
+    setMineruError('');
+    try {
+      const result = await literatureApi.exportPaperMineruEpub(paper.id, false);
+      if (!result) return;
+      if (onImportEpubToShelf) {
+        await onImportEpubToShelf(result.epubPath, result.title);
+        showMineruNotice(
+          `已生成 EPUB 3.0（${result.chapterCount} 章 · ${result.imageCount} 图）并导入电子书架`,
+        );
+      } else {
+        showMineruNotice(`已生成 EPUB：${result.epubPath}`);
+      }
+    } catch (cause) {
+      setMineruError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setMineruExportingEpub(false);
+    }
+  };
+
+  const handleSaveMineruEpubAs = async () => {
+    if (!paper || !mineruDoc) return;
+    setMineruExportingEpub(true);
+    setMineruError('');
+    try {
+      const result = await literatureApi.exportPaperMineruEpub(paper.id, true);
+      if (result) {
+        showMineruNotice(
+          `已导出 EPUB（${result.chapterCount} 章 · ${result.imageCount} 图）至：${result.epubPath}`,
+        );
+      }
+    } catch (cause) {
+      setMineruError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setMineruExportingEpub(false);
+    }
+  };
+
+  const handleExportMineruLocalFiles = async () => {
+    if (!paper || !mineruDoc) return;
+    setMineruExportingFiles(true);
+    setMineruError('');
+    try {
+      const result = await literatureApi.exportPaperMineruFiles(paper.id);
+      if (result) {
+        showMineruNotice(
+          `已导出 Markdown 与 ${result.imageCount} 张图片至：${result.outputDir}`,
+        );
+      }
+    } catch (cause) {
+      setMineruError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setMineruExportingFiles(false);
+    }
+  };
+
+  const handleGenerateMineruMindmap = async () => {
+    if (!paper || !onOpenMindmap) return;
+    try {
+      const md = await literatureApi.generateMindmap(paper.id);
+      onOpenMindmap(md, paper.title);
+      onClose();
+    } catch (cause) {
+      setMineruError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 
@@ -1591,13 +2007,80 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
             </button>
           </div>
 
+          {!isBook && paper && (
+            <div className="paper-reader-mineru-toolbar">
+              <button
+                type="button"
+                className={
+                  mineruDoc || mineruParsing || mineruViewMode !== 'pdf'
+                    ? 'is-selected'
+                    : ''
+                }
+                disabled={loading}
+                onClick={() => {
+                  if (mineruDoc) {
+                    setMineruViewMode((prev) =>
+                      prev === 'pdf' ? 'split' : 'pdf',
+                    );
+                  } else if (!mineruParsing) {
+                    if (mineruStatus?.ready) {
+                      void handleStartMineruParse(false);
+                    } else {
+                      setMineruViewMode('split');
+                      setMineruSettingsOpen(true);
+                    }
+                  } else {
+                    setMineruViewMode('split');
+                  }
+                }}
+                title="使用本地 MinerU 引擎解析版面、LaTeX 公式、复杂表格与图片"
+              >
+                {mineruParsing
+                  ? `MinerU ${mineruProgress?.percent ?? 0}%`
+                  : mineruDoc
+                    ? 'MinerU 已解析'
+                    : 'MinerU 解析'}
+              </button>
+              {(mineruDoc || mineruParsing || mineruViewMode !== 'pdf') && (
+                <>
+                  <button
+                    type="button"
+                    className={mineruViewMode === 'pdf' ? 'is-selected' : ''}
+                    onClick={() => setMineruViewMode('pdf')}
+                    title="仅显示 PDF 原文"
+                  >
+                    原文
+                  </button>
+                  <button
+                    type="button"
+                    className={mineruViewMode === 'split' ? 'is-selected' : ''}
+                    onClick={() => setMineruViewMode('split')}
+                    title="左侧 PDF 原文 + 右侧 MinerU 结构化对照（点击双向高亮）"
+                  >
+                    对照
+                  </button>
+                  <button
+                    type="button"
+                    className={
+                      mineruViewMode === 'markdown' ? 'is-selected' : ''
+                    }
+                    onClick={() => setMineruViewMode('markdown')}
+                    title="沉浸式 MinerU 结构化 Markdown 精读"
+                  >
+                    精读
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
           <span className="paper-reader-hint">
-            ← → 翻页 · ↑ ↓ 连续滚动 · Ctrl+F 搜索 · Ctrl+B 书签
+            滚轮 / ← → 翻页 · Ctrl+滚轮缩放 · Ctrl+F 搜索 · Ctrl+B 书签
           </span>
         </div>
 
         <div
-          className={`paper-reader-body${sidebarOpen ? '' : ' is-sidebar-closed'}`}
+          className={`paper-reader-body${sidebarOpen ? '' : ' is-sidebar-closed'}${!isBook && mineruViewMode === 'split' ? ' is-mineru-split' : ''}${!isBook && mineruViewMode === 'markdown' ? ' is-mineru-only' : ''}`}
         >
           <div className="paper-reader-stage-shell">
             <main
@@ -1657,6 +2140,13 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                           ? activeTranslatedBlock.blockId
                           : null
                       }
+                      mineruHighlightRect={
+                        mineruActiveBlock?.pageNumber === number
+                          ? mineruActiveBlock.bbox
+                          : null
+                      }
+                      mineruHighlightNonce={mineruActiveBlock?.nonce ?? 0}
+                      hasMineruParse={Boolean(mineruDoc)}
                       onSelectTranslatedBlock={(pg, blockId) => {
                         handleSelectTranslatedBlock(pg, blockId);
                         if (
@@ -1719,7 +2209,84 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                 onClose={() => setPopoverAnchor(null)}
               />
             )}
+
+            <footer
+              className="paper-reader-footer is-pixel-hud"
+              aria-label="阅读进度与翻页控制"
+            >
+              <span
+                className="paper-reader-location paper-pixel-readout"
+                title={`第 ${displayPageLabel} 页 / 共 ${pageCount || '—'} 页`}
+              >
+                <strong>
+                  {scrubbingPage !== null ? scrubbingPage : displayPageLabel}
+                </strong>
+                <em>/</em>
+                <span>{pageCount || '—'}</span>
+              </span>
+
+              <PaperPixelProgressBar
+                pageNumber={pageNumber}
+                pageCount={pageCount}
+                bookmarkPages={bookmarkPages}
+                disabled={loading || pageCount < 2}
+                onSeekPage={goToPage}
+                onStepPage={(delta) =>
+                  delta > 0 ? nextPage() : previousPage()
+                }
+                onScrubPageChange={setScrubbingPage}
+              />
+
+              <span className="paper-reader-percent paper-pixel-percent">
+                {pageCount
+                  ? `${Math.round(((scrubbingPage ?? pageNumber) / pageCount) * 100)}%`
+                  : '—'}
+              </span>
+            </footer>
           </div>
+
+          {!isBook &&
+            paper &&
+            (mineruViewMode === 'split' || mineruViewMode === 'markdown') && (
+              <section
+                className="paper-reader-mineru-pane"
+                aria-label="本地 MinerU 结构化精读视图"
+              >
+                <PaperMineruPanel
+                  paperTitle={paper.title}
+                  currentPageNumber={pageNumber}
+                  status={mineruStatus}
+                  parsedDoc={mineruDoc}
+                  parsing={mineruParsing}
+                  progress={mineruProgress}
+                  parseError={mineruError}
+                  activeBlockId={mineruActiveBlock?.id ?? null}
+                  importingKnowledge={mineruImportingKnowledge}
+                  exportingEpub={mineruExportingEpub}
+                  exportingFiles={mineruExportingFiles}
+                  actionNotice={mineruActionNotice}
+                  onStartParse={(force) => void handleStartMineruParse(force)}
+                  onCancelParse={() => void handleCancelMineruParse()}
+                  onClearCache={() => void handleClearMineruCache()}
+                  onOpenSettings={() => setMineruSettingsOpen(true)}
+                  onFocusBlock={handleFocusMineruBlock}
+                  onImportToKnowledge={() =>
+                    void handleImportMineruToKnowledge()
+                  }
+                  onExportEpubToShelf={() =>
+                    void handleExportMineruEpubToShelf()
+                  }
+                  onSaveEpubAs={() => void handleSaveMineruEpubAs()}
+                  onExportLocalFiles={() => void handleExportMineruLocalFiles()}
+                  onGenerateMindmap={
+                    onOpenMindmap
+                      ? () => void handleGenerateMineruMindmap()
+                      : undefined
+                  }
+                  onPushTableToCodeLab={onPushCodeToLab}
+                />
+              </section>
+            )}
 
           {sidebarOpen && (
             <aside
@@ -1735,6 +2302,9 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                   [
                     ['outline', '目录'],
                     ['search', '搜索'],
+                    ...(!isBook
+                      ? ([['mineru', '解析']] as Array<[SidebarTab, string]>)
+                      : []),
                     ['translation', '译文'],
                     ['annotations', `批注 ${annotations.length}`],
                     ['bookmarks', `书签 ${bookmarks.length}`],
@@ -1752,6 +2322,46 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                   </button>
                 ))}
               </div>
+
+              {sidebarTab === 'mineru' && !isBook && paper && (
+                <div className="paper-reader-sidebar-content">
+                  <PaperMineruPanel
+                    paperTitle={paper.title}
+                    currentPageNumber={pageNumber}
+                    status={mineruStatus}
+                    parsedDoc={mineruDoc}
+                    parsing={mineruParsing}
+                    progress={mineruProgress}
+                    parseError={mineruError}
+                    activeBlockId={mineruActiveBlock?.id ?? null}
+                    importingKnowledge={mineruImportingKnowledge}
+                    exportingEpub={mineruExportingEpub}
+                    exportingFiles={mineruExportingFiles}
+                    actionNotice={mineruActionNotice}
+                    onStartParse={(force) => void handleStartMineruParse(force)}
+                    onCancelParse={() => void handleCancelMineruParse()}
+                    onClearCache={() => void handleClearMineruCache()}
+                    onOpenSettings={() => setMineruSettingsOpen(true)}
+                    onFocusBlock={handleFocusMineruBlock}
+                    onImportToKnowledge={() =>
+                      void handleImportMineruToKnowledge()
+                    }
+                    onExportEpubToShelf={() =>
+                      void handleExportMineruEpubToShelf()
+                    }
+                    onSaveEpubAs={() => void handleSaveMineruEpubAs()}
+                    onExportLocalFiles={() =>
+                      void handleExportMineruLocalFiles()
+                    }
+                    onGenerateMindmap={
+                      onOpenMindmap
+                        ? () => void handleGenerateMineruMindmap()
+                        : undefined
+                    }
+                    onPushTableToCodeLab={onPushCodeToLab}
+                  />
+                </div>
+              )}
 
               {sidebarTab === 'translation' && (
                 <div className="paper-reader-sidebar-content">
@@ -1808,9 +2418,73 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
               )}
 
               {sidebarTab === 'outline' && (
-                <div className="paper-reader-sidebar-content">
-                  <div className="paper-reader-sidebar-title">文档目录</div>
-                  {outline.length ? (
+                <div className="paper-reader-sidebar-content paper-reader-outline-pane">
+                  <div className="paper-reader-sidebar-title is-thumb-head">
+                    <div
+                      className="paper-outline-mode-switch"
+                      role="tablist"
+                      aria-label="目录展示模式"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={outlineViewMode === 'thumbnails'}
+                        className={
+                          outlineViewMode === 'thumbnails' ? 'is-active' : ''
+                        }
+                        onClick={() => setOutlineViewMode('thumbnails')}
+                      >
+                        缩略图
+                        {pageCount > 0 && <small>{pageCount}</small>}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={outlineViewMode === 'toc'}
+                        className={outlineViewMode === 'toc' ? 'is-active' : ''}
+                        onClick={() => setOutlineViewMode('toc')}
+                      >
+                        大纲
+                        {outline.length > 0 && <small>{outline.length}</small>}
+                      </button>
+                    </div>
+                    {outlineViewMode === 'thumbnails' && (
+                      <div
+                        className="paper-thumb-col-switch"
+                        role="group"
+                        aria-label="缩略图列数"
+                      >
+                        <button
+                          type="button"
+                          className={thumbColumns === 2 ? 'is-active' : ''}
+                          title="2 列大图预览"
+                          onClick={() => setThumbColumns(2)}
+                        >
+                          2列
+                        </button>
+                        <button
+                          type="button"
+                          className={thumbColumns === 3 ? 'is-active' : ''}
+                          title="3 列紧凑总览"
+                          onClick={() => setThumbColumns(3)}
+                        >
+                          3列
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {outlineViewMode === 'thumbnails' ? (
+                    <PaperPdfThumbnails
+                      pdf={pdf}
+                      pageCount={pageCount}
+                      currentPage={pageNumber}
+                      columns={thumbColumns}
+                      basePageSize={basePageSize}
+                      bookmarkedPages={bookmarkedPageSet}
+                      annotationCounts={annotationCountByPage}
+                      onSelectPage={goToPage}
+                    />
+                  ) : outline.length ? (
                     <nav
                       className="paper-reader-outline"
                       aria-label="PDF 文档目录"
@@ -1830,9 +2504,19 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                       ))}
                     </nav>
                   ) : (
-                    <p className="paper-reader-empty">
-                      这份 PDF 没有内置目录，可以用“搜索”查找章节或术语。
-                    </p>
+                    <div className="paper-reader-empty-box">
+                      <p className="paper-reader-empty">
+                        这份 PDF
+                        没有内置章节书签，可直接浏览页面缩略图或使用“搜索”。
+                      </p>
+                      <button
+                        type="button"
+                        className="paper-reader-switch-thumb-btn"
+                        onClick={() => setOutlineViewMode('thumbnails')}
+                      >
+                        切换到页面缩略图
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
@@ -2109,40 +2793,20 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
           )}
         </div>
 
-        <footer className="paper-reader-footer" aria-label="阅读进度与翻页控制">
-          <button
-            type="button"
-            onClick={previousPage}
-            disabled={loading || pageNumber <= 1}
-            title="上一页（←）"
-          >
-            上一页
-          </button>
-          <span className="paper-reader-location">
-            第 {displayPageLabel} 页 / 共 {pageCount || '—'} 页
-          </span>
-          <input
-            type="range"
-            min={1}
-            max={Math.max(1, pageCount)}
-            step={1}
-            value={pageNumber}
-            aria-label="阅读进度"
-            disabled={loading || pageCount < 2}
-            onChange={(event) => goToPage(Number(event.target.value))}
+        {!isBook && (
+          <PaperMineruSettingsModal
+            open={mineruSettingsOpen}
+            status={mineruStatus}
+            config={mineruConfig}
+            checkingStatus={checkingMineruStatus}
+            onRefreshStatus={refreshMineruStatus}
+            onSaveConfig={async (next) => {
+              const saved = await literatureApi.saveMineruConfig(next);
+              setMineruConfig(saved);
+            }}
+            onClose={() => setMineruSettingsOpen(false)}
           />
-          <span className="paper-reader-percent">
-            {pageCount ? `${Math.round((pageNumber / pageCount) * 100)}%` : '—'}
-          </span>
-          <button
-            type="button"
-            onClick={nextPage}
-            disabled={loading || pageNumber >= lastNavigationPage}
-            title="下一页（→）"
-          >
-            下一页
-          </button>
-        </footer>
+        )}
       </div>
     </div>
   );

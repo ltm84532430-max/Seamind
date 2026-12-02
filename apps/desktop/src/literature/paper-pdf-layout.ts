@@ -570,7 +570,7 @@ export type ReaderMode = 'auto' | 'single' | 'spread' | 'scroll';
 export type ResolvedReaderMode = Exclude<ReaderMode, 'auto'>;
 export type ZoomMode = 'fitPage' | 'fitWidth' | 'manual';
 export type SidebarTab =
-  'outline' | 'search' | 'annotations' | 'bookmarks' | 'translation';
+  'outline' | 'search' | 'annotations' | 'bookmarks' | 'translation' | 'mineru';
 
 export interface ReaderPreferences {
   mode: ReaderMode;
@@ -643,6 +643,7 @@ export function readPreferences(
         'annotations',
         'bookmarks',
         'translation',
+        'mineru',
       ].includes(stored.sidebarTab)
         ? stored.sidebarTab
         : DEFAULT_PREFERENCES.sidebarTab,

@@ -1,5 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { TerminalShellOption, TerminalShellType } from './terminal-types';
+import type {
+  TerminalShellOption,
+  TerminalShellType,
+  WslDistroScanResult,
+} from './terminal-types';
 
 export interface PythonEnvInfo {
   id: string;
@@ -370,6 +374,10 @@ export interface CliAgentRunResult {
 
 export const terminalApi = {
   detectShells: () => invoke<TerminalShellOption[]>('terminal_detect_shells'),
+  listWslDistros: () =>
+    invoke<WslDistroScanResult>('terminal_list_wsl_distros'),
+  terminateWslDistro: (args: { distro: string }) =>
+    invoke<void>('terminal_terminate_wsl_distro', args),
   start: (args: {
     cwd: string;
     cols: number;
@@ -377,6 +385,9 @@ export const terminalApi = {
     pixelWidth?: number;
     pixelHeight?: number;
     shell?: TerminalShellType;
+    sessionId?: string;
+    wslDistro?: string | null;
+    wslStartInHome?: boolean;
   }) => invoke<string>('terminal_start', args),
   write: (args: { sessionId: string; data: number[] }) =>
     invoke<void>('terminal_write', args),

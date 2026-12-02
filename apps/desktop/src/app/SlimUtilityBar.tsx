@@ -7,17 +7,11 @@ import type { ActiveWorkspace } from './app-storage';
 import { WORKSPACE_SPLIT_OPTIONS } from './workspace-registry';
 
 export interface SlimUtilityBarProps {
-  showMindmapSave: boolean;
-  saveDisabled: boolean;
-  onSaveMindmap: () => void;
   onJumpToMediaSource: (kind: 'video' | 'podcast') => void;
   hasActiveMedia: boolean;
 }
 
 export function SlimUtilityBar({
-  showMindmapSave,
-  saveDisabled,
-  onSaveMindmap,
   onJumpToMediaSource,
   hasActiveMedia,
 }: SlimUtilityBarProps) {
@@ -44,7 +38,7 @@ export function SlimUtilityBar({
   });
   const universalSplitActive = Boolean(effectiveSecondary);
 
-  const shouldShow = universalSplitActive || hasActiveMedia || showMindmapSave;
+  const shouldShow = universalSplitActive || hasActiveMedia;
 
   if (!shouldShow) return null;
 
@@ -150,18 +144,7 @@ export function SlimUtilityBar({
         <TopbarMiniPlayer onJumpToSource={onJumpToMediaSource} />
       </div>
 
-      <div className="slim-utility-right">
-        {showMindmapSave && (
-          <button
-            type="button"
-            className="save-document-button"
-            onClick={onSaveMindmap}
-            disabled={saveDisabled}
-          >
-            保存
-          </button>
-        )}
-      </div>
+      <div className="slim-utility-right" />
     </header>
   );
 }

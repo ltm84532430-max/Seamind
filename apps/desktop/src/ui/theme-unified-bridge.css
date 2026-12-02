@@ -128,8 +128,11 @@
   --lg-accent: var(--ui-accent-primary);
 }
 
-/* 6. Knowledge Base Workspace */
-.app-frame > .app-shell[data-theme] .knowledge-workspace-stage {
+/* 6. Knowledge Base Workspace & Mindmap Library Sidebar */
+.app-frame > .app-shell[data-theme] .knowledge-workspace-stage,
+.app-frame > .app-shell[data-theme] .library-sidebar,
+.app-frame > .app-shell[data-theme] .knowledge-folder-context-menu,
+.app-frame > .app-shell[data-theme] .knowledge-rename-modal-backdrop {
   --kb-canvas: var(--ui-surface-canvas);
   --kb-sidebar: var(--ui-surface-sidebar);
   --kb-surface: var(--ui-surface-elevated);

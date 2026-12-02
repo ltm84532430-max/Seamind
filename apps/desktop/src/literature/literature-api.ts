@@ -1,5 +1,15 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { readProviderSettings } from '../app/app-storage';
+import type {
+  MineruConfig,
+  MineruEpubResult,
+  MineruExportFilesResult,
+  MineruInstallProgressEvent,
+  MineruParsedDocument,
+  MineruProgressEvent,
+  MineruStatus,
+} from './mineru-types';
 import type {
   CollectionInput,
   LiteratureOverview,
@@ -171,4 +181,50 @@ export const literatureApi = {
     model: string | null;
     force: boolean;
   }) => invoke<DualPdfResult>('generate_bilingual_paper_pdf', args),
+
+  // Local MinerU engine (zero cloud API dependency)
+  getMineruConfig: () => invoke<MineruConfig>('get_mineru_config'),
+  saveMineruConfig: (config: MineruConfig) =>
+    invoke<MineruConfig>('save_mineru_config', { config }),
+  checkMineruStatus: () => invoke<MineruStatus>('check_mineru_status'),
+  getPaperMineruParse: (paperId: string) =>
+    invoke<MineruParsedDocument | null>('get_paper_mineru_parse', { paperId }),
+  startPaperMineruParse: (paperId: string, force?: boolean) =>
+    invoke<MineruParsedDocument>('start_paper_mineru_parse', {
+      paperId,
+      force: force ?? null,
+    }),
+  cancelPaperMineruParse: (paperId: string) =>
+    invoke<boolean>('cancel_paper_mineru_parse', { paperId }),
+  deletePaperMineruParse: (paperId: string) =>
+    invoke<boolean>('delete_paper_mineru_parse', { paperId }),
+  installMineruLocalEnv: (args?: {
+    enableCuda?: boolean;
+    packageExtra?: string;
+  }) =>
+    invoke<MineruStatus>('install_mineru_local_env', {
+      enableCuda: args?.enableCuda ?? null,
+      packageExtra: args?.packageExtra ?? null,
+    }),
+  cancelMineruLocalInstall: () =>
+    invoke<boolean>('cancel_mineru_local_install'),
+  exportPaperMineruEpub: (paperId: string, saveDialog?: boolean) =>
+    invoke<MineruEpubResult | null>('export_paper_mineru_epub', {
+      paperId,
+      saveDialog: saveDialog ?? null,
+    }),
+  exportPaperMineruFiles: (paperId: string) =>
+    invoke<MineruExportFilesResult | null>('export_paper_mineru_files', {
+      paperId,
+    }),
+  listenMineruProgress: (
+    handler: (event: MineruProgressEvent) => void,
+  ): Promise<UnlistenFn> =>
+    listen<MineruProgressEvent>('mineru:progress', (ev) => handler(ev.payload)),
+  listenMineruInstallProgress: (
+    handler: (event: MineruInstallProgressEvent) => void,
+  ): Promise<UnlistenFn> =>
+    listen<MineruInstallProgressEvent>('mineru:install-progress', (ev) =>
+      handler(ev.payload),
+    ),
 };

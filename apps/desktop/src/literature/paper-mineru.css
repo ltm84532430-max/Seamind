@@ -1,0 +1,1042 @@
+/* ==========================================================================
+   Local MinerU Structured Paper Panel, Split Mode & Settings Modal (Flat CSS)
+   ========================================================================== */
+
+.mineru-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.mineru-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  flex: 0 0 auto;
+}
+
+.mineru-panel-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.app-shell .mineru-status-dot,
+.mineru-status-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50% !important;
+  background: var(--muted);
+  opacity: 0.45;
+}
+
+.mineru-status-dot.is-idle {
+  background: var(--accent);
+  opacity: 0.65;
+}
+
+.mineru-status-dot.is-ready {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.mineru-panel-title {
+  font: 600 11px/1.2 var(--mono, monospace);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mineru-panel-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.mineru-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font: 600 11px/1 var(--ui-font, inherit);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.mineru-btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.mineru-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mineru-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font: 500 11px/1 var(--ui-font, inherit);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.mineru-btn-ghost:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.mineru-btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mineru-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid #ef4444;
+  background: color-mix(in srgb, #ef4444 14%, transparent);
+  color: #ef4444;
+  font: 600 11px/1 var(--ui-font, inherit);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mineru-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font: 500 10px/1 var(--mono, monospace);
+  cursor: pointer;
+}
+
+.mineru-mini-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mineru-live-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+  flex: 0 0 auto;
+}
+
+.mineru-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink);
+}
+
+.mineru-progress-row em {
+  font-style: normal;
+  font-family: var(--mono, monospace);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.mineru-progress-bar {
+  height: 4px;
+  width: 100%;
+  background: color-mix(in srgb, var(--muted) 22%, transparent);
+  overflow: hidden;
+}
+
+.mineru-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 180ms ease;
+}
+
+.mineru-log-line {
+  font: 400 10px/1.3 var(--mono, monospace);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mineru-inline-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 8px 10px 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, #ef4444 45%, var(--line));
+  background: color-mix(in srgb, #ef4444 9%, transparent);
+  color: #ef4444;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  flex: 0 0 auto;
+}
+
+.mineru-action-notice {
+  margin: 8px 10px 0;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+
+.mineru-empty-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 14px;
+  margin: 12px 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 80%, var(--bg));
+}
+
+.mineru-empty-card h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.mineru-empty-card p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.mineru-env-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  font: 500 10.5px/1.45 var(--mono, monospace);
+  color: var(--ink);
+}
+
+.mineru-empty-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.mineru-subtabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  flex: 0 0 auto;
+}
+
+.mineru-subtabs button {
+  flex: 1 1 0;
+  height: 30px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: 500 11px/1 var(--ui-font, inherit);
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.mineru-subtabs button:hover {
+  color: var(--ink);
+}
+
+.mineru-subtabs button.is-active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.mineru-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+
+.mineru-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.mineru-search-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.mineru-asset-chips {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.mineru-filter-chip {
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font: 500 10.5px/1 var(--mono, monospace);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mineru-filter-chip.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.mineru-scroll-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  overscroll-behavior: contain;
+  --scrollbar-thumb: transparent;
+  transition: --scrollbar-thumb 600ms linear;
+}
+
+.mineru-scroll-body:hover,
+.mineru-modal-body:hover,
+.mineru-log-box:hover {
+  --scrollbar-thumb: var(--scrollbar-slider);
+  transition-duration: 100ms;
+}
+
+.mineru-scroll-body::-webkit-scrollbar,
+.mineru-modal-body::-webkit-scrollbar,
+.mineru-log-box::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+  background: transparent;
+}
+
+.mineru-scroll-body::-webkit-scrollbar-button,
+.mineru-modal-body::-webkit-scrollbar-button,
+.mineru-log-box::-webkit-scrollbar-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+.mineru-scroll-body::-webkit-scrollbar-track,
+.mineru-scroll-body::-webkit-scrollbar-corner,
+.mineru-modal-body::-webkit-scrollbar-track,
+.mineru-modal-body::-webkit-scrollbar-corner,
+.mineru-log-box::-webkit-scrollbar-track,
+.mineru-log-box::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.mineru-scroll-body::-webkit-scrollbar-thumb,
+.mineru-modal-body::-webkit-scrollbar-thumb,
+.mineru-log-box::-webkit-scrollbar-thumb {
+  min-height: 24px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--scrollbar-thumb);
+  background-clip: content-box;
+}
+
+.mineru-scroll-body::-webkit-scrollbar-thumb:hover,
+.mineru-modal-body::-webkit-scrollbar-thumb:hover,
+.mineru-log-box::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-slider-hover);
+  background-clip: content-box;
+}
+
+.mineru-scroll-body::-webkit-scrollbar-thumb:active,
+.mineru-modal-body::-webkit-scrollbar-thumb:active,
+.mineru-log-box::-webkit-scrollbar-thumb:active {
+  background: var(--scrollbar-slider-active);
+  background-clip: content-box;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .mineru-scroll-body,
+  .mineru-modal-body,
+  .mineru-log-box {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  .mineru-scroll-body:hover,
+  .mineru-modal-body:hover,
+  .mineru-log-box:hover {
+    scrollbar-color: var(--scrollbar-slider) transparent;
+  }
+}
+
+.mineru-block-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mineru-block {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.mineru-block:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.mineru-block.is-current-page {
+  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.mineru-block.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+
+.mineru-block.is-title {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+}
+
+.mineru-block.is-title.is-level-1 .mineru-title-text {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.mineru-block.is-title.is-level-2 .mineru-title-text {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.mineru-block.is-title.is-level-3 .mineru-title-text,
+.mineru-block.is-title.is-level-4 .mineru-title-text {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mineru-block-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mineru-page-tag {
+  flex: 0 0 auto;
+  font: 600 9.5px/1.2 var(--mono, monospace);
+  color: var(--accent);
+  opacity: 0.85;
+}
+
+.mineru-para-text {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.mineru-katex-display {
+  overflow-x: auto;
+  padding: 6px 4px;
+}
+
+.mineru-figure-img {
+  display: block;
+  max-width: 100%;
+  max-height: 260px;
+  margin: 2px auto;
+  object-fit: contain;
+  background: #ffffff;
+  border: 1px solid var(--line);
+}
+
+.mineru-figure-caption {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.mineru-figure-missing {
+  padding: 16px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px dashed var(--line);
+}
+
+.mineru-table-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.mineru-table-caption {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.mineru-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.mineru-table-scroll table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.mineru-table-scroll th,
+.mineru-table-scroll td {
+  border: 1px solid var(--line);
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.mineru-table-scroll th {
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  font-weight: 600;
+}
+
+.mineru-table-footnote {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.mineru-code-pre {
+  margin: 0;
+  padding: 8px;
+  overflow-x: auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font: 400 11px/1.45 var(--mono, monospace);
+}
+
+.mineru-empty-hint {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* 导出与跨区联动卡片 */
+.mineru-export-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mineru-export-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.mineru-export-card strong {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.mineru-export-card p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.mineru-export-card code {
+  font-family: var(--mono, monospace);
+  font-size: 10.5px;
+  color: var(--accent);
+}
+
+.mineru-export-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mineru-export-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font: 400 10.5px/1.3 var(--mono, monospace);
+  color: var(--muted);
+}
+
+/* 阅读器对照分栏与纯净精读模式 */
+.paper-reader-body.is-mineru-split .paper-reader-stage-shell {
+  flex: 1 1 52%;
+  min-width: 300px;
+}
+
+.paper-reader-mineru-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 44%;
+  min-width: 320px;
+  max-width: 680px;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.paper-reader-body.is-mineru-only .paper-reader-stage-shell {
+  display: none;
+}
+
+.paper-reader-body.is-mineru-only .paper-reader-mineru-pane {
+  flex: 1 1 auto;
+  max-width: none;
+  border-left: 0;
+}
+
+.paper-reader-body.is-mineru-only .mineru-block-list {
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+/* PDF 原页上的 MinerU 坐标联动高亮框 */
+@keyframes paper-mineru-focus-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+}
+
+.paper-pdf-mineru-focus {
+  position: absolute;
+  border: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
+  z-index: 4;
+  animation: paper-mineru-focus-pulse 1.2s ease-out 2;
+}
+
+.paper-pdf-scan-note.is-mineru-ocr {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  color: var(--accent);
+}
+
+/* 论文工具栏中的 MinerU 快捷控件 */
+.paper-reader-mineru-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.paper-reader-mineru-toolbar button {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.paper-reader-mineru-toolbar button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.paper-reader-mineru-toolbar button.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 图片放大灯箱 */
+.mineru-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.mineru-lightbox-card {
+  display: flex;
+  flex-direction: column;
+  max-width: 90vw;
+  max-height: 90vh;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.mineru-lightbox-card img {
+  max-width: 86vw;
+  max-height: 78vh;
+  object-fit: contain;
+  background: #ffffff;
+}
+
+.mineru-lightbox-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--ink);
+}
+
+/* 本地 MinerU 引擎与 GPU 设置弹窗 */
+.mineru-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1150;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.56);
+}
+
+.mineru-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 94vw);
+  max-height: 88vh;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.36);
+}
+
+.mineru-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mineru-modal-head h3 {
+  margin: 0 0 3px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.mineru-modal-head p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.mineru-modal-close {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mineru-modal-close:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.mineru-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  --scrollbar-thumb: transparent;
+  transition: --scrollbar-thumb 600ms linear;
+}
+
+.mineru-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mineru-settings-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.mineru-probe-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mineru-probe-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.mineru-probe-label {
+  font-size: 10px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.mineru-probe-card strong {
+  font: 600 11.5px/1.3 var(--mono, monospace);
+  color: var(--ink);
+}
+
+.mineru-probe-card strong.is-ok {
+  color: var(--accent);
+}
+
+.mineru-probe-card small {
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mineru-install-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+}
+
+.mineru-install-box-top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mineru-install-box-top strong {
+  display: block;
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+
+.mineru-install-box-top span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mineru-install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mineru-install-actions select {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.mineru-install-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mineru-log-box {
+  margin: 0;
+  padding: 7px 8px;
+  max-height: 110px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font: 400 10px/1.35 var(--mono, monospace);
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-all;
+  --scrollbar-thumb: transparent;
+  transition: --scrollbar-thumb 600ms linear;
+}
+
+.mineru-cmd-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.mineru-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.mineru-cmd-row code {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font: 400 10px/1.3 var(--mono, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mineru-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mineru-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mineru-field-wide {
+  grid-column: 1 / -1;
+}
+
+.mineru-field span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mineru-field select,
+.mineru-field input {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 11.5px;
+}
+
+.mineru-field select:focus,
+.mineru-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.mineru-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.mineru-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.mineru-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+}

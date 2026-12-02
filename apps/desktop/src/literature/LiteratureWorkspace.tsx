@@ -56,10 +56,22 @@ function writeLiteratureSidebarCollapsed(collapsed: boolean): void {
 
 export interface LiteratureWorkspaceProps {
   onOpenMindmap?: (markdown: string, title: string) => void;
+  onOpenKnowledgeDoc?: (
+    relativePath: string,
+    title: string,
+  ) => Promise<void> | void;
+  onImportEpubToShelf?: (
+    epubPath: string,
+    title: string,
+  ) => Promise<void> | void;
+  onPushCodeToLab?: (code: string, title: string) => void;
 }
 
 export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   onOpenMindmap,
+  onOpenKnowledgeDoc,
+  onImportEpubToShelf,
+  onPushCodeToLab,
 }) => {
   // ---------------------------------------------------------------------------
   // State
@@ -72,6 +84,9 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     readLiteratureSidebarCollapsed,
   );
   const [readerPaper, setReaderPaper] = useState<PaperItem | null>(null);
+  const [readerInitialMineruMode, setReaderInitialMineruMode] = useState<
+    'pdf' | 'split' | 'markdown'
+  >('pdf');
   const [busyPdfIds, setBusyPdfIds] = useState<string[]>([]);
   const pdfRequests = useRef(new Set<string>());
   const selectedRef = useRef<string | null>(null);
@@ -1577,10 +1592,26 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                 type="button"
                 className="lit-btn lit-btn-primary"
                 disabled={pdfBusy}
-                onClick={handleOpenPdfReader}
+                onClick={() => {
+                  setReaderInitialMineruMode('pdf');
+                  handleOpenPdfReader();
+                }}
               >
                 {pdfBusy ? '正在查找原文…' : '阅读原文'}
               </button>
+              {selectedPaper.pdfPath && !pdfBusy && (
+                <button
+                  type="button"
+                  className="lit-btn"
+                  title="打开阅读器并直接进入本地 MinerU 对照精读（公式/表格/图表/EPUB/知识库）"
+                  onClick={() => {
+                    setReaderInitialMineruMode('split');
+                    setReaderPaper(selectedPaper);
+                  }}
+                >
+                  MinerU 精读
+                </button>
+              )}
               {pdfBusy ? (
                 <button
                   type="button"
@@ -2457,8 +2488,16 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
         >
           <PaperPdfReader
             paper={readerPaper}
-            onClose={() => setReaderPaper(null)}
+            initialMineruViewMode={readerInitialMineruMode}
+            onClose={() => {
+              setReaderPaper(null);
+              setReaderInitialMineruMode('pdf');
+            }}
             onReadStarted={handleReaderStarted}
+            onOpenMindmap={onOpenMindmap}
+            onOpenKnowledgeDoc={onOpenKnowledgeDoc}
+            onImportEpubToShelf={onImportEpubToShelf}
+            onPushCodeToLab={onPushCodeToLab}
           />
         </React.Suspense>
       )}

@@ -11674,3 +11674,354 @@ body.is-obsidian-file-dragging * {
   font-size: 10.5px;
   opacity: 0.88;
 }
+
+/* ─── WSL Linux Distribution Auto-Scanner & Interactive Launcher ─── */
+
+.wsl-distro-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--term-border);
+  background: color-mix(in srgb, var(--term-surface) 78%, var(--term-bg));
+}
+
+.wsl-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.wsl-panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--term-ink);
+  letter-spacing: 0.02em;
+}
+
+.wsl-panel-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  background: var(--term-accent-soft);
+  color: var(--term-accent);
+  font: 600 10px/1 var(--mono, Consolas, monospace);
+}
+
+.wsl-panel-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wsl-cwd-seg {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--term-border);
+  background: var(--term-surface);
+}
+
+.wsl-cwd-seg button {
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--term-muted);
+  font: 500 10px/1 var(--mono, Consolas, monospace);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.wsl-cwd-seg button + button {
+  border-left: 1px solid var(--term-border);
+}
+
+.wsl-cwd-seg button:hover {
+  color: var(--term-ink);
+}
+
+.wsl-cwd-seg button.is-active {
+  background: var(--term-accent-soft);
+  color: var(--term-accent);
+  font-weight: 600;
+}
+
+.wsl-refresh-btn {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--term-border);
+  background: var(--term-surface);
+  color: var(--term-muted);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease,
+    background-color 120ms ease;
+}
+
+.wsl-refresh-btn:hover:not(:disabled) {
+  border-color: var(--term-border-strong);
+  color: var(--term-accent);
+}
+
+.wsl-refresh-btn:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.wsl-distro-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wsl-distro-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--term-border);
+  background: var(--term-surface);
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.wsl-distro-card:hover {
+  border-color: color-mix(in srgb, var(--term-accent) 45%, var(--term-border));
+  background: color-mix(in srgb, var(--term-accent) 5%, var(--term-surface));
+}
+
+.wsl-distro-card.is-running {
+  border-color: color-mix(in srgb, var(--term-accent) 32%, var(--term-border));
+}
+
+.wsl-distro-launch {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--term-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wsl-distro-launch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.app-shell .wsl-status-dot,
+.wsl-status-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50% !important;
+  background: var(--term-muted);
+  opacity: 0.4;
+}
+
+.wsl-status-dot.is-running {
+  background: var(--ui-success, #22c55e);
+  opacity: 1;
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--ui-success, #22c55e) 22%, transparent);
+}
+
+.wsl-family-tag {
+  flex: 0 0 auto;
+  min-width: 30px;
+  height: 18px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--term-border);
+  background: color-mix(in srgb, var(--term-ink) 4%, var(--term-surface));
+  color: var(--term-muted);
+  font: 700 9px/1 var(--mono, Consolas, monospace);
+  letter-spacing: 0.03em;
+}
+
+.wsl-family-tag.is-ubuntu {
+  border-color: color-mix(in srgb, #e95420 38%, var(--term-border));
+  color: #d95326;
+}
+
+.wsl-family-tag.is-debian {
+  border-color: color-mix(in srgb, #d70a53 34%, var(--term-border));
+  color: #c41856;
+}
+
+.wsl-family-tag.is-kali {
+  border-color: color-mix(in srgb, #367bf0 38%, var(--term-border));
+  color: #367bf0;
+}
+
+.wsl-family-tag.is-arch {
+  border-color: color-mix(in srgb, #1793d1 38%, var(--term-border));
+  color: #1793d1;
+}
+
+.wsl-family-tag.is-fedora {
+  border-color: color-mix(in srgb, #51a2da 38%, var(--term-border));
+  color: #3b82c4;
+}
+
+.wsl-distro-body {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wsl-distro-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.wsl-distro-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--term-ink);
+  line-height: 1.25;
+}
+
+.wsl-default-tag {
+  flex: 0 0 auto;
+  padding: 1px 4px;
+  background: var(--term-accent-soft);
+  color: var(--term-accent);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.wsl-distro-meta {
+  font: 400 10px/1.2 var(--mono, Consolas, monospace);
+  color: var(--term-muted);
+}
+
+.wsl-enter-arrow {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--term-muted);
+  opacity: 0;
+  transform: translateX(-2px);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease,
+    color 120ms ease;
+}
+
+.wsl-distro-card:hover .wsl-enter-arrow {
+  opacity: 1;
+  transform: translateX(0);
+  color: var(--term-accent);
+}
+
+.wsl-stop-btn {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin-right: 5px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--term-muted);
+  font-size: 9px;
+  cursor: pointer;
+  opacity: 0.65;
+  transition:
+    opacity 120ms ease,
+    color 120ms ease,
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.wsl-stop-btn:hover:not(:disabled) {
+  opacity: 1;
+  color: var(--ui-danger, #dc2626);
+  border-color: color-mix(
+    in srgb,
+    var(--ui-danger, #dc2626) 35%,
+    var(--term-border)
+  );
+  background: var(--ui-danger-soft, rgba(220, 38, 38, 0.1));
+}
+
+.wsl-hidden-hint {
+  font-size: 10px;
+  color: var(--term-muted);
+  opacity: 0.78;
+}
+
+.wsl-study-btn {
+  display: flex;
+  width: 100%;
+  height: 25px;
+  padding: 0 8px;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid
+    color-mix(in srgb, var(--term-accent) 32%, var(--term-border));
+  background: var(--term-accent-soft);
+  color: var(--term-accent);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    filter 120ms ease,
+    border-color 120ms ease;
+}
+
+.wsl-study-btn:hover {
+  border-color: var(--term-accent);
+  filter: brightness(1.04);
+}
+
+.wsl-distro-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 8px;
+  border: 1px dashed var(--term-border);
+  background: var(--term-surface);
+  color: var(--term-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.wsl-distro-empty small {
+  font-size: 10px;
+  opacity: 0.85;
+  word-break: break-word;
+}

@@ -76,32 +76,6 @@
   flex-direction: column;
 }
 
-.habit-list-toolbar {
-  display: flex;
-  flex: 0 0 42px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--line);
-}
-
-.habit-list-date {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--muted);
-}
-
-.habit-list-date strong {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.habit-list-date span {
-  font-size: 10px;
-}
-
 .habit-category-admin {
   flex: 0 0 auto;
   border-bottom: 1px solid var(--line);
@@ -170,17 +144,12 @@
 .habit-check-row,
 .habit-definition-row {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   min-height: 44px;
   padding: 6px 2px;
   border-bottom: 1px solid var(--line);
-}
-
-.habit-check-row.is-readonly,
-.habit-definition-row {
-  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .habit-check-row.is-readonly {
@@ -205,27 +174,6 @@
   opacity: 0.68;
 }
 
-.task-workspace.habit-workspace button.habit-check {
-  display: grid;
-  width: 22px;
-  height: 22px;
-  place-items: center;
-  padding: 0;
-  border: 1px solid var(--line);
-  background: transparent;
-  font-size: 12px;
-  line-height: 1;
-}
-
-.task-workspace.habit-workspace button.habit-check.is-done {
-  border-color: var(--good, #58a889);
-  color: var(--good, #58a889);
-}
-
-.task-workspace.habit-workspace button.habit-check.is-skipped {
-  color: var(--muted);
-}
-
 .task-workspace.habit-workspace button.habit-definition-open {
   display: flex;
   min-width: 0;
@@ -235,42 +183,6 @@
   padding: 0;
   border: 0;
   background: transparent;
-  text-align: left;
-}
-
-.habit-row-menu {
-  position: relative;
-}
-
-.task-workspace.habit-workspace button.habit-row-menu-button {
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  padding: 0;
-  border-color: transparent;
-  color: var(--muted);
-  background: transparent;
-}
-
-.habit-check-row:hover .habit-row-menu-button,
-.habit-row-menu-button[aria-expanded='true'] {
-  border-color: var(--line);
-  color: var(--ink);
-}
-
-.habit-row-menu-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-}
-
-.task-workspace.habit-workspace .habit-row-menu-panel button {
-  width: 100%;
-  padding: 5px 7px;
-  border: 0;
   text-align: left;
 }
 
@@ -366,30 +278,6 @@
   opacity: 0.65;
 }
 
-.task-workspace.habit-workspace button.habit-calendar-quick-check {
-  display: grid;
-  flex: 0 0 auto;
-  width: 12px;
-  height: 12px;
-  place-items: center;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 0;
-  color: var(--muted);
-  background: transparent;
-  font-size: 8px;
-  line-height: 1;
-}
-
-.task-workspace.habit-workspace button.habit-calendar-quick-check:hover {
-  border-color: var(--accent);
-}
-
-.task-workspace.habit-workspace button.habit-calendar-quick-check.is-done {
-  border-color: var(--good, #58a889);
-  color: var(--good, #58a889);
-}
-
 .task-workspace.habit-workspace button.habit-calendar-marker-open {
   display: flex;
   flex: 1 1 0;
@@ -419,19 +307,6 @@
   white-space: nowrap;
 }
 
-.habit-definition-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.task-workspace.habit-workspace button.habit-definition-delete,
-.task-workspace.habit-workspace
-  .habit-row-menu-panel
-  button.habit-row-menu-danger {
-  color: var(--danger, #c45e56);
-}
-
 .habit-modal-delete {
   margin-right: auto;
 }
@@ -442,8 +317,7 @@
   font-size: 11px;
 }
 
-.habit-agenda .task-calendar-agenda-list,
-.habit-calendar .task-calendar-day-focus .task-calendar-agenda-list {
+.habit-agenda .task-calendar-agenda-list {
   gap: 0;
   padding: 0 8px;
 }
@@ -855,11 +729,6 @@
 }
 
 @media (max-width: 920px) {
-  .habit-list-toolbar {
-    flex-wrap: wrap;
-    height: auto;
-  }
-
   .habit-stats-toolbar {
     align-items: flex-start;
     flex-direction: column;
@@ -885,5 +754,137 @@
   }
   .habit-calendar .task-calendar-day-head {
     gap: 2px;
+  }
+}
+
+.habit-today-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.habit-today-progress progress {
+  width: 86px;
+  height: 5px;
+  appearance: none;
+  border: 0;
+  background: var(--line);
+}
+
+.habit-today-progress progress::-webkit-progress-bar {
+  background: var(--line);
+}
+
+.habit-today-progress progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+.habit-list {
+  padding-inline: clamp(12px, 4cqw, 50px);
+}
+
+.habit-check-group {
+  margin-bottom: 14px;
+}
+
+.habit-list .habit-check-row,
+.habit-list .habit-definition-row {
+  min-height: 56px;
+  padding-inline: 4px;
+}
+
+.habit-row-title-line strong {
+  font-size: 13px;
+}
+
+.habit-row-meta > span + span {
+  margin-inline-start: 8px;
+}
+
+.habit-calendar-marker-open {
+  gap: 4px;
+}
+
+.habit-agenda .habit-row-title-line {
+  flex-wrap: wrap;
+}
+
+.habit-agenda .habit-row-meta {
+  flex-wrap: wrap;
+}
+
+.habit-check-group > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.habit-check-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.habit-check-group > summary::before {
+  width: 16px;
+  color: var(--muted);
+  font-size: 16px;
+  text-align: center;
+  content: '›';
+}
+
+.habit-check-group[open] > summary::before {
+  content: '⌄';
+}
+
+.habit-check-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.task-workspace.habit-workspace button.habit-record-action {
+  min-width: 60px;
+  min-height: 30px;
+  padding: 4px 7px;
+  border-color: color-mix(in srgb, var(--accent) 43%, var(--line));
+  color: var(--accent);
+  background: var(--task-selected);
+  white-space: nowrap;
+}
+
+.task-workspace.habit-workspace
+  button.habit-record-action:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.task-workspace.habit-workspace button.habit-record-action.is-done {
+  border-color: transparent;
+  color: var(--muted);
+  background: transparent;
+}
+
+.habit-agenda .habit-check-actions {
+  align-self: start;
+}
+
+.habit-list .habit-check-row,
+.habit-list .habit-definition-row {
+  min-height: 44px;
+  border-color: var(--task-rule);
+}
+
+.habit-row-title-line strong {
+  overflow-wrap: anywhere;
+}
+
+@container task-main (width < 400px) {
+  .habit-check-row {
+    gap: 5px;
+  }
+
+  .habit-row-title-line,
+  .habit-row-meta {
+    flex-wrap: wrap;
   }
 }

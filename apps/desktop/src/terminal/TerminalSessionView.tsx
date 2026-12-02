@@ -622,6 +622,13 @@ export const TerminalSessionView = forwardRef<
       const host = hostRef.current;
       if (!host) return;
 
+      const preallocatedSessionId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `term-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      sessionId = preallocatedSessionId;
+      let sessionStarted = false;
+
       const outputListener = await listen<TerminalOutputEvent>(
         'seamind-terminal-output',
         (event) => {
@@ -1007,29 +1014,22 @@ export const TerminalSessionView = forwardRef<
       resizeObserver.observe(host);
 
       const cleanStartCwd = normalizeDisplayPath(tab.cwd);
-      sessionId = await terminalApi.start({
-        cwd: cleanStartCwd,
-        cols: terminal.cols,
-        rows: terminal.rows,
-        pixelWidth: Math.max(0, Math.round(host.clientWidth)),
-        pixelHeight: Math.max(0, Math.round(host.clientHeight)),
-        shell: tab.shell,
-      });
-
-      sessionIdRef.current = sessionId;
-      if (!alive) {
-        void terminalApi.close({ sessionId }).catch(() => undefined);
-        return;
+      if (tab.shell === 'wsl') {
+        const distroBadge = tab.wslDistro ? `WSL · ${tab.wslDistro}` : 'WSL';
+        const locationLabel = tab.wslStartInHome
+          ? '~ (Linux 主目录)'
+          : cleanStartCwd || '默认工作目录';
+        terminal.writeln(
+          `Seamind Linux Terminal [${distroBadge}] · ${locationLabel}`,
+        );
+      } else {
+        terminal.writeln(
+          `Seamind Terminal [${tab.shell.toUpperCase()}] · ${cleanStartCwd || '默认工作目录'}`,
+        );
       }
 
-      setInternalStatus('就绪');
-      onStatusChangeRef.current?.('ready', '运行就绪');
-      terminal.writeln(
-        `Seamind Terminal [${tab.shell.toUpperCase()}] · ${cleanStartCwd || '默认工作目录'}`,
-      );
-
       terminal.onData((data) => {
-        if (!sessionId) return;
+        if (!sessionId || !sessionStarted) return;
         const bytes = Array.from(new TextEncoder().encode(data));
         void queueTerminalInput(sessionId, bytes).catch((err: unknown) => {
           if (alive) {
@@ -1038,7 +1038,33 @@ export const TerminalSessionView = forwardRef<
         });
       });
 
+      const startedId = await terminalApi.start({
+        cwd: cleanStartCwd,
+        cols: terminal.cols,
+        rows: terminal.rows,
+        pixelWidth: Math.max(0, Math.round(host.clientWidth)),
+        pixelHeight: Math.max(0, Math.round(host.clientHeight)),
+        shell: tab.shell,
+        sessionId: preallocatedSessionId,
+        wslDistro: tab.wslDistro ?? null,
+        wslStartInHome: tab.wslStartInHome ?? false,
+      });
+
+      sessionId = startedId;
+      sessionStarted = true;
+      sessionIdRef.current = startedId;
+      if (!alive) {
+        void terminalApi.close({ sessionId: startedId }).catch(() => undefined);
+        return;
+      }
+
+      setInternalStatus('就绪');
+      onStatusChangeRef.current?.('ready', '运行就绪');
+
       scheduleResize();
+      if (activeRef.current) {
+        terminal.focus();
+      }
     };
 
     void startSession().catch((err: unknown) => {
@@ -1082,6 +1108,8 @@ export const TerminalSessionView = forwardRef<
   }, [
     tab.id,
     tab.shell,
+    tab.wslDistro,
+    tab.wslStartInHome,
     tab.cwd,
     tab.initialCli,
     applyViMotion,

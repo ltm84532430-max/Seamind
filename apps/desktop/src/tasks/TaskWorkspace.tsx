@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { FormEvent } from 'react';
 import type { LibrarySnapshot } from '../library/library';
 import {
@@ -14,7 +21,18 @@ import { parseYouTubeTarget } from '../player/video-links';
 import { dateStamp, downloadTextFile } from '../player/download';
 import HabitWorkspace from './HabitWorkspace';
 import TaskCalendar from './TaskCalendar';
-import { formatBadgeCount } from './habit-list-model';
+import WorkspaceDatePicker from './WorkspaceDatePicker';
+import TaskRow from './TaskRow';
+import {
+  TASK_STATUS_NAMES as statusName,
+  WorkspaceMenu,
+  WorkspaceNotice,
+  WorkspaceToolbar,
+} from './WorkspaceControls';
+import {
+  useCompactTaskWorkspace,
+  useTaskSidebarLayout,
+} from './useTaskSidebarLayout';
 import { useConfirmDialog } from './ConfirmDialog';
 import {
   RailArchiveIcon,
@@ -28,9 +46,15 @@ import {
   useSidebarCollapseShortcut,
   WorkspaceSidebarRail,
 } from '../components/WorkspaceSidebarRail';
-import { localToday } from './calendar-model';
+import {
+  formatAgendaDay,
+  formatCalendarDay,
+  localToday,
+  parseDateKey,
+} from './calendar-model';
 import {
   blankTask,
+  buildTaskTreeEntries,
   collectTaskDescendantIds,
   compareTasksBy,
   countPlanActiveTasks,
@@ -46,6 +70,7 @@ import {
   resourceDraft,
   resourceProgress,
   taskTargetsReached,
+  todayTaskGroup,
   TASK_PRIORITY_LABELS,
   writeCollapsedTaskState,
   writeTaskSidebarCollapsed,
@@ -100,12 +125,6 @@ const COLUMNS: Array<{ status: TaskStatus; label: string }> = [
   { status: 'doing', label: '进行中' },
   { status: 'done', label: '已完成' },
 ];
-const statusName: Record<TaskStatus, string> = {
-  todo: '未开始',
-  doing: '进行中',
-  done: '已完成',
-  cancelled: '已取消',
-};
 const emptySnapshot: TaskSnapshot = { plans: [], tasks: [], sources: [] };
 
 export default function TaskWorkspace({
@@ -118,22 +137,41 @@ export default function TaskWorkspace({
   onCreateRequestHandled,
   onOpenResource,
 }: Props) {
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const scopeHeadingRef = useRef<HTMLHeadingElement>(null);
+  const detailHeadingRef = useRef<HTMLHeadingElement>(null);
+  const prerequisitesRef = useRef<HTMLElement>(null);
+  const detailOpener = useRef<{
+    button: HTMLElement | null;
+    taskId: string;
+  } | null>(null);
+  const compactSidebar = useCompactTaskWorkspace(workspaceRef);
   const [snapshot, setSnapshot] = useState<TaskSnapshot>(emptySnapshot);
   const [loading, setLoading] = useState(true);
+  const snapshotRequest = useRef(0);
   const [databaseConnected, setDatabaseConnected] = useState<boolean | null>(
     null,
   );
-  const [error, setError] = useState('');
+  const [error, setErrorMessage] = useState('');
+  const [retryTask, setRetryTask] = useState<
+    | { id: string; date: string | null }
+    | { id: string; status: TaskStatus; undo?: StatusUndo }
+    | null
+  >(null);
+  const setError = useCallback((value: string) => {
+    setErrorMessage(value);
+    setRetryTask(null);
+  }, []);
   const [notice, setNotice] = useState('');
-  const [statusSavingIds, setStatusSavingIds] = useState<Set<string>>(
-    () => new Set(),
-  );
+  const [busyTaskIds, setBusyTaskIds] = useState<Set<string>>(() => new Set());
   const [statusUndo, setStatusUndo] = useState<StatusUndo | null>(null);
-  const statusSavingIdsRef = useRef(new Set<string>());
+  const busyTaskIdsRef = useRef(new Set<string>());
   const previousActiveStatusRef = useRef(new Map<string, TaskStatus>());
-  const [planFilter, setPlanFilter] = useState('all');
+  const [planFilter, setPlanFilter] = useState('today');
   const [query, setQuery] = useState('');
-  const [view, setView] = useState<'board' | 'list' | 'calendar'>(readTaskView);
+  const [planView, setPlanView] = useState(readTaskView);
+  const view = planFilter === 'today' ? 'list' : planView;
   const [workspaceMode, setWorkspaceMode] = useState<'tasks' | 'habits'>(
     readWorkspaceMode,
   );
@@ -154,6 +192,8 @@ export default function TaskWorkspace({
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [newPlan, setNewPlan] = useState('');
+  const [planCreatorOpen, setPlanCreatorOpen] = useState(false);
+  const [newPlanError, setNewPlanError] = useState('');
   const [renamingPlanId, setRenamingPlanId] = useState<string | null>(null);
   const [renamePlanTitle, setRenamePlanTitle] = useState('');
   const [savingPlan, setSavingPlan] = useState(false);
@@ -223,18 +263,21 @@ export default function TaskWorkspace({
   }, [collapsedSourceGroups, collapsedTasks]);
 
   const reload = useCallback(async () => {
+    const request = ++snapshotRequest.current;
     try {
       const next = await taskApi.snapshot();
+      if (request !== snapshotRequest.current) return;
       setSnapshot(next);
       setDatabaseConnected(true);
       setError('');
     } catch (reason) {
+      if (request !== snapshotRequest.current) return;
       setDatabaseConnected(false);
       setError(errorText(reason));
     } finally {
-      setLoading(false);
+      if (request === snapshotRequest.current) setLoading(false);
     }
-  }, []);
+  }, [setError]);
 
   const refreshConnections = useCallback(async () => {
     await reload();
@@ -330,6 +373,7 @@ export default function TaskWorkspace({
 
   useEffect(() => {
     if (!createRequest) return;
+    setWorkspaceMode('tasks');
     const input = blankTask(null, createRequest.resource);
     if (createRequest.title) input.title = createRequest.title;
     openDraft(input);
@@ -338,6 +382,8 @@ export default function TaskWorkspace({
 
   useEffect(() => {
     if (!openTaskId) return;
+    setWorkspaceMode('tasks');
+    setQuickFilter('all');
     setPlanFilter('all');
     setQuery('');
     setSelectedId(openTaskId);
@@ -362,12 +408,7 @@ export default function TaskWorkspace({
           const inPlan =
             planFilter === 'all' ||
             (planFilter === 'today'
-              ? Boolean(
-                  entry.dueDate &&
-                  entry.dueDate <= todayKey &&
-                  entry.status !== 'done' &&
-                  entry.status !== 'cancelled',
-                )
+              ? todayTaskGroup(entry, todayKey) != null
               : planFilter === 'unplanned'
                 ? !entry.planId
                 : entry.planId === planFilter);
@@ -422,9 +463,16 @@ export default function TaskWorkspace({
     }
     return matchingTasks.filter((entry) => entry.status === 'cancelled');
   }, [isBlocked, matchingTasks, planFilter, quickFilter]);
+  const filteringTree = Boolean(
+    term || (planFilter !== 'archived' && quickFilter !== 'all'),
+  );
+  const matchingTaskIds = useMemo(
+    () => new Set(quickMatchingTasks.map((task) => task.id)),
+    [quickMatchingTasks],
+  );
   const contextTaskIds = useMemo(() => {
     const ids = new Set<string>();
-    if (!term) return ids;
+    if (!filteringTree) return ids;
     quickMatchingTasks.forEach((entry) => {
       let parentId = entry.parentId;
       const visited = new Set<string>([entry.id]);
@@ -437,12 +485,12 @@ export default function TaskWorkspace({
           (planFilter !== 'archived' && parent.archivedAt)
         )
           break;
-        ids.add(parent.id);
+        if (!matchingTaskIds.has(parent.id)) ids.add(parent.id);
         parentId = parent.parentId;
       }
     });
     return ids;
-  }, [byId, planFilter, quickMatchingTasks, term]);
+  }, [byId, filteringTree, matchingTaskIds, planFilter, quickMatchingTasks]);
   const filtered = useMemo(() => {
     if (!term && (quickFilter === 'all' || planFilter === 'archived')) {
       return baseFiltered;
@@ -463,6 +511,17 @@ export default function TaskWorkspace({
     quickMatchingTasks,
     term,
   ]);
+  const childrenByTaskId = useMemo(() => {
+    const children = new Map<string, LearningTask[]>();
+    for (const entry of snapshot.tasks) {
+      if (entry.archivedAt != null || !entry.parentId) continue;
+      if (byId.get(entry.parentId)?.planId !== entry.planId) continue;
+      const siblings = children.get(entry.parentId) ?? [];
+      siblings.push(entry);
+      children.set(entry.parentId, siblings);
+    }
+    return children;
+  }, [byId, snapshot.tasks]);
   const selected =
     snapshot.tasks.find((entry) => entry.id === selectedId) ?? null;
   const taskGroups = useMemo(() => {
@@ -535,47 +594,17 @@ export default function TaskWorkspace({
       return a.sourceTitle.localeCompare(b.sourceTitle);
     });
 
-    orderedGroups.forEach((group) => {
-      const groupTaskIds = new Set(group.tasks.map((entry) => entry.id));
-      const children = new Map<string, LearningTask[]>();
-      group.tasks.forEach((entry) => {
-        if (entry.parentId && groupTaskIds.has(entry.parentId)) {
-          const siblings = children.get(entry.parentId) ?? [];
-          siblings.push(entry);
-          children.set(entry.parentId, siblings);
-        }
-      });
-      const compareTasks = (a: LearningTask, b: LearningTask) =>
-        compareTasksBy(a, b, sortBy);
-      const visited = new Set<string>();
-      const isSourceCollapsed =
-        !term && collapsedSourceGroups.has(group.collapseKey);
-      const flatten = (entry: LearningTask, depth: number) => {
-        if (visited.has(entry.id)) return;
-        visited.add(entry.id);
-        const descendants = (children.get(entry.id) ?? []).sort(compareTasks);
-        group.entries.push({
-          task: entry,
-          depth,
-          hasChildren: descendants.length > 0,
-          context: contextTaskIds.has(entry.id),
-        });
-        if (!term && collapsedTasks.has(entry.id)) return;
-        descendants.forEach((child) => flatten(child, depth + 1));
-      };
-      if (!isSourceCollapsed) {
-        group.tasks
-          .filter(
-            (entry) => !entry.parentId || !groupTaskIds.has(entry.parentId),
-          )
-          .sort(compareTasks)
-          .forEach((entry) => flatten(entry, 0));
-        group.tasks
-          .filter((entry) => !visited.has(entry.id))
-          .sort(compareTasks)
-          .forEach((entry) => flatten(entry, 0));
-      }
-    });
+    const collapsed = filteringTree ? new Set<string>() : collapsedTasks;
+    for (const group of orderedGroups) {
+      if (!filteringTree && collapsedSourceGroups.has(group.collapseKey))
+        continue;
+      group.entries = buildTaskTreeEntries(
+        group.tasks,
+        collapsed,
+        contextTaskIds,
+        sortBy,
+      );
+    }
     return orderedGroups;
   }, [
     byId,
@@ -586,7 +615,7 @@ export default function TaskWorkspace({
     snapshot.plans,
     snapshot.sources,
     sortBy,
-    term,
+    filteringTree,
   ]);
   const allResources = snapshot.tasks.flatMap((entry) => entry.resources);
   const ebookResources = allResources.filter(
@@ -656,47 +685,152 @@ export default function TaskWorkspace({
   }, []);
 
   const addPlanInputRef = useRef<HTMLInputElement>(null);
-  useSidebarCollapseShortcut(
+  const addPlanButtonRef = useRef<HTMLButtonElement>(null);
+  const sidebar = useTaskSidebarLayout(
+    compactSidebar,
+    sidebarCollapsed,
     toggleSidebarCollapsed,
+  );
+  useSidebarCollapseShortcut(
+    sidebar.toggle,
     active && workspaceMode === 'tasks',
   );
+  useLayoutEffect(() => {
+    if (planCreatorOpen && sidebar.showSidebar)
+      addPlanInputRef.current?.focus();
+  }, [planCreatorOpen, sidebar.showSidebar]);
+  useLayoutEffect(() => {
+    if (selected?.id && active && workspaceMode === 'tasks')
+      detailHeadingRef.current?.focus({ preventScroll: true });
+  }, [selected?.id, active, workspaceMode]);
 
+  const closePlanCreator = () => {
+    setPlanCreatorOpen(false);
+    requestAnimationFrame(() => addPlanButtonRef.current?.focus());
+  };
+  const openTaskDetail = (taskId: string, opener?: HTMLElement) => {
+    detailOpener.current = {
+      taskId,
+      button:
+        opener ??
+        (document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null),
+    };
+    setSelectedId(taskId);
+  };
+  const focusPrerequisites = (taskId: string, opener: HTMLElement) => {
+    openTaskDetail(taskId, opener);
+    requestAnimationFrame(() => prerequisitesRef.current?.focus());
+  };
+  const closeTaskDetail = (restore = true) => {
+    const opener = detailOpener.current;
+    detailOpener.current = null;
+    setSelectedId(null);
+    if (!restore) return;
+    requestAnimationFrame(() => {
+      if (
+        opener?.button?.isConnected &&
+        opener.button.getClientRects().length
+      ) {
+        opener.button.focus({ preventScroll: true });
+        if (document.activeElement === opener.button) return;
+      }
+      let taskId = opener?.taskId ?? selectedId;
+      const visited = new Set<string>();
+      while (taskId && !visited.has(taskId)) {
+        visited.add(taskId);
+        const row = mainRef.current?.querySelector<HTMLButtonElement>(
+          '[data-task-open="' + CSS.escape(taskId) + '"]',
+        );
+        if (row?.getClientRects().length) {
+          row.focus({ preventScroll: true });
+          return;
+        }
+        taskId = byId.get(taskId)?.parentId ?? null;
+      }
+      scopeHeadingRef.current?.focus({ preventScroll: true });
+    });
+  };
+  const activePlan = snapshot.plans.find((plan) => plan.id === planFilter);
+  const resetFilters = () => {
+    setQuery('');
+    setQuickFilter('all');
+  };
+  const selectScope = (scope: string) => {
+    setPlanFilter(scope);
+    closeTaskDetail(false);
+    sidebar.closeOverlay();
+    setQuickFilter('all');
+  };
   const changeView = (next: typeof view) => {
-    setView(next);
+    if (planFilter === 'today' && next === 'list') return;
+    if (planFilter === 'today') selectScope('all');
+    setPlanView(next);
     writeTaskView(next);
   };
-
-  const createTaskForDate = (date: string) => {
-    const planId = !['all', 'today', 'unplanned'].includes(planFilter)
-      ? planFilter
-      : null;
-    openDraft({ ...blankTask(planId), dueDate: date });
+  const createTask = (date = planFilter === 'today' ? todayKey : null) =>
+    openDraft({ ...blankTask(activePlan?.id ?? null), dueDate: date });
+  const updateSavedTask = (saved: LearningTask) => {
+    setSnapshot((current) => ({
+      ...current,
+      tasks: current.tasks.some((task) => task.id === saved.id)
+        ? current.tasks.map((task) =>
+            task.id === saved.id && task.revision <= saved.revision
+              ? saved
+              : task,
+          )
+        : [...current.tasks, saved],
+    }));
   };
-
+  const lockTask = (id: string) => {
+    if (busyTaskIdsRef.current.has(id)) return false;
+    busyTaskIdsRef.current.add(id);
+    setBusyTaskIds(new Set(busyTaskIdsRef.current));
+    return true;
+  };
+  const unlockTask = (id: string) => {
+    busyTaskIdsRef.current.delete(id);
+    setBusyTaskIds(new Set(busyTaskIdsRef.current));
+  };
   const moveTaskDate = async (entry: LearningTask, date: string | null) => {
+    const current = byId.get(entry.id) ?? entry;
+    if (date != null && !parseDateKey(date)) return false;
+    if (date === current.dueDate) return true;
+    if (!lockTask(entry.id)) return false;
+    setError('');
+    setStatusUndo(null);
     try {
-      await taskApi.saveTask({ ...editTask(entry), dueDate: date });
-      setNotice(date ? `截止日期已改为 ${date}` : '已移除截止日期');
+      const saved = await taskApi.saveTask({
+        ...editTask(current),
+        dueDate: date,
+      });
+      updateSavedTask(saved);
+      setNotice(
+        date
+          ? '截止日期已改为 ' + formatCalendarDay(date, true)
+          : '已移除截止日期',
+      );
       return true;
     } catch (reason) {
       await reload();
       setError(errorText(reason));
+      setRetryTask({ id: entry.id, date });
       return false;
+    } finally {
+      unlockTask(entry.id);
     }
   };
 
   const changeStatus = async (
     entry: LearningTask,
     status: TaskStatus,
-    recordUndo = true,
+    undo?: StatusUndo,
   ): Promise<boolean> => {
     const current =
       snapshot.tasks.find((task) => task.id === entry.id) ?? entry;
     if (current.status === status) return true;
-    if (statusSavingIdsRef.current.has(entry.id)) return false;
-
-    statusSavingIdsRef.current.add(entry.id);
-    setStatusSavingIds(new Set(statusSavingIdsRef.current));
+    if (!lockTask(entry.id)) return false;
     setError('');
     setStatusUndo(null);
     const previousStatus = current.status;
@@ -709,22 +843,32 @@ export default function TaskWorkspace({
     setSnapshot((currentSnapshot) => ({
       ...currentSnapshot,
       tasks: currentSnapshot.tasks.map((task) =>
-        task.id === entry.id ? { ...task, status } : task,
+        task.id === entry.id
+          ? {
+              ...task,
+              status,
+              completedAt:
+                status === 'done'
+                  ? (undo?.previousCompletedAt ?? Math.floor(Date.now() / 1000))
+                  : null,
+            }
+          : task,
       ),
     }));
 
     try {
-      const saved = await taskApi.saveTask({ ...editTask(current), status });
-      setSnapshot((currentSnapshot) => ({
-        ...currentSnapshot,
-        tasks: currentSnapshot.tasks.map((task) =>
-          task.id === saved.id ? saved : task,
-        ),
-      }));
-      if (recordUndo) {
+      const saved = await taskApi.saveTask({
+        ...editTask(current),
+        status,
+        completedAt:
+          status === 'done' ? (undo?.previousCompletedAt ?? null) : null,
+      });
+      updateSavedTask(saved);
+      if (!undo) {
         setStatusUndo({
           taskId: current.id,
           previousStatus,
+          previousCompletedAt: current.completedAt,
           nextStatus: status,
           title: current.title,
         });
@@ -744,15 +888,17 @@ export default function TaskWorkspace({
       setSnapshot((currentSnapshot) => ({
         ...currentSnapshot,
         tasks: currentSnapshot.tasks.map((task) =>
-          task.id === entry.id ? { ...task, status: previousStatus } : task,
+          task.id === entry.id && task.revision === current.revision
+            ? current
+            : task,
         ),
       }));
+      await reload();
       setError(errorText(reason));
-      void reload();
+      setRetryTask({ id: entry.id, status, undo });
       return false;
     } finally {
-      statusSavingIdsRef.current.delete(entry.id);
-      setStatusSavingIds(new Set(statusSavingIdsRef.current));
+      unlockTask(entry.id);
     }
   };
 
@@ -778,7 +924,7 @@ export default function TaskWorkspace({
     const task = snapshot.tasks.find((entry) => entry.id === undo.taskId);
     setStatusUndo(null);
     if (!task || task.status !== undo.nextStatus) return;
-    const undone = await changeStatus(task, undo.previousStatus, false);
+    const undone = await changeStatus(task, undo.previousStatus, undo);
     if (undone) setNotice(`已撤销「${undo.title}」的状态更改`);
   };
 
@@ -845,13 +991,15 @@ export default function TaskWorkspace({
     event.preventDefault();
     if (!newPlan.trim() || savingPlan) return;
     setSavingPlan(true);
+    setNewPlanError('');
     try {
       const next = await taskApi.savePlan({ title: newPlan.trim() });
       setSnapshot(next);
       setNewPlan('');
+      closePlanCreator();
       setNotice('计划已创建');
     } catch (reason) {
-      setError(errorText(reason));
+      setNewPlanError(errorText(reason));
     } finally {
       setSavingPlan(false);
     }
@@ -1028,7 +1176,9 @@ export default function TaskWorkspace({
         title: draft.title.trim(),
         resources,
       });
-      setSelectedId(saved.id);
+      updateSavedTask(saved);
+      if (draft.id || draft.resources.length > 0 || draft.parentId)
+        setSelectedId(saved.id);
       setDraft(null);
       setResourceDrafts([]);
       setNotice('任务已保存');
@@ -1159,14 +1309,7 @@ export default function TaskWorkspace({
   };
   const archiveDoneTasks = async () => {
     try {
-      const targetPlan =
-        planFilter !== 'all' &&
-        planFilter !== 'today' &&
-        planFilter !== 'unplanned' &&
-        planFilter !== 'archived'
-          ? planFilter
-          : null;
-      const count = await taskApi.archiveDone(targetPlan);
+      const count = await taskApi.archiveDone(activePlan?.id ?? null);
       if (count > 0) {
         setNotice(`已归档 ${count} 项已完成任务`);
       } else {
@@ -1216,7 +1359,7 @@ export default function TaskWorkspace({
     if (!confirmed) return;
     try {
       await taskApi.deleteTask(entry.id);
-      setSelectedId(null);
+      if (selectedId === entry.id) closeTaskDetail();
       setNotice('任务已删除');
     } catch (reason) {
       setError(errorText(reason));
@@ -1241,172 +1384,243 @@ export default function TaskWorkspace({
     });
   };
 
-  const renderSourceHeader = (group: TaskSourceGroup) => {
+  const renderSourceHeader = (group: TaskSourceGroup, tasks = group.tasks) => {
     const expanded =
-      Boolean(term) || !collapsedSourceGroups.has(group.collapseKey);
+      filteringTree || !collapsedSourceGroups.has(group.collapseKey);
     const kindLabel = group.sourceKind?.startsWith('ebook')
       ? '电子书'
       : group.sourceKind === 'youtube' || group.sourceKind?.startsWith('video')
-        ? 'YouTube'
+        ? '视频'
         : group.sourceKind
           ? '来源计划'
           : '手动任务';
+    const hasSeparatePlan =
+      group.sourceKey &&
+      group.sourceTitle.trim() !== group.planTitle.trim() &&
+      planFilter !== group.planId;
+    const title = group.sourceKey ? group.sourceTitle : group.planTitle;
+    const matchCount = tasks.filter((task) =>
+      matchingTaskIds.has(task.id),
+    ).length;
+    const label = [hasSeparatePlan ? group.planTitle : '', kindLabel]
+      .filter(Boolean)
+      .join(' · ');
     return (
       <header className="task-source-group-head">
         <button
           type="button"
           className="task-source-group-toggle"
           aria-expanded={expanded}
-          disabled={Boolean(term)}
+          aria-label={(expanded ? '收起 ' : '展开 ') + title}
+          disabled={filteringTree}
           onClick={() => toggleSourceGroup(group.collapseKey)}
         >
           <span className="task-disclosure-mark" aria-hidden="true">
-            {expanded ? '▾' : '▸'}
+            {expanded ? '⌄' : '›'}
           </span>
-          <span className="task-source-group-labels">
-            <strong>{group.sourceTitle}</strong>
-            <small>
-              {group.planTitle} · {kindLabel} · {group.tasks.length} 项
-            </small>
+          <strong className="task-source-title" title={title}>
+            {title}
+          </strong>
+          <span className="task-source-kind" title={label}>
+            {label}
           </span>
-          <span className="task-source-group-count">{group.tasks.length}</span>
+          <span className="task-source-group-count">{matchCount} 项</span>
         </button>
       </header>
     );
   };
 
-  const renderCard = ({
-    task: entry,
-    depth,
-    hasChildren,
-    context,
-    detachedParentTitle,
-  }: TaskTreeEntry & { detachedParentTitle?: string }) => (
-    <article
-      key={entry.id}
-      className={
-        'task-card' +
-        (selectedId === entry.id ? ' is-selected' : '') +
-        (context ? ' is-search-context' : '') +
-        (entry.status === 'cancelled' ? ' is-cancelled' : '')
-      }
-      style={{ marginInlineStart: depth * 14 }}
-      draggable
-      onDragStart={() => setDragging(entry.id)}
-      onDragEnd={() => setDragging(null)}
-      onClick={() => setSelectedId(entry.id)}
-    >
-      <div className="task-card-heading">
-        {hasChildren ? (
+  const renderTaskActions = (
+    task: LearningTask,
+    inDetail = false,
+    includeStatus = false,
+  ) => {
+    const busy = busyTaskIds.has(task.id);
+    return (
+      <WorkspaceMenu
+        label={task.title + '的更多操作'}
+        trigger={inDetail ? '更多' : undefined}
+      >
+        {includeStatus &&
+          Object.entries(statusName).map(([status, label]) => (
+            <button
+              key={status}
+              type="button"
+              role="menuitem"
+              disabled={task.status === status || busy}
+              onClick={() => void changeStatus(task, status as TaskStatus)}
+            >
+              {'设为' + label}
+            </button>
+          ))}
+        {!inDetail && (
           <button
             type="button"
-            className="task-disclosure-toggle"
-            disabled={Boolean(term)}
-            aria-label={
-              (collapsedTasks.has(entry.id) && !term ? '展开' : '收起') +
-              '任务 ' +
-              entry.title
-            }
-            aria-expanded={Boolean(term) || !collapsedTasks.has(entry.id)}
-            onClick={(event) => {
-              event.stopPropagation();
-              toggleTask(entry.id);
-            }}
+            role="menuitem"
+            disabled={busy}
+            onClick={() => openDraft(editTask(task))}
           >
-            {Boolean(term) || !collapsedTasks.has(entry.id) ? '▾' : '▸'}
+            编辑任务
           </button>
-        ) : (
-          <span className="task-disclosure-placeholder" aria-hidden="true" />
+        )}
+        {!task.archivedAt && (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy}
+              onClick={() =>
+                openDraft({ ...blankTask(task.planId), parentId: task.id })
+              }
+            >
+              添加子任务
+            </button>
+            {task.status === 'done' && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                onClick={() => void archiveSingleTask(task)}
+              >
+                归档
+              </button>
+            )}
+          </>
         )}
         <button
           type="button"
-          className={`task-completion-toggle is-${entry.status}`}
-          disabled={statusSavingIds.has(entry.id)}
-          aria-label={
-            entry.status === 'done'
-              ? `重新打开任务 ${entry.title}`
-              : entry.status === 'cancelled'
-                ? `恢复任务 ${entry.title}`
-                : `标记任务完成 ${entry.title}`
-          }
-          aria-pressed={entry.status === 'done'}
-          title={entry.status === 'done' ? '重新打开任务' : '标记为已完成'}
-          onClick={(event) => {
-            event.stopPropagation();
-            toggleTaskCompletion(entry);
-          }}
+          role="menuitem"
+          className="workspace-menu-danger"
+          disabled={busy}
+          onClick={() => void deleteTask(task)}
         >
-          {entry.status === 'done'
-            ? '✓'
-            : entry.status === 'cancelled'
-              ? '↻'
-              : '○'}
+          删除任务
         </button>
-        <div className="task-card-title">{entry.title}</div>
-        {entry.status === 'done' && !entry.archivedAt && (
-          <button
-            type="button"
-            className="task-card-archive-btn"
-            disabled={statusSavingIds.has(entry.id)}
-            title="归档此已完成任务"
-            onClick={(event) => {
-              event.stopPropagation();
-              void archiveSingleTask(entry);
-            }}
-          >
-            归档
-          </button>
-        )}
-      </div>
-      <div className="task-card-meta">
-        {entry.priority > 0 && (
-          <span className={`task-priority-badge is-p${entry.priority}`}>
-            {TASK_PRIORITY_LABELS[entry.priority] ?? `P${entry.priority}`}
-          </span>
-        )}
-        {detachedParentTitle && (
-          <span
-            className="task-detached-parent"
-            title={`所属父任务: ${detachedParentTitle}`}
-          >
-            ↳ {detachedParentTitle}
-          </span>
-        )}
-        {entry.resources.map((resource) => (
-          <span key={`${resource.kind}:${resource.resourceId}`}>
-            {resource.kind === 'ebook' ? '电子书' : 'YouTube'}
-          </span>
-        ))}
-        {entry.dueDate && <span>截止 {entry.dueDate}</span>}
-        {entry.optional && <span>可选</span>}
-        {entry.sourceKey && !entry.sourcePresent && (
-          <span className="task-source-removed-badge">来源已移除</span>
-        )}
-        {isBlocked(entry) && entry.status !== 'done' && (
-          <span className="task-blocked">前置未完成</span>
-        )}
-      </div>
-      {entry.resources.length > 0 && (
-        <div className="task-card-progress">
-          {entry.resources.map((resource) => (
-            <span key={`${resource.kind}:${resource.resourceId}`}>
-              {resource.title} · {resourceProgress(resource, library, watch)}
-            </span>
-          ))}
-        </div>
-      )}
-    </article>
+      </WorkspaceMenu>
+    );
+  };
+  const renderStatusMenu = (task: LearningTask) => (
+    <WorkspaceMenu label={task.title + '的状态'} trigger="更改状态">
+      {Object.entries(statusName).map(([status, label]) => (
+        <button
+          key={status}
+          type="button"
+          role="menuitem"
+          disabled={task.status === status || busyTaskIds.has(task.id)}
+          onClick={() => void changeStatus(task, status as TaskStatus)}
+        >
+          {label}
+        </button>
+      ))}
+    </WorkspaceMenu>
   );
+  const renderRow = (
+    { task, depth, hasChildren, context }: TaskTreeEntry,
+    variant: 'list' | 'board' | 'today' = 'list',
+    location?: string,
+  ) => {
+    const children = (childrenByTaskId.get(task.id) ?? []).filter(
+      (child) => child.status !== 'cancelled',
+    );
+    const childProgress = children.length
+      ? '子任务 ' +
+        children.filter((child) => child.status === 'done').length +
+        '/' +
+        children.length
+      : undefined;
+    const resource = task.resources[0];
+    const progress =
+      task.resources.length > 1
+        ? task.resources.length + ' 个资源'
+        : resource
+          ? resourceProgress(resource, library, watch, true)
+          : undefined;
+    const flags = [
+      task.optional ? '可选' : '',
+      task.sourceKey && !task.sourcePresent ? '来源已移除' : '',
+    ].filter(Boolean);
+    const rowProgress =
+      [progress, ...flags].filter(Boolean).join(' · ') || undefined;
+    return (
+      <TaskRow
+        key={task.id}
+        task={task}
+        today={todayKey}
+        variant={variant}
+        depth={depth}
+        context={context}
+        selected={selectedId === task.id}
+        busy={busyTaskIds.has(task.id)}
+        blocked={
+          task.status !== 'done' &&
+          task.status !== 'cancelled' &&
+          isBlocked(task)
+        }
+        expanded={
+          hasChildren
+            ? filteringTree || !collapsedTasks.has(task.id)
+            : undefined
+        }
+        onExpand={
+          hasChildren && !filteringTree ? () => toggleTask(task.id) : undefined
+        }
+        childrenProgress={childProgress}
+        resourceSummary={rowProgress}
+        location={location}
+        onOpen={(opener) => openTaskDetail(task.id, opener)}
+        onShowPrerequisites={(opener) => focusPrerequisites(task.id, opener)}
+        onToggleCompletion={() => toggleTaskCompletion(task)}
+        onDateChange={(date) => void moveTaskDate(task, date)}
+        actions={renderTaskActions(task, false, variant === 'board')}
+        onDragStart={
+          variant === 'board'
+            ? (event) => {
+                event.dataTransfer.setData('text/plain', task.id);
+                event.dataTransfer.effectAllowed = 'move';
+                setDragging(task.id);
+              }
+            : undefined
+        }
+        onDragEnd={variant === 'board' ? () => setDragging(null) : undefined}
+      />
+    );
+  };
 
   const allTaskCount = snapshot.tasks.filter((item) => !item.archivedAt).length;
-  const todayDueTaskCount = snapshot.tasks.filter(
-    (item) =>
-      !item.archivedAt &&
-      item.dueDate &&
-      item.dueDate <= todayKey &&
-      item.status !== 'done' &&
-      item.status !== 'cancelled',
-  ).length;
+  const todayDueTaskCount = snapshot.tasks.filter((item) => {
+    const group = todayTaskGroup(item, todayKey);
+    return group === 'due' || group === 'overdue';
+  }).length;
+  const todaySections =
+    planFilter === 'today'
+      ? (
+          [
+            ['overdue', '逾期'],
+            ['due', '今天到期'],
+            ['completed', '今日完成'],
+          ] as const
+        ).map(([key, label]) => ({
+          key,
+          label,
+          tasks: quickMatchingTasks
+            .filter((task) => todayTaskGroup(task, todayKey) === key)
+            .sort((left, right) =>
+              compareTasksBy(
+                left,
+                right,
+                key === 'overdue' && sortBy === 'position' ? 'dueDate' : sortBy,
+              ),
+            ),
+        }))
+      : [];
+  const scopeTitle =
+    planFilter === 'today'
+      ? '今日任务'
+      : planFilter === 'unplanned'
+        ? '未归类'
+        : planFilter === 'archived'
+          ? '历史归档'
+          : (activePlan?.title ?? '全部任务');
   const unplannedTaskCount = snapshot.tasks.filter(
     (item) => !item.archivedAt && !item.planId,
   ).length;
@@ -1415,12 +1629,31 @@ export default function TaskWorkspace({
   ).length;
 
   return (
-    <div className="task-workspace-root">
-      <div className="task-workspace" hidden={workspaceMode === 'habits'}>
-        {sidebarCollapsed ? (
+    <div className="task-workspace-root" ref={workspaceRef}>
+      <div
+        className="task-workspace"
+        hidden={workspaceMode === 'habits'}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented) return;
+          if (
+            event.currentTarget.querySelector(
+              ':popover-open, [aria-modal="true"]',
+            )
+          )
+            return;
+          if (sidebar.overlay) {
+            event.stopPropagation();
+            sidebar.closeOverlay();
+          } else if (selected) {
+            event.stopPropagation();
+            closeTaskDetail();
+          }
+        }}
+      >
+        {sidebar.showRail && (
           <aside
             className="task-sidebar is-collapsed"
-            id="task-sidebar"
+            id="task-sidebar-rail"
             aria-label="学习计划导航"
           >
             <WorkspaceSidebarRail
@@ -1429,39 +1662,39 @@ export default function TaskWorkspace({
               expandAriaLabel="展开任务侧栏"
               ariaControls="task-sidebar"
               headerHeight={48}
-              onExpand={toggleSidebarCollapsed}
+              onExpand={sidebar.expand}
               sections={[
                 {
                   key: 'filters',
                   items: [
                     {
+                      key: 'today',
+                      label: `今日任务 (${todayDueTaskCount})`,
+                      active: planFilter === 'today',
+                      icon: <RailClockIcon filled={planFilter === 'today'} />,
+                      dot: todayDueTaskCount > 0,
+                      onClick: () => selectScope('today'),
+                    },
+                    {
                       key: 'all',
                       label: `全部任务 (${allTaskCount})`,
                       active: planFilter === 'all',
                       icon: <RailListIcon />,
-                      onClick: () => setPlanFilter('all'),
-                    },
-                    {
-                      key: 'today',
-                      label: `今日及逾期 (${todayDueTaskCount})`,
-                      active: planFilter === 'today',
-                      icon: <RailClockIcon filled={planFilter === 'today'} />,
-                      dot: todayDueTaskCount > 0,
-                      onClick: () => setPlanFilter('today'),
+                      onClick: () => selectScope('all'),
                     },
                     {
                       key: 'unplanned',
                       label: `未归类 (${unplannedTaskCount})`,
                       active: planFilter === 'unplanned',
                       icon: <RailInboxIcon />,
-                      onClick: () => setPlanFilter('unplanned'),
+                      onClick: () => selectScope('unplanned'),
                     },
                     {
                       key: 'archived',
                       label: `历史归档 (${archivedTaskCount})`,
                       active: planFilter === 'archived',
                       icon: <RailArchiveIcon />,
-                      onClick: () => setPlanFilter('archived'),
+                      onClick: () => selectScope('archived'),
                     },
                   ],
                 },
@@ -1476,7 +1709,7 @@ export default function TaskWorkspace({
                       shape: 'square',
                       tone: 'index',
                     },
-                    onClick: () => setPlanFilter(plan.id),
+                    onClick: () => selectScope(plan.id),
                   })),
                 },
               ]}
@@ -1485,32 +1718,20 @@ export default function TaskWorkspace({
                   key: 'new-task',
                   label: '新建任务',
                   icon: <RailPlusIcon />,
-                  onClick: () => {
-                    const activePlanId = ![
-                      'all',
-                      'today',
-                      'unplanned',
-                      'archived',
-                    ].includes(planFilter)
-                      ? planFilter
-                      : null;
-                    openDraft(blankTask(activePlanId));
-                  },
+                  onClick: () => createTask(),
                 },
                 {
                   key: 'add-plan',
                   label: '添加新计划',
                   icon: <RailFolderIcon />,
                   onClick: () => {
-                    toggleSidebarCollapsed();
-                    window.requestAnimationFrame(() =>
-                      addPlanInputRef.current?.focus(),
-                    );
+                    setPlanCreatorOpen(true);
+                    sidebar.expand();
                   },
                 },
                 {
                   key: 'review-plans',
-                  label: '预览已有计划',
+                  label: '导入已有计划',
                   icon: <RailEyeIcon />,
                   disabled: Boolean(importBusy),
                   onClick: () => void reviewExistingPlans(),
@@ -1518,8 +1739,22 @@ export default function TaskWorkspace({
               ]}
             />
           </aside>
-        ) : (
-          <aside className="task-sidebar" id="task-sidebar">
+        )}
+        {sidebar.overlay && (
+          <button
+            type="button"
+            tabIndex={-1}
+            className="task-sidebar-scrim"
+            aria-label="关闭计划导航"
+            onClick={sidebar.closeOverlay}
+          />
+        )}
+        {sidebar.showSidebar && (
+          <aside
+            className={'task-sidebar' + (sidebar.overlay ? ' is-overlay' : '')}
+            id="task-sidebar"
+            aria-label="学习计划"
+          >
             <header className="task-sidebar-heading">
               <div className="task-sidebar-title">学习计划</div>
               <SidebarCollapseButton
@@ -1528,38 +1763,94 @@ export default function TaskWorkspace({
                 ariaLabel="收起任务侧栏"
                 ariaControls="task-sidebar"
                 className="task-sidebar-toggle"
-                onClick={toggleSidebarCollapsed}
+                onClick={sidebar.toggle}
               />
             </header>
             <button
               type="button"
-              className={`task-filter${planFilter === 'all' ? ' is-active' : ''}`}
-              onClick={() => setPlanFilter('all')}
+              className={`task-filter${planFilter === 'today' ? ' is-active' : ''}`}
+              aria-pressed={planFilter === 'today'}
+              onClick={() => selectScope('today')}
             >
-              全部任务 <span>{allTaskCount}</span>
+              <span>今日任务</span>
+              <span>{todayDueTaskCount}</span>
             </button>
             <button
               type="button"
-              className={`task-filter${planFilter === 'today' ? ' is-active' : ''}`}
-              onClick={() => setPlanFilter('today')}
+              className={`task-filter${planFilter === 'all' ? ' is-active' : ''}`}
+              aria-pressed={planFilter === 'all'}
+              onClick={() => selectScope('all')}
             >
-              今日及逾期 <span>{todayDueTaskCount}</span>
+              <span>全部任务</span>
+              <span>{allTaskCount}</span>
             </button>
             <button
               type="button"
               className={`task-filter${planFilter === 'unplanned' ? ' is-active' : ''}`}
-              onClick={() => setPlanFilter('unplanned')}
+              aria-pressed={planFilter === 'unplanned'}
+              onClick={() => selectScope('unplanned')}
             >
-              未归类 <span>{unplannedTaskCount}</span>
+              <span>未归类</span>
+              <span>{unplannedTaskCount}</span>
             </button>
             <button
               type="button"
               className={`task-filter${planFilter === 'archived' ? ' is-active' : ''}`}
-              onClick={() => setPlanFilter('archived')}
+              aria-pressed={planFilter === 'archived'}
+              onClick={() => selectScope('archived')}
             >
-              历史归档 <span>{archivedTaskCount}</span>
+              <span>历史归档</span>
+              <span>{archivedTaskCount}</span>
             </button>
-            <div className="task-section-label">计划</div>
+            <div className="task-plan-heading">
+              <span className="task-section-label">计划</span>
+              <button
+                ref={addPlanButtonRef}
+                type="button"
+                className="task-plan-add-button"
+                aria-label="新建计划"
+                aria-expanded={planCreatorOpen}
+                onClick={() =>
+                  planCreatorOpen
+                    ? closePlanCreator()
+                    : setPlanCreatorOpen(true)
+                }
+              >
+                +
+              </button>
+            </div>
+            {planCreatorOpen && (
+              <form
+                className="task-add-plan"
+                onSubmit={(event) => void addPlan(event)}
+              >
+                <input
+                  ref={addPlanInputRef}
+                  aria-label="新计划名称"
+                  placeholder="新计划名称"
+                  value={newPlan}
+                  maxLength={120}
+                  onChange={(event) => {
+                    setNewPlan(event.target.value);
+                    setNewPlanError('');
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && !savingPlan) {
+                      event.stopPropagation();
+                      closePlanCreator();
+                    }
+                  }}
+                />
+                <button type="submit" disabled={savingPlan || !newPlan.trim()}>
+                  添加
+                </button>
+                {newPlanError && (
+                  <span className="task-plan-error" role="alert">
+                    {newPlanError}
+                  </span>
+                )}
+              </form>
+            )}
             <div className="task-plan-list">
               {snapshot.plans.map((plan) =>
                 renamingPlanId === plan.id ? (
@@ -1607,7 +1898,8 @@ export default function TaskWorkspace({
                     <button
                       type="button"
                       className={`task-filter${planFilter === plan.id ? ' is-active' : ''}`}
-                      onClick={() => setPlanFilter(plan.id)}
+                      aria-pressed={planFilter === plan.id}
+                      onClick={() => selectScope(plan.id)}
                     >
                       <span>{plan.title}</span>
                       <span>
@@ -1643,264 +1935,216 @@ export default function TaskWorkspace({
                 <div className="task-muted">还没有计划</div>
               )}
             </div>
-            <form className="task-add-plan" onSubmit={addPlan}>
-              <input
-                ref={addPlanInputRef}
-                aria-label="新计划名称"
-                placeholder="新计划名称"
-                value={newPlan}
-                onChange={(event) => setNewPlan(event.target.value)}
-              />
-              <button type="submit" disabled={!newPlan.trim()}>
-                添加
-              </button>
-            </form>
             <button
               type="button"
               className="task-plain-button"
               onClick={() => void reviewExistingPlans()}
               disabled={Boolean(importBusy)}
             >
-              预览已有计划
+              导入已有计划
             </button>
           </aside>
         )}
 
-        <main className="task-main">
-          <header className="task-toolbar">
-            <div className="task-toolbar-heading">
-              <div
-                className="task-workspace-switch"
-                role="group"
-                aria-label="工作台"
-              >
-                <button type="button" className="is-active" aria-pressed="true">
-                  任务
-                </button>
-                <button
-                  type="button"
-                  aria-pressed="false"
-                  onClick={() => setWorkspaceMode('habits')}
-                  title={
-                    pendingHabitCount > 0
-                      ? `今日还有 ${pendingHabitCount} 个习惯未打卡`
-                      : undefined
-                  }
-                >
-                  <span>习惯</span>
-                  {pendingHabitCount > 0 && (
-                    <span
-                      className="task-switch-badge"
-                      aria-label={`今日还有 ${pendingHabitCount} 个习惯未打卡`}
-                    >
-                      {formatBadgeCount(pendingHabitCount)}
-                    </span>
-                  )}
-                </button>
-              </div>
-              <span className="task-toolbar-count">
-                {
-                  snapshot.tasks.filter(
-                    (item) => !item.archivedAt && item.status === 'doing',
-                  ).length
-                }{' '}
-                进行中 ·{' '}
-                {
-                  snapshot.tasks.filter(
-                    (item) => !item.archivedAt && item.status === 'done',
-                  ).length
-                }{' '}
-                已完成
-                {snapshot.tasks.some((item) => item.archivedAt) && (
-                  <>
-                    {' '}
-                    · {
-                      snapshot.tasks.filter((item) => item.archivedAt).length
-                    }{' '}
-                    已归档
-                  </>
-                )}
-              </span>
-              {view === 'calendar' && (
-                <div
-                  id="task-calendar-toolbar-slot"
-                  className="task-calendar-toolbar-slot"
-                />
-              )}
-            </div>
-            <div className="task-toolbar-actions">
-              <input
-                aria-label="搜索任务"
-                placeholder="搜索任务或资源"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-              <button
-                type="button"
-                className={view === 'board' ? 'is-active' : ''}
-                onClick={() => changeView('board')}
-              >
-                看板
-              </button>
-              <button
-                type="button"
-                className={view === 'list' ? 'is-active' : ''}
-                onClick={() => changeView('list')}
-              >
-                列表
-              </button>
-              <button
-                type="button"
-                className={view === 'calendar' ? 'is-active' : ''}
-                onClick={() => changeView('calendar')}
-              >
-                日历
-              </button>
-              <button
-                type="button"
-                className="task-primary"
-                onClick={() =>
-                  openDraft(
-                    blankTask(
-                      planFilter !== 'all' &&
-                        planFilter !== 'unplanned' &&
-                        planFilter !== 'today' &&
-                        planFilter !== 'archived'
-                        ? planFilter
-                        : null,
-                    ),
-                  )
-                }
-              >
-                新建任务
-              </button>
-            </div>
-          </header>
-          <section
-            className="task-connection-panel"
-            aria-label="任务数据连接状态"
+        <main className="task-main" ref={mainRef}>
+          <WorkspaceToolbar
+            mode="tasks"
+            pendingHabits={pendingHabitCount}
+            onSwitch={() => setWorkspaceMode('habits')}
+            query={query}
+            onQueryChange={setQuery}
+            onCreate={() => createTask()}
           >
-            <div className="task-connection-item">
-              <span
-                className={`task-connection-dot ${databaseConnected === true ? 'is-connected' : databaseConnected === false ? 'is-error' : 'is-pending'}`}
-              />
-              任务库：
-              {databaseConnected === true
-                ? '已连接'
-                : databaseConnected === false
-                  ? '连接失败'
-                  : '检测中'}
-            </div>
-            <div className="task-connection-item">
-              <span
-                className={`task-connection-dot ${library?.rootPath ? 'is-connected' : 'is-pending'}`}
-              />
-              书库：
-              {library?.rootPath ? `${library.books.length} 本` : '未连接'}
-              {unlinkedEbookCount > 0 && ` · ${unlinkedEbookCount} 条未关联`}
-              {ebookRebindCount > 0 && ` · ${ebookRebindCount} 条需确认重绑`}
-            </div>
-            <div className="task-connection-item">
-              <span
-                className={`task-connection-dot ${playerConnected === true ? 'is-connected' : playerConnected === false ? 'is-error' : 'is-pending'}`}
-              />
-              播放器：
-              {playerConnected === true
-                ? '已连接'
-                : playerConnected === false
-                  ? '不可用'
-                  : '检测中'}
-              {videoErrorCount > 0 && ` · ${videoErrorCount} 条进度读取失败`}
-              {videoPendingCount > 0 && ` · ${videoPendingCount} 条检测中`}
-            </div>
-            <div className="task-connection-item">
-              计划来源：{snapshot.sources.length} 个
-              {removedSourceTaskCount > 0 &&
-                ` · ${removedSourceTaskCount} 个已移除节点已保留`}
-            </div>
-            <button
-              type="button"
-              className="task-connection-refresh"
-              onClick={() => void refreshConnections()}
-            >
-              重新检测
-            </button>
-          </section>
-          {planFilter !== 'archived' && (
-            <div className="task-view-controls">
+            {planFilter !== 'archived' && (
               <div
-                className="task-quick-filters"
+                className="task-workspace-switch task-layout-switch"
                 role="group"
-                aria-label="快捷筛选"
+                aria-label="任务视图"
               >
                 {(
                   [
-                    ['all', '全部'],
-                    ['high', '中高优先级'],
-                    ['unblocked', '当前可执行'],
-                    [
-                      'cancelled',
-                      `已取消${cancelledCount > 0 ? ` (${cancelledCount})` : ''}`,
-                    ],
+                    ['list', '列表'],
+                    ['board', '看板'],
+                    ['calendar', '日历'],
                   ] as const
-                ).map(([value, label]) => (
+                ).map(([key, label]) => (
                   <button
-                    key={value}
+                    key={key}
                     type="button"
-                    className={`task-quick-chip${quickFilter === value ? ' is-active' : ''}`}
-                    aria-pressed={quickFilter === value}
-                    onClick={() => setQuickFilter(value)}
+                    className={view === key ? 'is-active' : ''}
+                    aria-pressed={view === key}
+                    onClick={() => changeView(key)}
                   >
                     {label}
                   </button>
                 ))}
               </div>
-              <label className="task-sort-select">
-                <span>排序</span>
-                <select
-                  value={sortBy}
-                  onChange={(event) =>
-                    setSortBy(event.target.value as TaskSortBy)
-                  }
-                >
-                  <option value="position">默认排序</option>
-                  <option value="priority">按优先级</option>
-                  <option value="dueDate">按截止日期</option>
-                  <option value="updatedAt">按最近更新</option>
-                </select>
-              </label>
+            )}
+          </WorkspaceToolbar>
+          <div className="task-scope-bar">
+            <div className="task-scope-heading">
+              <h1 ref={scopeHeadingRef} tabIndex={-1} title={scopeTitle}>
+                {scopeTitle}
+              </h1>
+              <span>
+                {planFilter === 'today'
+                  ? formatAgendaDay(todayKey)
+                  : '共 ' + quickMatchingTasks.length + ' 项'}
+              </span>
             </div>
-          )}
-          {error && (
-            <div className="task-message is-error" role="alert">
-              {error}
-              <button type="button" onClick={() => setError('')}>
-                关闭
-              </button>
-            </div>
-          )}
-          {notice && (
-            <div className="task-message">
-              {notice}
-              {statusUndo &&
-                (notice === `已完成「${statusUndo.title}」` ||
-                  notice ===
-                    `「${statusUndo.title}」已更新为${statusName[statusUndo.nextStatus]}`) && (
-                  <button
-                    type="button"
-                    disabled={statusSavingIds.has(statusUndo.taskId)}
-                    onClick={() => void undoStatusChange()}
+            {planFilter !== 'archived' && (
+              <div className="task-scope-actions">
+                <label className="task-sort-select">
+                  <span>筛选</span>
+                  <select
+                    value={quickFilter}
+                    onChange={(event) =>
+                      setQuickFilter(event.target.value as TaskQuickFilter)
+                    }
                   >
-                    撤销
-                  </button>
-                )}
-              <button type="button" onClick={() => setNotice('')}>
-                关闭
+                    <option value="all">全部</option>
+                    <option value="high">中高优先级</option>
+                    <option value="unblocked">当前可执行</option>
+                    {planFilter !== 'today' && (
+                      <option value="cancelled">
+                        已取消 ({cancelledCount})
+                      </option>
+                    )}
+                  </select>
+                </label>
+                <label className="task-sort-select">
+                  <span>排序</span>
+                  <select
+                    value={sortBy}
+                    onChange={(event) =>
+                      setSortBy(event.target.value as TaskSortBy)
+                    }
+                  >
+                    <option value="position">默认</option>
+                    <option value="priority">优先级</option>
+                    <option value="dueDate">截止日期</option>
+                    <option value="updatedAt">最近更新</option>
+                  </select>
+                </label>
+              </div>
+            )}
+            <details className="task-connections">
+              <summary>
+                数据状态{databaseConnected === false ? ' · 异常' : ''}
+              </summary>
+              <section
+                className="task-connection-panel"
+                aria-label="任务数据连接状态"
+              >
+                <div className="task-connection-item">
+                  <span
+                    className={`task-connection-dot ${databaseConnected === true ? 'is-connected' : databaseConnected === false ? 'is-error' : 'is-pending'}`}
+                  />
+                  任务库：
+                  {databaseConnected === true
+                    ? '已连接'
+                    : databaseConnected === false
+                      ? '连接失败'
+                      : '检测中'}
+                </div>
+                <div className="task-connection-item">
+                  <span
+                    className={`task-connection-dot ${library?.rootPath ? 'is-connected' : 'is-pending'}`}
+                  />
+                  书库：
+                  {library?.rootPath ? `${library.books.length} 本` : '未连接'}
+                  {unlinkedEbookCount > 0 &&
+                    ` · ${unlinkedEbookCount} 条未关联`}
+                  {ebookRebindCount > 0 &&
+                    ` · ${ebookRebindCount} 条需确认重绑`}
+                </div>
+                <div className="task-connection-item">
+                  <span
+                    className={`task-connection-dot ${playerConnected === true ? 'is-connected' : playerConnected === false ? 'is-error' : 'is-pending'}`}
+                  />
+                  播放器：
+                  {playerConnected === true
+                    ? '已连接'
+                    : playerConnected === false
+                      ? '不可用'
+                      : '检测中'}
+                  {videoErrorCount > 0 &&
+                    ` · ${videoErrorCount} 条进度读取失败`}
+                  {videoPendingCount > 0 && ` · ${videoPendingCount} 条检测中`}
+                </div>
+                <div className="task-connection-item">
+                  计划来源：{snapshot.sources.length} 个
+                  {removedSourceTaskCount > 0 &&
+                    ` · ${removedSourceTaskCount} 个已移除节点已保留`}
+                </div>
+                <button
+                  type="button"
+                  className="task-connection-refresh"
+                  onClick={() => void refreshConnections()}
+                >
+                  重新检测
+                </button>
+              </section>
+            </details>
+          </div>
+          <WorkspaceNotice
+            error
+            message={error}
+            onDismiss={() => setError('')}
+            action={
+              retryTask && byId.has(retryTask.id) ? (
+                <button
+                  type="button"
+                  disabled={busyTaskIds.has(retryTask.id)}
+                  onClick={() => {
+                    const task = byId.get(retryTask.id)!;
+                    if ('date' in retryTask)
+                      void moveTaskDate(task, retryTask.date);
+                    else
+                      void changeStatus(task, retryTask.status, retryTask.undo);
+                  }}
+                >
+                  重试
+                </button>
+              ) : databaseConnected === false ? (
+                <button type="button" onClick={() => void reload()}>
+                  重试读取
+                </button>
+              ) : undefined
+            }
+          />
+          <WorkspaceNotice
+            message={notice}
+            onDismiss={() => setNotice('')}
+            action={
+              statusUndo &&
+              (notice === '已完成「' + statusUndo.title + '」' ||
+                notice ===
+                  '「' +
+                    statusUndo.title +
+                    '」已更新为' +
+                    statusName[statusUndo.nextStatus]) ? (
+                <button
+                  type="button"
+                  disabled={busyTaskIds.has(statusUndo.taskId)}
+                  onClick={() => void undoStatusChange()}
+                >
+                  撤销
+                </button>
+              ) : undefined
+            }
+          />
+          {loading ? (
+            <div className="task-empty" role="status">
+              正在加载任务…
+            </div>
+          ) : databaseConnected === false && snapshot.tasks.length === 0 ? (
+            <div className="task-empty">
+              暂时无法读取任务。
+              <button type="button" onClick={() => void reload()}>
+                重试读取
               </button>
             </div>
-          )}
-          {loading ? (
-            <div className="task-empty">正在加载任务…</div>
           ) : planFilter === 'archived' ? (
             <div className="task-archive-view">
               <div className="task-archive-summary">
@@ -1967,12 +2211,18 @@ export default function TaskWorkspace({
                           <article
                             key={entry.id}
                             className={`task-archive-card${selectedId === entry.id ? ' is-selected' : ''}`}
-                            onClick={() => setSelectedId(entry.id)}
                           >
                             <div className="task-archive-card-top">
-                              <span className="task-archive-card-title">
+                              <button
+                                type="button"
+                                className="task-title-link task-archive-card-title"
+                                data-task-open={entry.id}
+                                onClick={(event) =>
+                                  openTaskDetail(entry.id, event.currentTarget)
+                                }
+                              >
                                 {entry.title}
-                              </span>
+                              </button>
                               <div
                                 className="task-archive-card-actions"
                                 onClick={(e) => e.stopPropagation()}
@@ -2043,8 +2293,62 @@ export default function TaskWorkspace({
                 </div>
               )}
             </div>
+          ) : planFilter === 'today' ? (
+            <div className="task-today-view">
+              {todaySections.some((section) => section.tasks.length) ? (
+                todaySections.map(
+                  (section) =>
+                    section.tasks.length > 0 && (
+                      <section
+                        key={section.key}
+                        className={'task-today-section is-' + section.key}
+                      >
+                        <h2>
+                          {section.label} <span>{section.tasks.length}</span>
+                        </h2>
+                        {section.tasks.map((task) =>
+                          renderRow(
+                            {
+                              task,
+                              depth: 0,
+                              hasChildren: false,
+                              context: false,
+                            },
+                            'today',
+                            snapshot.plans.find(
+                              (plan) => plan.id === task.planId,
+                            )?.title ?? '未归类',
+                          ),
+                        )}
+                      </section>
+                    ),
+                )
+              ) : (
+                <div className="task-empty">
+                  {term || quickFilter !== 'all'
+                    ? '没有符合当前搜索或筛选的任务。'
+                    : '今天没有到期或逾期的任务。'}
+                  <button
+                    type="button"
+                    onClick={filteringTree ? resetFilters : () => createTask()}
+                  >
+                    {filteringTree ? '清除筛选' : '+ 添加今日任务'}
+                  </button>
+                </div>
+              )}
+            </div>
           ) : view === 'board' ? (
             (() => {
+              if (filteringTree && quickMatchingTasks.length === 0) {
+                return (
+                  <div className="task-empty">
+                    没有符合当前搜索或筛选的任务。
+                    <button type="button" onClick={resetFilters}>
+                      清除筛选
+                    </button>
+                  </div>
+                );
+              }
               const showCancelledColumn =
                 quickFilter === 'cancelled' || cancelledCount > 0;
               const columnsToRender = showCancelledColumn
@@ -2058,7 +2362,7 @@ export default function TaskWorkspace({
                   className={`task-board${showCancelledColumn ? ' has-cancelled' : ''}`}
                 >
                   {columnsToRender.map((column) => {
-                    const entries = filtered.filter(
+                    const entries = quickMatchingTasks.filter(
                       (entry) => entry.status === column.status,
                     );
                     return (
@@ -2083,17 +2387,24 @@ export default function TaskWorkspace({
                               {entries.length}
                             </span>
                           </div>
-                          {column.status === 'done' && (
-                            <button
-                              type="button"
-                              className="task-column-archive-btn"
-                              title="归档当前已完成任务"
-                              disabled={entries.length === 0}
-                              onClick={() => void archiveDoneTasks()}
-                            >
-                              归档已完成
-                            </button>
-                          )}
+                          {column.status === 'done' &&
+                            !term &&
+                            quickFilter === 'all' &&
+                            (activePlan || planFilter === 'all') && (
+                              <button
+                                type="button"
+                                className="task-column-archive-btn"
+                                title={
+                                  activePlan
+                                    ? '归档此计划中已完成的任务'
+                                    : '归档所有已完成的任务'
+                                }
+                                disabled={entries.length === 0}
+                                onClick={() => void archiveDoneTasks()}
+                              >
+                                归档已完成
+                              </button>
+                            )}
                         </header>
                         <div className="task-column-items">
                           {taskGroups
@@ -2103,42 +2414,40 @@ export default function TaskWorkspace({
                               ),
                             )
                             .map((group) => {
-                              const columnEntries = group.entries.filter(
-                                (treeEntry) =>
-                                  treeEntry.task.status === column.status,
+                              const columnTasks = group.tasks.filter(
+                                (task) => task.status === column.status,
                               );
-                              const columnIds = new Set(
-                                columnEntries.map(
-                                  (treeEntry) => treeEntry.task.id,
-                                ),
-                              );
+                              const expanded =
+                                filteringTree ||
+                                !collapsedSourceGroups.has(group.collapseKey);
+                              const columnEntries = expanded
+                                ? buildTaskTreeEntries(
+                                    columnTasks,
+                                    filteringTree
+                                      ? new Set<string>()
+                                      : collapsedTasks,
+                                    contextTaskIds,
+                                    sortBy,
+                                  )
+                                : [];
                               return (
                                 <section
                                   className="task-source-group task-source-group-board"
                                   key={group.key}
                                 >
-                                  {renderSourceHeader(group)}
+                                  {renderSourceHeader(group, columnTasks)}
                                   <div className="task-source-group-items">
-                                    {columnEntries.map((treeEntry) => {
-                                      const parentInSameCol = Boolean(
-                                        treeEntry.task.parentId &&
-                                        columnIds.has(treeEntry.task.parentId),
-                                      );
-                                      const parentTitle = treeEntry.task
-                                        .parentId
-                                        ? byId.get(treeEntry.task.parentId)
-                                            ?.title
+                                    {columnEntries.map((entry) => {
+                                      const parent = entry.task.parentId
+                                        ? byId.get(entry.task.parentId)
                                         : undefined;
-                                      return renderCard({
-                                        ...treeEntry,
-                                        depth: parentInSameCol
-                                          ? treeEntry.depth
-                                          : 0,
-                                        detachedParentTitle:
-                                          !parentInSameCol && parentTitle
-                                            ? parentTitle
-                                            : undefined,
-                                      });
+                                      return renderRow(
+                                        entry,
+                                        'board',
+                                        parent?.status !== entry.task.status
+                                          ? parent?.title
+                                          : undefined,
+                                      );
                                     })}
                                   </div>
                                 </section>
@@ -2157,37 +2466,49 @@ export default function TaskWorkspace({
           ) : view === 'calendar' ? (
             <TaskCalendar
               tasks={quickMatchingTasks}
-              onOpenTask={setSelectedId}
-              onCreateTask={createTaskForDate}
+              onOpenTask={openTaskDetail}
+              onCloseTask={() => closeTaskDetail(false)}
+              onCreateTask={createTask}
               onMoveTask={moveTaskDate}
               onToggleTaskCompletion={toggleTaskCompletion}
-              statusSavingIds={statusSavingIds}
+              busyTaskIds={busyTaskIds}
               today={todayKey}
               detailOpen={Boolean(selected)}
-              showCancelled={quickFilter === 'cancelled'}
-              filterHint={
-                planFilter === 'today'
-                  ? '当前仅显示「今日到期与逾期」任务，其余日期暂被隐藏'
-                  : undefined
-              }
-              onClearFilter={
-                planFilter === 'today' ? () => setPlanFilter('all') : undefined
-              }
+              sortBy={sortBy}
+              onResetFilters={filteringTree ? resetFilters : undefined}
             />
           ) : (
             <div className="task-list">
               {taskGroups.length ? (
-                taskGroups.map((group) => (
-                  <section className="task-source-group" key={group.key}>
-                    {renderSourceHeader(group)}
-                    <div className="task-source-group-items">
-                      {group.entries.map(renderCard)}
-                    </div>
-                  </section>
-                ))
+                <>
+                  <div
+                    className="task-row task-list-columns"
+                    aria-hidden="true"
+                  >
+                    <span>任务</span>
+                    <span className="task-row-state">状态</span>
+                    <span>截止日期</span>
+                    <span className="task-row-progress">进度</span>
+                  </div>
+                  {taskGroups.map((group) => (
+                    <section className="task-source-group" key={group.key}>
+                      {renderSourceHeader(group)}
+                      <div className="task-source-group-items">
+                        {group.entries.map((entry) => renderRow(entry))}
+                      </div>
+                    </section>
+                  ))}
+                </>
               ) : (
                 <div className="task-empty">
-                  还没有任务。可以新建任务或预览已有计划。
+                  {term || quickFilter !== 'all'
+                    ? '没有符合当前搜索或筛选的任务。'
+                    : '这个范围内还没有任务。'}
+                  {filteringTree && (
+                    <button type="button" onClick={resetFilters}>
+                      清除筛选
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -2196,6 +2517,7 @@ export default function TaskWorkspace({
 
         {selected && (
           <aside
+            aria-label="任务详情"
             className={`task-detail${view === 'calendar' ? ' is-calendar-slot' : ''}`}
           >
             <div className="task-detail-head">
@@ -2203,14 +2525,16 @@ export default function TaskWorkspace({
               <button
                 type="button"
                 className={view === 'calendar' ? 'task-detail-back' : undefined}
-                onClick={() => setSelectedId(null)}
+                onClick={() => closeTaskDetail()}
                 aria-label={view === 'calendar' ? '返回日程' : '关闭任务详情'}
               >
                 {view === 'calendar' ? '返回日程' : '×'}
               </button>
             </div>
             <div className="task-detail-body">
-              <h2>{selected.title}</h2>
+              <h2 ref={detailHeadingRef} tabIndex={-1}>
+                {selected.title}
+              </h2>
               <div className="task-detail-status-row">
                 <span>状态</span>
                 <div className="task-detail-status-controls">
@@ -2224,7 +2548,7 @@ export default function TaskWorkspace({
                         ? 'task-status-reopen'
                         : 'task-primary task-completion-action'
                     }
-                    disabled={statusSavingIds.has(selected.id)}
+                    disabled={busyTaskIds.has(selected.id)}
                     onClick={() => toggleTaskCompletion(selected)}
                   >
                     {selected.status === 'done' ||
@@ -2232,35 +2556,28 @@ export default function TaskWorkspace({
                       ? '重新打开'
                       : '✓ 标记完成'}
                   </button>
-                  <details className="task-status-menu">
-                    <summary
-                      aria-label={`当前状态：${statusName[selected.status]}，更改状态`}
-                    >
-                      更多
-                    </summary>
-                    <div role="group" aria-label="更改任务状态">
-                      {Object.entries(statusName).map(([value, label]) => (
-                        <button
-                          key={value}
-                          type="button"
-                          aria-pressed={selected.status === value}
-                          disabled={
-                            selected.status === value ||
-                            statusSavingIds.has(selected.id)
-                          }
-                          onClick={(event) => {
-                            event.currentTarget
-                              .closest('details')
-                              ?.removeAttribute('open');
-                            void changeStatus(selected, value as TaskStatus);
-                          }}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </details>
+                  {renderStatusMenu(selected)}
                 </div>
+              </div>
+              <div className="task-detail-row">
+                <span>截止日期</span>
+                {selected.archivedAt ? (
+                  <span>
+                    {selected.dueDate
+                      ? formatCalendarDay(selected.dueDate, true)
+                      : '无'}
+                  </span>
+                ) : (
+                  <WorkspaceDatePicker
+                    key={selected.id}
+                    label="修改截止日期"
+                    value={selected.dueDate}
+                    today={todayKey}
+                    clearable
+                    disabled={busyTaskIds.has(selected.id)}
+                    onChange={(date) => void moveTaskDate(selected, date)}
+                  />
+                )}
               </div>
               <div className="task-detail-row">
                 <span>计划</span>
@@ -2288,74 +2605,122 @@ export default function TaskWorkspace({
                   </button>
                 </div>
               )}
-              {selected.dueDate && (
-                <div className="task-detail-row">
-                  <span>截止</span>
-                  <span>{selected.dueDate}</span>
-                </div>
-              )}
-              {selected.note && <p className="task-note">{selected.note}</p>}
               {selected.sourceKey && !selected.sourcePresent && (
                 <span className="task-source-removed">
                   原计划已移除此节点；任务和进度保留
                 </span>
               )}
-              {selected.prerequisiteIds.length > 0 && (
-                <div className="task-detail-section">
-                  <strong>前置任务</strong>
-                  {selected.prerequisiteIds.map((id) => (
-                    <div key={id}>
-                      {byId.get(id)?.status === 'done' ? '✓' : '○'}{' '}
-                      {byId.get(id)?.title ?? '任务不存在'}
-                    </div>
-                  ))}
-                </div>
-              )}
-              {selected.resources.map((resource) => (
-                <div
-                  className="task-resource"
-                  key={`${resource.kind}:${resource.resourceId}`}
+              {selected.resources.length > 0 && (
+                <section
+                  className="task-detail-section task-detail-resources"
+                  aria-label="资源"
                 >
-                  <strong>
-                    {resource.kind === 'ebook' ? '电子书' : 'YouTube'} ·{' '}
-                    {resource.title}
-                  </strong>
-                  <span>{resourceProgress(resource, library, watch)}</span>
-                  <button
-                    type="button"
-                    className="task-primary"
-                    onClick={() => void openResource(selected, resource)}
-                  >
-                    打开资源
-                  </button>
-                  {ebookLinkNeedsRepair(resource) && (
-                    <button
-                      type="button"
-                      onClick={() => openDraft(editTask(selected))}
+                  <strong>资源</strong>
+                  {selected.resources.map((resource) => (
+                    <div
+                      className="task-resource"
+                      key={`${resource.kind}:${resource.resourceId}`}
                     >
-                      重新关联书籍
-                    </button>
-                  )}
-                  {resource.kind === 'youtube' &&
-                    watch[resource.resourceId] === 'error' && (
+                      <strong>
+                        {resource.kind === 'ebook' ? '电子书' : 'YouTube'} ·{' '}
+                        {resource.title}
+                      </strong>
+                      <span>{resourceProgress(resource, library, watch)}</span>
                       <button
                         type="button"
-                        onClick={() =>
-                          void retryVideoProgress(resource.resourceId)
-                        }
+                        className="task-primary"
+                        onClick={() => void openResource(selected, resource)}
                       >
-                        重试读取进度
+                        打开资源
                       </button>
-                    )}
-                </div>
-              ))}
+                      {ebookLinkNeedsRepair(resource) && (
+                        <button
+                          type="button"
+                          onClick={() => openDraft(editTask(selected))}
+                        >
+                          重新关联书籍
+                        </button>
+                      )}
+                      {resource.kind === 'youtube' &&
+                        watch[resource.resourceId] === 'error' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void retryVideoProgress(resource.resourceId)
+                            }
+                          >
+                            重试读取进度
+                          </button>
+                        )}
+                    </div>
+                  ))}
+                </section>
+              )}
+              {selected.prerequisiteIds.length > 0 && (
+                <section
+                  className="task-detail-section"
+                  ref={prerequisitesRef}
+                  tabIndex={-1}
+                  aria-label="前置任务"
+                >
+                  <strong>前置任务</strong>
+                  <ul className="task-detail-links">
+                    {selected.prerequisiteIds.map((id) => {
+                      const dependency = byId.get(id);
+                      return (
+                        <li key={id}>
+                          {dependency ? (
+                            <>
+                              <span>{statusName[dependency.status]}</span>
+                              <button
+                                type="button"
+                                className="task-detail-link"
+                                onClick={() => setSelectedId(id)}
+                              >
+                                {dependency.title}
+                              </button>
+                            </>
+                          ) : (
+                            <span>前置任务已移除</span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
+              {Boolean(childrenByTaskId.get(selected.id)?.length) && (
+                <section className="task-detail-section" aria-label="子任务">
+                  <strong>子任务</strong>
+                  <ul className="task-detail-links">
+                    {childrenByTaskId.get(selected.id)?.map((child) => (
+                      <li key={child.id}>
+                        <span>{statusName[child.status]}</span>
+                        <button
+                          type="button"
+                          className="task-detail-link"
+                          onClick={() => setSelectedId(child.id)}
+                        >
+                          {child.title}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {selected.note && (
+                <section className="task-detail-section" aria-label="备注">
+                  <strong>备注</strong>
+                  <p className="task-note">{selected.note}</p>
+                </section>
+              )}
               {taskTargetsReached(selected, library, watch) && (
                 <div className="task-target-ready" role="status">
                   <span>已达到所有关联资源的目标。</span>
                   {selected.status !== 'done' && (
                     <button
                       type="button"
-                      disabled={statusSavingIds.has(selected.id)}
+                      disabled={busyTaskIds.has(selected.id)}
                       onClick={() => void changeStatus(selected, 'done')}
                     >
                       确认标记完成
@@ -2370,31 +2735,7 @@ export default function TaskWorkspace({
                 >
                   编辑
                 </button>
-                {!selected.archivedAt && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openDraft({
-                        ...blankTask(selected.planId),
-                        parentId: selected.id,
-                      })
-                    }
-                  >
-                    + 添加子任务
-                  </button>
-                )}
-                {selected.status === 'done' && !selected.archivedAt && (
-                  <button
-                    type="button"
-                    disabled={statusSavingIds.has(selected.id)}
-                    onClick={() => void archiveSingleTask(selected)}
-                  >
-                    归档
-                  </button>
-                )}
-                <button type="button" onClick={() => void deleteTask(selected)}>
-                  删除任务
-                </button>
+                {renderTaskActions(selected, true)}
               </div>
             </div>
           </aside>
@@ -2430,6 +2771,7 @@ export default function TaskWorkspace({
                   标题
                   <input
                     value={draft.title}
+                    autoFocus
                     required
                     maxLength={240}
                     onChange={(event) =>
@@ -2457,329 +2799,347 @@ export default function TaskWorkspace({
                       ))}
                     </select>
                   </label>
-                  <label>
-                    父任务
-                    <select
-                      value={draft.parentId ?? ''}
-                      onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          parentId: event.target.value || null,
-                        })
-                      }
-                    >
-                      <option value="">无（顶级任务）</option>
-                      {(() => {
-                        const excluded = draft.id
-                          ? collectTaskDescendantIds(snapshot.tasks, draft.id)
-                          : new Set<string>();
-                        return snapshot.tasks
-                          .filter(
-                            (item) =>
-                              !item.archivedAt &&
-                              item.id !== draft.id &&
-                              !excluded.has(item.id),
-                          )
-                          .map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.title}
-                            </option>
-                          ));
-                      })()}
-                    </select>
-                  </label>
-                  <label>
-                    截止日期
-                    <input
-                      type="date"
-                      value={draft.dueDate ?? ''}
-                      onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          dueDate: event.target.value || null,
-                        })
+                  <div className="task-date-form-field">
+                    <span>截止日期</span>
+                    <WorkspaceDatePicker
+                      label="截止日期"
+                      value={draft.dueDate ?? null}
+                      today={todayKey}
+                      clearable
+                      onChange={(date) =>
+                        setDraft(
+                          (current) => current && { ...current, dueDate: date },
+                        )
                       }
                     />
-                  </label>
-                </div>
-                <div className="task-form-row">
-                  <label>
-                    状态
-                    <select
-                      value={draft.status}
-                      onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          status: event.target.value as TaskStatus,
-                        })
-                      }
-                    >
-                      {Object.entries(statusName).map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    优先级
-                    <select
-                      value={draft.priority}
-                      onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          priority: Number(event.target.value),
-                        })
-                      }
-                    >
-                      <option value={0}>普通</option>
-                      <option value={1}>低</option>
-                      <option value={2}>中</option>
-                      <option value={3}>高</option>
-                    </select>
-                  </label>
-                </div>
-                <section className="task-resource-editor">
-                  <div className="task-resource-editor-heading">
-                    <div>
-                      <strong>关联资源</strong>
-                      <span>
-                        各资源进度分别统计；所有目标达成后由你确认完成。
-                      </span>
-                    </div>
-                    <div className="task-resource-add-actions">
-                      <button
-                        type="button"
-                        onClick={() => addResourceDraft('ebook')}
-                      >
-                        + 电子书
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => addResourceDraft('youtube')}
-                      >
-                        + YouTube
-                      </button>
-                    </div>
                   </div>
-                  {resourceDrafts.map((item) => (
-                    <fieldset
-                      className="task-resource-edit-card"
-                      key={item.key}
-                    >
-                      <div className="task-resource-edit-heading">
-                        <label>
-                          资源类型
-                          <select
-                            value={item.kind}
-                            onChange={(event) => {
-                              const kind = event.target
-                                .value as TaskResource['kind'];
-                              updateResourceDraft(item.key, {
-                                kind,
-                                original: null,
-                                bookPath: '',
-                                chapterHref: '',
-                                videoInput: '',
-                                startSeconds: '0',
-                                targetUnit: '',
-                                targetValue: '',
-                                manualValue: '',
-                              });
-                            }}
-                          >
-                            <option value="ebook">电子书</option>
-                            <option value="youtube">YouTube 视频</option>
-                          </select>
-                        </label>
-                        <button
-                          type="button"
-                          className="task-resource-remove"
-                          onClick={() => removeResourceDraft(item.key)}
+                </div>
+                <details
+                  className="task-editor-options"
+                  open={Boolean(
+                    draft.id || draft.parentId || resourceDrafts.length,
+                  )}
+                >
+                  <summary>更多选项</summary>
+                  <div className="task-editor-options-body">
+                    <div className="task-form-row">
+                      <label>
+                        父任务
+                        <select
+                          value={draft.parentId ?? ''}
+                          onChange={(event) =>
+                            setDraft({
+                              ...draft,
+                              parentId: event.target.value || null,
+                            })
+                          }
                         >
-                          移除资源
-                        </button>
-                      </div>
-                      {item.kind === 'ebook' ? (
-                        <>
-                          <label>
-                            书籍
-                            <select
-                              value={item.bookPath}
-                              onChange={(event) =>
-                                updateResourceDraft(item.key, {
-                                  bookPath: event.target.value,
-                                })
-                              }
-                            >
-                              <option value="">选择书籍</option>
-                              {item.bookPath &&
-                                !library?.books.some(
-                                  (book) => book.relativePath === item.bookPath,
-                                ) && (
-                                  <option value={item.bookPath}>
-                                    未找到：{item.bookPath}
-                                  </option>
-                                )}
-                              {library?.books.map((book) => (
-                                <option
-                                  key={book.relativePath}
-                                  value={book.relativePath}
-                                >
-                                  {book.title}
+                          <option value="">无（顶级任务）</option>
+                          {(() => {
+                            const excluded = draft.id
+                              ? collectTaskDescendantIds(
+                                  snapshot.tasks,
+                                  draft.id,
+                                )
+                              : new Set<string>();
+                            return snapshot.tasks
+                              .filter(
+                                (item) =>
+                                  !item.archivedAt &&
+                                  item.id !== draft.id &&
+                                  !excluded.has(item.id),
+                              )
+                              .map((item) => (
+                                <option key={item.id} value={item.id}>
+                                  {item.title}
                                 </option>
-                              ))}
-                            </select>
-                          </label>
-                          <label>
-                            章节链接（可选）
-                            <input
-                              value={item.chapterHref}
-                              onChange={(event) =>
-                                updateResourceDraft(item.key, {
-                                  chapterHref: event.target.value,
-                                })
-                              }
-                              placeholder="从阅读器创建任务时自动带入"
-                            />
-                          </label>
-                        </>
-                      ) : (
-                        <div className="task-form-row">
-                          <label>
-                            视频链接或 ID
-                            <input
-                              value={item.videoInput}
-                              onChange={(event) =>
-                                updateResourceDraft(item.key, {
-                                  videoInput: event.target.value,
-                                })
-                              }
-                              placeholder="YouTube 视频链接或 11 位 ID"
-                            />
-                          </label>
-                          <label>
-                            起始秒数
-                            <input
-                              type="number"
-                              min="0"
-                              value={item.startSeconds}
-                              onChange={(event) =>
-                                updateResourceDraft(item.key, {
-                                  startSeconds: event.target.value,
-                                })
-                              }
-                            />
-                          </label>
+                              ));
+                          })()}
+                        </select>
+                      </label>
+
+                      <label>
+                        状态
+                        <select
+                          value={draft.status}
+                          onChange={(event) =>
+                            setDraft({
+                              ...draft,
+                              status: event.target.value as TaskStatus,
+                            })
+                          }
+                        >
+                          {Object.entries(statusName).map(([value, label]) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        优先级
+                        <select
+                          value={draft.priority}
+                          onChange={(event) =>
+                            setDraft({
+                              ...draft,
+                              priority: Number(event.target.value),
+                            })
+                          }
+                        >
+                          <option value={0}>普通</option>
+                          <option value={1}>低</option>
+                          <option value={2}>中</option>
+                          <option value={3}>高</option>
+                        </select>
+                      </label>
+                    </div>
+                    <section className="task-resource-editor">
+                      <div className="task-resource-editor-heading">
+                        <div>
+                          <strong>关联资源</strong>
+                          <span>
+                            各资源进度分别统计；所有目标达成后由你确认完成。
+                          </span>
                         </div>
-                      )}
-                      <div className="task-form-row">
-                        <label>
-                          目标单位
-                          <select
-                            value={item.targetUnit}
-                            onChange={(event) =>
-                              updateResourceDraft(item.key, {
-                                targetUnit: event.target
-                                  .value as ResourceTargetUnit,
-                              })
-                            }
+                        <div className="task-resource-add-actions">
+                          <button
+                            type="button"
+                            onClick={() => addResourceDraft('ebook')}
                           >
-                            <option value="">无目标</option>
-                            {item.kind === 'ebook' ? (
-                              <>
-                                <option value="chapters">章节</option>
-                                <option value="words">字数（估算）</option>
-                              </>
-                            ) : (
-                              <option value="seconds">秒</option>
-                            )}
-                          </select>
-                        </label>
-                        <label>
-                          目标
-                          <input
-                            type="number"
-                            min="1"
-                            value={item.targetValue}
-                            onChange={(event) =>
-                              updateResourceDraft(item.key, {
-                                targetValue: event.target.value,
-                              })
-                            }
-                            disabled={!item.targetUnit}
-                          />
-                        </label>
-                        {(item.targetUnit === 'words' ||
-                          item.targetUnit === 'seconds') && (
-                          <label>
-                            手动进度
-                            <input
-                              type="number"
-                              min="0"
-                              value={item.manualValue}
-                              onChange={(event) =>
-                                updateResourceDraft(item.key, {
-                                  manualValue: event.target.value,
-                                })
-                              }
-                            />
-                          </label>
-                        )}
+                            + 电子书
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => addResourceDraft('youtube')}
+                          >
+                            + YouTube
+                          </button>
+                        </div>
                       </div>
-                      {item.original && (
-                        <p className="task-resource-current-progress">
-                          当前：
-                          {resourceProgress(item.original, library, watch)}
-                        </p>
-                      )}
-                    </fieldset>
-                  ))}
-                </section>{' '}
-                <label>
-                  备注
-                  <textarea
-                    rows={3}
-                    value={draft.note ?? ''}
-                    onChange={(event) =>
-                      setDraft({ ...draft, note: event.target.value })
-                    }
-                  />
-                </label>
-                {snapshot.tasks.filter(
-                  (item) =>
-                    item.id !== draft.id &&
-                    (!draft.planId || item.planId === draft.planId),
-                ).length > 0 && (
-                  <fieldset className="task-prerequisites">
-                    <legend>前置任务</legend>
-                    {snapshot.tasks
-                      .filter(
-                        (item) =>
-                          item.id !== draft.id &&
-                          (!draft.planId || item.planId === draft.planId),
-                      )
-                      .map((item) => (
-                        <label key={item.id}>
-                          <input
-                            type="checkbox"
-                            checked={draft.prerequisiteIds.includes(item.id)}
-                            onChange={(event) =>
-                              setDraft({
-                                ...draft,
-                                prerequisiteIds: event.target.checked
-                                  ? [...draft.prerequisiteIds, item.id]
-                                  : draft.prerequisiteIds.filter(
-                                      (id) => id !== item.id,
-                                    ),
-                              })
-                            }
-                          />
-                          {item.title}
-                        </label>
+                      {resourceDrafts.map((item) => (
+                        <fieldset
+                          className="task-resource-edit-card"
+                          key={item.key}
+                        >
+                          <div className="task-resource-edit-heading">
+                            <label>
+                              资源类型
+                              <select
+                                value={item.kind}
+                                onChange={(event) => {
+                                  const kind = event.target
+                                    .value as TaskResource['kind'];
+                                  updateResourceDraft(item.key, {
+                                    kind,
+                                    original: null,
+                                    bookPath: '',
+                                    chapterHref: '',
+                                    videoInput: '',
+                                    startSeconds: '0',
+                                    targetUnit: '',
+                                    targetValue: '',
+                                    manualValue: '',
+                                  });
+                                }}
+                              >
+                                <option value="ebook">电子书</option>
+                                <option value="youtube">YouTube 视频</option>
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              className="task-resource-remove"
+                              onClick={() => removeResourceDraft(item.key)}
+                            >
+                              移除资源
+                            </button>
+                          </div>
+                          {item.kind === 'ebook' ? (
+                            <>
+                              <label>
+                                书籍
+                                <select
+                                  value={item.bookPath}
+                                  onChange={(event) =>
+                                    updateResourceDraft(item.key, {
+                                      bookPath: event.target.value,
+                                    })
+                                  }
+                                >
+                                  <option value="">选择书籍</option>
+                                  {item.bookPath &&
+                                    !library?.books.some(
+                                      (book) =>
+                                        book.relativePath === item.bookPath,
+                                    ) && (
+                                      <option value={item.bookPath}>
+                                        未找到：{item.bookPath}
+                                      </option>
+                                    )}
+                                  {library?.books.map((book) => (
+                                    <option
+                                      key={book.relativePath}
+                                      value={book.relativePath}
+                                    >
+                                      {book.title}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label>
+                                章节链接（可选）
+                                <input
+                                  value={item.chapterHref}
+                                  onChange={(event) =>
+                                    updateResourceDraft(item.key, {
+                                      chapterHref: event.target.value,
+                                    })
+                                  }
+                                  placeholder="从阅读器创建任务时自动带入"
+                                />
+                              </label>
+                            </>
+                          ) : (
+                            <div className="task-form-row">
+                              <label>
+                                视频链接或 ID
+                                <input
+                                  value={item.videoInput}
+                                  onChange={(event) =>
+                                    updateResourceDraft(item.key, {
+                                      videoInput: event.target.value,
+                                    })
+                                  }
+                                  placeholder="YouTube 视频链接或 11 位 ID"
+                                />
+                              </label>
+                              <label>
+                                起始秒数
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={item.startSeconds}
+                                  onChange={(event) =>
+                                    updateResourceDraft(item.key, {
+                                      startSeconds: event.target.value,
+                                    })
+                                  }
+                                />
+                              </label>
+                            </div>
+                          )}
+                          <div className="task-form-row">
+                            <label>
+                              目标单位
+                              <select
+                                value={item.targetUnit}
+                                onChange={(event) =>
+                                  updateResourceDraft(item.key, {
+                                    targetUnit: event.target
+                                      .value as ResourceTargetUnit,
+                                  })
+                                }
+                              >
+                                <option value="">无目标</option>
+                                {item.kind === 'ebook' ? (
+                                  <>
+                                    <option value="chapters">章节</option>
+                                    <option value="words">字数（估算）</option>
+                                  </>
+                                ) : (
+                                  <option value="seconds">秒</option>
+                                )}
+                              </select>
+                            </label>
+                            <label>
+                              目标
+                              <input
+                                type="number"
+                                min="1"
+                                value={item.targetValue}
+                                onChange={(event) =>
+                                  updateResourceDraft(item.key, {
+                                    targetValue: event.target.value,
+                                  })
+                                }
+                                disabled={!item.targetUnit}
+                              />
+                            </label>
+                            {(item.targetUnit === 'words' ||
+                              item.targetUnit === 'seconds') && (
+                              <label>
+                                手动进度
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={item.manualValue}
+                                  onChange={(event) =>
+                                    updateResourceDraft(item.key, {
+                                      manualValue: event.target.value,
+                                    })
+                                  }
+                                />
+                              </label>
+                            )}
+                          </div>
+                          {item.original && (
+                            <p className="task-resource-current-progress">
+                              当前：
+                              {resourceProgress(item.original, library, watch)}
+                            </p>
+                          )}
+                        </fieldset>
                       ))}
-                  </fieldset>
-                )}
+                    </section>{' '}
+                    <label>
+                      备注
+                      <textarea
+                        rows={3}
+                        value={draft.note ?? ''}
+                        onChange={(event) =>
+                          setDraft({ ...draft, note: event.target.value })
+                        }
+                      />
+                    </label>
+                    {snapshot.tasks.filter(
+                      (item) =>
+                        item.id !== draft.id &&
+                        (!draft.planId || item.planId === draft.planId),
+                    ).length > 0 && (
+                      <fieldset className="task-prerequisites">
+                        <legend>前置任务</legend>
+                        {snapshot.tasks
+                          .filter(
+                            (item) =>
+                              item.id !== draft.id &&
+                              (!draft.planId || item.planId === draft.planId),
+                          )
+                          .map((item) => (
+                            <label key={item.id}>
+                              <input
+                                type="checkbox"
+                                checked={draft.prerequisiteIds.includes(
+                                  item.id,
+                                )}
+                                onChange={(event) =>
+                                  setDraft({
+                                    ...draft,
+                                    prerequisiteIds: event.target.checked
+                                      ? [...draft.prerequisiteIds, item.id]
+                                      : draft.prerequisiteIds.filter(
+                                          (id) => id !== item.id,
+                                        ),
+                                  })
+                                }
+                              />
+                              {item.title}
+                            </label>
+                          ))}
+                      </fieldset>
+                    )}
+                  </div>
+                </details>
                 {draftError && (
                   <div className="task-error" role="alert">
                     {draftError}
@@ -2818,10 +3178,10 @@ export default function TaskWorkspace({
               className="task-modal"
               role="dialog"
               aria-modal="true"
-              aria-label="预览已有计划"
+              aria-label="导入已有计划"
             >
               <header>
-                <strong>预览已有计划</strong>
+                <strong>导入已有计划</strong>
                 <button type="button" onClick={() => setCandidates(null)}>
                   关闭
                 </button>
@@ -3039,6 +3399,7 @@ export default function TaskWorkspace({
         >
           <HabitWorkspace
             active={active && workspaceMode === 'habits'}
+            compactSidebar={compactSidebar}
             onShowTasks={() => setWorkspaceMode('tasks')}
           />
         </div>

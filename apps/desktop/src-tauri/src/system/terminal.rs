@@ -308,6 +308,324 @@ pub struct TerminalShellOption {
     pub available: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WslDistroInfo {
+    pub name: String,
+    pub state: String,
+    pub version: u8,
+    pub is_default: bool,
+    pub is_running: bool,
+    pub is_system: bool,
+    pub family: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WslDistroScanResult {
+    pub wsl_available: bool,
+    pub distros: Vec<WslDistroInfo>,
+    pub default_distro: Option<String>,
+    pub error: Option<String>,
+}
+
+fn decode_wsl_output(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units)
+            .trim_start_matches('\u{FEFF}')
+            .replace('\0', "");
+    }
+    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units)
+            .trim_start_matches('\u{FEFF}')
+            .replace('\0', "");
+    }
+    // Windows wsl.exe often emits BOM-less UTF-16LE when WSL_UTF8 is ignored or unsupported.
+    let nul_count = bytes.iter().filter(|&&b| b == 0).count();
+    if bytes.len() >= 4 && nul_count >= bytes.len() / 4 {
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units)
+            .trim_start_matches('\u{FEFF}')
+            .replace('\0', "");
+    }
+    let slice = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        &bytes[3..]
+    } else {
+        bytes
+    };
+    String::from_utf8_lossy(slice)
+        .trim_start_matches('\u{FEFF}')
+        .replace('\0', "")
+}
+
+fn is_internal_wsl_distro(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "docker-desktop"
+            | "docker-desktop-data"
+            | "rancher-desktop"
+            | "rancher-desktop-data"
+            | "podman-machine-default"
+    ) || lower.starts_with("docker-desktop")
+        || lower.ends_with("-data")
+}
+
+fn infer_wsl_distro_family(name: &str) -> String {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.contains("ubuntu") {
+        "ubuntu".to_string()
+    } else if lower.contains("debian") {
+        "debian".to_string()
+    } else if lower.contains("kali") {
+        "kali".to_string()
+    } else if lower.contains("arch")
+        || lower.contains("manjaro")
+        || lower.contains("endeavour")
+    {
+        "arch".to_string()
+    } else if lower.contains("fedora")
+        || lower.contains("centos")
+        || lower.contains("rocky")
+        || lower.contains("alma")
+        || lower.contains("oracle")
+        || lower.contains("rhel")
+    {
+        "fedora".to_string()
+    } else if lower.contains("alpine") {
+        "alpine".to_string()
+    } else if lower.contains("suse") {
+        "opensuse".to_string()
+    } else if lower.contains("nixos") || lower.contains("nix") {
+        "nixos".to_string()
+    } else if lower.contains("docker") {
+        "docker".to_string()
+    } else {
+        "linux".to_string()
+    }
+}
+
+fn validate_wsl_distro_name(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("WSL 发行版名称不能为空。".to_string());
+    }
+    if trimmed.len() > 128 {
+        return Err("WSL 发行版名称过长。".to_string());
+    }
+    if trimmed.starts_with('-')
+        || trimmed
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '\0' | '"' | '\'' | ';' | '&' | '|' | '`'))
+    {
+        return Err("WSL 发行版名称包含非法字符。".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn parse_wsl_verbose_list(output: &str) -> Vec<WslDistroInfo> {
+    let mut distros = Vec::new();
+    for raw_line in output.lines() {
+        let line = raw_line.trim_end_matches('\r').trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (is_default, remainder) = if let Some(rest) = line.strip_prefix('*') {
+            (true, rest.trim())
+        } else {
+            (false, line)
+        };
+        let tokens: Vec<&str> = remainder.split_whitespace().collect();
+        if tokens.len() < 3 {
+            continue;
+        }
+        let Ok(version) = tokens[tokens.len() - 1].parse::<u8>() else {
+            // Skips localized header rows like "NAME STATE VERSION" / "名称 状态 版本".
+            continue;
+        };
+        let state = tokens[tokens.len() - 2].to_string();
+        let name = tokens[..tokens.len() - 2].join(" ");
+        if name.is_empty() {
+            continue;
+        }
+        let lower_state = state.to_ascii_lowercase();
+        let is_running = lower_state == "running" || state.contains("运行");
+        let is_system = is_internal_wsl_distro(&name);
+        let family = infer_wsl_distro_family(&name);
+        distros.push(WslDistroInfo {
+            name,
+            state,
+            version,
+            is_default,
+            is_running,
+            is_system,
+            family,
+        });
+    }
+
+    distros.sort_by(|a, b| {
+        a.is_system
+            .cmp(&b.is_system)
+            .then_with(|| b.is_default.cmp(&a.is_default))
+            .then_with(|| b.is_running.cmp(&a.is_running))
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
+    distros
+}
+
+#[cfg(windows)]
+fn resolve_wsl_executable() -> PathBuf {
+    let sys32 = PathBuf::from(r"C:\Windows\System32\wsl.exe");
+    if sys32.exists() {
+        sys32
+    } else {
+        PathBuf::from("wsl.exe")
+    }
+}
+
+#[tauri::command]
+pub fn terminal_list_wsl_distros() -> WslDistroScanResult {
+    #[cfg(not(windows))]
+    {
+        WslDistroScanResult {
+            wsl_available: false,
+            distros: Vec::new(),
+            default_distro: None,
+            error: Some("WSL 发行版扫描仅在 Windows 环境下可用。".to_string()),
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let wsl_bin = resolve_wsl_executable();
+        let output = std::process::Command::new(&wsl_bin)
+            .args(["-l", "-v"])
+            .env("WSL_UTF8", "1")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+
+        let output = match output {
+            Ok(out) => out,
+            Err(err) => {
+                return WslDistroScanResult {
+                    wsl_available: false,
+                    distros: Vec::new(),
+                    default_distro: None,
+                    error: Some(format!("未检测到可用的 WSL 环境：{err}")),
+                };
+            }
+        };
+
+        let stdout = decode_wsl_output(&output.stdout);
+        let stderr = decode_wsl_output(&output.stderr);
+        let combined = if stdout.trim().is_empty() {
+            stderr.trim().to_string()
+        } else {
+            stdout.trim().to_string()
+        };
+
+        let distros = parse_wsl_verbose_list(&stdout);
+        if !distros.is_empty() {
+            let default_distro = distros
+                .iter()
+                .find(|d| d.is_default && !d.is_system)
+                .or_else(|| distros.iter().find(|d| !d.is_system))
+                .or_else(|| distros.first())
+                .map(|d| d.name.clone());
+            return WslDistroScanResult {
+                wsl_available: true,
+                distros,
+                default_distro,
+                error: None,
+            };
+        }
+
+        let lower_combined = combined.to_ascii_lowercase();
+        let is_empty_hint = lower_combined.contains("has no installed distributions")
+            || combined.contains("没有已安装的分发")
+            || combined.contains("没有已安装的发行版")
+            || output.status.success();
+
+        if is_empty_hint {
+            WslDistroScanResult {
+                wsl_available: true,
+                distros: Vec::new(),
+                default_distro: None,
+                error: None,
+            }
+        } else {
+            let first_line = combined
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or("WSL 查询返回异常")
+                .to_string();
+            WslDistroScanResult {
+                wsl_available: true,
+                distros: Vec::new(),
+                default_distro: None,
+                error: Some(first_line),
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn terminal_terminate_wsl_distro(distro: String) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = distro;
+        Err("WSL 仅在 Windows 环境下可用。".to_string())
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let clean = validate_wsl_distro_name(&distro)?;
+        let wsl_bin = resolve_wsl_executable();
+        let output = std::process::Command::new(&wsl_bin)
+            .args(["--terminate", &clean])
+            .env("WSL_UTF8", "1")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|err| format!("调用 wsl.exe 失败：{err}"))?;
+
+        if output.status.success() {
+            Ok(())
+        } else {
+            let err_text = decode_wsl_output(&output.stderr);
+            let out_text = decode_wsl_output(&output.stdout);
+            let detail = if !err_text.trim().is_empty() {
+                err_text.trim().to_string()
+            } else if !out_text.trim().is_empty() {
+                out_text.trim().to_string()
+            } else {
+                "无法停止该 WSL 发行版".to_string()
+            };
+            Err(detail)
+        }
+    }
+}
+
 #[tauri::command]
 pub fn terminal_detect_shells() -> Vec<TerminalShellOption> {
     let mut list = Vec::new();
@@ -372,6 +690,16 @@ pub fn terminal_detect_shells() -> Vec<TerminalShellOption> {
     list
 }
 
+#[cfg(windows)]
+fn strip_first_conpty_dsr(chunk: &[u8]) -> Option<Vec<u8>> {
+    const DSR_QUERY: &[u8] = b"\x1b[6n";
+    let pos = chunk.windows(DSR_QUERY.len()).position(|w| w == DSR_QUERY)?;
+    let mut cleaned = Vec::with_capacity(chunk.len().saturating_sub(DSR_QUERY.len()));
+    cleaned.extend_from_slice(&chunk[..pos]);
+    cleaned.extend_from_slice(&chunk[pos + DSR_QUERY.len()..]);
+    Some(cleaned)
+}
+
 #[tauri::command]
 pub fn terminal_start(
     app: AppHandle,
@@ -383,6 +711,9 @@ pub fn terminal_start(
     pixel_width: Option<u16>,
     pixel_height: Option<u16>,
     shell: Option<String>,
+    session_id: Option<String>,
+    wsl_distro: Option<String>,
+    wsl_start_in_home: Option<bool>,
 ) -> Result<String, String> {
     let requested_path = if cwd.trim().is_empty() {
         std::env::current_dir().map_err(|_| "无法读取当前工作目录。".to_string())?
@@ -391,11 +722,16 @@ pub fn terminal_start(
     };
     let raw_directory = requested_path
         .canonicalize()
+        .or_else(|_| std::env::current_dir())
         .map_err(|_| "终端工作目录不存在或无法访问。".to_string())?;
     let working_directory = crate::c_runner::normalize_windows_path(&raw_directory);
     if !working_directory.is_dir() {
         return Err("终端工作目录必须是文件夹。".to_string());
     }
+    let validated_wsl_distro = match wsl_distro.as_deref().map(str::trim) {
+        Some(name) if !name.is_empty() => Some(validate_wsl_distro_name(name)?),
+        _ => None,
+    };
     let reservation = TerminalSessionReservation::reserve(state.active_sessions.clone())?;
 
     let pty_system = native_pty_system();
@@ -411,9 +747,18 @@ pub fn terminal_start(
     #[cfg(windows)]
     let mut command = match shell.as_deref() {
         Some("wsl") => {
-            let mut cmd = CommandBuilder::new("wsl.exe");
-            cmd.arg("--cd");
-            cmd.arg(&working_directory);
+            let mut cmd = CommandBuilder::new(resolve_wsl_executable());
+            if let Some(distro_name) = validated_wsl_distro.as_deref() {
+                cmd.arg("-d");
+                cmd.arg(distro_name);
+            }
+            if wsl_start_in_home.unwrap_or(false) {
+                cmd.arg("--cd");
+                cmd.arg("~");
+            } else {
+                cmd.arg("--cd");
+                cmd.arg(&working_directory);
+            }
             cmd
         }
         Some("bash") => {
@@ -446,6 +791,7 @@ pub fn terminal_start(
     };
     #[cfg(not(windows))]
     let mut command = {
+        let _ = (&validated_wsl_distro, wsl_start_in_home);
         let shell_bin = shell
             .unwrap_or_else(|| std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string()));
         let mut command = CommandBuilder::new(shell_bin);
@@ -491,7 +837,19 @@ pub fn terminal_start(
     };
     drop(pair.slave);
 
-    let session_id = Uuid::new_v4().to_string();
+    let session_id = match session_id.as_deref().map(str::trim) {
+        Some(custom)
+            if !custom.is_empty()
+                && custom.len() <= 128
+                && custom
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) =>
+        {
+            custom.to_string()
+        }
+        _ => Uuid::new_v4().to_string(),
+    };
+    let writer_shared = Arc::new(Mutex::new(writer));
     let sessions = state.sessions.clone();
     let mut session_map = match sessions.lock() {
         Ok(sessions) => sessions,
@@ -505,7 +863,7 @@ pub fn terminal_start(
     session_map.insert(
         session_id.clone(),
         TerminalSession {
-            writer: Arc::new(Mutex::new(writer)),
+            writer: writer_shared.clone(),
             master: Arc::new(Mutex::new(pair.master)),
             killer,
             cleanup_paths,
@@ -516,13 +874,45 @@ pub fn terminal_start(
     reservation.commit();
 
     let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+    #[cfg(windows)]
+    let dsr_writer = writer_shared.clone();
     thread::spawn(move || {
         let mut buffer = [0_u8; 8192];
+        #[cfg(windows)]
+        let mut startup_dsr_handled = false;
+        #[cfg(windows)]
+        let started_at = std::time::Instant::now();
         loop {
             match reader.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(length) => {
-                    if tx.send(buffer[..length].to_vec()).is_err() {
+                    #[cfg(windows)]
+                    let chunk = if !startup_dsr_handled {
+                        if let Some(cleaned) = strip_first_conpty_dsr(&buffer[..length]) {
+                            startup_dsr_handled = true;
+                            if let Ok(mut w) = dsr_writer.lock() {
+                                let _ = w.write_all(b"\x1b[1;1R");
+                                let _ = w.flush();
+                            }
+                            if cleaned.is_empty() {
+                                continue;
+                            }
+                            cleaned
+                        } else {
+                            if started_at.elapsed() > std::time::Duration::from_secs(2)
+                                || length > 64
+                            {
+                                startup_dsr_handled = true;
+                            }
+                            buffer[..length].to_vec()
+                        }
+                    } else {
+                        buffer[..length].to_vec()
+                    };
+                    #[cfg(not(windows))]
+                    let chunk = buffer[..length].to_vec();
+
+                    if tx.send(chunk).is_err() {
                         break;
                     }
                 }
@@ -763,5 +1153,84 @@ mod tests {
             strip_windows_verbatim_prefix(r"\\?\UNC\server\share\dir"),
             r"\\server\share\dir"
         );
+    }
+
+    #[test]
+    fn decode_wsl_output_handles_utf16le_and_utf8() {
+        let sample = "  NAME            STATE           VERSION\r\n* Ubuntu-24.04    Running         2\r\n";
+        let mut utf16le_bom = vec![0xFF, 0xFE];
+        for unit in sample.encode_utf16() {
+            utf16le_bom.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert_eq!(decode_wsl_output(&utf16le_bom), sample);
+
+        let utf16le_no_bom = &utf16le_bom[2..];
+        assert_eq!(decode_wsl_output(utf16le_no_bom), sample);
+
+        assert_eq!(decode_wsl_output(sample.as_bytes()), sample);
+    }
+
+    #[test]
+    fn parse_wsl_verbose_list_parses_english_chinese_and_sorts_system_last() {
+        let english = "\
+  NAME                   STATE           VERSION
+  docker-desktop-data    Stopped         2
+  Debian                 Stopped         2
+* Ubuntu-24.04           Running         2
+  kali-linux             Running         2
+  docker-desktop         Running         2
+";
+        let parsed = parse_wsl_verbose_list(english);
+        assert_eq!(parsed.len(), 5);
+        assert_eq!(parsed[0].name, "Ubuntu-24.04");
+        assert!(parsed[0].is_default);
+        assert!(parsed[0].is_running);
+        assert!(!parsed[0].is_system);
+        assert_eq!(parsed[0].family, "ubuntu");
+        assert_eq!(parsed[0].version, 2);
+
+        assert_eq!(parsed[1].name, "kali-linux");
+        assert!(parsed[1].is_running);
+        assert_eq!(parsed[1].family, "kali");
+
+        assert_eq!(parsed[2].name, "Debian");
+        assert!(!parsed[2].is_running);
+        assert_eq!(parsed[2].family, "debian");
+
+        assert!(parsed[3].is_system);
+        assert!(parsed[4].is_system);
+
+        let chinese = "  名称            状态           版本\r\n* Arch Linux      正在运行       2\r\n  Alpine          已停止         1\r\n";
+        let parsed_zh = parse_wsl_verbose_list(chinese);
+        assert_eq!(parsed_zh.len(), 2);
+        assert_eq!(parsed_zh[0].name, "Arch Linux");
+        assert!(parsed_zh[0].is_default);
+        assert!(parsed_zh[0].is_running);
+        assert_eq!(parsed_zh[0].family, "arch");
+        assert_eq!(parsed_zh[1].name, "Alpine");
+        assert!(!parsed_zh[1].is_running);
+        assert_eq!(parsed_zh[1].version, 1);
+    }
+
+    #[test]
+    fn validate_wsl_distro_name_rejects_flag_injection() {
+        assert_eq!(
+            validate_wsl_distro_name("Ubuntu-24.04").unwrap(),
+            "Ubuntu-24.04"
+        );
+        assert!(validate_wsl_distro_name("").is_err());
+        assert!(validate_wsl_distro_name("--exec").is_err());
+        assert!(validate_wsl_distro_name("Ubuntu;rm").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn strip_first_conpty_dsr_handles_standalone_and_embedded_queries() {
+        assert_eq!(strip_first_conpty_dsr(b"\x1b[6n"), Some(Vec::new()));
+        assert_eq!(
+            strip_first_conpty_dsr(b"pre\x1b[6npost"),
+            Some(b"prepost".to_vec())
+        );
+        assert_eq!(strip_first_conpty_dsr(b"hello world"), None);
     }
 }

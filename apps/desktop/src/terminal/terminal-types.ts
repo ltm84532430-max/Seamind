@@ -22,6 +22,35 @@ export interface TerminalShellOption {
   available: boolean;
 }
 
+export type WslDistroFamily =
+  | 'ubuntu'
+  | 'debian'
+  | 'kali'
+  | 'arch'
+  | 'fedora'
+  | 'alpine'
+  | 'opensuse'
+  | 'nixos'
+  | 'docker'
+  | 'linux';
+
+export interface WslDistroInfo {
+  name: string;
+  state: string;
+  version: number;
+  isDefault: boolean;
+  isRunning: boolean;
+  isSystem: boolean;
+  family: WslDistroFamily | string;
+}
+
+export interface WslDistroScanResult {
+  wslAvailable: boolean;
+  distros: WslDistroInfo[];
+  defaultDistro: string | null;
+  error: string | null;
+}
+
 export interface TerminalTab {
   id: string;
   title: string;
@@ -30,6 +59,10 @@ export interface TerminalTab {
   erConnectionId?: string;
   labFileId?: string;
   shell: TerminalShellType;
+  /** Target WSL distribution name when shell === 'wsl' (e.g. 'Ubuntu-24.04'). */
+  wslDistro?: string;
+  /** When true, launches WSL directly inside the Linux user's home (~) directory. */
+  wslStartInHome?: boolean;
   cwd: string;
   initialCli?: TerminalCliPreset;
   labLanguage?: TerminalCodeLabLanguage;

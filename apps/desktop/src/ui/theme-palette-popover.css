@@ -12,25 +12,6 @@
   color: var(--ui-accent-primary);
 }
 
-.theme-palette-trigger-orb {
-  width: 16px;
-  height: 16px;
-  border-radius: 999px;
-  border: 2px solid var(--ui-accent-primary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  flex-shrink: 0;
-}
-
-.theme-palette-trigger-orb > i {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  display: block;
-}
-
 .theme-palette-popover {
   position: absolute;
   left: calc(100% + 10px);

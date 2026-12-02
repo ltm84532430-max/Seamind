@@ -159,8 +159,12 @@ export function RailPopoutIcon({ size = 14 }: { size?: number }) {
 export function RailSettingsIcon({ size = 16 }: { size?: number }) {
   return (
     <svg {...svgBase(size)}>
-      <circle cx="9" cy="9" r="2.4" />
-      <path d="M9 2.8v1.7M9 13.5v1.7M2.8 9h1.7M13.5 9h1.7M4.6 4.6l1.2 1.2M12.2 12.2l1.2 1.2M13.4 4.6l-1.2 1.2M5.8 12.2l-1.2 1.2" />
+      <path d="M2.8 5.2h2.1M8.3 5.2h6.9" />
+      <circle cx="6.6" cy="5.2" r="1.6" />
+      <path d="M2.8 9h6.9M13.1 9h2.1" />
+      <circle cx="11.4" cy="9" r="1.6" />
+      <path d="M2.8 12.8h3.1M9.3 12.8h5.9" />
+      <circle cx="7.6" cy="12.8" r="1.6" />
     </svg>
   );
 }

@@ -299,6 +299,30 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.knowledge-file-save-btn {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--ui-accent-on, #ffffff);
+  font-size: 11.5px;
+  font-weight: 560;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    filter 0.14s ease,
+    opacity 0.14s ease;
+}
+.knowledge-file-save-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.knowledge-file-save-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .workspace.is-knowledge-map > .editor-pane:not(.is-collapsed) > .pane-heading,
 .workspace.is-knowledge-map > .preview-pane > .pane-heading,
 .workspace.is-knowledge-map > .ai-sidebar:not(.is-collapsed) > .pane-heading {
@@ -502,17 +526,32 @@
   color: var(--muted);
   font: 600 11px var(--mono);
 }
-.library-icon-btn.is-active {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+.library-head-tools .kb-icon-btn.is-active {
+  color: var(--kb-accent, var(--accent));
+  background: var(
+    --kb-active,
+    color-mix(in srgb, var(--accent) 10%, var(--panel))
+  );
 }
-.app-shell.is-knowledge-surface .library-new-btn-group,
-.app-shell.is-knowledge-surface .library-btn-primary,
-.app-shell.is-knowledge-surface .library-btn-trigger,
-.app-shell.is-knowledge-surface .library-search-input-wrap {
+.app-shell.is-knowledge-surface .library-sidebar {
+  --kb-canvas: var(--panel);
+  --kb-sidebar: var(--panel);
+  --kb-surface: var(--panel);
+  --kb-surface-subtle: color-mix(in srgb, var(--ink) 3%, var(--panel));
+  background: var(--panel);
+}
+.app-shell.is-knowledge-surface .library-search-toolbar {
+  padding: 8px 10px 6px;
+  background: var(--panel);
+}
+.app-shell.is-knowledge-surface .library-search-box,
+.app-shell.is-knowledge-surface .library-search-box input,
+.app-shell.is-knowledge-surface .library-sort-trigger {
   border-radius: 0;
   box-shadow: none;
+}
+.app-shell.is-knowledge-surface .library-search-box input {
+  background: var(--kb-surface-subtle);
 }
 @media (max-width: 1560px) {
   .app-shell.is-knowledge-surface.is-terminal-right

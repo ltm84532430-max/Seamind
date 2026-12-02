@@ -148,14 +148,33 @@ pub fn literature_save(
     }
 }
 
+fn cleanup_unused_mineru_cache(app: &AppHandle, conn: &rusqlite::Connection, sha256: Option<&str>) {
+    let Some(sha) = sha256.map(str::trim).filter(|s| s.len() == 64) else {
+        return;
+    };
+    let still_used: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM papers WHERE pdf_sha256 = ?1",
+            rusqlite::params![sha],
+            |row| row.get(0),
+        )
+        .unwrap_or(1);
+    if still_used == 0 {
+        crate::paper_mineru::cleanup_cached_parse(app, sha);
+    }
+}
+
 #[tauri::command(async)]
 pub fn literature_delete(app: AppHandle, id: String) -> Result<(), String> {
     let conn = open_db(&app)?;
-    let pdf_path = store::get_paper(&conn, &id)?.and_then(|paper| paper.pdf_path);
+    let existing = store::get_paper(&conn, &id)?;
+    let pdf_path = existing.as_ref().and_then(|paper| paper.pdf_path.clone());
+    let pdf_sha256 = existing.as_ref().and_then(|paper| paper.pdf_sha256.clone());
     store::delete_paper(&conn, &id)?;
     if let Some(path) = pdf_path.as_deref() {
         remove_managed_pdf(&app, path);
     }
+    cleanup_unused_mineru_cache(&app, &conn, pdf_sha256.as_deref());
     Ok(())
 }
 
@@ -163,16 +182,23 @@ pub fn literature_delete(app: AppHandle, id: String) -> Result<(), String> {
 pub fn literature_batch_delete(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
     let conn = open_db(&app)?;
     let mut pdf_paths = Vec::new();
+    let mut pdf_hashes = Vec::new();
     for id in &ids {
         if let Some(paper) = store::get_paper(&conn, id)? {
             if let Some(path) = paper.pdf_path {
                 pdf_paths.push(path);
+            }
+            if let Some(sha) = paper.pdf_sha256 {
+                pdf_hashes.push(sha);
             }
         }
     }
     store::batch_delete_papers(&conn, &ids)?;
     for path in pdf_paths {
         remove_managed_pdf(&app, &path);
+    }
+    for sha in pdf_hashes {
+        cleanup_unused_mineru_cache(&app, &conn, Some(&sha));
     }
     Ok(())
 }
@@ -1566,6 +1592,17 @@ pub fn literature_export_bibtex_text(
 // Paper to Mindmap Generator (Seamind Killer Feature)
 // -------------------------------------------------------------------------------------------------
 
+fn truncate_mindmap_leaf(input: &str, max_chars: usize) -> String {
+    let compact: String = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = compact.chars();
+    let clipped: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{clipped}…")
+    } else {
+        clipped
+    }
+}
+
 #[tauri::command(async)]
 pub fn literature_generate_mindmap(app: AppHandle, id: String) -> Result<String, String> {
     let conn = open_db(&app)?;
@@ -1580,9 +1617,25 @@ pub fn literature_generate_mindmap(app: AppHandle, id: String) -> Result<String,
     let venue_str = paper.venue.as_deref().unwrap_or("未标注刊物/会议");
     let cite_key = paper.cite_key;
 
+    let mineru_doc = paper
+        .pdf_sha256
+        .as_deref()
+        .and_then(|sha| crate::paper_mineru::try_load_cached_parse(&app, sha));
+
     let mut md = String::new();
     md.push_str(&format!("# {} {}\n\n", paper.title, year_str));
-    md.push_str("> 阅读模板：以下仅包含文献题录、摘要和待填写问题，未分析 PDF 正文。\n\n");
+    if let Some(ref parsed) = mineru_doc {
+        md.push_str(&format!(
+            "> 基于本地 MinerU 全文结构化解析自动生成（{} 页 · {} 节 · {} 图 · {} 表 · {} 公式）。\n\n",
+            parsed.page_count,
+            parsed.stats.title_count,
+            parsed.stats.image_count,
+            parsed.stats.table_count,
+            parsed.stats.equation_count
+        ));
+    } else {
+        md.push_str("> 阅读模板：以下仅包含文献题录、摘要和待填写问题，未分析 PDF 正文。\n\n");
+    }
 
     // Basic metadata branch
     md.push_str("## 📌 基本信息\n");
@@ -1600,7 +1653,113 @@ pub fn literature_generate_mindmap(app: AppHandle, id: String) -> Result<String,
     }
     md.push('\n');
 
-    // Abstract / Summary branch
+    if let Some(ref parsed) = mineru_doc {
+        let mut section_bullets = 0_usize;
+        let mut has_heading = false;
+        let mut figures: Vec<(u32, String)> = Vec::new();
+        let mut tables: Vec<(u32, String)> = Vec::new();
+        let mut equations: Vec<(u32, String)> = Vec::new();
+
+        md.push_str("## 📖 论文正文结构\n");
+        for block in &parsed.blocks {
+            match block.block_type.as_str() {
+                "title" => {
+                    if let Some(ref t) = block.text {
+                        let clean = truncate_mindmap_leaf(t, 90);
+                        if !clean.is_empty() {
+                            let level = block.text_level.unwrap_or(1).clamp(1, 3);
+                            let hashes = match level {
+                                1 => "###",
+                                2 => "####",
+                                _ => "#####",
+                            };
+                            md.push_str(&format!("\n{hashes} {} (P.{})\n", clean, block.page_number));
+                            section_bullets = 0;
+                            has_heading = true;
+                        }
+                    }
+                }
+                "text" | "list" => {
+                    if section_bullets < 2 {
+                        if let Some(ref t) = block.text {
+                            let clean = truncate_mindmap_leaf(t, 110);
+                            if clean.chars().count() >= 18 {
+                                if !has_heading {
+                                    md.push_str("\n### 核心论述\n");
+                                    has_heading = true;
+                                }
+                                md.push_str(&format!("- {clean}\n"));
+                                section_bullets += 1;
+                            }
+                        }
+                    }
+                }
+                "image" => {
+                    if figures.len() < 12 {
+                        let label = block
+                            .caption
+                            .as_deref()
+                            .map(|c| truncate_mindmap_leaf(c, 96))
+                            .unwrap_or_else(|| "论文插图".to_string());
+                        figures.push((block.page_number, label));
+                    }
+                }
+                "table" => {
+                    if tables.len() < 10 {
+                        let label = block
+                            .caption
+                            .as_deref()
+                            .map(|c| truncate_mindmap_leaf(c, 96))
+                            .unwrap_or_else(|| "结构化表格".to_string());
+                        tables.push((block.page_number, label));
+                    }
+                }
+                "equation" => {
+                    if equations.len() < 8 {
+                        if let Some(ref eq) = block.latex {
+                            equations.push((block.page_number, truncate_mindmap_leaf(eq, 80)));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        md.push('\n');
+
+        if !figures.is_empty() || !tables.is_empty() {
+            md.push_str("## 📊 关键图表索引\n");
+            for (pg, cap) in figures {
+                md.push_str(&format!("- **[图 · P.{pg}]** {cap}\n"));
+            }
+            for (pg, cap) in tables {
+                md.push_str(&format!("- **[表 · P.{pg}]** {cap}\n"));
+            }
+            md.push('\n');
+        }
+
+        if !equations.is_empty() {
+            md.push_str("## ∑ 核心公式摘录\n");
+            for (pg, eq) in equations {
+                md.push_str(&format!("- **P.{pg}**: `${eq}$`\n"));
+            }
+            md.push('\n');
+        }
+
+        md.push_str("## 🔍 个人笔记与思考\n");
+        if let Some(ref notes) = paper.notes {
+            if !notes.trim().is_empty() {
+                md.push_str(&format!("- {}\n", notes.trim()));
+            } else {
+                md.push_str("- 核心方法优缺点与可复现点\n");
+            }
+        } else {
+            md.push_str("- 核心方法优缺点与可复现点\n");
+        }
+
+        return Ok(md);
+    }
+
+    // Abstract / Summary branch (fallback when not parsed by MinerU)
     if let Some(ref abs) = paper.abstract_text {
         md.push_str("## 📝 摘要概览\n");
         // Split abstract into digestible key points

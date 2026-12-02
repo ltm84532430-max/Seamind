@@ -87,25 +87,42 @@ export function ThemePalettePopover({
         className={`primary-nav-util-btn theme-palette-trigger${open ? ' is-open' : ''}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`统一配色器：当前 ${activeLabel}`}
-        data-tooltip={`配色器 · ${activeLabel}`}
-        title={`打开统一配色器（当前：${activeLabel}）`}
+        aria-label={`主题配色（当前：${activeLabel}）`}
+        data-tooltip="主题配色"
+        title={`主题配色（当前：${activeLabel}）`}
         onClick={() => setOpen((v) => !v)}
       >
         <span className="primary-nav-icon" aria-hidden="true">
-          <span
-            className="theme-palette-trigger-orb"
-            style={{
-              background: currentBgHex,
-              borderColor: currentAccentHex,
-            }}
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 18 18"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
           >
-            <i style={{ background: currentAccentHex }} />
-          </span>
+            <path d="M9 2.6a6.4 6.4 0 1 0 0 12.8h1.1a1.5 1.5 0 0 0 1.4-2.1 1.4 1.4 0 0 1 1.3-2h.9a1.7 1.7 0 0 0 1.7-1.7A6.4 6.4 0 0 0 9 2.6Z" />
+            <circle
+              cx="6.2"
+              cy="7.5"
+              r="0.8"
+              fill="currentColor"
+              stroke="none"
+            />
+            <circle cx="9" cy="5.8" r="0.8" fill="currentColor" stroke="none" />
+            <circle
+              cx="11.8"
+              cy="7.5"
+              r="0.8"
+              fill="currentColor"
+              stroke="none"
+            />
+          </svg>
         </span>
-        {expanded && (
-          <span className="primary-nav-label">配色 · {activeLabel}</span>
-        )}
+        {expanded && <span className="primary-nav-label">主题配色</span>}
       </button>
 
       {open && (

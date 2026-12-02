@@ -1,18 +1,10 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import type { CSSProperties, FormEvent, ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, FormEvent } from 'react';
 import { habitApi, TASKS_CHANGED_EVENT } from './task-api';
 import HabitStatistics from './HabitStatistics';
 import {
   compareHabitsByCategory,
   countPendingDueHabits,
-  formatBadgeCount,
   habitCategoryColor,
   isHabitDueOn,
   nextCheckStatus,
@@ -21,6 +13,7 @@ import {
 } from './habit-list-model';
 import { useConfirmDialog } from './ConfirmDialog';
 import {
+  RailClockIcon,
   RailFolderIcon,
   RailListIcon,
   RailPlusIcon,
@@ -39,20 +32,26 @@ import type {
 import {
   computeCalendarCellVisibleCount,
   localToday,
-  formatCalendarPeriod,
+  CALENDAR_WEEKDAYS,
+  formatAgendaDay,
   monthGrid,
   parseDateKey,
   shiftedDateByDays,
-  shiftedDateByMonth,
   weekGrid,
 } from './calendar-model';
+import WorkspaceCalendarNav from './WorkspaceCalendarNav';
+import WorkspaceDatePicker from './WorkspaceDatePicker';
+import {
+  WorkspaceMenu,
+  WorkspaceNotice,
+  WorkspaceToolbar,
+} from './WorkspaceControls';
+import { useTaskSidebarLayout } from './useTaskSidebarLayout';
 import { useCalendarRowHeight } from './useCalendarRowHeight';
 import './habit-workspace.css';
 
-type HabitView = 'list' | 'calendar' | 'stats';
-type HabitScope = 'today' | 'library';
+type HabitView = 'today' | 'calendar' | 'stats' | 'library';
 type HabitUiState = {
-  scope: HabitScope;
   category: string;
   view: HabitView;
   query: string;
@@ -69,7 +68,6 @@ type HabitDraft = {
   active: boolean;
 };
 
-const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const EMPTY_SNAPSHOT: HabitSnapshot = {
   categories: [],
   habits: [],
@@ -97,21 +95,21 @@ function writeHabitSidebarCollapsed(collapsed: boolean): void {
 
 function readHabitUiState(): HabitUiState {
   const fallback: HabitUiState = {
-    scope: 'today',
     category: 'all',
-    view: 'list',
+    view: 'today',
     query: '',
     calendarMode: 'month',
   };
   try {
     const saved = JSON.parse(sessionStorage.getItem(HABIT_UI_KEY) ?? '{}');
     return {
-      scope: normalizeHabitScope(saved.scope),
       category:
         typeof saved.category === 'string' ? saved.category : fallback.category,
-      view: ['list', 'calendar', 'stats'].includes(saved.view)
+      view: ['today', 'calendar', 'stats', 'library'].includes(saved.view)
         ? (saved.view as HabitView)
-        : fallback.view,
+        : saved.view === 'list'
+          ? normalizeHabitScope(saved.scope)
+          : fallback.view,
       query: typeof saved.query === 'string' ? saved.query : fallback.query,
       calendarMode:
         saved.calendarMode === 'week' ? ('week' as const) : ('month' as const),
@@ -132,20 +130,6 @@ function repeatLabel(intervalDays: number) {
 function formatDate(value: string) {
   const parsed = parseDateKey(value);
   return parsed ? `${parsed.month}月${parsed.day}日` : value;
-}
-
-function formatAgendaHeading(date: string): string {
-  const parsed = parseDateKey(date);
-  if (!parsed) return date;
-  const weekday =
-    WEEKDAYS[
-      (new Date(
-        Date.UTC(parsed.year, parsed.month - 1, parsed.day),
-      ).getUTCDay() +
-        6) %
-        7
-    ];
-  return `${parsed.month}月${parsed.day}日 · ${weekday ?? ''}`;
 }
 
 function formatCompletionTime(timestamp: number) {
@@ -172,96 +156,6 @@ function habitDraft(habit?: Habit, defaultStartDate?: string): HabitDraft {
   };
 }
 
-function HabitRowMenu({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const [style, setStyle] = useState<CSSProperties>({
-    position: 'fixed',
-    visibility: 'hidden',
-  });
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const rect = buttonRef.current?.getBoundingClientRect();
-    const panel = panelRef.current;
-    if (!rect || !panel) return;
-    const width = 148;
-    const height = panel.offsetHeight;
-    const left = Math.max(
-      8,
-      Math.min(rect.right - width, window.innerWidth - width - 8),
-    );
-    const openUp =
-      window.innerHeight - rect.bottom < height + 8 && rect.top > height + 8;
-    setStyle({
-      position: 'fixed',
-      left,
-      top: openUp ? rect.top - height - 4 : rect.bottom + 4,
-      width,
-      zIndex: 40,
-      visibility: 'visible',
-    });
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        buttonRef.current?.contains(target) ||
-        panelRef.current?.contains(target)
-      )
-        return;
-      setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    window.addEventListener('mousedown', onPointer);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousedown', onPointer);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
-  return (
-    <div className="habit-row-menu">
-      <button
-        ref={buttonRef}
-        type="button"
-        className="habit-row-menu-button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={label}
-        onClick={() => setOpen((value) => !value)}
-      >
-        ⋯
-      </button>
-      {open && (
-        <div
-          ref={panelRef}
-          className="habit-row-menu-panel"
-          role="menu"
-          style={style}
-          onClick={(event) => {
-            if ((event.target as HTMLElement).closest('button')) setOpen(false);
-          }}
-        >
-          {children}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function HabitCheckRow({
   habit,
   categoryName,
@@ -271,9 +165,6 @@ function HabitCheckRow({
   busy,
   targeted,
   onMark,
-  onEdit,
-  onSetActive,
-  onDelete,
 }: {
   habit: Habit;
   categoryName: string;
@@ -283,45 +174,26 @@ function HabitCheckRow({
   busy: boolean;
   targeted: boolean;
   onMark(status: HabitOccurrenceStatus | null): void;
-  onEdit(): void;
-  onSetActive(active: boolean): void;
-  onDelete(): void;
 }) {
   const status = occurrence?.status;
-  const meta =
-    canMark && status === 'done' && occurrence?.completedAt != null
-      ? formatCompletionTime(occurrence.completedAt)
-      : !canMark && status === 'done'
-        ? `已完成${occurrence?.completedAt != null ? ` ${formatCompletionTime(occurrence.completedAt)}` : ''}`
-        : !canMark && status === 'skipped'
-          ? '已跳过'
-          : !habit.active
-            ? `已暂停 · ${repeatLabel(habit.intervalDays)}`
-            : repeatLabel(habit.intervalDays);
   const checkLabel =
+    status === 'done' ? '撤销打卡 ' + habit.title : '打卡 ' + habit.title;
+  const statusText =
     status === 'done'
-      ? `撤销${habit.title}`
+      ? '已完成'
       : status === 'skipped'
-        ? `完成${habit.title}`
-        : `完成${habit.title}`;
+        ? '已跳过'
+        : canMark
+          ? '待打卡'
+          : habit.active
+            ? '待到日期'
+            : '已暂停';
 
   return (
     <article
       className={`habit-check-row${status === 'done' ? ' is-done' : ''}${status === 'skipped' ? ' is-skipped' : ''}${targeted ? ' is-targeted' : ''}${canMark ? '' : ' is-readonly'}`}
       data-habit-agenda={habit.id}
     >
-      {canMark && (
-        <button
-          type="button"
-          className={`habit-check${status ? ` is-${status}` : ''}`}
-          aria-pressed={status === 'done'}
-          aria-label={checkLabel}
-          disabled={busy}
-          onClick={() => onMark(nextCheckStatus(status))}
-        >
-          {status === 'done' ? '✓' : status === 'skipped' ? '—' : ''}
-        </button>
-      )}
       <div className="habit-row-main">
         <div className="habit-row-title-line">
           <strong>{habit.title}</strong>
@@ -342,67 +214,56 @@ function HabitCheckRow({
           </p>
         )}
         <div className="habit-row-meta">
-          <span>{meta}</span>
+          <span
+            className={
+              'task-state-chip' + (status === 'done' ? ' is-done' : '')
+            }
+          >
+            {statusText}
+          </span>
+          <span>{repeatLabel(habit.intervalDays)}</span>
+          {status === 'done' && occurrence?.completedAt != null && (
+            <span>记录于 {formatCompletionTime(occurrence.completedAt)}</span>
+          )}
         </div>
       </div>
       {canMark && (
-        <HabitRowMenu label={`${habit.title}的更多操作`}>
-          {status !== 'skipped' && (
-            <button
-              type="button"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => onMark('skipped')}
-            >
-              跳过
-            </button>
-          )}
-          {status != null && (
-            <button
-              type="button"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => onMark(null)}
-            >
-              撤销
-            </button>
-          )}
-          {status === 'done' && (
-            <button
-              type="button"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => onMark('done')}
-            >
-              更新完成时间
-            </button>
-          )}
+        <div className="habit-check-actions">
           <button
             type="button"
-            role="menuitem"
+            className={
+              'habit-record-action' + (status === 'done' ? ' is-done' : '')
+            }
+            aria-pressed={status === 'done'}
+            aria-label={checkLabel}
             disabled={busy}
-            onClick={onEdit}
+            onClick={() => onMark(nextCheckStatus(status))}
           >
-            编辑
+            {busy ? '保存中…' : status === 'done' ? '撤销打卡' : '打卡'}
           </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={busy}
-            onClick={() => onSetActive(false)}
-          >
-            暂停
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="habit-row-menu-danger"
-            disabled={busy}
-            onClick={onDelete}
-          >
-            删除
-          </button>
-        </HabitRowMenu>
+          <WorkspaceMenu label={`${habit.title}的更多操作`}>
+            {status !== 'skipped' && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                onClick={() => onMark('skipped')}
+              >
+                跳过
+              </button>
+            )}
+            {status != null && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                onClick={() => onMark(null)}
+              >
+                撤销
+              </button>
+            )}
+          </WorkspaceMenu>
+        </div>
       )}
     </article>
   );
@@ -455,9 +316,13 @@ function HabitDefinitionRow({
           <span>下次 {formatDate(nextDue)}</span>
         </span>
       </button>
-      <div className="habit-definition-actions">
+      <WorkspaceMenu label={habit.title + '的更多操作'}>
+        <button type="button" role="menuitem" disabled={busy} onClick={onEdit}>
+          编辑习惯
+        </button>
         <button
           type="button"
+          role="menuitem"
           disabled={busy}
           onClick={() => onSetActive(!habit.active)}
         >
@@ -465,13 +330,14 @@ function HabitDefinitionRow({
         </button>
         <button
           type="button"
-          className="habit-definition-delete"
+          role="menuitem"
+          className="workspace-menu-danger"
           disabled={busy}
           onClick={onDelete}
         >
-          删除
+          删除习惯
         </button>
-      </div>
+      </WorkspaceMenu>
     </article>
   );
 }
@@ -479,24 +345,18 @@ function HabitDefinitionRow({
 export default function HabitWorkspace({
   onShowTasks,
   active = true,
+  compactSidebar = false,
 }: {
   onShowTasks(): void;
   active?: boolean;
+  compactSidebar?: boolean;
 }) {
   const [savedUi] = useState(readHabitUiState);
   const [today, setToday] = useState(() => localToday());
   const todayRef = useRef(today);
   const reloadRef = useRef<(() => Promise<void>) | null>(null);
   const snapshotRequestRef = useRef(0);
-  const [visibleMonth, setVisibleMonth] = useState(() => {
-    const parsed = parseDateKey(today);
-    const now = new Date();
-    return parsed
-      ? { year: parsed.year, month: parsed.month }
-      : { year: now.getFullYear(), month: now.getMonth() + 1 };
-  });
   const [selectedDate, setSelectedDate] = useState(today);
-  const [scope, setScope] = useState<HabitScope>(savedUi.scope);
   const [categoryFilter, setCategoryFilter] = useState(savedUi.category);
   const [view, setView] = useState<HabitView>(savedUi.view);
   const [query, setQuery] = useState(savedUi.query);
@@ -504,15 +364,35 @@ export default function HabitWorkspace({
     savedUi.calendarMode,
   );
   const [calendarPanelOpen, setCalendarPanelOpen] = useState(false);
-  const [focusedDate, setFocusedDate] = useState<string | null>(null);
   const [agendaFocusId, setAgendaFocusId] = useState<string | null>(null);
-  const [snapshot, setSnapshot] = useState(EMPTY_SNAPSHOT);
+  const [loadedSnapshot, setLoadedSnapshot] = useState<{
+    data: HabitSnapshot;
+    rangeStart: string;
+    rangeEnd: string;
+    today: string;
+  } | null>(null);
+  const snapshot = loadedSnapshot?.data ?? EMPTY_SNAPSHOT;
+  const hasLoadedDate = (date: string) =>
+    loadedSnapshot != null &&
+    (date === loadedSnapshot.today ||
+      (date >= loadedSnapshot.rangeStart && date <= loadedSnapshot.rangeEnd));
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [error, setErrorMessage] = useState('');
+  const [markRetry, setMarkRetry] = useState<{
+    habitId: string;
+    date: string;
+    status: HabitOccurrenceStatus | null;
+  } | null>(null);
+  const setError = useCallback((message: string) => {
+    setErrorMessage(message);
+    setMarkRetry(null);
+  }, []);
+
   const [notice, setNotice] = useState('');
   const [draft, setDraft] = useState<HabitDraft | null>(null);
   const [draftError, setDraftError] = useState('');
   const [saving, setSaving] = useState(false);
+  const savingKeysRef = useRef(new Set<string>());
   const [savingKeys, setSavingKeys] = useState<Set<string>>(() => new Set());
   const [newCategory, setNewCategory] = useState('');
   const [savingCategory, setSavingCategory] = useState(false);
@@ -532,27 +412,46 @@ export default function HabitWorkspace({
     });
   }, []);
 
-  useSidebarCollapseShortcut(toggleSidebarCollapsed, active);
+  const sidebar = useTaskSidebarLayout(
+    compactSidebar,
+    sidebarCollapsed,
+    toggleSidebarCollapsed,
+  );
+  useSidebarCollapseShortcut(sidebar.toggle, active);
+  const selectView = (next: HabitView) => {
+    setView(next);
+    sidebar.closeOverlay();
+  };
+  const selectCategory = (id: string) => {
+    setCategoryFilter(id);
+    sidebar.closeOverlay();
+  };
+  const clearFilters = () => {
+    setQuery('');
+    setCategoryFilter('all');
+  };
 
+  const { year: calendarYear, month: calendarMonth } =
+    parseDateKey(selectedDate)!;
+  const agendaRef = useRef<HTMLElement>(null);
   const cells = useMemo(
     () =>
       calendarMode === 'week'
         ? weekGrid(selectedDate)
-        : monthGrid(visibleMonth.year, visibleMonth.month),
-    [calendarMode, selectedDate, visibleMonth],
+        : monthGrid(calendarYear, calendarMonth),
+    [calendarMode, selectedDate, calendarYear, calendarMonth],
   );
   const calendarGridRef = useRef<HTMLDivElement | null>(null);
   const calendarRowHeight = useCalendarRowHeight(
     calendarGridRef,
     cells.length / 7,
-    !loading && view === 'calendar' && !focusedDate,
+    !loading && view === 'calendar' && calendarMode === 'month',
   );
   useEffect(() => {
     try {
       sessionStorage.setItem(
         HABIT_UI_KEY,
         JSON.stringify({
-          scope,
           category: categoryFilter,
           view,
           query,
@@ -562,9 +461,10 @@ export default function HabitWorkspace({
     } catch {
       // 禁用存储时仍保留当前工作台状态。
     }
-  }, [scope, categoryFilter, view, query, calendarMode]);
-  const rangeStart = cells[0]?.date ?? today;
-  const rangeEnd = cells[cells.length - 1]?.date ?? today;
+  }, [categoryFilter, view, query, calendarMode]);
+  const validCells = cells.filter((cell) => parseDateKey(cell.date));
+  const rangeStart = validCells[0]?.date ?? today;
+  const rangeEnd = validCells.at(-1)?.date ?? today;
   const reload = useCallback(async () => {
     const requestId = ++snapshotRequestRef.current;
     try {
@@ -574,8 +474,11 @@ export default function HabitWorkspace({
         todayInRange ? Promise.resolve(null) : habitApi.snapshot(today, today),
       ]);
       if (requestId === snapshotRequestRef.current) {
-        setSnapshot(
-          todaySnapshot
+        setLoadedSnapshot({
+          rangeStart,
+          rangeEnd,
+          today,
+          data: todaySnapshot
             ? {
                 ...calendarSnapshot,
                 occurrences: [
@@ -584,7 +487,7 @@ export default function HabitWorkspace({
                 ],
               }
             : calendarSnapshot,
-        );
+        });
         setError('');
       }
     } catch (reason) {
@@ -592,7 +495,7 @@ export default function HabitWorkspace({
     } finally {
       if (requestId === snapshotRequestRef.current) setLoading(false);
     }
-  }, [rangeEnd, rangeStart, today]);
+  }, [rangeEnd, rangeStart, today, setError]);
 
   useEffect(() => {
     reloadRef.current = reload;
@@ -616,19 +519,10 @@ export default function HabitWorkspace({
 
       // 到期状态由本地日期计算；跨日只刷新快照，保留每一天独立的打卡历史。
       todayRef.current = currentDate;
-      const current = parseDateKey(currentDate);
-      const previous = parseDateKey(previousDate);
       setToday(currentDate);
       setSelectedDate((selected) =>
         selected === previousDate ? currentDate : selected,
       );
-      if (current && previous) {
-        setVisibleMonth((month) =>
-          month.year === previous.year && month.month === previous.month
-            ? { year: current.year, month: current.month }
-            : month,
-        );
-      }
       return true;
     };
 
@@ -748,78 +642,27 @@ export default function HabitWorkspace({
   const selectedDateHabits = sortHabits(
     calendarHabits.filter((habit) => hasHabitEntryOn(habit, selectedDate)),
   );
-  const focusedHabits = sortHabits(
-    focusedDate
-      ? calendarHabits.filter((habit) => hasHabitEntryOn(habit, focusedDate))
-      : [],
+  const todayPending = todayHabits.filter(
+    (habit) => !occurrencesByKey.has(occurrenceKey(habit.id, today)),
   );
-
-  const chooseDate = (date: string) => {
-    const parsed = parseDateKey(date);
-    if (!parsed) return;
-    setSelectedDate(date);
-    setVisibleMonth({ year: parsed.year, month: parsed.month });
-    setAgendaFocusId(null);
-  };
-  const openDay = (date: string) => {
+  const todayRecorded = todayHabits.filter((habit) =>
+    occurrencesByKey.has(occurrenceKey(habit.id, today)),
+  );
+  const showAgenda = (date: string, habitId: string | null = null) => {
     if (!parseDateKey(date)) return;
-    chooseDate(date);
-    setFocusedDate(date);
-  };
-  const stepFocusedDay = (delta: number) => {
-    if (!focusedDate) return;
-    const next = shiftedDateByDays(focusedDate, delta);
-    if (!parseDateKey(next)) return;
-    chooseDate(next);
-    setFocusedDate(next);
-  };
-  const closeDay = () => {
-    if (focusedDate) chooseDate(focusedDate);
-    setFocusedDate(null);
-  };
-  useEffect(() => {
-    if (!focusedDate) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (
-        event.target instanceof HTMLElement &&
-        event.target.closest('input, textarea, select')
-      ) {
-        return;
-      }
-      if (document.querySelector('[role="dialog"], [role="menu"]')) return;
-      chooseDate(focusedDate);
-      setFocusedDate(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [focusedDate]);
-
-  const showAgenda = (date: string, habitId: string | null) => {
-    const parsed = parseDateKey(date);
-    if (!parsed) return;
     setSelectedDate(date);
-    setVisibleMonth({ year: parsed.year, month: parsed.month });
     setAgendaFocusId(habitId);
     setCalendarPanelOpen(true);
   };
 
   useEffect(() => {
-    if (!agendaFocusId || view !== 'calendar') return;
-    document
-      .querySelector<HTMLElement>(
-        `[data-habit-agenda="${CSS.escape(agendaFocusId)}"]`,
+    if (!agendaFocusId || view !== 'calendar' || !calendarPanelOpen) return;
+    agendaRef.current
+      ?.querySelector<HTMLElement>(
+        '[data-habit-agenda="' + CSS.escape(agendaFocusId) + '"]',
       )
       ?.scrollIntoView({ block: 'nearest' });
-  }, [agendaFocusId, selectedDate, view, calendarPanelOpen, focusedDate]);
-
-  const movePeriod = (delta: number) => {
-    chooseDate(
-      calendarMode === 'week'
-        ? shiftedDateByDays(selectedDate, delta * 7)
-        : shiftedDateByMonth(selectedDate, delta),
-    );
-  };
+  }, [agendaFocusId, selectedDate, view, calendarPanelOpen]);
 
   const saveDraft = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -871,18 +714,33 @@ export default function HabitWorkspace({
     status: HabitOccurrenceStatus | null,
   ) => {
     const key = occurrenceKey(habit.id, dueDate);
-    if (savingKeys.has(key)) return;
-    setSavingKeys((current) => new Set(current).add(key));
+    if (
+      dueDate > today ||
+      !hasLoadedDate(dueDate) ||
+      !habit.active ||
+      !isHabitDueOn(habit, dueDate) ||
+      savingKeysRef.current.has(key)
+    )
+      return;
+    savingKeysRef.current.add(key);
+    setSavingKeys(new Set(savingKeysRef.current));
+    setError('');
     try {
       await habitApi.setOccurrence({ habitId: habit.id, dueDate, status });
+      await reloadRef.current?.();
+      setNotice(
+        status === 'done'
+          ? '已打卡「' + habit.title + '」'
+          : status === 'skipped'
+            ? '已跳过「' + habit.title + '」'
+            : '已撤销「' + habit.title + '」的记录',
+      );
     } catch (reason) {
       setError(errorText(reason));
+      setMarkRetry({ habitId: habit.id, date: dueDate, status });
     } finally {
-      setSavingKeys((current) => {
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
+      savingKeysRef.current.delete(key);
+      setSavingKeys(new Set(savingKeysRef.current));
     }
   };
 
@@ -942,13 +800,10 @@ export default function HabitWorkspace({
           snapshot.categories,
         )}
         occurrence={occurrencesByKey.get(key)}
-        canMark={date <= today && habit.active}
+        canMark={date <= today && habit.active && isHabitDueOn(habit, date)}
         busy={savingKeys.has(key)}
         targeted={agendaFocusId === habit.id && date === selectedDate}
         onMark={(status) => void markOccurrence(habit, date, status)}
-        onEdit={() => openDraftModal(habitDraft(habit))}
-        onSetActive={(active) => void setHabitActive(habit, active)}
-        onDelete={() => void deleteHabit(habit)}
       />
     );
   };
@@ -967,12 +822,58 @@ export default function HabitWorkspace({
     />
   );
 
+  const newHabit = () => {
+    const initial = habitDraft(
+      undefined,
+      view === 'calendar' && selectedDate >= today ? selectedDate : today,
+    );
+    openDraftModal({
+      ...initial,
+      categoryId: categoryFilter === 'all' ? '' : categoryFilter,
+    });
+  };
+  const navigationItems = [
+    {
+      key: 'today',
+      label: '今日打卡',
+      count: todayDue.length,
+      icon: <RailSunIcon />,
+    },
+    { key: 'calendar', label: '打卡日历', icon: <RailClockIcon /> },
+    { key: 'stats', label: '习惯统计', icon: <RailListIcon /> },
+    {
+      key: 'library',
+      label: '管理习惯',
+      count: searchedHabits.length,
+      icon: <RailFolderIcon />,
+    },
+  ] as const;
+  const categoryTitle =
+    categoryFilter === 'all'
+      ? '全部分类'
+      : (categoriesById.get(categoryFilter)?.name ?? '所选分类');
+
   return (
-    <div className="task-workspace habit-workspace">
-      {sidebarCollapsed ? (
+    <div
+      className="task-workspace habit-workspace"
+      onKeyDown={(event) => {
+        if (
+          event.key === 'Escape' &&
+          sidebar.overlay &&
+          !event.defaultPrevented &&
+          !event.currentTarget.querySelector(
+            ':popover-open, [aria-modal="true"]',
+          )
+        ) {
+          event.stopPropagation();
+          sidebar.closeOverlay();
+        }
+      }}
+    >
+      {sidebar.showRail && (
         <aside
           className="task-sidebar habit-sidebar is-collapsed"
-          id="habit-sidebar"
+          id="habit-sidebar-rail"
           aria-label="习惯导航"
         >
           <WorkspaceSidebarRail
@@ -981,27 +882,16 @@ export default function HabitWorkspace({
             expandAriaLabel="展开习惯侧栏"
             ariaControls="habit-sidebar"
             headerHeight={48}
-            onExpand={toggleSidebarCollapsed}
+            onExpand={sidebar.expand}
             sections={[
               {
-                key: 'scope',
-                items: [
-                  {
-                    key: 'today',
-                    label: `今天 (${todayDue.length})`,
-                    active: scope === 'today',
-                    icon: <RailSunIcon />,
-                    dot: todayPendingCount > 0,
-                    onClick: () => setScope('today'),
-                  },
-                  {
-                    key: 'library',
-                    label: `全部 (${searchedHabits.length})`,
-                    active: scope === 'library',
-                    icon: <RailListIcon />,
-                    onClick: () => setScope('library'),
-                  },
-                ],
+                key: 'views',
+                items: navigationItems.map((item) => ({
+                  ...item,
+                  active: view === item.key,
+                  dot: item.key === 'today' && todayPendingCount > 0,
+                  onClick: () => selectView(item.key),
+                })),
               },
               {
                 key: 'categories',
@@ -1011,13 +901,13 @@ export default function HabitWorkspace({
                     label: '全部分类',
                     active: categoryFilter === 'all',
                     icon: <RailFolderIcon />,
-                    onClick: () => setCategoryFilter('all'),
+                    onClick: () => selectCategory('all'),
                   },
                   ...snapshot.categories.map((category) => {
                     const count = snapshot.habits.filter(
                       (habit) =>
                         habit.categoryId === category.id &&
-                        (scope === 'today'
+                        (view === 'today'
                           ? habit.active && isHabitDueOn(habit, today)
                           : true) &&
                         (!term ||
@@ -1034,7 +924,7 @@ export default function HabitWorkspace({
                         shape: 'square' as const,
                         tone: 'index' as const,
                       },
-                      onClick: () => setCategoryFilter(category.id),
+                      onClick: () => selectCategory(category.id),
                     };
                   }),
                 ],
@@ -1045,14 +935,27 @@ export default function HabitWorkspace({
                 key: 'new-habit',
                 label: '新建习惯',
                 icon: <RailPlusIcon />,
-                onClick: () => openDraftModal(habitDraft()),
+                onClick: newHabit,
               },
             ]}
           />
         </aside>
-      ) : (
+      )}
+      {sidebar.overlay && (
+        <button
+          type="button"
+          className="task-sidebar-scrim"
+          tabIndex={-1}
+          aria-label="关闭习惯导航"
+          onClick={sidebar.closeOverlay}
+        />
+      )}
+      {sidebar.showSidebar && (
         <aside
-          className="task-sidebar habit-sidebar"
+          className={
+            'task-sidebar habit-sidebar' +
+            (sidebar.overlay ? ' is-overlay' : '')
+          }
           id="habit-sidebar"
           aria-label="习惯导航"
         >
@@ -1064,30 +967,30 @@ export default function HabitWorkspace({
               ariaLabel="收起习惯侧栏"
               ariaControls="habit-sidebar"
               className="task-sidebar-toggle"
-              onClick={toggleSidebarCollapsed}
+              onClick={sidebar.toggle}
             />
           </header>
-          <button
-            type="button"
-            className={`task-filter${scope === 'today' ? ' is-active' : ''}`}
-            onClick={() => setScope('today')}
-          >
-            今天 <span>{todayDue.length}</span>
-          </button>
-          <button
-            type="button"
-            className={`task-filter${scope === 'library' ? ' is-active' : ''}`}
-            onClick={() => setScope('library')}
-          >
-            全部 <span>{searchedHabits.length}</span>
-          </button>
+          {navigationItems.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={
+                'task-filter' + (view === item.key ? ' is-active' : '')
+              }
+              aria-pressed={view === item.key}
+              onClick={() => selectView(item.key)}
+            >
+              <span>{item.label}</span>
+              {'count' in item && <span>{item.count}</span>}
+            </button>
+          ))}
           <div className="habit-category-heading">
             <span className="task-section-label">分类</span>
             <button
               type="button"
               className="habit-category-reset"
               disabled={categoryFilter === 'all'}
-              onClick={() => setCategoryFilter('all')}
+              onClick={() => selectCategory('all')}
             >
               全部分类
             </button>
@@ -1101,7 +1004,7 @@ export default function HabitWorkspace({
               const count = snapshot.habits.filter(
                 (habit) =>
                   habit.categoryId === category.id &&
-                  (scope === 'today'
+                  (view === 'today'
                     ? habit.active && isHabitDueOn(habit, today)
                     : true) &&
                   (!term ||
@@ -1114,7 +1017,8 @@ export default function HabitWorkspace({
                   <button
                     type="button"
                     className={`task-filter${categoryFilter === category.id ? ' is-active' : ''}`}
-                    onClick={() => setCategoryFilter(category.id)}
+                    aria-pressed={categoryFilter === category.id}
+                    onClick={() => selectCategory(category.id)}
                   >
                     <span className="habit-category-name">
                       <span
@@ -1137,462 +1041,311 @@ export default function HabitWorkspace({
       )}
 
       <main className="task-main habit-main">
-        <header className="task-toolbar">
-          <div className="task-toolbar-heading">
-            <div
-              className="task-workspace-switch"
-              role="group"
-              aria-label="工作台"
-            >
-              <button type="button" aria-pressed="false" onClick={onShowTasks}>
-                任务
-              </button>
-              <button type="button" className="is-active" aria-pressed="true">
-                <span>习惯</span>
-                {todayPendingCount > 0 && (
-                  <span
-                    className="task-switch-badge"
-                    aria-label={`今日还有 ${todayPendingCount} 个习惯未打卡`}
-                  >
-                    {formatBadgeCount(todayPendingCount)}
-                  </span>
-                )}
-              </button>
-            </div>
-            <span className="task-toolbar-count">
-              今日 {todayDone}/{todayDue.length}
+        <WorkspaceToolbar
+          mode="habits"
+          pendingHabits={todayPendingCount}
+          onSwitch={onShowTasks}
+          query={query}
+          onQueryChange={setQuery}
+          onCreate={newHabit}
+        />
+        <div className="task-scope-bar habit-scope-bar">
+          <div className="task-scope-heading">
+            <h1>{navigationItems.find((item) => item.key === view)?.label}</h1>
+            <span>
+              {view === 'today'
+                ? [
+                    formatAgendaDay(today),
+                    categoryFilter !== 'all' ? categoryTitle : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : categoryTitle}
             </span>
           </div>
-          <div className="task-toolbar-actions">
-            <input
-              aria-label="搜索习惯"
-              placeholder="搜索习惯"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            <button
-              type="button"
-              className={view === 'list' ? 'is-active' : ''}
-              onClick={() => {
-                closeDay();
-                setView('list');
-              }}
-            >
-              清单
-            </button>
-            <button
-              type="button"
-              className={view === 'calendar' ? 'is-active' : ''}
-              onClick={() => {
-                if (view !== 'calendar') {
-                  closeDay();
-                  chooseDate(today);
-                }
-                setView('calendar');
-              }}
-            >
-              日历
-            </button>
-            <button
-              type="button"
-              className={view === 'stats' ? 'is-active' : ''}
-              onClick={() => {
-                closeDay();
-                setView('stats');
-              }}
-            >
-              统计
-            </button>
-            <button
-              type="button"
-              className="task-primary"
-              onClick={() => openDraftModal(habitDraft())}
-            >
-              新建习惯
-            </button>
-          </div>
-        </header>
+          {view === 'today' && (
+            <div className="habit-today-progress">
+              <span aria-live="polite">
+                已打卡 {todayDone} / {todayDue.length}
+              </span>
+              {todayDue.length > 0 && (
+                <progress
+                  aria-label="今日习惯打卡进度"
+                  value={todayDone}
+                  max={todayDue.length}
+                />
+              )}
+            </div>
+          )}
+        </div>
 
-        {error && (
-          <div className="task-message is-error" role="alert">
-            {error}
-            <button type="button" onClick={() => setError('')}>
-              关闭
-            </button>
-          </div>
-        )}
-        {notice && (
-          <div className="task-message" role="status">
-            {notice}
-            <button type="button" onClick={() => setNotice('')}>
-              关闭
-            </button>
-          </div>
-        )}
+        <WorkspaceNotice
+          error
+          message={error}
+          onDismiss={() => setError('')}
+          action={
+            markRetry && hasLoadedDate(markRetry.date) ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const habit = snapshot.habits.find(
+                    (item) => item.id === markRetry.habitId,
+                  );
+                  if (habit)
+                    void markOccurrence(
+                      habit,
+                      markRetry.date,
+                      markRetry.status,
+                    );
+                }}
+              >
+                重试
+              </button>
+            ) : (
+              <button type="button" onClick={() => void reload()}>
+                重试读取
+              </button>
+            )
+          }
+        />
+        <WorkspaceNotice message={notice} onDismiss={() => setNotice('')} />
 
         {loading ? (
-          <div className="task-empty">正在加载习惯…</div>
+          <div className="task-empty" role="status">
+            正在加载习惯…
+          </div>
+        ) : !loadedSnapshot ? (
+          <div className="task-empty">
+            习惯数据暂未读取。{' '}
+            <button type="button" onClick={() => void reload()}>
+              重试
+            </button>
+          </div>
         ) : view === 'stats' ? (
           <HabitStatistics
             today={today}
             categoryFilter={categoryFilter}
             habitIds={statisticsHabitIds}
             onSelectDate={(date) => {
-              showAgenda(date, null);
+              showAgenda(date);
               setView('calendar');
             }}
           />
         ) : view === 'calendar' ? (
           <section
-            className={`task-calendar habit-calendar${calendarMode === 'week' ? ' is-week' : ''}${calendarPanelOpen ? ' is-panel-open' : ''}${focusedDate ? ' is-day-focus' : ''}`}
+            className={
+              'task-calendar habit-calendar' +
+              (calendarMode === 'week' ? ' is-week' : '')
+            }
+            aria-label="习惯日历"
           >
-            <div className="task-calendar-topbar">
-              <div className="task-calendar-nav">
+            <WorkspaceCalendarNav
+              date={selectedDate}
+              today={today}
+              mode={calendarMode}
+              onDateChange={(date) => {
+                setSelectedDate(date);
+                setAgendaFocusId(null);
+              }}
+              onJumpDate={showAgenda}
+              onModeChange={setCalendarMode}
+              actions={
                 <button
                   type="button"
                   className="task-calendar-nav-button"
-                  onClick={() => movePeriod(-1)}
-                  aria-label={calendarMode === 'week' ? '上周' : '上个月'}
-                >
-                  ‹
-                </button>
-                <strong>
-                  {formatCalendarPeriod(
-                    calendarMode,
-                    visibleMonth,
-                    cells[0]?.date,
-                    cells[6]?.date,
-                  )}
-                </strong>
-                <button
-                  type="button"
-                  className="task-calendar-nav-button"
-                  onClick={() => movePeriod(1)}
-                  aria-label={calendarMode === 'week' ? '下周' : '下个月'}
-                >
-                  ›
-                </button>
-                <button
-                  type="button"
-                  className="task-calendar-nav-button"
-                  onClick={() => {
-                    chooseDate(today);
-                    if (focusedDate) setFocusedDate(today);
-                  }}
-                >
-                  今天
-                </button>
-              </div>
-              <div className="task-calendar-view-actions">
-                <div
-                  className="task-workspace-switch task-calendar-view-switch"
-                  role="group"
-                  aria-label="习惯日历范围"
-                >
-                  <button
-                    type="button"
-                    className={calendarMode === 'week' ? 'is-active' : ''}
-                    aria-pressed={calendarMode === 'week'}
-                    onClick={() => {
-                      closeDay();
-                      setCalendarMode('week');
-                    }}
-                  >
-                    周
-                  </button>
-                  <button
-                    type="button"
-                    className={calendarMode === 'month' ? 'is-active' : ''}
-                    aria-pressed={calendarMode === 'month'}
-                    onClick={() => {
-                      closeDay();
-                      setCalendarMode('month');
-                    }}
-                  >
-                    月
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  className="task-calendar-panel-toggle task-calendar-nav-button"
                   aria-expanded={calendarPanelOpen}
                   onClick={() => setCalendarPanelOpen((open) => !open)}
                 >
-                  {calendarPanelOpen ? '关闭日程' : '当天日程'}
+                  {calendarPanelOpen ? '收起当天打卡' : '查看当天打卡'}
                 </button>
-              </div>
-            </div>
+              }
+            />
             <div className="task-calendar-content">
-              {focusedDate ? (
-                <section
-                  className="task-calendar-day-focus"
-                  aria-label={`${formatAgendaHeading(focusedDate)}的习惯`}
+              <div className="task-calendar-grid-wrap">
+                <div className="task-calendar-weekdays" aria-hidden="true">
+                  {CALENDAR_WEEKDAYS.map((day) => (
+                    <div className="task-calendar-weekday" key={day}>
+                      {day}
+                    </div>
+                  ))}
+                </div>
+                <div
+                  ref={calendarGridRef}
+                  className="task-calendar-grid"
+                  role="region"
+                  aria-label="习惯日历"
+                  style={{
+                    gridTemplateRows: `repeat(${cells.length / 7}, minmax(76px, 1fr))`,
+                  }}
                 >
-                  <div className="task-calendar-day-focus-head">
-                    <button
-                      type="button"
-                      className="task-calendar-nav-button"
-                      onClick={() => stepFocusedDay(-1)}
-                      aria-label="前一天"
-                    >
-                      ‹
-                    </button>
-                    <strong className="task-calendar-day-focus-title">
-                      {formatAgendaHeading(focusedDate)} ·{' '}
-                      {focusedHabits.length} 项
-                    </strong>
-                    <div className="task-calendar-day-focus-actions">
-                      <button
-                        type="button"
-                        onClick={closeDay}
-                        aria-label={
-                          calendarMode === 'week' ? '返回周历' : '返回月历'
-                        }
+                  {cells.map((cell) => {
+                    const entries = sortHabits(
+                      calendarHabits.filter((habit) =>
+                        hasHabitEntryOn(habit, cell.date),
+                      ),
+                    );
+                    const visibleLimit = computeCalendarCellVisibleCount(
+                      calendarMode,
+                      calendarRowHeight,
+                      entries.length,
+                    );
+                    return (
+                      <div
+                        className={`task-calendar-day${calendarMode === 'month' && !cell.inMonth ? ' is-outside' : ''}${cell.date === today ? ' is-today' : ''}${cell.date === selectedDate ? ' is-selected' : ''}`}
+                        role="group"
+                        aria-label={`${cell.date}，${entries.length} 项习惯`}
+                        key={cell.date}
+                        onClick={(event) => {
+                          if (
+                            event.target instanceof Element &&
+                            !event.target.closest('button')
+                          )
+                            showAgenda(cell.date);
+                        }}
                       >
-                        返回
-                      </button>
-                      <button
-                        type="button"
-                        className="task-calendar-nav-button"
-                        onClick={() => stepFocusedDay(1)}
-                        aria-label="后一天"
-                      >
-                        ›
-                      </button>
-                    </div>
-                  </div>
-                  <div className="task-calendar-agenda-list">
-                    {focusedHabits.length ? (
-                      focusedHabits.map((habit) =>
-                        renderCheckRow(habit, focusedDate),
-                      )
-                    ) : (
-                      <div className="task-muted">这一天没有到期习惯。</div>
-                    )}
-                  </div>
-                </section>
-              ) : (
-                <>
-                  <div className="task-calendar-grid-wrap">
-                    <div className="task-calendar-weekdays" aria-hidden="true">
-                      {WEEKDAYS.map((day) => (
-                        <div className="task-calendar-weekday" key={day}>
-                          {day}
-                        </div>
-                      ))}
-                    </div>
-                    <div
-                      ref={calendarGridRef}
-                      className="task-calendar-grid"
-                      role="region"
-                      aria-label="习惯日历"
-                      style={{
-                        gridTemplateRows: `repeat(${cells.length / 7}, minmax(76px, 1fr))`,
-                      }}
-                    >
-                      {cells.map((cell) => {
-                        const entries = sortHabits(
-                          calendarHabits.filter((habit) =>
-                            hasHabitEntryOn(habit, cell.date),
-                          ),
-                        );
-                        const visibleLimit = computeCalendarCellVisibleCount(
-                          calendarMode,
-                          calendarRowHeight,
-                          entries.length,
-                        );
-                        return (
-                          <div
-                            className={`task-calendar-day${cell.inMonth ? '' : ' is-outside'}${cell.date === today ? ' is-today' : ''}${cell.date === selectedDate ? ' is-selected' : ''}`}
-                            role="group"
-                            aria-label={`${cell.date}，${entries.length} 项习惯`}
-                            key={cell.date}
-                            onClick={(event) => {
-                              if (
-                                !(event.target instanceof HTMLElement) ||
-                                !event.target.closest('button')
-                              )
-                                showAgenda(cell.date, null);
-                            }}
-                            onDoubleClick={(event) => {
-                              const target = event.target;
-                              if (
-                                !(target instanceof HTMLElement) ||
-                                target.closest('.habit-calendar-marker')
-                              ) {
-                                return;
-                              }
-                              openDay(cell.date);
+                        <div className="task-calendar-day-head">
+                          <button
+                            type="button"
+                            className="task-calendar-day-number"
+                            onClick={() => showAgenda(cell.date)}
+                            aria-label={`选择 ${cell.date}`}
+                            aria-pressed={cell.date === selectedDate}
+                            aria-current={
+                              cell.date === today ? 'date' : undefined
+                            }
+                            data-habit-date={cell.date}
+                            disabled={!parseDateKey(cell.date)}
+                            tabIndex={cell.date === selectedDate ? 0 : -1}
+                            onKeyDown={(event) => {
+                              const offset = {
+                                ArrowLeft: -1,
+                                ArrowRight: 1,
+                                ArrowUp: -7,
+                                ArrowDown: 7,
+                              }[
+                                event.key as
+                                  | 'ArrowLeft'
+                                  | 'ArrowRight'
+                                  | 'ArrowUp'
+                                  | 'ArrowDown'
+                              ];
+                              if (offset == null) return;
+                              event.preventDefault();
+                              const next = shiftedDateByDays(cell.date, offset);
+                              showAgenda(next);
+                              requestAnimationFrame(() =>
+                                calendarGridRef.current
+                                  ?.querySelector<HTMLButtonElement>(
+                                    `[data-habit-date="${next}"]`,
+                                  )
+                                  ?.focus(),
+                              );
                             }}
                           >
-                            <div className="task-calendar-day-head">
-                              <button
-                                type="button"
-                                className="task-calendar-day-number"
-                                onClick={() => showAgenda(cell.date, null)}
-                                aria-label={`选择 ${cell.date}`}
-                                aria-pressed={cell.date === selectedDate}
-                                aria-current={
-                                  cell.date === today ? 'date' : undefined
+                            {cell.day}
+                          </button>
+                        </div>
+                        <div className="task-calendar-day-items">
+                          {entries.slice(0, visibleLimit).map((habit) => {
+                            const key = occurrenceKey(habit.id, cell.date);
+                            const occurrence = occurrencesByKey.get(key);
+                            const categoryColor = habitCategoryColor(
+                              habit.categoryId,
+                              snapshot.categories,
+                            );
+                            const status = occurrence?.status;
+                            const markerTitle = `${habit.title} · ${status === 'done' ? '已完成' : status === 'skipped' ? '已跳过' : habit.active ? (cell.date > today ? '待到日期' : '待打卡') : '已暂停'}`;
+                            return (
+                              <div
+                                key={habit.id}
+                                className={`habit-calendar-marker${status ? ` is-${status}` : ''}${!habit.active ? ' is-paused' : ''}`}
+                                style={
+                                  !status && categoryColor
+                                    ? ({
+                                        '--habit-category-color': categoryColor,
+                                      } as CSSProperties)
+                                    : undefined
                                 }
-                                data-habit-date={cell.date}
-                                onKeyDown={(event) => {
-                                  const offset = {
-                                    ArrowLeft: -1,
-                                    ArrowRight: 1,
-                                    ArrowUp: -7,
-                                    ArrowDown: 7,
-                                  }[
-                                    event.key as
-                                      | 'ArrowLeft'
-                                      | 'ArrowRight'
-                                      | 'ArrowUp'
-                                      | 'ArrowDown'
-                                  ];
-                                  if (offset == null) return;
-                                  event.preventDefault();
-                                  const next = shiftedDateByDays(
-                                    cell.date,
-                                    offset,
-                                  );
-                                  chooseDate(next);
-                                  requestAnimationFrame(() =>
-                                    document
-                                      .querySelector<HTMLButtonElement>(
-                                        `[data-habit-date="${next}"]`,
-                                      )
-                                      ?.focus(),
-                                  );
-                                }}
+                                title={markerTitle}
                               >
-                                {cell.day}
-                              </button>
-                              <button
-                                type="button"
-                                className="task-calendar-day-add"
-                                onClick={() => {
-                                  chooseDate(cell.date);
-                                  openDraftModal(
-                                    habitDraft(undefined, cell.date),
-                                  );
-                                }}
-                                aria-label={`${cell.date} 新建习惯`}
-                              >
-                                +
-                              </button>
-                            </div>
-                            <div className="task-calendar-day-items">
-                              {entries.slice(0, visibleLimit).map((habit) => {
-                                const key = occurrenceKey(habit.id, cell.date);
-                                const occurrence = occurrencesByKey.get(key);
-                                const categoryColor = habitCategoryColor(
-                                  habit.categoryId,
-                                  snapshot.categories,
-                                );
-                                const canQuickCheck =
-                                  cell.date <= today && habit.active;
-                                const status = occurrence?.status;
-                                const markerTitle = `${habit.title} · ${status === 'done' ? '已完成' : status === 'skipped' ? '已跳过' : habit.active ? '待打卡' : '已暂停'}`;
-                                return (
-                                  <div
-                                    key={habit.id}
-                                    className={`habit-calendar-marker${status ? ` is-${status}` : ''}${!habit.active ? ' is-paused' : ''}`}
-                                    style={
-                                      !status && categoryColor
-                                        ? ({
-                                            '--habit-category-color':
-                                              categoryColor,
-                                          } as CSSProperties)
-                                        : undefined
-                                    }
-                                    title={markerTitle}
-                                  >
-                                    {canQuickCheck && (
-                                      <button
-                                        type="button"
-                                        className={`habit-calendar-quick-check${status ? ` is-${status}` : ''}`}
-                                        disabled={savingKeys.has(key)}
-                                        aria-pressed={status === 'done'}
-                                        aria-label={`${status === 'done' ? '撤销' : '打卡'} ${habit.title}`}
-                                        onClick={(event) => {
-                                          event.stopPropagation();
-                                          void markOccurrence(
-                                            habit,
-                                            cell.date,
-                                            nextCheckStatus(status),
-                                          );
-                                        }}
-                                      >
-                                        {status === 'done'
-                                          ? '✓'
-                                          : status === 'skipped'
-                                            ? '—'
-                                            : ''}
-                                      </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      className="habit-calendar-marker-open"
-                                      onClick={() =>
-                                        showAgenda(cell.date, habit.id)
-                                      }
-                                    >
-                                      <span>{habit.title}</span>
-                                    </button>
-                                  </div>
-                                );
-                              })}
-                              {entries.length > visibleLimit && (
                                 <button
                                   type="button"
-                                  className="task-calendar-more"
-                                  title="展开查看这一天"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    openDay(cell.date);
-                                  }}
+                                  className="habit-calendar-marker-open"
+                                  onClick={() =>
+                                    showAgenda(cell.date, habit.id)
+                                  }
                                 >
-                                  另有 {entries.length - visibleLimit} 项
+                                  {status && (
+                                    <span aria-hidden="true">
+                                      {status === 'done' ? '✓' : '–'}
+                                    </span>
+                                  )}
+                                  <span>{habit.title}</span>
                                 </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                              </div>
+                            );
+                          })}
+                          {entries.length > visibleLimit && (
+                            <button
+                              type="button"
+                              className="task-calendar-more"
+                              title="展开查看这一天"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                showAgenda(cell.date);
+                              }}
+                            >
+                              另有 {entries.length - visibleLimit} 项
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+              {calendarPanelOpen && (
+                <aside
+                  ref={agendaRef}
+                  className="task-calendar-agenda habit-agenda"
+                  aria-label="当天打卡"
+                >
+                  <div className="task-calendar-agenda-head">
+                    <strong>{formatAgendaDay(selectedDate)}</strong>
+                    <button
+                      type="button"
+                      className="task-panel-close"
+                      aria-label="关闭当天打卡"
+                      onClick={() => setCalendarPanelOpen(false)}
+                    >
+                      ×
+                    </button>
                   </div>
-                  <aside className="task-calendar-agenda habit-agenda">
-                    <div className="task-calendar-agenda-head">
-                      <strong>{formatAgendaHeading(selectedDate)}</strong>
-                    </div>
-                    <div className="task-calendar-agenda-list">
-                      {selectedDateHabits.length ? (
-                        selectedDateHabits.map((habit) =>
-                          renderCheckRow(habit, selectedDate),
-                        )
-                      ) : (
-                        <div className="task-muted">这一天没有到期习惯。</div>
-                      )}
-                    </div>
-                  </aside>
-                </>
+                  <div className="task-calendar-agenda-list">
+                    {selectedDate > today && (
+                      <p className="task-muted">
+                        可以查看计划，到了当天即可打卡。
+                      </p>
+                    )}
+                    {!hasLoadedDate(selectedDate) ? (
+                      <p className="task-muted" role="status">
+                        {error ? '当天打卡读取失败。' : '正在读取当天打卡…'}
+                      </p>
+                    ) : selectedDateHabits.length ? (
+                      selectedDateHabits.map((habit) =>
+                        renderCheckRow(habit, selectedDate),
+                      )
+                    ) : (
+                      <p className="task-muted">这一天没有计划打卡的习惯。</p>
+                    )}
+                  </div>
+                </aside>
               )}
             </div>
           </section>
         ) : (
           <section className="habit-list-view">
-            <div className="habit-list-toolbar">
-              <div className="habit-list-date">
-                <strong>{scope === 'today' ? '今天' : '全部习惯'}</strong>
-                <span>
-                  {categoryFilter === 'all'
-                    ? '全部分类'
-                    : (categoriesById.get(categoryFilter)?.name ?? '所选分类')}
-                  {scope === 'today' ? ` · ${formatAgendaHeading(today)}` : ''}
-                </span>
-              </div>
-            </div>
-            {scope === 'library' && (
+            {view === 'library' && (
               <details className="habit-category-admin">
                 <summary>管理分类</summary>
                 <div className="habit-category-admin-body">
@@ -1631,11 +1384,52 @@ export default function HabitWorkspace({
               </details>
             )}
             <div className="habit-list">
-              {scope === 'today' ? (
-                todayHabits.length ? (
-                  todayHabits.map((habit) => renderCheckRow(habit, today))
+              {view === 'today' ? (
+                !hasLoadedDate(today) ? (
+                  <div className="task-empty" role="status">
+                    {error ? '今日打卡读取失败。' : '正在读取今日打卡…'}
+                  </div>
+                ) : todayHabits.length ? (
+                  <>
+                    {todayPending.length > 0 && (
+                      <details className="habit-check-group" open>
+                        <summary>
+                          待打卡 <span>{todayPending.length}</span>
+                        </summary>
+                        {todayPending.map((habit) =>
+                          renderCheckRow(habit, today),
+                        )}
+                      </details>
+                    )}
+                    {todayRecorded.length > 0 && (
+                      <details className="habit-check-group" open>
+                        <summary>
+                          已记录 <span>{todayRecorded.length}</span>
+                        </summary>
+                        {todayRecorded.map((habit) =>
+                          renderCheckRow(habit, today),
+                        )}
+                      </details>
+                    )}
+                  </>
                 ) : (
-                  <div className="task-empty">今天没有到期的习惯。</div>
+                  <div className="task-empty">
+                    {query || categoryFilter !== 'all'
+                      ? '当前搜索或分类下没有今日习惯。'
+                      : '今天没有计划打卡的习惯。'}
+                    <button
+                      type="button"
+                      onClick={
+                        query || categoryFilter !== 'all'
+                          ? clearFilters
+                          : newHabit
+                      }
+                    >
+                      {query || categoryFilter !== 'all'
+                        ? '清除筛选'
+                        : '+ 新建习惯'}
+                    </button>
+                  </div>
                 )
               ) : libraryActive.length || libraryPaused.length ? (
                 <>
@@ -1651,7 +1445,14 @@ export default function HabitWorkspace({
                   )}
                 </>
               ) : (
-                <div className="task-empty">当前筛选下没有习惯。</div>
+                <div className="task-empty">
+                  当前范围内没有习惯。
+                  {(query || categoryFilter !== 'all') && (
+                    <button type="button" onClick={clearFilters}>
+                      清除筛选
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </section>
@@ -1712,17 +1513,21 @@ export default function HabitWorkspace({
                     ))}
                   </select>
                 </label>
-                <label>
-                  开始日期
-                  <input
-                    type="date"
-                    required
+                <div className="task-date-form-field">
+                  <span>开始日期</span>
+                  <WorkspaceDatePicker
+                    label="开始日期"
                     value={draft.startDate}
-                    onChange={(event) =>
-                      setDraft({ ...draft, startDate: event.target.value })
-                    }
+                    today={today}
+                    onChange={(date) => {
+                      if (date)
+                        setDraft(
+                          (current) =>
+                            current && { ...current, startDate: date },
+                        );
+                    }}
                   />
-                </label>
+                </div>
               </div>
               <div className="task-form-row habit-repeat-row">
                 <label>

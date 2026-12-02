@@ -103,6 +103,29 @@ export function PrimaryNavRail({
       className={`primary-nav-rail${navRailExpanded ? ' is-expanded' : ''}`}
       aria-label="主导航栏"
     >
+      <div className="primary-nav-head">
+        {navRailExpanded && (
+          <span className="primary-nav-head-title" aria-hidden="true">
+            导航
+          </span>
+        )}
+        <button
+          type="button"
+          className="primary-nav-collapse-btn"
+          aria-expanded={navRailExpanded}
+          aria-label={navRailExpanded ? '收起导航栏' : '展开导航栏'}
+          data-tooltip={navRailExpanded ? '收起导航栏' : '展开导航栏'}
+          title={
+            navRailExpanded
+              ? '收起为 52px 极简图标栏'
+              : '展开显示图标与文字（176px）'
+          }
+          onClick={toggleNavRail}
+        >
+          <RailToggleIcon expanded={navRailExpanded} size={15} />
+        </button>
+      </div>
+
       <nav className="primary-nav-groups" aria-label="工作区">
         {WORKSPACE_NAV_GROUPS.map((group, groupIndex) => {
           const items = WORKSPACE_NAV_ENTRIES.filter(
@@ -270,27 +293,6 @@ export function PrimaryNavRail({
           </span>
           {navRailExpanded && (
             <span className="primary-nav-label">模型设置</span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          className="primary-nav-util-btn primary-nav-collapse-btn"
-          aria-expanded={navRailExpanded}
-          aria-label={navRailExpanded ? '收起导航栏' : '展开导航栏'}
-          data-tooltip={navRailExpanded ? '收起导航栏' : '展开导航栏'}
-          title={
-            navRailExpanded
-              ? '收起为 52px 极简图标栏'
-              : '展开显示图标与文字（176px）'
-          }
-          onClick={toggleNavRail}
-        >
-          <span className="primary-nav-icon">
-            <RailToggleIcon expanded={navRailExpanded} />
-          </span>
-          {navRailExpanded && (
-            <span className="primary-nav-label">收起导轨</span>
           )}
         </button>
       </div>
