@@ -274,6 +274,13 @@ export const TERMINAL_SLASH_COMMANDS: TerminalSlashCommandSpec[] = [
     hint: '/code python 验证快速傅里叶变换示例',
   },
   {
+    id: 'dev',
+    command: '/dev',
+    title: '开发现场',
+    description: '使用本机模型分析开发工作台的代码、Git 和运行记录',
+    hint: '/dev 分析当前调用热点',
+  },
+  {
     id: 'exec',
     command: '/exec',
     title: '协同同屏终端窗格执行与诊断',
@@ -316,6 +323,13 @@ export const TERMINAL_SLASH_COMMANDS: TerminalSlashCommandSpec[] = [
 ];
 
 export const TERMINAL_RESOURCE_MENTIONS: TerminalMentionSpec[] = [
+  {
+    id: 'dev',
+    token: '#dev',
+    label: '开发工作台',
+    description: '读取当前项目和选中运行记录',
+    category: 'pane',
+  },
   {
     id: 'book',
     token: '#book',

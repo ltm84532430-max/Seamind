@@ -1,3 +1,11 @@
+import { agentToolDefinitionsFor } from '../agent/tools/registry';
+import { createDevelopmentEvidence } from '../development/development-evidence';
+import { readDevelopmentContext } from '../development/development-context';
+import {
+  DEVELOPMENT_ANALYSIS_RULES,
+  isDevelopmentPrompt,
+  readDevelopmentProvider,
+} from '../development/local-development-provider';
 import {
   forwardRef,
   useCallback,
@@ -251,6 +259,7 @@ export const TerminalAgentView = forwardRef<
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
   const apiHistoryRef = useRef(apiHistory);
+  const developmentHistory = useRef<AgentChatMessage[]>([]);
   apiHistoryRef.current = apiHistory;
   const activeRunRef = useRef<{
     turnId: string;
@@ -849,6 +858,7 @@ export const TerminalAgentView = forwardRef<
       if (parsed.slashCommand === '/clear') {
         setTurns([]);
         setApiHistory([]);
+        developmentHistory.current = [];
         setShowScrollBottom(false);
         return;
       }
@@ -967,15 +977,31 @@ export const TerminalAgentView = forwardRef<
         return;
       }
 
+      const development = isDevelopmentPrompt(
+        bridge?.workspaceContext?.targetWorkspace,
+        rawText,
+      );
+      const developmentSnapshot = development ? readDevelopmentContext() : null;
+      const localProvider = development
+        ? readDevelopmentProvider(engineConfig)
+        : null;
+      if (localProvider && !localProvider.model) {
+        appendLocalSystemTurn(
+          rawText,
+          '请在开发工作台「本地 AI」填写模型地址和模型名，再运行开发分析。',
+        );
+        return;
+      }
       stickToBottomRef.current = true;
       setShowScrollBottom(false);
       setIsBusy(true);
       onStatusChange?.('starting', 'Agent 执行中');
       const turnStartedAt = Date.now();
       const turnId = `turn-${turnStartedAt}-${Math.random().toString(36).slice(2, 6)}`;
-      const cliEngine = engineConfig.mode.startsWith('cli:')
-        ? (engineConfig.mode.slice(4) as CliEngineId)
-        : null;
+      const cliEngine =
+        !localProvider && engineConfig.mode.startsWith('cli:')
+          ? (engineConfig.mode.slice(4) as CliEngineId)
+          : null;
       const selectedCliModel = cliEngine
         ? cliModelsByEngine[cliEngine]?.trim() || ''
         : '';
@@ -983,13 +1009,16 @@ export const TerminalAgentView = forwardRef<
       const abortController = cliEngine ? undefined : new AbortController();
       activeRunRef.current = { turnId, cliRunId: runId, abortController };
 
-      const engineLabel = cliEngine
+      const configuredEngineLabel = cliEngine
         ? selectedCliModel
           ? `CLI · ${cliEngine.toUpperCase()} · ${selectedCliModel}`
           : `CLI · ${cliEngine.toUpperCase()}`
         : engineConfig.mode === 'hybrid'
           ? `HYBRID · ${engineConfig.model}`
           : `API · ${engineConfig.model}`;
+      const engineLabel = localProvider
+        ? `本地 · ${localProvider.model}`
+        : configuredEngineLabel;
 
       setTurns((prev) => [
         ...prev,
@@ -997,7 +1026,7 @@ export const TerminalAgentView = forwardRef<
           id: turnId,
           userText: rawText,
           engineLabel,
-          engineMode: engineConfig.mode,
+          engineMode: localProvider ? 'local' : engineConfig.mode,
           status: 'running',
           attachedContexts: [],
           blocks: [],
@@ -1008,12 +1037,12 @@ export const TerminalAgentView = forwardRef<
       ]);
 
       try {
-        const { contextLines, summaryLabels } = await resolveMentionEnvelopes(
-          parsed.mentions,
-        );
+        const { contextLines, summaryLabels } = localProvider
+          ? { contextLines: [], summaryLabels: ['开发工作台'] }
+          : await resolveMentionEnvelopes(parsed.mentions);
         if (cancelledTurnsRef.current.has(turnId)) return;
 
-        const blockContext = analysisContext?.();
+        const blockContext = localProvider ? null : analysisContext?.();
         if (blockContext) {
           contextLines.unshift(`[当前分析区块]\n${blockContext}`);
           summaryLabels.unshift('当前分析区块');
@@ -1216,8 +1245,10 @@ export const TerminalAgentView = forwardRef<
         const sessionRes = await runAgentSession({
           profile: agentProfiles['terminal-agent'],
           prompt: rawText,
-          history: apiHistoryRef.current,
-          provider: {
+          history: localProvider
+            ? developmentHistory.current
+            : apiHistoryRef.current,
+          provider: localProvider ?? {
             baseUrl: engineConfig.baseUrl,
             model: engineConfig.model,
             providerId:
@@ -1225,10 +1256,21 @@ export const TerminalAgentView = forwardRef<
                 ? engineConfig.presetId
                 : undefined,
           },
-          capabilities: effectiveCaps,
+          capabilities: localProvider
+            ? {
+                ...effectiveCaps,
+                readDevelopment: createDevelopmentEvidence(
+                  () => developmentSnapshot,
+                ),
+              }
+            : effectiveCaps,
           contextMessages: contextMsgs,
-          customTools: baseTools,
-          systemPromptOverride,
+          customTools: localProvider
+            ? agentToolDefinitionsFor('development')
+            : baseTools,
+          systemPromptOverride: localProvider
+            ? DEVELOPMENT_ANALYSIS_RULES
+            : systemPromptOverride,
           signal: abortController?.signal,
           onEvent: (event: AgentCallEvent) => {
             if (cancelledTurnsRef.current.has(turnId)) return;
@@ -1244,7 +1286,8 @@ export const TerminalAgentView = forwardRef<
 
         if (cancelledTurnsRef.current.has(turnId)) return;
 
-        setApiHistory(sessionRes.history);
+        if (localProvider) developmentHistory.current = sessionRes.history;
+        else setApiHistory(sessionRes.history);
 
         const terminalPause = sessionRes.pause?.terminalCommandProposal;
         const knowledgeDocPause = sessionRes.pause?.knowledgeDocumentProposal;

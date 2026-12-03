@@ -25,9 +25,13 @@ import {
 } from '../src/terminal/logic-graph';
 import {
   CODELAB_COLLECTION_STORAGE_KEY,
+  buildNotebookRenderItems,
   deleteCodeLabFile,
   loadCodeLabCollection,
+  parseIpynbJson,
+  serializeIpynbJson,
   upsertCodeLabFile,
+  type CodeLabCell,
 } from '../src/terminal/terminal-codelab-model';
 
 const memoryStore = new Map<string, string>();
@@ -123,6 +127,96 @@ describe('Code Logic Graph — Adaptive Right Dock Host Priority', () => {
 });
 
 describe('Code Logic Graph — L0 Multi-Language Static Analyzer & Cross-Cell Bus', () => {
+  it('round-trips a composite notebook and maps result reads to the preceding SQL cell', () => {
+    const cells: CodeLabCell[] = [
+      {
+        id: 'steps',
+        kind: 'markdown',
+        language: 'python',
+        source: '## 数据准备',
+      },
+      {
+        id: 'query',
+        kind: 'code',
+        language: 'sql',
+        source: 'SELECT * FROM sales;',
+        sqlResultVar: 'result',
+        sqlConnectionId: 'warehouse',
+        sqlAttachDbIds: ['local'],
+        sqlPageSize: 100,
+      },
+      {
+        id: 'chart',
+        kind: 'code',
+        language: 'python',
+        source: 'data = sm_load("result")\nprint(len(data))',
+      },
+      {
+        id: 'future',
+        kind: 'code',
+        language: 'sql',
+        source: 'SELECT * FROM archive;',
+        sqlResultVar: 'result',
+      },
+    ].map((cell): CodeLabCell => ({
+      ...cell,
+      kind: cell.kind as CodeLabCell['kind'],
+      language: cell.language as CodeLabCell['language'],
+      status: 'idle',
+      stdinInput: '',
+      executionCount: null,
+      outputs: [],
+      groupId: 'analysis',
+      groupTitle: 'SQL 到 Python',
+    }));
+    const copy = serializeIpynbJson(cells, 'python', '数据库分析', {
+      sourceOnly: true,
+    });
+    const restored = parseIpynbJson(copy, { sourceOnly: true });
+    expect(restored.cells.map((cell) => cell.source)).toEqual(
+      cells.map((cell) => cell.source),
+    );
+    expect(restored.cells[1]).toMatchObject({
+      sqlConnectionId: 'warehouse',
+      sqlAttachDbIds: ['local'],
+      sqlPageSize: 100,
+      sqlResultVar: 'result',
+    });
+    expect(buildNotebookRenderItems(restored.cells)).toMatchObject([
+      {
+        kind: 'group',
+        groupId: 'analysis',
+        title: 'SQL 到 Python',
+        cells: Array.from({ length: 4 }, (_, index) => ({ index })),
+      },
+    ]);
+
+    const graph = buildStaticCodeLogicGraph({
+      ownerKind: 'file',
+      ownerId: 'notebook',
+      title: restored.title,
+      cells: restored.cells,
+      scope: 'group',
+      scopeGroupId: 'analysis',
+    });
+    const transfers = graph.edges.filter(
+      (edge) =>
+        edge.kind === 'bus_transfer' &&
+        edge.label === 'result' &&
+        graph.nodes.find((node) => node.id === edge.targetNodeId)?.language ===
+          'python',
+    );
+    expect(transfers).toHaveLength(1);
+    expect(
+      graph.nodes.find((node) => node.id === transfers[0].sourceNodeId)?.anchor
+        .cellIndex,
+    ).toBe(2);
+    expect(
+      graph.nodes.find((node) => node.id === transfers[0].targetNodeId)?.anchor
+        .cellIndex,
+    ).toBe(3);
+  });
+
   it('parses SQL CTE + Window + JOIN query with exact line spans and shared bus export', () => {
     const cells: CodeLogicAnchorCellInput[] = [
       {

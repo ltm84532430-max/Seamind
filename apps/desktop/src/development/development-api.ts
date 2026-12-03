@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { NotebookPerformanceReport } from '../terminal/codelab-performance';
 
 export type TraceTool = 'viztracer' | 'appmap';
+export type DevelopmentRunTool = TraceTool | 'notebook' | 'jaeger' | 'otlp';
 
 export type DevelopmentSource =
   | { kind: 'file'; root: string; path: string }
@@ -27,7 +29,7 @@ export interface DevelopmentListing {
 export interface DevelopmentRun {
   id: string;
   title: string;
-  tool: TraceTool;
+  tool: DevelopmentRunTool;
   toolVersion: string | null;
   startedAt: number;
   durationMs: number | null;
@@ -70,6 +72,8 @@ export const developmentApi = {
     invoke<DevelopmentRun>('development_import_report', { path }),
   readRun: (id: string) =>
     invoke<DevelopmentRunDetails>('development_read_run', { id }),
+  saveNotebookRun: (report: NotebookPerformanceReport) =>
+    invoke<DevelopmentRun>('development_save_notebook_run', { report }),
   record: (request: {
     tool: TraceTool;
     source: DevelopmentSource;

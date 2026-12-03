@@ -20,6 +20,9 @@ const RECORD_LIMIT: Duration = Duration::from_secs(90);
 pub enum DevelopmentTraceTool {
     VizTracer,
     AppMap,
+    Notebook,
+    Jaeger,
+    Otlp,
 }
 
 impl DevelopmentTraceTool {
@@ -27,6 +30,9 @@ impl DevelopmentTraceTool {
         match self {
             Self::VizTracer => "viztracer",
             Self::AppMap => "appmap",
+            Self::Notebook => "notebook",
+            Self::Jaeger => "jaeger",
+            Self::Otlp => "otlp",
         }
     }
 }
@@ -84,6 +90,11 @@ fn save_run(directory: &Path, run: &DevelopmentRun) -> Result<(), String> {
 fn parse_report(raw: &str) -> Result<(DevelopmentTraceTool, Value), String> {
     let report: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
         .map_err(|err| format!("报告 JSON 无效：{err}"))?;
+    if report.get("notebookProfileVersion").and_then(Value::as_u64) == Some(1)
+        && report.get("cells").is_some_and(Value::is_array)
+    {
+        return Ok((DevelopmentTraceTool::Notebook, report));
+    }
     if report.get("traceEvents").is_some_and(Value::is_array) || report.is_array() {
         return Ok((DevelopmentTraceTool::VizTracer, report));
     }
@@ -92,7 +103,71 @@ fn parse_report(raw: &str) -> Result<(DevelopmentTraceTool, Value), String> {
     {
         return Ok((DevelopmentTraceTool::AppMap, report));
     }
-    Err("未识别的报告。请选择 VizTracer 的 JSON 记录或 AppMap 的 .appmap.json 文件。".into())
+    if report.get("resourceSpans").is_some_and(Value::is_array) {
+        return Ok((DevelopmentTraceTool::Otlp, report));
+    }
+    if report.get("spans").is_some_and(Value::is_array)
+        || report.get("data").and_then(Value::as_array).is_some_and(|items| {
+            items.iter().any(|item| item.get("spans").is_some_and(Value::is_array))
+        })
+    {
+        return Ok((DevelopmentTraceTool::Jaeger, report));
+    }
+    Err("未识别的报告。支持 VizTracer、AppMap、Jaeger 和 OTLP JSON。".into())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NotebookReportHeader {
+    notebook_profile_version: u32,
+    title: String,
+    started_at: i64,
+    duration_ms: f64,
+    status: String,
+}
+
+#[tauri::command]
+pub async fn development_save_notebook_run(app: AppHandle, report: Value) -> Result<DevelopmentRun, String> {
+    let root = runs_root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || save_notebook_run(&root, report))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+fn save_notebook_run(root: &Path, report: Value) -> Result<DevelopmentRun, String> {
+    let header: NotebookReportHeader = serde_json::from_value(report.clone())
+        .map_err(|err| format!("实验本录制格式无效：{err}"))?;
+    if header.notebook_profile_version != 1
+        || !matches!(header.status.as_str(), "success" | "failed" | "interrupted")
+        || header.duration_ms < 0.0
+        || !report.get("cells").is_some_and(Value::is_array)
+    {
+        return Err("实验本录制格式无效。".into());
+    }
+    let data = serde_json::to_vec(&report).map_err(|err| err.to_string())?;
+    if data.len() as u64 > MAX_REPORT {
+        return Err("实验本录制超过报告大小上限。".into());
+    }
+    let run = DevelopmentRun {
+        id: Uuid::new_v4().to_string(),
+        title: header.title.chars().take(240).collect(),
+        tool: DevelopmentTraceTool::Notebook,
+        tool_version: None,
+        started_at: header.started_at,
+        duration_ms: Some(header.duration_ms.round() as u128),
+        exit_code: None,
+        status: header.status,
+        has_report: true,
+        source_path: None,
+        source_root: None,
+        source_hash: None,
+        note: None,
+    };
+    let directory = root.join(&run.id);
+    fs::create_dir(&directory).map_err(|err| err.to_string())?;
+    fs::write(directory.join("report.json"), data).map_err(|err| err.to_string())?;
+    save_run(&directory, &run)?;
+    Ok(run)
 }
 
 #[tauri::command]
@@ -292,6 +367,9 @@ pub async fn development_record(
 }
 
 fn record(root: &Path, request: DevelopmentRecordRequest) -> Result<DevelopmentRun, String> {
+    if !matches!(request.tool, DevelopmentTraceTool::VizTracer | DevelopmentTraceTool::AppMap) {
+        return Err("脚本录制支持 VizTracer 和 AppMap。".into());
+    }
     if request.args.len() > 80
         || request
             .args
@@ -339,6 +417,7 @@ fn record(root: &Path, request: DevelopmentRecordRequest) -> Result<DevelopmentR
         .arg(path_text(&report))
         .args(request.args)
         .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUTF8", "1")
         .env(
             "APPMAP",
             if matches!(request.tool, DevelopmentTraceTool::AppMap) {
@@ -469,6 +548,22 @@ mod tests {
             Ok((DevelopmentTraceTool::AppMap, _))
         ));
         assert!(parse_report(r#"{"events":[]}"#).is_err());
+        assert!(matches!(parse_report(r#"{"data":[{"spans":[]}]}"#), Ok((DevelopmentTraceTool::Jaeger, _))));
+        assert!(matches!(parse_report(r#"{"resourceSpans":[]}"#), Ok((DevelopmentTraceTool::Otlp, _))));
+    }
+
+    #[test]
+    fn notebook_timing_report_round_trips_in_run_history() {
+        let fixture = Fixture::new();
+        let report = json!({ "notebookProfileVersion": 1, "title": "实验本", "startedAt": 42,
+            "durationMs": 29.7, "status": "failed", "cells": [{ "index": 1, "durationMs": 28.0 }] });
+        let run = save_notebook_run(&fixture.0, report.clone()).unwrap();
+        let dir = fixture.0.join(&run.id);
+        let read: DevelopmentRun = serde_json::from_slice(&fs::read(dir.join("metadata.json")).unwrap()).unwrap();
+        assert!(matches!(read.tool, DevelopmentTraceTool::Notebook));
+        assert_eq!(read.status, "failed");
+        assert_eq!(read.duration_ms, Some(30));
+        assert_eq!(parse_report(&fs::read_to_string(dir.join("report.json")).unwrap()).unwrap().1, report);
     }
 
     #[test]

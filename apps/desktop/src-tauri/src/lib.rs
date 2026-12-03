@@ -236,6 +236,17 @@ pub fn run() {
             development::development_import_report,
             development::development_read_run,
             development::development_record,
+            development::development_save_notebook_run,
+            development::development_git_history,
+            development::development_git_commit,
+            development::development_graph_status,
+            development::development_graph_index,
+            development::development_graph_cancel,
+            development::development_graph_slice,
+            development::development_graph_search,
+            development::development_graph_details,
+            development::development_graph_link,
+            development::development_graph_overlay,
             terminal::terminal_detect_shells,
             terminal::terminal_list_wsl_distros,
             terminal::terminal_terminate_wsl_distro,
@@ -998,11 +1009,14 @@ pub(crate) fn load_stored_api_key() -> Result<String, String> {
     }
 }
 
-fn chat_completion_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+fn chat_completion_client(local_only: bool) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(90))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
+        .redirect(reqwest::redirect::Policy::none());
+    if local_only {
+        builder = builder.no_proxy().resolve("localhost", "127.0.0.1:0".parse().expect("valid loopback address"));
+    }
+    builder.build()
         .map_err(|_| "无法初始化 AI 网络连接。".to_string())
 }
 
@@ -1091,6 +1105,7 @@ async fn post_chat_completion(
         response_format,
         faults,
         None,
+        false,
     )
     .await
 }
@@ -1103,10 +1118,14 @@ async fn post_chat_completion_for_provider(
     response_format: Option<serde_json::Value>,
     faults: CompletionFaults,
     provider_id: Option<&str>,
+    local_only: bool,
 ) -> Result<serde_json::Value, String> {
     let url = completion_url(base_url)?;
-    let api_key = load_provider_api_key_or_loopback(&url, provider_id)?;
-    let client = chat_completion_client()?;
+    if local_only && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]" | "::1")) {
+        return Err("开发工作台本地分析仅连接本机模型服务。".to_string());
+    }
+    let api_key = if local_only { "local-no-key".to_owned() } else { load_provider_api_key_or_loopback(&url, provider_id)? };
+    let client = chat_completion_client(local_only)?;
     let mut request_body = serde_json::json!({
         "model": model,
         "stream": false,
@@ -1140,6 +1159,47 @@ async fn post_chat_completion_for_provider(
     )
     .await?;
     serde_json::from_slice(&response_bytes).map_err(|_| faults.invalid_json.to_string())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn local_development_completion_stays_on_loopback() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let outside = post_chat_completion_for_provider(
+        "https://example.test/v1", "fixture", serde_json::json!([]), None, None, AGENT_FAULTS, None, true,
+    ).await.unwrap_err();
+    assert!(outside.contains("本机模型服务"));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut connection, _) = listener.accept().await.unwrap();
+        let mut incoming = Vec::new();
+        let mut chunk = [0_u8; 2048];
+        let (headers, body_at) = loop {
+            let count = connection.read(&mut chunk).await.unwrap();
+            assert!(count > 0);
+            incoming.extend_from_slice(&chunk[..count]);
+            if let Some(offset) = incoming.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+                break (String::from_utf8_lossy(&incoming[..offset]).to_ascii_lowercase(), offset + 4);
+            }
+            assert!(incoming.len() < 16384);
+        };
+        assert!(headers.starts_with("post /v1/chat/completions"));
+        assert!(headers.contains("authorization: bearer local-no-key"));
+        let size = headers.lines().find_map(|line| line.strip_prefix("content-length:")?.trim().parse::<usize>().ok()).unwrap();
+        while incoming.len() < body_at + size {
+            let count = connection.read(&mut chunk).await.unwrap();
+            assert!(count > 0);
+            incoming.extend_from_slice(&chunk[..count]);
+        }
+        connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"ok\":true}").await.unwrap();
+    });
+    let inside = post_chat_completion_for_provider(
+        &format!("http://localhost:{port}/v1"), "fixture", serde_json::json!([]), None, None, AGENT_FAULTS, None, true,
+    ).await.unwrap();
+    assert_eq!(inside, serde_json::json!({ "ok": true }));
+    server.await.unwrap();
 }
 
 pub(crate) async fn request_formatted_chat_completion(
@@ -1212,6 +1272,7 @@ async fn agent_completion(
     tools: Vec<serde_json::Value>,
     provider_id: Option<String>,
     request_id: Option<String>,
+    local_only: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let model = model.trim();
     if model.is_empty() || model.len() > 200 {
@@ -1293,6 +1354,14 @@ async fn agent_completion(
         "terminal_read_pane",
         "terminal_send_command",
         "cli_delegate",
+        "development_context",
+        "development_search",
+        "development_inspect",
+        "development_source",
+        "development_git",
+        "development_runs",
+        "development_trace",
+        "development_compare",
     ];
     let mut tool_names = Vec::with_capacity(tools.len());
     for tool in &tools {
@@ -1302,6 +1371,9 @@ async fn agent_completion(
             .ok_or_else(|| "AI 工具定义缺少名称。".to_string())?;
         if !allowed_tools.contains(&name) || tool_names.iter().any(|existing| *existing == name) {
             return Err("AI 工具清单包含未注册或重复的工具。".to_string());
+        }
+        if name.starts_with("development_") && local_only != Some(true) {
+            return Err("开发工作台工具仅可通过本机模型使用。".to_string());
         }
         tool_names.push(name);
     }
@@ -1324,6 +1396,7 @@ async fn agent_completion(
         None,
         AGENT_FAULTS,
         provider_id.as_deref(),
+        local_only.unwrap_or(false),
     );
 
     let body = if let Some(req_id) = clean_request_id {

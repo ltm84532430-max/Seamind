@@ -115,11 +115,20 @@ import type {
   CodeLabCellExecutionRecord,
   CodeLabDeleteCellRequest,
   CodeLabLiveNotebookSnapshot,
+  CodeLabSourceNotebook,
+  CodeLabProfileRequest,
   CodeLabMutationResult,
   CodeLabPushCellRequest,
   CodeLabRunCellRequest,
   CodeLabUpdateCellRequest,
 } from './codelab-live-bridge';
+import {
+  notebookError,
+  type NotebookCellTiming,
+  type NotebookExecutionContext,
+  type NotebookPerformanceReport,
+  type PythonCellProfile,
+} from './codelab-performance';
 import {
   buildCodeLabAppearanceCssVars,
   useCodeLabAppearance,
@@ -163,6 +172,11 @@ export interface TerminalCodeLabViewHandle {
   getActiveFileId: () => string | null;
   getNotebookTitle: () => string;
   getLiveNotebookSnapshot: () => CodeLabLiveNotebookSnapshot;
+  getSourceNotebook: () => CodeLabSourceNotebook;
+  profileNotebook: (
+    request: CodeLabProfileRequest,
+  ) => Promise<NotebookPerformanceReport>;
+  stopNotebookProfile: () => boolean;
   agentPushCell: (
     request: CodeLabPushCellRequest,
   ) => Promise<CodeLabMutationResult>;
@@ -182,6 +196,7 @@ export interface TerminalCodeLabViewHandle {
 
 interface TerminalCodeLabViewProps {
   tab: TerminalTab;
+  initialProfileNotebook?: CodeLabSourceNotebook;
   theme: Theme;
   active: boolean;
   standalone?: boolean;
@@ -285,6 +300,7 @@ export const TerminalCodeLabView = forwardRef<
 >(function TerminalCodeLabView(
   {
     tab,
+    initialProfileNotebook,
     theme,
     active,
     standalone = false,
@@ -332,11 +348,21 @@ export const TerminalCodeLabView = forwardRef<
     [draftKey, tab.labFileId],
   );
   const [language, setLanguage] = useState<TerminalCodeLabLanguage>(
-    initialDraft?.language ?? initialFile?.language ?? initialLang,
+    initialDraft?.language ??
+      initialProfileNotebook?.language ??
+      initialFile?.language ??
+      initialLang,
   );
   const [cells, setCells] = useState<CodeLabCell[]>(() =>
-    initialDraft?.cells.length || initialFile?.cells.length
-      ? (initialDraft?.cells ?? initialFile?.cells ?? []).map((cell) => ({
+    initialDraft?.cells.length ||
+    initialProfileNotebook ||
+    initialFile?.cells.length
+      ? (
+          initialDraft?.cells ??
+          initialProfileNotebook?.cells ??
+          initialFile?.cells ??
+          []
+        ).map((cell) => ({
           ...cell,
           id: cell.id || makeCodeLabCellId(),
         }))
@@ -351,6 +377,7 @@ export const TerminalCodeLabView = forwardRef<
   const [activeFileTitle, setActiveFileTitle] = useState<string>(() => {
     return (
       initialDraft?.title ??
+      initialProfileNotebook?.title ??
       initialFile?.title ??
       (initialLang === 'c'
         ? 'C 语言步进实验.c'
@@ -392,6 +419,7 @@ export const TerminalCodeLabView = forwardRef<
   const [prologueSource, setPrologueSource] = useState(
     () =>
       initialDraft?.prologueSource ??
+      initialProfileNotebook?.prologueSource ??
       initialFile?.prologueSource ??
       (language === 'cpp' ? DEFAULT_CPP_PROLOGUE : DEFAULT_C_PROLOGUE),
   );
@@ -484,18 +512,43 @@ export const TerminalCodeLabView = forwardRef<
   >(() => loadDataLabConnections());
   const pythonEnvs = pythonEnvsProp ?? localPythonEnvs;
   const rEnvs = rEnvsProp ?? localREnvs;
-  const effectiveMountedFiles = mountedFilesProp ?? localMountedFiles;
+  const boundContext = initialProfileNotebook?.executionContext;
+  const recordedContext = boundContext ?? initialFile?.executionContext;
+  const executionCwd = recordedContext?.cwd || tab.cwd || '';
+  const executionSessionId = initialProfileNotebook ? tab.id : 'default';
+  const availableMountedFiles = mountedFilesProp ?? localMountedFiles;
+  const effectiveMountedFiles = useMemo(
+    () =>
+      boundContext
+        ? availableMountedFiles.filter((file) =>
+            boundContext.mountedFiles.some(
+              (entry) =>
+                entry.alias === file.alias &&
+                entry.path === file.path &&
+                entry.format === file.format,
+            ),
+          )
+        : availableMountedFiles,
+    [availableMountedFiles, boundContext],
+  );
   const effectiveDbConnections = dbConnectionsProp ?? localDbConnections;
 
   const [selectedPyRuntime, setSelectedPyRuntime] = useState<string>(
     () =>
+      recordedContext?.python ||
       preferredPythonRuntime ||
       loadDataLabBaseProfile().pythonPath ||
       'pyodide',
   );
   const [selectedRRuntime, setSelectedRRuntime] = useState<string>(
-    () => preferredRRuntime || loadDataLabBaseProfile().rscriptPath || '',
+    () =>
+      recordedContext?.r ||
+      preferredRRuntime ||
+      loadDataLabBaseProfile().rscriptPath ||
+      '',
   );
+  const profilingRef = useRef(false);
+  const activeCellRunsRef = useRef(0);
   const [localKernelId, setLocalKernelId] = useState<string | null>(null);
   const [localKernelStarting, setLocalKernelStarting] = useState(false);
   const [localKernelStartError, setLocalKernelStartError] = useState('');
@@ -508,6 +561,7 @@ export const TerminalCodeLabView = forwardRef<
 
   useEffect(() => {
     if (
+      boundContext ||
       !preferredPythonRuntime ||
       preferredPythonRuntime === lastPreferredPyRuntimeRef.current
     )
@@ -528,16 +582,46 @@ export const TerminalCodeLabView = forwardRef<
       }
       setSelectedPyRuntime(preferredPythonRuntime);
     }
-  }, [preferredPythonRuntime, selectedPyRuntime]);
+  }, [boundContext, preferredPythonRuntime, selectedPyRuntime]);
 
   useEffect(() => {
     if (
+      !recordedContext &&
       preferredRRuntime !== undefined &&
       preferredRRuntime !== selectedRRuntime
     ) {
       setSelectedRRuntime(preferredRRuntime);
     }
-  }, [preferredRRuntime, selectedRRuntime]);
+  }, [preferredRRuntime, recordedContext, selectedRRuntime]);
+
+  const readExecutionContext = useCallback(
+    (): NotebookExecutionContext => ({
+      python: selectedPyRuntime,
+      r: selectedRRuntime,
+      cwd: executionCwd,
+      defaultConnectionId: boundContext
+        ? boundContext.defaultConnectionId
+        : loadDataLabBaseProfile().defaultConnectionId || null,
+      connections: effectiveDbConnections.map(({ id, name, dbType }) => ({
+        id,
+        name,
+        dbType,
+      })),
+      mountedFiles: effectiveMountedFiles.map(({ alias, path, format }) => ({
+        alias,
+        path,
+        format,
+      })),
+    }),
+    [
+      boundContext,
+      effectiveDbConnections,
+      effectiveMountedFiles,
+      executionCwd,
+      selectedPyRuntime,
+      selectedRRuntime,
+    ],
+  );
 
   useEffect(() => {
     if (!selectedRRuntime && rEnvs.length > 0) {
@@ -917,6 +1001,7 @@ export const TerminalCodeLabView = forwardRef<
         folder: activeFileFolder || '未归类代码',
         language,
         cells: liveCells,
+        executionContext: readExecutionContext(),
         prologueSource:
           language === 'c' || language === 'cpp' ? prologueSource : undefined,
         tags: [
@@ -987,6 +1072,7 @@ export const TerminalCodeLabView = forwardRef<
       getCellsWithLiveSources,
       language,
       prologueSource,
+      readExecutionContext,
       showTempNotice,
     ],
   );
@@ -1206,7 +1292,7 @@ export const TerminalCodeLabView = forwardRef<
       const baseProf = loadDataLabBaseProfile();
       await terminalApi
         .syncDataBusContext({
-          sessionId: 'default',
+          sessionId: executionSessionId,
           mountedFiles: effectiveMountedFiles.map((f) => ({
             alias: f.alias,
             path: f.path,
@@ -1230,13 +1316,15 @@ export const TerminalCodeLabView = forwardRef<
               ? baseProf.pythonPath
               : null,
           defaultRscriptPath: baseProf.rscriptPath || null,
-          defaultConnectionId: baseProf.defaultConnectionId || null,
+          defaultConnectionId: boundContext
+            ? boundContext.defaultConnectionId
+            : baseProf.defaultConnectionId || null,
         })
         .catch(() => undefined);
       const kernelId = await terminalApi.startPythonKernel({
         pythonPath: selectedPyRuntime,
-        cwd: tab.cwd || null,
-        sessionId: 'default',
+        cwd: executionCwd || null,
+        sessionId: executionSessionId,
       });
       if (generation !== localKernelGenerationRef.current) {
         await terminalApi
@@ -1272,8 +1360,10 @@ export const TerminalCodeLabView = forwardRef<
   }, [
     effectiveDbConnections,
     effectiveMountedFiles,
+    boundContext,
+    executionSessionId,
     selectedPyRuntime,
-    tab.cwd,
+    executionCwd,
   ]);
 
   useEffect(() => {
@@ -1290,7 +1380,7 @@ export const TerminalCodeLabView = forwardRef<
     const baseProf = loadDataLabBaseProfile();
     await terminalApi
       .syncDataBusContext({
-        sessionId: 'default',
+        sessionId: executionSessionId,
         mountedFiles: effectiveMountedFiles.map((f) => ({
           alias: f.alias,
           path: f.path,
@@ -1314,15 +1404,17 @@ export const TerminalCodeLabView = forwardRef<
             ? baseProf.pythonPath
             : null,
         defaultRscriptPath: baseProf.rscriptPath || null,
-        defaultConnectionId: baseProf.defaultConnectionId || null,
+        defaultConnectionId: boundContext
+          ? boundContext.defaultConnectionId
+          : baseProf.defaultConnectionId || null,
       })
       .catch(() => undefined);
     const rPath =
       selectedRRuntime || baseProf.rscriptPath || rEnvs[0]?.rscriptPath || null;
     const kernelId = await terminalApi.startRKernel({
       rscriptPath: rPath,
-      cwd: tab.cwd || null,
-      sessionId: 'default',
+      cwd: executionCwd || null,
+      sessionId: executionSessionId,
     });
     rKernelIdRef.current = kernelId;
     setRKernelId(kernelId);
@@ -1332,7 +1424,9 @@ export const TerminalCodeLabView = forwardRef<
     effectiveMountedFiles,
     rEnvs,
     selectedRRuntime,
-    tab.cwd,
+    boundContext,
+    executionSessionId,
+    executionCwd,
   ]);
 
   const executeRSnippet = useCallback(
@@ -1388,6 +1482,7 @@ export const TerminalCodeLabView = forwardRef<
     async (
       code: string,
       params?: Record<string, DataScalarValue>,
+      profile = false,
     ): Promise<{
       ok: boolean;
       outputs: CodeLabOutputItem[];
@@ -1395,6 +1490,8 @@ export const TerminalCodeLabView = forwardRef<
       vars: PythonWorkerVarSummary[];
       plainError: string;
       savedBusTables?: string[];
+      profile?: PythonCellProfile;
+      kernelSetupMs?: number;
     }> => {
       const started = performance.now();
       const outputs: CodeLabOutputItem[] = [];
@@ -1402,6 +1499,8 @@ export const TerminalCodeLabView = forwardRef<
       let plainError = '';
       let savedBusTables: string[] = [];
       let ok = true;
+      let measured: PythonCellProfile | undefined;
+      let kernelSetupMs: number | undefined;
 
       if (selectedPyRuntime === 'pyodide') {
         const res = await runWorkerRequest('exec', code);
@@ -1439,11 +1538,13 @@ export const TerminalCodeLabView = forwardRef<
         vars = res.variables ?? [];
       } else {
         const kernelId = await ensureLocalPythonKernel();
+        kernelSetupMs = performance.now() - started;
         const res = await terminalApi
           .evalPythonKernel({
             kernelId,
             code,
             params: params && Object.keys(params).length > 0 ? params : null,
+            profile,
           })
           .catch((error: unknown) => {
             const message =
@@ -1467,6 +1568,7 @@ export const TerminalCodeLabView = forwardRef<
             throw error;
           });
         savedBusTables = res.savedBusTables ?? [];
+        measured = res.profile;
         for (const formSpec of res.forms ?? []) {
           if (formSpec?.fields?.length) {
             outputs.push({ kind: 'seamind/form', spec: formSpec });
@@ -1538,6 +1640,8 @@ export const TerminalCodeLabView = forwardRef<
         vars,
         plainError,
         savedBusTables,
+        profile: measured,
+        kernelSetupMs,
       };
     },
     [ensureLocalPythonKernel, runWorkerRequest, selectedPyRuntime],
@@ -1549,7 +1653,9 @@ export const TerminalCodeLabView = forwardRef<
       advance = false,
       sqlPageOverride?: number,
       paramsOverride?: Record<string, DataScalarValue>,
+      timing?: NotebookCellTiming,
     ) => {
+      if (profilingRef.current && !timing) return;
       const targetIndex = cellsRef.current.findIndex((c) => c.id === cellId);
       if (targetIndex < 0) return;
       const cell = cellsRef.current[targetIndex];
@@ -1575,6 +1681,8 @@ export const TerminalCodeLabView = forwardRef<
       }
 
       runAbortRef.current = false;
+      activeCellRunsRef.current += 1;
+      const started = performance.now();
       execCounterRef.current += 1;
       const runNumber = execCounterRef.current;
 
@@ -1590,7 +1698,23 @@ export const TerminalCodeLabView = forwardRef<
       try {
         if (cell.language === 'python') {
           const activeParams = paramsOverride ?? cell.paramValues;
-          const res = await executePythonSnippet(liveSource, activeParams);
+          const res = await executePythonSnippet(
+            liveSource,
+            activeParams,
+            Boolean(timing),
+          );
+          if (timing) {
+            timing.ok = res.ok;
+            if (!res.ok) timing.error = notebookError(res.plainError);
+            if (res.profile) {
+              timing.phases = {
+                ...res.profile.phaseMs,
+                kernelSetup: res.kernelSetupMs,
+              };
+              timing.codeCpuMs = res.profile.codeCpuMs;
+              timing.hotspots = res.profile.hotspots;
+            }
+          }
           setVariables(res.vars);
           setCells((prev) =>
             prev.map((item) =>
@@ -1619,6 +1743,10 @@ export const TerminalCodeLabView = forwardRef<
           );
         } else if (cell.language === 'r') {
           const res = await executeRSnippet(liveSource);
+          if (timing) {
+            timing.ok = res.ok;
+            if (!res.ok) timing.error = notebookError(res.plainError);
+          }
           setVariables(res.vars);
           setCells((prev) =>
             prev.map((item) =>
@@ -1644,6 +1772,24 @@ export const TerminalCodeLabView = forwardRef<
           const conn = cell.sqlConnectionId
             ? effectiveDbConnections.find((c) => c.id === cell.sqlConnectionId)
             : undefined;
+          if (cell.sqlConnectionId && !conn)
+            throw new Error(
+              '找不到单元格绑定的数据库连接，请在数据管理中恢复连接。',
+            );
+          if (
+            !conn &&
+            cell.sqlAttachDbIds?.some(
+              (id) => !effectiveDbConnections.some((item) => item.id === id),
+            )
+          ) {
+            throw new Error(
+              '找不到 SQL 挂载的数据库连接，请在数据管理中恢复连接。',
+            );
+          }
+          if (timing) {
+            timing.connection = conn?.name ?? '本地挂载与数据总线';
+            timing.resultVar = cell.sqlResultVar;
+          }
           const effectivePyFallback =
             selectedPyRuntime !== 'pyodide' ? selectedPyRuntime : null;
           const connPayload: DataDbConnectionInput | null = conn
@@ -1722,11 +1868,31 @@ export const TerminalCodeLabView = forwardRef<
               attachConnections:
                 attachPayloads.length > 0 ? attachPayloads : null,
               statementTimeoutSec: conn?.statementTimeoutSec ?? 30,
-              sessionId: 'default',
+              sessionId: executionSessionId,
             });
           } finally {
             if (activeSqlQueryIdsRef.current.get(cellId) === queryId) {
               activeSqlQueryIdsRef.current.delete(cellId);
+            }
+          }
+          if (timing) {
+            timing.phases = res.phaseMs ?? {};
+            timing.ok = res.ok;
+            timing.engine = res.engine;
+            timing.driverPython = res.driverPython;
+            timing.rows = res.rows.length;
+            timing.exportedRows = res.exportedRows;
+            timing.exported = Boolean(res.busTablePath);
+            if (!res.ok)
+              timing.error = notebookError(res.error || 'SQL 查询失败');
+            else if (
+              pageNum === 1 &&
+              validBusVar &&
+              res.columns.length &&
+              !res.busTablePath
+            ) {
+              timing.ok = false;
+              timing.error = `结果「${validBusVar}」未写入共享数据总线。`;
             }
           }
           const outputs: CodeLabOutputItem[] = [];
@@ -1740,6 +1906,7 @@ export const TerminalCodeLabView = forwardRef<
               const injectPy = res.busTablePath
                 ? `try:\n    ${validBusVar} = sm_load(${JSON.stringify(validBusVar)})\nexcept Exception:\n    import json as _sm_json\n    _sm_cols = _sm_json.loads(${JSON.stringify(JSON.stringify(colNames))})\n    _sm_rows = _sm_json.loads(${JSON.stringify(JSON.stringify(res.rows))})\n    ${validBusVar} = [dict(zip(_sm_cols, _r)) for _r in _sm_rows]`
                 : `import json as _sm_json\n_sm_cols = _sm_json.loads(${JSON.stringify(JSON.stringify(colNames))})\n_sm_rows = _sm_json.loads(${JSON.stringify(JSON.stringify(res.rows))})\ntry:\n    import pandas as _sm_pd\n    ${validBusVar} = _sm_pd.DataFrame(_sm_rows, columns=_sm_cols)\nexcept Exception:\n    ${validBusVar} = [dict(zip(_sm_cols, _r)) for _r in _sm_rows]\ndel _sm_cols, _sm_rows, _sm_json`;
+              const transferStart = performance.now();
               try {
                 const injected = await executePythonSnippet(injectPy);
                 if (injected.ok) {
@@ -1748,8 +1915,18 @@ export const TerminalCodeLabView = forwardRef<
                     ? `${validBusVar} (Py + Parquet 总线)`
                     : validBusVar;
                 }
-              } catch {
-                // ignore optional variable injection failure
+                if (timing && !injected.ok) {
+                  timing.ok = false;
+                  timing.error = `Python 结果绑定失败。${notebookError(injected.plainError)}`;
+                }
+              } catch (error) {
+                if (timing) {
+                  timing.ok = false;
+                  timing.error = `Python 结果绑定失败。${notebookError(error)}`;
+                }
+              } finally {
+                if (timing)
+                  timing.phases.transfer = performance.now() - transferStart;
               }
             }
             outputs.push({
@@ -1806,6 +1983,14 @@ export const TerminalCodeLabView = forwardRef<
             stdinInput: cell.stdinInput ? cell.stdinInput : null,
             isCpp,
           });
+          if (timing) {
+            timing.ok = res.success;
+            timing.engine = res.stage;
+            if (!res.success)
+              timing.error = notebookError(
+                res.stderr || `执行失败，退出码 ${res.exitCode ?? '未知'}`,
+              );
+          }
           const outputs: CodeLabOutputItem[] = [];
           if (res.stdout.trim()) {
             outputs.push({ kind: 'stream', name: 'stdout', text: res.stdout });
@@ -1850,6 +2035,10 @@ export const TerminalCodeLabView = forwardRef<
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        if (timing) {
+          timing.ok = false;
+          timing.error = notebookError(err);
+        }
         setCells((prev) =>
           prev.map((item) =>
             item.id === cellId
@@ -1864,6 +2053,19 @@ export const TerminalCodeLabView = forwardRef<
           ),
         );
         onStatusChange?.('error', msg);
+      } finally {
+        activeCellRunsRef.current -= 1;
+        if (timing) {
+          timing.durationMs = performance.now() - started;
+          const accounted = Object.values(timing.phases).reduce(
+            (sum, ms) => sum + (ms ?? 0),
+            0,
+          );
+          timing.phases.unattributed = Math.max(
+            0,
+            timing.durationMs - accounted,
+          );
+        }
       }
 
       setDirty(true);
@@ -1904,6 +2106,102 @@ export const TerminalCodeLabView = forwardRef<
       onStatusChange,
       prologueSource,
       selectedPyRuntime,
+      executionSessionId,
+    ],
+  );
+
+  const profileNotebook = useCallback(
+    async (
+      request: CodeLabProfileRequest,
+    ): Promise<NotebookPerformanceReport> => {
+      if (profilingRef.current || activeCellRunsRef.current > 0) {
+        throw new Error('该实验本正在执行，请等当前运行结束。');
+      }
+      if (
+        boundContext &&
+        effectiveMountedFiles.length !== boundContext.mountedFiles.length
+      ) {
+        const missing = boundContext.mountedFiles.filter(
+          (entry) =>
+            !effectiveMountedFiles.some(
+              (file) => file.alias === entry.alias && file.path === entry.path,
+            ),
+        );
+        throw new Error(
+          `请恢复参考副本绑定的数据文件。${missing.map((entry) => entry.alias).join('、')}`,
+        );
+      }
+      const cells = getCellsWithLiveSources();
+      const end = request.groupId
+        ? cells.reduce(
+            (last, cell, index) =>
+              cell.groupId === request.groupId ? index + 1 : last,
+            0,
+          )
+        : cells.length;
+      const targets = cells
+        .slice(0, end)
+        .map((cell, index) => ({ cell, index: index + 1 }))
+        .filter(({ cell }) => cell.kind === 'code' && cell.source.trim());
+      if (!targets.length) throw new Error('该范围内没有可录制的代码。');
+      const scope = request.groupId
+        ? `运行至${cells[end - 1]?.groupTitle?.trim() || '选定区块'}`
+        : '整本顺序运行';
+      const started = performance.now();
+      const report: NotebookPerformanceReport = {
+        notebookProfileVersion: 1,
+        title: activeFileTitle.trim() || tab.title,
+        startedAt: Date.now(),
+        durationMs: 0,
+        plannedCells: targets.length,
+        status: 'success',
+        mode: request.mode,
+        scope,
+        context: readExecutionContext(),
+        cells: [],
+      };
+      runAbortRef.current = false;
+      profilingRef.current = true;
+      try {
+        request.onProgress?.(0, targets.length);
+        for (const { cell, index } of targets) {
+          request.onProgress?.(report.cells.length, targets.length, {
+            index,
+            language: cell.language,
+          });
+          const timing: NotebookCellTiming = {
+            id: cell.id,
+            index,
+            language: cell.language,
+            groupTitle: cell.groupTitle,
+            source: cell.source.slice(0, 8000),
+            startMs: performance.now() - started,
+            durationMs: 0,
+            phases: {},
+            ok: true,
+          };
+          await runCellById(cell.id, false, undefined, undefined, timing);
+          report.cells.push(timing);
+          request.onProgress?.(report.cells.length, targets.length);
+          if (runAbortRef.current || !timing.ok) {
+            report.status = runAbortRef.current ? 'interrupted' : 'failed';
+            break;
+          }
+        }
+        report.durationMs = performance.now() - started;
+        return report;
+      } finally {
+        profilingRef.current = false;
+      }
+    },
+    [
+      activeFileTitle,
+      boundContext,
+      effectiveMountedFiles,
+      getCellsWithLiveSources,
+      readExecutionContext,
+      runCellById,
+      tab.title,
     ],
   );
 
@@ -3016,6 +3314,25 @@ export const TerminalCodeLabView = forwardRef<
       getCanvasViewMode: () => canvasViewMode,
       getActiveFileId: () => activeFileId,
       getNotebookTitle: () => activeFileTitle.trim() || tab.title,
+      profileNotebook,
+      stopNotebookProfile: () => {
+        if (!profilingRef.current) return false;
+        runAbortRef.current = true;
+        for (const queryId of activeSqlQueryIdsRef.current.values()) {
+          void terminalApi.cancelSql({ queryId }).catch(() => undefined);
+        }
+        return true;
+      },
+      getSourceNotebook: () => ({
+        tabId: tab.id,
+        fileId: activeFileId,
+        title: activeFileTitle.trim() || tab.title,
+        language,
+        prologueSource:
+          language === 'c' || language === 'cpp' ? prologueSource : undefined,
+        cells: getCellsWithLiveSources(),
+        executionContext: readExecutionContext(),
+      }),
       getLiveNotebookSnapshot: (): CodeLabLiveNotebookSnapshot => {
         const liveCells = getCellsWithLiveSources();
         return {
@@ -3430,6 +3747,9 @@ export const TerminalCodeLabView = forwardRef<
       handleCreateNewNotebook,
       handleLoadSavedFile,
       language,
+      prologueSource,
+      profileNotebook,
+      readExecutionContext,
       tab.id,
       tab.title,
       handleSaveToCollection,
@@ -3512,7 +3832,11 @@ export const TerminalCodeLabView = forwardRef<
   const handleExportIpynb = () => {
     const liveCells = getCellsWithLiveSources();
     const docTitle = activeFileTitle.trim() || tab.title;
-    const content = serializeIpynbJson(liveCells, language, docTitle);
+    const content = serializeIpynbJson(liveCells, language, docTitle, {
+      executionContext: readExecutionContext(),
+      prologueSource:
+        language === 'c' || language === 'cpp' ? prologueSource : undefined,
+    });
     const blob = new Blob([content], {
       type: 'application/json;charset=utf-8',
     });
@@ -4939,6 +5263,9 @@ export const TerminalCodeLabView = forwardRef<
                     imported.cells.map((c) => [c.id, c.source]),
                   );
                   setLanguage(imported.language);
+                  if (imported.prologueSource !== undefined) {
+                    setPrologueSource(imported.prologueSource);
+                  }
                   setCells(imported.cells);
                   setDirty(true);
                   if (imported.cells[0]) {

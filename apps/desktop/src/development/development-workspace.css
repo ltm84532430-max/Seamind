@@ -1,4 +1,5 @@
 .dev-workbench {
+  position: relative;
   display: flex;
   width: 100%;
   min-width: 0;
@@ -8,6 +9,38 @@
   background: var(--panel);
   color: var(--ink);
   font-size: 12px;
+}
+.dev-local-drawer {
+  position: absolute;
+  z-index: 4;
+  inset: 90px 0 0 auto;
+  display: flex;
+  width: min(440px, 100%);
+  border-inline-start: 1px solid var(--line);
+  background: var(--panel);
+}
+.dev-local-analysis {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  overflow: auto;
+}
+.dev-local-analysis details label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 6px 0;
+}
+.dev-local-answer pre {
+  margin: 5px 0;
+  font: inherit;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .dev-header,
@@ -309,6 +342,90 @@
 }
 .dev-reference-toolbar select {
   max-width: 170px;
+}
+
+.dev-notebook,
+.dev-notebook-source,
+.dev-notebook-block {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+.dev-notebook-toolbar,
+.dev-notebook-block-heading,
+.dev-notebook-cell-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  color: var(--muted);
+}
+.dev-notebook-toolbar > button:last-child,
+.dev-notebook-block-heading > button {
+  margin-inline-start: auto;
+}
+.dev-notebook-block {
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-inline-start: 2px solid var(--accent);
+}
+.dev-notebook-block-heading h3,
+.dev-notebook-cell-heading strong {
+  color: var(--ink);
+}
+.dev-notebook-cell-heading {
+  margin-block-end: 4px;
+  font-size: 11px;
+}
+.dev-notebook-cell .dev-code {
+  max-height: 240px;
+}
+.dev-notebook .dev-notebook-graph {
+  height: clamp(270px, 48vh, 660px);
+  border: 1px solid var(--line);
+}
+.dev-profile-context,
+.dev-profile-cell {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+.dev-profile-phases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dev-profile-phases > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+}
+.dev-profile-phases span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.dev-profile-phases strong {
+  font-variant-numeric: tabular-nums;
+}
+.dev-profile-cell .dev-code {
+  max-height: 320px;
+}
+.dev-notebook-timeline {
+  position: relative;
+  min-width: 90px;
+  height: 6px;
+  overflow: hidden;
+  background: var(--line);
+}
+.dev-notebook-timeline > span {
+  position: absolute;
+  min-width: 1px;
+  height: 100%;
+  background: var(--accent);
 }
 
 .dev-code {

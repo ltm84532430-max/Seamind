@@ -1,4 +1,5 @@
 import type { TerminalCodeLabLanguage } from './terminal-types';
+import type { NotebookExecutionContext } from './codelab-performance';
 import { cascadeDeleteLogicGraphForFile } from './logic-graph/persistence/logic-graph-store';
 import type {
   CodeLabFormSpec,
@@ -326,15 +327,23 @@ export function assembleCCellProgram(
 }
 
 export function serializeIpynbJson(
-  cells: CodeLabCell[],
+  cells: readonly CodeLabCell[],
   language: TerminalCodeLabLanguage,
   title: string,
+  options: {
+    prologueSource?: string;
+    sourceOnly?: boolean;
+    executionContext?: NotebookExecutionContext;
+  } = {},
 ): string {
+  const cellIds = new Set<string>();
   const nb = {
     nbformat: 4,
     nbformat_minor: 5,
     metadata: {
       seamindTitle: title,
+      seamindPrologueSource: options.prologueSource,
+      seamindExecutionContext: options.executionContext,
       kernelspec: {
         name: language === 'python' ? 'python3' : language,
         display_name:
@@ -352,6 +361,11 @@ export function serializeIpynbJson(
       language_info: { name: language },
     },
     cells: cells.map((cell) => {
+      const id =
+        /^[a-zA-Z0-9_-]{1,64}$/.test(cell.id) && !cellIds.has(cell.id)
+          ? cell.id
+          : makeCodeLabCellId();
+      cellIds.add(id);
       const seamindGroup = cell.groupId
         ? {
             id: cell.groupId,
@@ -361,6 +375,7 @@ export function serializeIpynbJson(
         : undefined;
       if (cell.kind === 'markdown') {
         return {
+          id,
           cell_type: 'markdown',
           metadata: seamindGroup ? { seamindGroup } : {},
           source: cell.source
@@ -369,7 +384,7 @@ export function serializeIpynbJson(
         };
       }
       const nbOutputs: Array<Record<string, unknown>> = [];
-      for (const out of cell.outputs) {
+      for (const out of options.sourceOnly ? [] : cell.outputs) {
         if (out.kind === 'stream') {
           nbOutputs.push({
             output_type: 'stream',
@@ -445,14 +460,25 @@ export function serializeIpynbJson(
         }
       }
       return {
+        id,
         cell_type: 'code',
-        execution_count: cell.executionCount,
+        execution_count: options.sourceOnly ? null : cell.executionCount,
         metadata: {
           language: cell.language,
           stdin: cell.stdinInput || undefined,
           seamindOrigin: cell.origin,
           sqlConnectionId: cell.sqlConnectionId || undefined,
           sqlResultVar: cell.sqlResultVar || undefined,
+          seamindCell:
+            cell.sqlAttachDbIds?.length ||
+            cell.sqlPageSize != null ||
+            cell.paramValues
+              ? {
+                  sqlAttachDbIds: cell.sqlAttachDbIds,
+                  sqlPageSize: cell.sqlPageSize,
+                  paramValues: cell.paramValues,
+                }
+              : undefined,
           seamindGroup,
         },
         source: cell.source
@@ -473,14 +499,21 @@ function joinNotebookSource(source: unknown): string {
   return '';
 }
 
-export function parseIpynbJson(rawText: string): {
+export function parseIpynbJson(
+  rawText: string,
+  options: { sourceOnly?: boolean } = {},
+): {
   title: string;
   language: TerminalCodeLabLanguage;
+  prologueSource?: string;
+  executionContext?: NotebookExecutionContext;
   cells: CodeLabCell[];
 } {
   const parsed = JSON.parse(rawText) as {
     metadata?: {
       seamindTitle?: string;
+      seamindPrologueSource?: string;
+      seamindExecutionContext?: NotebookExecutionContext;
       kernelspec?: { language?: string; name?: string };
       language_info?: { name?: string };
     };
@@ -493,6 +526,10 @@ export function parseIpynbJson(rawText: string): {
         seamindOrigin?: CodeLabSourceOrigin;
         sqlConnectionId?: string;
         sqlResultVar?: string;
+        seamindCell?: Pick<
+          CodeLabCell,
+          'sqlAttachDbIds' | 'sqlPageSize' | 'paramValues'
+        >;
         seamindGroup?: {
           id?: string;
           title?: string;
@@ -511,6 +548,10 @@ export function parseIpynbJson(rawText: string): {
     }>;
   };
 
+  if (options.sourceOnly && !Array.isArray(parsed?.cells)) {
+    throw new Error('实验本缺少单元格列表。');
+  }
+
   const langHint = (
     parsed.metadata?.language_info?.name ??
     parsed.metadata?.kernelspec?.language ??
@@ -528,7 +569,8 @@ export function parseIpynbJson(rawText: string): {
             : 'python';
 
   const cells: CodeLabCell[] = (parsed.cells ?? []).map((rawCell) => {
-    const isMarkdown = rawCell.cell_type === 'markdown';
+    const isMarkdown =
+      rawCell.cell_type === 'markdown' || rawCell.cell_type === 'raw';
     const cellLangRaw = (
       rawCell.metadata?.language ?? defaultLanguage
     ).toLowerCase();
@@ -544,7 +586,7 @@ export function parseIpynbJson(rawText: string): {
               : 'python';
 
     const outputs: CodeLabOutputItem[] = [];
-    for (const out of rawCell.outputs ?? []) {
+    for (const out of options.sourceOnly ? [] : (rawCell.outputs ?? [])) {
       if (out.output_type === 'stream') {
         const text = joinNotebookSource(out.text);
         if (text) {
@@ -611,6 +653,9 @@ export function parseIpynbJson(rawText: string): {
       origin: rawCell.metadata?.seamindOrigin,
       sqlConnectionId: rawCell.metadata?.sqlConnectionId,
       sqlResultVar: rawCell.metadata?.sqlResultVar,
+      sqlAttachDbIds: rawCell.metadata?.seamindCell?.sqlAttachDbIds,
+      sqlPageSize: rawCell.metadata?.seamindCell?.sqlPageSize,
+      paramValues: rawCell.metadata?.seamindCell?.paramValues,
       groupId: rawCell.metadata?.seamindGroup?.id,
       groupTitle: rawCell.metadata?.seamindGroup?.title,
       groupCollapsed: rawCell.metadata?.seamindGroup?.collapsed,
@@ -620,8 +665,52 @@ export function parseIpynbJson(rawText: string): {
   return {
     title: parsed.metadata?.seamindTitle?.trim() || '导入实验本',
     language: defaultLanguage,
+    prologueSource: parsed.metadata?.seamindPrologueSource,
+    executionContext: readNotebookExecutionContext(
+      parsed.metadata?.seamindExecutionContext,
+    ),
     cells:
-      cells.length > 0 ? cells : createStarterCodeLabCells(defaultLanguage),
+      cells.length > 0 || options.sourceOnly
+        ? cells
+        : createStarterCodeLabCells(defaultLanguage),
+  };
+}
+
+function readNotebookExecutionContext(
+  value: NotebookExecutionContext | undefined,
+): NotebookExecutionContext | undefined {
+  if (
+    typeof value?.python !== 'string' ||
+    typeof value.r !== 'string' ||
+    typeof value.cwd !== 'string' ||
+    !Array.isArray(value.connections) ||
+    !Array.isArray(value.mountedFiles)
+  )
+    return undefined;
+  return {
+    python: value.python,
+    r: value.r,
+    cwd: value.cwd,
+    defaultConnectionId:
+      typeof value.defaultConnectionId === 'string'
+        ? value.defaultConnectionId
+        : null,
+    connections: value.connections
+      .filter(
+        (item) =>
+          typeof item?.id === 'string' &&
+          typeof item.name === 'string' &&
+          typeof item.dbType === 'string',
+      )
+      .map(({ id, name, dbType }) => ({ id, name, dbType })),
+    mountedFiles: value.mountedFiles
+      .filter(
+        (item) =>
+          typeof item?.alias === 'string' &&
+          typeof item.path === 'string' &&
+          typeof item.format === 'string',
+      )
+      .map(({ alias, path, format }) => ({ alias, path, format })),
   };
 }
 
@@ -690,6 +779,7 @@ export interface CodeLabSavedFile {
   language: TerminalCodeLabLanguage;
   cells: CodeLabCell[];
   prologueSource?: string;
+  executionContext?: NotebookExecutionContext;
   tags: string[];
   starred: boolean;
   updatedAt: number;
@@ -1225,6 +1315,7 @@ export function duplicateCodeLabFile(
     language: source.language,
     cells: clonedCells,
     prologueSource: source.prologueSource,
+    executionContext: source.executionContext,
     tags: [...source.tags],
     starred: false,
   });
@@ -1236,6 +1327,7 @@ export function duplicateCodeLabFile(
       language: source.language,
       cells: clonedCells,
       prologueSource: source.prologueSource,
+      executionContext: source.executionContext,
       tags: [...source.tags],
       starred: false,
       updatedAt: Date.now(),

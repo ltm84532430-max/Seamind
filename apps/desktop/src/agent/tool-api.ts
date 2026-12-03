@@ -101,6 +101,7 @@ export interface ProposeFavoritesCategorizationInput {
 }
 
 export interface AgentCapabilities {
+  readDevelopment?: import('../development/development-evidence').DevelopmentEvidence;
   readCurrentFeedArticle?(): Promise<FeedArticle>;
   listFeedSubscriptions?(): Promise<FeedChannel[]>;
   addFeedSubscription?(input: {

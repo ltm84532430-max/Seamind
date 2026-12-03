@@ -3,6 +3,7 @@ import { epubApi } from '../../ebook/epub-api';
 import { literatureApi } from '../../literature/literature-api';
 import { systemApi } from '../../system/system-api';
 import { terminalApi } from '../../terminal/terminal-api';
+import { DEVELOPMENT_TOOL_NAMES } from './development';
 import type {
   AgentToolScopeMode,
   AgentWorkspaceContextSnapshot,
@@ -164,6 +165,7 @@ export const terminalBridgeToolCatalog: AgentToolDescriptor[] = [
 ];
 
 const CROSS_SURFACE_FULL_TOOL_NAMES: readonly string[] = [
+  ...DEVELOPMENT_TOOL_NAMES,
   ...DATALAB_TOOL_NAMES,
   'code_run_c',
   'terminal_read_pane',
@@ -330,6 +332,8 @@ export function resolveWorkspaceToolNames(
       return dedupeToolNames(LITERATURE_TOOLS);
     case 'feed':
       return dedupeToolNames(FEED_TOOLS);
+    case 'development':
+      return dedupeToolNames(DEVELOPMENT_TOOL_NAMES);
     case 'terminal':
       return dedupeToolNames(SHELL_TOOLS);
     case 'tasks':
@@ -529,6 +533,10 @@ export function buildWorkspaceContextPrompt(
         '- 当前知识库正停留在「概览首页」，尚未打开具体 Markdown 文档；如需查阅某篇笔记请先调用 `library_search` 再 `library_read_document`。',
       );
     }
+  } else if (target === 'development') {
+    lines.push(
+      '- 当前是开发工作台。先调用 `development_context` 读取所选项目、节点、运行记录与筛选条件。',
+    );
   } else if (target === 'mindmap') {
     const mm = workspaceContext.activeMindmap;
     lines.push(
@@ -647,6 +655,8 @@ export function selectTerminalAgentToolNames(
         'library_read_document',
         'cli_delegate',
       ]);
+    case '/dev':
+      return withMentions(DEVELOPMENT_TOOL_NAMES);
     default: {
       const ctx = options?.workspaceContext;
       const scopeMode = options?.scopeMode ?? 'focused';

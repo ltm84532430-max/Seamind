@@ -511,10 +511,7 @@ export function WorkspaceStagesSection({
               </div>
             }
           >
-            <DevelopmentWorkspace
-              active={isVisible('development')}
-              libraryRoot={librarySnapshot?.rootPath ?? ''}
-            />
+            <DevelopmentWorkspace active={isVisible('development')} />
           </Suspense>
         )}
       </section>

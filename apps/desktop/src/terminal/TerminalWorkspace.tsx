@@ -47,6 +47,7 @@ import {
   registerCodeLabLiveBridge,
   setActiveLabTabSnapshot,
   type CodeLabLiveBridgeController,
+  type CodeLabSourceNotebook,
   type CodeLabNotebookSelector,
 } from './codelab-live-bridge';
 import './terminal-workspace.css';
@@ -1509,29 +1510,35 @@ export function TerminalWorkspace({
     }
   };
 
+  const profileSourcesRef = useRef(new Map<string, CodeLabSourceNotebook>());
+  const notebookProfilingRef = useRef(false);
+  const profilingLabRef = useRef<TerminalCodeLabViewHandle | null>(null);
   const createSpecialTab = useCallback(
     (
       kind: 'agent' | 'lab',
       labLanguage: TerminalCodeLabLanguage = 'python',
       targetPaneIdx?: number,
       file?: CodeLabSavedFile,
+      profileSource?: CodeLabSourceNotebook,
     ): TerminalTab | null => {
       if (tabs.length >= MAX_WORKSPACE_TABS) return null;
       const nextIndex = tabs.length + 1;
       const title =
         kind === 'agent'
           ? `Agent ${nextIndex}`
-          : file
-            ? file.title
-            : labLanguage === 'python'
-              ? `Python Lab ${nextIndex}`
-              : labLanguage === 'sql'
-                ? `SQL Lab ${nextIndex}`
-                : labLanguage === 'r'
-                  ? `R Lab ${nextIndex}`
-                  : labLanguage === 'cpp'
-                    ? `C++ Lab ${nextIndex}`
-                    : `C Lab ${nextIndex}`;
+          : profileSource
+            ? profileSource.title
+            : file
+              ? file.title
+              : labLanguage === 'python'
+                ? `Python Lab ${nextIndex}`
+                : labLanguage === 'sql'
+                  ? `SQL Lab ${nextIndex}`
+                  : labLanguage === 'r'
+                    ? `R Lab ${nextIndex}`
+                    : labLanguage === 'cpp'
+                      ? `C++ Lab ${nextIndex}`
+                      : `C Lab ${nextIndex}`;
       const newTab: TerminalTab = {
         id: makeTabId(),
         title,
@@ -1543,6 +1550,8 @@ export function TerminalWorkspace({
         status: 'ready',
         createdAt: Date.now(),
       };
+      if (profileSource)
+        profileSourcesRef.current.set(newTab.id, profileSource);
       setTabs((prev) => [...prev, newTab]);
       const slot = targetPaneIdx ?? safeFocusedPane;
       setPaneTabIds((prev) => {
@@ -2020,6 +2029,7 @@ export function TerminalWorkspace({
   }, [books, bridge, onOpenBook]);
 
   const closeTab = (tabId: string, event?: React.MouseEvent) => {
+    profileSourcesRef.current.delete(tabId);
     event?.stopPropagation();
     if (tabs.length <= 1) return;
     const labHandle = labRefs.current.get(tabId);
@@ -2749,6 +2759,133 @@ export function TerminalWorkspace({
   useEffect(() => {
     if (workspaceFocus && workspaceFocus !== 'lab') return;
     const controller: CodeLabLiveBridgeController = {
+      readSourceNotebook: (identity) => {
+        if (!identity)
+          return resolveLiveLabHandle()?.getSourceNotebook() ?? null;
+        if (identity.tabId)
+          return (
+            labRefs.current.get(identity.tabId)?.getSourceNotebook() ?? null
+          );
+        const handle = [...labRefs.current.values()].find(
+          (item) =>
+            identity.fileId && item.getActiveFileId() === identity.fileId,
+        );
+        return handle?.getSourceNotebook() ?? null;
+      },
+      readNotebookEnvironment: () => ({
+        python:
+          selectedPythonRuntime ||
+          loadDataLabBaseProfile().pythonPath ||
+          'pyodide',
+        r: selectedRRuntime || loadDataLabBaseProfile().rscriptPath || '',
+        cwd: normalizeDisplayPath(focusedLiveCwd),
+        defaultConnectionId:
+          loadDataLabBaseProfile().defaultConnectionId || null,
+        connections: dbConnections.map(({ id, name, dbType }) => ({
+          id,
+          name,
+          dbType,
+        })),
+        mountedFiles: mountedDataFiles.map(({ alias, path, format }) => ({
+          alias,
+          path,
+          format,
+        })),
+      }),
+      openSourceNotebook: ({ tabId, fileId }) => {
+        if (
+          tabId &&
+          tabsRef.current.some(
+            (tab) =>
+              tab.id === tabId && tab.kind === 'lab' && tab.labMode !== 'er',
+          )
+        ) {
+          setRailModule('lab');
+          activateOrCreateTabInFocusedPane(tabId);
+          return true;
+        }
+        const file = fileId
+          ? loadCodeLabCollection().find((item) => item.id === fileId)
+          : undefined;
+        if (!file) return false;
+        handleOpenSavedCodeFile(file);
+        return true;
+      },
+      profileNotebook: async (request) => {
+        if (notebookProfilingRef.current)
+          throw new Error('已有实验本正在录制。');
+        notebookProfilingRef.current = true;
+        try {
+          const { notebook, mode } = request;
+          let tabId: string | undefined;
+          if (mode === 'editor') {
+            const matchesFile = (id: string) =>
+              notebook.fileId &&
+              (labRefs.current.get(id)?.getActiveFileId() ??
+                tabsRef.current.find((tab) => tab.id === id)?.labFileId) ===
+                notebook.fileId;
+            tabId =
+              notebook.tabId &&
+              tabsRef.current.some(
+                (tab) =>
+                  tab.id === notebook.tabId &&
+                  tab.kind === 'lab' &&
+                  tab.labMode !== 'er',
+              )
+                ? notebook.tabId
+                : tabsRef.current.find(
+                    (tab) =>
+                      tab.kind === 'lab' &&
+                      tab.labMode !== 'er' &&
+                      matchesFile(tab.id),
+                  )?.id;
+            if (tabId && !labRefs.current.has(tabId))
+              activateOrCreateTabInFocusedPane(tabId);
+            if (!tabId) {
+              const file = loadCodeLabCollection().find(
+                (item) => item.id === notebook.fileId,
+              );
+              if (!file) throw new Error('原实验本已关闭或移除。');
+              tabId = createSpecialTab(
+                'lab',
+                file.language,
+                undefined,
+                file,
+              )?.id;
+            }
+          } else {
+            tabId = createSpecialTab(
+              'lab',
+              notebook.language,
+              undefined,
+              undefined,
+              notebook,
+            )?.id;
+          }
+          if (!tabId)
+            throw new Error('无法打开实验本，请先关闭一个编辑器标签。');
+          for (let attempt = 0; attempt < 100; attempt += 1) {
+            const handle = labRefs.current.get(tabId);
+            if (handle) {
+              if (
+                mode === 'editor' &&
+                handle.getActiveFileId() !== notebook.fileId
+              ) {
+                throw new Error('编辑器中的实验本已切换，请刷新代码来源。');
+              }
+              profilingLabRef.current = handle;
+              return await handle.profileNotebook(request);
+            }
+            await new Promise((resolve) => window.setTimeout(resolve, 50));
+          }
+          throw new Error('实验本未就绪，请打开编辑器后重试。');
+        } finally {
+          profilingLabRef.current = null;
+          notebookProfilingRef.current = false;
+        }
+      },
+      stopNotebookProfile: () =>
+        profilingLabRef.current?.stopNotebookProfile() ?? false,
       readNotebook: async (selector) => {
         const handle = resolveLiveLabHandle(selector);
         return handle ? handle.getLiveNotebookSnapshot() : null;
@@ -2829,7 +2966,19 @@ export function TerminalWorkspace({
       },
     };
     return registerCodeLabLiveBridge(controller);
-  }, [ensureLiveLabHandle, resolveLiveLabHandle, workspaceFocus]);
+  }, [
+    activateOrCreateTabInFocusedPane,
+    createSpecialTab,
+    dbConnections,
+    ensureLiveLabHandle,
+    focusedLiveCwd,
+    handleOpenSavedCodeFile,
+    mountedDataFiles,
+    resolveLiveLabHandle,
+    selectedPythonRuntime,
+    selectedRRuntime,
+    workspaceFocus,
+  ]);
 
   // Keep legacy CustomEvent fallback for external/detached dispatches
   useEffect(() => {
@@ -4530,6 +4679,7 @@ export function TerminalWorkspace({
                     else labRefs.current.delete(tab.id);
                   }}
                   tab={tab}
+                  initialProfileNotebook={profileSourcesRef.current.get(tab.id)}
                   theme={theme}
                   standalone={standalone}
                   isSplitView={visibleCount > 1 && !isStageZoomed}

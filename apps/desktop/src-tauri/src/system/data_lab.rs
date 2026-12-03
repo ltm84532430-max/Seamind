@@ -89,6 +89,10 @@ pub struct DataTableResult {
     pub read_only: Option<bool>,
     #[serde(default)]
     pub exported_rows: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase_ms: Option<HashMap<String, f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver_python: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1130,6 +1134,7 @@ fn execute_sqlite_on_conn(
     start: std::time::Instant,
     export_target: Option<(&Path, &str, usize)>,
 ) -> DataTableResult {
+    let query_start = std::time::Instant::now();
     let trimmed = sql.trim().trim_end_matches(';').trim();
     let page_num = page.max(1);
     let offset = (page_num as usize - 1).saturating_mul(max_rows);
@@ -1269,8 +1274,17 @@ fn execute_sqlite_on_conn(
                     col.data_type = infer_column_type(&sample);
                 }
 
+                let query_ms = query_start.elapsed().as_secs_f64() * 1000.0;
+                let mut phase_ms = HashMap::from([
+                    ("dbSetup".to_string(), query_start.duration_since(start).as_secs_f64() * 1000.0),
+                    ("dbQuery".to_string(), query_ms),
+                ]);
+                let export_start = std::time::Instant::now();
                 let bus_table_path = export_target
                     .and_then(|(dir, alias, _)| write_csv_bus_table(dir, alias, &columns, &export_rows));
+                if export_target.is_some() {
+                    phase_ms.insert("busExport".into(), export_start.elapsed().as_secs_f64() * 1000.0);
+                }
                 let exported_rows = if bus_table_path.is_some() {
                     Some(export_rows.len() as u64)
                 } else {
@@ -1300,6 +1314,8 @@ fn execute_sqlite_on_conn(
                     has_more: Some(has_more),
                     read_only: Some(read_only),
                     exported_rows,
+                    phase_ms: Some(phase_ms),
+                    driver_python: None,
                 }
             }
         }
@@ -2674,7 +2690,17 @@ def _profile_table(req):
 
     return {'ok': False, 'schema': schema, 'tableName': table_name, 'tableType': 'table', 'engine': db_type.upper(), 'error': f'暂不支持剖析 {db_type} 表。'}
 
-def _query_sql(req):
+def _query_sql(req, phases):
+    from time import perf_counter
+    setup_start = perf_counter()
+
+    def timed(phase, func, *args):
+        start = perf_counter()
+        try:
+            return func(*args)
+        finally:
+            phases[phase] = phases.get(phase, 0.0) + (perf_counter() - start) * 1000
+
     sql = (req.get('sql') or '').strip()
     max_rows = max(1, min(2000, int(req.get('maxRows', 200))))
     page = max(1, int(req.get('page', 1)))
@@ -2759,7 +2785,8 @@ def _query_sql(req):
                 except Exception:
                     pass
 
-            res = con.execute(sql)
+            phases['dbSetup'] = (perf_counter() - setup_start) * 1000
+            res = timed('dbQuery', con.execute, sql)
             desc = res.description
             if not desc:
                 return {'ok': True, 'columns': [], 'rows': [], 'totalRows': None, 'truncated': False, 'engine': 'DuckDB', 'message': 'SQL 执行完成。', 'error': None, 'busTablePath': None, 'page': page, 'pageSize': max_rows, 'hasMore': False, 'readOnly': read_only}
@@ -2767,11 +2794,11 @@ def _query_sql(req):
             if offset > 0:
                 remaining_skip = offset
                 while remaining_skip > 0:
-                    skipped = res.fetchmany(min(2000, remaining_skip))
+                    skipped = timed('dbQuery', res.fetchmany, min(2000, remaining_skip))
                     if not skipped:
                         break
                     remaining_skip -= len(skipped)
-            fetched = res.fetchmany(max_rows + 1)
+            fetched = timed('dbQuery', res.fetchmany, max_rows + 1)
             has_more = len(fetched) > max_rows
             if has_more:
                 fetched = fetched[:max_rows]
@@ -2784,7 +2811,7 @@ def _query_sql(req):
                 pq_target = os.path.join(tables_dir, f"{safe_name}.parquet")
                 csv_stale = os.path.join(tables_dir, f"{safe_name}.csv")
                 try:
-                    con.execute(f"COPY ({clean_q}) TO {_quote_str(pq_target)} (FORMAT PARQUET)")
+                    timed('busExport', con.execute, f"COPY ({clean_q}) TO {_quote_str(pq_target)} (FORMAT PARQUET)")
                     if os.path.exists(csv_stale):
                         try:
                             os.remove(csv_stale)
@@ -2792,7 +2819,7 @@ def _query_sql(req):
                             pass
                     bus_path = pq_target
                     try:
-                        exported_rows = int(con.execute(f"SELECT COUNT(*) FROM read_parquet({_quote_str(pq_target)})").fetchone()[0])
+                        exported_rows = int(timed('busExport', lambda: con.execute(f"SELECT COUNT(*) FROM read_parquet({_quote_str(pq_target)})").fetchone()[0]))
                     except Exception:
                         pass
                 except Exception:
@@ -2819,6 +2846,7 @@ def _query_sql(req):
 
     if db_type == 'postgres':
         c, engine = _open_pg(conn_cfg, read_only=read_only, timeout_sec=timeout_sec)
+        phases['dbSetup'] = (perf_counter() - setup_start) * 1000
         try:
             use_server_cursor = _pg_is_cursor_eligible(sql)
             bus_path = None
@@ -2829,14 +2857,14 @@ def _query_sql(req):
                 cur = c.cursor(name=cname)
                 cur.itersize = 500
                 try:
-                    cur.execute(sql)
+                    timed('dbQuery', cur.execute, sql)
                     preview_raw = []
                     export_raw = []
                     collect_export = bool(export_bus and tables_dir and os.path.isdir(tables_dir))
                     has_more = False
                     seen = 0
                     while True:
-                        batch = cur.fetchmany(500)
+                        batch = timed('dbQuery', cur.fetchmany, 500)
                         if not batch:
                             break
                         for r in batch:
@@ -2856,7 +2884,7 @@ def _query_sql(req):
                     cols = _pg_resolve_col_types(c, desc)
                     rows = [[_to_json_val(v) for v in r] for r in preview_raw]
                     if collect_export and cols:
-                        bus_path = _write_bus_file(tables_dir, export_bus, cols, export_raw)
+                        bus_path = timed('busExport', _write_bus_file, tables_dir, export_bus, cols, export_raw)
                         if bus_path:
                             exported_rows = len(export_raw)
                     return {
@@ -2886,7 +2914,7 @@ def _query_sql(req):
                         pass
 
             cur = c.cursor()
-            cur.execute(sql)
+            timed('dbQuery', cur.execute, sql)
             desc = cur.description
             if not desc:
                 if not read_only:
@@ -2911,12 +2939,12 @@ def _query_sql(req):
             cols = _pg_resolve_col_types(c, desc)
             collect_export = bool(export_bus and tables_dir and os.path.isdir(tables_dir))
             fetch_cap = export_max_rows if collect_export else (offset + max_rows + 1)
-            fetched_all = cur.fetchmany(fetch_cap)
+            fetched_all = timed('dbQuery', cur.fetchmany, fetch_cap)
             has_more = len(fetched_all) > (offset + max_rows)
             preview_slice = fetched_all[offset:offset + max_rows]
             rows = [[_to_json_val(v) for v in r] for r in preview_slice]
             if collect_export and cols:
-                bus_path = _write_bus_file(tables_dir, export_bus, cols, fetched_all)
+                bus_path = timed('busExport', _write_bus_file, tables_dir, export_bus, cols, fetched_all)
                 if bus_path:
                     exported_rows = len(fetched_all)
             cur.close()
@@ -2941,9 +2969,10 @@ def _query_sql(req):
 
     if db_type == 'mysql':
         c, engine = _open_mysql(conn_cfg, read_only=read_only, timeout_sec=timeout_sec)
+        phases['dbSetup'] = (perf_counter() - setup_start) * 1000
         try:
             cur = c.cursor()
-            cur.execute(sql)
+            timed('dbQuery', cur.execute, sql)
             desc = cur.description
             if not desc:
                 if not read_only:
@@ -2968,14 +2997,14 @@ def _query_sql(req):
             cols = [{'name': str(d[0]), 'dataType': str(d[1]) if len(d) > 1 and d[1] else 'ANY'} for d in desc]
             collect_export = bool(export_bus and tables_dir and os.path.isdir(tables_dir))
             fetch_cap = export_max_rows if collect_export else (offset + max_rows + 1)
-            fetched_all = cur.fetchmany(fetch_cap)
+            fetched_all = timed('dbQuery', cur.fetchmany, fetch_cap)
             has_more = len(fetched_all) > (offset + max_rows)
             preview_slice = fetched_all[offset:offset + max_rows]
             rows = [[_to_json_val(v) for v in r] for r in preview_slice]
             bus_path = None
             exported_rows = None
             if collect_export and cols:
-                bus_path = _write_bus_file(tables_dir, export_bus, cols, fetched_all)
+                bus_path = timed('busExport', _write_bus_file, tables_dir, export_bus, cols, fetched_all)
                 if bus_path:
                     exported_rows = len(fetched_all)
             cur.close()
@@ -3004,6 +3033,7 @@ def main():
     raw = sys.stdin.read()
     req = json.loads(raw)
     op = req.get('op')
+    phases = {}
     try:
         if op == 'inspect_file':
             out = _inspect_file(req)
@@ -3016,11 +3046,13 @@ def main():
         elif op == 'create_pg_database':
             out = _create_pg_database(req)
         elif op == 'query_sql':
-            out = _query_sql(req)
+            out = _query_sql(req, phases)
         else:
             out = {'ok': False, 'error': f'Unknown op: {op}'}
     except Exception as exc:
         out = {'ok': False, 'error': str(exc), 'message': str(exc)}
+    if phases:
+        out['phaseMs'] = phases
     sys.stdout.write(json.dumps(out, ensure_ascii=False))
     sys.stdout.flush()
 
@@ -3080,6 +3112,7 @@ async fn run_python_data_helper_with_options(
     cmd.args(["-X", "utf8", "-u"]).arg(&script_path);
     python_lab::apply_python_env_activation(&mut cmd, &exe_path);
     cmd.env("PYTHONIOENCODING", "utf-8");
+    cmd.env("PYTHONUTF8", "1");
     cmd.stdin(std::process::Stdio::piped());
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
@@ -3726,7 +3759,9 @@ pub async fn data_lab_query_sql(
                     (timeout_sec as u64) + 15,
                 )
                 .await?;
-                return Ok(parse_python_table_result(resp, "DuckDB", start));
+                let mut result = parse_python_table_result(resp, "DuckDB", start);
+                result.driver_python = Some(py_exe);
+                return Ok(result);
             }
         }
 
@@ -3817,11 +3852,13 @@ pub async fn data_lab_query_sql(
     )
     .await?;
 
-    Ok(parse_python_table_result(
+    let mut result = parse_python_table_result(
         resp,
         &conn.db_type.to_uppercase(),
         start,
-    ))
+    );
+    result.driver_python = Some(py_exe);
+    Ok(result)
 }
 
 fn parse_python_table_result(
@@ -3890,6 +3927,8 @@ fn parse_python_table_result(
         has_more,
         read_only,
         exported_rows,
+        phase_ms: resp.get("phaseMs").and_then(|value| serde_json::from_value(value.clone()).ok()),
+        driver_python: None,
     }
 }
 
@@ -4050,5 +4089,27 @@ mod er_export_tests {
         assert_eq!(std::fs::read(&pdf).unwrap(), pdf_bytes);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+}
+
+#[cfg(test)]
+mod query_timing_tests {
+    use super::*;
+
+    #[test]
+    fn sqlite_notebook_query_separates_fetch_and_export() {
+        let directory = std::env::temp_dir().join(format!("seamind-sql-timing-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let start = std::time::Instant::now();
+        let connection = Connection::open_in_memory().unwrap();
+        let result = execute_sqlite_on_conn(&connection, "SELECT 1 AS id UNION ALL SELECT 2", 1, 1, true, "SQLite", start, Some((&directory, "sample", 10)));
+        let _ = std::fs::remove_dir_all(&directory);
+        assert!(result.ok);
+        assert_eq!(result.rows.len(), 1);
+        assert_eq!(result.exported_rows, Some(2));
+        let phases = result.phase_ms.unwrap();
+        for name in ["dbSetup", "dbQuery", "busExport"] {
+            assert!(phases[name].is_finite() && phases[name] >= 0.0);
+        }
     }
 }

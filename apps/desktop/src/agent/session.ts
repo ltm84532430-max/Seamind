@@ -184,6 +184,7 @@ export interface AgentProviderSettings {
   baseUrl: string;
   model: string;
   providerId?: string | null;
+  localOnly?: boolean;
 }
 
 export interface AgentSessionPause {
@@ -743,9 +744,15 @@ export async function runAgentSession(args: {
     userMessage,
   ];
   const prefixCount = workingMessages.length;
-  const tools =
+  const tools = (
     args.customTools ??
-    (args.profile.surface ? agentToolDefinitionsFor(args.profile.surface) : []);
+    (args.profile.surface ? agentToolDefinitionsFor(args.profile.surface) : [])
+  ).filter((tool) =>
+    args.provider.localOnly
+      ? tool.function.name.startsWith('development_')
+      : !tool.function.name.startsWith('development_'),
+  );
+  const toolNames = new Set(tools.map((tool) => tool.function.name));
   const usage = emptyUsage();
   let totalToolCalls = 0;
 
@@ -841,6 +848,7 @@ export async function runAgentSession(args: {
         model: args.provider.model,
         messages: workingMessages,
         tools,
+        ...(args.provider.localOnly ? { localOnly: true } : {}),
         ...(args.provider.providerId
           ? { providerId: args.provider.providerId }
           : {}),
@@ -923,8 +931,16 @@ export async function runAgentSession(args: {
       };
       args.onEvent?.(action);
       try {
+        const name = call.function.name;
+        if (
+          args.provider.localOnly
+            ? !toolNames.has(name)
+            : name.startsWith('development_')
+        ) {
+          throw new Error('此工具不在当前开发分析会话的授权范围内。');
+        }
         const execution = await executeAgentTool(
-          call.function.name,
+          name,
           call.function.arguments,
           args.capabilities,
         );

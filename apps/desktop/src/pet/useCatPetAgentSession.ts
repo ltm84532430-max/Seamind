@@ -1,4 +1,12 @@
 import { useCallback, useRef, useState } from 'react';
+import { agentToolDefinitionsFor } from '../agent/tools/registry';
+import { createDevelopmentEvidence } from '../development/development-evidence';
+import { readDevelopmentContext } from '../development/development-context';
+import {
+  DEVELOPMENT_ANALYSIS_RULES,
+  isDevelopmentPrompt,
+  readDevelopmentProvider,
+} from '../development/local-development-provider';
 import {
   agentProfiles,
   noteSessionResolution,
@@ -55,6 +63,7 @@ export function useCatPetAgentSession({
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
   const apiHistoryRef = useRef(apiHistory);
+  const developmentHistory = useRef<AgentChatMessage[]>([]);
   apiHistoryRef.current = apiHistory;
   const isBusyRef = useRef(isBusy);
   isBusyRef.current = isBusy;
@@ -97,6 +106,7 @@ export function useCatPetAgentSession({
       if (parsed.slashCommand === '/clear') {
         setTurns([]);
         setApiHistory([]);
+        developmentHistory.current = [];
         setHasUnreadResult(false);
         return;
       }
@@ -104,6 +114,15 @@ export function useCatPetAgentSession({
       const providerBaseUrl =
         bridge?.provider?.baseUrl || 'https://api.openai.com/v1';
       const providerModel = bridge?.provider?.model || 'gpt-4o-mini';
+      const localProvider = isDevelopmentPrompt(
+        workspaceContext.targetWorkspace,
+        rawText,
+      )
+        ? readDevelopmentProvider(bridge?.provider)
+        : null;
+      const developmentSnapshot = localProvider
+        ? readDevelopmentContext()
+        : null;
 
       const startedAt = Date.now();
       const turnId = `cat-turn-${startedAt}-${Math.random().toString(36).slice(2, 6)}`;
@@ -128,8 +147,11 @@ export function useCatPetAgentSession({
       ]);
 
       try {
-        const { contextLines, summaryLabels } =
-          await resolveCatMentionEnvelopes(parsed.mentions, bridge);
+        if (localProvider && !localProvider.model)
+          throw new Error('请在开发工作台「本地 AI」配置本机模型。');
+        const { contextLines, summaryLabels } = localProvider
+          ? { contextLines: [], summaryLabels: ['开发工作台'] }
+          : await resolveCatMentionEnvelopes(parsed.mentions, bridge);
         if (cancelledTurnIdsRef.current.has(turnId)) return;
 
         if (summaryLabels.length > 0) {
@@ -140,15 +162,13 @@ export function useCatPetAgentSession({
           );
         }
 
-        const customTools = selectCatAgentToolDefinitions(
-          parsed.slashCommand,
-          parsed.raw,
-          {
-            workspaceContext,
-            scopeMode: toolScopeModeRef.current,
-            mentions: parsed.mentions,
-          },
-        );
+        const customTools = localProvider
+          ? agentToolDefinitionsFor('development')
+          : selectCatAgentToolDefinitions(parsed.slashCommand, parsed.raw, {
+              workspaceContext,
+              scopeMode: toolScopeModeRef.current,
+              mentions: parsed.mentions,
+            });
 
         const effectiveCaps: AgentCapabilities = {
           ...(bridge?.capabilities ??
@@ -176,10 +196,12 @@ export function useCatPetAgentSession({
           }),
         };
 
-        const workspacePrompt = buildWorkspaceContextPrompt(
-          workspaceContext,
-          toolScopeModeRef.current,
-        );
+        const workspacePrompt = localProvider
+          ? ''
+          : buildWorkspaceContextPrompt(
+              workspaceContext,
+              toolScopeModeRef.current,
+            );
         const catCompanionDirective =
           '[哈吉米灵猫伴读提示] 你正以 Seamind 应用内灵猫气泡的形式陪伴在当前页面旁。回复保持结构清晰、精炼高信息密度（支持 Markdown、公式与代码块）；若需写入或执行，请照常调用提案工具供用户一键确认。';
 
@@ -204,12 +226,26 @@ export function useCatPetAgentSession({
         const sessionRes = await runAgentSession({
           profile: agentProfiles['terminal-agent'],
           prompt: rawText,
-          history: apiHistoryRef.current,
-          provider: { baseUrl: providerBaseUrl, model: providerModel },
-          capabilities: effectiveCaps,
+          history: localProvider
+            ? developmentHistory.current
+            : apiHistoryRef.current,
+          provider: localProvider ?? {
+            baseUrl: providerBaseUrl,
+            model: providerModel,
+          },
+          capabilities: localProvider
+            ? {
+                ...effectiveCaps,
+                readDevelopment: createDevelopmentEvidence(
+                  () => developmentSnapshot,
+                ),
+              }
+            : effectiveCaps,
           contextMessages,
           customTools,
-          systemPromptOverride,
+          systemPromptOverride: localProvider
+            ? `${DEVELOPMENT_ANALYSIS_RULES}\n以哈吉米身份给出精炼的证据摘要。`
+            : systemPromptOverride,
           signal: controller.signal,
           onEvent: (event: AgentCallEvent) => {
             if (cancelledTurnIdsRef.current.has(turnId)) return;
@@ -243,7 +279,8 @@ export function useCatPetAgentSession({
         });
 
         if (cancelledTurnIdsRef.current.has(turnId)) return;
-        setApiHistory(sessionRes.history);
+        if (localProvider) developmentHistory.current = sessionRes.history;
+        else setApiHistory(sessionRes.history);
 
         const terminalPause = sessionRes.pause?.terminalCommandProposal;
         const knowledgeDocPause = sessionRes.pause?.knowledgeDocumentProposal;

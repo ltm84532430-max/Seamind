@@ -90,7 +90,7 @@ pub(super) fn resolve_source(root: &str, relative: &str) -> Result<PathBuf, Stri
     Ok(target)
 }
 
-fn is_code(path: &Path) -> bool {
+pub(super) fn is_code(path: &Path) -> bool {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())

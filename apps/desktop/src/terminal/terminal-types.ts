@@ -131,6 +131,9 @@ export type AgentWorkspaceSubView =
   | 'default';
 
 export interface AgentWorkspaceContextSnapshot {
+  activeDevelopment?: ReturnType<
+    typeof import('../development/development-context').publicDevelopmentContext
+  >;
   /** Primary (left/main) workspace tab active in the desktop window */
   primaryWorkspace: ActiveWorkspace;
   /** Secondary (right) split workspace when universal split is active */

@@ -47,6 +47,44 @@ export function getCatQuickActionsForWorkspace(
   const ws = ctx?.targetWorkspace ?? null;
   const sub = ctx?.targetSubView ?? 'default';
 
+  if (ws === 'development') {
+    const view = ctx?.activeDevelopment;
+    return {
+      actions: [
+        {
+          id: 'dev-inspect',
+          label: '分析当前节点',
+          description: '读取节点、源码和调用关系',
+          prompt: '/dev 用源码证据解释当前选中节点及调用关系。',
+        },
+        {
+          id: 'dev-runtime',
+          label: '定位运行瓶颈',
+          description: '区分数据库、计算和图表耗时',
+          prompt:
+            '/dev 用当前运行记录分析耗时与异常。如果没有选择录制，请列出可供选择的记录。',
+        },
+        {
+          id: 'dev-git',
+          label: '查看近期改动',
+          description: '读取当前路径的 Git 历史',
+          prompt:
+            '/dev 根据当前节点路径查看 Git 提交，并说明哪些变更值得核对。',
+        },
+      ],
+      contextChips: [
+        {
+          token: '#dev',
+          label: '开发现场',
+          hint: '附带当前项目、节点、记录 ID 和筛选',
+        },
+      ],
+      placeholder: view?.graph?.node?.name
+        ? `询问 ${view.graph.node.name} 的代码与运行…`
+        : '询问开发工作台的调用、耗时或 Git 记录…',
+    };
+  }
+
   if (ws === 'knowledge' && sub === 'doc') {
     const docTitle = ctx?.activeKnowledgeDoc?.title;
     return {
@@ -459,7 +497,18 @@ export async function resolveCatMentionEnvelopes(
   const summaryLabels: string[] = [];
 
   for (const m of mentions) {
-    if (m.tag === '#doc') {
+    if (m.tag === '#dev') {
+      const evidence = await bridge?.capabilities?.readDevelopment?.(
+        'context',
+        {},
+      );
+      if (evidence) {
+        contextLines.push(
+          `【开发工作台】\n${JSON.stringify(evidence).slice(0, 4000)}`,
+        );
+        summaryLabels.push('开发现场');
+      }
+    } else if (m.tag === '#doc') {
       const liveDoc =
         bridge?.capabilities?.readCurrentKnowledgeDocument?.() ?? null;
       if (liveDoc) {

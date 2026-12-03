@@ -79,6 +79,8 @@ pub struct PythonEvalResult {
     pub variables: Vec<PythonVarSummary>,
     pub error: Option<String>,
     pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<serde_json::Value>,
 }
 
 struct KernelProcess {
@@ -145,6 +147,7 @@ fn kill_process_tree(pid: Option<u32>, child: &mut Child) {
 
 const EMBEDDED_KERNEL_DRIVER: &str = r#"
 import ast, base64, contextlib, gc, hashlib, io, json, os, sys, time, traceback
+import functools, threading
 
 try:
     sys.stdin.reconfigure(encoding='utf-8', errors='replace')
@@ -1294,7 +1297,7 @@ def _install_runtime_hooks():
         fig_cls = fig_mod.Figure
         if not getattr(fig_cls, '_seamind_savefig_hooked', False):
             try:
-                _orig_savefig = fig_cls.savefig
+                _orig_savefig = _profiled('render', fig_cls.savefig)
                 def _seamind_savefig(self, fname, *args, **kwargs):
                     res = _orig_savefig(self, fname, *args, **kwargs)
                     if _ACTIVE_COLLECTOR is not None and isinstance(fname, (str, os.PathLike)):
@@ -1321,7 +1324,71 @@ try:
     import matplotlib.pyplot  # noqa: F401
 except Exception:
     pass
+_ACTIVE_PROFILE = None
+
+def _profiled(phase, fn):
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        measured = _ACTIVE_PROFILE
+        if measured is None or measured['nested'] or measured['thread'] != threading.get_ident():
+            return fn(*args, **kwargs)
+        measured['nested'] = True
+        start = time.perf_counter()
+        cpu = time.thread_time()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            bins = measured['phaseMs']
+            bins[phase] = bins.get(phase, 0.0) + (time.perf_counter() - start) * 1000
+            measured['phaseCpu'] += (time.thread_time() - cpu) * 1000
+            measured['nested'] = False
+    return wrapped
+
+sm_db_query = _profiled('dbQuery', sm_db_query)
+sm_db_to_bus = _profiled('dbQuery', sm_db_to_bus)
+sm_sql = _profiled('dbQuery', sm_sql)
+sm_load = _profiled('transfer', sm_load)
+sm_save = _profiled('transfer', sm_save)
+display = _profiled('render', display)
+_collect_plt_figures = _profiled('render', _collect_plt_figures)
+_extract_rich = _profiled('render', _extract_rich)
+_load_image_file_into_collector = _profiled('render', _load_image_file_into_collector)
+sm_plot = _profiled('render', sm_plot)
+sm_candlestick = _profiled('render', sm_candlestick)
+sm_heatmap = _profiled('render', sm_heatmap)
 _install_runtime_hooks()
+
+@contextlib.contextmanager
+def _profile_user_code(measured):
+    if measured is None:
+        yield
+        return
+    import cProfile
+    profiler = cProfile.Profile()
+    start = time.perf_counter()
+    cpu = time.thread_time()
+    before_wall = sum(measured['phaseMs'].values())
+    before_cpu = measured['phaseCpu']
+    profiler.enable()
+    try:
+        yield
+    finally:
+        profiler.disable()
+        phases = measured['phaseMs']
+        phases['code'] = max(0.0, (time.perf_counter() - start) * 1000 - (sum(phases.values()) - before_wall))
+        measured['codeCpuMs'] = max(0.0, (time.thread_time() - cpu) * 1000 - (measured['phaseCpu'] - before_cpu))
+        hotspots = []
+        for stat in sorted(profiler.getstats(), key=lambda item: item.inlinetime, reverse=True):
+            obj = stat.code
+            file = getattr(obj, 'co_filename', '')
+            if file == globals().get('__file__', '<string>') or isinstance(obj, str) and ('builtins.exec' in obj or 'builtins.eval' in obj):
+                continue
+            hotspots.append({'name': getattr(obj, 'co_name', str(obj)), 'file': file,
+                'line': getattr(obj, 'co_firstlineno', 0), 'calls': stat.callcount,
+                'selfMs': stat.inlinetime * 1000, 'totalMs': stat.totaltime * 1000})
+            if len(hotspots) == 15:
+                break
+        measured['hotspots'] = hotspots
 
 def _make_base_ns():
     return {
@@ -1376,8 +1443,8 @@ def _collect_vars(env):
             break
     return items
 
-def _run_code(code, params=None):
-    global _ACTIVE_COLLECTOR, _SM_PARAMS
+def _run_code(code, params=None, profile=False):
+    global _ACTIVE_COLLECTOR, _ACTIVE_PROFILE, _SM_PARAMS
     ns['SEAMIND_FILES'] = sm_files()
     ns['SEAMIND_DBS'] = sm_dbs()
     _SM_PARAMS = dict(params) if isinstance(params, dict) else {}
@@ -1404,12 +1471,14 @@ def _run_code(code, params=None):
     err_text = None
     ok = True
     _ACTIVE_COLLECTOR = collector
+    measured = {'nested': False, 'phaseMs': {}, 'phaseCpu': 0.0, 'thread': threading.get_ident(), 'codeCpuMs': 0.0, 'hotspots': []} if profile else None
+    _ACTIVE_PROFILE = measured
     try:
         tree = ast.parse(code, filename='<cell>', mode='exec')
         last_expr = None
         if tree.body and isinstance(tree.body[-1], ast.Expr):
             last_expr = tree.body.pop()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf), _profile_user_code(measured):
             if tree.body:
                 exec(compile(tree, '<cell>', 'exec'), ns, ns)
                 _install_runtime_hooks()
@@ -1432,6 +1501,7 @@ def _run_code(code, params=None):
                 'fields': collector['form_fields'],
             })
         _ACTIVE_COLLECTOR = None
+        _ACTIVE_PROFILE = None
     return {
         'ok': ok,
         'stdout': out_buf.getvalue()[:60000],
@@ -1448,6 +1518,7 @@ def _run_code(code, params=None):
         'savedBusTables': collector['saved_bus_tables'],
         'variables': _collect_vars(ns),
         'error': err_text,
+        'profile': {key: measured[key] for key in ('phaseMs', 'codeCpuMs', 'hotspots')} if measured is not None else None,
     }
 
 for raw in sys.stdin:
@@ -1484,7 +1555,7 @@ for raw in sys.stdin:
                 'variables': _collect_vars(ns), 'error': None
             }
         else:
-            res = _run_code(str(req.get('code', '')), params=req.get('params'))
+            res = _run_code(str(req.get('code', '')), params=req.get('params'), profile=bool(req.get('profile')))
             res['id'] = req_id
             payload = res
     except Exception as exc:
@@ -2071,6 +2142,7 @@ async fn spawn_kernel_process(
         cmd.env("SEAMIND_DATALAB_BRIDGE_TOKEN", bridge.token);
     }
     cmd.env("PYTHONIOENCODING", "utf-8");
+    cmd.env("PYTHONUTF8", "1");
     cmd.env("MPLBACKEND", "Agg");
     cmd.stdin(std::process::Stdio::piped());
     cmd.stdout(std::process::Stdio::piped());
@@ -2197,6 +2269,7 @@ async fn send_kernel_request(
             .and_then(|v| v.as_str())
             .map(|s| s.to_string()),
         duration_ms: start.elapsed().as_millis() as u64,
+        profile: parsed.get("profile").filter(|value| value.is_object()).cloned(),
     })
 }
 
@@ -2279,6 +2352,7 @@ pub async fn python_kernel_eval(
     kernel_id: String,
     code: String,
     params: Option<serde_json::Value>,
+    profile: Option<bool>,
 ) -> Result<PythonEvalResult, String> {
     if code.as_bytes().len() > MAX_CODE_BYTES {
         return Err("单格 Python 代码不能超过 120 KB。".to_string());
@@ -2287,7 +2361,7 @@ pub async fn python_kernel_eval(
     let req_id = Uuid::new_v4().to_string();
     send_kernel_request(
         &kernel,
-        serde_json::json!({ "id": req_id, "op": "exec", "code": code, "params": params }),
+        serde_json::json!({ "id": req_id, "op": "exec", "code": code, "params": params, "profile": profile.unwrap_or(false) }),
     )
     .await
 }
@@ -2336,6 +2410,7 @@ pub async fn python_kernel_reset(
         variables: Vec::new(),
         error: None,
         duration_ms: 0,
+        profile: None,
     })
 }
 

@@ -3,6 +3,7 @@ import { executeAgentTool } from '../src/agent/tools/registry';
 import { createFallbackTerminalCapabilities } from '../src/agent/tools/terminal-bridge';
 import {
   getCodeLabLiveBridge,
+  openCodeLabSourceNotebook,
   registerCodeLabLiveBridge,
   type CodeLabLiveBridgeController,
 } from '../src/terminal/codelab-live-bridge';
@@ -29,6 +30,23 @@ describe('CodeLab live bridge & DataLab CRUD tools', () => {
     dispose();
     dispose = null;
     expect(getCodeLabLiveBridge()).toBeNull();
+  });
+
+  it('opens a saved notebook when the editor mounts after the open request', () => {
+    const openSourceNotebook = vi.fn().mockReturnValue(true);
+    expect(openCodeLabSourceNotebook({ fileId: 'saved-analysis' })).toBe(true);
+    dispose = registerCodeLabLiveBridge({
+      openSourceNotebook,
+      readNotebook: vi.fn(),
+      pushCell: vi.fn(),
+      updateCell: vi.fn(),
+      runCell: vi.fn(),
+      deleteCell: vi.fn(),
+    });
+    expect(openSourceNotebook).toHaveBeenCalledExactlyOnceWith({
+      fileId: 'saved-analysis',
+      tabId: undefined,
+    });
   });
 
   it('reads, updates, pushes, runs, and deletes cells through the live bridge', async () => {

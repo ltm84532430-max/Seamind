@@ -1,5 +1,9 @@
 import type { CodeLabCell, CodeLabCellKind } from './terminal-codelab-model';
 import type { TerminalCodeLabLanguage } from './terminal-types';
+import type {
+  NotebookExecutionContext,
+  NotebookPerformanceReport,
+} from './codelab-performance';
 
 export interface CodeLabCellSnapshot {
   cellId: string;
@@ -24,6 +28,32 @@ export interface CodeLabLiveNotebookSnapshot {
   folder: string;
   language: TerminalCodeLabLanguage;
   cells: CodeLabCellSnapshot[];
+}
+
+export interface CodeLabSourceNotebook {
+  fileId: string | null;
+  tabId?: string;
+  title: string;
+  language: TerminalCodeLabLanguage;
+  prologueSource?: string;
+  executionContext?: NotebookExecutionContext;
+  cells: CodeLabCell[];
+}
+
+type CodeLabSourceNotebookIdentity = Pick<
+  CodeLabSourceNotebook,
+  'fileId' | 'tabId'
+>;
+
+export interface CodeLabProfileRequest {
+  notebook: CodeLabSourceNotebook;
+  mode: 'editor' | 'reference';
+  groupId?: string;
+  onProgress?: (
+    completed: number,
+    total: number,
+    active?: { index: number; language: TerminalCodeLabLanguage },
+  ) => void;
 }
 
 export interface CodeLabNotebookSelector {
@@ -97,6 +127,15 @@ export interface CodeLabMutationResult {
 }
 
 export interface CodeLabLiveBridgeController {
+  readSourceNotebook?: (
+    identity?: CodeLabSourceNotebookIdentity,
+  ) => CodeLabSourceNotebook | null;
+  readNotebookEnvironment?: () => NotebookExecutionContext;
+  openSourceNotebook?: (notebook: CodeLabSourceNotebookIdentity) => boolean;
+  profileNotebook?: (
+    request: CodeLabProfileRequest,
+  ) => Promise<NotebookPerformanceReport>;
+  stopNotebookProfile?: () => boolean;
   readNotebook: (
     selector?: CodeLabNotebookSelector,
   ) => Promise<CodeLabLiveNotebookSnapshot | null>;
@@ -117,6 +156,9 @@ export interface ActiveLabTabSnapshot {
 }
 
 let activeLiveBridgeController: CodeLabLiveBridgeController | null = null;
+let pendingSourceNotebook: CodeLabSourceNotebookIdentity | null = null;
+let pendingProfile: ((controller: CodeLabLiveBridgeController) => void) | null =
+  null;
 let activeLabTabSnapshot: ActiveLabTabSnapshot | null = null;
 const labTabListeners = new Set<() => void>();
 
@@ -129,6 +171,16 @@ export function registerCodeLabLiveBridge(
   controller: CodeLabLiveBridgeController,
 ): () => void {
   activeLiveBridgeController = controller;
+  if (controller.profileNotebook && pendingProfile) {
+    const start = pendingProfile;
+    pendingProfile = null;
+    start(controller);
+  }
+  if (pendingSourceNotebook && controller.openSourceNotebook) {
+    const notebook = pendingSourceNotebook;
+    pendingSourceNotebook = null;
+    controller.openSourceNotebook(notebook);
+  }
   return () => {
     if (activeLiveBridgeController === controller) {
       activeLiveBridgeController = null;
@@ -138,6 +190,38 @@ export function registerCodeLabLiveBridge(
 
 export function getCodeLabLiveBridge(): CodeLabLiveBridgeController | null {
   return activeLiveBridgeController;
+}
+
+export function profileCodeLabNotebook(
+  request: CodeLabProfileRequest,
+  mountEditor: () => void,
+): Promise<NotebookPerformanceReport> {
+  if (activeLiveBridgeController?.profileNotebook)
+    return activeLiveBridgeController.profileNotebook(request);
+  if (pendingProfile)
+    return Promise.reject(new Error('实验本录制正在等待编辑器启动。'));
+  return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      pendingProfile = null;
+      reject(new Error('编辑器启动超时，请重新录制。'));
+    }, 12000);
+    pendingProfile = (controller) => {
+      window.clearTimeout(timeout);
+      void controller.profileNotebook!(request).then(resolve, reject);
+    };
+    mountEditor();
+  });
+}
+
+export function openCodeLabSourceNotebook(
+  notebook: CodeLabSourceNotebookIdentity,
+): boolean {
+  if (activeLiveBridgeController?.openSourceNotebook) {
+    return activeLiveBridgeController.openSourceNotebook(notebook);
+  }
+  if (!notebook.fileId) return false;
+  pendingSourceNotebook = { fileId: notebook.fileId, tabId: notebook.tabId };
+  return true;
 }
 
 export function setActiveLabTabSnapshot(

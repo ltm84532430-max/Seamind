@@ -1,7 +1,11 @@
+mod architecture;
 mod files;
+mod git_history;
 mod trace;
 
+pub use architecture::*;
 pub use files::*;
+pub use git_history::*;
 pub use trace::*;
 
 use std::path::{Path, PathBuf};

@@ -1,11 +1,32 @@
 import { open } from '@tauri-apps/plugin-dialog';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useWorkspaceStore } from '../stores/use-workspace-store';
-import { getCodeLabLiveBridge } from '../terminal/codelab-live-bridge';
+import {
+  getCodeLabLiveBridge,
+  openCodeLabSourceNotebook,
+  profileCodeLabNotebook,
+  type CodeLabSourceNotebook,
+} from '../terminal/codelab-live-bridge';
 import { terminalApi, type PythonEnvInfo } from '../terminal/terminal-api';
-import { loadCodeLabCollection } from '../terminal/terminal-codelab-model';
+import {
+  CODELAB_COLLECTION_EVENT,
+  loadCodeLabCollection,
+  loadDataLabBaseProfile,
+  loadDataLabConnections,
+  loadDataLabFiles,
+  parseIpynbJson,
+  serializeIpynbJson,
+} from '../terminal/terminal-codelab-model';
+import type {
+  NotebookExecutionContext,
+  NotebookPerformanceReport,
+} from '../terminal/codelab-performance';
 import { CodePreview } from './CodePreview';
 import { DevelopmentFileIcon } from './DevelopmentFileIcon';
+import { NotebookReference } from './NotebookReference';
+import { ArchitectureWorkspace } from './architecture/ArchitectureWorkspace';
+import { DevelopmentAnalysis } from './DevelopmentAnalysis';
+import { publishDevelopmentContext } from './development-context';
 import {
   developmentApi,
   type DevelopmentEntry,
@@ -24,34 +45,25 @@ import {
 } from './TraceRunPanel';
 import './development-workspace.css';
 
-type Section = 'code' | 'runs' | 'compare';
+type Section = 'code' | 'architecture' | 'runs' | 'compare';
 type SourceView =
   | { kind: 'project'; root: string }
   | { kind: 'editor' }
   | { kind: 'reference'; category: string };
 
-interface SelectedSource {
-  source: DevelopmentSource;
+interface SelectedFile {
+  source: Extract<DevelopmentSource, { kind: 'file' }>;
   title: string;
   context: string;
   fromReference: boolean;
 }
 
-interface EditorSource {
+interface EditorNotebook extends CodeLabSourceNotebook {
   id: string;
-  title: string;
   context: string;
-  source: Extract<DevelopmentSource, { kind: 'editor' }>;
 }
 
 const PROJECTS_KEY = 'seamind:development-projects:v1';
-const FILE_EXT = {
-  python: 'py',
-  sql: 'sql',
-  r: 'r',
-  c: 'c',
-  cpp: 'cpp',
-} as const;
 
 function readProjects(): string[] {
   try {
@@ -75,56 +87,66 @@ function sizeLabel(size: number) {
   return size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KiB`;
 }
 
-async function readEditorSources(cwd: string): Promise<EditorSource[]> {
-  const live = await getCodeLabLiveBridge()
-    ?.readNotebook()
-    .catch(() => null);
-  const saved = loadCodeLabCollection();
-  const notebooks = saved
+function readEditorNotebooks(): EditorNotebook[] {
+  const bridge = getCodeLabLiveBridge();
+  const live = bridge?.readSourceNotebook?.();
+  const notebooks: EditorNotebook[] = loadCodeLabCollection()
     .filter((notebook) => notebook.id !== live?.fileId)
-    .map((notebook) => ({
-      id: notebook.id,
-      title: notebook.title,
-      context: notebook.folder ? `已保存 · ${notebook.folder}` : '已保存',
-      cells: notebook.cells.map((cell, index) => ({
-        ...cell,
-        cellId: cell.id,
-        index: index + 1,
-      })),
-    }));
-  if (live && live.cells.length) {
+    .map((notebook) => {
+      const match = bridge?.readSourceNotebook?.({ fileId: notebook.id });
+      const open = match?.fileId === notebook.id ? match : null;
+      return {
+        ...notebook,
+        ...open,
+        id: `saved:${notebook.id}`,
+        fileId: notebook.id,
+        context: open
+          ? '已在编辑器打开'
+          : notebook.folder
+            ? `已保存 · ${notebook.folder}`
+            : '已保存',
+      };
+    });
+  if (live) {
     notebooks.unshift({
-      id: live.tabId || live.fileId || 'current',
-      title: live.title,
+      ...live,
+      id: live.fileId ? `saved:${live.fileId}` : `live:${live.tabId}`,
       context: '当前编辑器',
-      cells: live.cells.map((cell) => ({
-        ...cell,
-        id: cell.cellId,
-        stdinInput: '',
-        outputs: [],
-      })),
     });
   }
-  return notebooks.flatMap((notebook) =>
-    notebook.cells
-      .filter((cell) => cell.kind === 'code' && cell.source.trim())
-      .map((cell) => {
-        const safeTitle =
-          notebook.title
-            .replace(/[<>:"/\\|?*]/g, '_')
-            .replace(/\s+/g, ' ')
-            .replace(/^[. ]+/, '')
-            .slice(0, 62) || '编辑器';
-        const extension = FILE_EXT[cell.language];
-        const name = `${safeTitle}-单元格${cell.index}.${extension}`;
-        return {
-          id: `${notebook.id}:${cell.cellId}`,
-          title: `${notebook.title} · 单元格 ${cell.index}`,
-          context: `${notebook.context} · ${extension}`,
-          source: { kind: 'editor', name, text: cell.source, cwd },
-        };
-      }),
-  );
+  return notebooks;
+}
+
+function notebookFileName(title: string): string {
+  const stem = title
+    .replace(/\.(ipynb|py|sql|r|c|cpp)$/i, '')
+    .replace(/[<>:"/\\|?*]/g, '_')
+    .trim()
+    .replace(/^[. ]+|[. ]+$/g, '')
+    .slice(0, 62);
+  return `${stem || '编辑器'}.ipynb`;
+}
+
+function currentNotebookEnvironment(): NotebookExecutionContext {
+  const active = getCodeLabLiveBridge()?.readNotebookEnvironment?.();
+  if (active) return active;
+  const profile = loadDataLabBaseProfile();
+  return {
+    python: profile.pythonPath || 'pyodide',
+    r: profile.rscriptPath || '',
+    cwd: '',
+    defaultConnectionId: profile.defaultConnectionId || null,
+    connections: loadDataLabConnections().map(({ id, name, dbType }) => ({
+      id,
+      name,
+      dbType,
+    })),
+    mountedFiles: loadDataLabFiles().map(({ alias, path, format }) => ({
+      alias,
+      path,
+      format,
+    })),
+  };
 }
 
 function useDirectory(root: string, directory: string, revision: number) {
@@ -159,7 +181,7 @@ function RecordForm({
   onSubmit,
 }: {
   defaultPython: string;
-  source: SelectedSource;
+  source: SelectedFile;
   onClose: () => void;
   onSubmit: (
     tool: TraceTool,
@@ -300,11 +322,6 @@ function RecordForm({
           </label>
         )}
       </div>
-      {source.source.kind === 'editor' && (
-        <p className="dev-muted">
-          单元格在新的 Python 进程中执行。需要的导入与变量应包含在选择的代码里。
-        </p>
-      )}
       {tool === 'appmap' && (
         <p className="dev-muted">
           AppMap
@@ -324,24 +341,22 @@ function RecordForm({
   );
 }
 
-export default function DevelopmentWorkspace({
-  active,
-  libraryRoot,
-}: {
-  active: boolean;
-  libraryRoot: string;
-}) {
+export default function DevelopmentWorkspace({ active }: { active: boolean }) {
   const openEditor = useWorkspaceStore((state) => state.setActiveWorkspace);
   const [section, setSection] = useState<Section>('code');
+  const [showAnalysis, setShowAnalysis] = useState(false);
+  const [architectureOpened, setArchitectureOpened] = useState(false);
+  const [architectureRoot, setArchitectureRoot] = useState('');
   const [locations, setLocations] = useState<DevelopmentLocations>();
   const [roots, setRoots] = useState(readProjects);
   const [view, setView] = useState<SourceView>(() =>
     roots[0] ? { kind: 'project', root: roots[0] } : { kind: 'editor' },
   );
   const [directory, setDirectory] = useState('');
-  const [editorSources, setEditorSources] = useState<EditorSource[]>([]);
+  const [editorNotebooks, setEditorNotebooks] = useState<EditorNotebook[]>([]);
+  const [editorNotebookId, setEditorNotebookId] = useState('');
   const [filter, setFilter] = useState('');
-  const [selected, setSelected] = useState<SelectedSource>();
+  const [selected, setSelected] = useState<SelectedFile>();
   const [preview, setPreview] = useState<{
     source: DevelopmentSource;
     text: string | null;
@@ -356,6 +371,9 @@ export default function DevelopmentWorkspace({
   const [target, setTarget] = useState('');
   const [recordOpen, setRecordOpen] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [notebookProgress, setNotebookProgress] = useState('');
+  const [unsavedReport, setUnsavedReport] =
+    useState<NotebookPerformanceReport>();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -387,11 +405,23 @@ export default function DevelopmentWorkspace({
     ) ?? [];
   const filteredEditors = useMemo(
     () =>
-      editorSources.filter((source) =>
-        `${source.title} ${source.context}`.toLowerCase().includes(query),
+      editorNotebooks.filter(
+        (notebook) =>
+          `${notebook.title} ${notebook.context}`
+            .toLowerCase()
+            .includes(query) ||
+          notebook.cells.some((cell) =>
+            `${cell.language} ${cell.groupTitle ?? ''} ${cell.sqlResultVar ?? ''}`
+              .toLowerCase()
+              .includes(query),
+          ),
       ),
-    [editorSources, query],
+    [editorNotebooks, query],
   );
+  const editorNotebook =
+    view.kind === 'editor'
+      ? editorNotebooks.find((notebook) => notebook.id === editorNotebookId)
+      : undefined;
 
   useEffect(() => {
     if (!active) return;
@@ -417,19 +447,11 @@ export default function DevelopmentWorkspace({
 
   useEffect(() => {
     if (!active || view.kind !== 'editor') return;
-    let current = true;
-    void readEditorSources(libraryRoot).then(
-      (sources) => {
-        if (current) setEditorSources(sources);
-      },
-      (cause: unknown) => {
-        if (current) setError(String(cause));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [active, view, libraryRoot, revision]);
+    const refresh = () => setEditorNotebooks(readEditorNotebooks());
+    refresh();
+    window.addEventListener(CODELAB_COLLECTION_EVENT, refresh);
+    return () => window.removeEventListener(CODELAB_COLLECTION_EVENT, refresh);
+  }, [active, view, revision]);
 
   useEffect(() => {
     const source = selected?.source;
@@ -453,8 +475,15 @@ export default function DevelopmentWorkspace({
     setSection('code');
     setDirectory('');
     setSelected(undefined);
+    setEditorNotebookId('');
     setRecordOpen(false);
     setFilter('');
+  }
+
+  function showArchitecture(root = architectureRoot || projectRoot) {
+    setArchitectureRoot(root);
+    setArchitectureOpened(true);
+    setSection('architecture');
   }
 
   async function action(work: () => Promise<void>) {
@@ -470,7 +499,7 @@ export default function DevelopmentWorkspace({
     }
   }
 
-  async function chooseFolder() {
+  async function chooseFolder(openArchitecture = false) {
     const selectedFolder = await open({
       title: '选择本地代码目录',
       directory: true,
@@ -486,6 +515,7 @@ export default function DevelopmentWorkspace({
     localStorage.setItem(PROJECTS_KEY, JSON.stringify(next));
     setRoots(next);
     selectView({ kind: 'project', root: selectedFolder });
+    if (openArchitecture) showArchitecture(selectedFolder);
   }
 
   function selectEntry(entry: DevelopmentEntry) {
@@ -510,7 +540,7 @@ export default function DevelopmentWorkspace({
 
   async function importReport() {
     const file = await open({
-      title: '导入 VizTracer 或 AppMap 报告',
+      title: '导入 VizTracer、AppMap、Jaeger 或 OTLP 报告',
       multiple: false,
       filters: [{ name: 'JSON 追踪报告', extensions: ['json'] }],
     });
@@ -555,31 +585,176 @@ export default function DevelopmentWorkspace({
   }
 
   const codeText =
-    selected?.source.kind === 'editor'
-      ? selected.source.text
-      : preview?.source === selected?.source
-        ? preview?.text
-        : undefined;
+    preview?.source === selected?.source ? preview?.text : undefined;
+  const parsedNotebook = useMemo(() => {
+    if (
+      codeText == null ||
+      !selected?.source.path.toLowerCase().endsWith('.ipynb')
+    )
+      return null;
+    try {
+      const notebook = parseIpynbJson(codeText, { sourceOnly: true });
+      return {
+        notebook: { ...notebook, fileId: null, title: selected.title },
+        error: '',
+      };
+    } catch (cause) {
+      return { notebook: null, error: `无法解析实验本。${String(cause)}` };
+    }
+  }, [codeText, selected]);
+  const selectedItem = editorNotebook ?? selected;
+  const notebook = editorNotebook ?? parsedNotebook?.notebook;
+  const notebookSource = useMemo(
+    () =>
+      notebook?.cells.map((cell, index) => ({
+        index: index + 1,
+        language: cell.kind === 'markdown' ? 'markdown' : cell.language,
+        groupTitle: cell.groupTitle,
+        resultVar: cell.sqlResultVar,
+        source: cell.source,
+      })),
+    [notebook],
+  );
+  useEffect(() => {
+    if (
+      !active ||
+      (section === 'architecture' &&
+        (architectureRoot || projectRoot || runs.some((run) => run.hasReport)))
+    )
+      return;
+    publishDevelopmentContext({
+      section,
+      root:
+        section === 'architecture'
+          ? architectureRoot || projectRoot
+          : projectRoot,
+      filePath:
+        section === 'code' && view.kind === 'project'
+          ? selected?.source.path
+          : undefined,
+      notebookTitle: section === 'code' ? notebook?.title : undefined,
+      notebookCells: section === 'code' ? notebook?.cells.length : undefined,
+      notebookSource: section === 'code' ? notebookSource : undefined,
+      runId: section === 'runs' ? chosenRun?.id : undefined,
+      baselineId: section === 'compare' ? baseline : undefined,
+      targetId: section === 'compare' ? target : undefined,
+    });
+  }, [
+    active,
+    section,
+    architectureRoot,
+    projectRoot,
+    view.kind,
+    selected?.source.path,
+    notebook,
+    notebookSource,
+    chosenRun?.id,
+    baseline,
+    target,
+    runs,
+  ]);
   const canRecord = Boolean(
     selected &&
-    codeText !== null &&
-    codeText !== undefined &&
-    (selected.source.kind === 'editor'
-      ? selected.source.name
-      : selected.source.path
-    )
-      .toLowerCase()
-      .endsWith('.py'),
+    codeText != null &&
+    selected.source.path.toLowerCase().endsWith('.py'),
   );
+
+  async function copySelection() {
+    const source: DevelopmentSource | undefined = editorNotebook
+      ? {
+          kind: 'editor',
+          name: notebookFileName(editorNotebook.title),
+          text: serializeIpynbJson(
+            editorNotebook.cells,
+            editorNotebook.language,
+            editorNotebook.title,
+            {
+              sourceOnly: true,
+              prologueSource: editorNotebook.prologueSource,
+              executionContext:
+                editorNotebook.executionContext ?? currentNotebookEnvironment(),
+            },
+          ),
+        }
+      : selected?.source;
+    if (!source) return;
+    const path = await developmentApi.copyReference(
+      targetCategory,
+      source,
+      false,
+    );
+    setRevision((n) => n + 1);
+    setMessage(`已保存副本到 ${path}`);
+  }
+
+  async function saveNotebookRecording(report: NotebookPerformanceReport) {
+    const run = await developmentApi.saveNotebookRun(report);
+    setRuns((current) => [
+      run,
+      ...current.filter((item) => item.id !== run.id),
+    ]);
+    setRunId(run.id);
+    setUnsavedReport(undefined);
+    setSection('runs');
+  }
+
+  async function recordNotebook(groupId?: string) {
+    if (!notebook || recording) return;
+    setError('');
+    setMessage('');
+    setRecording(true);
+    setNotebookProgress('正在准备实验本…');
+    let mountedEditor = false;
+    try {
+      const report = await profileCodeLabNotebook(
+        {
+          notebook,
+          mode: editorNotebook ? 'editor' : 'reference',
+          groupId,
+          onProgress: (done, total, activeCell) =>
+            setNotebookProgress(
+              activeCell
+                ? `正在运行第 ${activeCell.index} 格 · ${activeCell.language.toUpperCase()} · ${done} / ${total}`
+                : `已录制 ${done} / ${total} 格`,
+            ),
+        },
+        () => {
+          mountedEditor = true;
+          openEditor('lab');
+        },
+      );
+      setUnsavedReport(report);
+      await saveNotebookRecording(report);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (
+        mountedEditor &&
+        useWorkspaceStore.getState().activeWorkspace === 'lab'
+      )
+        openEditor('development');
+      setNotebookProgress('');
+      setRecording(false);
+    }
+  }
 
   return (
     <div className="dev-workbench">
       <header className="dev-header">
         <div>
           <h1>开发工作台</h1>
-          <p>代码参考、运行追踪与行为对比</p>
+          <p>代码参考、架构星图与运行追踪</p>
         </div>
         <div className="dev-header-actions">
+          {section !== 'architecture' && (
+            <button
+              type="button"
+              aria-pressed={showAnalysis}
+              onClick={() => setShowAnalysis((value) => !value)}
+            >
+              本地 AI
+            </button>
+          )}
           <button onClick={() => void action(importReport)} disabled={busy}>
             导入报告
           </button>
@@ -596,6 +771,7 @@ export default function DevelopmentWorkspace({
         {(
           [
             { id: 'code', label: '代码参考' },
+            { id: 'architecture', label: '架构星图' },
             { id: 'runs', label: '运行记录' },
             { id: 'compare', label: '行为对比' },
           ] as const
@@ -603,7 +779,15 @@ export default function DevelopmentWorkspace({
           <button
             key={tab.id}
             aria-current={section === tab.id ? 'page' : undefined}
-            onClick={() => setSection(tab.id)}
+            onClick={() =>
+              tab.id === 'architecture'
+                ? showArchitecture(
+                    section === 'code' && view.kind === 'project'
+                      ? view.root
+                      : undefined,
+                  )
+                : setSection(tab.id)
+            }
           >
             {tab.label}
             {tab.id === 'runs' && runs.length ? (
@@ -613,9 +797,23 @@ export default function DevelopmentWorkspace({
         ))}
         {recording && (
           <span className="dev-recording" role="status">
-            正在录制
+            {notebookProgress || '正在录制'}
           </span>
         )}
+        {recording &&
+          (notebookProgress.startsWith('已录制') ||
+            notebookProgress.startsWith('正在运行第')) && (
+            <button
+              type="button"
+              onClick={() => {
+                if (getCodeLabLiveBridge()?.stopNotebookProfile?.())
+                  setNotebookProgress('正在停止录制…');
+              }}
+              title="取消当前可取消的查询，或在当前单元格完成后停止"
+            >
+              停止录制
+            </button>
+          )}
       </nav>
       {(message || error) && (
         <div
@@ -634,6 +832,37 @@ export default function DevelopmentWorkspace({
           </button>
         </div>
       )}
+      {unsavedReport && !recording && (
+        <div className="dev-message">
+          <span>录制已完成，等待写入本地运行记录。</span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void action(() => saveNotebookRecording(unsavedReport))
+            }
+          >
+            重试保存
+          </button>
+        </div>
+      )}
+
+      {architectureOpened && (
+        <section
+          className="dev-body architecture-stage"
+          hidden={section !== 'architecture'}
+          aria-label="项目架构星图"
+        >
+          <ArchitectureWorkspace
+            active={active && section === 'architecture'}
+            root={architectureRoot || projectRoot}
+            roots={roots}
+            onRootChange={setArchitectureRoot}
+            runs={runs}
+            onChooseFolder={() => void action(() => chooseFolder(true))}
+          />
+        </section>
+      )}
 
       {section === 'code' && (
         <div className="dev-body dev-code-body">
@@ -644,7 +873,7 @@ export default function DevelopmentWorkspace({
               onClick={() => selectView({ kind: 'editor' })}
             >
               <DevelopmentFileIcon name="notebook.ipynb" />
-              <span className="dev-entry-label">编辑器单元格</span>
+              <span className="dev-entry-label">编辑器实验本</span>
             </button>
             <div className="dev-subhead">本地项目</div>
             {roots.map((root) => (
@@ -720,23 +949,33 @@ export default function DevelopmentWorkspace({
               <div>
                 <h2>
                   {view.kind === 'editor'
-                    ? '编辑器代码'
+                    ? '编辑器实验本'
                     : view.kind === 'project'
                       ? baseName(view.root)
                       : view.category}
                 </h2>
                 <p title={directoryRoot}>
                   {view.kind === 'editor'
-                    ? '当前和已保存的代码单元格'
+                    ? '当前和已保存的实验本'
                     : directoryPath || directoryRoot}
                 </p>
               </div>
-              <button
-                aria-label="刷新代码列表"
-                onClick={() => setRevision((n) => n + 1)}
-              >
-                刷新
-              </button>
+              <div className="dev-field-row">
+                {view.kind === 'project' && (
+                  <button
+                    type="button"
+                    onClick={() => showArchitecture(view.root)}
+                  >
+                    星图
+                  </button>
+                )}
+                <button
+                  aria-label="刷新代码列表"
+                  onClick={() => setRevision((n) => n + 1)}
+                >
+                  刷新
+                </button>
+              </div>
             </div>
             {directory && (
               <button
@@ -755,7 +994,9 @@ export default function DevelopmentWorkspace({
               className="dev-search"
               aria-label="筛选代码"
               placeholder={
-                view.kind === 'editor' ? '筛选实验本或单元格' : '筛选当前目录'
+                view.kind === 'editor'
+                  ? '筛选实验本、区块或语言'
+                  : '筛选当前目录'
               }
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
@@ -765,16 +1006,18 @@ export default function DevelopmentWorkspace({
                 ? filteredEditors.map((item) => (
                     <button
                       key={item.id}
-                      className={`dev-file-row${selected?.source === item.source ? ' is-current' : ''}`}
+                      className={`dev-file-row${editorNotebookId === item.id ? ' is-current' : ''}`}
                       onClick={() => {
                         setRecordOpen(false);
-                        setSelected({ ...item, fromReference: false });
+                        setEditorNotebookId(item.id);
                       }}
                     >
-                      <DevelopmentFileIcon name={item.source.name} />
+                      <DevelopmentFileIcon name="notebook.ipynb" />
                       <span className="dev-entry-label">
                         <strong>{item.title}</strong>
-                        <small>{item.context}</small>
+                        <small>
+                          {item.context} · {item.cells.length} 格
+                        </small>
                       </span>
                     </button>
                   ))
@@ -799,10 +1042,10 @@ export default function DevelopmentWorkspace({
               {view.kind === 'editor' && !filteredEditors.length && (
                 <div className="dev-empty">
                   {query ? (
-                    '没有匹配的单元格。'
+                    '没有匹配的实验本。'
                   ) : (
                     <>
-                      <p>还没有可选代码单元格。</p>
+                      <p>还没有可选实验本。</p>
                       <button onClick={() => openEditor('lab')}>
                         打开编辑器
                       </button>
@@ -827,24 +1070,39 @@ export default function DevelopmentWorkspace({
           </div>
 
           <main className="dev-main dev-source-preview">
-            {!selected ? (
+            {!selectedItem ? (
               <div className="dev-empty dev-centered">
-                选择代码文件或编辑器单元格进行预览。
+                选择代码文件或实验本进行预览。
               </div>
             ) : (
               <>
                 <div className="dev-panel-heading">
                   <div>
-                    <h2>{selected.title}</h2>
-                    <p title={selected.context}>{selected.context}</p>
+                    <h2>{selectedItem.title}</h2>
+                    <p title={selectedItem.context}>{selectedItem.context}</p>
                   </div>
-                  <button
-                    className="dev-accent"
-                    onClick={() => setRecordOpen(true)}
-                    disabled={!canRecord || recording}
-                  >
-                    追踪运行
-                  </button>
+                  {editorNotebook ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (openCodeLabSourceNotebook(editorNotebook))
+                          openEditor('lab');
+                        else setError('实验本已关闭或移除，请刷新列表。');
+                      }}
+                    >
+                      在编辑器打开
+                    </button>
+                  ) : (
+                    !parsedNotebook && (
+                      <button
+                        className="dev-accent"
+                        onClick={() => setRecordOpen(true)}
+                        disabled={!canRecord || recording}
+                      >
+                        追踪运行
+                      </button>
+                    )
+                  )}
                 </div>
                 <div className="dev-toolbar dev-reference-toolbar">
                   <label htmlFor="dev-category">目标分类</label>
@@ -863,22 +1121,16 @@ export default function DevelopmentWorkspace({
                     ))}
                   </select>
                   <button
-                    disabled={!targetCategory || busy || codeText == null}
-                    onClick={() =>
-                      void action(async () => {
-                        const path = await developmentApi.copyReference(
-                          targetCategory,
-                          selected.source,
-                          false,
-                        );
-                        setRevision((n) => n + 1);
-                        setMessage(`已保存副本到 ${path}`);
-                      })
+                    disabled={
+                      !targetCategory ||
+                      busy ||
+                      (!editorNotebook && codeText == null)
                     }
+                    onClick={() => void action(copySelection)}
                   >
                     复制到参考文件夹
                   </button>
-                  {selected.fromReference &&
+                  {selected?.fromReference &&
                     view.kind === 'reference' &&
                     targetCategory &&
                     targetCategory !== view.category && (
@@ -902,7 +1154,7 @@ export default function DevelopmentWorkspace({
                       </button>
                     )}
                 </div>
-                {recordOpen && (
+                {recordOpen && selected && (
                   <RecordForm
                     source={selected}
                     defaultPython={locations?.localPython ?? ''}
@@ -910,13 +1162,24 @@ export default function DevelopmentWorkspace({
                     onSubmit={record}
                   />
                 )}
-                {codeText !== null && codeText !== undefined ? (
+                {notebook ? (
+                  <NotebookReference
+                    key={editorNotebook?.id ?? selected?.source.path}
+                    notebook={notebook}
+                    recording={recording || Boolean(unsavedReport)}
+                    onRecord={(groupId) => void recordNotebook(groupId)}
+                  />
+                ) : parsedNotebook?.error ? (
+                  <div role="alert" className="dev-message dev-negative">
+                    {parsedNotebook.error}
+                  </div>
+                ) : codeText !== null && codeText !== undefined ? (
                   <CodePreview text={codeText} />
                 ) : (
                   <div
-                    className={`dev-empty${preview?.error && preview.source === selected.source ? ' dev-negative' : ''}`}
+                    className={`dev-empty${preview?.error && preview.source === selected?.source ? ' dev-negative' : ''}`}
                   >
-                    {preview?.source === selected.source && preview.error
+                    {preview?.source === selected?.source && preview?.error
                       ? preview.error
                       : '正在读取源码…'}
                   </div>
@@ -974,6 +1237,11 @@ export default function DevelopmentWorkspace({
             onTarget={setTarget}
           />
         </div>
+      )}
+      {showAnalysis && section !== 'architecture' && (
+        <aside className="dev-local-drawer">
+          <DevelopmentAnalysis active={active} />
+        </aside>
       )}
     </div>
   );

@@ -38,6 +38,7 @@ export const agentApi = {
     tools: unknown;
     providerId?: string | null;
     requestId?: string | null;
+    localOnly?: boolean;
   }) =>
     invoke<AgentChatMessage & { usage?: CompletionUsage }>(
       'agent_completion',

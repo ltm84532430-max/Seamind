@@ -6,6 +6,7 @@ import type {
 } from '../tool-api';
 import type { AgentToolDefinition, AgentToolDescriptor } from '../types';
 import { favoritesHandlers, favoritesToolCatalog } from './favorites';
+import { developmentHandlers, developmentToolCatalog } from './development';
 import { feedHandlers, feedToolCatalog } from './feed';
 import { learningPathHandlers, learningPathToolCatalog } from './learning-path';
 import { mindmapHandlers, mindmapToolCatalog } from './mindmap';
@@ -22,6 +23,7 @@ export const agentToolCatalog: AgentToolDescriptor[] = [
   ...mindmapToolCatalog,
   ...learningPathToolCatalog,
   ...favoritesToolCatalog,
+  ...developmentToolCatalog,
   ...terminalBridgeToolCatalog,
 ];
 
@@ -39,6 +41,7 @@ export const agentToolSurfaces = [
   'reader',
   'feed',
   'terminal-agent',
+  'development',
 ] as const;
 
 export type AgentToolSurface = (typeof agentToolSurfaces)[number];
@@ -50,6 +53,7 @@ const SURFACE_TOOL_NAMES: Record<AgentToolSurface, readonly string[]> = {
   reader: readerToolCatalog.map((tool) => tool.name),
   feed: feedToolCatalog.map((tool) => tool.name),
   'terminal-agent': terminalBridgeToolCatalog.map((tool) => tool.name),
+  development: developmentToolCatalog.map((tool) => tool.name),
 };
 
 function catalogEntriesNamed(names: readonly string[]): AgentToolDescriptor[] {
@@ -93,6 +97,8 @@ export function agentToolCatalogForWorkspace(
       ]);
     case 'literature':
       return catalogEntriesNamed(['literature_list_papers']);
+    case 'development':
+      return catalogEntriesNamed(SURFACE_TOOL_NAMES.development);
     case 'lab':
     case 'agent':
     case 'terminal':
@@ -131,6 +137,7 @@ for (const group of [
   mindmapHandlers,
   learningPathHandlers,
   favoritesHandlers,
+  developmentHandlers,
   terminalBridgeHandlers,
 ]) {
   for (const [name, handler] of Object.entries(group) as Array<

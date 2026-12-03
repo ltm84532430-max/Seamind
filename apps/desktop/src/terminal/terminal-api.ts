@@ -97,6 +97,7 @@ export interface PythonEvalResult {
   plots?: CodeLabPlotSpec[];
   forms?: CodeLabFormSpec[];
   savedBusTables?: string[];
+  profile?: import('./codelab-performance').PythonCellProfile;
   variables: PythonVarSummary[];
   error?: string | null;
   durationMs: number;
@@ -158,6 +159,10 @@ export interface DataTableResult {
   hasMore?: boolean | null;
   readOnly?: boolean | null;
   exportedRows?: number | null;
+  phaseMs?: Partial<
+    Record<import('./codelab-performance').NotebookPhase, number>
+  >;
+  driverPython?: string;
 }
 
 export interface DataBusEntry {
@@ -435,11 +440,13 @@ export const terminalApi = {
     kernelId: string;
     code: string;
     params?: Record<string, DataScalarValue> | null;
+    profile?: boolean;
   }) =>
     invoke<PythonEvalResult>('python_kernel_eval', {
       kernelId: args.kernelId,
       code: args.code,
       params: args.params ?? null,
+      profile: args.profile ?? null,
     }),
   resetPythonKernel: (args: { kernelId: string }) =>
     invoke<PythonEvalResult>('python_kernel_reset', args),

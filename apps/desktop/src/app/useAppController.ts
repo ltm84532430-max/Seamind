@@ -1,4 +1,9 @@
 import {
+  publicDevelopmentContext,
+  readDevelopmentContext,
+  subscribeDevelopmentContext,
+} from '../development/development-context';
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -897,6 +902,11 @@ export function useAppController() {
   const activeLabTabSnapshot = useSyncExternalStore(
     subscribeActiveLabTabSnapshot,
     getActiveLabTabSnapshot,
+  );
+  const developmentContext = useSyncExternalStore(
+    subscribeDevelopmentContext,
+    readDevelopmentContext,
+    () => null,
   );
   const knowledgeSplitRef = useRef(knowledgeSplit);
   knowledgeSplitRef.current = knowledgeSplit;
@@ -2411,7 +2421,9 @@ export function useAppController() {
         : agentToolCatalogForWorkspace(activeWorkspace);
     if (!tools) return;
     let cancelled = false;
-    const specs = mcpToolSpecs(tools);
+    const specs = mcpToolSpecs(
+      tools.filter((tool) => !tool.name.startsWith('development_')),
+    );
     mcpToolChain.current = mcpToolChain.current
       .catch(() => undefined)
       .then(() => agentApi.setBridgeTools({ tools: specs }))
@@ -2453,6 +2465,8 @@ export function useAppController() {
           return;
         }
         try {
+          if (name.startsWith('development_'))
+            throw new Error('开发工作台工具使用应用内本机模型。');
           const execution = await executeAgentTool(
             name,
             JSON.stringify(input ?? {}),
@@ -7125,6 +7139,10 @@ export function useAppController() {
       targetWorkspace,
       targetPosition,
       targetSubView,
+      activeDevelopment:
+        targetWorkspace === 'development'
+          ? publicDevelopmentContext(developmentContext)
+          : null,
       activeKnowledgeDoc:
         targetWorkspace === 'knowledge' && targetSubView === 'overview'
           ? null

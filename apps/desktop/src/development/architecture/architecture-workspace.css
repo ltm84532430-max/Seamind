@@ -1,0 +1,569 @@
+.architecture-stage {
+  min-width: 0;
+}
+.dev-workbench .architecture-stage[hidden] {
+  display: none;
+}
+.architecture-workbench {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+.architecture-header,
+.architecture-summary,
+.architecture-controls,
+.architecture-tools,
+.architecture-breadcrumb,
+.architecture-pagination,
+.architecture-job,
+.architecture-message {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.architecture-header,
+.architecture-message {
+  justify-content: space-between;
+}
+.architecture-controls,
+.architecture-pagination {
+  padding: 0;
+  border: 0;
+}
+.architecture-controls select {
+  max-width: min(270px, 29vw);
+}
+.architecture-heading {
+  min-width: 0;
+}
+.architecture-heading h2 {
+  margin-bottom: 3px;
+}
+.architecture-heading > span,
+.architecture-location {
+  display: block;
+  color: var(--muted);
+  font: 11px/1.5 var(--mono, monospace);
+  overflow-wrap: anywhere;
+}
+.architecture-heading > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.architecture-summary {
+  flex-wrap: wrap;
+  gap: 5px 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.architecture-summary strong {
+  color: var(--ink);
+  font: 650 12px var(--mono, monospace);
+}
+.architecture-index-time {
+  margin-inline-start: auto;
+  font: 10px var(--mono, monospace);
+}
+.architecture-coverage {
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.architecture-tools {
+  flex-wrap: wrap;
+}
+.architecture-tools label {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.architecture-tools label input {
+  min-height: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.architecture-trace-select {
+  max-width: 225px;
+  margin-inline-start: auto;
+}
+.architecture-search {
+  position: relative;
+  min-width: 150px;
+  max-width: 320px;
+  flex: 1;
+}
+.architecture-search input {
+  width: 100%;
+}
+.architecture-search-results {
+  position: absolute;
+  z-index: 8;
+  inset: calc(100% + 2px) 0 auto;
+  max-height: min(380px, 55vh);
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.architecture-search-results button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  text-align: start;
+}
+.architecture-search-results button span {
+  min-width: 0;
+}
+.architecture-search-results button :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.architecture-search-results small {
+  color: var(--muted);
+  font-size: 10px;
+}
+.architecture-search-results p {
+  padding: 8px;
+}
+.architecture-job progress {
+  width: 110px;
+  max-width: 25%;
+  accent-color: var(--accent);
+}
+.architecture-observation-status {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+}
+.architecture-breadcrumb {
+  min-height: 32px;
+  padding-block: 3px;
+  overflow: auto hidden;
+  white-space: nowrap;
+}
+.architecture-breadcrumb > .architecture-back {
+  min-height: 24px;
+  padding: 2px 8px;
+}
+.architecture-breadcrumb > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+.architecture-breadcrumb > span > button {
+  min-height: 21px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+}
+.architecture-breadcrumb > span > button[aria-current='location'] {
+  color: var(--accent);
+  font-weight: 650;
+}
+.architecture-pagination {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font: 11px var(--mono, monospace);
+}
+.architecture-pagination button {
+  min-height: 21px;
+}
+
+.architecture-body {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(228px, 29%);
+}
+.architecture-side {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  border-inline-start: 1px solid var(--line);
+}
+.architecture-side-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  padding-inline: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.architecture-side-tabs > button {
+  min-height: 32px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+}
+.architecture-side-tabs > button[aria-pressed='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--ink);
+  font-weight: 650;
+}
+.architecture-side-history {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.architecture-side-history[hidden] {
+  display: none;
+}
+.architecture-canvas {
+  --architecture-import: var(--accent);
+  --architecture-call: var(--ink);
+  --architecture-observed: var(--accent);
+  position: relative;
+  min-width: 0;
+  min-height: 320px;
+  overflow: hidden;
+  background: var(--panel-elevated, var(--panel));
+}
+.architecture-canvas svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.architecture-canvas svg:active {
+  cursor: grabbing;
+}
+.architecture-canvas-controls {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  inset-inline-start: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.architecture-canvas-controls button {
+  min-height: 23px;
+  font-size: 10px;
+}
+.architecture-canvas-hint {
+  position: absolute;
+  inset: auto 10px 8px;
+  color: var(--muted);
+  font-size: 10px;
+  pointer-events: none;
+}
+.architecture-orbit {
+  stroke: var(--line);
+  stroke-dasharray: 2 6;
+  stroke-width: 1;
+  pointer-events: none;
+}
+.architecture-node {
+  color: var(--muted);
+  cursor: pointer;
+  outline: none;
+}
+.architecture-node.is-module {
+  color: var(--accent);
+}
+.architecture-node.is-file {
+  color: var(--ink);
+}
+.architecture-node.is-centre {
+  color: var(--accent);
+}
+.architecture-node-dot {
+  fill: color-mix(in srgb, currentColor 12%, var(--panel));
+  stroke: currentColor;
+  stroke-width: 1.3;
+}
+.architecture-node.is-centre .architecture-node-dot {
+  fill: color-mix(in srgb, var(--accent) 15%, var(--panel));
+  stroke-width: 2;
+}
+.architecture-node-has-children {
+  fill: currentColor;
+}
+.architecture-observed-ring {
+  fill: none;
+  stroke: var(--architecture-observed);
+  stroke-width: 2;
+  stroke-dasharray: 3 2;
+}
+.architecture-node-label,
+.architecture-core-count,
+.architecture-runtime-count {
+  fill: var(--ink);
+  text-anchor: middle;
+  pointer-events: none;
+}
+.architecture-node-label {
+  font-size: 12px;
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.architecture-node.is-centre .architecture-node-label {
+  font-size: 14px;
+  font-weight: 650;
+}
+.architecture-core-count,
+.architecture-runtime-count {
+  font: 650 10px var(--mono, monospace);
+}
+.architecture-runtime-count {
+  fill: var(--architecture-observed);
+}
+.architecture-node.is-selected .architecture-node-dot,
+.architecture-node:hover .architecture-node-dot,
+.architecture-node:focus-visible .architecture-node-dot {
+  fill: color-mix(in srgb, var(--accent) 25%, var(--panel));
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+.architecture-node.is-muted,
+.architecture-link.is-muted {
+  opacity: 0.26;
+}
+.architecture-link {
+  cursor: pointer;
+  outline: none;
+}
+.architecture-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 11;
+}
+.architecture-edge-line {
+  fill: none;
+  stroke: var(--architecture-import);
+  stroke-width: 1.25;
+  opacity: 0.75;
+}
+.architecture-link.is-call .architecture-edge-line {
+  stroke: var(--architecture-call);
+}
+.architecture-link.is-inferred .architecture-edge-line {
+  stroke-dasharray: 4 4;
+}
+.architecture-link:hover .architecture-edge-line,
+.architecture-link:focus-visible .architecture-edge-line {
+  stroke-width: 2.6;
+  opacity: 1;
+}
+.architecture-import-marker {
+  fill: var(--architecture-import);
+}
+.architecture-call-marker {
+  fill: var(--architecture-call);
+}
+.architecture-runtime-marker {
+  fill: var(--architecture-observed);
+}
+.architecture-runtime-link {
+  fill: none;
+  stroke: var(--architecture-observed);
+  stroke-width: 2.8;
+  stroke-dasharray: 5 3;
+  opacity: 0.95;
+  pointer-events: none;
+}
+.architecture-runtime-link.is-inferred {
+  stroke-dasharray: 1 4;
+}
+.architecture-observed-ring.has-error {
+  stroke-width: 3px;
+}
+.architecture-runtime-controls,
+.architecture-runtime-window {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.architecture-runtime-controls {
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.architecture-runtime-controls label,
+.architecture-runtime-window label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.architecture-runtime-window input {
+  width: 95px;
+  accent-color: var(--accent);
+}
+.architecture-side-tabs {
+  flex-wrap: wrap;
+}
+.architecture-observed-link {
+  margin-block: 8px;
+  padding-block: 8px;
+  border-block: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.architecture-runtime-inspector .architecture-runtime-hotspot,
+.architecture-runtime-inspector .architecture-runtime-neighbor {
+  display: block;
+  width: 100%;
+  margin-block: 3px;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+}
+.architecture-runtime-hotspot :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.architecture-runtime-hotspot small {
+  color: var(--muted);
+}
+.architecture-waterfall-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(55px, 2fr);
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0;
+  font-size: 10px;
+}
+.architecture-waterfall-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.architecture-waterfall-row > div {
+  position: relative;
+  height: 7px;
+  background: var(--line);
+}
+.architecture-waterfall-row i {
+  position: absolute;
+  height: 100%;
+  min-width: 1px;
+  background: var(--ink);
+}
+.architecture-waterfall-row i.is-error {
+  background: var(--accent);
+}
+
+.architecture-inspector {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 10px;
+}
+.architecture-inspector-heading,
+.architecture-pane-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.architecture-pane-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 620;
+}
+.architecture-inspector h3 {
+  margin-block: 6px 3px;
+  overflow-wrap: anywhere;
+}
+.architecture-inspector .dev-muted {
+  margin-block: 4px;
+}
+.architecture-inspector .dev-code {
+  max-height: 310px;
+  margin-top: 5px;
+}
+.architecture-source,
+.architecture-relations {
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+.architecture-relations {
+  max-height: 240px;
+  overflow: auto;
+}
+.architecture-relation {
+  display: flex;
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+}
+.architecture-relation button {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  text-align: start;
+}
+.architecture-relation button :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.architecture-relation small {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.architecture-relation .architecture-visit {
+  flex: 0 0 25px;
+  color: var(--accent);
+}
+.architecture-relation-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 7px;
+}
+.architecture-relation-tabs button {
+  min-height: 23px;
+  padding: 2px 5px;
+  font-size: 10px;
+}
+.architecture-relation-tabs button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+@container development (max-width: 720px) {
+  .architecture-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(290px, 1fr) minmax(130px, 34%);
+    overflow: auto;
+  }
+  .architecture-side {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+  .architecture-canvas {
+    min-height: 290px;
+  }
+  .architecture-trace-select {
+    margin-inline-start: 0;
+    max-width: 180px;
+  }
+  .architecture-index-time {
+    margin-inline-start: 0;
+  }
+}

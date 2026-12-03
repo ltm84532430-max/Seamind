@@ -1304,8 +1304,6 @@ export function buildStaticCodeLogicGraph(
   const groups: CodeLogicGroup[] = [];
   const allNodes: CodeLogicNode[] = [];
   const allEdges: CodeLogicEdge[] = [];
-  const producerByVar = new Map<string, string>();
-  const allConsumers: Array<{ varName: string; nodeId: string }> = [];
   const cellOutputs: CellAnalysisOutput[] = [];
 
   targetCells.forEach(({ cell, cellIndex }, idx) => {
@@ -1315,19 +1313,17 @@ export function buildStaticCodeLogicGraph(
     groups.push(result.group);
     allNodes.push(...result.nodes);
     allEdges.push(...result.edges);
-    for (const prod of result.busProducers) {
-      producerByVar.set(prod.varName, prod.nodeId);
-    }
-    allConsumers.push(...result.busConsumers);
     cellOutputs.push(result);
   });
 
   // Cross-cell shared bus lineage edges (sqlResultVar / sm_save -> sm_load)
   const busLinkedTargetGroups = new Set<string>();
   const nodeById = new Map(allNodes.map((n) => [n.id, n]));
-  for (const consumer of allConsumers) {
-    const prodNodeId = producerByVar.get(consumer.varName);
-    if (prodNodeId && prodNodeId !== consumer.nodeId) {
+  const producerByVar = new Map<string, string>();
+  for (const cell of cellOutputs) {
+    for (const consumer of cell.busConsumers) {
+      const prodNodeId = producerByVar.get(consumer.varName);
+      if (!prodNodeId) continue;
       allEdges.push({
         id: `e-bus-${prodNodeId}-${consumer.nodeId}`,
         sourceNodeId: prodNodeId,
@@ -1336,8 +1332,10 @@ export function buildStaticCodeLogicGraph(
         label: consumer.varName,
         contractNote: `跨语言 Parquet 共享总线传递变量「${consumer.varName}」`,
       });
-      const targetGrp = nodeById.get(consumer.nodeId)?.groupId;
-      if (targetGrp) busLinkedTargetGroups.add(targetGrp);
+      busLinkedTargetGroups.add(cell.group.id);
+    }
+    for (const producer of cell.busProducers) {
+      producerByVar.set(producer.varName, producer.nodeId);
     }
   }
 
