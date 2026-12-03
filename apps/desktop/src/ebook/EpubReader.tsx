@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import ReaderHeader from './ReaderHeader';
+import { ReaderPixelProgressBar } from '../components/ReaderPixelProgressBar';
 import { notifyResourceProgress } from '../tasks/task-api';
 import ResourceTaskLinks from '../tasks/ResourceTaskLinks';
 import type { KeyboardEvent } from 'react';
@@ -160,8 +161,8 @@ type FoliateRendererElement = HTMLElement & {
 
 type FoliateViewElement = HTMLElement & {
   open(book: File | string): Promise<void>;
+  init(options: { lastLocation?: string }): Promise<void>;
   goTo(destination: string): Promise<unknown>;
-  goToFraction(fraction: number): Promise<void>;
   next(): Promise<void>;
   prev(): Promise<void>;
   getCFI?: (index: number, range?: Range) => string;
@@ -520,6 +521,10 @@ export default function EpubReader({
     kind: 'success' | 'warning' | 'error';
   } | null>(null);
   const [fraction, setFraction] = useState(0);
+  const [readingLocation, setReadingLocation] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
   const [sectionIndex, setSectionIndex] = useState(0);
   const [sectionHref, setSectionHref] = useState('');
   const [footerVisible, setFooterVisible] = useState(true);
@@ -1916,6 +1921,14 @@ export default function EpubReader({
     }
   };
 
+  const turnPage = useCallback((direction: number) => {
+    const currentView = viewRef.current;
+    if (!currentView) return;
+    void (direction > 0 ? currentView.next() : currentView.prev()).catch(() => {
+      // Ignore page-boundary errors; the reader remains on its current page.
+    });
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     let view: FoliateViewElement | null = null;
@@ -1930,16 +1943,6 @@ export default function EpubReader({
     let deferredRelocation: FoliateLocation | null = null;
     let hasInitialActivityBaseline = false;
     const progressKey = savedLocationKey(selection.progressKey);
-
-    const turnPage = (direction: number) => {
-      const currentView = viewRef.current;
-      if (!currentView) return;
-      void (direction > 0 ? currentView.next() : currentView.prev()).catch(
-        () => {
-          // Ignore page-boundary errors; the reader remains on its current page.
-        },
-      );
-    };
 
     const onReaderWheel = (event: WheelEvent) => {
       if (
@@ -2304,7 +2307,9 @@ export default function EpubReader({
         })
         .catch(() => {});
       if (typeof detail.fraction === 'number') {
-        setFraction(Math.min(1, Math.max(0, detail.fraction)));
+        if (Number.isFinite(detail.fraction)) {
+          setFraction(Math.min(1, Math.max(0, detail.fraction)));
+        }
         if (!hasInitialActivityBaseline) {
           const existingActivity = loadEpubReadingActivity(
             selection.progressKey,
@@ -2347,9 +2352,16 @@ export default function EpubReader({
         typeof total === 'number' &&
         total > 0
       ) {
+        setReadingLocation({ current, total });
         setLocationText(`位置 ${current} / ${total}`);
-      } else if (typeof detail.fraction === 'number') {
-        setLocationText(`${Math.round(detail.fraction * 100)}%`);
+      } else {
+        setReadingLocation(null);
+        if (
+          typeof detail.fraction === 'number' &&
+          Number.isFinite(detail.fraction)
+        ) {
+          setLocationText(`${Math.round(detail.fraction * 100)}%`);
+        }
       }
       if (label) setChapterTitle(label);
       const metadataUpdate: {
@@ -2407,6 +2419,9 @@ export default function EpubReader({
 
     const openBook = async () => {
       setLoading(true);
+      setFraction(0);
+      setReadingLocation(null);
+      setLocationText('正在载入…');
       setError('');
       activityBaselineRef.current =
         loadEpubBookMetadata(selection.progressKey)?.progress ?? 0;
@@ -2506,24 +2521,25 @@ export default function EpubReader({
         } catch {
           savedCfi = '';
         }
-        if (savedCfi) {
+        try {
+          await view.init({ lastLocation: savedCfi || undefined });
+        } catch (cause) {
+          if (!savedCfi || cancelled) throw cause;
           try {
-            await view.goTo(savedCfi);
+            localStorage.removeItem(progressKey);
           } catch {
-            try {
-              localStorage.removeItem(progressKey);
-            } catch {
-              // Ignore unavailable storage.
-            }
+            // Ignore unavailable storage.
           }
+          await view.init({});
         }
+        if (cancelled) return;
         restoringBookLocation = false;
         if (deferredRelocation) {
           const initialLocation = deferredRelocation;
           deferredRelocation = null;
           onRelocate(new CustomEvent('relocate', { detail: initialLocation }));
         }
-        if (!cancelled) setLoading(false);
+        setLoading(false);
       } catch (cause) {
         if (!cancelled) {
           setError(
@@ -2560,7 +2576,7 @@ export default function EpubReader({
       }
       if (viewRef.current === view) viewRef.current = null;
     };
-  }, [selection]);
+  }, [selection, turnPage]);
 
   const updateReaderSettings = (next: Partial<ReaderSettings>) => {
     const updated = { ...readerSettingsRef.current, ...next };
@@ -4130,39 +4146,21 @@ export default function EpubReader({
           )}
           {footerVisible ? (
             <footer className="epub-reader-footer" aria-label="阅读进度与工具">
-              <button
-                type="button"
-                className="epub-reader-page-button"
-                onClick={() => void viewRef.current?.prev()}
-                disabled={fraction <= 0}
-                aria-label="上一页"
-                title="上一页（←）"
-              >
-                <span aria-hidden="true">‹</span>
-              </button>
-              <span className="epub-reader-location">{locationText}</span>
-              <input
-                className="epub-reader-progress"
-                type="range"
-                min="0"
-                max="1"
-                step="0.001"
-                value={fraction}
-                aria-label="阅读进度"
-                onChange={(event) =>
-                  void viewRef.current?.goToFraction(Number(event.target.value))
-                }
+              <span className="reader-pixel-readout" title={locationText}>
+                <strong>{readingLocation?.current ?? '—'}</strong>
+                <em>/</em>
+                <span>{readingLocation?.total ?? '—'}</span>
+              </span>
+              <ReaderPixelProgressBar
+                pageNumber={readingLocation?.current ?? 0}
+                pageCount={readingLocation?.total ?? 0}
+                progress={fraction}
+                disabled={loading || !!error}
+                onStepPage={turnPage}
               />
-              <button
-                type="button"
-                className="epub-reader-page-button"
-                onClick={() => void viewRef.current?.next()}
-                disabled={fraction >= 1}
-                aria-label="下一页"
-                title="下一页（→）"
-              >
-                <span aria-hidden="true">›</span>
-              </button>
+              <span className="reader-pixel-percent">
+                {loading || error ? '—' : `${Math.round(fraction * 100)}%`}
+              </span>
               <span className="epub-reader-footer-divider" aria-hidden="true" />
               <button
                 type="button"

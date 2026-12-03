@@ -826,24 +826,10 @@
   font-size: 10px;
 }
 
-.paper-reader-location {
-  min-width: 110px;
-  color: var(--muted);
-  font-size: 10px;
-  text-align: center;
-}
-
 .paper-reader-footer input[type='range'] {
   min-width: 60px;
   flex: 1 1 auto;
   accent-color: var(--accent);
-}
-
-.paper-reader-percent {
-  min-width: 34px;
-  color: var(--muted);
-  text-align: right;
-  font: 9px var(--mono);
 }
 
 .paper-reader-stage-shell {
@@ -1489,11 +1475,6 @@
     padding: 0 7px;
   }
 
-  .paper-reader-location {
-    min-width: 82px;
-    font-size: 9px;
-  }
-
   .paper-reader-footer button {
     padding-inline: 6px;
   }
@@ -1872,98 +1853,4 @@
   border-top: 1px solid var(--line);
   background: var(--panel);
   overflow: visible;
-}
-
-.paper-pixel-readout {
-  display: inline-flex;
-  min-width: 66px;
-  align-items: baseline;
-  justify-content: center;
-  gap: 3px;
-  color: var(--muted);
-  font: 500 11px/1 var(--mono, monospace);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.paper-pixel-readout strong {
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.paper-pixel-readout em {
-  font-style: normal;
-  opacity: 0.45;
-}
-
-.paper-pixel-progress-wrap {
-  position: relative;
-  display: flex;
-  min-width: 80px;
-  max-width: 820px;
-  height: 28px;
-  flex: 1 1 auto;
-  align-items: center;
-}
-
-.paper-pixel-progress-wrap.is-disabled {
-  opacity: 0.4;
-}
-
-.paper-pixel-canvas {
-  display: block;
-  width: 100%;
-  height: 28px;
-  image-rendering: pixelated;
-  pointer-events: none;
-}
-
-.paper-pixel-scrub-tip {
-  position: absolute;
-  bottom: calc(100% + 4px);
-  transform: translate(-50%, 3px);
-  padding: 2px 6px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  color: var(--accent);
-  font: 600 10px/1.2 var(--mono, monospace);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  letter-spacing: 0.03em;
-  box-shadow: 0 4px 12px rgb(0 0 0 / 24%);
-  opacity: 0;
-  pointer-events: none;
-  z-index: 6;
-  transition:
-    opacity 110ms ease,
-    transform 110ms ease;
-}
-
-.paper-pixel-progress-wrap.is-hovered .paper-pixel-scrub-tip,
-.paper-pixel-progress-wrap.is-scrubbing .paper-pixel-scrub-tip {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
-
-.paper-pixel-range {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-  z-index: 2;
-}
-
-.paper-pixel-range:disabled {
-  cursor: not-allowed;
-}
-
-.paper-pixel-percent {
-  min-width: 34px;
-  text-align: right;
-  color: var(--muted);
-  font: 600 11px/1 var(--mono, monospace);
-  font-variant-numeric: tabular-nums;
 }

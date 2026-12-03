@@ -1117,8 +1117,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.epub-reader-author,
-.epub-reader-location {
+.epub-reader-author {
   color: #84919a;
   font-size: 10px;
 }
@@ -1252,8 +1251,7 @@
 .epub-reader-stepper button,
 .epub-reader-settings-reset,
 .epub-reader-tool,
-.epub-reader-close,
-.epub-reader-page-button {
+.epub-reader-close {
   min-height: 32px;
   border: 1px solid #dfe4e7;
   border-radius: 0;
@@ -1292,8 +1290,7 @@
   font-size: 10px;
 }
 .epub-reader-setting-row select:disabled,
-.epub-reader-stepper button:disabled,
-.epub-reader-page-button:disabled {
+.epub-reader-stepper button:disabled {
   color: #aeb7bc;
   background: #f5f6f6;
   cursor: default;
@@ -1307,13 +1304,9 @@
   font-size: 20px;
   line-height: 1;
 }
-.epub-reader-page-button {
-  padding: 0 12px;
-}
 .epub-reader-tool:hover,
 .epub-reader-tool.is-active,
 .epub-reader-close:hover,
-.epub-reader-page-button:hover:not(:disabled),
 .epub-reader-stepper button:hover:not(:disabled),
 .epub-reader-settings-reset:hover {
   border-color: #c45d42;
@@ -1532,18 +1525,6 @@
   padding: 8px 16px;
   border-width: 1px 0 0;
 }
-.epub-reader-location {
-  flex: 0 0 auto;
-  min-width: 88px;
-  font-family: var(--mono);
-  text-align: center;
-}
-.epub-reader-progress {
-  min-width: 60px;
-  flex: 1 1 auto;
-  accent-color: #c45d42;
-  cursor: pointer;
-}
 .app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
   .ebook-workspace-stage,
 .app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
@@ -1627,7 +1608,6 @@
   background: #1c2227;
 }
 .app-shell[data-theme='dark'] .epub-reader-header,
-.app-shell[data-theme='dark'] .epub-reader-footer,
 .app-shell[data-theme='dark'] .epub-reader-toc,
 .app-shell[data-theme='dark'] .epub-reader-toc-heading {
   border-color: #303a41;
@@ -1648,13 +1628,11 @@
   color: #ed9c89;
 }
 .app-shell[data-theme='dark'] .epub-reader-kicker,
-.app-shell[data-theme='dark'] .epub-reader-author,
-.app-shell[data-theme='dark'] .epub-reader-location {
+.app-shell[data-theme='dark'] .epub-reader-author {
   color: #98a6ae;
 }
 .app-shell[data-theme='dark'] .epub-reader-tool,
 .app-shell[data-theme='dark'] .epub-reader-close,
-.app-shell[data-theme='dark'] .epub-reader-page-button,
 .app-shell[data-theme='dark'] .epub-reader-settings-panel,
 .app-shell[data-theme='dark'] .epub-reader-setting-row select,
 .app-shell[data-theme='dark'] .epub-reader-stepper button,
@@ -1774,13 +1752,6 @@
     gap: 6px;
     padding-right: 8px;
     padding-left: 8px;
-  }
-  .epub-reader-location {
-    min-width: 68px;
-    font-size: 9px;
-  }
-  .epub-reader-page-button {
-    padding: 0 7px;
   }
   .epub-reader-ai-footnote {
     width: min(260px, calc(100% - 16px));
@@ -4460,8 +4431,7 @@
 .epub-reader-book-heading strong {
   font-size: 14px;
 }
-.epub-reader-author,
-.epub-reader-location {
+.epub-reader-author {
   font-size: 11px;
 }
 .epub-reader-study-menu {
@@ -4516,9 +4486,6 @@
   white-space: normal;
   line-height: 1.35;
   overflow-wrap: anywhere;
-}
-.epub-reader-footer {
-  min-height: 46px;
 }
 .epub-reader-selection-toolbar[data-expanded='false']
   .epub-reader-selection-styles,

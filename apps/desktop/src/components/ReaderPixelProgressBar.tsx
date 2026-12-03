@@ -1,14 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
+import './reader-pixel-progress.css';
 
-export interface PaperPixelProgressBarProps {
+interface ReaderPixelProgressBarProps {
   pageNumber: number;
   pageCount: number;
-  bookmarkPages: readonly number[];
+  progress?: number;
+  bookmarkPages?: readonly number[];
   disabled?: boolean;
-  onSeekPage: (pageNumber: number) => void;
+  onSeekPage?: (pageNumber: number) => void;
   onStepPage?: (delta: -1 | 1) => void;
   onScrubPageChange?: (pageNumber: number | null) => void;
 }
+
+const EMPTY_BOOKMARK_PAGES: readonly number[] = [];
 
 interface DissolvePixel {
   x: number;
@@ -56,10 +60,11 @@ function sampleCssRgb(
  * Geek dot-matrix progress bar with Bayer-dithered pixel frontier & dissolving micro-pixels.
  * Bound strictly to the active theme's monochrome --accent & --muted tokens (zero plastic RGB).
  */
-export const PaperPixelProgressBar: React.FC<PaperPixelProgressBarProps> = ({
+export const ReaderPixelProgressBar: React.FC<ReaderPixelProgressBarProps> = ({
   pageNumber,
   pageCount,
-  bookmarkPages,
+  progress,
+  bookmarkPages = EMPTY_BOOKMARK_PAGES,
   disabled = false,
   onSeekPage,
   onStepPage,
@@ -94,14 +99,17 @@ export const PaperPixelProgressBar: React.FC<PaperPixelProgressBarProps> = ({
 
   const activePage = scrubPage ?? pageNumber;
   const targetRatio =
-    pageCount > 1
+    progress ??
+    (pageCount > 1
       ? Math.max(0, Math.min(1, (activePage - 1) / (pageCount - 1)))
       : pageCount === 1
         ? 1
-        : 0;
+        : 0);
   targetRatioRef.current = targetRatio;
 
-  const displayPct = pageCount ? Math.round((activePage / pageCount) * 100) : 0;
+  const displayPct = Math.round(
+    (progress ?? (pageCount ? activePage / pageCount : 0)) * 100,
+  );
 
   // Emit a clean pixel-dissolve shed burst whenever page changes
   useEffect(() => {
@@ -408,7 +416,10 @@ export const PaperPixelProgressBar: React.FC<PaperPixelProgressBarProps> = ({
   return (
     <div
       ref={wrapRef}
-      className={`paper-pixel-progress-wrap${scrubPage !== null ? ' is-scrubbing' : ''}${hovered ? ' is-hovered' : ''}${disabled ? ' is-disabled' : ''}`}
+      className={`reader-pixel-progress-wrap${scrubPage !== null ? ' is-scrubbing' : ''}${hovered ? ' is-hovered' : ''}${disabled ? ' is-disabled' : ''}`}
+      role={onSeekPage ? undefined : 'progressbar'}
+      aria-label={onSeekPage ? undefined : '阅读进度'}
+      aria-valuenow={onSeekPage || disabled ? undefined : displayPct}
       onPointerEnter={() => {
         hoveredRef.current = true;
         setHovered(true);
@@ -418,14 +429,22 @@ export const PaperPixelProgressBar: React.FC<PaperPixelProgressBarProps> = ({
         setHovered(false);
       }}
       onWheel={(event) => {
-        if (disabled || pageCount < 2 || event.deltaY === 0) return;
+        if (disabled || event.deltaY === 0 || (onSeekPage && pageCount < 2)) {
+          return;
+        }
+        if (
+          !onSeekPage &&
+          (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY))
+        ) {
+          return;
+        }
         const now = performance.now();
         if (now < wheelCooldownRef.current) return;
         wheelCooldownRef.current = now + 140;
         const delta: -1 | 1 = event.deltaY > 0 ? 1 : -1;
         if (onStepPage) {
           onStepPage(delta);
-        } else {
+        } else if (onSeekPage) {
           const next = Math.max(1, Math.min(pageCount, pageNumber + delta));
           if (next !== pageNumber) onSeekPage(next);
         }
@@ -433,53 +452,56 @@ export const PaperPixelProgressBar: React.FC<PaperPixelProgressBarProps> = ({
     >
       <canvas
         ref={canvasRef}
-        className="paper-pixel-canvas"
+        className="reader-pixel-canvas"
         aria-hidden="true"
       />
       <span
-        className="paper-pixel-scrub-tip"
+        className="reader-pixel-scrub-tip"
         style={{ left: `${Math.max(6, Math.min(94, thumbPct))}%` }}
         aria-hidden="true"
       >
-        {String(activePage).padStart(2, '0')}/
-        {String(pageCount || 0).padStart(2, '0')} · {displayPct}%
+        {pageCount > 0 &&
+          `${String(activePage).padStart(2, '0')}/${String(pageCount).padStart(2, '0')} · `}
+        {displayPct}%
       </span>
-      <input
-        type="range"
-        className="paper-pixel-range"
-        min={1}
-        max={Math.max(1, pageCount)}
-        step={1}
-        value={activePage}
-        aria-label="阅读进度"
-        disabled={disabled}
-        onPointerDown={() => {
-          scrubbingRef.current = true;
-          setScrubPage(pageNumber);
-          onScrubPageChange?.(pageNumber);
-        }}
-        onChange={(event) => {
-          const next = Number(event.target.value);
-          setScrubPage(next);
-          onScrubPageChange?.(next);
-          onSeekPage(next);
-        }}
-        onPointerUp={() => {
-          scrubbingRef.current = false;
-          setScrubPage(null);
-          onScrubPageChange?.(null);
-        }}
-        onBlur={() => {
-          scrubbingRef.current = false;
-          setScrubPage(null);
-          onScrubPageChange?.(null);
-        }}
-        onKeyUp={() => {
-          scrubbingRef.current = false;
-          setScrubPage(null);
-          onScrubPageChange?.(null);
-        }}
-      />
+      {onSeekPage && (
+        <input
+          type="range"
+          className="reader-pixel-range"
+          min={1}
+          max={Math.max(1, pageCount)}
+          step={1}
+          value={activePage}
+          aria-label="阅读进度"
+          disabled={disabled}
+          onPointerDown={() => {
+            scrubbingRef.current = true;
+            setScrubPage(pageNumber);
+            onScrubPageChange?.(pageNumber);
+          }}
+          onChange={(event) => {
+            const next = Number(event.target.value);
+            setScrubPage(next);
+            onScrubPageChange?.(next);
+            onSeekPage(next);
+          }}
+          onPointerUp={() => {
+            scrubbingRef.current = false;
+            setScrubPage(null);
+            onScrubPageChange?.(null);
+          }}
+          onBlur={() => {
+            scrubbingRef.current = false;
+            setScrubPage(null);
+            onScrubPageChange?.(null);
+          }}
+          onKeyUp={() => {
+            scrubbingRef.current = false;
+            setScrubPage(null);
+            onScrubPageChange?.(null);
+          }}
+        />
+      )}
     </div>
   );
 };

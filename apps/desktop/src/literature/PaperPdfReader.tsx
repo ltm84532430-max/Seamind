@@ -29,7 +29,7 @@ import type {
 } from './types';
 import { PaperPdfPage, type PaperTranslationDisplayMode } from './PaperPdfPage';
 import { PaperPdfThumbnails } from './PaperPdfThumbnails';
-import { PaperPixelProgressBar } from './PaperPixelProgressBar';
+import { ReaderPixelProgressBar } from '../components/ReaderPixelProgressBar';
 import { PaperMineruPanel } from './PaperMineruPanel';
 import { PaperMineruSettingsModal } from './PaperMineruSettingsModal';
 import type {
@@ -2215,7 +2215,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
               aria-label="阅读进度与翻页控制"
             >
               <span
-                className="paper-reader-location paper-pixel-readout"
+                className="reader-pixel-readout"
                 title={`第 ${displayPageLabel} 页 / 共 ${pageCount || '—'} 页`}
               >
                 <strong>
@@ -2225,7 +2225,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                 <span>{pageCount || '—'}</span>
               </span>
 
-              <PaperPixelProgressBar
+              <ReaderPixelProgressBar
                 pageNumber={pageNumber}
                 pageCount={pageCount}
                 bookmarkPages={bookmarkPages}
@@ -2237,7 +2237,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                 onScrubPageChange={setScrubbingPage}
               />
 
-              <span className="paper-reader-percent paper-pixel-percent">
+              <span className="reader-pixel-percent">
                 {pageCount
                   ? `${Math.round(((scrubbingPage ?? pageNumber) / pageCount) * 100)}%`
                   : '—'}
