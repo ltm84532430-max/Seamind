@@ -26,6 +26,7 @@ const ALL_WORKSPACES: readonly ActiveWorkspace[] = [
   'browser',
   'whiteboard',
   'lab',
+  'development',
   'agent',
   'terminal',
 ];

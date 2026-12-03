@@ -395,6 +395,7 @@ const WORKSPACE_LABEL_ZH: Record<ActiveWorkspace, string> = {
   knowledge: '知识库',
   mindmap: '思维导图',
   lab: '编辑器',
+  development: '开发',
   agent: 'Agent',
   terminal: '系统终端',
   reader: '电子书',

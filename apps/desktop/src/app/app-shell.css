@@ -494,6 +494,7 @@
 }
 .exam-workspace-stage,
 .lab-workspace-stage,
+.development-workspace-stage,
 .agent-workspace-stage,
 .terminal-workspace-stage {
   grid-row: 2;

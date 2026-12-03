@@ -59,6 +59,9 @@ const LiteratureWorkspace = lazy(
 );
 const FeedWorkspace = lazy(() => import('../feed/FeedWorkspace'));
 const BrowserWorkspace = lazy(() => import('../browser/BrowserWorkspace'));
+const DevelopmentWorkspace = lazy(
+  () => import('../development/DevelopmentWorkspace'),
+);
 const WhiteboardWorkspace = lazy(
   () => import('../whiteboard/WhiteboardWorkspace'),
 );
@@ -489,6 +492,28 @@ export function WorkspaceStagesSection({
               universalSplitWithLabPrimary={labUniversalSplitRight}
               externalCodeLabPush={externalCodeLabPush}
               onExternalCodeLabPushConsumed={onClearExternalCodeLabPush}
+            />
+          </Suspense>
+        )}
+      </section>
+
+      <section
+        className={`development-workspace-stage${slotClass('development')}${!isVisible('development') ? ' is-workspace-hidden' : ''}`}
+        aria-label="开发工作区"
+        aria-hidden={!isVisible('development')}
+        onPointerDownCapture={() => focusSlot('development')}
+      >
+        {opened.development && (
+          <Suspense
+            fallback={
+              <div className="terminal-workspace-loading">
+                正在载入开发工作区…
+              </div>
+            }
+          >
+            <DevelopmentWorkspace
+              active={isVisible('development')}
+              libraryRoot={librarySnapshot?.rootPath ?? ''}
             />
           </Suspense>
         )}

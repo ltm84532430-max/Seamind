@@ -111,6 +111,13 @@ export function WorkspaceNavIcon({ name, size = 17 }: NavIconProps) {
           <path d="M10.1 4.2 7.9 13.8" />
         </svg>
       );
+    case 'development':
+      return (
+        <svg {...svgBase(size)}>
+          <rect x="2.5" y="3.5" width="13" height="11" rx="1.6" />
+          <path d="M4.5 9h2l1.4-2.6 2 5.2L11.5 9h2" />
+        </svg>
+      );
     case 'agent':
       return (
         <svg {...svgBase(size)}>

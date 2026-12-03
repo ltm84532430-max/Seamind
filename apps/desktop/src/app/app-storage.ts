@@ -16,6 +16,7 @@ export type ActiveWorkspace =
   | 'browser'
   | 'whiteboard'
   | 'lab'
+  | 'development'
   | 'agent'
   | 'terminal';
 export type MindmapStyle =
@@ -198,6 +199,7 @@ export function readActiveWorkspace(): ActiveWorkspace {
       stored === 'browser' ||
       stored === 'whiteboard' ||
       stored === 'lab' ||
+      stored === 'development' ||
       stored === 'agent' ||
       stored === 'terminal'
       ? stored

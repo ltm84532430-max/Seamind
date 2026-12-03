@@ -13,6 +13,8 @@ mod browser_manager;
 #[path = "browser/browser_store.rs"]
 mod browser_store;
 
+mod development;
+
 #[path = "exams/c_exam_runner.rs"]
 mod c_exam_runner;
 #[path = "ebook/epub.rs"]
@@ -225,6 +227,15 @@ pub fn run() {
             library::knowledge_writing_heatmap,
             library::knowledge_writing_day_detail,
             terminal::terminal_start,
+            development::development_locations,
+            development::development_list_files,
+            development::development_read_file,
+            development::development_create_category,
+            development::development_copy_reference,
+            development::development_list_runs,
+            development::development_import_report,
+            development::development_read_run,
+            development::development_record,
             terminal::terminal_detect_shells,
             terminal::terminal_list_wsl_distros,
             terminal::terminal_terminate_wsl_distro,
