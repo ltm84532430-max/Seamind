@@ -1,0 +1,18 @@
+.workspace-menu {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.workspace-menu-panel {
+  position: fixed;
+  inset: auto;
+  width: min(164px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--panel);
+}

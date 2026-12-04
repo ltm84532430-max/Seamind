@@ -128,7 +128,7 @@ export default function WorkbenchShell({
           role="img"
           aria-label={dirty ? '有未保存的修改' : '已保存'}
         />
-        {meta ? (
+        {meta === null ? null : meta ? (
           <div className="workbench-meta-bar">{meta}</div>
         ) : (
           <span className="workbench-path" title={path}>

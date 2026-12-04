@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -18,6 +19,8 @@ import type { CodeBlockHandlers } from './code-blocks';
 import MarkdownEditor from './MarkdownEditor';
 import type { MarkdownEditorHandle, MarkdownSelection } from './MarkdownEditor';
 import MarkdownPreview from './MarkdownPreview';
+import { MarkdownReadingSettings } from './MarkdownReadingSettings';
+import { WorkspaceMenu } from '../components/WorkspaceMenu';
 import { exportMarkdownPdf } from './markdown-pdf';
 import type {
   MarkdownPreviewHandle,
@@ -25,15 +28,8 @@ import type {
 } from './MarkdownPreview';
 import {
   clampBookFontSize,
-  DEFAULT_DOC_READING_PREFS,
-  MAX_BOOK_FONT_SIZE,
-  MIN_BOOK_FONT_SIZE,
   readDocReadingPrefs,
   writeDocReadingPrefs,
-  type DocBookLineHeight,
-  type DocBookPageLayout,
-  type DocBookPaper,
-  type DocReadingFlow,
   type DocReadingPrefs,
 } from './markdown-book-pagination';
 import type { ActiveDocument } from './active-document';
@@ -307,7 +303,7 @@ export default function MarkdownDocWorkbench({
   const editorRef = useRef<MarkdownEditorHandle | null>(null);
   const previewRef = useRef<MarkdownPreviewHandle | null>(null);
   const panesRef = useRef<HTMLDivElement>(null);
-  const readingPopoverRef = useRef<HTMLDivElement>(null);
+  const navigationId = useId();
   const sourceRef = useRef(document.source);
   const documentsRef = useRef<readonly MapDocument[]>(documents ?? []);
   sourceRef.current = document.source;
@@ -326,7 +322,6 @@ export default function MarkdownDocWorkbench({
   const [readingPrefs, setReadingPrefs] = useState<DocReadingPrefs>(() =>
     readDocReadingPrefs(),
   );
-  const [readingSettingsOpen, setReadingSettingsOpen] = useState(false);
   const [readingFullscreen, setReadingFullscreen] = useState(false);
 
   const updateReadingPrefs = useCallback((patch: Partial<DocReadingPrefs>) => {
@@ -342,31 +337,7 @@ export default function MarkdownDocWorkbench({
   }, []);
 
   useEffect(() => {
-    if (!readingSettingsOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (
-        target instanceof Node &&
-        readingPopoverRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setReadingSettingsOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setReadingSettingsOpen(false);
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [readingSettingsOpen]);
-
-  useEffect(() => {
     if (viewMode !== 'read') {
-      setReadingSettingsOpen(false);
       setReadingFullscreen(false);
     }
   }, [viewMode]);
@@ -376,7 +347,7 @@ export default function MarkdownDocWorkbench({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (
-        readingSettingsOpen ||
+        event.defaultPrevented ||
         window.document.querySelector('.seamind-image-lightbox') ||
         window.document.querySelector('.seamind-fn-hover-card.is-pinned')
       ) {
@@ -387,7 +358,7 @@ export default function MarkdownDocWorkbench({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [readingFullscreen, readingSettingsOpen]);
+  }, [readingFullscreen]);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [outlineWidth, setOutlineWidth] = useState<number>(() =>
     readStoredOutlineWidth(),
@@ -1666,6 +1637,107 @@ export default function MarkdownDocWorkbench({
     }
   };
 
+  const documentProperties = (
+    <div className="workbench-document-properties">
+      <span className="workbench-reading-label">所属分类</span>
+      {onChangeCategory ? (
+        <label className="workbench-folder-chip" title="修改笔记所属分类目录">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+            <path
+              d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.88a1.5 1.5 0 0 1 1.06.44l1.12 1.12A1.5 1.5 0 0 0 9.62 5H12.5A1.5 1.5 0 0 1 14 6.5v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5v-8Z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.35"
+            />
+          </svg>
+          <select
+            value={document.category || UNFILED_FOLDER}
+            aria-label="所属分类目录"
+            onChange={(e) => void onChangeCategory(e.target.value)}
+          >
+            {availableCategories.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <span className="workbench-folder-static">
+          {document.category || UNFILED_FOLDER}
+        </span>
+      )}
+
+      {onChangeTags && (
+        <label
+          className={`workbench-status-prop${activeStatusTag ? ' is-set' : ''}`}
+          title="设置文档研读状态属性"
+        >
+          <select
+            value={activeStatusTag}
+            aria-label="文档状态属性"
+            onChange={(e) => handleStatusTagChange(e.target.value)}
+          >
+            <option value="">状态：未标记</option>
+            <option value="状态:待整理">状态：待整理</option>
+            <option value="状态:精读中">状态：精读中</option>
+            <option value="状态:已内化">状态：已内化</option>
+          </select>
+        </label>
+      )}
+
+      {onChangeTags && (
+        <div className="workbench-tags-inline" aria-label="文档标签">
+          {document.tags
+            .filter((tag) => !(STATUS_TAGS as readonly string[]).includes(tag))
+            .map((tag) => (
+              <span key={tag} className="workbench-tag-chip">
+                <span>#{tag}</span>
+                <button
+                  type="button"
+                  aria-label={`移除标签 ${tag}`}
+                  title={`移除 #${tag}`}
+                  onClick={() => removeTag(tag)}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          {addingTag ? (
+            <input
+              type="text"
+              className="workbench-tag-input"
+              value={tagDraft}
+              placeholder="标签名…"
+              maxLength={32}
+              autoFocus
+              onChange={(e) => setTagDraft(e.target.value)}
+              onBlur={commitNewTag}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitNewTag();
+                } else if (e.key === 'Escape') {
+                  setTagDraft('');
+                  setAddingTag(false);
+                }
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className="workbench-tag-add"
+              title="添加文档标签"
+              onClick={() => setAddingTag(true)}
+            >
+              + 标签
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <WorkbenchShell
       badge="DOC"
@@ -1686,115 +1758,7 @@ export default function MarkdownDocWorkbench({
       fullscreen={viewMode === 'read' && readingFullscreen}
       onSave={onSave}
       onRename={onRename}
-      meta={
-        <>
-          {onChangeCategory ? (
-            <label
-              className="workbench-folder-chip"
-              title="修改笔记所属分类目录"
-            >
-              <svg
-                viewBox="0 0 16 16"
-                width="12"
-                height="12"
-                aria-hidden="true"
-              >
-                <path
-                  d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.88a1.5 1.5 0 0 1 1.06.44l1.12 1.12A1.5 1.5 0 0 0 9.62 5H12.5A1.5 1.5 0 0 1 14 6.5v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5v-8Z"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.35"
-                />
-              </svg>
-              <select
-                value={document.category || UNFILED_FOLDER}
-                aria-label="所属分类目录"
-                onChange={(e) => void onChangeCategory(e.target.value)}
-              >
-                {availableCategories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <span className="workbench-folder-static">
-              {document.category || UNFILED_FOLDER}
-            </span>
-          )}
-
-          {onChangeTags && (
-            <label
-              className={`workbench-status-prop${activeStatusTag ? ' is-set' : ''}`}
-              title="设置文档研读状态属性"
-            >
-              <select
-                value={activeStatusTag}
-                aria-label="文档状态属性"
-                onChange={(e) => handleStatusTagChange(e.target.value)}
-              >
-                <option value="">状态：未标记</option>
-                <option value="状态:待整理">状态：待整理</option>
-                <option value="状态:精读中">状态：精读中</option>
-                <option value="状态:已内化">状态：已内化</option>
-              </select>
-            </label>
-          )}
-
-          {onChangeTags && (
-            <div className="workbench-tags-inline" aria-label="文档标签">
-              {document.tags
-                .filter(
-                  (tag) => !(STATUS_TAGS as readonly string[]).includes(tag),
-                )
-                .map((tag) => (
-                  <span key={tag} className="workbench-tag-chip">
-                    <span>#{tag}</span>
-                    <button
-                      type="button"
-                      aria-label={`移除标签 ${tag}`}
-                      title={`移除 #${tag}`}
-                      onClick={() => removeTag(tag)}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              {addingTag ? (
-                <input
-                  type="text"
-                  className="workbench-tag-input"
-                  value={tagDraft}
-                  placeholder="标签名…"
-                  maxLength={32}
-                  autoFocus
-                  onChange={(e) => setTagDraft(e.target.value)}
-                  onBlur={commitNewTag}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      commitNewTag();
-                    } else if (e.key === 'Escape') {
-                      setTagDraft('');
-                      setAddingTag(false);
-                    }
-                  }}
-                />
-              ) : (
-                <button
-                  type="button"
-                  className="workbench-tag-add"
-                  title="添加文档标签"
-                  onClick={() => setAddingTag(true)}
-                >
-                  + 标签
-                </button>
-              )}
-            </div>
-          )}
-        </>
-      }
+      meta={null}
       actions={
         <>
           {!readingFullscreen && (
@@ -1832,317 +1796,108 @@ export default function MarkdownDocWorkbench({
               </button>
             </div>
           )}
-          {viewMode === 'read' && (
-            <div className="workbench-reading-controls" ref={readingPopoverRef}>
-              <div
-                className="workbench-view-segmented"
-                role="group"
-                aria-label="阅读方式"
-              >
-                {(
-                  [
-                    { id: 'scroll', label: '滚动', title: '连续上下滚动阅读' },
+          <button
+            type="button"
+            className={outlineOpen ? 'is-active' : ''}
+            aria-expanded={outlineOpen}
+            aria-controls={outlineOpen ? navigationId : undefined}
+            title="显示或隐藏导航侧栏（目录、脚注和双链）"
+            onClick={() => setOutlineOpen((open) => !open)}
+          >
+            导航
+          </button>
+          <WorkspaceMenu
+            label="更多操作"
+            panelClassName="workbench-doc-menu"
+            details={[
+              ...(viewMode === 'read'
+                ? [
                     {
-                      id: 'paginated',
-                      label: '翻页',
-                      title: '书籍式左右翻页阅读（支持键盘与滚轮）',
+                      label: '阅读设置',
+                      content: (
+                        <MarkdownReadingSettings
+                          settings={readingPrefs}
+                          onChange={updateReadingPrefs}
+                        />
+                      ),
                     },
-                  ] as Array<{
-                    id: DocReadingFlow;
-                    label: string;
-                    title: string;
-                  }>
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={readingPrefs.flow === opt.id ? 'is-active' : ''}
-                    aria-pressed={readingPrefs.flow === opt.id}
-                    title={opt.title}
-                    onClick={() => updateReadingPrefs({ flow: opt.id })}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                className={readingSettingsOpen ? 'is-active' : ''}
-                aria-expanded={readingSettingsOpen}
-                title="调整阅读字号、行距、单双页与纸色"
-                onClick={() => setReadingSettingsOpen((open) => !open)}
-              >
-                排版
-              </button>
-              <button
-                type="button"
-                className={readingFullscreen ? 'is-active' : ''}
-                aria-pressed={readingFullscreen}
-                title={
-                  readingFullscreen ? '退出全屏阅读 (Esc)' : '进入沉浸全屏阅读'
-                }
-                onClick={() => setReadingFullscreen((prev) => !prev)}
-              >
-                {readingFullscreen ? '退出全屏' : '全屏'}
-              </button>
-              {readingSettingsOpen && (
-                <div
-                  className="workbench-reading-popover"
-                  role="dialog"
-                  aria-label="阅读排版设置"
+                  ]
+                : []),
+              ...(!readingFullscreen
+                ? [{ label: '文档属性', content: documentProperties }]
+                : []),
+            ]}
+          >
+            {!readingFullscreen && <hr role="separator" />}
+            {viewMode === 'read' && !readingFullscreen && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setReadingFullscreen(true)}
                 >
-                  {readingPrefs.flow === 'paginated' && (
-                    <div className="workbench-reading-row">
-                      <span className="workbench-reading-label">页式</span>
-                      <div className="workbench-reading-pills">
-                        {(
-                          [
-                            { id: 'single', label: '单页' },
-                            { id: 'spread', label: '双页' },
-                          ] as Array<{ id: DocBookPageLayout; label: string }>
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={
-                              readingPrefs.pageLayout === opt.id
-                                ? 'is-active'
-                                : ''
-                            }
-                            onClick={() =>
-                              updateReadingPrefs({ pageLayout: opt.id })
-                            }
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="workbench-reading-row">
-                    <span className="workbench-reading-label">字号</span>
-                    <div className="workbench-reading-stepper">
-                      <button
-                        type="button"
-                        disabled={readingPrefs.fontSize <= MIN_BOOK_FONT_SIZE}
-                        onClick={() =>
-                          updateReadingPrefs({
-                            fontSize: readingPrefs.fontSize - 1,
-                          })
-                        }
-                      >
-                        −
-                      </button>
-                      <span>{readingPrefs.fontSize}px</span>
-                      <button
-                        type="button"
-                        disabled={readingPrefs.fontSize >= MAX_BOOK_FONT_SIZE}
-                        onClick={() =>
-                          updateReadingPrefs({
-                            fontSize: readingPrefs.fontSize + 1,
-                          })
-                        }
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="workbench-reading-row">
-                    <span className="workbench-reading-label">行距</span>
-                    <div className="workbench-reading-pills">
-                      {(
-                        [
-                          { id: 'compact', label: '紧凑' },
-                          { id: 'standard', label: '标准' },
-                          { id: 'relaxed', label: '宽松' },
-                        ] as Array<{ id: DocBookLineHeight; label: string }>
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          className={
-                            readingPrefs.lineHeight === opt.id
-                              ? 'is-active'
-                              : ''
-                          }
-                          onClick={() =>
-                            updateReadingPrefs({ lineHeight: opt.id })
-                          }
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="workbench-reading-row">
-                    <span className="workbench-reading-label">纸色</span>
-                    <div className="workbench-reading-pills">
-                      {(
-                        [
-                          { id: 'theme', label: '跟随主题' },
-                          { id: 'cream', label: '米纸' },
-                          { id: 'sepia', label: '羊皮纸' },
-                        ] as Array<{ id: DocBookPaper; label: string }>
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          className={
-                            readingPrefs.paper === opt.id ? 'is-active' : ''
-                          }
-                          onClick={() => updateReadingPrefs({ paper: opt.id })}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {readingPrefs.flow === 'paginated' && (
-                    <div className="workbench-reading-row">
-                      <span className="workbench-reading-label">滚轮翻页</span>
-                      <button
-                        type="button"
-                        className={`workbench-reading-toggle${readingPrefs.wheelTurn ? ' is-active' : ''}`}
-                        onClick={() =>
-                          updateReadingPrefs({
-                            wheelTurn: !readingPrefs.wheelTurn,
-                          })
-                        }
-                      >
-                        {readingPrefs.wheelTurn ? '已开启' : '已关闭'}
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="workbench-reading-foot">
-                    <button
-                      type="button"
-                      className="workbench-reading-reset"
-                      onClick={() =>
-                        updateReadingPrefs({
-                          ...DEFAULT_DOC_READING_PREFS,
-                          flow: readingPrefs.flow,
-                        })
-                      }
-                    >
-                      恢复默认排版
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-          {!readingFullscreen && (
-            <>
-              <button
-                type="button"
-                onClick={openCodeComposer}
-                title="在光标处新建代码块，或编辑光标所在代码块"
-              >
-                + 代码块
-              </button>
-              <button
-                type="button"
-                onClick={handleInsertFootnote}
-                title="在光标处插入 Markdown 脚注 [^n] (Ctrl+Alt+F)"
-              >
-                + 脚注
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            className={outlineOpen && railTab === 'outline' ? 'is-active' : ''}
-            aria-pressed={outlineOpen && railTab === 'outline'}
-            onClick={() => {
-              if (outlineOpen && railTab === 'outline') {
-                setOutlineOpen(false);
-              } else {
-                setRailTab('outline');
-                setOutlineOpen(true);
-              }
-            }}
-            title="显示或隐藏章节大纲"
-          >
-            大纲
-            {outlineFrameworkItems.length > 0
-              ? ` ${outlineFrameworkItems.length}`
-              : ''}
-          </button>
-          <button
-            type="button"
-            className={
-              outlineOpen && railTab === 'footnotes' ? 'is-active' : ''
-            }
-            aria-pressed={outlineOpen && railTab === 'footnotes'}
-            onClick={() => {
-              if (outlineOpen && railTab === 'footnotes') {
-                setOutlineOpen(false);
-              } else {
-                setRailTab('footnotes');
-                setOutlineOpen(true);
-              }
-            }}
-            title="查看当前笔记的脚注索引"
-          >
-            脚注{footnotes.length > 0 ? ` ${footnotes.length}` : ''}
-          </button>
-          <button
-            type="button"
-            className={outlineOpen && railTab === 'links' ? 'is-active' : ''}
-            aria-pressed={outlineOpen && railTab === 'links'}
-            onClick={() => {
-              if (outlineOpen && railTab === 'links') {
-                setOutlineOpen(false);
-              } else {
-                setRailTab('links');
-                setOutlineOpen(true);
-              }
-            }}
-            title="查看当前笔记的双向链接、未链接提及与同源关联笔记"
-          >
-            双链
-            {totalKnowledgeLinksCount > 0 ? ` ${totalKnowledgeLinksCount}` : ''}
-          </button>
-          {!readingFullscreen && Boolean(document.id) && (
+                  全屏阅读
+                </button>
+                <hr role="separator" />
+              </>
+            )}
+            {!readingFullscreen && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={pdfExporting || !document.source.trim()}
+                  onClick={() => void handleExportPdf()}
+                >
+                  {pdfExporting ? '正在导出 PDF…' : '导出 PDF'}
+                </button>
+                {document.id && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void openHistoryModal()}
+                  >
+                    版本历史
+                  </button>
+                )}
+                <hr role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={openCodeComposer}
+                >
+                  插入代码块
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  title="Ctrl+Alt+F"
+                  onClick={handleInsertFootnote}
+                >
+                  插入脚注
+                </button>
+                <hr role="separator" />
+                <button type="button" role="menuitem" onClick={onOpenAsMindmap}>
+                  导图预览
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={onConvertToMindmap}
+                >
+                  转为导图
+                </button>
+              </>
+            )}
+          </WorkspaceMenu>
+          {readingFullscreen && (
             <button
               type="button"
-              className={historyOpen ? 'is-active' : ''}
-              onClick={() => void openHistoryModal()}
-              title="查看历史版本快照与行级 Hunk Diff 对比恢复"
+              title="退出全屏阅读 (Esc)"
+              onClick={() => setReadingFullscreen(false)}
             >
-              历史
+              退出全屏
             </button>
-          )}
-          {!readingFullscreen && (
-            <>
-              <button
-                type="button"
-                disabled={pdfExporting || !document.source.trim()}
-                onClick={() => void handleExportPdf()}
-                title="将整份 Markdown 文档导出为可搜索的 PDF"
-              >
-                {pdfExporting ? '导出中…' : '导出 PDF'}
-              </button>
-              <button
-                type="button"
-                onClick={onOpenAsMindmap}
-                title="在思维导图画布上查看这份笔记（保持文档类型不变）"
-              >
-                导图预览
-              </button>
-              <button
-                type="button"
-                onClick={onConvertToMindmap}
-                title="将该笔记转换为思维导图文件"
-              >
-                转为导图
-              </button>
-            </>
           )}
         </>
       }
@@ -2311,6 +2066,7 @@ export default function MarkdownDocWorkbench({
 
         {outlineOpen && (
           <nav
+            id={navigationId}
             className="workbench-pane workbench-outline-pane"
             aria-label={
               railTab === 'footnotes'
@@ -2343,6 +2099,7 @@ export default function MarkdownDocWorkbench({
             <div className="workbench-pane-heading workbench-rail-tabs">
               <button
                 type="button"
+                aria-pressed={railTab === 'outline'}
                 className={`workbench-rail-tab${railTab === 'outline' ? ' is-active' : ''}`}
                 onClick={() => setRailTab('outline')}
               >
@@ -2350,6 +2107,7 @@ export default function MarkdownDocWorkbench({
               </button>
               <button
                 type="button"
+                aria-pressed={railTab === 'footnotes'}
                 className={`workbench-rail-tab${railTab === 'footnotes' ? ' is-active' : ''}`}
                 onClick={() => setRailTab('footnotes')}
               >
@@ -2357,6 +2115,7 @@ export default function MarkdownDocWorkbench({
               </button>
               <button
                 type="button"
+                aria-pressed={railTab === 'links'}
                 className={`workbench-rail-tab${railTab === 'links' ? ' is-active' : ''}`}
                 onClick={() => setRailTab('links')}
               >
