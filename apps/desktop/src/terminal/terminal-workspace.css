@@ -73,6 +73,7 @@
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  user-select: none;
 }
 
 .terminal-tab-item {

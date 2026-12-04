@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { WorkspaceMenu } from '../components/WorkspaceMenu';
 import type { EpubBookDocument } from '../library/library';
 import EbookLearningPaths from './EbookLearningPaths';
 import type {
@@ -6,7 +7,7 @@ import type {
   EpubReadingActivity,
   EpubReadingPlan,
 } from './ebook-storage';
-import { getEpubReadingPlanCompleted } from './ebook-storage';
+import { epubProgressKey, getEpubReadingPlanCompleted } from './ebook-storage';
 
 export interface EbookDashboardBook {
   progressKey: string;
@@ -80,8 +81,9 @@ function SkillPathIcon() {
 
 export default function EbookReadingDashboard({
   books,
-  open,
-  collapsed,
+  open = false,
+  collapsed = false,
+  pageMode = false,
   onClose,
   onToggleCollapsed,
   onExpand,
@@ -89,17 +91,20 @@ export default function EbookReadingDashboard({
   rootPath,
   libraryBooks,
   onOpenBook,
+  onShowShelf,
 }: {
   books: EbookDashboardBook[];
-  open: boolean;
-  collapsed: boolean;
-  onClose: () => void;
-  onToggleCollapsed: () => void;
-  onExpand: () => void;
+  open?: boolean;
+  collapsed?: boolean;
+  pageMode?: boolean;
+  onClose?: () => void;
+  onToggleCollapsed?: () => void;
+  onExpand?: () => void;
   onCancelPlan: (progressKey: string) => void;
   rootPath: string;
   libraryBooks: EpubBookDocument[];
   onOpenBook: (book: EpubBookDocument) => void;
+  onShowShelf?: () => void;
 }) {
   const [page, setPage] = useState<'books' | 'paths'>(() => {
     try {
@@ -124,21 +129,41 @@ export default function EbookReadingDashboard({
   const plans = useMemo(
     () =>
       books
-        .filter((book) => book.plan)
-        .map((book) => ({ ...book, plan: book.plan! }))
+        .flatMap((book) => {
+          if (!book.plan) return [];
+          const { plan } = book;
+          const completed = getEpubReadingPlanCompleted(plan);
+          const status =
+            completed >= plan.targetChapters
+              ? 'complete'
+              : plan.dueDate < todayKey
+                ? 'overdue'
+                : 'active';
+          return [{ ...book, plan, completed, status } satisfies BookPlan];
+        })
         .sort((a, b) => a.plan.dueDate.localeCompare(b.plan.dueDate)),
-    [books],
+    [books, todayKey],
   );
+  const availableBooks = useMemo(
+    () => new Map(libraryBooks.map((book) => [epubProgressKey(book), book])),
+    [libraryBooks],
+  );
+  const openPlannedBook = (progressKey: string) => {
+    const book = availableBooks.get(progressKey);
+    if (book) onOpenBook(book);
+  };
 
   const openRailPage = (next: 'books' | 'paths') => {
     if (next === 'paths' && !rootPath) return;
     selectPage(next);
-    onExpand();
+    onExpand?.();
   };
+
+  const isCollapsed = !pageMode && collapsed;
 
   return (
     <>
-      {open && (
+      {!pageMode && open && onClose && (
         <button
           className="ebook-dashboard-backdrop"
           aria-label="关闭阅读看板"
@@ -146,10 +171,10 @@ export default function EbookReadingDashboard({
         />
       )}
       <aside
-        className={`ebook-reading-dashboard${open ? ' is-open' : ''}${collapsed ? ' is-collapsed' : ''}`}
-        aria-label="阅读规划侧栏"
+        className={`ebook-reading-dashboard${pageMode ? ' is-page-mode' : ''}${open ? ' is-open' : ''}${isCollapsed ? ' is-collapsed' : ''}`}
+        aria-label={pageMode ? '阅读计划与技能路径' : '阅读规划侧栏'}
       >
-        {collapsed ? (
+        {isCollapsed ? (
           <div className="ebook-dashboard-rail" aria-label="阅读规划快捷栏">
             <button
               type="button"
@@ -219,6 +244,7 @@ export default function EbookReadingDashboard({
                   role="tab"
                   aria-controls="ebook-dashboard-books-page"
                   aria-selected={activePage === 'books'}
+                  tabIndex={activePage === 'books' ? 0 : -1}
                   className={`ebook-dashboard-tab${activePage === 'books' ? ' is-active' : ''}`}
                   onClick={() => selectPage('books')}
                 >
@@ -236,6 +262,7 @@ export default function EbookReadingDashboard({
                   role="tab"
                   aria-controls="ebook-dashboard-paths-page"
                   aria-selected={activePage === 'paths'}
+                  tabIndex={activePage === 'paths' ? 0 : -1}
                   className={`ebook-dashboard-tab${activePage === 'paths' ? ' is-active' : ''}`}
                   onClick={() => selectPage('paths')}
                   disabled={!rootPath}
@@ -244,26 +271,32 @@ export default function EbookReadingDashboard({
                   <span>技能路径</span>
                 </button>
               </div>
-              <div className="ebook-dashboard-topbar-actions">
-                <button
-                  type="button"
-                  className="ebook-dashboard-close"
-                  onClick={onClose}
-                  aria-label="关闭阅读看板"
-                >
-                  ×
-                </button>
-                <button
-                  type="button"
-                  className="ebook-dashboard-collapse"
-                  onClick={onToggleCollapsed}
-                  aria-label="收起阅读规划栏"
-                  aria-expanded={true}
-                  title="收起为图标竖栏"
-                >
-                  <ChevronIcon direction="left" />
-                </button>
-              </div>
+              {!pageMode && (
+                <div className="ebook-dashboard-topbar-actions">
+                  {onClose && (
+                    <button
+                      type="button"
+                      className="ebook-dashboard-close"
+                      onClick={onClose}
+                      aria-label="关闭阅读看板"
+                    >
+                      ×
+                    </button>
+                  )}
+                  {onToggleCollapsed && (
+                    <button
+                      type="button"
+                      className="ebook-dashboard-collapse"
+                      onClick={onToggleCollapsed}
+                      aria-label="收起阅读规划栏"
+                      aria-expanded={true}
+                      title="收起为图标竖栏"
+                    >
+                      <ChevronIcon direction="left" />
+                    </button>
+                  )}
+                </div>
+              )}
             </header>
 
             <div className="ebook-dashboard-scroll">
@@ -274,100 +307,12 @@ export default function EbookReadingDashboard({
                 aria-labelledby="ebook-dashboard-books-tab"
                 hidden={activePage !== 'books'}
               >
-                <div className="ebook-dashboard-section-heading">
-                  <div>
-                    <h3 id="ebook-plans-title">我的计划</h3>
-                    <p>
-                      {plans.length
-                        ? `${plans.length} 本书`
-                        : '从书籍卡片菜单添加计划'}
-                    </p>
-                  </div>
-                </div>
-                {plans.length ? (
-                  <div className="ebook-dashboard-plan-list">
-                    {plans.map(({ progressKey, title, metadata, plan }) => {
-                      const completed = getEpubReadingPlanCompleted(plan);
-                      const ratio = Math.min(
-                        1,
-                        completed / plan.targetChapters,
-                      );
-                      const status =
-                        completed >= plan.targetChapters
-                          ? '已完成'
-                          : plan.dueDate < todayKey
-                            ? '已逾期'
-                            : '进行中';
-                      return (
-                        <article
-                          className="ebook-dashboard-plan"
-                          key={progressKey}
-                        >
-                          <div className="ebook-dashboard-plan-cover">
-                            {metadata?.coverDataUrl ? (
-                              <img
-                                src={metadata.coverDataUrl}
-                                alt={`${title}封面`}
-                              />
-                            ) : (
-                              <div
-                                className="ebook-dashboard-plan-cover-fallback"
-                                aria-label={`${title}封面尚未提取`}
-                              >
-                                <span>S</span>
-                                <strong>{title}</strong>
-                              </div>
-                            )}
-                          </div>
-                          <div className="ebook-dashboard-plan-content">
-                            <div className="ebook-dashboard-plan-topline">
-                              <strong title={title}>{title}</strong>
-                              <span
-                                className={`ebook-dashboard-plan-status ${status === '已完成' ? 'is-complete' : status === '已逾期' ? 'is-overdue' : ''}`}
-                              >
-                                {status}
-                              </span>
-                            </div>
-                            <p>
-                              {completed} / {plan.targetChapters} 章
-                              {plan.startPending
-                                ? ' · 打开时校准起点'
-                                : plan.startChapterLabel
-                                  ? ` · 从「${plan.startChapterLabel}」起`
-                                  : ''}
-                            </p>
-                            <div
-                              className="ebook-dashboard-plan-progress"
-                              role="progressbar"
-                              aria-valuemin={0}
-                              aria-valuemax={plan.targetChapters}
-                              aria-valuenow={completed}
-                              aria-label={`${title}阅读计划进度`}
-                            >
-                              <i
-                                style={{ width: `${Math.round(ratio * 100)}%` }}
-                              />
-                            </div>
-                            <div className="ebook-dashboard-plan-footer">
-                              <span>截止 {formatDate(plan.dueDate)}</span>
-                              <button
-                                type="button"
-                                onClick={() => onCancelPlan(progressKey)}
-                              >
-                                取消计划
-                              </button>
-                            </div>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="ebook-dashboard-empty">
-                    <span aria-hidden="true">＋</span>
-                    <p>还没有阅读计划</p>
-                  </div>
-                )}
+                <EbookBookPlans
+                  plans={plans}
+                  onCancelPlan={onCancelPlan}
+                  onOpenBook={openPlannedBook}
+                  onShowShelf={onShowShelf}
+                />
               </section>
               {rootPath && (
                 <div
@@ -394,6 +339,152 @@ export default function EbookReadingDashboard({
 
 function localDateKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+type BookPlan = EbookDashboardBook & {
+  plan: EpubReadingPlan;
+  completed: number;
+  status: 'active' | 'complete' | 'overdue';
+};
+
+const bookPlanStatuses = {
+  active: '进行中',
+  complete: '已完成',
+  overdue: '已逾期',
+} satisfies Record<BookPlan['status'], string>;
+
+function EbookBookPlans({
+  plans,
+  onCancelPlan,
+  onOpenBook,
+  onShowShelf,
+}: {
+  plans: BookPlan[];
+  onCancelPlan(progressKey: string): void;
+  onOpenBook(progressKey: string): void;
+  onShowShelf?: () => void;
+}) {
+  const totals = { active: 0, complete: 0, overdue: 0 };
+  for (const { status } of plans) totals[status] += 1;
+  return (
+    <>
+      <header className="ebook-plan-heading">
+        <h2>单书计划</h2>
+        {plans.length > 0 && (
+          <dl className="ebook-plan-totals" aria-label="计划状态统计">
+            {(Object.keys(totals) as Array<BookPlan['status']>).map(
+              (status) => (
+                <div key={status} data-status={status}>
+                  <dt>{bookPlanStatuses[status]}</dt>
+                  <dd>{totals[status]}</dd>
+                </div>
+              ),
+            )}
+          </dl>
+        )}
+      </header>
+      {plans.length ? (
+        <div className="ebook-dashboard-plan-list" aria-label="单书计划列表">
+          {plans.map(
+            ({ progressKey, title, metadata, plan, completed, status }) => {
+              const percent = Math.min(
+                100,
+                Math.round((100 * completed) / plan.targetChapters),
+              );
+              return (
+                <article className="ebook-dashboard-plan" key={progressKey}>
+                  <div
+                    className="ebook-dashboard-plan-cover"
+                    aria-hidden="true"
+                  >
+                    {metadata?.coverDataUrl ? (
+                      <img src={metadata.coverDataUrl} alt="" loading="lazy" />
+                    ) : (
+                      <span className="ebook-dashboard-plan-cover-fallback">
+                        {title.slice(0, 1).toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                  <div className="ebook-dashboard-plan-content">
+                    <h3 title={title}>{title}</h3>
+                    <p>
+                      {plan.startPending
+                        ? '打开时校准起点'
+                        : plan.startChapterLabel
+                          ? `从「${plan.startChapterLabel}」起`
+                          : `目标 ${plan.targetChapters} 章`}
+                    </p>
+                  </div>
+                  <div className="ebook-plan-progress-group">
+                    <div>
+                      <span>
+                        {completed} / {plan.targetChapters} 章
+                      </span>
+                      <strong>{percent}%</strong>
+                    </div>
+                    <div
+                      className="ebook-dashboard-plan-progress"
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={plan.targetChapters}
+                      aria-valuenow={Math.min(completed, plan.targetChapters)}
+                      aria-label={`${title}阅读计划进度`}
+                    >
+                      <i style={{ width: `${percent}%` }} />
+                    </div>
+                  </div>
+                  <div className="ebook-plan-deadline">
+                    <span className="ebook-plan-status" data-status={status}>
+                      {bookPlanStatuses[status]}
+                    </span>
+                    <time dateTime={plan.dueDate}>
+                      截止 {formatDate(plan.dueDate)}
+                    </time>
+                  </div>
+                  <div className="ebook-plan-row-actions">
+                    <button
+                      type="button"
+                      className="ep-btn-ghost"
+                      onClick={() => onOpenBook(progressKey)}
+                    >
+                      继续阅读
+                    </button>
+                    <WorkspaceMenu
+                      label={`管理计划 ${title}`}
+                      panelClassName="ebook-plan-more-menu"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="is-danger"
+                        onClick={() => onCancelPlan(progressKey)}
+                      >
+                        取消计划
+                      </button>
+                    </WorkspaceMenu>
+                  </div>
+                </article>
+              );
+            },
+          )}
+        </div>
+      ) : (
+        <div className="ebook-plan-empty">
+          <strong>还没有单书计划</strong>
+          <p>在书架的书籍菜单里选择「阅读计划」，设定章节目标和截止日期。</p>
+          {onShowShelf && (
+            <button
+              type="button"
+              className="ep-btn-ghost"
+              onClick={onShowShelf}
+            >
+              前往书架
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
 }
 
 function formatDate(date: string) {

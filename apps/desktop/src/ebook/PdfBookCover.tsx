@@ -6,10 +6,12 @@ export default function PdfBookCover({
   rootPath,
   book,
   colorIndex,
+  compact = false,
 }: {
   rootPath: string;
   book: PdfBookDocument;
   colorIndex: number;
+  compact?: boolean;
 }) {
   const elementRef = useRef<HTMLSpanElement>(null);
   const [cover, setCover] = useState('');
@@ -48,6 +50,18 @@ export default function PdfBookCover({
       observer.disconnect();
     };
   }, [rootPath, book.relativePath, book.fileSize, book.updatedAt]);
+
+  if (compact) {
+    return (
+      <span
+        ref={elementRef}
+        className={`ebook-pdf-folder-cover cover-${colorIndex % 6}`}
+        aria-hidden="true"
+      >
+        {cover ? <img src={cover} alt="" /> : book.title.slice(0, 1)}
+      </span>
+    );
+  }
 
   return (
     <span

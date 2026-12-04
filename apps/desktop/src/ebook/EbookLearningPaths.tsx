@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
+import { WorkspaceMenu } from '../components/WorkspaceMenu';
 import type { EpubBookDocument } from '../library/library';
 import {
   epubProgressKey,
@@ -359,8 +360,13 @@ export default function EbookLearningPaths({
 
   return (
     <section className="ep-root" aria-label="技能阅读路径">
-      {/* 1. Compact Path Switcher Strip */}
+      {error && (
+        <p className="ep-error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="ep-switcher-block">
+        <h2 className="ep-goal-heading">技能目标</h2>
         <div className="ep-switcher-row">
           <nav className="ep-pill-list" aria-label="技能目标列表">
             {paths.map((path) => {
@@ -426,12 +432,6 @@ export default function EbookLearningPaths({
         )}
       </div>
 
-      {error && (
-        <p className="ep-error" role="alert">
-          {error}
-        </p>
-      )}
-
       {selected ? (
         <div className="ep-detail">
           {/* 2. Focused Summary Card */}
@@ -468,66 +468,69 @@ export default function EbookLearningPaths({
                 </div>
               )}
 
-              <details className="ep-menu">
-                <summary aria-label="路径管理" title="管理路径">
-                  ···
-                </summary>
-                <div className="ep-menu-popover">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRenamingId(`path:${selected.id}`);
-                      setRenameTitle(selected.title);
-                    }}
-                  >
-                    重命名路径
-                  </button>
-                  <button
-                    type="button"
-                    className="is-danger"
-                    onClick={() => {
-                      if (
-                        !window.confirm(
-                          `删除「${selected.title}」及其中的阅读阶段？`,
-                        )
+              <WorkspaceMenu
+                label="路径管理"
+                panelClassName="ebook-plan-more-menu"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setRenamingId(`path:${selected.id}`);
+                    setRenameTitle(selected.title);
+                  }}
+                >
+                  重命名路径
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="is-danger"
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        `删除「${selected.title}」及其中的阅读阶段？`,
                       )
-                        return;
-                      if (
-                        commit(paths.filter((path) => path.id !== selected.id))
-                      )
-                        setSelectedId('');
-                    }}
-                  >
-                    删除路径
-                  </button>
-                </div>
-              </details>
+                    )
+                      return;
+                    if (commit(paths.filter((path) => path.id !== selected.id)))
+                      setSelectedId('');
+                  }}
+                >
+                  删除路径
+                </button>
+              </WorkspaceMenu>
             </div>
 
-            <div className="ep-summary-meta">
-              <span>
-                {selected.stages.length} 阶段 · {completedBookCount}/
-                {allEntries.length} 本
-              </span>
-              <span>
-                {formatWordsCompact(completedWords)} /{' '}
-                {formatWordsCompact(totalWords)} 字
-              </span>
-            </div>
-
-            <div
-              className="ep-meter"
-              role="progressbar"
-              aria-label="路径总阅读进度"
-              aria-valuemin={0}
-              aria-valuemax={totalWords || 1}
-              aria-valuenow={completedWords}
-            >
-              <i style={{ width: `${totalPercent}%` }} />
+            <div className="ep-path-progress">
+              <div className="ep-summary-meta">
+                <span>
+                  {selected.stages.length} 阶段 · {completedBookCount}/
+                  {allEntries.length} 本
+                </span>
+                <span>
+                  {formatWordsCompact(completedWords)} /{' '}
+                  {formatWordsCompact(totalWords)} 字
+                </span>
+              </div>
+              <div
+                className="ep-meter"
+                role="progressbar"
+                aria-label="路径总阅读进度"
+                aria-valuemin={0}
+                aria-valuemax={totalWords || 1}
+                aria-valuenow={completedWords}
+              >
+                <i style={{ width: `${totalPercent}%` }} />
+              </div>
             </div>
 
             {nextBook && nextBookChoice && (
               <div className="ep-next-spotlight">
+                <BookThumb
+                  title={nextBookChoice.title}
+                  coverDataUrl={nextBookChoice.metadata?.coverDataUrl}
+                />
                 <div className="ep-next-info">
                   <span className="ep-next-tag">当前焦点</span>
                   <strong title={nextBookChoice.title}>
@@ -601,70 +604,69 @@ export default function EbookLearningPaths({
                       >
                         ＋
                       </button>
-                      <details className="ep-menu">
-                        <summary
-                          aria-label={`管理阶段 ${stage.title}`}
-                          title="阶段管理"
+                      <WorkspaceMenu
+                        label={`管理阶段 ${stage.title}`}
+                        panelClassName="ebook-plan-more-menu"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setRenamingId(`stage:${stage.id}`);
+                            setRenameTitle(stage.title);
+                          }}
                         >
-                          ···
-                        </summary>
-                        <div className="ep-menu-popover">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRenamingId(`stage:${stage.id}`);
-                              setRenameTitle(stage.title);
-                            }}
-                          >
-                            重命名
-                          </button>
-                          <button
-                            type="button"
-                            disabled={stageIndex === 0}
-                            onClick={() =>
-                              updateSelected((path) => ({
-                                ...path,
-                                stages: move(path.stages, stageIndex, -1),
-                              }))
-                            }
-                          >
-                            上移阶段
-                          </button>
-                          <button
-                            type="button"
-                            disabled={stageIndex === selected.stages.length - 1}
-                            onClick={() =>
-                              updateSelected((path) => ({
-                                ...path,
-                                stages: move(path.stages, stageIndex, 1),
-                              }))
-                            }
-                          >
-                            下移阶段
-                          </button>
-                          <button
-                            type="button"
-                            className="is-danger"
-                            onClick={() => {
-                              if (
-                                stage.books.length &&
-                                !window.confirm(
-                                  `删除「${stage.title}」及其中 ${stage.books.length} 本书？`,
-                                )
+                          重命名
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={stageIndex === 0}
+                          onClick={() =>
+                            updateSelected((path) => ({
+                              ...path,
+                              stages: move(path.stages, stageIndex, -1),
+                            }))
+                          }
+                        >
+                          上移阶段
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={stageIndex === selected.stages.length - 1}
+                          onClick={() =>
+                            updateSelected((path) => ({
+                              ...path,
+                              stages: move(path.stages, stageIndex, 1),
+                            }))
+                          }
+                        >
+                          下移阶段
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="is-danger"
+                          onClick={() => {
+                            if (
+                              stage.books.length &&
+                              !window.confirm(
+                                `删除「${stage.title}」及其中 ${stage.books.length} 本书？`,
                               )
-                                return;
-                              updateSelected((path) => ({
-                                ...path,
-                                stages: path.stages.filter(
-                                  (item) => item.id !== stage.id,
-                                ),
-                              }));
-                            }}
-                          >
-                            删除阶段
-                          </button>
-                        </div>
-                      </details>
+                            )
+                              return;
+                            updateSelected((path) => ({
+                              ...path,
+                              stages: path.stages.filter(
+                                (item) => item.id !== stage.id,
+                              ),
+                            }));
+                          }}
+                        >
+                          删除阶段
+                        </button>
+                      </WorkspaceMenu>
                     </div>
                   </div>
 
@@ -750,119 +752,113 @@ export default function EbookLearningPaths({
                                     >
                                       {displayTitle}
                                     </button>
-                                    <details className="ep-menu">
-                                      <summary
-                                        aria-label={`管理书籍 ${displayTitle}`}
-                                        title="编辑或排序"
+                                    <WorkspaceMenu
+                                      label={`管理书籍 ${displayTitle}`}
+                                      panelClassName="ebook-plan-more-menu"
+                                    >
+                                      {choice && (
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() =>
+                                            onOpenBook(choice.book)
+                                          }
+                                        >
+                                          打开阅读
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          setEditingBookId(entry.id);
+                                          setAddingBookStageId('');
+                                          setTargetWords(
+                                            String(entry.targetWords),
+                                          );
+                                          setManualWords(
+                                            String(entry.manualWords),
+                                          );
+                                          setDueDate(entry.dueDate);
+                                        }}
                                       >
-                                        ···
-                                      </summary>
-                                      <div className="ep-menu-popover">
-                                        {choice && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              onOpenBook(choice.book)
-                                            }
-                                          >
-                                            打开阅读
-                                          </button>
-                                        )}
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setEditingBookId(entry.id);
-                                            setAddingBookStageId('');
-                                            setTargetWords(
-                                              String(entry.targetWords),
-                                            );
-                                            setManualWords(
-                                              String(entry.manualWords),
-                                            );
-                                            setDueDate(entry.dueDate);
-                                          }}
-                                        >
-                                          编辑进度
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={bookIndex === 0}
-                                          onClick={() =>
-                                            updateStage(stage.id, (value) => ({
-                                              ...value,
-                                              books: move(
-                                                value.books,
-                                                bookIndex,
-                                                -1,
-                                              ),
-                                            }))
-                                          }
-                                        >
-                                          上移一位
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={
-                                            bookIndex === stage.books.length - 1
-                                          }
-                                          onClick={() =>
-                                            updateStage(stage.id, (value) => ({
-                                              ...value,
-                                              books: move(
-                                                value.books,
-                                                bookIndex,
-                                                1,
-                                              ),
-                                            }))
-                                          }
-                                        >
-                                          下移一位
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={stageIndex === 0}
-                                          onClick={() =>
-                                            moveBookToStage(
-                                              stageIndex,
-                                              entry,
+                                        编辑进度
+                                      </button>
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        disabled={bookIndex === 0}
+                                        onClick={() =>
+                                          updateStage(stage.id, (value) => ({
+                                            ...value,
+                                            books: move(
+                                              value.books,
+                                              bookIndex,
                                               -1,
-                                            )
-                                          }
-                                        >
-                                          移至上阶段
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={
-                                            stageIndex ===
-                                            selected.stages.length - 1
-                                          }
-                                          onClick={() =>
-                                            moveBookToStage(
-                                              stageIndex,
-                                              entry,
+                                            ),
+                                          }))
+                                        }
+                                      >
+                                        上移一位
+                                      </button>
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        disabled={
+                                          bookIndex === stage.books.length - 1
+                                        }
+                                        onClick={() =>
+                                          updateStage(stage.id, (value) => ({
+                                            ...value,
+                                            books: move(
+                                              value.books,
+                                              bookIndex,
                                               1,
-                                            )
-                                          }
-                                        >
-                                          移至下阶段
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className="is-danger"
-                                          onClick={() =>
-                                            updateStage(stage.id, (value) => ({
-                                              ...value,
-                                              books: value.books.filter(
-                                                (book) => book.id !== entry.id,
-                                              ),
-                                            }))
-                                          }
-                                        >
-                                          移除书籍
-                                        </button>
-                                      </div>
-                                    </details>
+                                            ),
+                                          }))
+                                        }
+                                      >
+                                        下移一位
+                                      </button>
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        disabled={stageIndex === 0}
+                                        onClick={() =>
+                                          moveBookToStage(stageIndex, entry, -1)
+                                        }
+                                      >
+                                        移至上阶段
+                                      </button>
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        disabled={
+                                          stageIndex ===
+                                          selected.stages.length - 1
+                                        }
+                                        onClick={() =>
+                                          moveBookToStage(stageIndex, entry, 1)
+                                        }
+                                      >
+                                        移至下阶段
+                                      </button>
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        className="is-danger"
+                                        onClick={() =>
+                                          updateStage(stage.id, (value) => ({
+                                            ...value,
+                                            books: value.books.filter(
+                                              (book) => book.id !== entry.id,
+                                            ),
+                                          }))
+                                        }
+                                      >
+                                        移除书籍
+                                      </button>
+                                    </WorkspaceMenu>
                                   </div>
 
                                   <div className="ep-book-sub">
@@ -1104,7 +1100,7 @@ export default function EbookLearningPaths({
       ) : (
         <div className="ep-empty-state">
           <strong>还没有技能路径</strong>
-          <p>点击上方「＋ 新目标」，将多本电子书按阶段排程推进。</p>
+          <p>创建一个技能目标，再按阶段加入要读的书。</p>
         </div>
       )}
     </section>

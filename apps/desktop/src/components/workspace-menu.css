@@ -16,3 +16,7 @@
   color: var(--ink);
   background: var(--panel);
 }
+
+.workspace-menu-panel[role='menu'] {
+  user-select: none;
+}

@@ -215,6 +215,12 @@
   flex-shrink: 0;
 }
 
+.ep-path-progress {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
 .ep-summary-meta {
   display: flex;
   align-items: center;
@@ -286,83 +292,6 @@
   height: 24px;
   padding: 0 8px;
   font-size: 11px;
-}
-
-/* ─── Compact Overflow Menus (···) ─── */
-
-.ep-menu {
-  position: relative;
-  flex: 0 0 auto;
-}
-
-.ep-menu > summary {
-  list-style: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ui-ink-muted);
-  font: 700 12px/1 var(--ui-font-mono);
-  cursor: pointer;
-  user-select: none;
-}
-
-.ep-menu > summary::-webkit-details-marker {
-  display: none;
-}
-
-.ep-menu > summary:hover,
-.ep-menu[open] > summary {
-  background: var(--ui-surface-hover);
-  color: var(--ui-ink-primary);
-}
-
-.ep-menu-popover {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  min-width: 112px;
-  padding: 4px;
-  border-radius: 5px;
-  border: 1px solid var(--ui-border-default);
-  background: var(--ui-surface-elevated);
-  box-shadow: var(--ui-shadow-md);
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  z-index: 45;
-}
-
-.ep-menu-popover button {
-  width: 100%;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--ui-ink-primary);
-  font-size: 11.5px;
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.ep-menu-popover button:hover:not(:disabled) {
-  background: var(--ui-surface-hover);
-}
-
-.ep-menu-popover button:disabled {
-  opacity: 0.38;
-  cursor: not-allowed;
-}
-
-.ep-menu-popover button.is-danger {
-  color: var(--ui-danger);
-}
-
-.ep-menu-popover button.is-danger:hover {
-  background: var(--ui-danger-soft);
 }
 
 /* ─── 3. Clean Collapsible Stage Roadmap (No Nested Box Clutter) ─── */

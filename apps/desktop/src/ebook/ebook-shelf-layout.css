@@ -447,6 +447,466 @@
   color: var(--ui-accent-primary);
 }
 
+.ebook-workspace-stage .ebook-plan-page .ebook-reading-dashboard.is-page-mode {
+  container: ebook-plan / inline-size;
+  position: relative;
+  top: auto;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--ui-surface-canvas);
+  border-right: 0;
+  color: var(--ui-ink-primary);
+}
+
+.ebook-workspace-stage
+  .ebook-plan-page
+  .ebook-reading-dashboard.is-page-mode
+  .ebook-dashboard-topbar {
+  padding: 0 var(--ebook-page-nav-inset, 16px);
+  background: var(--ui-surface-subtle);
+  user-select: none;
+}
+
+.ebook-reading-dashboard.is-page-mode .ebook-dashboard-tab {
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 12px;
+}
+
+.ebook-reading-dashboard.is-page-mode .ebook-dashboard-tab.is-active {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.ebook-workspace-stage
+  .ebook-plan-page
+  .ebook-reading-dashboard.is-page-mode
+  .ebook-dashboard-scroll {
+  padding: 20px clamp(12px, 2.15cqi, 32px) 28px;
+}
+
+.ebook-workspace-stage
+  .ebook-plan-page
+  .ebook-reading-dashboard.is-page-mode
+  .ebook-dashboard-plans,
+.ebook-workspace-stage
+  .ebook-plan-page
+  .ebook-reading-dashboard.is-page-mode
+  .ebook-dashboard-path-page {
+  width: 100%;
+  max-width: 1560px;
+  margin: 0 auto;
+}
+
+.ebook-plan-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  margin-bottom: 14px;
+}
+
+.ebook-plan-heading h2,
+.ep-goal-heading {
+  margin: 0;
+  color: var(--ui-ink-primary);
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.ebook-plan-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+}
+
+.ebook-plan-totals > div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.ebook-plan-totals dd {
+  margin: 0;
+  color: var(--ui-ink-primary);
+  font: 600 11px var(--ui-font-mono);
+}
+
+.ebook-reading-dashboard.is-page-mode .ebook-dashboard-plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+}
+
+.ebook-reading-dashboard .ebook-dashboard-plan {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  grid-template-areas:
+    'cover title'
+    'progress progress'
+    'deadline actions';
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.ebook-reading-dashboard.is-page-mode .ebook-dashboard-plan {
+  min-height: 74px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 0;
+}
+
+.ebook-reading-dashboard.is-page-mode
+  .ebook-dashboard-plan
+  + .ebook-dashboard-plan {
+  border-top: 1px solid var(--ui-border-subtle);
+}
+
+.ebook-reading-dashboard .ebook-dashboard-plan-cover {
+  grid-area: cover;
+  width: 38px;
+  height: 52px;
+  border: 1px solid var(--ui-border-subtle);
+}
+
+.ebook-dashboard-plan .ebook-dashboard-plan-cover-fallback {
+  display: grid;
+  place-items: center;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-muted);
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.ebook-dashboard-plan-content {
+  grid-area: title;
+  min-width: 0;
+}
+
+.ebook-dashboard-plan-content h3 {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0 0 4px;
+  color: var(--ui-ink-primary);
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.ebook-dashboard-plan-content > p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ebook-plan-progress-group {
+  display: grid;
+  grid-area: progress;
+  min-width: 0;
+  gap: 7px;
+}
+
+.ebook-plan-progress-group > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ebook-plan-progress-group strong {
+  color: var(--ui-ink-primary);
+  font-family: var(--ui-font-mono);
+}
+
+.ebook-plan-deadline {
+  display: flex;
+  grid-area: deadline;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+}
+
+.ebook-plan-status {
+  color: var(--ui-ink-primary);
+  font-weight: 650;
+}
+
+.ebook-plan-status[data-status='overdue'],
+.ebook-plan-totals [data-status='overdue'] dd {
+  color: var(--ui-warning);
+}
+
+.ebook-plan-status[data-status='complete'],
+.ebook-plan-totals [data-status='complete'] dd {
+  color: var(--ui-success);
+}
+
+.ebook-plan-row-actions {
+  display: flex;
+  grid-area: actions;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+}
+
+.ebook-plan-row-actions > button {
+  white-space: nowrap;
+}
+
+.ebook-plan-empty {
+  display: grid;
+  max-width: 620px;
+  justify-items: start;
+  gap: 10px;
+  padding: 18px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+}
+
+.ebook-plan-empty p {
+  margin: 0;
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+}
+
+.ebook-reading-dashboard .workspace-menu-trigger {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  color: var(--ui-ink-secondary);
+  background: transparent;
+  font-size: 17px;
+  cursor: pointer;
+}
+
+.ebook-reading-dashboard
+  .workspace-menu-trigger:is(:hover, [aria-expanded='true']) {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.workspace-menu-panel.ebook-plan-more-menu {
+  border-color: var(--ui-border-default);
+  color: var(--ui-ink-primary);
+  background: var(--ui-surface-card);
+}
+
+.ebook-plan-more-menu > button {
+  display: block;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ebook-plan-more-menu > button:hover:not(:disabled) {
+  background: var(--ui-surface-hover);
+}
+
+.ebook-plan-more-menu > button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ebook-plan-more-menu > .is-danger {
+  color: var(--ui-danger);
+}
+
+.ebook-reading-dashboard.is-page-mode .ep-root {
+  gap: 14px;
+}
+
+.ebook-reading-dashboard.is-page-mode .ep-switcher-block {
+  padding: 12px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-sidebar);
+}
+
+.ebook-reading-dashboard.is-page-mode .ep-goal-heading {
+  font-size: 13px;
+}
+
+.ebook-reading-dashboard.is-page-mode .ep-summary,
+.ebook-reading-dashboard.is-page-mode .ep-stage,
+.ebook-reading-dashboard.is-page-mode .ep-terminal {
+  border-radius: 0;
+}
+
+.ebook-reading-dashboard.is-page-mode .ep-summary {
+  padding: 14px 16px;
+  gap: 12px;
+}
+
+.ebook-reading-dashboard.is-page-mode .ep-summary-title h2 {
+  font-size: 17px;
+}
+
+.ebook-reading-dashboard.is-page-mode .ep-summary-meta,
+.ebook-reading-dashboard.is-page-mode .ep-book-sub {
+  font-size: 11.5px;
+}
+
+.ebook-reading-dashboard.is-page-mode .ep-next-info strong {
+  display: -webkit-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.ebook-reading-dashboard.is-page-mode .ep-stage-head {
+  min-height: 42px;
+  padding: 6px 8px 6px 10px;
+}
+
+.ebook-reading-dashboard.is-page-mode .ep-book {
+  align-items: center;
+  min-height: 60px;
+}
+
+.ebook-reading-dashboard.is-page-mode .ep-thumb {
+  width: 30px;
+  height: 42px;
+}
+
+@container ebook-plan (min-width: 720px) {
+  .ebook-reading-dashboard.is-page-mode .ebook-dashboard-plan {
+    grid-template-columns: 38px minmax(0, 1fr) minmax(104px, 24%) 100px auto;
+    grid-template-areas: 'cover title progress deadline actions';
+    gap: 10px 14px;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-root {
+    display: grid;
+    grid-template-columns: clamp(160px, 21cqi, 232px) minmax(0, 1fr);
+    align-items: start;
+    gap: 14px 18px;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-error {
+    grid-column: 1 / -1;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-switcher-block {
+    position: sticky;
+    top: 0;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-pill-list {
+    display: grid;
+    max-height: min(52vh, 420px);
+    overflow: auto;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-pill {
+    justify-content: space-between;
+    height: 34px;
+    border-radius: 0;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-pill-name {
+    max-width: none;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-inline-form {
+    flex-wrap: wrap;
+  }
+}
+
+@container ebook-plan (min-width: 920px) {
+  .ebook-reading-dashboard.is-page-mode .ep-summary:has(.ep-next-spotlight) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    align-items: center;
+    gap: 10px 24px;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-summary-head {
+    grid-column: 1 / -1;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-book-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(118px, 30%) 28px;
+    grid-template-areas:
+      'title words actions'
+      'title meter actions';
+    align-items: center;
+    gap: 4px 12px;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-book-top {
+    display: contents;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-book-title-btn {
+    grid-area: title;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-book-top > .workspace-menu {
+    grid-area: actions;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-book-sub {
+    grid-area: words;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-book-body > .ep-meter {
+    grid-area: meter;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-book-body > .ep-form-card {
+    grid-column: 1 / -1;
+  }
+}
+
+@container ebook-plan (max-width: 420px) {
+  .ebook-reading-dashboard .ebook-dashboard-plan {
+    grid-template-areas:
+      'cover title'
+      'progress progress'
+      'deadline deadline'
+      'actions actions';
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-next-spotlight {
+    flex-wrap: wrap;
+  }
+
+  .ebook-reading-dashboard.is-page-mode .ep-next-btn {
+    margin-left: auto;
+  }
+}
+
 /* Preserve wide-screen layout without hardcoding sidebar width over user drag */
 @media (min-width: 1481px) {
   .ebook-shelf {

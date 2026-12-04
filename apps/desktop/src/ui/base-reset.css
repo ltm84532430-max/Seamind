@@ -57,6 +57,45 @@ select option {
   color: var(--ink, #20252b);
 }
 
+/* A drag on control chrome should not select its label. */
+:where(
+  button,
+  select,
+  summary,
+  input:is([type='button'], [type='submit'], [type='reset']),
+  [role='tab'],
+  [role='menuitem'],
+  [role='menuitemcheckbox'],
+  [role='menuitemradio'],
+  [role='option'],
+  [role='switch'],
+  [role='treeitem'],
+  [role='separator']
+) {
+  user-select: none;
+}
+
+/* Keep editable fields and diagnostic text selectable inside desktop chrome. */
+:where(
+  input:is(
+    :not([type]),
+    [type='text'],
+    [type='search'],
+    [type='password'],
+    [type='email'],
+    [type='number'],
+    [type='tel'],
+    [type='url']
+  ),
+  textarea,
+  [contenteditable=''],
+  [contenteditable='true'],
+  [contenteditable='plaintext-only'],
+  [role='alert']
+) {
+  user-select: text;
+}
+
 /* Global subtle scrollbars: slim arrowless translucent thumb without gray track,
    always faintly visible and deepening smoothly on hover/drag across all themes. */
 ::-webkit-scrollbar {

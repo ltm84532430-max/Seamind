@@ -1459,6 +1459,7 @@
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
   font-family:
     'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  user-select: text;
   transition: width 0.18s ease;
 }
 

@@ -15,8 +15,61 @@ export interface PdfBookProgress extends PaperReadingProgress {
   offsetRatio: number;
 }
 
+export interface PdfBookMetadata {
+  manualCategory?: string;
+}
+
 const keyFor = (rootPath: string, relativePath: string) =>
   `seamind_pdf_book_v1:${encodeURIComponent(rootPath)}:${encodeURIComponent(relativePath)}`;
+
+const metaKeyFor = (rootPath: string, relativePath: string) =>
+  `seamind_pdf_book_meta_v1:${encodeURIComponent(rootPath)}:${encodeURIComponent(relativePath)}`;
+
+export function loadPdfBookMetadata(
+  rootPath: string,
+  relativePath: string,
+): PdfBookMetadata {
+  if (!rootPath || !relativePath) return {};
+  try {
+    const raw = localStorage.getItem(metaKeyFor(rootPath, relativePath));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<PdfBookMetadata>;
+    return {
+      manualCategory:
+        typeof parsed.manualCategory === 'string'
+          ? parsed.manualCategory.trim()
+          : '',
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function savePdfBookMetadata(
+  rootPath: string,
+  relativePath: string,
+  patch: Partial<PdfBookMetadata>,
+): boolean {
+  if (!rootPath || !relativePath) return false;
+  try {
+    const current = loadPdfBookMetadata(rootPath, relativePath);
+    const next: PdfBookMetadata = {
+      ...current,
+      ...patch,
+      manualCategory:
+        patch.manualCategory !== undefined
+          ? patch.manualCategory.trim()
+          : (current.manualCategory ?? ''),
+    };
+    localStorage.setItem(
+      metaKeyFor(rootPath, relativePath),
+      JSON.stringify(next),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function readRecord(
   rootPath: string,
@@ -191,6 +244,7 @@ export function clearPdfBookData(rootPath: string, relativePath: string) {
       }
     }
     localStorage.removeItem(key);
+    localStorage.removeItem(metaKeyFor(rootPath, relativePath));
   } catch {
     // The PDF has already been removed even when browser storage is unavailable.
   }

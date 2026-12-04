@@ -2909,6 +2909,7 @@ button.knowledge-heatmap-cell.is-selected {
   border-bottom: 1px solid var(--kb-line);
   background: var(--kb-surface-subtle);
   box-sizing: border-box;
+  user-select: none;
 }
 
 .kb-overview-tab-btn {

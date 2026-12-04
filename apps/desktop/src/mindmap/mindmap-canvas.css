@@ -213,6 +213,7 @@
   background: var(--reading, #fff8ee);
   font-size: 14px;
   line-height: 1.85;
+  user-select: text;
   overflow-wrap: anywhere;
 }
 .markdown-rendered-preview > * {

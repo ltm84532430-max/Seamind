@@ -2150,7 +2150,6 @@
   display: flex;
   border-left: 1px solid var(--agent-border);
   background: var(--agent-surface);
-  user-select: none;
 }
 
 .ag-inspector-resizer {
@@ -2162,6 +2161,7 @@
   cursor: col-resize;
   z-index: 10;
   background: transparent;
+  user-select: none;
 }
 
 .ag-inspector-resizer:hover,
@@ -2186,6 +2186,7 @@
   padding: 0 8px;
   border-bottom: 1px solid var(--agent-border);
   flex: none;
+  user-select: none;
 }
 
 .ag-insp-tabs {
