@@ -84,6 +84,7 @@ const ALLOWED_TABLE_TAGS = new Set([
   'STRONG',
   'I',
   'EM',
+  'U',
 ]);
 
 /**
@@ -106,6 +107,10 @@ export function sanitizeMineruTableHtml(rawHtml: string): string {
     if (node.nodeType !== Node.ELEMENT_NODE) return '';
     const el = node as Element;
     const tag = el.tagName.toUpperCase();
+    if (
+      ['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'TEMPLATE'].includes(tag)
+    )
+      return '';
     const childrenHtml = Array.from(el.childNodes).map(walk).join('');
     if (!ALLOWED_TABLE_TAGS.has(tag)) {
       return childrenHtml;
@@ -116,12 +121,14 @@ export function sanitizeMineruTableHtml(rawHtml: string): string {
     if (lower === 'td' || lower === 'th') {
       const colspan = el.getAttribute('colspan');
       const rowspan = el.getAttribute('rowspan');
-      if (colspan && /^\d+$/.test(colspan)) attrs += ` colspan="${colspan}"`;
-      if (rowspan && /^\d+$/.test(rowspan)) attrs += ` rowspan="${rowspan}"`;
+      if (colspan && /^[1-9]\d{0,2}$/.test(colspan))
+        attrs += ` colspan="${colspan}"`;
+      if (rowspan && /^[1-9]\d{0,2}$/.test(rowspan))
+        attrs += ` rowspan="${rowspan}"`;
     }
     return `<${lower}${attrs}>${childrenHtml}</${lower}>`;
   };
-  return Array.from(doc.body.childNodes).map(walk).join('');
+  return Array.from(doc.querySelectorAll('body > table')).map(walk).join('');
 }
 
 export function htmlTableToMatrix(rawHtml: string): string[][] {
@@ -253,7 +260,7 @@ export async function importMineruPaperToKnowledge(
   paper: PaperItem,
   doc: MineruParsedDocument,
 ): Promise<{ relativePath: string; title: string; importedImages: number }> {
-  const noteTitle = `${paper.title.trim().slice(0, 80)} · 论文精读`;
+  const noteTitle = `${paper.title.trim().slice(0, 80)} · 论文精读修正版`;
   const metaParts = [
     paper.authors.length > 0 ? `**作者**：${paper.authors.join(', ')}` : null,
     paper.year ? `**年份**：${paper.year}` : null,

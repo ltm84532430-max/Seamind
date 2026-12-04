@@ -1410,7 +1410,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     try {
       const res = await importMineruPaperToKnowledge(paper, mineruDoc);
       showMineruNotice(
-        `已导入知识库「${res.title}」（托管 ${res.importedImages} 张图片，零断链）`,
+        `已导入知识库「${res.title}」（托管 ${res.importedImages} 张图片）`,
       );
       if (onOpenKnowledgeDoc) {
         await onOpenKnowledgeDoc(res.relativePath, res.title);

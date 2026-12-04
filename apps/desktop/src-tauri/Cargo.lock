@@ -2487,6 +2487,7 @@ dependencies = [
  "keyring",
  "notify",
  "portable-pty",
+ "pulldown-latex",
  "regex",
  "reqwest 0.12.28",
  "roxmltree",
@@ -3407,6 +3408,15 @@ checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
 dependencies = [
  "ar_archive_writer",
  "cc",
+]
+
+[[package]]
+name = "pulldown-latex"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1cf850381ae0dbb131f36e31d6090f55363d079ab3e518ad0323b9cb6a96d115"
+dependencies = [
+ "bumpalo",
 ]
 
 [[package]]

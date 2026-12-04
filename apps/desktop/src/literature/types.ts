@@ -137,6 +137,22 @@ export interface CollectionInput {
   icon?: string | null;
 }
 
+export interface PaperFolderImportResult {
+  imported: number;
+  alreadyPresent: number;
+  failed: number;
+  firstPaperId: string | null;
+  failures: { file: string; message: string }[];
+}
+
+export interface LocalPaperPdfPreview {
+  id: string;
+  folder: string | null;
+  files: { index: number; name: string; sizeBytes: number }[];
+  failed: number;
+  failures: PaperFolderImportResult['failures'];
+}
+
 export interface TagCount {
   name: string;
   count: number;

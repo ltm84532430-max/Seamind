@@ -1,3 +1,5 @@
+import { addWideTableControl } from './wide-table';
+
 export type DocReadingFlow = 'scroll' | 'paginated';
 export type DocBookPageLayout = 'single' | 'spread';
 export type DocBookLineHeight = 'compact' | 'standard' | 'relaxed';
@@ -302,6 +304,7 @@ export function preparePaginatedDomBlocks(
         : null;
 
     if (innerTable) {
+      addWideTableControl(el, innerTable);
       const mode = classifyBlockPaginationBehavior({
         tagName: 'TABLE',
         isCodeCard: false,

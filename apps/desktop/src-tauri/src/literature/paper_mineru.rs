@@ -18,6 +18,12 @@ use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+#[path = "paper_document.rs"]
+mod paper_document;
+use paper_document::{
+    inline_xhtml, mathml, sanitize_table_html, table_needs_review, table_to_markdown, table_xhtml,
+};
+
 const MINERU_ROOT_DIR_NAME: &str = "paper_mineru";
 const MINERU_CONFIG_FILE: &str = "config.json";
 const MINERU_VENV_DIR_NAME: &str = "venv";
@@ -425,8 +431,9 @@ fn validate_wsl_distro_name(name: &str) -> Result<String, String> {
 /// 严格校验本地/局域网自建服务地址，禁止误连外部第三方云端 API。
 pub fn validate_local_server_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
-    let parsed = url::Url::parse(trimmed)
-        .map_err(|_| "本地 MinerU 服务地址格式无效，请输入如 http://127.0.0.1:8000。".to_string())?;
+    let parsed = url::Url::parse(trimmed).map_err(|_| {
+        "本地 MinerU 服务地址格式无效，请输入如 http://127.0.0.1:8000。".to_string()
+    })?;
     let scheme = parsed.scheme();
     if scheme != "http" && scheme != "https" {
         return Err("本地 MinerU 服务仅支持 http:// 或 https:// 协议。".to_string());
@@ -524,12 +531,7 @@ fn parse_wsl_distro_names(raw: &str) -> Vec<String> {
         let is_default = cleaned.starts_with('*');
         let body = cleaned.trim_start_matches('*').trim();
         // 按两个及以上空格拆分列（NAME / STATE / VERSION）
-        let name = body
-            .split("  ")
-            .next()
-            .unwrap_or(body)
-            .trim()
-            .to_string();
+        let name = body.split("  ").next().unwrap_or(body).trim().to_string();
         if name.is_empty() {
             continue;
         }
@@ -561,13 +563,10 @@ fn shell_quote_posix(value: &str) -> String {
 async fn probe_command_first_line(program: &str, args: &[&str]) -> Option<String> {
     let mut cmd = hidden_tokio_command(program);
     cmd.args(args);
-    let output = tokio::time::timeout(
-        Duration::from_secs(MINERU_PROBE_TIMEOUT_SECS),
-        cmd.output(),
-    )
-    .await
-    .ok()?
-    .ok()?;
+    let output = tokio::time::timeout(Duration::from_secs(MINERU_PROBE_TIMEOUT_SECS), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -616,15 +615,24 @@ async fn probe_local_gpu() -> Option<MineruGpuInfo> {
 }
 
 async fn probe_uv_binary() -> Option<String> {
-    if probe_command_first_line("uv", &["--version"]).await.is_some() {
+    if probe_command_first_line("uv", &["--version"])
+        .await
+        .is_some()
+    {
         return Some("uv".to_string());
     }
     #[cfg(windows)]
     {
         if let Ok(profile) = std::env::var("USERPROFILE") {
             let candidates = [
-                PathBuf::from(&profile).join(".local").join("bin").join("uv.exe"),
-                PathBuf::from(&profile).join(".cargo").join("bin").join("uv.exe"),
+                PathBuf::from(&profile)
+                    .join(".local")
+                    .join("bin")
+                    .join("uv.exe"),
+                PathBuf::from(&profile)
+                    .join(".cargo")
+                    .join("bin")
+                    .join("uv.exe"),
             ];
             for path in candidates {
                 if path.is_file() {
@@ -739,7 +747,9 @@ async fn probe_local_cli(app: &AppHandle, config: &MineruConfig) -> MineruRuntim
         available: false,
         executable: None,
         version: None,
-        message: "未检测到本机 Windows MinerU CLI，可在设置中一键创建独立虚拟环境安装，或指定现有路径。".to_string(),
+        message:
+            "未检测到本机 Windows MinerU CLI，可在设置中一键创建独立虚拟环境安装，或指定现有路径。"
+                .to_string(),
     }
 }
 
@@ -1016,6 +1026,25 @@ fn strip_math_delimiters(raw: &str) -> String {
     s.to_string()
 }
 
+fn inline_mineru_content(value: Option<&Value>) -> Option<String> {
+    let Some(spans) = value.and_then(Value::as_array) else {
+        return value_text_or_joined(value);
+    };
+    let parts: Vec<_> = spans
+        .iter()
+        .filter_map(|span| {
+            let text = value_text_or_joined(Some(span))?;
+            match span.get("type").and_then(Value::as_str) {
+                Some("inline_equation" | "inline_formula") => {
+                    Some(format!("{0}{1}{0}", '$', strip_math_delimiters(&text)))
+                }
+                _ => Some(text),
+            }
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
 fn normalize_image_rel_path(raw: &str) -> Option<String> {
     let cleaned = raw.trim().replace('\\', "/");
     if cleaned.is_empty() {
@@ -1079,7 +1108,7 @@ fn parse_single_mineru_block(
 
     let raw_text = value_text_or_joined(obj.get("text"))
         .or_else(|| value_text_or_joined(content_obj.and_then(|c| c.get("title_content"))))
-        .or_else(|| value_text_or_joined(content_obj.and_then(|c| c.get("paragraph_content"))))
+        .or_else(|| inline_mineru_content(content_obj.and_then(|c| c.get("paragraph_content"))))
         .or_else(|| value_text_or_joined(content_obj.and_then(|c| c.get("list_items"))))
         .or_else(|| value_text_or_joined(content_obj.and_then(|c| c.get("code_content"))))
         .or_else(|| value_text_or_joined(obj.get("content")));
@@ -1125,7 +1154,11 @@ fn parse_single_mineru_block(
     let html = obj
         .get("table_body")
         .and_then(|v| v.as_str())
-        .or_else(|| content_obj.and_then(|c| c.get("html")).and_then(|v| v.as_str()))
+        .or_else(|| {
+            content_obj
+                .and_then(|c| c.get("html"))
+                .and_then(|v| v.as_str())
+        })
         .map(sanitize_table_html)
         .filter(|s| !s.is_empty());
 
@@ -1261,16 +1294,39 @@ fn synthesize_markdown_from_blocks(blocks: &[MineruContentBlock]) -> String {
                 if let Some(ref cap) = block.caption {
                     out.push_str(&format!("*{}*\n\n", cap.trim()));
                 }
+                if let Some(ref foot) = block.footnote {
+                    out.push_str(&format!("{}\n\n", foot.trim()));
+                }
             }
             "table" => {
                 if let Some(ref cap) = block.caption {
                     out.push_str(&format!("**{}**\n\n", cap.trim()));
                 }
-                if let Some(ref html) = block.html {
-                    out.push_str(html.trim());
-                    out.push_str("\n\n");
-                } else if let Some(ref rel) = block.image_rel_path {
-                    out.push_str(&format!("![表格]({})\n\n", rel));
+                let html = block.html.as_deref().map(sanitize_table_html);
+                let review = html.as_deref().is_none_or(table_needs_review);
+                if review {
+                    out.push_str(&format!(
+                        "> 原 PDF 第 {} 页 · 表格待校对\n\n",
+                        block.page_number
+                    ));
+                }
+                match (review, block.image_rel_path.as_deref(), html) {
+                    (true, Some(rel), _)
+                        if block
+                            .image_abs_path
+                            .as_deref()
+                            .is_some_and(|path| Path::new(path).is_file()) =>
+                    {
+                        out.push_str(&format!(
+                            "![原 PDF 第 {} 页表格]({})\n\n",
+                            block.page_number, rel
+                        ));
+                    }
+                    (_, _, Some(html)) => {
+                        out.push_str(table_to_markdown(&html).as_deref().unwrap_or(&html).trim());
+                        out.push_str("\n\n");
+                    }
+                    _ => {}
                 }
                 if let Some(ref foot) = block.footnote {
                     out.push_str(&format!("*{}*\n\n", foot.trim()));
@@ -1289,7 +1345,7 @@ fn synthesize_markdown_from_blocks(blocks: &[MineruContentBlock]) -> String {
             }
         }
     }
-    out.trim().to_string()
+    out.trim().chars().map(normalize_document_char).collect()
 }
 
 fn rewrite_markdown_image_refs(markdown: &str) -> String {
@@ -1315,71 +1371,6 @@ fn rewrite_markdown_image_refs(markdown: &str) -> String {
     .into_owned()
 }
 
-/// 严格白名单净化表格 HTML（防 XSS 同时完整保留 rowspan / colspan 复杂跨行列学术表格）
-pub fn sanitize_table_html(raw: &str) -> String {
-    static SCRIPT_STYLE_RE: OnceLock<Regex> = OnceLock::new();
-    static TAG_RE: OnceLock<Regex> = OnceLock::new();
-    static SPAN_ATTR_RE: OnceLock<Regex> = OnceLock::new();
-
-    let strip_blocks = SCRIPT_STYLE_RE.get_or_init(|| {
-        Regex::new(
-            r"(?is)<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>|<iframe\b[^>]*>.*?</iframe>|<object\b[^>]*>.*?</object>|<embed\b[^>]*>.*?</embed>",
-        )
-        .unwrap()
-    });
-    let tag_re = TAG_RE.get_or_init(|| Regex::new(r"(?is)<(/?)([a-z0-9]+)([^>]*)>").unwrap());
-    let span_attr_re = SPAN_ATTR_RE.get_or_init(|| {
-        Regex::new(r#"(?i)\b(colspan|rowspan)\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))"#).unwrap()
-    });
-
-    let without_scripts = strip_blocks.replace_all(raw, "");
-    let allowed = [
-        "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "sup", "sub", "br", "b",
-        "strong", "i", "em",
-    ];
-
-    tag_re
-        .replace_all(&without_scripts, |caps: &regex::Captures<'_>| {
-            let slash = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            let tag = caps
-                .get(2)
-                .map(|m| m.as_str().to_ascii_lowercase())
-                .unwrap_or_default();
-            if !allowed.contains(&tag.as_str()) {
-                return String::new();
-            }
-            if tag == "br" {
-                return "<br/>".to_string();
-            }
-            if !slash.is_empty() {
-                return format!("</{tag}>");
-            }
-            if tag == "td" || tag == "th" {
-                let attrs = caps.get(3).map(|m| m.as_str()).unwrap_or("");
-                let mut kept = Vec::new();
-                for attr_cap in span_attr_re.captures_iter(attrs) {
-                    let attr_name = attr_cap[1].to_ascii_lowercase();
-                    let num = attr_cap
-                        .get(2)
-                        .or_else(|| attr_cap.get(3))
-                        .or_else(|| attr_cap.get(4))
-                        .map(|m| m.as_str())
-                        .unwrap_or("1");
-                    kept.push(format!(r#"{attr_name}="{num}""#));
-                }
-                if kept.is_empty() {
-                    format!("<{tag}>")
-                } else {
-                    format!("<{tag} {}>", kept.join(" "))
-                }
-            } else {
-                format!("<{tag}>")
-            }
-        })
-        .trim()
-        .to_string()
-}
-
 fn walk_files_bounded(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if depth == 0 {
         return;
@@ -1398,8 +1389,7 @@ fn walk_files_bounded(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 }
 
 fn copy_extracted_images(all_files: &[PathBuf], target_images_dir: &Path) -> Result<usize, String> {
-    fs::create_dir_all(target_images_dir)
-        .map_err(|e| format!("无法创建论文图片缓存目录：{e}"))?;
+    fs::create_dir_all(target_images_dir).map_err(|e| format!("无法创建论文图片缓存目录：{e}"))?;
     let mut count = 0_usize;
     for file in all_files {
         let is_img_ext = file
@@ -1515,16 +1505,11 @@ fn ingest_staging_into_cache(
         Vec::new()
     };
 
-    let markdown = if let Some(ref md_path) = md_file {
-        let raw_md = fs::read_to_string(md_path).unwrap_or_default();
-        let cleaned = rewrite_markdown_image_refs(&raw_md);
-        if cleaned.trim().is_empty() && !blocks.is_empty() {
-            synthesize_markdown_from_blocks(&blocks)
-        } else {
-            cleaned
-        }
-    } else if !blocks.is_empty() {
+    let markdown = if !blocks.is_empty() {
         synthesize_markdown_from_blocks(&blocks)
+    } else if let Some(ref md_path) = md_file {
+        let raw_md = fs::read_to_string(md_path).unwrap_or_default();
+        rewrite_markdown_image_refs(&raw_md)
     } else {
         return Err(
             "MinerU 执行结束，但输出目录中未找到 Markdown 或 content_list.json 产物。".to_string(),
@@ -1576,7 +1561,9 @@ fn ingest_staging_into_cache(
         &serde_json::to_vec(&doc).map_err(|e| format!("序列化解析结果失败：{e}"))?,
     )?;
 
-    let _ = app.asset_protocol_scope().allow_directory(&images_dir, true);
+    let _ = app
+        .asset_protocol_scope()
+        .allow_directory(&images_dir, true);
 
     Ok(doc)
 }
@@ -1599,10 +1586,12 @@ pub fn safe_extract_zip_bytes(zip_bytes: &[u8], dest_dir: &Path) -> Result<usize
         let Some(enclosed) = file.enclosed_name().map(|p| p.to_path_buf()) else {
             return Err("检测到非法的 ZIP 路径穿越条目，已拒绝解压。".to_string());
         };
-        if enclosed
-            .components()
-            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
-        {
+        if enclosed.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        }) {
             return Err("检测到非法的 ZIP 路径穿越条目，已拒绝解压。".to_string());
         }
         let out_path = dest_dir.join(&enclosed);
@@ -1795,10 +1784,10 @@ async fn run_streaming_command(
     timeout_secs: u64,
     mut on_line: impl FnMut(&str),
 ) -> Result<(), String> {
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("无法启动本地进程：{e}"))?;
+    cmd.stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|e| format!("无法启动本地进程：{e}"))?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -1905,7 +1894,11 @@ async fn run_local_http_parse(
     push_field("lang_list", &config.lang);
     push_field(
         "formula_enable",
-        if config.formula_enable { "true" } else { "false" },
+        if config.formula_enable {
+            "true"
+        } else {
+            "false"
+        },
     );
     push_field(
         "table_enable",
@@ -1969,8 +1962,7 @@ async fn run_local_http_parse(
         .map_err(|e| format!("下载本地解析响应失败：{e}"))?;
 
     // 判断是 ZIP 包还是 JSON 响应
-    if content_type.contains("zip")
-        || (resp_bytes.len() >= 4 && &resp_bytes[0..4] == b"PK\x03\x04")
+    if content_type.contains("zip") || (resp_bytes.len() >= 4 && &resp_bytes[0..4] == b"PK\x03\x04")
     {
         safe_extract_zip_bytes(&resp_bytes, staging_dir)?;
         return Ok(());
@@ -1985,8 +1977,7 @@ async fn run_local_http_parse(
         .and_then(|map| map.values().next())
         .unwrap_or(&json);
 
-    fs::create_dir_all(staging_dir.join("images"))
-        .map_err(|e| format!("无法创建暂存目录：{e}"))?;
+    fs::create_dir_all(staging_dir.join("images")).map_err(|e| format!("无法创建暂存目录：{e}"))?;
 
     if let Some(md) = entry.get("md_content").and_then(|v| v.as_str()) {
         fs::write(staging_dir.join("full.md"), md)
@@ -2043,7 +2034,7 @@ async fn run_local_http_parse(
 
 fn escape_xml(input: &str) -> String {
     let mut out = String::with_capacity(input.len() + 16);
-    for ch in input.chars() {
+    for ch in input.chars().map(normalize_document_char) {
         match ch {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -2054,6 +2045,15 @@ fn escape_xml(input: &str) -> String {
         }
     }
     out
+}
+
+fn normalize_document_char(ch: char) -> char {
+    match ch {
+        '\u{0}'..='\u{8}' | '\u{B}' | '\u{C}' | '\u{E}'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}' => {
+            '\u{FFFD}'
+        }
+        _ => ch,
+    }
 }
 
 fn mime_for_image_name(name: &str) -> &'static str {
@@ -2078,11 +2078,27 @@ struct EpubChapter {
     body_xhtml: String,
 }
 
-fn sanitize_table_for_xhtml(html: &str) -> String {
-    // 确保自闭合标签符合严格 XHTML5 解析规范
-    sanitize_table_html(html)
-        .replace("<br>", "<br/>")
-        .replace("<BR>", "<br/>")
+fn epub_block_image(
+    block: &MineruContentBlock,
+    alt: &str,
+    images: &mut Vec<(String, PathBuf)>,
+    seen: &mut HashSet<String>,
+) -> Option<String> {
+    let path = PathBuf::from(block.image_abs_path.as_deref()?);
+    if !path.is_file() {
+        return None;
+    }
+    let name = Path::new(block.image_rel_path.as_deref()?)
+        .file_name()?
+        .to_str()?;
+    if seen.insert(name.to_string()) {
+        images.push((name.to_string(), path));
+    }
+    Some(format!(
+        "<img src=\"images/{}\" alt=\"{}\"/>\n",
+        escape_xml(name),
+        escape_xml(alt)
+    ))
 }
 
 pub fn build_epub3_archive(
@@ -2104,7 +2120,10 @@ pub fn build_epub3_archive(
 
     // 封面/题录信息页
     let mut cover_html = String::new();
-    cover_html.push_str(&format!("<h1 class=\"paper-title\">{}</h1>\n", escape_xml(title)));
+    cover_html.push_str(&format!(
+        "<h1 class=\"paper-title\">{}</h1>\n",
+        escape_xml(title)
+    ));
     if !authors.is_empty() {
         cover_html.push_str(&format!(
             "<p class=\"paper-meta\"><strong>作者：</strong>{}</p>\n",
@@ -2112,7 +2131,9 @@ pub fn build_epub3_archive(
         ));
     }
     if let Some(y) = year {
-        cover_html.push_str(&format!("<p class=\"paper-meta\"><strong>年份：</strong>{y}</p>\n"));
+        cover_html.push_str(&format!(
+            "<p class=\"paper-meta\"><strong>年份：</strong>{y}</p>\n"
+        ));
     }
     if let Some(v) = venue.filter(|s| !s.trim().is_empty()) {
         cover_html.push_str(&format!(
@@ -2170,48 +2191,57 @@ pub fn build_epub3_archive(
                     }
                     current_title = text.to_string();
                     has_started_content = true;
-                    current_body.push_str(&format!("<h1>{}</h1>\n", escape_xml(text)));
+                    current_body.push_str(&format!("<h1>{}</h1>\n", inline_xhtml(text)));
                 } else {
                     has_started_content = true;
-                    current_body.push_str(&format!("<h{level}>{}</h{level}>\n", escape_xml(text)));
+                    current_body
+                        .push_str(&format!("<h{level}>{}</h{level}>\n", inline_xhtml(text)));
                 }
             }
             "equation" => {
                 if let Some(ref latex) = block.latex {
                     has_started_content = true;
-                    current_body.push_str(&format!(
-                        "<div class=\"math-block\"><code>{}</code></div>\n",
-                        escape_xml(latex.trim())
-                    ));
+                    current_body.push_str("<div class=\"math-block\">");
+                    if let Some(markup) = mathml(latex, true) {
+                        current_body.push_str(&markup);
+                    } else {
+                        current_body.push_str(&format!(
+                            "<code class=\"math-source\">{}</code><p class=\"paper-source-page\">原 PDF 第 {} 页</p>",
+                            escape_xml(latex.trim()), block.page_number,
+                        ));
+                        if let Some(image) = epub_block_image(
+                            block,
+                            "原公式",
+                            &mut referenced_images,
+                            &mut seen_images,
+                        ) {
+                            current_body.push_str(&image);
+                        }
+                    }
+                    current_body.push_str("</div>\n");
                 }
             }
             "image" => {
                 has_started_content = true;
                 current_body.push_str("<figure class=\"paper-figure\">\n");
-                if let (Some(ref rel), Some(ref abs)) = (&block.image_rel_path, &block.image_abs_path)
-                {
-                    let img_path = PathBuf::from(abs);
-                    if img_path.is_file() {
-                        let file_name = Path::new(rel)
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("image.jpg")
-                            .to_string();
-                        if seen_images.insert(file_name.clone()) {
-                            referenced_images.push((file_name.clone(), img_path));
-                        }
-                        let alt = block.caption.as_deref().unwrap_or("论文插图");
-                        current_body.push_str(&format!(
-                            "  <img src=\"images/{}\" alt=\"{}\"/>\n",
-                            escape_xml(&file_name),
-                            escape_xml(alt)
-                        ));
-                    }
+                if let Some(image) = epub_block_image(
+                    block,
+                    block.caption.as_deref().unwrap_or("论文插图"),
+                    &mut referenced_images,
+                    &mut seen_images,
+                ) {
+                    current_body.push_str(&image);
                 }
                 if let Some(ref cap) = block.caption {
                     current_body.push_str(&format!(
                         "  <figcaption>{}</figcaption>\n",
-                        escape_xml(cap.trim())
+                        inline_xhtml(cap.trim())
+                    ));
+                }
+                if let Some(ref foot) = block.footnote {
+                    current_body.push_str(&format!(
+                        "<p class=\"table-footnote\">{}</p>\n",
+                        inline_xhtml(foot.trim())
                     ));
                 }
                 current_body.push_str("</figure>\n");
@@ -2222,17 +2252,35 @@ pub fn build_epub3_archive(
                 if let Some(ref cap) = block.caption {
                     current_body.push_str(&format!(
                         "  <p class=\"table-caption\">{}</p>\n",
-                        escape_xml(cap.trim())
+                        inline_xhtml(cap.trim())
                     ));
                 }
-                if let Some(ref html) = block.html {
-                    current_body.push_str(&sanitize_table_for_xhtml(html));
+                let html = block.html.as_deref().map(sanitize_table_html);
+                let review = html.as_deref().is_none_or(table_needs_review);
+                if review {
+                    current_body.push_str(&format!(
+                        "<p class=\"paper-source-page\">原 PDF 第 {} 页 · 表格待校对</p>\n",
+                        block.page_number
+                    ));
+                }
+                let crop = if review {
+                    epub_block_image(
+                        block,
+                        &format!("原 PDF 第 {} 页表格", block.page_number),
+                        &mut referenced_images,
+                        &mut seen_images,
+                    )
+                } else {
+                    None
+                };
+                if let Some(crop) = crop.or_else(|| html.as_deref().and_then(table_xhtml)) {
+                    current_body.push_str(&crop);
                     current_body.push('\n');
                 }
                 if let Some(ref foot) = block.footnote {
                     current_body.push_str(&format!(
                         "  <p class=\"table-footnote\">{}</p>\n",
-                        escape_xml(foot.trim())
+                        inline_xhtml(foot.trim())
                     ));
                 }
                 current_body.push_str("</div>\n");
@@ -2252,7 +2300,7 @@ pub fn build_epub3_archive(
                     for para in text.split("\n\n") {
                         let trimmed = para.trim();
                         if !trimmed.is_empty() {
-                            current_body.push_str(&format!("<p>{}</p>\n", escape_xml(trimmed)));
+                            current_body.push_str(&format!("<p>{}</p>\n", inline_xhtml(trimmed)));
                         }
                     }
                 }
@@ -2267,14 +2315,13 @@ pub fn build_epub3_archive(
         for para in doc.markdown.split("\n\n") {
             let t = para.trim();
             if !t.is_empty() {
-                fallback.push_str(&format!("<p>{}</p>\n", escape_xml(t)));
+                fallback.push_str(&format!("<p>{}</p>\n", inline_xhtml(t)));
             }
         }
         flush_chapter(&mut chapters, "全文内容", &mut fallback);
     }
 
-    let file = fs::File::create(output_path)
-        .map_err(|e| format!("无法创建 EPUB 文件：{e}"))?;
+    let file = fs::File::create(output_path).map_err(|e| format!("无法创建 EPUB 文件：{e}"))?;
     let mut zip = ZipWriter::new(file);
 
     // 1. mimetype 必须第一个写入且不压缩（EPUB 规范硬性要求）
@@ -2311,11 +2358,19 @@ p { margin: 0.7em 0; text-align: justify; }
 .paper-figure { margin: 1.1em 0; text-align: center; }
 .paper-figure img { max-width: 100%; height: auto; }
 .paper-figure figcaption { margin-top: 0.4em; font-size: 0.86em; color: #475569; }
-.paper-table-wrap { margin: 1.1em 0; overflow-x: auto; }
+.paper-table-wrap { margin: 1.1em 0; max-width: 100%; overflow-x: auto; }
+.paper-table-wrap img { max-width: 100%; height: auto; }
+.paper-table-wrap [data-wide-table-control] { margin-bottom: 0.4em; }
+.paper-source-page { font-size: 0.84em; }
+.math-block { max-width: 100%; overflow-x: auto; }
+.paper-equation-label { display: block; text-align: right; }
+.math-source { white-space: pre-wrap; }
 .table-caption { font-weight: 600; font-size: 0.9em; margin-bottom: 0.4em; }
 .table-footnote { font-size: 0.82em; color: #64748b; margin-top: 0.35em; }
-table { border-collapse: collapse; width: 100%; font-size: 0.86em; }
+table { border-collapse: collapse; width: max-content; font-size: 0.86em; }
 th, td { border: 1px solid #cbd5e1; padding: 0.38em 0.55em; text-align: left; }
+th, td { white-space: nowrap; }
+.paper-number { text-align: right; font-variant-numeric: tabular-nums; }
 th { background: #f1f5f9; font-weight: 600; }
 pre { padding: 0.75em; background: #f8fafc; border: 1px solid #e2e8f0; overflow-x: auto; font-size: 0.86em; }
 "#;
@@ -2431,13 +2486,16 @@ pre { padding: 0.75em; background: #f8fafc; border: 1px solid #e2e8f0; overflow-
     manifest_items.push_str(
         "    <item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n",
     );
-    manifest_items.push_str(
-        "    <item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>\n",
-    );
+    manifest_items.push_str("    <item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>\n");
     let mut spine_items = String::new();
     for ch in &chapters {
+        let properties = if ch.body_xhtml.contains("<math ") {
+            " properties=\"mathml\""
+        } else {
+            ""
+        };
         manifest_items.push_str(&format!(
-            "    <item id=\"{}\" href=\"{}\" media-type=\"application/xhtml+xml\"/>\n",
+            "    <item id=\"{}\" href=\"{}\" media-type=\"application/xhtml+xml\"{properties}/>\n",
             ch.id,
             escape_xml(&ch.file_name)
         ));
@@ -2481,7 +2539,8 @@ pre { padding: 0.75em; background: #f8fafc; border: 1px solid #e2e8f0; overflow-
     zip.write_all(content_opf.as_bytes())
         .map_err(|e| format!("写入 content.opf 失败：{e}"))?;
 
-    zip.finish().map_err(|e| format!("完成 EPUB 打包失败：{e}"))?;
+    zip.finish()
+        .map_err(|e| format!("完成 EPUB 打包失败：{e}"))?;
     Ok((chapters.len(), referenced_images.len()))
 }
 
@@ -2493,13 +2552,29 @@ pub fn try_load_cached_parse(app: &AppHandle, pdf_sha256: &str) -> Option<Mineru
     let dir = paper_cache_dir(app, pdf_sha256).ok()?;
     let norm_path = dir.join("normalized.json");
     let bytes = fs::read(&norm_path).ok()?;
-    let doc: MineruParsedDocument = serde_json::from_slice(&bytes).ok()?;
+    let mut doc: MineruParsedDocument = serde_json::from_slice(&bytes).ok()?;
     if doc.schema_version != MINERU_SCHEMA_VERSION {
         return None;
     }
     let images_dir = dir.join("images");
     if images_dir.is_dir() {
-        let _ = app.asset_protocol_scope().allow_directory(&images_dir, true);
+        let _ = app
+            .asset_protocol_scope()
+            .allow_directory(&images_dir, true);
+        doc.images_dir = images_dir.to_string_lossy().into_owned();
+        for block in &mut doc.blocks {
+            block.image_abs_path = block
+                .image_rel_path
+                .as_deref()
+                .and_then(|value| value.strip_prefix("images/"))
+                .and_then(|name| Path::new(name).file_name())
+                .map(|name| images_dir.join(name))
+                .filter(|path| path.is_file())
+                .map(|path| path.to_string_lossy().into_owned());
+        }
+    }
+    if !doc.blocks.is_empty() {
+        doc.markdown = synthesize_markdown_from_blocks(&doc.blocks);
     }
     Some(doc)
 }
@@ -2558,7 +2633,13 @@ pub async fn check_mineru_status(app: AppHandle) -> Result<MineruStatus, String>
     let ready = recommended_runtime.is_some();
     let gpu_label = gpu
         .as_ref()
-        .map(|g| format!("检测到本机 GPU：{} ({:.1} GB VRAM)", g.name, g.vram_mb as f64 / 1024.0))
+        .map(|g| {
+            format!(
+                "检测到本机 GPU：{} ({:.1} GB VRAM)",
+                g.name,
+                g.vram_mb as f64 / 1024.0
+            )
+        })
         .unwrap_or_else(|| "未检测到 NVIDIA GPU，将使用本地 CPU 模式".to_string());
 
     let message = if local_cli.available {
@@ -2599,10 +2680,7 @@ pub async fn get_paper_mineru_parse(
 }
 
 #[tauri::command]
-pub async fn delete_paper_mineru_parse(
-    app: AppHandle,
-    paper_id: String,
-) -> Result<bool, String> {
+pub async fn delete_paper_mineru_parse(app: AppHandle, paper_id: String) -> Result<bool, String> {
     let opened = crate::literature::literature_open_pdf(app.clone(), paper_id)?;
     let dir = paper_cache_dir(&app, &opened.sha256)?;
     match fs::remove_dir_all(&dir) {
@@ -2792,7 +2870,11 @@ pub async fn start_paper_mineru_parse(
                         .arg("-d")
                         .arg(resolved_device)
                         .arg("-f")
-                        .arg(if config.formula_enable { "true" } else { "false" })
+                        .arg(if config.formula_enable {
+                            "true"
+                        } else {
+                            "false"
+                        })
                         .arg("-t")
                         .arg(if config.table_enable { "true" } else { "false" });
                     if config.backend == "vlm-http-client" {
@@ -3036,7 +3118,8 @@ pub async fn install_mineru_local_env(
         _ => "mineru",
     };
     // MinerU 4.x 基础包内置 ONNX DirectML GPU 与 llama.cpp，仅在显式选择 torch/full 时才需安装 CUDA PyTorch
-    let need_cuda_torch = extra != "mineru" && enable_cuda.unwrap_or(gpu.is_some()) && gpu.is_some();
+    let need_cuda_torch =
+        extra != "mineru" && enable_cuda.unwrap_or(gpu.is_some()) && gpu.is_some();
 
     emit_install_progress(
         &app,
@@ -3356,7 +3439,7 @@ pub async fn export_paper_mineru_epub(
         let Some(selected) = app
             .dialog()
             .file()
-            .set_file_name(format!("{file_stem}.epub"))
+            .set_file_name(format!("{file_stem} - 修正版.epub"))
             .add_filter("EPUB 电子书", &["epub"])
             .blocking_save_file()
         else {
@@ -3368,7 +3451,8 @@ pub async fn export_paper_mineru_epub(
     } else {
         paper_cache_dir(&app, &opened.sha256)?
             .join("exports")
-            .join(format!("{file_stem}.epub"))
+            .join(Uuid::new_v4().to_string())
+            .join(format!("{file_stem} - 修正版.epub"))
     };
 
     let (chapter_count, image_count) = build_epub3_archive(
@@ -3421,12 +3505,21 @@ pub async fn export_paper_mineru_files(
         .collect::<String>()
         .trim()
         .to_string();
-    let export_dir = base_dir.join(if safe_dir.is_empty() {
+    let stem = if safe_dir.is_empty() {
         paper.cite_key.clone()
     } else {
         safe_dir
-    });
-    fs::create_dir_all(&export_dir).map_err(|e| format!("创建导出目录失败：{e}"))?;
+    };
+    let export_dir = base_dir.join(format!("{stem} - 修正版"));
+    let export_dir = match fs::create_dir(&export_dir) {
+        Ok(()) => export_dir,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let alternate = base_dir.join(format!("{stem} - 修正版 - {}", Uuid::new_v4().simple()));
+            fs::create_dir(&alternate).map_err(|e| format!("创建导出目录失败：{e}"))?;
+            alternate
+        }
+        Err(error) => return Err(format!("创建导出目录失败：{error}")),
+    };
 
     let md_path = export_dir.join("paper.md");
     fs::write(&md_path, doc.markdown.as_bytes())
@@ -3470,6 +3563,90 @@ pub async fn export_paper_mineru_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires local MinerU cache and an explicit scratch export directory"]
+    fn rebuild_paper_export_samples() {
+        let cache = PathBuf::from(std::env::var_os("SEAMIND_PAPER_SAMPLE_CACHE").unwrap());
+        let output = PathBuf::from(std::env::var_os("SEAMIND_PAPER_SAMPLE_OUTPUT").unwrap());
+        let samples = [
+            ("The Price Impact of Order Book Events", "order-book"),
+            (
+                "Multi-Level Order-Flow Imbalance in a Limit Order Book",
+                "order-flow",
+            ),
+            ("Attention Is All You Need", "attention"),
+        ];
+        let mut tested = HashSet::new();
+        for entry in fs::read_dir(cache).unwrap().flatten() {
+            let dir = entry.path();
+            let Ok(bytes) = fs::read(dir.join("normalized.json")) else {
+                continue;
+            };
+            let doc: MineruParsedDocument = serde_json::from_slice(&bytes).unwrap();
+            let heading: String = doc
+                .markdown
+                .chars()
+                .take(270)
+                .collect::<String>()
+                .to_ascii_lowercase();
+            let Some((title, name)) = samples
+                .iter()
+                .find(|(title, _)| heading.contains(&title.to_ascii_lowercase()))
+            else {
+                continue;
+            };
+            let dir = output.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let images = dir.join("images");
+            fs::create_dir_all(&images).unwrap();
+            for image in fs::read_dir(&doc.images_dir).unwrap().flatten() {
+                if image.path().is_file() {
+                    fs::copy(image.path(), images.join(image.file_name())).unwrap();
+                }
+            }
+            let markdown = synthesize_markdown_from_blocks(&doc.blocks);
+            if *name == "order-book" {
+                assert!(markdown.contains("![原 PDF 第 17 页表格]("));
+            }
+            if *name == "order-flow" {
+                assert!(markdown.contains("<sup>1</sup>"));
+            }
+            fs::write(dir.join("paper.md"), markdown).unwrap();
+            let epub = dir.join(format!("{name}.epub"));
+            build_epub3_archive(title, &[], None, None, None, &doc, &epub).unwrap();
+            let mut archive = ZipArchive::new(fs::File::open(epub).unwrap()).unwrap();
+            let mut math_count = 0;
+            let mut displayed_math_count = 0;
+            for index in 0..archive.len() {
+                let mut part = archive.by_index(index).unwrap();
+                if part.name().ends_with(".xhtml") || part.name().ends_with(".opf") {
+                    let mut xml = String::new();
+                    part.read_to_string(&mut xml).unwrap();
+                    let document = roxmltree::Document::parse_with_options(
+                        &xml,
+                        roxmltree::ParsingOptions {
+                            allow_dtd: true,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap_or_else(|error| panic!("{name}/{}: {error}", part.name()));
+                    for math in document
+                        .descendants()
+                        .filter(|node| node.has_tag_name("math"))
+                    {
+                        math_count += 1;
+                        displayed_math_count +=
+                            usize::from(math.attribute("display") == Some("block"));
+                    }
+                }
+            }
+            assert!(math_count > 0 && displayed_math_count > 0);
+            println!("{name}: {math_count} MathML elements, {displayed_math_count} block formulas");
+            tested.insert(*name);
+        }
+        assert_eq!(tested.len(), samples.len());
+    }
 
     #[test]
     fn validates_only_loopback_or_lan_server_urls() {

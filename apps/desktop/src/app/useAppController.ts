@@ -37,6 +37,7 @@ import {
 } from '../stores/use-workspace-store';
 import katex from 'katex';
 import markdownItKatex from '@vscode/markdown-it-katex';
+import { paperMarkdownFormatting } from '../literature/paper-markdown';
 import { Transformer } from 'markmap-lib';
 import { pluginFrontmatter, pluginSourceLines } from 'markmap-lib/plugins';
 import type { PureNode } from 'markmap-lib';
@@ -207,6 +208,7 @@ import {
   importDocumentMedia,
   importDocumentMediaFromFile,
 } from '../knowledge/document-media';
+import { collectMarkdownMediaReferences } from '../knowledge/markdown-media';
 import { clearPdfBookData } from '../ebook/pdf-book-store';
 import { clearPdfBookCover } from '../ebook/pdf-book-cover';
 import type { TaskCreateRequest } from '../tasks/TaskWorkspace';
@@ -1210,6 +1212,7 @@ export function useAppController() {
     const instance = new Transformer([pluginFrontmatter, pluginSourceLines]);
     instance.md.set({ html: false });
     instance.md.use(markdownItKatex, { katex, throwOnError: false });
+    instance.md.use(paperMarkdownFormatting);
     const defaultFenceRenderer = instance.md.renderer.rules.fence;
     instance.md.renderer.rules.fence = (
       tokens,
@@ -1296,8 +1299,16 @@ export function useAppController() {
       const renderedBody = bodyWithoutDefinitions.trim()
         ? renderMarkdownToHtml(transformer.md, bodyWithoutDefinitions)
         : '';
+      const paperBody = /^> 本地 MinerU 结构化解析/m.test(
+        bodyWithoutDefinitions,
+      )
+        ? renderedBody.replace(
+            /<table>/g,
+            '<table class="paper-article-table">',
+          )
+        : renderedBody;
       const sanitizedBody = sanitizeNode(
-        { content: renderedBody, children: [] },
+        { content: paperBody, children: [] },
         { allowMarkdownImages: true },
       ).content;
       const html = enhanceMarkdownFootnotesHtml(
@@ -7203,8 +7214,46 @@ export function useAppController() {
         if (proposal.mode === 'create_copy') {
           const title =
             proposal.newTitle?.trim() || `${proposal.targetTitle}（副本）`;
+          const category = proposal.targetCategory || '我的笔记';
+          const references = collectMarkdownMediaReferences(proposal.content);
+          if (references.length > 0) {
+            if (!proposal.targetRelativePath) {
+              return {
+                ok: false,
+                message: '请打开已保存的源文档后重新生成译文提案。',
+              };
+            }
+            const created = await libraryApi.saveDocument({
+              input: {
+                id: null,
+                relativePath: null,
+                title,
+                category,
+                mapType: '文档',
+                tags: [],
+                markdown: proposal.content,
+                historySource: 'manual',
+                kind: 'doc',
+                mediaCopy: {
+                  sourceRelativePath: proposal.targetRelativePath,
+                  references,
+                },
+              },
+            });
+            const opened = await ks.openNote(created);
+            const count = new Set(references.map(({ mediaId }) => mediaId))
+              .size;
+            const detail = `已保存「${created.title}」和 ${count} 个原始图片附件`;
+            await loadLibrary(false);
+            setSaveMessage(detail);
+            return {
+              ok: true,
+              message: opened ? detail : `${detail}，可从知识库列表打开。`,
+              savedPath: created.relativePath,
+            };
+          }
           const created = await ks.createNote({
-            category: proposal.targetCategory || '我的笔记',
+            category,
             title,
             source: proposal.content,
             split: false,

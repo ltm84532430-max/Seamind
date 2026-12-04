@@ -18,6 +18,7 @@ import type { CodeBlockHandlers } from './code-blocks';
 import MarkdownEditor from './MarkdownEditor';
 import type { MarkdownEditorHandle, MarkdownSelection } from './MarkdownEditor';
 import MarkdownPreview from './MarkdownPreview';
+import { exportMarkdownPdf } from './markdown-pdf';
 import type {
   MarkdownPreviewHandle,
   PreviewFootnoteJumpRequest,
@@ -1638,6 +1639,32 @@ export default function MarkdownDocWorkbench({
   };
 
   const lineCount = document.source.split('\n').length;
+  const [pdfExporting, setPdfExporting] = useState(false);
+  const [pdfResult, setPdfResult] = useState<{
+    session: number;
+    message: string;
+  } | null>(null);
+
+  const handleExportPdf = async () => {
+    const { title, relativePath, session, source } = document;
+    setPdfExporting(true);
+    setPdfResult(null);
+    try {
+      const result = await exportMarkdownPdf({
+        title,
+        documentPath: relativePath,
+        renderHtml: () => renderPreview(source).html,
+      });
+      if (result === 'saved') {
+        setPdfResult({ session, message: '已导出 PDF' });
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      setPdfResult({ session, message: `PDF 导出失败 · ${detail}` });
+    } finally {
+      setPdfExporting(false);
+    }
+  };
 
   return (
     <WorkbenchShell
@@ -1646,7 +1673,13 @@ export default function MarkdownDocWorkbench({
       title={document.title}
       path={document.relativePath}
       dirty={dirty}
-      statusText={statusText}
+      statusText={
+        pdfExporting
+          ? '正在准备 PDF…'
+          : pdfResult?.session === document.session
+            ? pdfResult.message
+            : statusText
+      }
       summary={`${lineCount} 行 · ${document.source.length} 字`}
       layout="source-preview-outline"
       compact={compactSplit}
@@ -2087,6 +2120,14 @@ export default function MarkdownDocWorkbench({
           )}
           {!readingFullscreen && (
             <>
+              <button
+                type="button"
+                disabled={pdfExporting || !document.source.trim()}
+                onClick={() => void handleExportPdf()}
+                title="将整份 Markdown 文档导出为可搜索的 PDF"
+              >
+                {pdfExporting ? '导出中…' : '导出 PDF'}
+              </button>
               <button
                 type="button"
                 onClick={onOpenAsMindmap}

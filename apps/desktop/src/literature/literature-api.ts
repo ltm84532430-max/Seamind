@@ -13,12 +13,14 @@ import type {
 import type {
   CollectionInput,
   LiteratureOverview,
+  LocalPaperPdfPreview,
   LiteratureSearchResult,
   OpenedPaperPdf,
   PaperAnnotation,
   PaperAnnotationInput,
   PaperCollection,
   PaperFilter,
+  PaperFolderImportResult,
   PaperInput,
   PaperItem,
   PaperReadingProgress,
@@ -61,6 +63,26 @@ export const literatureApi = {
 
   attachPdf: (id: string) =>
     invoke<PaperItem | null>('literature_attach_pdf', { id }),
+
+  selectLocalPdfs: (fromFolder: boolean, recursive: boolean) =>
+    invoke<LocalPaperPdfPreview | null>('literature_select_local_pdfs', {
+      fromFolder,
+      recursive,
+    }),
+
+  importLocalPdfs: (
+    selectionId: string,
+    indices: number[],
+    collectionId: string | null,
+  ) =>
+    invoke<PaperFolderImportResult>('literature_import_local_pdfs', {
+      selectionId,
+      indices,
+      collectionId,
+    }),
+
+  discardPdfSelection: (selectionId: string) =>
+    invoke<void>('literature_discard_pdf_selection', { selectionId }),
 
   openPdf: (id: string) =>
     invoke<OpenedPaperPdf>('literature_open_pdf', { id }),
@@ -105,6 +127,17 @@ export const literatureApi = {
 
   deleteCollection: (id: string) =>
     invoke<void>('literature_delete_collection', { id }),
+
+  changeCollectionMembership: (
+    paperIds: string[],
+    collectionId: string,
+    add: boolean,
+  ) =>
+    invoke<number>('literature_change_collection_membership', {
+      paperIds,
+      collectionId,
+      add,
+    }),
 
   fetchDoi: (doi: string) =>
     invoke<PaperInput>('literature_fetch_doi', { doi }),

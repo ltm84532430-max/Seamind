@@ -143,6 +143,7 @@ export interface KnowledgeDocumentEditProposal {
   newTitle?: string;
   content: string;
   rationale: string;
+  mediaCount?: number;
 }
 
 export interface ReaderChapterProposal {

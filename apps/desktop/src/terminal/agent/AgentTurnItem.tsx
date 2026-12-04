@@ -545,6 +545,12 @@ export const AgentTurnItem = memo(function AgentTurnItem({
                   源路径：{turn.knowledgeDocumentProposal.targetRelativePath}
                 </span>
               )}
+              {!!turn.knowledgeDocumentProposal.mediaCount && (
+                <span>
+                  将复制 {turn.knowledgeDocumentProposal.mediaCount}{' '}
+                  个原始图片附件
+                </span>
+              )}
               <span>
                 写入规模：
                 {turn.knowledgeDocumentProposal.content.length.toLocaleString()}{' '}

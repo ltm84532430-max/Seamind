@@ -590,7 +590,11 @@ export function CatAgentBubble({
                       </div>
                       <p className="cat-turn-approval-reason">
                         {docProp.rationale}（
-                        {docProp.content.length.toLocaleString()} 字）
+                        {docProp.content.length.toLocaleString()} 字
+                        {docProp.mediaCount
+                          ? ` · 将复制 ${docProp.mediaCount} 个原始图片附件`
+                          : ''}
+                        ）
                       </p>
                       {docPreviewByTurn[turn.id] && (
                         <pre className="cat-turn-approval-pre">

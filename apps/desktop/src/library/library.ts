@@ -105,6 +105,10 @@ export interface SaveDocumentInput {
   /** Omitted on edits: the backend keeps the existing provenance. */
   origin?: DocumentOrigin;
   sourceRef?: DocumentSourceRef | null;
+  mediaCopy?: {
+    sourceRelativePath: string;
+    references: import('../knowledge/markdown-media').MarkdownMediaReference[];
+  };
 }
 
 export type DocumentVersionSource =

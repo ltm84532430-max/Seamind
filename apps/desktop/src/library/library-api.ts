@@ -39,6 +39,8 @@ export const libraryApi = {
     invoke<OpenedDocument>('open_document', args),
   saveDocument: (args: { input: SaveDocumentInput }) =>
     invoke<MapDocument>('save_document', args),
+  printMarkdownPdf: (args: { path: string; landscape: boolean }) =>
+    invoke<void>('print_markdown_pdf', args),
   deleteDocument: (args: { relativePath: string }) =>
     invoke<void>('delete_document', args),
   createCategory: (args: { category: string; kind: 'doc' | 'mindmap' }) =>

@@ -1,0 +1,142 @@
+.seamind-document-pdf.markdown-rendered-preview {
+  position: fixed;
+  top: 0;
+  left: -10000px;
+  width: 180mm;
+  padding: 0;
+  overflow: visible;
+  color: #18222c;
+  background: #fff;
+  font-family: 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.seamind-document-pdf[data-orientation='landscape'] {
+  width: 267mm;
+}
+
+@media print {
+  @page seamind-document {
+    size: A4 portrait;
+    margin: 15mm 15mm 17mm;
+
+    @bottom-center {
+      content: counter(page);
+      color: #475569;
+      font:
+        9pt Arial,
+        sans-serif;
+    }
+  }
+
+  @page seamind-document-wide {
+    size: A4 landscape;
+    margin: 15mm 15mm 17mm;
+
+    @bottom-center {
+      content: counter(page);
+      color: #475569;
+      font:
+        9pt Arial,
+        sans-serif;
+    }
+  }
+
+  html[data-print-document],
+  html[data-print-document] body {
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  html[data-print-document] body > :not(.seamind-document-pdf) {
+    display: none !important;
+  }
+
+  .seamind-document-pdf.markdown-rendered-preview {
+    position: static;
+    width: auto;
+    max-width: none;
+    page: seamind-document;
+    print-color-adjust: exact;
+  }
+
+  .seamind-document-pdf.markdown-rendered-preview[data-orientation='landscape'] {
+    page: seamind-document-wide;
+  }
+
+  .seamind-document-pdf
+    :is(h1, h2, h3, h4, h5, h6, caption, .paper-table-caption) {
+    break-after: avoid-page;
+  }
+
+  .seamind-document-pdf :is(p, li) {
+    widows: 2;
+    orphans: 2;
+  }
+
+  .seamind-document-pdf.markdown-rendered-preview
+    :is(table, .paper-article-table) {
+    display: table;
+    width: 100%;
+    max-width: 100%;
+    overflow: visible;
+    table-layout: auto;
+    font-size: 9pt;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .seamind-document-pdf thead {
+    display: table-header-group;
+  }
+
+  .seamind-document-pdf tr {
+    break-inside: avoid-page;
+  }
+
+  .seamind-document-pdf.markdown-rendered-preview :is(th, td) {
+    padding: 4px 6px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    vertical-align: top;
+  }
+
+  .seamind-document-pdf.markdown-rendered-preview
+    :is(img, p > svg, figure > svg) {
+    max-width: 100%;
+    max-height: 210mm;
+    object-fit: contain;
+    break-inside: avoid-page;
+  }
+
+  .seamind-document-pdf[data-orientation='landscape']
+    :is(img, p > svg, figure > svg) {
+    max-height: 145mm;
+  }
+
+  .seamind-document-pdf.markdown-rendered-preview pre {
+    white-space: pre-wrap;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+
+  .seamind-document-pdf.markdown-rendered-preview pre code {
+    white-space: inherit;
+  }
+
+  .seamind-document-pdf.markdown-rendered-preview .katex-display {
+    overflow: visible;
+    break-inside: avoid-page;
+  }
+
+  .seamind-document-pdf .seamind-fn-backrefs {
+    display: none;
+  }
+}

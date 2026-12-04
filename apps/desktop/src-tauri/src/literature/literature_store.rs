@@ -1096,6 +1096,41 @@ pub fn set_paper_collections(
     Ok(())
 }
 
+pub fn change_collection_membership(
+    conn: &Connection,
+    paper_id: &str,
+    collection_id: &str,
+    add: bool,
+    now: i64,
+) -> Result<usize, String> {
+    if add {
+        conn.execute(
+            "INSERT OR IGNORE INTO paper_collection_items (paper_id, collection_id, added_at)
+             SELECT id, ?2, ?3 FROM papers WHERE id = ?1",
+            params![paper_id, collection_id, now],
+        )
+    } else {
+        conn.execute(
+            "DELETE FROM paper_collection_items WHERE paper_id = ?1 AND collection_id = ?2",
+            params![paper_id, collection_id],
+        )
+    }
+    .map_err(|e| format!("保存文献集归属失败：{e}"))
+}
+
+pub fn require_collection(conn: &Connection, id: &str) -> Result<(), String> {
+    let exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM collections WHERE id = ?1)",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("读取文献集失败：{e}"))?;
+    exists
+        .then_some(())
+        .ok_or_else(|| "找不到所选文献集。".into())
+}
+
 pub fn list_collections(conn: &Connection) -> Result<Vec<PaperCollection>, String> {
     let mut stmt = conn
         .prepare(

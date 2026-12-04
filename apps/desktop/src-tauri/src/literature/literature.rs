@@ -18,6 +18,10 @@ use crate::bibtex::{clean_doi, generate_cite_key, parse_bibtex, serialize_bibtex
 use crate::literature_resolver as resolver;
 use crate::literature_store as store;
 
+#[path = "literature_local_pdf.rs"]
+mod local_pdf;
+pub use local_pdf::LocalPdfSelections;
+
 const DATABASE_FILE: &str = "literature.sqlite3";
 const PDF_DIRECTORY: &str = "paper-pdfs";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -223,13 +227,106 @@ pub fn literature_update_notes(app: AppHandle, id: String, notes: String) -> Res
 }
 
 #[tauri::command(async)]
+pub fn literature_select_local_pdfs(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    selections: tauri::State<'_, LocalPdfSelections>,
+    from_folder: bool,
+    recursive: bool,
+) -> Result<Option<local_pdf::LocalPdfPreview>, String> {
+    let picker = app.dialog().file().set_parent(&window);
+    let listing = if from_folder {
+        let Some(selected) = picker
+            .set_title("扫描 PDF · 选择文件夹")
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let path = selected
+            .into_path()
+            .map_err(|e| format!("无法读取所选文件夹路径：{e}"))?;
+        let root = path
+            .canonicalize()
+            .map_err(|e| format!("无法打开所选文件夹：{e}"))?;
+        local_pdf::scan_folder(&root, recursive)?
+    } else {
+        let Some(selected) = picker
+            .set_title("选择要导入的 PDF")
+            .add_filter("PDF 文件", &["pdf"])
+            .blocking_pick_files()
+        else {
+            return Ok(None);
+        };
+        let paths = selected
+            .into_iter()
+            .map(|path| path.into_path())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("无法读取所选 PDF 路径：{e}"))?;
+        local_pdf::scan_files(paths)
+    };
+    selections.register(window.label(), listing).map(Some)
+}
+
+#[tauri::command(async)]
+pub fn literature_import_local_pdfs(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    selections: tauri::State<'_, LocalPdfSelections>,
+    selection_id: String,
+    indices: Vec<usize>,
+    collection_id: Option<String>,
+) -> Result<local_pdf::FolderImportResult, String> {
+    let data_dir = literature_data_dir(&app)?;
+    let mut conn = open_db(&app)?;
+    if let Some(id) = &collection_id {
+        store::require_collection(&conn, id)?;
+    }
+    let listing = selections.take(window.label(), &selection_id, &indices)?;
+    local_pdf::import_listing(
+        &mut conn,
+        &data_dir,
+        listing,
+        &indices,
+        collection_id.as_deref(),
+    )
+}
+
+#[tauri::command]
+pub fn literature_discard_pdf_selection(
+    window: tauri::WebviewWindow,
+    selections: tauri::State<'_, LocalPdfSelections>,
+    selection_id: String,
+) {
+    selections.discard(window.label(), &selection_id);
+}
+
+#[tauri::command(async)]
+pub fn literature_change_collection_membership(
+    app: AppHandle,
+    paper_ids: Vec<String>,
+    collection_id: String,
+    add: bool,
+) -> Result<usize, String> {
+    let mut conn = open_db(&app)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format!("开始修改分组失败：{e}"))?;
+    store::require_collection(&tx, &collection_id)?;
+    let stamp = now();
+    let mut changed = 0;
+    for paper_id in paper_ids.into_iter().collect::<HashSet<_>>() {
+        changed += store::change_collection_membership(&tx, &paper_id, &collection_id, add, stamp)?;
+    }
+    tx.commit().map_err(|e| format!("保存文献分组失败：{e}"))?;
+    Ok(changed)
+}
+
+#[tauri::command(async)]
 pub fn literature_attach_pdf(
     app: AppHandle,
     id: String,
 ) -> Result<Option<store::PaperItem>, String> {
-    let conn = open_db(&app)?;
-    let existing =
-        store::get_paper(&conn, &id)?.ok_or_else(|| "找不到要关联 PDF 的文献记录。".to_string())?;
+    let mut conn = open_db(&app)?;
     let Some(selected_path) = app
         .dialog()
         .file()
@@ -242,74 +339,24 @@ pub fn literature_attach_pdf(
         .into_path()
         .map_err(|e| format!("无法读取所选 PDF 路径：{e}"))?;
     let source = fs::canonicalize(source_path).map_err(|e| format!("无法读取所选 PDF：{e}"))?;
-    if !source.is_file()
-        || source
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .map(|extension| !extension.eq_ignore_ascii_case("pdf"))
-            .unwrap_or(true)
-    {
-        return Err("请选择有效的 PDF 文件。".to_string());
-    }
 
-    let mut header = [0_u8; 1024];
-    let header_size = fs::File::open(&source)
-        .and_then(|mut file| file.read(&mut header))
-        .map_err(|e| format!("读取 PDF 文件失败：{e}"))?;
-    if !header[..header_size]
-        .windows(5)
-        .any(|window| window == b"%PDF-")
-    {
-        return Err("所选文件没有有效的 PDF 文件头。".to_string());
-    }
-
-    let app_data = literature_data_dir(&app)?;
-    let directory = app_data.join(PDF_DIRECTORY);
-    fs::create_dir_all(&directory).map_err(|e| format!("无法创建 PDF 附件目录：{e}"))?;
-    let filename = format!("{}.pdf", Uuid::new_v4());
-    let destination = directory.join(&filename);
-    if let Err(error) = fs::copy(&source, &destination) {
-        let _ = fs::remove_file(&destination);
-        return Err(format!("复制 PDF 到文献库失败：{error}"));
-    }
-    let sha256 = match hash_file(&destination) {
-        Ok(hash) => hash,
-        Err(error) => {
-            let _ = fs::remove_file(&destination);
-            return Err(error);
-        }
-    };
-    let relative_path = Path::new(PDF_DIRECTORY)
-        .join(&filename)
-        .to_string_lossy()
-        .replace('\\', "/");
-    conn.execute_batch("BEGIN IMMEDIATE")
+    let mut pdf = local_pdf::stage_pdf(&literature_data_dir(&app)?, &source)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| format!("无法保存附件：{e}"))?;
-    let source = store::PaperPdfSource {
-        source_type: "本地文件".into(),
-        source_url: None,
-        version: None,
-        license: None,
-        acquired_at: now(),
-    };
-    if let Err(error) = store::update_paper_pdf(&conn, &id, &relative_path, &sha256, now())
-        .and_then(|_| store::set_pdf_source(&conn, &id, &source))
-        .and_then(|_| store::set_pdf_attempt(&conn, &id, "available", None, now()))
-        .and_then(|_| conn.execute_batch("COMMIT").map_err(|e| e.to_string()))
-    {
-        let _ = conn.execute_batch("ROLLBACK");
-        let _ = fs::remove_file(&destination);
-        return Err(error);
-    }
-
+    let existing =
+        store::get_paper(&tx, &id)?.ok_or_else(|| "找不到要关联 PDF 的文献记录。".to_string())?;
+    local_pdf::save_attachment(&tx, &id, &pdf, now())?;
+    let updated =
+        store::get_paper(&tx, &id)?.ok_or_else(|| "关联 PDF 后无法读取文献记录。".to_string())?;
+    tx.commit().map_err(|e| format!("无法保存附件：{e}"))?;
+    pdf.commit();
     if let Some(old_path) = existing.pdf_path.as_deref() {
-        if old_path != relative_path {
+        if old_path != pdf.relative_path {
             remove_managed_pdf(&app, old_path);
         }
     }
-    store::get_paper(&conn, &id)?
-        .map(Some)
-        .ok_or_else(|| "关联 PDF 后无法读取文献记录。".to_string())
+    Ok(Some(updated))
 }
 
 static PDF_LOCKS: OnceLock<Mutex<HashMap<String, Weak<AsyncMutex<()>>>>> = OnceLock::new();

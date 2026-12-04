@@ -342,6 +342,56 @@ describe('agent primary-page-first workspace tool routing', () => {
     ).rejects.toThrow('当前知识库工作区尚未打开任何 Markdown 文档');
   });
 
+  it('keeps original image references in a full translation proposal', async () => {
+    const diagram = `seamind-media:${'a'.repeat(64)}`;
+    const table = `seamind-media:${'b'.repeat(64)}`;
+    const inCode = `seamind-media:${'c'.repeat(64)}`;
+    const caps = {
+      ...createFallbackTerminalCapabilities('CSAPP'),
+      readCurrentKnowledgeDocument: () => ({
+        title: 'Order Book',
+        relativePath: '论文精读/Order Book.md',
+        category: '论文精读',
+        kind: 'doc' as const,
+        markdown: [
+          '## Variables',
+          `![Order book](${diagram})`,
+          '## Results',
+          `![Regression][table]\n\n[table]: ${table}`,
+          `\`\`\`md\n![Example](${inCode})\n\`\`\``,
+        ].join('\n\n'),
+      }),
+    };
+    const source = await executeAgentTool(
+      'knowledge_get_current_document',
+      '{}',
+      caps,
+    );
+    expect(source.result.localImageCount).toBe(2);
+
+    const translate = (content: string) =>
+      executeAgentTool(
+        'knowledge_propose_document_edit',
+        JSON.stringify({
+          mode: 'create_copy',
+          preserveSourceMedia: true,
+          rationale: '完整翻译',
+          content,
+        }),
+        caps,
+      );
+    const translated = `## 变量\n\n![订单簿](${diagram})\n\n## 结果\n\n![回归表](${table})`;
+    const proposal = await translate(translated);
+    expect(proposal.knowledgeDocumentProposal).toMatchObject({
+      targetRelativePath: '论文精读/Order Book.md',
+      content: translated,
+      mediaCount: 2,
+    });
+    await expect(translate(`![回归表](${table})`)).rejects.toThrow(
+      '「Variables」第 3 行「Order book」',
+    );
+  });
+
   it('tracks and notifies active Lab tab mode changes (notebook vs er)', () => {
     let calls = 0;
     const unsub = subscribeActiveLabTabSnapshot(() => {

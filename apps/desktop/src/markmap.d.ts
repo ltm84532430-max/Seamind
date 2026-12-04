@@ -1,7 +1,11 @@
 declare module 'markmap-lib' {
   interface MarkdownItToken {
+    type: string;
     info: string;
     content: string;
+    map: [number, number] | null;
+    children: MarkdownItToken[] | null;
+    attrGet(name: string): string | null;
   }
 
   interface MarkdownItRenderer {
@@ -23,6 +27,7 @@ declare module 'markmap-lib' {
   interface MarkdownItLike {
     set(options: { html?: boolean }): void;
     use(plugin: unknown, options?: unknown): MarkdownItLike;
+    parse(source: string, env: object): MarkdownItToken[];
     renderer: { rules: { fence?: MarkdownFenceRenderer } };
   }
 

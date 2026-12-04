@@ -526,7 +526,7 @@ export function buildWorkspaceContextPrompt(
         );
       }
       lines.push(
-        '- 行动约束：用户提及「左边 / 这篇文档 / 当前文件 / 翻译它 / 总结它」时，**必须调用 `knowledge_get_current_document` 读取正文**（文档超过 12,000 字时先读开头与 headings 目录，按需用 offset 分段读取）；如需生成译文或落盘修改，请调用 `knowledge_propose_document_edit`（长文翻译优先用 `mode="create_copy"` 保留原文）。严禁把后台未显示的思维导图当成当前文档！',
+        '- 行动约束：用户提及「左边 / 这篇文档 / 当前文件 / 翻译它 / 总结它」时，**必须调用 `knowledge_get_current_document` 读取正文**（文档超过 12,000 字时先读开头与 headings 目录，按需用 offset 分段读取）。写入用 `knowledge_propose_document_edit`。全文翻译使用 `mode="create_copy"`、`preserveSourceMedia=true`，在译文中原位保留每个图片引用。严禁把后台未显示的思维导图当成当前文档！',
       );
     } else {
       lines.push(

@@ -1,3 +1,4 @@
+import { collectMarkdownMediaReferences } from '../../knowledge/markdown-media';
 import {
   MAX_AGENT_BRANCH_CHARS,
   MAX_MARKDOWN_NODE_NOTE_CHARS,
@@ -91,7 +92,7 @@ export const mindmapToolCatalog: AgentToolDescriptor[] = [
     version: 1,
     name: 'knowledge_propose_document_edit',
     description:
-      '对当前打开的知识库 Markdown 文档提出修改、追加或新建副本（如全文翻译、双语对照、摘要整理）的待确认提案。mode="create_copy" 保留原文并新建独立文档（推荐用于长文翻译）；mode="append" 在文末追加；mode="replace" 替换当前文档全文。工具仅生成确认卡片，用户点击确认后才会写入知识库。',
+      '对当前打开的知识库 Markdown 文档提出修改、追加或新建副本（如全文翻译、双语对照、摘要整理）的待确认提案。全文翻译使用 mode="create_copy" 和 preserveSourceMedia=true，在对应段落保留原有图片 Markdown 引用，可翻译图注和替代文字。确认后由知识库复制原始图片文件。mode="append" 在文末追加；mode="replace" 替换当前文档全文。',
     permission: 'user_approval',
     inputSchema: schema(
       {
@@ -113,6 +114,11 @@ export const mindmapToolCatalog: AgentToolDescriptor[] = [
           maxLength: 180,
           description:
             '可选：mode="create_copy" 时的新文档标题（如「1. Introduction（中文译文）」）。',
+        },
+        preserveSourceMedia: {
+          type: 'boolean',
+          description:
+            '全文翻译或保留全部图片的副本设为 true，核对原文所有本地图片引用的数量和顺序。只摘录部分内容时可省略。',
         },
         rationale: {
           type: 'string',
@@ -363,6 +369,7 @@ async function knowledge_get_current_document(
       content,
       nextOffset: nextOffset < totalChars ? nextOffset : null,
       headings,
+      localImageCount: collectMarkdownMediaReferences(markdown).length,
       ...(current.openTabs && current.openTabs.length > 0
         ? { openTabs: current.openTabs }
         : {}),
@@ -375,7 +382,13 @@ async function knowledge_propose_document_edit(
   capabilities: AgentCapabilities,
 ): Promise<AgentToolResult> {
   const name = 'knowledge_propose_document_edit';
-  assertOnlyKeys(input, ['mode', 'content', 'newTitle', 'rationale']);
+  assertOnlyKeys(input, [
+    'mode',
+    'content',
+    'newTitle',
+    'rationale',
+    'preserveSourceMedia',
+  ]);
   const mode = input.mode;
   if (mode !== 'create_copy' && mode !== 'append' && mode !== 'replace') {
     throw new Error('mode 仅支持 create_copy、append 或 replace。');
@@ -396,6 +409,49 @@ async function knowledge_propose_document_edit(
     );
   }
 
+  if (
+    input.preserveSourceMedia !== undefined &&
+    typeof input.preserveSourceMedia !== 'boolean'
+  ) {
+    throw new Error('preserveSourceMedia 必须是布尔值。');
+  }
+  const preserveSourceMedia = input.preserveSourceMedia === true;
+  if (preserveSourceMedia && (mode !== 'create_copy' || !current)) {
+    throw new Error('请打开源文档，并使用 create_copy 保留原文图片。');
+  }
+  const copyReferences =
+    mode === 'create_copy' ? collectMarkdownMediaReferences(content) : [];
+  const sourceReferences =
+    preserveSourceMedia || copyReferences.length > 0
+      ? collectMarkdownMediaReferences(current?.markdown ?? '')
+      : [];
+  if (preserveSourceMedia) {
+    const mismatch = sourceReferences.findIndex(
+      (reference, index) =>
+        reference.mediaId !== copyReferences[index]?.mediaId,
+    );
+    if (mismatch >= 0) {
+      throw new Error(
+        `请在译文对应位置保留原文${sourceReferences[mismatch].location}的图片引用，再提交提案。`,
+      );
+    }
+    if (copyReferences.length !== sourceReferences.length) {
+      throw new Error('译文多出了本地图片引用，请按原文的图片顺序和数量保留。');
+    }
+  }
+  const sourceIds = new Set(sourceReferences.map(({ mediaId }) => mediaId));
+  const unmatched = copyReferences.find(
+    ({ mediaId }) => !sourceIds.has(mediaId),
+  );
+  if (unmatched) {
+    throw new Error(
+      `源文档中找不到${unmatched.location}引用的图片，请保留原有图片编号。`,
+    );
+  }
+  if (copyReferences.length > 0 && !current?.relativePath) {
+    throw new Error('请先保存源文档，再创建携带本地图片的副本。');
+  }
+
   const targetTitle = current?.title || newTitle || '知识库文档';
   const targetCategory = current?.category || '知识笔记';
   const resolvedNewTitle =
@@ -409,6 +465,12 @@ async function knowledge_propose_document_edit(
     ...(resolvedNewTitle ? { newTitle: resolvedNewTitle } : {}),
     content,
     rationale,
+    ...(copyReferences.length > 0
+      ? {
+          mediaCount: new Set(copyReferences.map(({ mediaId }) => mediaId))
+            .size,
+        }
+      : {}),
   };
 
   return {
@@ -429,6 +491,9 @@ async function knowledge_propose_document_edit(
       targetRelativePath: proposal.targetRelativePath,
       ...(resolvedNewTitle ? { newTitle: resolvedNewTitle } : {}),
       chars: content.length,
+      ...(proposal.mediaCount !== undefined
+        ? { mediaCount: proposal.mediaCount }
+        : {}),
     },
     knowledgeDocumentProposal: proposal,
   };

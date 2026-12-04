@@ -265,18 +265,19 @@
 }
 
 .lit-toolbar {
-  height: 44px;
-  flex: 0 0 44px;
+  min-height: 44px;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
+  padding: 6px 16px;
   border-bottom: 1px solid var(--line);
   gap: 12px;
 }
 
 .lit-search-wrap {
   flex: 1 1 0;
+  min-width: 110px;
   max-width: 440px;
   position: relative;
 }
@@ -306,7 +307,44 @@
 .lit-toolbar-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.lit-group-bar,
+.lit-paper-collections,
+.lit-organize-option {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lit-group-bar {
+  flex: 0 0 auto;
+  padding: 5px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.lit-paper-collections {
+  margin: 4px 0 12px;
+}
+
+.lit-card-row-1 .lit-group-checkbox {
+  flex: 0 0 auto;
+  margin: 0 6px 0 0;
+}
+
+.lit-group-checkbox,
+.lit-organize-option input {
+  accent-color: var(--accent);
+}
+
+.lit-card.is-group-selected {
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
 }
 
 .lit-select {
@@ -678,6 +716,117 @@
   flex-direction: column;
   overflow: hidden;
   color: var(--ink);
+}
+
+.lit-organize-dialog {
+  margin: auto;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.lit-organize-dialog:not([open]) {
+  display: none;
+}
+
+.lit-organize-dialog::backdrop {
+  background: rgb(0 0 0 / 36%);
+}
+
+.lit-organize-result,
+.lit-import-failures li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lit-organize-option,
+.lit-organize-hint,
+.lit-organize-error,
+.lit-import-failures {
+  font-size: 12px;
+}
+
+.lit-organize-hint,
+.lit-organize-error,
+.lit-import-failures {
+  margin: 0;
+}
+
+.lit-import-failures {
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.lit-import-failures li {
+  border-top: 1px solid var(--line);
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+
+.lit-import-failures span,
+.lit-organize-hint {
+  color: var(--muted);
+}
+
+.lit-organize-error {
+  color: var(--accent);
+}
+
+.lit-pdf-pick-preview {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lit-pdf-pick-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lit-pdf-pick-search {
+  flex: 1;
+  min-width: 140px;
+}
+
+.lit-pdf-pick-files {
+  margin: 0;
+  padding: 0;
+  max-height: min(270px, 33vh);
+  overflow: auto;
+  border: 1px solid var(--line);
+  list-style: none;
+}
+
+.lit-pdf-pick-files li + li {
+  border-top: 1px solid var(--line);
+}
+
+.lit-pdf-pick-files label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 8px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.lit-pdf-pick-files input {
+  accent-color: var(--accent);
+}
+
+.lit-pdf-pick-name {
+  overflow-wrap: anywhere;
+}
+
+.lit-pdf-pick-size {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .lit-dialog-head {

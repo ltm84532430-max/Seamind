@@ -227,6 +227,21 @@ pub struct SaveDocumentInput {
     pub kind: Option<String>,
     pub origin: Option<String>,
     pub source_ref: Option<serde_json::Value>,
+    pub media_copy: Option<DocumentMediaCopy>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentMediaCopy {
+    source_relative_path: String,
+    references: Vec<DocumentMediaReference>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DocumentMediaReference {
+    media_id: String,
+    location: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1069,6 +1084,7 @@ pub fn import_pdf_book(app: AppHandle, source_path: String) -> Result<PdfBookDoc
 
 #[tauri::command]
 pub fn save_document(app: AppHandle, input: SaveDocumentInput) -> Result<MapDocument, String> {
+    static SAVE_DOCUMENT_LOCK: Mutex<()> = Mutex::new(());
     if input.markdown.len() > MAX_DOCUMENT_BYTES {
         return Err("内容超过 5 MB，无法保存。".to_string());
     }
@@ -1094,6 +1110,12 @@ pub fn save_document(app: AppHandle, input: SaveDocumentInput) -> Result<MapDocu
         .as_deref()
         .map(validate_markdown_path)
         .transpose()?;
+    if input.media_copy.is_some() && (old_relative.is_some() || input.id.is_some()) {
+        return Err("只可为新文档复制原始图片附件。".to_string());
+    }
+    let _save_lock = SAVE_DOCUMENT_LOCK
+        .lock()
+        .map_err(|_| "无法取得文档保存锁。".to_string())?;
     let old_absolute = old_relative
         .as_ref()
         .map(|relative| {
@@ -1214,7 +1236,22 @@ pub fn save_document(app: AppHandle, input: SaveDocumentInput) -> Result<MapDocu
         .map_err(|error| error.to_string())?
         .replace("-->", "--\\u003e");
     let file_content = format!("{META_PREFIX}{metadata_json} -->\n\n{markdown}\n");
+    let pending_media = input
+        .media_copy
+        .filter(|copy| !copy.references.is_empty())
+        .map(|copy| {
+            let (source_root, source_media) =
+                document_media_directory(&app, &copy.source_relative_path)?;
+            if source_root != root {
+                return Err("文件库位置已变更，请重新打开源文档。".to_string());
+            }
+            copy_document_media(&root, &source_media, &document.id, &copy.references)
+        })
+        .transpose()?;
     write_atomically(&destination, file_content.as_bytes())?;
+    if let Some(mut pending_media) = pending_media {
+        pending_media.published = true;
+    }
     if let Some(old) = old_absolute {
         if !same_existing_file && old != destination && old.exists() {
             fs::remove_file(old)
@@ -1373,6 +1410,7 @@ pub fn restore_document_version(
             kind: None,
             origin: None,
             source_ref: None,
+            media_copy: None,
         },
     )?;
     open_document(app, restored.relative_path)
@@ -2115,10 +2153,18 @@ fn locate_document_media_file(
     document_relative_path: &str,
     media_id: &str,
 ) -> Result<(PathBuf, &'static str), String> {
+    let (root, media_relative) = document_media_directory(app, document_relative_path)?;
+    locate_document_media_file_in(&root, &media_relative, media_id)
+}
+
+fn locate_document_media_file_in(
+    root: &Path,
+    media_relative: &Path,
+    media_id: &str,
+) -> Result<(PathBuf, &'static str), String> {
     if media_id.len() != 64 || !media_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("图片资源编号无效。".to_string());
     }
-    let (root, media_relative) = document_media_directory(app, document_relative_path)?;
     for (extension, mime_type) in [
         ("png", "image/png"),
         ("jpg", "image/jpeg"),
@@ -2127,18 +2173,81 @@ fn locate_document_media_file(
         ("avif", "image/avif"),
     ] {
         let path = root
-            .join(&media_relative)
+            .join(media_relative)
             .join(format!("{media_id}.{extension}"));
         if !path.exists() {
             continue;
         }
-        let path = ensure_existing_inside_root(&root, &path)?;
+        let path = ensure_existing_inside_root(root, &path)?;
         if !path.is_file() {
             return Err("图片资源不是普通文件。".to_string());
         }
         return Ok((path, mime_type));
     }
     Err("找不到这张图片的本地资源。".to_string())
+}
+
+struct PendingDocumentMedia {
+    owner: PathBuf,
+    published: bool,
+}
+
+impl Drop for PendingDocumentMedia {
+    fn drop(&mut self) {
+        if !self.published {
+            let _ = fs::remove_dir_all(&self.owner);
+        }
+    }
+}
+
+fn copy_document_media(
+    root: &Path,
+    source_media: &Path,
+    destination_id: &str,
+    references: &[DocumentMediaReference],
+) -> Result<PendingDocumentMedia, String> {
+    let owner_name = asset_owner_directory_name(destination_id);
+    let owner = create_directory_inside_root(root, Path::new("assets"))?.join(&owner_name);
+    fs::create_dir(&owner).map_err(|error| format!("无法创建副本图片目录：{error}"))?;
+    let pending = PendingDocumentMedia {
+        owner,
+        published: false,
+    };
+    let destination_media = Path::new("assets").join(owner_name).join("media");
+    let mut seen = HashSet::new();
+    for reference in references {
+        let id = &reference.media_id;
+        if !seen.insert(id) {
+            continue;
+        }
+        let copy_image = || -> Result<(), String> {
+            let (path, _) = locate_document_media_file_in(root, source_media, id)?;
+            let mut bytes = Vec::new();
+            fs::File::open(&path)
+                .and_then(|file| {
+                    file.take((MAX_DOCUMENT_MEDIA_BYTES + 1) as u64)
+                        .read_to_end(&mut bytes)
+                })
+                .map_err(|error| format!("无法读取原图：{error}"))?;
+            if bytes.is_empty()
+                || bytes.len() > MAX_DOCUMENT_MEDIA_BYTES
+                || format!("{:x}", Sha256::digest(&bytes)) != *id
+            {
+                return Err("原图大小或内容校验失败。".to_string());
+            }
+            let provenance = path.with_extension("json");
+            let source_url = ensure_existing_inside_root(root, &provenance)
+                .ok()
+                .and_then(|path| fs::read_to_string(path).ok())
+                .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+                .and_then(|metadata| metadata["sourceUrl"].as_str().map(str::to_owned));
+            persist_document_media(root, &destination_media, &bytes, source_url.as_deref())?;
+            Ok(())
+        };
+        copy_image()
+            .map_err(|error| format!("无法复制{}的图片（{}）：{error}", reference.location, id))?;
+    }
+    Ok(pending)
 }
 
 #[tauri::command]
@@ -4937,6 +5046,59 @@ mod tests {
         let second = persist_document_media(&scratch.0, relative, bytes, None).unwrap();
         assert_eq!(second.media_id, first.media_id);
         assert!(second.reused);
+    }
+
+    #[test]
+    fn document_media_copy_preserves_bytes_and_cleans_up_incomplete_copies() {
+        let scratch = Scratch::new();
+        let source_directory = Path::new("assets/source/media");
+        let bytes = b"\x89PNG\r\n\x1a\noriginal diagram";
+        let source_url = "https://example.com/diagram.png";
+        let source =
+            persist_document_media(&scratch.0, source_directory, bytes, Some(source_url)).unwrap();
+        let reference = || DocumentMediaReference {
+            media_id: source.media_id.clone(),
+            location: "变量".to_string(),
+        };
+        let missing = DocumentMediaReference {
+            media_id: "a".repeat(64),
+            location: "回归结果".to_string(),
+        };
+
+        let result = copy_document_media(
+            &scratch.0,
+            source_directory,
+            "incomplete",
+            &[reference(), missing],
+        );
+        assert!(matches!(result, Err(error) if error.contains("回归结果")));
+        assert!(!scratch
+            .0
+            .join("assets")
+            .join(asset_owner_directory_name("incomplete"))
+            .exists());
+
+        let mut copied = copy_document_media(
+            &scratch.0,
+            source_directory,
+            "translation",
+            &[reference(), reference()],
+        )
+        .unwrap();
+        let destination = copied.owner.join("media");
+        copied.published = true;
+        drop(copied);
+        let original_path = scratch
+            .0
+            .join(source_directory)
+            .join(format!("{}.png", source.media_id));
+        let copied_path = destination.join(format!("{}.png", source.media_id));
+        assert_eq!(fs::read(&copied_path).unwrap(), bytes);
+        assert_eq!(
+            fs::read(original_path.with_extension("json")).unwrap(),
+            fs::read(copied_path.with_extension("json")).unwrap()
+        );
+        assert_eq!(fs::read_dir(destination).unwrap().count(), 2);
     }
 
     #[test]

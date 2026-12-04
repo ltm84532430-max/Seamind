@@ -7,6 +7,7 @@ import ResourceTaskLinks from '../tasks/ResourceTaskLinks';
 import type { KeyboardEvent } from 'react';
 import { epubApi } from './epub-api';
 import { systemApi } from '../system/system-api';
+import { addWideTableControl } from '../workbench/wide-table';
 import {
   epubBookIdentity,
   loadEpubBookMetadata,
@@ -2097,6 +2098,12 @@ export default function EpubReader({
       }
       if (pageDocuments.has(doc)) return;
       pageDocuments.add(doc);
+      doc
+        .querySelectorAll<HTMLTableElement>('.paper-table-wrap > table')
+        .forEach((table) => {
+          if (table.parentElement)
+            addWideTableControl(table.parentElement, table);
+        });
       doc.addEventListener('wheel', onReaderWheel, {
         passive: false,
         signal: wheelListenerController.signal,

@@ -47,6 +47,8 @@ mod feed_translation;
 
 #[path = "library/library.rs"]
 mod library;
+#[path = "library/document_pdf.rs"]
+mod document_pdf;
 #[path = "library/media_resolver.rs"]
 mod media_resolver;
 
@@ -142,6 +144,7 @@ pub fn run() {
         .manage(browser_manager::BrowserManagerState::default())
         .manage(browser_clipper::ExternalImageCacheState::default())
         .manage(paper_mineru::MineruState::default())
+        .manage(literature::LocalPdfSelections::default())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.state::<agent_bridge::AgentBridgeState>()
@@ -199,6 +202,7 @@ pub fn run() {
             library::import_epub_book,
             library::import_pdf_book,
             library::save_document,
+            document_pdf::print_markdown_pdf,
             library::save_plantuml_document,
             library::list_document_versions,
             library::load_document_version,
@@ -388,6 +392,9 @@ pub fn run() {
             literature::literature_update_rating,
             literature::literature_update_notes,
             literature::literature_attach_pdf,
+            literature::literature_select_local_pdfs,
+            literature::literature_import_local_pdfs,
+            literature::literature_discard_pdf_selection,
             literature::literature_download_arxiv_pdf,
             literature::literature_acquire_pdf,
             literature::literature_cancel_pdf,
@@ -400,6 +407,7 @@ pub fn run() {
             literature::literature_get_reading_progress,
             literature::literature_save_reading_progress,
             literature::literature_list_collections,
+            literature::literature_change_collection_membership,
             literature::literature_save_collection,
             literature::literature_delete_collection,
             literature::literature_fetch_doi,

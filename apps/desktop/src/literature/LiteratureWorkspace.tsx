@@ -6,6 +6,10 @@ import React, {
   useState,
 } from 'react';
 import { literatureApi } from './literature-api';
+import {
+  PaperOrganizationDialog,
+  type PaperOrganizationRequest,
+} from './PaperOrganizationDialog';
 import PaperDiscoveryView, {
   isPaperDiscoveryQueryTooLong,
 } from './PaperDiscoveryView';
@@ -16,6 +20,7 @@ import type {
 import type {
   LiteratureOverview,
   PaperFilter,
+  PaperFolderImportResult,
   PaperInput,
   PaperItem,
   LiteratureSearchResult,
@@ -139,6 +144,12 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const [editingPaper, setEditingPaper] = useState<PaperInput | null>(null);
   const [showNewCollectionModal, setShowNewCollectionModal] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState('');
+  const [organization, setOrganization] =
+    useState<PaperOrganizationRequest | null>(null);
+  const [groupSelection, setGroupSelection] = useState<Set<string> | null>(
+    null,
+  );
+  const [groupNotice, setGroupNotice] = useState('');
 
   // Fetch modal state
   const [fetchType, setFetchType] = useState<'doi' | 'arxiv'>('doi');
@@ -246,6 +257,46 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     () => papers.find((p) => p.id === selectedPaperId) || null,
     [papers, selectedPaperId],
   );
+  const selectedForGroup = groupSelection
+    ? papers.filter((paper) => groupSelection.has(paper.id))
+    : [];
+  const paperCollections = (overview?.collections ?? []).filter((collection) =>
+    selectedPaper?.collectionIds.includes(collection.id),
+  );
+
+  function toggleGroupSelection(id: string) {
+    setGroupSelection((current) => {
+      if (!current) return current;
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function handleFolderImported(
+    result: PaperFolderImportResult,
+    collectionId: string | null,
+  ) {
+    if (!result.firstPaperId) return;
+    setGroupSelection(null);
+    setGroupNotice('');
+    setSearchQuery('');
+    setStatusFilter('all');
+    setActiveTag(null);
+    setActiveCollectionId(collectionId);
+    setSelectedPaperId(result.firstPaperId);
+    setCompactPane('list');
+    void loadOverview();
+    if (
+      !searchQuery.trim() &&
+      statusFilter === 'all' &&
+      !activeTag &&
+      activeCollectionId === collectionId
+    ) {
+      void latestListLoad.current(true);
+    }
+  }
   const pdfBusy = Boolean(
     selectedPaper && busyPdfIds.includes(selectedPaper.id),
   );
@@ -1281,6 +1332,14 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
             <button
               type="button"
               className="lit-btn"
+              onClick={() => setOrganization({ kind: 'import' })}
+            >
+              导入 PDF
+            </button>
+
+            <button
+              type="button"
+              className="lit-btn"
               onClick={() => setShowBibtexModal(true)}
             >
               导入 BibTeX
@@ -1303,6 +1362,59 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
               新建条目
             </button>
           </div>
+        </div>
+
+        <div className="lit-group-bar">
+          {groupSelection ? (
+            <>
+              <button
+                className="lit-btn"
+                type="button"
+                disabled={papers.length === 0}
+                onClick={() =>
+                  setGroupSelection(
+                    selectedForGroup.length === papers.length
+                      ? new Set()
+                      : new Set(papers.map((paper) => paper.id)),
+                  )
+                }
+              >
+                {papers.length > 0 && selectedForGroup.length === papers.length
+                  ? '取消全选'
+                  : '全选当前列表'}
+              </button>
+              <button
+                className="lit-btn lit-btn-primary"
+                type="button"
+                disabled={selectedForGroup.length === 0}
+                onClick={() =>
+                  setOrganization({ kind: 'group', papers: selectedForGroup })
+                }
+              >
+                为已选论文分组（{selectedForGroup.length}）
+              </button>
+              <button
+                className="lit-btn"
+                type="button"
+                onClick={() => setGroupSelection(null)}
+              >
+                退出多选
+              </button>
+            </>
+          ) : (
+            <button
+              className="lit-btn"
+              type="button"
+              disabled={papers.length === 0}
+              onClick={() => {
+                setGroupNotice('');
+                setGroupSelection(new Set());
+              }}
+            >
+              批量分组
+            </button>
+          )}
+          {groupNotice && <span role="status">{groupNotice}</span>}
         </div>
 
         {/* List Content */}
@@ -1328,8 +1440,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
             <div className="lit-empty-state">
               <span className="lit-empty-title">暂无文献记录</span>
               <span className="lit-empty-desc">
-                通过上方工具栏导入 BibTeX，或使用 DOI / arXiv
-                标识符在线检索添加条目。
+                导入本地 PDF、导入 BibTeX，或在线检索添加论文。
               </span>
             </div>
           )}
@@ -1354,13 +1465,27 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
               return (
                 <div
                   key={p.id}
-                  className={`lit-card ${isSelected ? 'is-selected' : ''}`}
+                  className={`lit-card ${isSelected ? 'is-selected' : ''} ${groupSelection?.has(p.id) ? 'is-group-selected' : ''}`}
                   onClick={() => {
+                    if (groupSelection) {
+                      toggleGroupSelection(p.id);
+                      return;
+                    }
                     setSelectedPaperId(p.id);
                     setCompactPane('detail');
                   }}
                 >
                   <div className="lit-card-row-1">
+                    {groupSelection && (
+                      <input
+                        type="checkbox"
+                        className="lit-group-checkbox"
+                        aria-label={`选择 ${p.title}`}
+                        checked={groupSelection.has(p.id)}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={() => toggleGroupSelection(p.id)}
+                      />
+                    )}
                     <span className="lit-card-title">{p.title}</span>
                     <span className="lit-citekey-badge">@{p.citeKey}</span>
                   </div>
@@ -1514,6 +1639,34 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
             )}
 
             <div className="lit-doc-title">{selectedPaper.title}</div>
+            <div className="lit-paper-collections">
+              {paperCollections.map(({ id, name }) => (
+                <button
+                  type="button"
+                  className="lit-tag-pill"
+                  key={id}
+                  onClick={() => {
+                    openLibraryList();
+                    setActiveCollectionId(id);
+                    setStatusFilter('all');
+                    setSearchQuery('');
+                    setActiveTag(null);
+                  }}
+                  title={`查看文献集 ${name}`}
+                >
+                  {name}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="lit-btn"
+                onClick={() =>
+                  setOrganization({ kind: 'group', papers: [selectedPaper] })
+                }
+              >
+                文献集…
+              </button>
+            </div>
 
             {selectedPaper.pdfPath && (
               <React.Suspense
@@ -2359,6 +2512,32 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {organization && (
+        <PaperOrganizationDialog
+          request={organization}
+          collections={overview?.collections ?? []}
+          initialCollectionId={
+            activeCollectionId ??
+            (organization.kind === 'group' && organization.papers.length === 1
+              ? (organization.papers[0].collectionIds[0] ?? null)
+              : null)
+          }
+          onClose={() => setOrganization(null)}
+          onImported={handleFolderImported}
+          onGrouped={(collection, add, changed) => {
+            setOrganization(null);
+            setGroupSelection(null);
+            setGroupNotice(
+              add
+                ? `已将 ${changed} 篇论文加入「${collection.name}」`
+                : `已从「${collection.name}」移出 ${changed} 篇论文`,
+            );
+            void loadOverview();
+            void latestListLoad.current(true);
+          }}
+        />
       )}
 
       {/* New Collection Modal */}
