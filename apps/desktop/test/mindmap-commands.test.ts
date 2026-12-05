@@ -2,7 +2,17 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Transformer } from 'markmap-lib';
 import { pluginFrontmatter, pluginSourceLines } from 'markmap-lib/plugins';
 import { errorMessage } from '../src/mindmap/app-mindmap-utils';
-import { normalizeMindmapPureTree } from '../src/library/app-tree-utils';
+import {
+  findPureNodeBySourcePath,
+  normalizeMindmapPureTree,
+  prepareMindmapTree,
+} from '../src/library/app-tree-utils';
+import {
+  matchMindmapPaths,
+  readMindmapFolds,
+  restoreMindmapFolds,
+  revealMindmapPath,
+} from '../src/mindmap/mindmap-view-state';
 import {
   applyConvertNodeToCodeBlockCommand,
   applyInsertCodeBlockCommand,
@@ -72,6 +82,134 @@ function findSourceByLabel(
 ) {
   return [...sources.entries()].find(([, src]) => src.label === label);
 }
+
+describe('mindmap view state after insertion', () => {
+  const markdown = [
+    '# C Primer Plus',
+    '## Chapter 2',
+    '### Example',
+    '#### Existing child',
+    '### Explanation',
+    '#### Notes',
+    '### Further reading',
+    '#### References',
+  ].join('\n');
+
+  function buildView(text: string) {
+    const { root, sources } = buildSources(text);
+    const prepared = prepareMindmapTree(root, sources);
+    const path = (label: string) => findSourceByLabel(sources, label)![0];
+    const node = (label: string) =>
+      findPureNodeBySourcePath(prepared.root, path(label))!;
+    return { root: prepared.root, sources, path, node };
+  }
+
+  it('keeps sibling folds and reveals the inserted child across successive updates', () => {
+    const previous = buildView(markdown);
+    previous.node('Example').payload!.fold = 1;
+    previous.node('Explanation').payload!.fold = 0;
+    previous.node('Further reading').payload!.fold = 1;
+
+    const inserted = applyMarkdownNodeCommand(
+      markdown,
+      previous.sources.get(previous.path('Example'))!,
+      'add_child',
+      'New child',
+    );
+    const next = buildView(inserted.markdown);
+    const paths = matchMindmapPaths(
+      markdown,
+      previous.sources,
+      inserted.markdown,
+      next.sources,
+    );
+    expect(next.path('Explanation')).not.toBe(previous.path('Explanation'));
+    expect(paths.get(previous.path('Explanation'))).toBe(
+      next.path('Explanation'),
+    );
+    restoreMindmapFolds(next.root, readMindmapFolds(previous.root), paths);
+    expect(next.node('Example').payload?.fold).toBe(1);
+    expect(revealMindmapPath(next.root, next.path('New child'))).toBe(true);
+    expect(next.node('Example').payload?.fold).toBe(0);
+    expect(next.node('Explanation').payload?.fold).toBe(0);
+    expect(next.node('Further reading').payload?.fold).toBe(1);
+
+    const code = applyInsertCodeBlockCommand(
+      inserted.markdown,
+      next.sources.get(next.path('New child'))!,
+      { language: 'c', code: 'int main(void) { return 0; }' },
+    );
+    const withCode = buildView(code.markdown);
+    const codePaths = matchMindmapPaths(
+      inserted.markdown,
+      next.sources,
+      code.markdown,
+      withCode.sources,
+    );
+    restoreMindmapFolds(withCode.root, readMindmapFolds(next.root), codePaths);
+    const codePath = findSourcePathForLine(code.lineIndex, withCode.sources)!;
+    expect(codePath.startsWith(`${withCode.path('New child')}.`)).toBe(true);
+    expect(revealMindmapPath(withCode.root, codePath)).toBe(true);
+    expect(withCode.node('Explanation').payload?.fold).toBe(0);
+    expect(withCode.node('Further reading').payload?.fold).toBe(1);
+  });
+
+  it('matches repeated legacy labels by their source positions after insertion', () => {
+    const before =
+      '# Root\n## Target\n## Repeat\n### First\n## Repeat\n### Second';
+    const previous = buildView(before);
+    const inserted = applyMarkdownNodeCommand(
+      before,
+      previous.sources.get(previous.path('Target'))!,
+      'add_child',
+      'Inserted',
+    );
+    const next = buildView(inserted.markdown);
+    const paths = matchMindmapPaths(
+      before,
+      previous.sources,
+      inserted.markdown,
+      next.sources,
+    );
+    const repeatedPaths = (sources: typeof next.sources) =>
+      [...sources]
+        .filter(([, source]) => source.label === 'Repeat')
+        .map(([path]) => path);
+    expect(
+      repeatedPaths(previous.sources).map((path) => paths.get(path)),
+    ).toEqual(repeatedPaths(next.sources));
+  });
+
+  it('keeps a nested fold when editing one of two legacy branches with the same title', () => {
+    const before = [
+      '# Root',
+      '## Repeat',
+      '### Keep folded',
+      '#### Hidden detail',
+      '## Repeat',
+      '### Other detail',
+    ].join('\n');
+    const previous = buildView(before);
+    previous.node('Keep folded').payload!.fold = 1;
+    const inserted = applyMarkdownNodeCommand(
+      before,
+      previous.sources.get(previous.path('Repeat'))!,
+      'add_child',
+      'Added branch',
+    );
+    const next = buildView(inserted.markdown);
+    const paths = matchMindmapPaths(
+      before,
+      previous.sources,
+      inserted.markdown,
+      next.sources,
+    );
+    expect(paths.get(previous.path('Repeat'))).toBe(next.path('Repeat'));
+    restoreMindmapFolds(next.root, readMindmapFolds(previous.root), paths);
+    expect(revealMindmapPath(next.root, next.path('Added branch'))).toBe(true);
+    expect(next.node('Keep folded').payload?.fold).toBe(1);
+  });
+});
 
 describe('mindmap deep hierarchy & node commands', () => {
   it('surfaces Error.message in errorMessage instead of dropping to fallback', () => {

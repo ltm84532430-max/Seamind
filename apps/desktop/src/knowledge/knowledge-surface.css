@@ -206,6 +206,20 @@
   --col-source: minmax(300px, 29%);
   grid-template-rows: 36px minmax(0, 1fr);
 }
+.app-shell.is-universal-split
+  > .workspace.is-knowledge-map.is-split-pane-secondary {
+  --col-library: 0px;
+}
+.app-shell.is-universal-split
+  > .workspace.is-knowledge-map.is-split-pane-secondary:not(
+    .is-source-collapsed
+  ) {
+  --col-source: min(240px, 32%);
+}
+.app-shell.is-universal-split
+  > .workspace.is-knowledge-map.is-split-pane-secondary:not(.is-ai-collapsed) {
+  --col-ai: min(240px, 30%);
+}
 .app-shell.is-knowledge-surface
   .workspace.is-knowledge-map.is-source-collapsed {
   --col-source: 42px;

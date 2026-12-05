@@ -78,6 +78,7 @@ declare module 'markmap-view' {
     setData(
       data?: PureNode | null,
       options?: Record<string, unknown>,
+      viewport?: { anchor?: { from: string; to: string }; revealPath?: string },
     ): Promise<void>;
     setOptions(options?: Record<string, unknown>): void;
     renderData(originData?: any): Promise<void>;

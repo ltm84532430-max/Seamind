@@ -82,4 +82,9 @@ export interface IPadding {
   bottom: number;
 }
 
+export interface IMarkmapViewportUpdate {
+  anchor?: { from: string; to: string };
+  revealPath?: string;
+}
+
 export type ID3SVGElement = d3.Selection<SVGElement, INode, HTMLElement, INode>;

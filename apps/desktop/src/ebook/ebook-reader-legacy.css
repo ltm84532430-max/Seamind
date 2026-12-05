@@ -781,6 +781,7 @@
 .epub-reader-main {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   container: reader-page / inline-size;
   min-width: 0;
@@ -856,6 +857,7 @@
   background: var(--panel);
 }
 .epub-reader-footer .reader-pixel-progress-wrap {
+  flex: 1 1 0;
   min-width: 36px;
   max-width: none;
 }
@@ -925,6 +927,27 @@
     gap: 4px;
     padding-right: 6px;
     padding-left: 6px;
+  }
+}
+@container reader-page (max-width: 300px) {
+  .epub-reader-main > .epub-reader-footer {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: 28px 30px;
+    height: 60px;
+    row-gap: 0;
+  }
+  .epub-reader-footer .reader-pixel-progress-wrap {
+    min-width: 0;
+  }
+  .epub-reader-footer-divider {
+    display: none;
+  }
+  .epub-reader-footer-action {
+    justify-self: center;
+  }
+  .epub-reader-main.has-footer .epub-reader-chapter {
+    bottom: 70px;
   }
 }
 .epub-reader[data-theme='dark'] {

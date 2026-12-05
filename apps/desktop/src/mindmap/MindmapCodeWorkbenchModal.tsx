@@ -1000,6 +1000,15 @@ export function MindmapCodeInsertDialog({
   const [autoDetected, setAutoDetected] = useState(true);
   const [title, setTitle] = useState('');
   const [code, setCode] = useState('');
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const codeInputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    codeInputRef.current?.focus();
+    return () => dialog?.close();
+  }, []);
 
   const handleCodeChange = (next: string) => {
     setCode(next);
@@ -1015,9 +1024,16 @@ export function MindmapCodeInsertDialog({
   };
 
   const dialog = (
-    <div
-      className="settings-backdrop"
+    <dialog
+      ref={dialogRef}
+      className="settings-backdrop mm-code-insert-backdrop"
       data-theme={theme}
+      aria-labelledby="mm-code-insert-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        onCancel();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onCancel();
       }}
@@ -1029,7 +1045,7 @@ export function MindmapCodeInsertDialog({
         <div className="settings-heading">
           <div>
             <span className="pane-kicker">CODE BLOCK</span>
-            <h2>插入可运行代码块</h2>
+            <h2 id="mm-code-insert-title">插入可运行代码块</h2>
           </div>
           <button
             type="button"
@@ -1081,9 +1097,9 @@ export function MindmapCodeInsertDialog({
         <label className="settings-field">
           代码内容
           <textarea
+            ref={codeInputRef}
             className="mm-code-insert-textarea"
             rows={10}
-            autoFocus
             spellCheck={false}
             value={code}
             onChange={(e) => handleCodeChange(e.target.value)}
@@ -1117,7 +1133,7 @@ export function MindmapCodeInsertDialog({
           </button>
         </div>
       </form>
-    </div>
+    </dialog>
   );
 
   return createPortal(dialog, document.body);

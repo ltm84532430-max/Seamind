@@ -35,6 +35,7 @@ import {
   type TranscriptKnowledgeExportPayload,
   type TranscriptKnowledgeExportResult,
 } from './transcript/index';
+import { findActiveCueIndex } from './transcript/timing';
 
 /** The video being played, the list it came from and where it starts. */
 export interface Watching {
@@ -569,7 +570,7 @@ export default function WatchView({
     (offset: -1 | 1) => {
       if (!cues.length || !handle) return;
       const cur = progressRef.current?.seconds ?? currentTime;
-      const idx = cues.findIndex((c) => cur >= c.start && cur <= c.end + 0.35);
+      const idx = findActiveCueIndex(cues, cur);
       let targetIdx = idx;
       if (idx === -1) {
         if (offset === 1) {
@@ -614,7 +615,7 @@ export default function WatchView({
         return;
       }
       const cur = progressRef.current?.seconds ?? currentTime;
-      const active = cues.find((c) => cur >= c.start && cur <= c.end + 0.35);
+      const active = cues[findActiveCueIndex(cues, cur)];
       if (active) {
         setLoopingCue(active);
         host.notify(`已开启单句循环: ${active.text.slice(0, 32)}...`);

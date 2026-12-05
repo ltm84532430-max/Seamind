@@ -22,6 +22,7 @@ import {
   type TranscriptStageProgress,
 } from './refiner';
 import { parseVttOrSrt } from './parser';
+import { findActiveCueIndex } from './timing';
 import type {
   TranscriptCue,
   TranscriptTrack,
@@ -258,14 +259,10 @@ export default function TranscriptPanel({
     onCuesLoaded,
   ]);
 
-  // Find active cue based on currentTime
-  const activeCue = useMemo(() => {
-    if (!cues.length) return null;
-    return (
-      cues.find((c) => currentTime >= c.start && currentTime <= c.end + 0.3) ??
-      null
-    );
-  }, [cues, currentTime]);
+  const activeCue = useMemo(
+    () => cues[findActiveCueIndex(cues, currentTime)] ?? null,
+    [cues, currentTime],
+  );
 
   // Auto-scroll to active cue smoothly
   useEffect(() => {
@@ -280,12 +277,16 @@ export default function TranscriptPanel({
     const element = activeElementRef.current;
 
     const containerTop = container.scrollTop;
-    const containerBottom = containerTop + container.clientHeight;
+    const containerHeight = container.clientHeight;
+    const containerBottom = containerTop + containerHeight;
     const elemTop = element.offsetTop;
     const elemBottom = elemTop + element.offsetHeight;
 
     if (elemTop < containerTop + 40 || elemBottom > containerBottom - 40) {
-      element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      container.scrollTo({
+        top: elemTop - (containerHeight - element.offsetHeight) / 2,
+        behavior: 'smooth',
+      });
     }
   }, [activeCue, autoScroll]);
 

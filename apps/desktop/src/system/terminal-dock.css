@@ -386,6 +386,33 @@
   }
 }
 
+@media (max-width: 1100px) {
+  .app-shell.is-reader-split.is-terminal-open:not(.is-reader-knowledge) {
+    --reader-terminal-stack-height: min(var(--terminal-height, 280px), 42%);
+    grid-template-rows:
+      52px
+      minmax(
+        0,
+        calc(
+          (100% - 89px - var(--reader-terminal-stack-height)) *
+            var(--reader-split-narrow-ratio, 0.42)
+        )
+      )
+      8px
+      minmax(0, 1fr)
+      var(--reader-terminal-stack-height)
+      29px;
+  }
+  .app-shell.is-reader-split.is-terminal-open:not(.is-reader-knowledge)
+    > .seamind-terminal-drawer {
+    grid-row: 5;
+  }
+  .app-shell.is-reader-split.is-terminal-open:not(.is-reader-knowledge)
+    > .statusbar {
+    grid-row: 6;
+  }
+}
+
 /* Reader-side CLI keeps the same PTY mounted while the dock moves. */
 .app-shell.is-terminal-right {
   grid-template-columns: minmax(0, 1fr) 3px minmax(

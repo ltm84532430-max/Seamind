@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { findActiveCueIndex } from './timing';
 import type { TranscriptCue } from './types';
 
 export interface SubtitleOverlayProps {
@@ -12,13 +13,10 @@ export default function SubtitleOverlay({
   currentTime,
   visible = true,
 }: SubtitleOverlayProps) {
-  const activeCue = useMemo(() => {
-    if (!visible || !cues.length) return null;
-    return (
-      cues.find((c) => currentTime >= c.start && currentTime <= c.end + 0.3) ??
-      null
-    );
-  }, [cues, currentTime, visible]);
+  const activeCue = useMemo(
+    () => (visible ? cues[findActiveCueIndex(cues, currentTime)] : null),
+    [cues, currentTime, visible],
+  );
 
   if (!visible || !activeCue) return null;
 

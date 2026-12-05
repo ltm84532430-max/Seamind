@@ -237,7 +237,7 @@
   grid-row: 2;
   --row-terminal: 0px;
   min-width: 0;
-  grid-template-columns: minmax(240px, 0.78fr) minmax(0, 1fr) !important;
+  grid-template-columns: minmax(min(240px, 44%), 0.78fr) minmax(0, 1fr) !important;
   grid-template-rows: minmax(0, 1fr) !important;
 }
 .app-shell.is-reader-split > .workspace.is-source-collapsed {
@@ -383,10 +383,6 @@
 .app-shell.is-universal-split > .is-split-pane-secondary .player-sidebar,
 .app-shell.is-universal-split > .is-split-pane-secondary .epub-reader-sidebar {
   display: none !important;
-}
-
-.app-shell.is-universal-split > .workspace.is-split-pane-secondary {
-  --col-library: 0px;
 }
 
 .app-shell.is-universal-split
@@ -611,7 +607,10 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows:
       52px
-      minmax(180px, var(--reader-split-narrow-size, 42%))
+      minmax(
+        180px,
+        calc((100% - 89px) * var(--reader-split-narrow-ratio, 0.42))
+      )
       8px
       minmax(180px, 1fr)
       29px;
@@ -625,6 +624,14 @@
   .app-shell.is-reader-split > .reader-split-divider {
     grid-column: 1;
     grid-row: 3;
+    cursor: row-resize;
+  }
+  .app-shell.is-reader-split > .reader-mindmap-divider {
+    width: auto;
+    min-width: 0;
+  }
+  .app-shell.is-reader-split > .reader-mindmap-divider::before {
+    inset: 0;
     cursor: row-resize;
   }
   .app-shell.is-reader-split > .reader-split-divider::after {

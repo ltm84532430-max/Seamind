@@ -26,6 +26,7 @@ import {
   ID3SVGElement,
   IMarkmapOptions,
   IMarkmapState,
+  IMarkmapViewportUpdate,
   IPadding,
 } from './types';
 import { childSelector, simpleHash } from './util';
@@ -135,20 +136,33 @@ function getLinkEndpoints(
   target: INode,
   lineWidth: IMarkmapOptions['lineWidth'],
   linkAnchor: IMarkmapOptions['linkAnchor'],
+  paddingX: number,
 ): LinkEndpoints {
   const sourceRect = source.state.rect;
   const targetRect = target.state.rect;
   const targetIsLeft = targetRect.x < sourceRect.x;
   return {
     source: [
-      targetIsLeft ? sourceRect.x : sourceRect.x + sourceRect.width,
+      getNodeLinkX(source, sourceRect, targetIsLeft, linkAnchor, paddingX),
       getNodeLinkY(source, sourceRect, lineWidth, linkAnchor),
     ],
     target: [
-      targetIsLeft ? targetRect.x + targetRect.width : targetRect.x,
+      getNodeLinkX(target, targetRect, !targetIsLeft, linkAnchor, paddingX),
       getNodeLinkY(target, targetRect, lineWidth, linkAnchor),
     ],
   };
+}
+
+function getNodeLinkX(
+  node: INode,
+  rect: { x: number; width: number },
+  left: boolean,
+  linkAnchor: IMarkmapOptions['linkAnchor'],
+  paddingX: number,
+) {
+  const inset =
+    linkAnchor?.(node) === 'center' ? Math.min(paddingX, rect.width / 2) : 0;
+  return rect.x + (left ? inset : rect.width - inset);
 }
 
 function getNodeLinkY(
@@ -332,7 +346,7 @@ export class Markmap {
     await this.renderData(data);
   }
 
-  handleClick = (e: MouseEvent, d: INode) => {
+  handleClick = (e: MouseEvent | KeyboardEvent, d: INode) => {
     let recursive = this.options.toggleRecursively;
     if (isMacintosh ? e.metaKey : e.ctrlKey) recursive = !recursive;
     this.toggleNode(d, recursive);
@@ -578,12 +592,16 @@ export class Markmap {
     }
   }
 
-  async setData(data?: IPureNode | null, opts?: Partial<IMarkmapOptions>) {
+  async setData(
+    data?: IPureNode | null,
+    opts?: Partial<IMarkmapOptions>,
+    viewport?: IMarkmapViewportUpdate,
+  ) {
     if (opts) this.setOptions(opts);
     if (data) this.state.data = this._initializeData(data);
     if (!this.state.data) return;
     this.updateStyle();
-    await this.renderData();
+    await this.renderData(undefined, viewport);
   }
 
   async setHighlight(node?: INode | null) {
@@ -605,7 +623,7 @@ export class Markmap {
     return rect;
   }
 
-  async renderData(originData?: INode) {
+  async renderData(originData?: INode, viewport?: IMarkmapViewportUpdate) {
     const {
       paddingX,
       autoFit,
@@ -621,9 +639,10 @@ export class Markmap {
     const rootNode = this.state.data;
     if (!rootNode) return;
 
-    const anchorPath = this.viewAnchorPath;
-    const anchorPoint = anchorPath
-      ? this.captureViewAnchorPoint(anchorPath)
+    const anchorFrom = viewport ? viewport.anchor?.from : this.viewAnchorPath;
+    const anchorTo = viewport ? viewport.anchor?.to : this.viewAnchorPath;
+    const anchorPoint = anchorFrom
+      ? this.captureViewAnchorPoint(anchorFrom)
       : undefined;
 
     const nodeMap: Record<number, INode> = {};
@@ -723,12 +742,26 @@ export class Markmap {
     const mmCircleEnter = mmCircle
       .enter()
       .append('circle')
+      .attr('class', 'markmap-node-fold-toggle')
+      .attr('role', 'button')
+      .attr('tabindex', 0)
       .attr('stroke-width', 0)
       .attr('r', 0)
-      .on('click', (e, d) => this.handleClick(e, d))
+      .on('click', (event, d) => {
+        event.stopPropagation();
+        this.handleClick(event, d);
+      })
+      .on('keydown', (event: KeyboardEvent, d) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.handleClick(event, d);
+      })
       .on('mousedown', stopPropagation);
     const mmCircleMerge = mmCircleEnter
       .merge(mmCircle)
+      .attr('aria-expanded', (d) => String(!d.payload?.fold))
+      .attr('aria-label', (d) => (d.payload?.fold ? '展开分支' : '收起分支'))
       .attr('stroke', (d) => color(d))
       .attr('fill', (d) =>
         d.payload?.fold && d.children
@@ -845,7 +878,13 @@ export class Markmap {
         }
         const targetIsLeft = d.target.state.rect.x < d.source.state.rect.x;
         const sourcePoint: LinkPoint = [
-          targetIsLeft ? originRect.x : originRect.x + originRect.width,
+          getNodeLinkX(
+            d.source,
+            originRect,
+            targetIsLeft,
+            linkAnchor,
+            paddingX,
+          ),
           getNodeLinkY(d.source, originRect, lineWidth, linkAnchor),
         ];
         return renderLinkPath(
@@ -866,39 +905,45 @@ export class Markmap {
     // Note: d.state.rect is only available after relayout
     this._relayout();
 
-    if (anchorPath && anchorPoint) {
-      const anchorNode = nodes.find((node) => node.state.path === anchorPath);
-      const svgNode = this.svg.node();
-      if (anchorNode && svgNode) {
-        const currentTransform = zoomTransform(svgNode);
+    const svgNode = this.svg.node();
+    if (svgNode && (anchorPoint || viewport?.revealPath)) {
+      const currentTransform = zoomTransform(svgNode);
+      const anchorNode = nodes.find((node) => node.state.path === anchorTo);
+      let nextTransform = currentTransform;
+      if (anchorNode && anchorPoint) {
         const targetX =
           anchorNode.state.rect.x + anchorNode.state.rect.width / 2;
         const targetY =
           anchorNode.state.rect.y + anchorNode.state.rect.height / 2;
-        const nextTransform = zoomIdentity
+        nextTransform = zoomIdentity
           .translate(
             anchorPoint.x - targetX * currentTransform.k,
             anchorPoint.y - targetY * currentTransform.k,
           )
           .scale(currentTransform.k);
-        if (
-          Math.abs(nextTransform.x - currentTransform.x) > 0.5 ||
-          Math.abs(nextTransform.y - currentTransform.y) > 0.5
-        ) {
-          // Keep the selected node anchored while its layout transition runs;
-          // interpolate translation only so the user's zoom level stays fixed.
-          const startX = currentTransform.x;
-          const startY = currentTransform.y;
-          this.transition(this.svg).tween('anchor-pan', () => (progress) => {
-            const transform = zoomIdentity
-              .translate(
-                startX + (nextTransform.x - startX) * progress,
-                startY + (nextTransform.y - startY) * progress,
-              )
-              .scale(currentTransform.k);
-            this.svg.call(this.zoom.transform, transform);
-          });
-        }
+      }
+      const revealNode = nodes.find(
+        (node) => node.state.path === viewport?.revealPath,
+      );
+      if (revealNode) {
+        nextTransform = this.visibleTransform(revealNode, nextTransform);
+      }
+      if (
+        Math.abs(nextTransform.x - currentTransform.x) > 0.5 ||
+        Math.abs(nextTransform.y - currentTransform.y) > 0.5
+      ) {
+        // Move with the node layout transition and keep the user's zoom.
+        this.transition(this.svg).tween('anchor-pan', () => (progress) => {
+          const transform = zoomIdentity
+            .translate(
+              currentTransform.x +
+                (nextTransform.x - currentTransform.x) * progress,
+              currentTransform.y +
+                (nextTransform.y - currentTransform.y) * progress,
+            )
+            .scale(currentTransform.k);
+          this.svg.call(this.zoom.transform, transform);
+        });
       }
     }
 
@@ -1038,7 +1083,13 @@ export class Markmap {
         }
         const targetIsLeft = d.target.state.rect.x < d.source.state.rect.x;
         const pathTarget: LinkPoint = [
-          targetIsLeft ? targetRect.x + targetRect.width : targetRect.x,
+          getNodeLinkX(
+            d.target,
+            targetRect,
+            !targetIsLeft,
+            linkAnchor,
+            paddingX,
+          ),
           getNodeLinkY(d.target, targetRect, lineWidth, linkAnchor),
         ];
         return renderLinkPath(
@@ -1057,7 +1108,13 @@ export class Markmap {
       .attr('d', (d) => {
         const endpoints = isVertical
           ? getVerticalLinkEndpoints(d.source, d.target)
-          : getLinkEndpoints(d.source, d.target, lineWidth, linkAnchor);
+          : getLinkEndpoints(
+              d.source,
+              d.target,
+              lineWidth,
+              linkAnchor,
+              paddingX,
+            );
         return renderLinkPath(endpoints, linkShape, linkRadius, direction);
       });
 
@@ -1123,18 +1180,31 @@ export class Markmap {
    * Pan the content to make the provided node visible in the viewport.
    */
   async ensureVisible(node: INode, padding?: Partial<IPadding>) {
-    const itemData = this.findElement(node)?.data;
-    if (!itemData) return;
+    if (!this.findElement(node)) return;
+    const transform = zoomTransform(this.svg.node()!);
+    const nextTransform = this.visibleTransform(node, transform, padding);
+    if (nextTransform !== transform) {
+      return this.transition(this.svg)
+        .call(this.zoom.transform, nextTransform)
+        .end()
+        .catch(noop);
+    }
+  }
+
+  private visibleTransform(
+    node: INode,
+    transform: ReturnType<typeof zoomTransform>,
+    padding?: Partial<IPadding>,
+  ) {
     const svgNode = this.svg.node()!;
     const relRect = svgNode.getBoundingClientRect();
-    const transform = zoomTransform(svgNode);
     const [left, right] = [
-      itemData.state.rect.x,
-      itemData.state.rect.x + itemData.state.rect.width + 2,
+      node.state.rect.x,
+      node.state.rect.x + node.state.rect.width + 2,
     ].map((x) => x * transform.k + transform.x);
     const [top, bottom] = [
-      itemData.state.rect.y,
-      itemData.state.rect.y + itemData.state.rect.height,
+      node.state.rect.y,
+      node.state.rect.y + node.state.rect.height,
     ].map((y) => y * transform.k + transform.y);
     // Skip if the node includes or is included in the container.
     const pd: IPadding = {
@@ -1148,13 +1218,7 @@ export class Markmap {
     const dys = [pd.top - top, relRect.height - pd.bottom - bottom];
     const dx = dxs[0] * dxs[1] > 0 ? minBy(dxs, Math.abs) / transform.k : 0;
     const dy = dys[0] * dys[1] > 0 ? minBy(dys, Math.abs) / transform.k : 0;
-    if (dx || dy) {
-      const newTransform = transform.translate(dx, dy);
-      return this.transition(this.svg)
-        .call(this.zoom.transform, newTransform)
-        .end()
-        .catch(noop);
-    }
+    return dx || dy ? transform.translate(dx, dy) : transform;
   }
 
   /** @deprecated Use `ensureVisible` instead */

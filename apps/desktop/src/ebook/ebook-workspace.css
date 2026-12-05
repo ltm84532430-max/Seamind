@@ -1081,6 +1081,7 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
+  container: epub-pane / inline-size;
   display: flex;
   flex-direction: column;
   color: #35424a;
@@ -4469,6 +4470,38 @@
 }
 .epub-reader-study-menu-panel .resource-task-links select {
   width: 100%;
+}
+@container epub-pane (max-width: 600px) {
+  .epub-reader.is-workspace > .epub-reader-header {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 6px;
+    padding-inline: 8px;
+  }
+  .epub-reader-header-actions {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .epub-reader.is-workspace > .epub-reader-layout:not(.is-toc-closed) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, min(160px, 35%)) minmax(0, 1fr);
+  }
+  .epub-reader.is-workspace
+    > .epub-reader-layout:not(.is-toc-closed)
+    > .epub-reader-toc {
+    position: relative;
+    inset: auto;
+    width: auto;
+    overflow: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    box-shadow: none;
+  }
+  .epub-reader.is-workspace
+    > .epub-reader-layout:not(.is-toc-closed)
+    > .epub-reader-main {
+    display: grid;
+  }
 }
 .epub-reader-toc-item {
   min-height: 38px;

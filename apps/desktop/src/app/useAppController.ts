@@ -271,6 +271,12 @@ import {
   prepareMindmapTree,
 } from '../library/app-tree-utils';
 import {
+  matchMindmapPaths,
+  readMindmapFolds,
+  restoreMindmapFolds,
+  revealMindmapPath,
+} from '../mindmap/mindmap-view-state';
+import {
   createBookKnowledgeStarter,
   createChapterKnowledgeStarter,
   resolveBookChapterKnowledgeTarget,
@@ -657,6 +663,7 @@ export function useAppController() {
     activeWorkspace === 'reader' &&
     readerSplitOpen &&
     Boolean(epubReader);
+  const mindmapVisible = isWorkspaceVisible('mindmap') || readerSplitActive;
   const readerKnowledgeActive =
     !universalSplitActive &&
     activeWorkspace === 'reader' &&
@@ -685,6 +692,17 @@ export function useAppController() {
   epubReaderRef.current = epubReader;
   const epubChapterNavigationIdRef = useRef(0);
   const fullMindmapRootRef = useRef<PureNode | null>(null);
+  const renderedMindmapRef = useRef<{
+    markdown: string;
+    sources: Map<string, MarkdownNodeSource>;
+    folds: Map<string, number>;
+    data: PureNode;
+    focusPath: string | null;
+  } | null>(null);
+  const pendingMindmapRevealRef = useRef<{
+    markdown: string;
+    lineIndex: number;
+  } | null>(null);
   const pendingMindmapCenterPathRef = useRef<string | null>(null);
   const splitLayoutDragRef = useRef<'wide' | 'narrow' | null>(null);
   const appShellRef = useRef<HTMLDivElement>(null);
@@ -1354,6 +1372,10 @@ export function useAppController() {
 
   const installDraft = (next: EditorDraft) => {
     const current = draftRef.current;
+    if (!next.relativePath || current.relativePath !== next.relativePath) {
+      renderedMindmapRef.current = null;
+    }
+    pendingMindmapRevealRef.current = null;
     if (
       current.relativePath !== next.relativePath ||
       current.title !== next.title
@@ -1429,10 +1451,15 @@ export function useAppController() {
       lineIndex?: number;
       endLineIndex?: number;
       focus?: boolean;
+      revealNode?: boolean;
       title?: string;
     } = {},
   ) => {
     if (markdown === draftRef.current.markdown) return;
+    pendingMindmapRevealRef.current =
+      options.revealNode && options.lineIndex !== undefined
+        ? { markdown, lineIndex: options.lineIndex }
+        : null;
     pendingMarkdownTitleRef.current = options.title || null;
     const nextSources = syncMarkdownNodeSourcesImmediate(markdown);
     if (markdownEditorRef.current) {
@@ -1491,6 +1518,7 @@ export function useAppController() {
       applyMarkdownFromCanvas(command.markdown, {
         lineIndex: command.lineIndex,
         focus: false,
+        revealNode: operation !== 'delete',
         ...(source.lineIndex === markdownTitleLineIndex(markdown)
           ? { title: markdownTitle(command.markdown) }
           : {}),
@@ -1563,6 +1591,7 @@ export function useAppController() {
       applyMarkdownFromCanvas(command.markdown, {
         lineIndex: command.lineIndex,
         focus: false,
+        revealNode: true,
       });
       setCodeBlockInsertDialog(null);
     } catch (error) {
@@ -5935,7 +5964,7 @@ export function useAppController() {
       if (!(target instanceof Element)) return;
       if (
         target.closest(
-          '.seamind-code-panel, .seamind-mm-table-card, .seamind-mm-media-card, button, input, textarea, .cm-editor',
+          '.seamind-code-panel, .seamind-mm-table-card, .seamind-mm-media-card, .markmap-node-fold-toggle, button, input, textarea, .cm-editor',
         )
       )
         return;
@@ -6009,6 +6038,9 @@ export function useAppController() {
           editor.innerHTML = originalHtml;
           return;
         }
+        if (action === 'child' || action === 'sibling') {
+          editor.innerHTML = originalHtml;
+        }
         const activeDraft = draftRef.current;
         const titleLineIndex = markdownTitleLineIndex(activeDraft.markdown);
         try {
@@ -6027,6 +6059,7 @@ export function useAppController() {
             applyMarkdownFromCanvas(command.markdown, {
               lineIndex: command.lineIndex,
               focus: false,
+              revealNode: action === 'child' || action === 'sibling',
               ...(!action && source.lineIndex === titleLineIndex
                 ? { title: markdownTitle(command.markdown) }
                 : {}),
@@ -6245,7 +6278,10 @@ export function useAppController() {
       const nodeGroup = target.closest<SVGGElement>('g.markmap-node');
       const path = nodeGroup?.getAttribute('data-path');
       if (!nodeGroup || !path) return;
-      if (target.closest('.markmap-node-add-sibling')) return;
+      if (
+        target.closest('.markmap-node-add-sibling, .markmap-node-fold-toggle')
+      )
+        return;
       setCanvasNodeContextMenu(null);
       setActiveMapPath(path);
       const source = markdownNodeSourcesRef.current.get(path);
@@ -6434,7 +6470,7 @@ export function useAppController() {
   }, [htmlPreview]);
 
   useEffect(() => {
-    if (activeWorkspace !== 'mindmap' && !readerSplitActive) return;
+    if (!mindmapVisible) return;
     let visibilityRecoveryTimer = 0;
     const timer = window.setTimeout(async () => {
       const map = markmapRef.current;
@@ -6482,29 +6518,59 @@ export function useAppController() {
         rootWithNoteCards,
         nextMarkdownNodeSources,
       );
+      const previous = renderedMindmapRef.current;
+      const paths = previous
+        ? matchMindmapPaths(
+            previous.markdown,
+            previous.sources,
+            editorDraft.markdown,
+            nextMarkdownNodeSources,
+          )
+        : new Map<string, string>();
+      // Some documents have a generated title without a Markdown source line.
+      if (
+        previous &&
+        !previous.sources.has('1') &&
+        !nextMarkdownNodeSources.has('1')
+      ) {
+        paths.set('1', '1');
+      }
+      const focusPath =
+        focusedMapPath && previous && previous.markdown !== editorDraft.markdown
+          ? (paths.get(focusedMapPath) ?? null)
+          : focusedMapPath;
+      if (previous) {
+        readMindmapFolds(previous.data, previous.folds);
+        restoreMindmapFolds(prepared.root, previous.folds, paths);
+      }
+      const pendingReveal = pendingMindmapRevealRef.current;
+      const revealPath =
+        pendingReveal?.markdown === editorDraft.markdown
+          ? (findSourcePathForLine(
+              pendingReveal.lineIndex,
+              nextMarkdownNodeSources,
+            ) ?? undefined)
+          : undefined;
       fullMindmapRootRef.current = prepared.root;
       setMindmapNavigationTree(prepared.navigation);
-      let visibleRoot = prepared.root;
-      if (focusedMapPath) {
-        const branch = findPureNodeBySourcePath(prepared.root, focusedMapPath);
-        if (branch) visibleRoot = branch;
-        else setFocusedMapPath(null);
-      }
+      const branch =
+        focusPath && findPureNodeBySourcePath(prepared.root, focusPath);
+      const resolvedFocusPath = branch ? focusPath : null;
       const bookMapSplit =
         readerSplitActive && editorDraft.mapType === '电子书导图';
-      const renderedRoot = clonePureNode(visibleRoot);
-      if (bookMapSplit && !focusedMapPath) {
+      if (bookMapSplit && !previous && !resolvedFocusPath) {
         const activeChapter = normalizeMindmapText(
           currentEpubChapter?.chapterHierarchy[0] ||
             currentEpubChapter?.chapterLabel ||
             '',
         );
-        const activeIndex = prepared.navigation.children.findIndex(
+        const chapterIndex = prepared.navigation.children.findIndex(
           (chapter) =>
             activeChapter &&
             normalizeMindmapText(chapter.label) === activeChapter,
         );
-        renderedRoot.children.forEach((chapter, index) => {
+        const activeIndex = Math.max(0, chapterIndex);
+        prepared.root.children.forEach((chapter, index) => {
           chapter.payload = {
             ...chapter.payload,
             fold: index === activeIndex ? 0 : 1,
@@ -6516,15 +6582,52 @@ export function useAppController() {
           }
         });
       }
-      await map.setData(renderedRoot, {
-        initialExpandLevel: bookMapSplit && focusedMapPath ? 2 : -1,
-      });
+      if (revealPath) revealMindmapPath(prepared.root, revealPath);
+      const renderedRoot = clonePureNode(branch || prepared.root);
+      if (
+        branch &&
+        resolvedFocusPath !== (paths.get(previous?.focusPath ?? '') ?? null)
+      ) {
+        renderedRoot.payload = { ...renderedRoot.payload, fold: 0 };
+      }
+      const oldPaths = new Map([...paths].map(([from, to]) => [to, from]));
+      let anchorTo = revealPath
+        ? revealPath.slice(0, revealPath.lastIndexOf('.'))
+        : (activeMapPath ?? '');
+      while (anchorTo && !oldPaths.has(anchorTo)) {
+        anchorTo = anchorTo.slice(0, Math.max(0, anchorTo.lastIndexOf('.')));
+      }
+      const anchorFrom = oldPaths.get(anchorTo);
+      const dataUpdate = map.setData(
+        renderedRoot,
+        { initialExpandLevel: -1 },
+        previous && !pendingInitialFitRef.current
+          ? {
+              anchor: anchorFrom
+                ? { from: anchorFrom, to: anchorTo }
+                : undefined,
+              revealPath,
+            }
+          : undefined,
+      );
+      renderedMindmapRef.current = {
+        markdown: editorDraft.markdown,
+        sources: nextMarkdownNodeSources,
+        folds: readMindmapFolds(prepared.root),
+        data: map.state?.data ?? renderedRoot,
+        focusPath: resolvedFocusPath,
+      };
+      await dataUpdate;
       if (codeBlocksAbort.signal.aborted) return;
       markdownNodeSourcesMarkdownRef.current = editorDraft.markdown;
       markdownNodeSourcesRef.current = nextMarkdownNodeSources;
       const selection = markdownEditorRef.current?.getSelection();
       const pendingCenterPath = pendingMindmapCenterPathRef.current;
-      if (pendingCenterPath) {
+      if (revealPath && pendingMindmapRevealRef.current === pendingReveal) {
+        pendingMindmapRevealRef.current = null;
+        pendingMindmapCenterPathRef.current = null;
+        setActiveMapPath(revealPath);
+      } else if (pendingCenterPath) {
         pendingMindmapCenterPathRef.current = null;
         setActiveMapPath(pendingCenterPath);
         window.requestAnimationFrame(() => {
@@ -6538,7 +6641,7 @@ export function useAppController() {
           )?.__data__;
           if (datum) void (map as CenterableMarkmap).centerNode(datum);
         });
-      } else if (selection && !focusedMapPath)
+      } else if (selection && !resolvedFocusPath)
         setActiveMapPath(
           findSourcePathForLine(
             selection.lineIndex,
@@ -6581,15 +6684,24 @@ export function useAppController() {
           documentRelativePath: editorDraft.relativePath ?? undefined,
         },
       );
-      if (codeBlocksAbort.signal.aborted) cleanupCodeBlocks();
-      else codeBlocksCleanupRef.current = cleanupCodeBlocks;
+      if (codeBlocksAbort.signal.aborted) {
+        cleanupCodeBlocks();
+        return;
+      }
+      codeBlocksCleanupRef.current = cleanupCodeBlocks;
       if (embedding && !embeddingApplied.value) setHtmlCanvasEmbed(null);
+      if (resolvedFocusPath !== focusedMapPath) {
+        setFocusedMapPath(resolvedFocusPath);
+      }
       if (pendingInitialFitRef.current) {
         // Let the debounced ResizeObserver measure hydrated node content first.
         await new Promise<void>((resolve) => window.setTimeout(resolve, 120));
         if (!codeBlocksAbort.signal.aborted && pendingInitialFitRef.current) {
           pendingInitialFitRef.current = false;
-          await map.fit();
+          // The previous render may have measured the canvas before the
+          // reader split made it visible.
+          await map.setData(undefined, undefined, {});
+          if (!codeBlocksAbort.signal.aborted) await map.fit();
         }
       }
       visibilityRecoveryTimer = window.setTimeout(() => {
@@ -6609,8 +6721,8 @@ export function useAppController() {
           );
         });
         if (!nodes.length) {
-          void map.setData(clonePureNode(renderedRoot)).then(() => map.fit());
-        } else if (!hasVisibleNode) {
+          void map.setData();
+        } else if (!hasVisibleNode && !previous) {
           void map.fit();
         }
       }, 260);
@@ -6624,12 +6736,12 @@ export function useAppController() {
       codeBlocksCleanupRef.current = null;
     };
   }, [
-    activeWorkspace,
     editorDraft.markdown,
     editorDraft.mapType,
     editorDraft.relativePath,
     focusedMapPath,
     htmlCanvasEmbed,
+    mindmapVisible,
     readerSplitActive,
     theme,
     transformer,
@@ -6918,10 +7030,14 @@ export function useAppController() {
       setReaderSplitLayout((current) => ({ ...current, wideRatio: ratio }));
       return;
     }
-    const available = Math.max(1, bounds.height - 36 - 29 - 8);
+    const terminalHeight =
+      appShellRef.current
+        ?.querySelector(':scope > .seamind-terminal-drawer')
+        ?.getBoundingClientRect().height ?? 0;
+    const available = Math.max(1, bounds.height - 52 - 29 - 8 - terminalHeight);
     const ratio = Math.min(
       0.65,
-      Math.max(0.25, (event.clientY - bounds.top - 36) / available),
+      Math.max(0.25, (event.clientY - bounds.top - 52) / available),
     );
     setReaderSplitLayout((current) => ({ ...current, narrowRatio: ratio }));
   };
@@ -6990,7 +7106,7 @@ export function useAppController() {
 
   const readerSplitStyle = {
     '--reader-split-wide-ratio': String(readerSplitLayout.wideRatio),
-    '--reader-split-narrow-size': `${readerSplitLayout.narrowRatio * 100}%`,
+    '--reader-split-narrow-ratio': String(readerSplitLayout.narrowRatio),
     '--reader-knowledge-wide-ratio': String(readerKnowledgeRatio),
     '--reader-galaxy-wide-ratio': String(readerGalaxyRatio),
     '--universal-split-ratio': String(universalSplitRatio),

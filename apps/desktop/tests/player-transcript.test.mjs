@@ -8,6 +8,21 @@ import {
   parseYouTubeTimedTextList,
   extractCaptionTracksFromHtml,
 } from '../src/player/transcript/parser.ts';
+import { findActiveCueIndex } from '../src/player/transcript/timing.ts';
+
+test('the latest cue becomes active at its exact start even if cues overlap', () => {
+  const cues = [
+    { id: 'a', start: 38.25, end: 43.3, text: 'Earlier caption.' },
+    { id: 'b', start: 43, end: 44.75, text: 'Next caption.' },
+    { id: 'c', start: 44.85, end: 46, text: 'After a short gap.' },
+  ];
+  assert.equal(findActiveCueIndex(cues, 38.24), -1);
+  assert.equal(findActiveCueIndex(cues, 42.99), 0);
+  assert.equal(findActiveCueIndex(cues, 43), 1);
+  assert.equal(findActiveCueIndex(cues, 44.8), 1);
+  assert.equal(findActiveCueIndex(cues, 44.85), 2);
+  assert.equal(findActiveCueIndex(cues, 46.35), -1);
+});
 
 test('parseYouTubeJson3 parses events correctly', () => {
   const json3 = {
@@ -116,4 +131,3 @@ test('extractCaptionTracksFromHtml extracts tracks from watch page HTML', () => 
   assert.equal(tracks[0].isTranslatable, true);
   assert.ok(tracks[0].baseUrl.includes('api/timedtext'));
 });
-
