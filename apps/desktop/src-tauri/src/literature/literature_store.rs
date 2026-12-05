@@ -579,7 +579,9 @@ pub fn list_papers(conn: &Connection, filter: &PaperFilter) -> Result<Vec<PaperI
         "SELECT p.id, p.cite_key, p.entry_type, p.title, p.authors, p.year, p.venue, p.volume,
                 p.number, p.pages, p.publisher, p.doi, p.url, p.arxiv_id, p.abstract, p.keywords,
                 p.pdf_path, p.pdf_sha256, p.read_status, p.rating, p.notes, p.bibtex,
-                p.created_at, p.updated_at
+                p.created_at, p.updated_at,
+                (SELECT json_group_array(collection_id)
+                 FROM paper_collection_items WHERE paper_id = p.id)
          FROM papers p ",
     );
 
@@ -659,6 +661,7 @@ pub fn list_papers(conn: &Connection, filter: &PaperFilter) -> Result<Vec<PaperI
         .query_map(params_slice.as_slice(), |row| {
             let authors_json: String = row.get(4)?;
             let keywords_json: String = row.get(15)?;
+            let collection_ids_json: String = row.get(24)?;
             let authors: Vec<String> = serde_json::from_str(&authors_json).unwrap_or_default();
             let keywords: Vec<String> = serde_json::from_str(&keywords_json).unwrap_or_default();
 
@@ -685,7 +688,7 @@ pub fn list_papers(conn: &Connection, filter: &PaperFilter) -> Result<Vec<PaperI
                 rating: row.get(19)?,
                 notes: row.get(20)?,
                 bibtex: row.get(21)?,
-                collection_ids: Vec::new(),
+                collection_ids: serde_json::from_str(&collection_ids_json).unwrap_or_default(),
                 created_at: row.get(22)?,
                 updated_at: row.get(23)?,
             })

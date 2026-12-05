@@ -39,6 +39,7 @@ import {
   useSidebarCollapseShortcut,
   WorkspaceSidebarRail,
 } from '../components/WorkspaceSidebarRail';
+import { WorkspaceMenu } from '../components/WorkspaceMenu';
 import './literature-workspace.css';
 
 const PaperPdfReader = React.lazy(() => import('./PaperPdfReader'));
@@ -150,6 +151,41 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     null,
   );
   const [groupNotice, setGroupNotice] = useState('');
+  const groupModeButton = useRef<HTMLButtonElement>(null);
+  const groupActionButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!groupNotice) return;
+    const timeout = window.setTimeout(() => setGroupNotice(''), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [groupNotice]);
+
+  const selectingPapers = groupSelection !== null;
+  useEffect(() => {
+    if (
+      !selectingPapers ||
+      organization ||
+      showNewCollectionModal ||
+      readerPaper
+    )
+      return;
+    const exitSelection = (event: KeyboardEvent) => {
+      const button = groupModeButton.current;
+      const focus = document.activeElement;
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        !button?.getClientRects().length ||
+        (focus !== document.body && !button.closest('main')?.contains(focus))
+      )
+        return;
+      event.preventDefault();
+      setGroupSelection(null);
+      button.focus();
+    };
+    window.addEventListener('keydown', exitSelection);
+    return () => window.removeEventListener('keydown', exitSelection);
+  }, [organization, readerPaper, selectingPapers, showNewCollectionModal]);
 
   // Fetch modal state
   const [fetchType, setFetchType] = useState<'doi' | 'arxiv'>('doi');
@@ -260,6 +296,8 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   const selectedForGroup = groupSelection
     ? papers.filter((paper) => groupSelection.has(paper.id))
     : [];
+  const allPapersSelected =
+    papers.length > 0 && selectedForGroup.length === papers.length;
   const paperCollections = (overview?.collections ?? []).filter((collection) =>
     selectedPaper?.collectionIds.includes(collection.id),
   );
@@ -655,6 +693,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
         ?.querySelector('.lit-discovery-rail-text')
         ?.closest('button') ??
       null;
+    setGroupSelection(null);
     setExploring(true);
   };
 
@@ -676,6 +715,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
   };
 
   const openLibraryList = () => {
+    setGroupSelection(null);
     if (!exploring) return;
     setExploring(false);
     setCompactPane('list');
@@ -1291,130 +1331,138 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
               placeholder="搜索文献库的标题、作者或期刊"
               aria-label="搜索本地文献库"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(event) => {
+                setSearchQuery(event.target.value);
+                if (groupSelection) setGroupSelection(new Set());
+              }}
             />
           </div>
 
           <div className="lit-toolbar-actions">
+            {groupSelection ? (
+              <>
+                <span className="lit-selection-count" role="status">
+                  已选 {selectedForGroup.length} 篇
+                </span>
+                <button
+                  className="lit-btn"
+                  type="button"
+                  disabled={loading || papers.length === 0}
+                  title="选择当前列表中的全部论文"
+                  onClick={() =>
+                    setGroupSelection(
+                      allPapersSelected
+                        ? new Set()
+                        : new Set(papers.map((paper) => paper.id)),
+                    )
+                  }
+                >
+                  {allPapersSelected ? '取消全选' : '全选'}
+                </button>
+                <button
+                  ref={groupActionButton}
+                  className="lit-btn lit-btn-primary"
+                  type="button"
+                  disabled={loading || selectedForGroup.length === 0}
+                  onClick={() =>
+                    setOrganization({ kind: 'group', papers: selectedForGroup })
+                  }
+                >
+                  管理文献集…
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="lit-btn"
+                  data-paper-discovery-entry="toolbar"
+                  onClick={(event) => openExploration(event.currentTarget)}
+                >
+                  AI 论文探索
+                </button>
+                <select
+                  className="lit-select"
+                  aria-label="文献排序"
+                  value={sortBy}
+                  onChange={(event) =>
+                    setSortBy(event.target.value as typeof sortBy)
+                  }
+                >
+                  <option value="updatedAt">按更新时间</option>
+                  <option value="year">按发表年份</option>
+                  <option value="title">按标题排序</option>
+                  <option value="rating">按评分排序</option>
+                </select>
+              </>
+            )}
             <button
+              ref={groupModeButton}
               type="button"
               className="lit-btn"
-              data-paper-discovery-entry="toolbar"
-              onClick={(event) => openExploration(event.currentTarget)}
-            >
-              AI 论文探索
-            </button>
-            <select
-              className="lit-select"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-            >
-              <option value="updatedAt">按更新时间</option>
-              <option value="year">按发表年份</option>
-              <option value="title">按标题排序</option>
-              <option value="rating">按评分排序</option>
-            </select>
-
-            <button
-              type="button"
-              className="lit-btn lit-btn-primary"
-              onClick={() => {
-                setFetchMode('identifier');
-                setShowFetchModal(true);
-                setFetchedPreview(null);
-                setFetchError(null);
-                setFetchInput('');
-              }}
-            >
-              DOI / arXiv 检索
-            </button>
-
-            <button
-              type="button"
-              className="lit-btn"
-              onClick={() => setOrganization({ kind: 'import' })}
-            >
-              导入 PDF
-            </button>
-
-            <button
-              type="button"
-              className="lit-btn"
-              onClick={() => setShowBibtexModal(true)}
-            >
-              导入 BibTeX
-            </button>
-
-            <button
-              type="button"
-              className="lit-btn"
-              onClick={() => {
-                setEditingPaper({
-                  title: '',
-                  authors: [],
-                  entryType: 'article',
-                  readStatus: 'unread',
-                  rating: 0,
-                });
-                setShowEditModal(true);
-              }}
-            >
-              新建条目
-            </button>
-          </div>
-        </div>
-
-        <div className="lit-group-bar">
-          {groupSelection ? (
-            <>
-              <button
-                className="lit-btn"
-                type="button"
-                disabled={papers.length === 0}
-                onClick={() =>
-                  setGroupSelection(
-                    selectedForGroup.length === papers.length
-                      ? new Set()
-                      : new Set(papers.map((paper) => paper.id)),
-                  )
-                }
-              >
-                {papers.length > 0 && selectedForGroup.length === papers.length
-                  ? '取消全选'
-                  : '全选当前列表'}
-              </button>
-              <button
-                className="lit-btn lit-btn-primary"
-                type="button"
-                disabled={selectedForGroup.length === 0}
-                onClick={() =>
-                  setOrganization({ kind: 'group', papers: selectedForGroup })
-                }
-              >
-                为已选论文分组（{selectedForGroup.length}）
-              </button>
-              <button
-                className="lit-btn"
-                type="button"
-                onClick={() => setGroupSelection(null)}
-              >
-                退出多选
-              </button>
-            </>
-          ) : (
-            <button
-              className="lit-btn"
-              type="button"
-              disabled={papers.length === 0}
+              disabled={!groupSelection && (loading || papers.length === 0)}
+              title={
+                groupSelection ? '退出多选（Esc）' : '多选论文并管理文献集'
+              }
               onClick={() => {
                 setGroupNotice('');
-                setGroupSelection(new Set());
+                setGroupSelection(groupSelection ? null : new Set());
               }}
             >
-              批量分组
+              {groupSelection ? '退出多选' : '多选'}
             </button>
-          )}
-          {groupNotice && <span role="status">{groupNotice}</span>}
+            {!groupSelection && (
+              <WorkspaceMenu
+                label="添加文献"
+                trigger="添加文献"
+                panelClassName="lit-add-paper-menu"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setFetchMode('identifier');
+                    setShowFetchModal(true);
+                    setFetchedPreview(null);
+                    setFetchError(null);
+                    setFetchInput('');
+                  }}
+                >
+                  DOI / arXiv 检索
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setOrganization({ kind: 'import' })}
+                >
+                  导入 PDF…
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setShowBibtexModal(true)}
+                >
+                  导入 BibTeX…
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setEditingPaper({
+                      title: '',
+                      authors: [],
+                      entryType: 'article',
+                      readStatus: 'unread',
+                      rating: 0,
+                    });
+                    setShowEditModal(true);
+                  }}
+                >
+                  手动新建…
+                </button>
+              </WorkspaceMenu>
+            )}
+          </div>
         </div>
 
         {/* List Content */}
@@ -1447,7 +1495,13 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
 
           {!loading &&
             papers.map((p) => {
-              const isSelected = p.id === selectedPaperId;
+              const selectionClass = groupSelection
+                ? groupSelection.has(p.id)
+                  ? ' is-selecting is-group-selected'
+                  : ' is-selecting'
+                : p.id === selectedPaperId
+                  ? ' is-selected'
+                  : '';
               const authorsText =
                 p.authors.length > 0
                   ? p.authors.length > 2
@@ -1465,9 +1519,12 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
               return (
                 <div
                   key={p.id}
-                  className={`lit-card ${isSelected ? 'is-selected' : ''} ${groupSelection?.has(p.id) ? 'is-group-selected' : ''}`}
-                  onClick={() => {
+                  className={`lit-card${selectionClass}`}
+                  onClick={(event) => {
                     if (groupSelection) {
+                      event.currentTarget
+                        .querySelector<HTMLInputElement>('.lit-group-checkbox')
+                        ?.focus({ preventScroll: true });
                       toggleGroupSelection(p.id);
                       return;
                     }
@@ -1475,17 +1532,17 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                     setCompactPane('detail');
                   }}
                 >
+                  {groupSelection && (
+                    <input
+                      type="checkbox"
+                      className="lit-group-checkbox"
+                      aria-label={`选择 ${p.title}`}
+                      checked={groupSelection.has(p.id)}
+                      onClick={(event) => event.stopPropagation()}
+                      onChange={() => toggleGroupSelection(p.id)}
+                    />
+                  )}
                   <div className="lit-card-row-1">
-                    {groupSelection && (
-                      <input
-                        type="checkbox"
-                        className="lit-group-checkbox"
-                        aria-label={`选择 ${p.title}`}
-                        checked={groupSelection.has(p.id)}
-                        onClick={(event) => event.stopPropagation()}
-                        onChange={() => toggleGroupSelection(p.id)}
-                      />
-                    )}
                     <span className="lit-card-title">{p.title}</span>
                     <span className="lit-citekey-badge">@{p.citeKey}</span>
                   </div>
@@ -1520,6 +1577,7 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                             key={star}
                             className={`lit-star ${star <= p.rating ? 'is-filled' : ''}`}
                             onClick={(e) => {
+                              if (groupSelection) return;
                               e.stopPropagation();
                               handleUpdateRating(
                                 p.id,
@@ -1546,6 +1604,9 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
                 </div>
               );
             })}
+        </div>
+        <div className="lit-group-notice" role="status">
+          {groupNotice && <span>{groupNotice}</span>}
         </div>
       </main>
 
@@ -1639,34 +1700,6 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
             )}
 
             <div className="lit-doc-title">{selectedPaper.title}</div>
-            <div className="lit-paper-collections">
-              {paperCollections.map(({ id, name }) => (
-                <button
-                  type="button"
-                  className="lit-tag-pill"
-                  key={id}
-                  onClick={() => {
-                    openLibraryList();
-                    setActiveCollectionId(id);
-                    setStatusFilter('all');
-                    setSearchQuery('');
-                    setActiveTag(null);
-                  }}
-                  title={`查看文献集 ${name}`}
-                >
-                  {name}
-                </button>
-              ))}
-              <button
-                type="button"
-                className="lit-btn"
-                onClick={() =>
-                  setOrganization({ kind: 'group', papers: [selectedPaper] })
-                }
-              >
-                文献集…
-              </button>
-            </div>
 
             {selectedPaper.pdfPath && (
               <React.Suspense
@@ -1808,6 +1841,37 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
 
               <span className="lit-kv-key">发表年份</span>
               <span className="lit-kv-val">{selectedPaper.year || '—'}</span>
+
+              <span className="lit-kv-key">文献集</span>
+              <div className="lit-kv-val lit-paper-collections">
+                {paperCollections.map(({ id, name }) => (
+                  <button
+                    type="button"
+                    className="lit-tag-pill"
+                    key={id}
+                    onClick={() => {
+                      openLibraryList();
+                      setActiveCollectionId(id);
+                      setStatusFilter('all');
+                      setSearchQuery('');
+                      setActiveTag(null);
+                    }}
+                    title={`查看文献集 ${name}`}
+                  >
+                    {name}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="lit-btn"
+                  onClick={() =>
+                    setOrganization({ kind: 'group', papers: [selectedPaper] })
+                  }
+                  aria-label="管理此论文的文献集"
+                >
+                  管理…
+                </button>
+              </div>
 
               <span className="lit-kv-key">阅读状态</span>
               <span className="lit-kv-val">
@@ -2524,9 +2588,17 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
               ? (organization.papers[0].collectionIds[0] ?? null)
               : null)
           }
-          onClose={() => setOrganization(null)}
+          onClose={() => {
+            setOrganization(null);
+            if (groupSelection) {
+              requestAnimationFrame(() => groupActionButton.current?.focus());
+            }
+          }}
           onImported={handleFolderImported}
           onGrouped={(collection, add, changed) => {
+            if (groupSelection) {
+              requestAnimationFrame(() => groupModeButton.current?.focus());
+            }
             setOrganization(null);
             setGroupSelection(null);
             setGroupNotice(

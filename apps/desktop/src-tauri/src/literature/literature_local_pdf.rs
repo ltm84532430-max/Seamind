@@ -552,6 +552,16 @@ mod tests {
         assert_eq!(paper.title, "论文 A");
         assert_eq!(paper.notes.as_deref(), Some("keep me"));
         assert_eq!(paper.collection_ids.len(), 2);
+        let first_group_filter = store::PaperFilter {
+            collection_id: Some(first_group.clone()),
+            ..Default::default()
+        };
+        let listed = store::list_papers(&conn, &first_group_filter).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, id);
+        assert_eq!(listed[0].collection_ids.len(), 2);
+        assert!(listed[0].collection_ids.contains(&first_group));
+        assert!(listed[0].collection_ids.contains(&second_group));
         assert_eq!(
             fs::read(data.join(paper.pdf_path.unwrap())).unwrap(),
             fs::read(source.join("论文 A.PDF")).unwrap(),
@@ -567,6 +577,10 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .collection_ids,
+            [first_group.clone()]
+        );
+        assert_eq!(
+            store::list_papers(&conn, &first_group_filter).unwrap()[0].collection_ids,
             [first_group]
         );
         let other = store::get_paper(&conn, &second.first_paper_id.unwrap())

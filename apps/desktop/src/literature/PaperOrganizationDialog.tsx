@@ -170,7 +170,7 @@ export function PaperOrganizationDialog({
     >
       <div className="lit-dialog-head">
         <span className="lit-dialog-title" id={titleId}>
-          {importing ? '导入本地 PDF' : '论文分组'}
+          {importing ? '导入本地 PDF' : '管理文献集'}
         </span>
       </div>
       <div className="lit-dialog-body">
