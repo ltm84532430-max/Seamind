@@ -27,6 +27,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri -> target
+          # The target cache prunes Sherpa-ONNX's native libraries but keeps Cargo's build metadata.
+          cache-targets: 'false'
 
       - name: Install frontend dependencies
         run: |
