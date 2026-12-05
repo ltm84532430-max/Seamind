@@ -115,6 +115,7 @@ function layoutForestRoots(
   }
   let changed = false;
   const nodes = doc.nodes.map((node) => {
+    if (node.locked) return node;
     const position = positions.get(node.id);
     if (!position || (position.x === node.x && position.y === node.y))
       return node;

@@ -57,6 +57,16 @@ export function IconNoteCard({ size = 14, className }: IconProps) {
   );
 }
 
+export function IconImage({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+      <circle cx="6" cy="6" r="1" />
+      <path d="m3 12 3.5-3 2 1.5 2.5-3 2 2.5" />
+    </svg>
+  );
+}
+
 export function IconMemoCard({ size = 14, className }: IconProps) {
   return (
     <svg {...baseProps(size, className)}>

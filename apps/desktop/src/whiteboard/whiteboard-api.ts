@@ -1,6 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { MapDocument } from '../library/library';
 import { findWikilinkTarget } from '../knowledge/knowledge-markdown';
+import {
+  isWhiteboardShape,
+  validWhiteboardImage,
+} from './whiteboard-primitives';
 import type {
   WhiteboardBacklink,
   WhiteboardDocument,
@@ -99,7 +103,16 @@ export function parseWhiteboardDocument(
         typeof node.id !== 'string' ||
         !node.id ||
         ids.has(node.id) ||
-        !['note', 'field', 'memo', 'ref', 'group'].includes(node.type) ||
+        ![
+          'note',
+          'field',
+          'memo',
+          'ref',
+          'group',
+          'shape',
+          'text',
+          'image',
+        ].includes(node.type) ||
         ![node.x, node.y, node.width, node.height].every(Number.isFinite) ||
         node.width <= 0 ||
         node.height <= 0 ||
@@ -112,6 +125,11 @@ export function parseWhiteboardDocument(
         (node.markdown !== undefined && typeof node.markdown !== 'string') ||
         (node.autoSize !== undefined && typeof node.autoSize !== 'boolean') ||
         (node.collapsed !== undefined && typeof node.collapsed !== 'boolean') ||
+        (node.locked !== undefined && typeof node.locked !== 'boolean') ||
+        (node.reverseLine !== undefined &&
+          typeof node.reverseLine !== 'boolean') ||
+        (node.type === 'shape' && !isWhiteboardShape(node.shape)) ||
+        (node.type === 'image' && !validWhiteboardImage(node.imageData)) ||
         (node.scale !== undefined &&
           (!Number.isFinite(node.scale) || node.scale <= 0)) ||
         (node.fields !== undefined &&
@@ -130,6 +148,21 @@ export function parseWhiteboardDocument(
         throw new Error('Invalid whiteboard node content');
       }
     }
+    const frameIds = new Set(
+      parsed.nodes
+        .filter((node) => node.type === 'group')
+        .map((node) => node.id),
+    );
+    for (const node of parsed.nodes) {
+      if (
+        node.memberIds !== undefined &&
+        (node.type !== 'group' ||
+          !Array.isArray(node.memberIds) ||
+          !node.memberIds.every((id) => ids.has(id) && !frameIds.has(id)))
+      ) {
+        throw new Error('Invalid whiteboard frame membership');
+      }
+    }
     const edgeIds = new Set<string>();
     for (const edge of parsed.edges) {
       if (
@@ -140,6 +173,12 @@ export function parseWhiteboardDocument(
         edgeIds.has(edge.id) ||
         typeof edge.label !== 'string' ||
         (edge.mindmap !== undefined && typeof edge.mindmap !== 'boolean') ||
+        (edge.bends !== undefined &&
+          (!Array.isArray(edge.bends) ||
+            !edge.bends.every(
+              (point) =>
+                point && Number.isFinite(point.x) && Number.isFinite(point.y),
+            ))) ||
         !['top', 'right', 'bottom', 'left'].includes(edge.fromSide) ||
         !['top', 'right', 'bottom', 'left'].includes(edge.toSide) ||
         !['curved', 'orthogonal', 'straight'].includes(edge.style)
@@ -189,6 +228,36 @@ export function parseWhiteboardDocument(
   } catch {
     throw new Error('白板文件格式异常，已保留原文件，请检查文件或从备份恢复。');
   }
+}
+
+export function parseWhiteboardBackup(contentJson: string): WhiteboardDocument {
+  const scene = JSON.parse(contentJson) as Partial<WhiteboardDocument> | null;
+  if (
+    !scene ||
+    scene.version !== 1 ||
+    typeof scene.id !== 'string' ||
+    !scene.id ||
+    typeof scene.title !== 'string' ||
+    typeof scene.category !== 'string' ||
+    typeof scene.updatedAt !== 'number' ||
+    !Number.isFinite(scene.updatedAt)
+  ) {
+    throw new Error('白板备份的版本或基本信息无效。');
+  }
+  return parseWhiteboardDocument({
+    contentJson,
+    summary: {
+      id: scene.id,
+      title: scene.title,
+      category: scene.category,
+      filePath: '',
+      nodeCount: 0,
+      edgeCount: 0,
+      strokeCount: 0,
+      createdAt: scene.updatedAt,
+      updatedAt: scene.updatedAt,
+    },
+  });
 }
 
 const WIKILINK_RE = /\[\[([^\]\n|]+?)(?:\|([^\]\n]+?))?\]\]/g;

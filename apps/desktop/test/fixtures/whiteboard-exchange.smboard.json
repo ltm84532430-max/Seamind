@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "id": "board",
+  "title": "研究白板",
+  "category": "默认白板",
+  "viewport": { "x": 0, "y": 0, "zoom": 1 },
+  "nodes": [
+    {
+      "id": "frame",
+      "type": "group",
+      "title": "研究画框",
+      "memberIds": ["chart", "text", "image"],
+      "x": 0,
+      "y": 0,
+      "width": 420,
+      "height": 180,
+      "tone": "neutral",
+      "zIndex": 0
+    },
+    {
+      "id": "chart",
+      "type": "shape",
+      "shape": "diamond",
+      "title": "分支判断",
+      "x": 12,
+      "y": 24,
+      "width": 120,
+      "height": 64,
+      "tone": "sapphire",
+      "zIndex": 1
+    },
+    {
+      "id": "text",
+      "type": "text",
+      "title": "多行\n文字",
+      "x": 250,
+      "y": 28,
+      "width": 120,
+      "height": 50,
+      "tone": "neutral",
+      "zIndex": 2
+    },
+    {
+      "id": "image",
+      "type": "image",
+      "title": "图示",
+      "imageData": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7XcAAAAASUVORK5CYII=",
+      "x": 24,
+      "y": 100,
+      "width": 44,
+      "height": 44,
+      "tone": "neutral",
+      "zIndex": 3,
+      "locked": true
+    },
+    {
+      "id": "memo",
+      "type": "memo",
+      "title": "",
+      "markdown": "无标题备注",
+      "x": 120,
+      "y": 220,
+      "width": 200,
+      "height": 54,
+      "tone": "amber",
+      "zIndex": 4
+    }
+  ],
+  "edges": [
+    {
+      "id": "connection",
+      "fromNode": "chart",
+      "fromSide": "right",
+      "toNode": "text",
+      "toSide": "left",
+      "bends": [{ "x": 180, "y": 100 }],
+      "tone": "sapphire",
+      "style": "orthogonal",
+      "label": "通过",
+      "arrow": true
+    }
+  ],
+  "strokes": [
+    {
+      "id": "ink",
+      "tool": "pen",
+      "color": "#2f9e44",
+      "width": 2,
+      "opacity": 1,
+      "points": [
+        { "x": 40, "y": 140 },
+        { "x": 62, "y": 150 }
+      ]
+    }
+  ],
+  "updatedAt": 100
+}

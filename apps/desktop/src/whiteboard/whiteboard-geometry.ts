@@ -104,7 +104,23 @@ export function computeEdgePath(
   to: Point2D,
   toSide: WhiteboardSide,
   style: WhiteboardEdgeStyle = 'curved',
+  bends: readonly Point2D[] = [],
 ): { d: string; mid: Point2D; endAngleDeg: number } {
+  if (bends.length) {
+    const points = [from, ...bends, to];
+    const middle = points[Math.floor(points.length / 2)];
+    const last = bends[bends.length - 1];
+    return {
+      d: points
+        .map(
+          ({ x, y }, index) =>
+            `${index ? 'L' : 'M'} ${x.toFixed(1)} ${y.toFixed(1)}`,
+        )
+        .join(' '),
+      mid: middle,
+      endAngleDeg: (Math.atan2(to.y - last.y, to.x - last.x) * 180) / Math.PI,
+    };
+  }
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const dist = Math.hypot(dx, dy);
@@ -325,6 +341,12 @@ export function findGroupChildIds(
   allNodes: readonly WhiteboardNode[],
 ): string[] {
   if (groupNode.type !== 'group') return [];
+  if (groupNode.memberIds) {
+    const members = new Set(groupNode.memberIds);
+    return allNodes
+      .filter((node) => node.type !== 'group' && members.has(node.id))
+      .map((node) => node.id);
+  }
   return allNodes
     .filter((n) => {
       if (n.id === groupNode.id || n.type === 'group') return false;

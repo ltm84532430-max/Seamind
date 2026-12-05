@@ -25,18 +25,32 @@ pub fn validate_scene(raw: &str, expected_id: &str) -> Result<(i64, i64, i64), S
         }
         if !matches!(
             node["type"].as_str(),
-            Some("note" | "field" | "ref" | "group")
-        ) || !node["title"].is_string()
-        {
-            return Err("节点类型或标题无效".into());
+            Some("note" | "field" | "memo" | "ref" | "group" | "shape" | "text" | "image")
+        ) {
+            let kind = node["type"].as_str().unwrap_or("缺失或非字符串");
+            return Err(format!("节点 {id} 的类型不受支持：{kind}"));
+        }
+        if !node["title"].is_string() {
+            return Err(format!("节点 {id} 的标题必须是字符串"));
         }
         if node.get("markdown").is_some_and(|text| !text.is_string()) {
             return Err("节点正文无效".into());
         }
-        for key in ["autoSize", "collapsed"] {
+        for key in ["autoSize", "collapsed", "locked", "reverseLine"] {
             if node.get(key).is_some_and(|value| !value.is_boolean()) {
                 return Err("节点尺寸或折叠状态无效".into());
             }
+        }
+        if node["type"] == "shape"
+            && !matches!(
+                node["shape"].as_str(),
+                Some("rectangle" | "diamond" | "ellipse" | "line")
+            )
+        {
+            return Err(format!("节点 {id} 的图形类型无效"));
+        }
+        if node["type"] == "image" && !node["imageData"].as_str().is_some_and(valid_image) {
+            return Err(format!("节点 {id} 的本地图片无效"));
         }
         if let Some(fields) = node.get("fields") {
             let fields = fields.as_array().ok_or("节点字段必须为数组")?;
@@ -58,10 +72,37 @@ pub fn validate_scene(raw: &str, expected_id: &str) -> Result<(i64, i64, i64), S
             }
         }
     }
+    let frame_ids: HashSet<_> = nodes
+        .iter()
+        .filter(|node| node["type"] == "group")
+        .filter_map(|node| node["id"].as_str())
+        .collect();
+    for node in nodes {
+        if let Some(members) = node.get("memberIds") {
+            if node["type"] != "group"
+                || !members.as_array().is_some_and(|members| {
+                    members.iter().all(|member| {
+                        member
+                            .as_str()
+                            .is_some_and(|id| ids.contains(id) && !frame_ids.contains(id))
+                    })
+                })
+            {
+                return Err("画框成员无效".into());
+            }
+        }
+    }
     let mut edge_ids = HashSet::new();
     for edge in edges {
         if edge.get("mindmap").is_some_and(|value| !value.is_boolean()) {
             return Err("导图分支类型无效".into());
+        }
+        if edge.get("bends").is_some_and(|bends| {
+            !bends
+                .as_array()
+                .is_some_and(|points| points.iter().all(valid_point))
+        }) {
+            return Err("连线折点无效".into());
         }
         let id = edge["id"]
             .as_str()
@@ -115,6 +156,26 @@ pub fn validate_scene(raw: &str, expected_id: &str) -> Result<(i64, i64, i64), S
     Ok((nodes.len() as i64, edges.len() as i64, strokes.len() as i64))
 }
 
+fn valid_point(point: &Value) -> bool {
+    ["x", "y"]
+        .iter()
+        .all(|key| point[*key].as_f64().is_some_and(f64::is_finite))
+}
+
+fn valid_image(data: &str) -> bool {
+    let Some((prefix, encoded)) = data.split_once(',') else {
+        return false;
+    };
+    matches!(
+        prefix,
+        "data:image/png;base64" | "data:image/jpeg;base64" | "data:image/webp;base64"
+    ) && !encoded.is_empty()
+        && data.len() <= 4 * (8_usize * 1024 * 1024).div_ceil(3) + 32
+        && encoded
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
+}
+
 /// Write and sync a sibling temporary file, then replace the destination.
 /// Never truncate the last complete board when a write fails.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -144,6 +205,40 @@ mod tests {
 
     fn scene() -> Value {
         serde_json::json!({"version":1,"id":"board","nodes":[{"id":"n","type":"note","title":"N","x":0,"y":0,"width":100,"height":40}],"edges":[],"strokes":[]})
+    }
+
+    #[test]
+    fn validates_exchange_fixture_and_rejects_dangling_frame_members() {
+        let scene = include_str!("../../../test/fixtures/whiteboard-exchange.smboard.json");
+        assert_eq!(validate_scene(scene, "board").unwrap(), (5, 1, 1));
+        let mut invalid: Value = serde_json::from_str(scene).unwrap();
+        invalid["nodes"][0]["memberIds"] = serde_json::json!(["unknown"]);
+        assert_eq!(
+            validate_scene(&invalid.to_string(), "board").unwrap_err(),
+            "画框成员无效"
+        );
+    }
+
+    #[test]
+    fn validates_memo_without_title_text_and_reports_invalid_node_fields() {
+        let mut value = scene();
+        value["nodes"][0]["type"] = "memo".into();
+        value["nodes"][0]["title"] = "".into();
+        value["nodes"][0]["markdown"] = "备注正文".into();
+        assert_eq!(
+            validate_scene(&value.to_string(), "board").unwrap(),
+            (1, 0, 0)
+        );
+        value["nodes"][0]["title"] = Value::Null;
+        assert_eq!(
+            validate_scene(&value.to_string(), "board").unwrap_err(),
+            "节点 n 的标题必须是字符串"
+        );
+        value["nodes"][0]["type"] = "futureType".into();
+        assert_eq!(
+            validate_scene(&value.to_string(), "board").unwrap_err(),
+            "节点 n 的类型不受支持：futureType"
+        );
     }
 
     #[test]

@@ -14,6 +14,7 @@ import {
 import { hiddenMindmapNodes } from './whiteboard-mindmap';
 import { wrapWhiteboardText } from './whiteboard-text';
 import { resolveNodeSizing } from './whiteboard-node-sizing';
+import { shapeOutline, validWhiteboardImage } from './whiteboard-primitives';
 
 const TONE_SVG_COLORS: Record<
   WhiteboardColorTone,
@@ -434,6 +435,7 @@ export function whiteboardToSvg(doc: WhiteboardDocument): string {
       toPt,
       edge.toSide,
       edge.style,
+      edge.bends,
     );
     const label = edge.label.trim();
     const lines = label ? wrapText(label, 204, 11) : [];
@@ -454,7 +456,23 @@ export function whiteboardToSvg(doc: WhiteboardDocument): string {
       : null;
     return [{ edge, fromPt, toPt, ...geometry, caption }];
   });
-  const bounds = computeContentBounds(doc.nodes, doc.strokes) ?? {
+  const bendPoints = doc.edges.flatMap((edge) => edge.bends ?? []);
+  const bounds = computeContentBounds(
+    doc.nodes,
+    bendPoints.length
+      ? [
+          ...doc.strokes,
+          {
+            id: '',
+            tool: 'pen',
+            width: 1,
+            color: '',
+            opacity: 0,
+            points: bendPoints,
+          },
+        ]
+      : doc.strokes,
+  ) ?? {
     x: 0,
     y: 0,
     width: 800,
@@ -515,10 +533,43 @@ export function whiteboardToSvg(doc: WhiteboardDocument): string {
   }
 
   // Content nodes
-  for (const node of doc.nodes.filter((n) => n.type !== 'group')) {
+  for (const node of doc.nodes
+    .filter((n) => n.type !== 'group')
+    .sort((a, b) => a.zIndex - b.zIndex)) {
     const palette = TONE_SVG_COLORS[node.tone] ?? TONE_SVG_COLORS.neutral;
     const s = Math.max(0.45, Math.min(3, node.scale ?? 1));
     const visual = node.visual ?? (node.type === 'field' ? 'box' : 'branch');
+
+    if (node.type === 'image') {
+      if (validWhiteboardImage(node.imageData)) {
+        parts.push(
+          `<image x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" href="${node.imageData}" preserveAspectRatio="xMidYMid meet"/>`,
+        );
+      }
+      continue;
+    }
+    if (node.type === 'shape' || node.type === 'text') {
+      if (node.type === 'shape' && node.shape) {
+        parts.push(
+          `<path transform="translate(${node.x} ${node.y})" d="${shapeOutline(node.shape, node.width, node.height, node.reverseLine)}" stroke="${palette.accent}" fill="${node.shape === 'line' ? 'none' : palette.headerBg}" stroke-width="1.5"/>`,
+        );
+      }
+      const lines = node.title
+        ? wrapText(node.title, Math.max(1, node.width - 8), 13 * s)
+        : [];
+      const startY =
+        node.y +
+        Math.max(
+          13 * s,
+          (node.height - (lines.length - 1) * 18 * s) / 2 + 4 * s,
+        );
+      for (const [index, line] of lines.entries()) {
+        parts.push(
+          `<text x="${node.x + node.width / 2}" y="${startY + index * 18 * s}" fill="#0f172a" text-anchor="middle" font-family="${escapeXml(fontFamily)}" font-size="${13 * s}" xml:space="preserve">${escapeXml(line)}</text>`,
+        );
+      }
+      continue;
+    }
 
     if (node.type === 'note') {
       const isRoot = visual === 'root';
@@ -614,10 +665,41 @@ export function whiteboardToSvg(doc: WhiteboardDocument): string {
     const d = pointsToSmoothSvgPath(stroke.points);
     if (!d) continue;
     parts.push(
-      `<path d="${d}" fill="none" stroke="${stroke.color}" stroke-width="${stroke.width}" stroke-opacity="${stroke.opacity}" stroke-linecap="round" stroke-linejoin="round"/>`,
+      `<path d="${d}" fill="none" stroke="${escapeXml(stroke.color)}" stroke-width="${stroke.width}" stroke-opacity="${stroke.opacity}" stroke-linecap="round" stroke-linejoin="round"/>`,
     );
   }
 
   parts.push('</svg>');
   return parts.join('\n');
+}
+
+export async function whiteboardToPng(
+  scene: WhiteboardDocument,
+): Promise<Blob> {
+  const svg = whiteboardToSvg(scene);
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(
+      2,
+      8192 / Math.max(image.naturalWidth, image.naturalHeight),
+    );
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(Math.round(image.naturalWidth * scale), 1);
+    canvas.height = Math.max(Math.round(image.naturalHeight * scale), 1);
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('当前窗口无法生成 PNG。');
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (blob) =>
+          blob ? resolve(blob) : reject(new Error('无法编码白板图像。')),
+        'image/png',
+      ),
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

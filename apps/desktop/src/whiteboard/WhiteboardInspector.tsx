@@ -6,6 +6,8 @@ import {
   type WhiteboardNode,
   type WhiteboardTool,
 } from './whiteboard-types';
+import type { WhiteboardArrangeAction } from './whiteboard-editing';
+import { isWhiteboardShape, WHITEBOARD_SHAPES } from './whiteboard-primitives';
 
 export type WhiteboardInspectorAction =
   | 'edit'
@@ -17,6 +19,7 @@ export type WhiteboardInspectorAction =
   | 'convert'
   | 'convert-to-memo'
   | 'locate'
+  | 'add-bend'
   | 'delete';
 
 interface Props {
@@ -36,6 +39,10 @@ interface Props {
   onBeginEdit: () => void;
   onAction: (action: WhiteboardInspectorAction) => void;
   onApplyTemplate: (id: string) => void;
+  onArrange: (action: WhiteboardArrangeAction) => void;
+  onFitSelection: () => void;
+  onFrameSelection: () => void;
+  selectionLocked: boolean;
 }
 
 const NODE_LABEL = {
@@ -44,6 +51,9 @@ const NODE_LABEL = {
   memo: '备注卡片',
   ref: '资料引用',
   group: '分组',
+  shape: '图形',
+  text: '文本',
+  image: '图片',
 };
 
 /** Workbench chrome: never portaled into or transformed with the drawing surface. */
@@ -61,14 +71,72 @@ export function WhiteboardInspector({
   onAction,
   onApplyTemplate,
   onBeginEdit,
+  onArrange,
+  onFitSelection,
+  onFrameSelection,
+  selectionLocked,
 }: Props) {
   const isPen = tool === 'pen' || tool === 'highlighter';
+  const isGraphic = node && ['shape', 'text', 'image'].includes(node.type);
+  const graphicTool = isWhiteboardShape(tool)
+    ? WHITEBOARD_SHAPES[tool]
+    : tool === 'text'
+      ? '独立文本'
+      : '';
   const scale = Math.round((node?.scale ?? 1) * 100);
   const scales = [...new Set([75, 100, 125, 150, 200, scale])].sort(
     (a, b) => a - b,
   );
   return (
     <div className="wb-inspector" role="toolbar" aria-label="白板上下文工具">
+      {!isPen && selectedCount > 0 && (
+        <div
+          className="wb-inspector-section"
+          role="group"
+          aria-label="整理所选对象"
+        >
+          <select
+            aria-label="整理所选对象"
+            value=""
+            onChange={(event) =>
+              onArrange(event.target.value as WhiteboardArrangeAction)
+            }
+          >
+            <option value="" disabled>
+              排列…
+            </option>
+            <option value="front">置顶</option>
+            <option value="back">置底</option>
+            {selectedCount >= 2 && (
+              <optgroup label="对齐">
+                <option value="left">左对齐</option>
+                <option value="center-x">水平居中</option>
+                <option value="right">右对齐</option>
+                <option value="top">顶端对齐</option>
+                <option value="center-y">垂直居中</option>
+                <option value="bottom">底端对齐</option>
+              </optgroup>
+            )}
+            {selectedCount >= 3 && (
+              <optgroup label="等距分布">
+                <option value="distribute-x">横向等距</option>
+                <option value="distribute-y">纵向等距</option>
+              </optgroup>
+            )}
+          </select>
+          <button type="button" onClick={() => onArrange('lock')}>
+            {selectionLocked ? '解锁' : '锁定'}
+          </button>
+          <button type="button" onClick={onFitSelection}>
+            缩放至选区
+          </button>
+          {selectedCount > 1 && (
+            <button type="button" onClick={onFrameSelection}>
+              创建画框
+            </button>
+          )}
+        </div>
+      )}
       {isPen ? (
         <>
           <span className="wb-inspector-kind">
@@ -115,6 +183,9 @@ export function WhiteboardInspector({
               type="button"
               onClick={() => onAction('edit')}
               title="编辑 · F2"
+              disabled={
+                node.locked || node.type === 'image' || node.shape === 'line'
+              }
             >
               编辑
             </button>
@@ -127,7 +198,8 @@ export function WhiteboardInspector({
                 {node.title.trim() ? '标题' : '+ 标题'}
               </button>
             ) : (
-              node.type !== 'group' && (
+              node.type !== 'group' &&
+              !isGraphic && (
                 <>
                   <button
                     type="button"
@@ -327,6 +399,17 @@ export function WhiteboardInspector({
           >
             虚线
           </button>
+          <button type="button" onClick={() => onAction('add-bend')}>
+            添加折点
+          </button>
+          {!!edge.bends?.length && (
+            <button
+              type="button"
+              onClick={() => onUpdateEdge({ bends: undefined })}
+            >
+              清除折点
+            </button>
+          )}
           <div
             className="wb-inspector-section"
             role="group"
@@ -357,7 +440,7 @@ export function WhiteboardInspector({
         <>
           <span className="wb-inspector-kind">已选 {selectedCount} 项</span>
           <span className="wb-inspector-hint">
-            拖动所选节点，Delete 删除，Ctrl+D 复制
+            Ctrl+C 复制 · Ctrl+V 粘贴 · Delete 删除
           </span>
           <button
             type="button"
@@ -370,20 +453,23 @@ export function WhiteboardInspector({
       ) : (
         <>
           <span className="wb-inspector-kind">
-            {tool === 'pan'
-              ? '平移'
-              : tool === 'memo'
-                ? '备注卡片'
-                : tool === 'edge'
-                  ? '连线'
-                  : tool === 'eraser'
-                    ? '橡皮'
-                    : '就绪'}
+            {graphicTool ||
+              (tool === 'pan'
+                ? '平移'
+                : tool === 'memo'
+                  ? '备注卡片'
+                  : tool === 'edge'
+                    ? '连线'
+                    : tool === 'eraser'
+                      ? '橡皮'
+                      : '就绪')}
           </span>
           <span className="wb-inspector-hint">
-            {tool === 'memo'
-              ? '点击画布直接新建备注卡片，或拖拽指定卡片初始宽度'
-              : '单击选择 · 双击编辑 · Tab 子主题 · Enter 同级 · M 备注卡 · 滚轮平移'}
+            {graphicTool
+              ? '拖动指定尺寸，单击使用默认尺寸。'
+              : tool === 'memo'
+                ? '点击画布直接新建备注卡片，或拖拽指定卡片初始宽度'
+                : '单击选择 · 双击编辑 · Tab 子主题 · Enter 同级 · M 备注卡 · 滚轮平移'}
           </span>
         </>
       )}

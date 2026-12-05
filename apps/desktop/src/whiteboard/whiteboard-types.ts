@@ -8,9 +8,14 @@ export type WhiteboardTool =
   | 'edge'
   | 'pen'
   | 'highlighter'
-  | 'eraser';
+  | 'eraser'
+  | 'text'
+  | WhiteboardShape;
 
-export type WhiteboardNodeType = 'field' | 'note' | 'memo' | 'ref' | 'group';
+export type WhiteboardShape = 'rectangle' | 'diamond' | 'ellipse' | 'line';
+
+export type WhiteboardNodeType =
+  'field' | 'note' | 'memo' | 'ref' | 'group' | 'shape' | 'text' | 'image';
 
 export type WhiteboardNodeVisual = 'branch' | 'box' | 'root';
 
@@ -50,6 +55,11 @@ export interface WhiteboardNode {
   title: string;
   tone: WhiteboardColorTone;
   zIndex: number;
+  locked?: boolean;
+  memberIds?: string[];
+  shape?: WhiteboardShape;
+  reverseLine?: boolean;
+  imageData?: string;
   /** Visual presentation: bordered topic, field box, or solid root topic */
   visual?: WhiteboardNodeVisual;
   /** Proportional zoom scale for card content (default 1, range 0.45..3.0) */
@@ -80,6 +90,7 @@ export interface WhiteboardEdge {
   arrow?: boolean;
   /** Hierarchical branch managed by the mindmap layout, rather than a free relation. */
   mindmap?: boolean;
+  bends?: Array<{ x: number; y: number }>;
   tone: WhiteboardColorTone;
 }
 

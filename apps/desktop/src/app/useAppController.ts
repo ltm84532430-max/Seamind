@@ -5826,6 +5826,15 @@ export function useAppController() {
     void getCurrentWebview()
       .onDragDropEvent((event) => {
         const payload = event.payload;
+        if (payload.type === 'enter' || payload.type === 'drop') {
+          const { x, y } = payload.position;
+          const dpi = window.devicePixelRatio;
+          const target = document.elementFromPoint(x / dpi, y / dpi);
+          if (target?.closest('[data-whiteboard-drop-zone]')) {
+            setBookDropKind(null);
+            return;
+          }
+        }
         if (payload.type === 'enter') {
           setBookDropKind(
             classifyBookDrop(
