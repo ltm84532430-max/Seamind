@@ -76,7 +76,7 @@ fn http_client() -> Result<reqwest::Client, String> {
     let mut headers = HeaderMap::new();
     headers.insert(
         USER_AGENT,
-        HeaderValue::from_static("Seamind-Desktop/0.1.8"),
+        HeaderValue::from_static("Seamind-Desktop/0.1.9"),
     );
     headers.insert(
         ACCEPT,
