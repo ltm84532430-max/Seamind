@@ -17,6 +17,7 @@ import type { CliEngineStatus, CliModelsCatalog } from '../terminal-api';
 import type { TerminalAgentEngineMode } from '../terminal-types';
 import {
   AlertTriangleIcon,
+  ArrowUpIcon,
   BookIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -24,9 +25,9 @@ import {
   CloseIcon,
   DatabaseIcon,
   FileTextIcon,
+  MoreHorizontalIcon,
   PlusIcon,
   RefreshIcon,
-  SendIcon,
   SlidersIcon,
   StopSquareIcon,
   TerminalIcon,
@@ -42,6 +43,10 @@ import {
   extractContextTagsFromInput,
   matchModelOption,
 } from './agent-workbench-utils';
+import {
+  ASCII_SCENE_OPTIONS,
+  type AsciiScenePreset,
+} from './seamind-ascii-scene';
 
 export interface AgentComposerProps {
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -83,7 +88,44 @@ export interface AgentComposerProps {
   onSelectEngineMode: (mode: TerminalAgentEngineMode) => void;
   onOpenModelModal: () => void;
   onCloseModelModalIfOpen: () => boolean;
+  onInsertPrompt?: (text: string) => void;
+  onRunCommand?: (command: string) => void;
+  onOpenCommandPalette?: () => void;
+  asciiScenePreset?: AsciiScenePreset;
+  onSelectAsciiScenePreset?: (preset: AsciiScenePreset) => void;
 }
+
+export const AGENT_QUICK_COMMANDS: ReadonlyArray<{
+  id: string;
+  command: string;
+  label: string;
+  template: string;
+}> = [
+  {
+    id: 'book',
+    command: '/book',
+    label: '伴读当前章节推导',
+    template: '/book #chapter 提炼核心概念与关键推导步骤',
+  },
+  {
+    id: 'data',
+    command: '/data',
+    label: '分析已挂载数据与实验本',
+    template: '/data #data #lab 概览当前数据字段并给出分析方案',
+  },
+  {
+    id: 'code',
+    command: '/code',
+    label: '编写并验证实验代码',
+    template: '/code python ',
+  },
+  {
+    id: 'exec',
+    command: '/exec',
+    label: '诊断终端报错',
+    template: '/exec #last-error 分析报错原因并给出修复命令',
+  },
+];
 
 const CONTEXT_GROUP_ORDER: ReadonlyArray<{
   id: 'lab' | 'reading' | 'knowledge' | 'terminal';
@@ -105,6 +147,36 @@ function groupIcon(id: 'lab' | 'reading' | 'knowledge' | 'terminal') {
   if (id === 'reading') return <BookIcon size={13} />;
   if (id === 'knowledge') return <FileTextIcon size={13} />;
   return <TerminalIcon size={13} />;
+}
+
+interface PopoverLayout {
+  direction: 'up' | 'down';
+  maxHeight: number;
+}
+
+function computePopoverLayout(
+  anchorEl: HTMLElement | null,
+  desiredHeight: number,
+): PopoverLayout {
+  if (!anchorEl) return { direction: 'up', maxHeight: desiredHeight };
+  const rect = anchorEl.getBoundingClientRect();
+  const stage = anchorEl.closest<HTMLElement>('.ag-stream-column');
+  const stageRect = stage?.getBoundingClientRect();
+  const safeTop = (stageRect ? stageRect.top : 0) + 10;
+  const safeBottom = (stageRect ? stageRect.bottom : window.innerHeight) - 10;
+  const spaceAbove = Math.max(140, rect.top - safeTop - 10);
+  const spaceBelow = Math.max(140, safeBottom - rect.bottom - 10);
+
+  if (spaceAbove >= desiredHeight || spaceAbove >= spaceBelow) {
+    return {
+      direction: 'up',
+      maxHeight: Math.floor(spaceAbove),
+    };
+  }
+  return {
+    direction: 'down',
+    maxHeight: Math.floor(spaceBelow),
+  };
 }
 
 export const AgentComposer = memo(function AgentComposer({
@@ -147,13 +219,34 @@ export const AgentComposer = memo(function AgentComposer({
   onSelectEngineMode,
   onOpenModelModal,
   onCloseModelModalIfOpen,
+  onInsertPrompt,
+  onRunCommand,
+  onOpenCommandPalette,
+  asciiScenePreset,
+  onSelectAsciiScenePreset,
 }: AgentComposerProps) {
   const modelPopoverRef = useRef<HTMLDivElement>(null);
   const contextPickerRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const composingRef = useRef(false);
   const [hoveredFamily, setHoveredFamily] = useState<string | null>(null);
   const [hoveredFooterPanel, setHoveredFooterPanel] = useState(false);
   const [contextPickerOpen, setContextPickerOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [moreMenuLayout, setMoreMenuLayout] = useState<PopoverLayout>({
+    direction: 'up',
+    maxHeight: 340,
+  });
+  const [contextPickerLayout, setContextPickerLayout] = useState<PopoverLayout>(
+    {
+      direction: 'up',
+      maxHeight: 320,
+    },
+  );
+  const [modelPopoverLayout, setModelPopoverLayout] = useState<PopoverLayout>({
+    direction: 'up',
+    maxHeight: 340,
+  });
 
   const mountedTags = useMemo(
     () => extractContextTagsFromInput(inputText),
@@ -166,6 +259,11 @@ export const AgentComposer = memo(function AgentComposer({
 
   const alertSources = useMemo(
     () => contextSources.filter((s) => s.alert),
+    [contextSources],
+  );
+
+  const quickContextSources = useMemo(
+    () => contextSources.filter((s) => !s.alert),
     [contextSources],
   );
 
@@ -231,6 +329,58 @@ export const AgentComposer = memo(function AgentComposer({
     };
   }, [contextPickerOpen]);
 
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        moreMenuRef.current &&
+        !moreMenuRef.current.contains(event.target as Node)
+      ) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [moreMenuOpen]);
+
+  useLayoutEffect(() => {
+    if (!moreMenuOpen) return;
+    const sync = () =>
+      setMoreMenuLayout(computePopoverLayout(moreMenuRef.current, 290));
+    sync();
+    window.addEventListener('resize', sync);
+    return () => window.removeEventListener('resize', sync);
+  }, [moreMenuOpen]);
+
+  useLayoutEffect(() => {
+    if (!contextPickerOpen) return;
+    const sync = () =>
+      setContextPickerLayout(
+        computePopoverLayout(contextPickerRef.current, 300),
+      );
+    sync();
+    window.addEventListener('resize', sync);
+    return () => window.removeEventListener('resize', sync);
+  }, [contextPickerOpen]);
+
+  useLayoutEffect(() => {
+    if (!modelPopoverOpen) return;
+    const sync = () =>
+      setModelPopoverLayout(computePopoverLayout(modelPopoverRef.current, 320));
+    sync();
+    window.addEventListener('resize', sync);
+    return () => window.removeEventListener('resize', sync);
+  }, [modelPopoverOpen]);
+
   const textareaRows = Math.min(
     6,
     Math.max(compact ? 1 : 2, inputText.split('\n').length),
@@ -268,6 +418,7 @@ export const AgentComposer = memo(function AgentComposer({
 
   const handleInsertHashTrigger = () => {
     setContextPickerOpen(false);
+    setMoreMenuOpen(false);
     const spacer = inputText && !/\s$/.test(inputText) ? ' ' : '';
     const next = `${inputText}${spacer}#`;
     onInputChange(next, next.length);
@@ -280,15 +431,32 @@ export const AgentComposer = memo(function AgentComposer({
     });
   };
 
+  const handleInsertSlashTemplate = (template: string) => {
+    setMoreMenuOpen(false);
+    if (onInsertPrompt) {
+      onInsertPrompt(template);
+      return;
+    }
+    onInputChange(template, template.length);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(template.length, template.length);
+      }
+    });
+  };
+
   return (
     <div
       className="ag-composer-region"
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
-        if (contextPickerOpen || modelPopoverOpen) {
+        if (contextPickerOpen || modelPopoverOpen || moreMenuOpen) {
           event.preventDefault();
           event.stopPropagation();
           setContextPickerOpen(false);
+          setMoreMenuOpen(false);
           onToggleModelPopover(false);
         }
       }}
@@ -333,81 +501,49 @@ export const AgentComposer = memo(function AgentComposer({
         </div>
       )}
 
-      {/* Removable Mounted Context Tags & Live Error Alert */}
-      {(mountedTags.length > 0 || alertSources.length > 0) && (
-        <div className="ag-mounted-strip" aria-label="已挂载上下文标签">
-          {mountedTags.map((tag) => (
-            <span key={tag} className="ag-mounted-tag">
-              <span className="ag-mounted-tag-text">{tag}</span>
-              <button
-                type="button"
-                className="ag-mounted-tag-remove"
-                onClick={() => onRemoveContextTag(tag)}
-                aria-label={`移除上下文 ${tag}`}
-                title={`移除 ${tag}`}
-              >
-                <CloseIcon size={11} />
-              </button>
-            </span>
-          ))}
-          {alertSources
-            .filter((s) => !mountedSet.has(s.token.toLowerCase()))
-            .map((source) => (
-              <button
-                key={source.token}
-                type="button"
-                className="ag-context-pill is-alert"
-                onClick={() => onAttachToken(source.token)}
-                title={source.hint}
-              >
-                <AlertTriangleIcon size={12} />
-                <span className="ag-context-pill-token">{source.token}</span>
-                <span>{source.label}</span>
-              </button>
+      {/* Unified Enterprise Codex-Style Composer Card */}
+      <div className="ag-composer-shell">
+        {/* Removable Mounted Context Tags & Urgent Error Alert (only shown when active) */}
+        {(mountedTags.length > 0 || alertSources.length > 0) && (
+          <div className="ag-mounted-strip" aria-label="已挂载上下文标签">
+            {mountedTags.map((tag) => (
+              <span key={tag} className="ag-mounted-tag">
+                <span className="ag-mounted-tag-text">{tag}</span>
+                <button
+                  type="button"
+                  className="ag-mounted-tag-remove"
+                  onClick={() => onRemoveContextTag(tag)}
+                  aria-label={`移除上下文 ${tag}`}
+                  title={`移除 ${tag}`}
+                >
+                  <CloseIcon size={11} />
+                </button>
+              </span>
             ))}
-        </div>
-      )}
-
-      {/* Quick Context Attach Strip (non-compact mode) */}
-      {!compact && (
-        <div className="ag-context-strip" aria-label="快捷挂载上下文">
-          {contextSources
-            .filter((s) => !s.alert)
-            .map((source) => {
-              const attached = mountedSet.has(source.token.toLowerCase());
-              return (
+            {alertSources
+              .filter((s) => !mountedSet.has(s.token.toLowerCase()))
+              .map((source) => (
                 <button
                   key={source.token}
                   type="button"
-                  className={`ag-context-pill${attached ? ' is-attached' : ''}${source.primary ? ' is-primary' : ''}`}
-                  onClick={() =>
-                    attached
-                      ? onRemoveContextTag(source.token)
-                      : onAttachToken(source.token)
-                  }
+                  className="ag-context-pill is-alert"
+                  onClick={() => onAttachToken(source.token)}
                   title={source.hint}
-                  aria-pressed={attached}
                 >
-                  {attached ? <CheckIcon size={11} /> : <PlusIcon size={11} />}
+                  <AlertTriangleIcon size={12} />
                   <span className="ag-context-pill-token">{source.token}</span>
-                  <span className="ag-context-pill-label">{source.label}</span>
-                  {source.badge && (
-                    <span className="ag-context-pill-badge">
-                      {source.badge}
-                    </span>
-                  )}
+                  <span>{source.label}</span>
                 </button>
-              );
-            })}
-        </div>
-      )}
+              ))}
+          </div>
+        )}
 
-      {/* Unified Workbench Composer Card */}
-      <div className="ag-composer-shell">
         <div className="ag-composer-input-row">
-          <span className="ag-composer-prompt" aria-hidden="true">
-            &gt;
-          </span>
+          {compact && (
+            <span className="ag-composer-prompt" aria-hidden="true">
+              &gt;
+            </span>
+          )}
           <textarea
             ref={inputRef}
             className="ag-composer-textarea"
@@ -503,9 +639,10 @@ export const AgentComposer = memo(function AgentComposer({
                 e.preventDefault();
                 onSubmit();
               } else if (e.key === 'Escape') {
-                if (contextPickerOpen) {
+                if (contextPickerOpen || moreMenuOpen) {
                   e.preventDefault();
                   setContextPickerOpen(false);
+                  setMoreMenuOpen(false);
                 } else if (onCloseModelModalIfOpen()) {
                   e.preventDefault();
                 }
@@ -514,7 +651,7 @@ export const AgentComposer = memo(function AgentComposer({
             placeholder={
               compact
                 ? '输入研究指令…'
-                : '输入研究问题、/ 调度命令或 # 挂载上下文（Enter 发送，Shift+Enter 换行）'
+                : '向 Seamind Agent 提问，输入 / 调度指令或 # 挂载上下文…'
             }
             title="Enter 发送，Shift+Enter 换行"
           />
@@ -533,6 +670,7 @@ export const AgentComposer = memo(function AgentComposer({
                 aria-expanded={contextPickerOpen}
                 onClick={() => {
                   onToggleModelPopover(false);
+                  setMoreMenuOpen(false);
                   setContextPickerOpen((open) => !open);
                 }}
               >
@@ -545,7 +683,8 @@ export const AgentComposer = memo(function AgentComposer({
 
               {contextPickerOpen && (
                 <div
-                  className="ag-context-picker"
+                  className={`ag-context-picker${contextPickerLayout.direction === 'down' ? ' is-drop-down' : ''}`}
+                  style={{ maxHeight: `${contextPickerLayout.maxHeight}px` }}
                   role="menu"
                   aria-label="挂载上下文资源"
                 >
@@ -605,6 +744,191 @@ export const AgentComposer = memo(function AgentComposer({
               )}
             </div>
 
+            {/* Integrated Commands, Context Chips & Workbench Tools (`···`) */}
+            <div className="ag-more-anchor" ref={moreMenuRef}>
+              <button
+                type="button"
+                className={`ag-composer-icon-btn ag-more-trigger${moreMenuOpen ? ' is-open' : ''}`}
+                title="快捷指令、上下文挂载与工作台工具"
+                aria-label="打开快捷指令与工具菜单"
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                onClick={() => {
+                  onToggleModelPopover(false);
+                  setContextPickerOpen(false);
+                  setMoreMenuOpen((open) => !open);
+                }}
+              >
+                {compact ? (
+                  <span aria-hidden="true">...</span>
+                ) : (
+                  <MoreHorizontalIcon size={15} />
+                )}
+              </button>
+
+              {moreMenuOpen && (
+                <div
+                  className={`ag-more-menu${moreMenuLayout.direction === 'down' ? ' is-drop-down' : ''}`}
+                  style={{ maxHeight: `${moreMenuLayout.maxHeight}px` }}
+                  role="menu"
+                  aria-label="快捷指令、上下文与工具"
+                >
+                  <div className="ag-more-menu-section">
+                    <div className="ag-more-menu-heading">
+                      <span>快捷研究指令</span>
+                      <span className="ag-more-menu-kbd">/</span>
+                    </div>
+                    <div className="ag-more-cmd-list">
+                      {AGENT_QUICK_COMMANDS.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitem"
+                          className="ag-more-cmd-item"
+                          title={item.label}
+                          onClick={() =>
+                            handleInsertSlashTemplate(item.template)
+                          }
+                        >
+                          <span className="ag-more-cmd-token">
+                            {item.command}
+                          </span>
+                          <span className="ag-more-cmd-label">
+                            {item.label}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {quickContextSources.length > 0 && (
+                    <div className="ag-more-menu-section">
+                      <div className="ag-more-menu-heading">
+                        <span>快捷挂载上下文</span>
+                        <span className="ag-more-menu-kbd">#</span>
+                      </div>
+                      <div className="ag-more-context-grid">
+                        {quickContextSources.map((source) => {
+                          const attached = mountedSet.has(
+                            source.token.toLowerCase(),
+                          );
+                          return (
+                            <button
+                              key={source.token}
+                              type="button"
+                              role="menuitemcheckbox"
+                              aria-checked={attached}
+                              className={`ag-more-context-chip${attached ? ' is-attached' : ''}${source.primary ? ' is-primary' : ''}`}
+                              title={source.hint}
+                              onClick={() => {
+                                if (attached) onRemoveContextTag(source.token);
+                                else onAttachToken(source.token);
+                              }}
+                            >
+                              <span className="ag-more-context-icon">
+                                {attached ? (
+                                  <CheckIcon size={11} />
+                                ) : (
+                                  <PlusIcon size={11} />
+                                )}
+                              </span>
+                              <span className="ag-more-context-token">
+                                {source.token}
+                              </span>
+                              <span className="ag-more-context-label">
+                                {source.label}
+                              </span>
+                              {source.badge && (
+                                <span className="ag-more-context-badge">
+                                  {source.badge}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {!compact && asciiScenePreset && onSelectAsciiScenePreset && (
+                    <div className="ag-more-menu-section">
+                      <div className="ag-more-menu-heading">
+                        <span>ASCII 背景氛围</span>
+                        <span className="ag-more-menu-kbd">SEA</span>
+                      </div>
+                      <div
+                        className="ag-more-scene-row"
+                        role="radiogroup"
+                        aria-label="选择 ASCII 背景氛围"
+                      >
+                        {ASCII_SCENE_OPTIONS.map((opt) => {
+                          const isCurrent = asciiScenePreset === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={isCurrent}
+                              className={`ag-more-scene-pill${isCurrent ? ' is-active' : ''}`}
+                              title={opt.hint}
+                              onClick={() => onSelectAsciiScenePreset(opt.id)}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="ag-more-menu-section ag-more-menu-footer">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="ag-more-tool-item"
+                      title="协议与命令速查 (/help)"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        if (onRunCommand) onRunCommand('/help');
+                        else handleInsertSlashTemplate('/help');
+                      }}
+                    >
+                      <span>速查</span>
+                      <kbd>/help</kbd>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="ag-more-tool-item"
+                      title="切换模型内核 (Ctrl+M)"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onOpenModelModal();
+                      }}
+                    >
+                      <span>内核</span>
+                      <kbd>Ctrl+M</kbd>
+                    </button>
+                    {onOpenCommandPalette && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="ag-more-tool-item"
+                        title="工作台命令面板 (Ctrl+K)"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          onOpenCommandPalette();
+                        }}
+                      >
+                        <span>面板</span>
+                        <kbd>Ctrl+K</kbd>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="ag-model-anchor" ref={modelPopoverRef}>
               <button
                 type="button"
@@ -613,6 +937,7 @@ export const AgentComposer = memo(function AgentComposer({
                 aria-expanded={modelPopoverOpen}
                 onClick={() => {
                   setContextPickerOpen(false);
+                  setMoreMenuOpen(false);
                   const next = !modelPopoverOpen;
                   if (next && activeCliEngine && !activeCliCatalog) {
                     onRefreshCliModels(activeCliEngine);
@@ -649,7 +974,7 @@ export const AgentComposer = memo(function AgentComposer({
 
               {modelPopoverOpen && (
                 <div
-                  className="t-agent-model-popover"
+                  className={`t-agent-model-popover${modelPopoverLayout.direction === 'down' ? ' is-drop-down' : ''}`}
                   role="menu"
                   aria-label="模型与内核快速切换"
                   onMouseLeave={() => {
@@ -678,7 +1003,12 @@ export const AgentComposer = memo(function AgentComposer({
                     </div>
                   </div>
 
-                  <div className="t-agent-model-list">
+                  <div
+                    className="t-agent-model-list"
+                    style={{
+                      maxHeight: `${Math.max(110, modelPopoverLayout.maxHeight - 86)}px`,
+                    }}
+                  >
                     {activeCliEngine ? (
                       cliFamilyGroups.length === 0 ? (
                         <div className="t-agent-model-empty">
@@ -1057,9 +1387,9 @@ export const AgentComposer = memo(function AgentComposer({
           </div>
 
           <div className="ag-composer-toolbar-right">
-            {compact && (
-              <span className="ag-composer-key-hint">Shift+Enter 换行</span>
-            )}
+            <span className="ag-composer-key-hint">
+              {compact ? 'Shift+Enter 换行' : 'Enter 发送'}
+            </span>
             {isBusy ? (
               canCancelActive ? (
                 <button
@@ -1067,22 +1397,30 @@ export const AgentComposer = memo(function AgentComposer({
                   className="ag-stop-btn"
                   onClick={onCancel}
                   title="中断当前执行"
+                  aria-label="中断当前执行"
                 >
                   {compact ? (
-                    <span aria-hidden="true">[x]</span>
+                    <>
+                      <span aria-hidden="true">[x]</span>
+                      <span>停止</span>
+                    </>
                   ) : (
-                    <StopSquareIcon size={11} />
+                    <StopSquareIcon size={12} />
                   )}
-                  <span>停止</span>
                 </button>
               ) : (
                 <button
                   type="button"
-                  className="ag-send-btn"
+                  className="ag-send-btn is-busy"
                   disabled
                   title="请求处理中"
+                  aria-label="请求处理中"
                 >
-                  <span>执行中…</span>
+                  {compact ? (
+                    <span>执行中…</span>
+                  ) : (
+                    <span className="ag-send-busy-dot" aria-hidden="true" />
+                  )}
                 </button>
               )
             ) : (
@@ -1092,12 +1430,15 @@ export const AgentComposer = memo(function AgentComposer({
                 disabled={!inputText.trim()}
                 onClick={onSubmit}
                 title="发送指令 (Enter)"
+                aria-label="发送指令"
               >
-                <span>发送</span>
                 {compact ? (
-                  <span aria-hidden="true">-&gt;</span>
+                  <>
+                    <span>发送</span>
+                    <span aria-hidden="true">-&gt;</span>
+                  </>
                 ) : (
-                  <SendIcon size={12} />
+                  <ArrowUpIcon size={15} />
                 )}
               </button>
             )}

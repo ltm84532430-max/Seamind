@@ -11,9 +11,9 @@ import {
   CopyIcon,
   RefreshIcon,
   SlashCircleIcon,
-  SpinnerIcon,
   XCircleIcon,
 } from './AgentIcons';
+import { SeamindAsciiBook } from './SeamindAsciiBook';
 import { deriveTurnPhase } from './agent-event-adapter';
 import type { AgentRunPhase, AgentTurnRecord } from './agent-workbench-types';
 import {
@@ -302,13 +302,17 @@ export const AgentTurnItem = memo(function AgentTurnItem({
       {/* Block 4: Submitting / Tool Running Indicator before first text chunk */}
       {isRunning && !turn.reply && (
         <div className="ag-running-block" role="status" aria-live="polite">
-          <SpinnerIcon size={14} className="ag-icon-spin" />
-          <span>
-            {phase === 'tool-running'
-              ? '正在执行工具调用…'
-              : '正在请求模型与调度工作区…'}{' '}
-            <LiveElapsedTicker startedAt={turn.startedAt} />
-          </span>
+          <SeamindAsciiBook variant="thinking" />
+          <div className="ag-running-copy">
+            <strong>
+              {phase === 'tool-running'
+                ? '正在执行工具调用…'
+                : '正在深度思考与调度工作区…'}
+            </strong>
+            <span>
+              Seamind · <LiveElapsedTicker startedAt={turn.startedAt} />
+            </span>
+          </div>
         </div>
       )}
 

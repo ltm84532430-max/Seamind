@@ -53,6 +53,15 @@
   background: var(--ui-surface-sidebar);
 }
 
+.ebook-dashboard-topbar-inner {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 4px;
+}
+
 .ebook-dashboard-tabs {
   flex: 1 1 0;
   min-width: 0;

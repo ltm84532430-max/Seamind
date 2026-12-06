@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
+import {
+  EbookContextMenu,
+  type BookContextMenuTarget,
+} from './EbookContextMenu';
 import type {
   EpubBookDocument,
   LibrarySnapshot,
@@ -46,8 +50,6 @@ type CategoryTarget =
 type CategoryGroupItem =
   | { kind: 'epub'; book: EpubBookDocument; metadata: EpubBookMetadata | null }
   | { kind: 'pdf'; book: PdfBookDocument };
-
-const NEW_BOOK_CATEGORY = '__new_book_category__';
 
 export default function EbookWorkspace({
   active,
@@ -109,7 +111,8 @@ export default function EbookWorkspace({
     useState<PdfBookDocument | null>(null);
   const [deleteError, setDeleteError] = useState('');
   const [deletingPath, setDeletingPath] = useState('');
-  const [openMenuPath, setOpenMenuPath] = useState('');
+  const [bookContextMenu, setBookContextMenu] =
+    useState<BookContextMenuTarget | null>(null);
   const [planTarget, setPlanTarget] = useState<EpubBookDocument | null>(null);
   const [planTargetTitle, setPlanTargetTitle] = useState('');
   const [planChapters, setPlanChapters] = useState('5');
@@ -158,24 +161,8 @@ export default function EbookWorkspace({
   }, []);
 
   useEffect(() => {
-    if (!openMenuPath) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (target instanceof Element && target.closest('.ebook-book-actions')) {
-        return;
-      }
-      setOpenMenuPath('');
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpenMenuPath('');
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [openMenuPath]);
+    setBookContextMenu(null);
+  }, [page, categoryFilter, query]);
 
   const dashboardBooks = useMemo<EbookDashboardBook[]>(
     () =>
@@ -366,23 +353,17 @@ export default function EbookWorkspace({
   };
 
   const assignBookCategory = (book: EpubBookDocument, value: string) => {
-    if (value === NEW_BOOK_CATEGORY) {
-      setCategoryError('');
-      setCategoryTarget({ kind: 'epub', book });
-      setNewCategoryName('');
-      return;
-    }
     persistBookCategory(book, value);
   };
 
   const assignPdfBookCategory = (book: PdfBookDocument, value: string) => {
-    if (value === NEW_BOOK_CATEGORY) {
-      setCategoryError('');
-      setCategoryTarget({ kind: 'pdf', book });
-      setNewCategoryName('');
-      return;
-    }
     persistPdfBookCategory(book, value);
+  };
+
+  const openNewBookCategoryDialog = (target: CategoryTarget) => {
+    setCategoryError('');
+    setCategoryTarget(target);
+    setNewCategoryName('');
   };
 
   const saveNewBookCategory = (event: FormEvent<HTMLFormElement>) => {
@@ -425,7 +406,7 @@ export default function EbookWorkspace({
   const openReadingPlan = (book: EpubBookDocument, title: string) => {
     const progressKey = epubProgressKey(book);
     const plan = loadEpubReadingPlan(progressKey);
-    setOpenMenuPath('');
+    setBookContextMenu(null);
     setPlanTarget(book);
     setPlanTargetTitle(title);
     setPlanChapters(String(plan?.targetChapters ?? 5));
@@ -514,45 +495,79 @@ export default function EbookWorkspace({
       data-ebook-page={page}
       aria-label="电子书书架"
     >
-      <nav className="ebook-page-tabs" aria-label="电子书页面" role="tablist">
-        {(
-          [
-            ['shelf', '我的书架'],
-            ['plan', '阅读计划'],
-            ['online', '在线找书'],
-            ['heatmap', '阅读热力'],
-          ] as const
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            role="tab"
-            id={`ebook-tab-${value}`}
-            aria-controls={`ebook-panel-${value}`}
-            aria-selected={page === value}
-            tabIndex={page === value ? 0 : -1}
-            className={page === value ? 'is-active' : ''}
-            onClick={() => setPage(value)}
-            onKeyDown={(event) => {
-              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')
-                return;
-              event.preventDefault();
-              const pages: EbookPage[] = ['shelf', 'plan', 'online', 'heatmap'];
-              const offset = event.key === 'ArrowRight' ? 1 : -1;
-              const next =
-                pages[
-                  (pages.indexOf(value) + offset + pages.length) % pages.length
-                ];
-              setPage(next);
-              document.getElementById(`ebook-tab-${next}`)?.focus();
-            }}
+      <nav className="ebook-page-tabs" aria-label="电子书页面">
+        <div className="ebook-page-tabs-inner">
+          <div
+            className="ebook-page-tabs-dock"
+            role="tablist"
+            aria-label="电子书页面切换"
           >
-            <span>{label}</span>
-            {value === 'plan' && activePlanCount > 0 && (
-              <em className="ebook-page-tab-count">{activePlanCount}</em>
-            )}
-          </button>
-        ))}
+            {(
+              [
+                ['shelf', '我的书架'],
+                ['plan', '阅读计划'],
+                ['online', '在线找书'],
+                ['heatmap', '阅读热力'],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                id={`ebook-tab-${value}`}
+                aria-controls={`ebook-panel-${value}`}
+                aria-selected={page === value}
+                tabIndex={page === value ? 0 : -1}
+                className={page === value ? 'is-active' : ''}
+                onClick={() => setPage(value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')
+                    return;
+                  event.preventDefault();
+                  const pages: EbookPage[] = [
+                    'shelf',
+                    'plan',
+                    'online',
+                    'heatmap',
+                  ];
+                  const offset = event.key === 'ArrowRight' ? 1 : -1;
+                  const next =
+                    pages[
+                      (pages.indexOf(value) + offset + pages.length) %
+                        pages.length
+                    ];
+                  setPage(next);
+                  document.getElementById(`ebook-tab-${next}`)?.focus();
+                }}
+              >
+                <span className="ebook-page-tab-icon" aria-hidden="true">
+                  <EbookTabIcon page={value} />
+                </span>
+                <span>{label}</span>
+                {value === 'shelf' && books.length + pdfBooks.length > 0 && (
+                  <em className="ebook-page-tab-count is-subtle">
+                    {books.length + pdfBooks.length}
+                  </em>
+                )}
+                {value === 'plan' && activePlanCount > 0 && (
+                  <em className="ebook-page-tab-count">{activePlanCount}</em>
+                )}
+              </button>
+            ))}
+          </div>
+          {(books.length > 0 || pdfBooks.length > 0) && (
+            <div className="ebook-page-tabs-meta" aria-label="书库概览">
+              <i className="ebook-page-tabs-dot" aria-hidden="true" />
+              <span>{books.length + pdfBooks.length} 本书</span>
+              {bookCategories.length > 0 && (
+                <>
+                  <i className="ebook-page-tabs-sep" aria-hidden="true" />
+                  <span>{bookCategories.length} 分类</span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </nav>
       <div
         className="ebook-shelf-content"
@@ -596,11 +611,11 @@ export default function EbookWorkspace({
               <div className="ebook-shelf-toolbar-controls">
                 <button
                   type="button"
-                  className="ebook-shelf-refresh-button"
+                  className="ebook-shelf-refresh-button is-primary"
                   onClick={onImport}
                   disabled={busy}
                 >
-                  添加电子书
+                  ＋ 添加电子书
                 </button>
                 <label className="ebook-shelf-sort">
                   <span>排序</span>
@@ -769,13 +784,13 @@ export default function EbookWorkspace({
                         </span>
                         <strong>{category}</strong>
                         <span className="ebook-category-folder-count">
-                          {groupedItems.length} 本书
-                          {categorySeconds > 0
-                            ? ` · ${formatReadingDurationCompact(categorySeconds)}`
-                            : ''}
-                        </span>
-                        <span className="ebook-category-folder-action">
-                          打开分类 <span aria-hidden="true">→</span>
+                          <span>
+                            {groupedItems.length} 本书
+                            {categorySeconds > 0
+                              ? ` · ${formatReadingDurationCompact(categorySeconds)}`
+                              : ''}
+                          </span>
+                          <em className="ebook-category-folder-tag">分类</em>
                         </span>
                       </button>
                     );
@@ -783,18 +798,54 @@ export default function EbookWorkspace({
                 {ungroupedBooks.map(({ book, metadata }, index) => {
                   const title = metadata?.title || book.title;
                   const progress = metadata?.progress ?? 0;
+                  const progressPercent = Math.round(progress * 100);
                   const progressKey = epubProgressKey(book);
                   const plan = loadEpubReadingPlan(progressKey);
+                  const bookExamCount = examCounts.get(book.relativePath) ?? 0;
+                  const isContextActive =
+                    bookContextMenu?.kind === 'epub' &&
+                    bookContextMenu.book.relativePath === book.relativePath;
+                  const openContextAt = (x: number, y: number) => {
+                    setBookContextMenu({
+                      kind: 'epub',
+                      x,
+                      y,
+                      book,
+                      title,
+                      currentCategory: metadata?.manualCategory ?? '',
+                      examCount: bookExamCount,
+                      hasPlan: Boolean(plan),
+                      progressPercent,
+                    });
+                  };
                   return (
                     <article
-                      className="ebook-book-card"
+                      className={`ebook-book-card${isContextActive ? ' is-context-active' : ''}`}
                       key={book.relativePath}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        openContextAt(event.clientX, event.clientY);
+                      }}
                     >
                       <button
                         type="button"
                         className="ebook-book-open"
                         onClick={() => onOpenBook(book)}
-                        title={`继续阅读 ${title}`}
+                        onKeyDown={(event) => {
+                          if (
+                            event.key === 'ContextMenu' ||
+                            (event.shiftKey && event.key === 'F10')
+                          ) {
+                            event.preventDefault();
+                            const rect =
+                              event.currentTarget.getBoundingClientRect();
+                            openContextAt(
+                              rect.left + rect.width * 0.5,
+                              rect.top + rect.height * 0.45,
+                            );
+                          }
+                        }}
+                        title={`点击阅读《${title}》（右键打开操作菜单）`}
                       >
                         <span
                           className={`ebook-book-cover cover-${index % 6}`}
@@ -817,116 +868,75 @@ export default function EbookWorkspace({
                         </span>
                         <span
                           className="ebook-book-progress"
-                          aria-label={`阅读进度 ${Math.round(progress * 100)}%`}
+                          aria-label={`阅读进度 ${progressPercent}%`}
                         >
-                          <i
-                            style={{ width: `${Math.round(progress * 100)}%` }}
-                          />
+                          <i style={{ width: `${progressPercent}%` }} />
                         </span>
                         <span className="ebook-book-date">
-                          {metadata?.lastReadAt
-                            ? `读至 ${Math.round(progress * 100)}%`
-                            : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}
+                          <span>
+                            {metadata?.lastReadAt
+                              ? `读至 ${progressPercent}%`
+                              : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}
+                          </span>
+                          {bookExamCount > 0 ? (
+                            <em className="ebook-book-inline-pill is-accent">
+                              试卷 {bookExamCount}
+                            </em>
+                          ) : plan ? (
+                            <em className="ebook-book-inline-pill is-accent">
+                              计划
+                            </em>
+                          ) : null}
                         </span>
                       </button>
-                      <div className="ebook-book-card-footer">
-                        <button
-                          type="button"
-                          className={`ebook-book-exam-count${examCounts.has(book.relativePath) ? ' has-exams' : ''}`}
-                          onClick={() => onOpenExams(book.relativePath)}
-                          aria-label={`查看《${title}》的 ${examCounts.get(book.relativePath) ?? 0} 份试卷`}
-                        >
-                          试卷 {examCounts.get(book.relativePath) ?? 0}
-                        </button>
-                        <div className="ebook-book-category-control">
-                          <select
-                            value={metadata?.manualCategory ?? ''}
-                            aria-label={`为《${title}》设置分类`}
-                            title={metadata?.manualCategory || '设置书籍分类'}
-                            onChange={(event) =>
-                              assignBookCategory(book, event.target.value)
-                            }
-                          >
-                            <option value="">设置分类</option>
-                            {bookCategories.map((category) => (
-                              <option key={category} value={category}>
-                                {category}
-                              </option>
-                            ))}
-                            <option value={NEW_BOOK_CATEGORY}>
-                              ＋ 新建分类
-                            </option>
-                          </select>
-                        </div>
-                        <div className="ebook-book-actions">
-                          <button
-                            type="button"
-                            className="ebook-book-menu-trigger"
-                            aria-label={`${title}的更多操作`}
-                            aria-haspopup="menu"
-                            aria-expanded={openMenuPath === book.relativePath}
-                            title="更多操作"
-                            onClick={() =>
-                              setOpenMenuPath((path) =>
-                                path === book.relativePath
-                                  ? ''
-                                  : book.relativePath,
-                              )
-                            }
-                          >
-                            ···
-                          </button>
-                          {openMenuPath === book.relativePath && (
-                            <div className="ebook-book-menu" role="menu">
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => openReadingPlan(book, title)}
-                              >
-                                {plan ? '编辑阅读计划' : '阅读计划'}
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setOpenMenuPath('');
-                                  onCreateTask(book);
-                                }}
-                              >
-                                添加到任务
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                className="is-danger"
-                                onClick={() => {
-                                  setOpenMenuPath('');
-                                  setDeleteError('');
-                                  setDeleteTarget(book);
-                                }}
-                              >
-                                删除电子书
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
                     </article>
                   );
                 })}
                 {ungroupedPdfBooks.map(
                   ({ book, manualCategory, progress }, index) => {
                     const pdfMenuKey = `pdf:${book.relativePath}`;
+                    const isContextActive =
+                      bookContextMenu?.kind === 'pdf' &&
+                      bookContextMenu.book.relativePath === book.relativePath;
+                    const openContextAt = (x: number, y: number) => {
+                      setBookContextMenu({
+                        kind: 'pdf',
+                        x,
+                        y,
+                        book,
+                        title: book.title,
+                        currentCategory: manualCategory,
+                        pageNumber: progress?.pageNumber,
+                      });
+                    };
                     return (
                       <article
-                        className="ebook-book-card ebook-pdf-book-card"
+                        className={`ebook-book-card ebook-pdf-book-card${isContextActive ? ' is-context-active' : ''}`}
                         key={pdfMenuKey}
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          openContextAt(event.clientX, event.clientY);
+                        }}
                       >
                         <button
                           type="button"
                           className="ebook-book-open"
                           onClick={() => onOpenPdfBook(book)}
-                          title={`阅读 PDF：${book.title}`}
+                          onKeyDown={(event) => {
+                            if (
+                              event.key === 'ContextMenu' ||
+                              (event.shiftKey && event.key === 'F10')
+                            ) {
+                              event.preventDefault();
+                              const rect =
+                                event.currentTarget.getBoundingClientRect();
+                              openContextAt(
+                                rect.left + rect.width * 0.5,
+                                rect.top + rect.height * 0.45,
+                              );
+                            }
+                          }}
+                          title={`阅读 PDF《${book.title}》（右键打开操作菜单）`}
                         >
                           <PdfBookCover
                             rootPath={snapshot.rootPath!}
@@ -935,7 +945,6 @@ export default function EbookWorkspace({
                           />
                           <span className="ebook-book-title">{book.title}</span>
                           <span className="ebook-book-meta">
-                            PDF ·{' '}
                             {manualCategory ||
                               book.category ||
                               formatBookSize(book.fileSize)}
@@ -945,84 +954,14 @@ export default function EbookWorkspace({
                             aria-hidden="true"
                           />
                           <span className="ebook-book-date">
-                            {progress
-                              ? `读至第 ${progress.pageNumber} 页`
-                              : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}
+                            <span>
+                              {progress
+                                ? `读至第 ${progress.pageNumber} 页`
+                                : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}
+                            </span>
+                            <em className="ebook-book-inline-pill">PDF</em>
                           </span>
                         </button>
-                        <div className="ebook-book-card-footer ebook-pdf-book-footer">
-                          <button
-                            type="button"
-                            className="ebook-book-exam-count ebook-pdf-badge"
-                            onClick={() => onOpenPdfBook(book)}
-                            title={`打开 PDF《${book.title}》`}
-                          >
-                            PDF
-                          </button>
-                          <div className="ebook-book-category-control">
-                            <select
-                              value={manualCategory}
-                              aria-label={`为 PDF《${book.title}》设置分类`}
-                              title={manualCategory || '设置书籍分类'}
-                              onChange={(event) =>
-                                assignPdfBookCategory(book, event.target.value)
-                              }
-                            >
-                              <option value="">设置分类</option>
-                              {bookCategories.map((category) => (
-                                <option key={category} value={category}>
-                                  {category}
-                                </option>
-                              ))}
-                              <option value={NEW_BOOK_CATEGORY}>
-                                ＋ 新建分类
-                              </option>
-                            </select>
-                          </div>
-                          <div className="ebook-book-actions">
-                            <button
-                              type="button"
-                              className="ebook-book-menu-trigger"
-                              aria-label={`${book.title}的更多操作`}
-                              aria-haspopup="menu"
-                              aria-expanded={openMenuPath === pdfMenuKey}
-                              title="更多操作"
-                              onClick={() =>
-                                setOpenMenuPath((path) =>
-                                  path === pdfMenuKey ? '' : pdfMenuKey,
-                                )
-                              }
-                            >
-                              ···
-                            </button>
-                            {openMenuPath === pdfMenuKey && (
-                              <div className="ebook-book-menu" role="menu">
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setOpenMenuPath('');
-                                    onOpenPdfBook(book);
-                                  }}
-                                >
-                                  打开 PDF 阅读
-                                </button>
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  className="is-danger"
-                                  onClick={() => {
-                                    setOpenMenuPath('');
-                                    setPdfDeleteTarget(book);
-                                    setDeleteError('');
-                                  }}
-                                >
-                                  删除 PDF
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </div>
                       </article>
                     );
                   },
@@ -1248,6 +1187,30 @@ export default function EbookWorkspace({
         )}
       </div>
 
+      {bookContextMenu && (
+        <EbookContextMenu
+          target={bookContextMenu}
+          categories={bookCategories}
+          onClose={() => setBookContextMenu(null)}
+          onOpenEpub={onOpenBook}
+          onOpenPdf={onOpenPdfBook}
+          onAssignEpubCategory={assignBookCategory}
+          onAssignPdfCategory={assignPdfBookCategory}
+          onCreateNewCategory={openNewBookCategoryDialog}
+          onOpenExams={onOpenExams}
+          onOpenReadingPlan={openReadingPlan}
+          onCreateTask={onCreateTask}
+          onRequestDeleteEpub={(book) => {
+            setDeleteError('');
+            setDeleteTarget(book);
+          }}
+          onRequestDeletePdf={(book) => {
+            setDeleteError('');
+            setPdfDeleteTarget(book);
+          }}
+        />
+      )}
+
       {planTarget && (
         <div
           className="ebook-plan-backdrop"
@@ -1382,6 +1345,52 @@ export default function EbookWorkspace({
       </div>
     </main>
   );
+}
+
+function EbookTabIcon({ page }: { page: EbookPage }) {
+  const props = {
+    width: 14,
+    height: 14,
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.5,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  };
+  switch (page) {
+    case 'shelf':
+      return (
+        <svg {...props}>
+          <path d="M2.4 3.4h4A1.8 1.8 0 0 1 8.2 5.2v7.6H2.4V3.4Z" />
+          <path d="M13.6 3.4h-4a1.8 1.8 0 0 0-1.8 1.8v7.6h5.8V3.4Z" />
+        </svg>
+      );
+    case 'plan':
+      return (
+        <svg {...props}>
+          <circle cx="8" cy="8" r="5.6" />
+          <path d="m5.7 8.1 1.6 1.6 3.1-3.3" />
+        </svg>
+      );
+    case 'online':
+      return (
+        <svg {...props}>
+          <circle cx="7.3" cy="7.3" r="4.6" />
+          <path d="m10.7 10.7 2.8 2.8" />
+        </svg>
+      );
+    case 'heatmap':
+      return (
+        <svg {...props}>
+          <rect x="2.5" y="2.5" width="4.4" height="4.4" rx="1.2" />
+          <rect x="9.1" y="2.5" width="4.4" height="4.4" rx="1.2" />
+          <rect x="2.5" y="9.1" width="4.4" height="4.4" rx="1.2" />
+          <rect x="9.1" y="9.1" width="4.4" height="4.4" rx="1.2" />
+        </svg>
+      );
+  }
 }
 
 function defaultPlanDate() {

@@ -178,16 +178,24 @@ export function RailSettingsIcon({ size = 16 }: { size?: number }) {
 
 export function RailToggleIcon({
   expanded,
-  size = 15,
+  size = 14,
 }: {
   expanded: boolean;
   size?: number;
 }) {
   return (
-    <svg {...svgBase(size)}>
-      <rect x="2.4" y="3.2" width="13.2" height="11.6" rx="1.6" />
-      <path d="M6.6 3.2v11.6" />
-      {expanded ? <path d="M11.8 7 9.8 9l2 2" /> : <path d="m9.8 7 2 2-2 2" />}
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={expanded ? 'M10 3L5 8l5 5' : 'M6 3l5 5-5 5'} />
     </svg>
   );
 }

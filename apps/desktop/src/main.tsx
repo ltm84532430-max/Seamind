@@ -24,6 +24,7 @@ import './knowledge/knowledge-surface.css';
 import './media/topbar-mini-player.css';
 import './themes-extended.css';
 import './ui/theme-unified-bridge.css';
+import './ebook/ebook-tactile-redesign.css';
 
 const TerminalWorkspace = lazy(() => import('./terminal/TerminalWorkspace'));
 

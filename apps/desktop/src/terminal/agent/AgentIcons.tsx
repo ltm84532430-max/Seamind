@@ -226,6 +226,24 @@ export function ArrowDownIcon({ size = 14, ...props }: IconProps) {
   );
 }
 
+export function ArrowUpIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M8 12.75V3.25M4.25 7L8 3.25L11.75 7" />
+    </svg>
+  );
+}
+
+export function MoreHorizontalIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <circle cx="3.5" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="8" r="1.15" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function SparkCpuIcon({ size = 14, ...props }: IconProps) {
   return (
     <svg {...baseProps(size, props)}>

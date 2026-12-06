@@ -116,14 +116,10 @@ export function PrimaryNavRail({
           aria-expanded={navRailExpanded}
           aria-label={navRailExpanded ? '收起导航栏' : '展开导航栏'}
           data-tooltip={navRailExpanded ? '收起导航栏' : '展开导航栏'}
-          title={
-            navRailExpanded
-              ? '收起为 52px 极简图标栏'
-              : '展开显示图标与文字（176px）'
-          }
+          title={navRailExpanded ? '收起为极简图标栏' : '展开显示图标与文字'}
           onClick={toggleNavRail}
         >
-          <RailToggleIcon expanded={navRailExpanded} size={15} />
+          <RailToggleIcon expanded={navRailExpanded} size={14} />
         </button>
       </div>
 

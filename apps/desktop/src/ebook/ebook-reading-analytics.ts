@@ -6,14 +6,14 @@ export type ReadingMetricMode = 'time' | 'words';
 export type ReadingAnalyticsScope = 'month' | 'year' | 'all';
 
 export const CATEGORY_CHART_PALETTE: readonly string[] = [
-  '#ba5b42', // Terracotta Rust
-  '#2c6e58', // Deep Editorial Pine
-  '#2e5c8a', // Institutional Slate Blue
-  '#c48735', // Warm Ochre
-  '#6c5699', // Muted Amethyst
-  '#2d7d82', // Seafoam Teal
-  '#a64d6d', // Berry Clay
-  '#6d7c86', // Cool Pewter
+  'var(--ui-viz-1, #0f766e)', // Primary Accent Teal
+  'var(--ui-viz-2, #256eb5)', // Editorial Slate Blue
+  'var(--ui-viz-5, #6b4ad9)', // Soft Indigo Violet
+  'var(--ui-viz-3, #b4690e)', // Refined Amber Ochre
+  'var(--ui-viz-4, #b83764)', // Muted Rose Berry
+  'var(--ui-viz-6, #1e7f53)', // Deep Emerald Sage
+  '#52768c', // Cool Steel Mist
+  '#7c6d92', // Muted Slate Plum
 ];
 
 export interface CategoryBookBreakdown {

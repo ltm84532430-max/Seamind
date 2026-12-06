@@ -73,6 +73,12 @@ import { ArrowDownIcon, PanelRightIcon } from './agent/AgentIcons';
 import { AgentInspector } from './agent/AgentInspector';
 import { AgentModelModal } from './agent/AgentModelModal';
 import { AgentTurnItem } from './agent/AgentTurnItem';
+import { SeamindAsciiWorld } from './agent/SeamindAsciiWorld';
+import {
+  readStoredAsciiScenePreset,
+  writeStoredAsciiScenePreset,
+  type AsciiScenePreset,
+} from './agent/seamind-ascii-scene';
 import {
   applyApiEventSafe,
   applyCliStreamEventSafe,
@@ -251,6 +257,14 @@ export const TerminalAgentView = forwardRef<
     Record<string, boolean>
   >({});
   const [detectedPaneError, setDetectedPaneError] = useState(false);
+  const [asciiScenePreset, setAsciiScenePreset] = useState<AsciiScenePreset>(
+    () => readStoredAsciiScenePreset(),
+  );
+
+  const handleSelectAsciiScenePreset = useCallback((next: AsciiScenePreset) => {
+    setAsciiScenePreset(next);
+    writeStoredAsciiScenePreset(next);
+  }, []);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -1959,9 +1973,18 @@ export const TerminalAgentView = forwardRef<
         </div>
       </header>
 
-      {/* Main Split Stage: Agent Stream + Fixed Composer | Resizable Inspector */}
+      {/* Main Split Stage: Agent Stream + Fixed/Centered Composer | Resizable Inspector */}
       <div className="ag-stage">
-        <div className="ag-stream-column">
+        <div
+          className={`ag-stream-column${!compact && turns.length === 0 ? ' is-empty-stage' : ''}${!compact && turns.length === 0 && asciiScenePreset !== 'minimal' ? ' has-ascii-world' : ''}`}
+        >
+          {!compact && (
+            <SeamindAsciiWorld
+              preset={asciiScenePreset}
+              active={turns.length === 0}
+            />
+          )}
+
           <div className="ag-stream-viewport">
             <div
               className="ag-stream-scroll"
@@ -1975,6 +1998,7 @@ export const TerminalAgentView = forwardRef<
                     engineModeLabel={engineModeLabel}
                     cwd={tab.cwd || '.'}
                     compact={compact}
+                    showFullWorld={!compact && asciiScenePreset !== 'minimal'}
                     mcpToolCount={mcpStatus.toolCount}
                     mcpReady={mcpStatus.ready}
                     detectedPaneError={detectedPaneError}
@@ -2118,6 +2142,21 @@ export const TerminalAgentView = forwardRef<
               setModelModalOpen(false);
               return true;
             }}
+            onInsertPrompt={(template) => {
+              setInputText(template);
+              setCaretPos(template.length);
+              requestAnimationFrame(() => {
+                const el = inputRef.current;
+                if (el) {
+                  el.focus();
+                  el.setSelectionRange(template.length, template.length);
+                }
+              });
+            }}
+            onRunCommand={(cmd) => void handleSubmit(cmd)}
+            onOpenCommandPalette={onOpenCommandPalette}
+            asciiScenePreset={asciiScenePreset}
+            onSelectAsciiScenePreset={handleSelectAsciiScenePreset}
           />
         </div>
 

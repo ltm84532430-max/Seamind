@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import ReaderHeader from './ReaderHeader';
+import { EpubTocPanel } from './EpubTocPanel';
 import { ReaderPixelProgressBar } from '../components/ReaderPixelProgressBar';
 import { notifyResourceProgress } from '../tasks/task-api';
 import ResourceTaskLinks from '../tasks/ResourceTaskLinks';
@@ -511,7 +512,6 @@ export default function EpubReader({
   );
   const [activeTocId, setActiveTocId] = useState<number | null>(null);
   const [activeTocHref, setActiveTocHref] = useState('');
-  const [currentPageLabel, setCurrentPageLabel] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarSection, setSidebarSection] = useState<
     'toc' | 'annotations' | 'bookmarks'
@@ -2305,7 +2305,6 @@ export default function EpubReader({
           : flatToc[chapterIndex]?.id;
       setActiveTocId(typeof currentTocId === 'number' ? currentTocId : null);
       setActiveTocHref(chapterHref);
-      setCurrentPageLabel(displayLabel(detail.pageItem?.label));
       const relSec = Math.max(0, detail.section?.current ?? 0);
       currentSectionIndexRef.current = relSec;
       setSectionIndex(relSec);
@@ -2445,7 +2444,6 @@ export default function EpubReader({
       setExpandedTocNodes(new Set());
       setActiveTocId(null);
       setActiveTocHref('');
-      setCurrentPageLabel('');
       setPageList([]);
       const initialSettings = loadReaderSettings(selection.progressKey, theme);
       settingsOwnerKeyRef.current = selection.progressKey;
@@ -2911,10 +2909,39 @@ export default function EpubReader({
               <div className="epub-reader-side-book-meta">
                 <strong title={title}>{title}</strong>
                 <span title={author || '作者未知'}>{author || '作者未知'}</span>
+                <div
+                  className="epub-reader-side-progress"
+                  aria-label={`当前阅读进度 ${Math.round(fraction * 100)}%`}
+                >
+                  <span className="epub-reader-side-progress-track">
+                    <i style={{ width: `${Math.round(fraction * 100)}%` }} />
+                  </span>
+                  <em>{Math.round(fraction * 100)}%</em>
+                </div>
               </div>
               <details className="epub-reader-side-book-info">
                 <summary aria-label="书籍信息" title="书籍信息">
-                  i
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="8" cy="8" r="6" />
+                    <path d="M8 7.2v3.6" />
+                    <circle
+                      cx="8"
+                      cy="5.1"
+                      r="0.7"
+                      fill="currentColor"
+                      stroke="none"
+                    />
+                  </svg>
                 </summary>
                 <div>
                   <strong>{title}</strong>
@@ -3231,29 +3258,23 @@ export default function EpubReader({
                 aria-labelledby="epub-reader-toc-tab"
               >
                 <div className="epub-reader-toc-heading">目录</div>
-                {toc.length ? (
-                  <nav aria-label="章节目录">
-                    {renderToc(toc, {
-                      activeId: activeTocId,
-                      activeHref: activeTocHref,
-                      currentCfi,
-                      currentPageLabel,
-                      locationText,
-                      expanded: expandedTocNodes,
-                      pageLabels: pageLabelsByHref,
-                      onNavigate: navigateTo,
-                      onToggle: (key) =>
-                        setExpandedTocNodes((previous) => {
-                          const next = new Set(previous);
-                          if (next.has(key)) next.delete(key);
-                          else next.add(key);
-                          return next;
-                        }),
-                    })}
-                  </nav>
-                ) : (
-                  <p className="epub-reader-toc-empty">这本书没有可用目录</p>
-                )}
+                <EpubTocPanel
+                  toc={toc}
+                  activeId={activeTocId}
+                  activeHref={activeTocHref}
+                  expanded={expandedTocNodes}
+                  pageLabels={pageLabelsByHref}
+                  onNavigate={navigateTo}
+                  onToggle={(key) =>
+                    setExpandedTocNodes((previous) => {
+                      const next = new Set(previous);
+                      if (next.has(key)) next.delete(key);
+                      else next.add(key);
+                      return next;
+                    })
+                  }
+                  onSetExpanded={setExpandedTocNodes}
+                />
               </div>
             ) : sidebarSection === 'annotations' ? (
               <div
@@ -4479,94 +4500,6 @@ export default function EpubReader({
   );
 }
 
-function renderToc(
-  items: FoliateTocItem[],
-  options: {
-    activeId: number | null;
-    activeHref: string;
-    currentCfi: string;
-    currentPageLabel: string;
-    locationText: string;
-    expanded: Set<string>;
-    pageLabels: Map<string, string>;
-    onNavigate: (href: string) => void;
-    onToggle: (key: string) => void;
-  },
-  parentKey = '',
-) {
-  return (
-    <ul className="epub-reader-toc-list">
-      {items.map((item, index) => {
-        const key = parentKey ? `${parentKey}.${index}` : String(index);
-        const label = displayLabel(item.label) || '未命名章节';
-        const children = item.subitems ?? [];
-        const hasChildren = children.length > 0;
-        const isExpanded = options.expanded.has(key);
-        const isCurrent =
-          options.activeId !== null
-            ? item.id === options.activeId
-            : Boolean(
-                options.activeHref &&
-                normalizeTocHref(item.href) ===
-                  normalizeTocHref(options.activeHref),
-              );
-        const pageLabel = options.pageLabels.get(normalizeNavHref(item.href));
-
-        return (
-          <li
-            className={`epub-reader-toc-node${isCurrent ? ' is-current' : ''}`}
-            key={key}
-            data-toc-key={key}
-          >
-            <div className="epub-reader-toc-row">
-              {hasChildren ? (
-                <button
-                  type="button"
-                  className="epub-reader-toc-expand"
-                  aria-label={`${isExpanded ? '收起' : '展开'}${label}`}
-                  aria-expanded={isExpanded}
-                  onClick={() => options.onToggle(key)}
-                >
-                  <span aria-hidden="true">{isExpanded ? '▾' : '▸'}</span>
-                </button>
-              ) : (
-                <span className="epub-reader-toc-expand-placeholder" />
-              )}
-              <button
-                type="button"
-                className="epub-reader-toc-item"
-                aria-current={isCurrent ? 'location' : undefined}
-                onClick={() => options.onNavigate(item.href)}
-                title={label}
-              >
-                <span className="epub-reader-toc-label">{label}</span>
-                {pageLabel && (
-                  <span className="epub-reader-toc-page">{pageLabel}</span>
-                )}
-              </button>
-            </div>
-            {isCurrent && options.currentCfi && (
-              <button
-                type="button"
-                className="epub-reader-current-location"
-                onClick={() => options.onNavigate(options.currentCfi)}
-                title={`返回当前位置：${label}`}
-              >
-                <ReaderIcon name="current" />
-                <span>当前位置</span>
-                <small>
-                  {options.currentPageLabel || options.locationText}
-                </small>
-              </button>
-            )}
-            {hasChildren && isExpanded && renderToc(children, options, key)}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 function ReaderIcon({
   name,
 }: {
@@ -4579,8 +4512,7 @@ function ReaderIcon({
     | 'toc'
     | 'notes'
     | 'mindmap'
-    | 'terminal'
-    | 'current';
+    | 'terminal';
 }) {
   const paths: Record<NonNullable<typeof name>, ReactNode> = {
     panel: (
@@ -4633,12 +4565,6 @@ function ReaderIcon({
       <>
         <rect x="2.5" y="4.5" width="19" height="15" rx="1.5" />
         <path d="m6 9 3 3-3 3m5 0h5" />
-      </>
-    ),
-    current: (
-      <>
-        <circle cx="12" cy="12" r="7.5" />
-        <circle cx="12" cy="12" r="2" />
       </>
     ),
   };

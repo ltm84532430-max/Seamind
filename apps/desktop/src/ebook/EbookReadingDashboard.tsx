@@ -220,83 +220,85 @@ export default function EbookReadingDashboard({
         ) : (
           <>
             <header className="ebook-dashboard-topbar">
-              <div
-                className="ebook-dashboard-tabs"
-                role="tablist"
-                aria-label="阅读规划子页面"
-                onKeyDown={(event) => {
-                  if (
-                    !rootPath ||
-                    (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')
-                  )
-                    return;
-                  event.preventDefault();
-                  const next = activePage === 'books' ? 'paths' : 'books';
-                  selectPage(next);
-                  document
-                    .getElementById(`ebook-dashboard-${next}-tab`)
-                    ?.focus();
-                }}
-              >
-                <button
-                  id="ebook-dashboard-books-tab"
-                  type="button"
-                  role="tab"
-                  aria-controls="ebook-dashboard-books-page"
-                  aria-selected={activePage === 'books'}
-                  tabIndex={activePage === 'books' ? 0 : -1}
-                  className={`ebook-dashboard-tab${activePage === 'books' ? ' is-active' : ''}`}
-                  onClick={() => selectPage('books')}
+              <div className="ebook-dashboard-topbar-inner">
+                <div
+                  className="ebook-dashboard-tabs"
+                  role="tablist"
+                  aria-label="阅读规划子页面"
+                  onKeyDown={(event) => {
+                    if (
+                      !rootPath ||
+                      (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')
+                    )
+                      return;
+                    event.preventDefault();
+                    const next = activePage === 'books' ? 'paths' : 'books';
+                    selectPage(next);
+                    document
+                      .getElementById(`ebook-dashboard-${next}-tab`)
+                      ?.focus();
+                  }}
                 >
-                  <BookPlanIcon />
-                  <span>单书计划</span>
-                  {plans.length > 0 && (
-                    <em className="ebook-dashboard-tab-count">
-                      {plans.length}
-                    </em>
-                  )}
-                </button>
-                <button
-                  id="ebook-dashboard-paths-tab"
-                  type="button"
-                  role="tab"
-                  aria-controls="ebook-dashboard-paths-page"
-                  aria-selected={activePage === 'paths'}
-                  tabIndex={activePage === 'paths' ? 0 : -1}
-                  className={`ebook-dashboard-tab${activePage === 'paths' ? ' is-active' : ''}`}
-                  onClick={() => selectPage('paths')}
-                  disabled={!rootPath}
-                >
-                  <SkillPathIcon />
-                  <span>技能路径</span>
-                </button>
-              </div>
-              {!pageMode && (
-                <div className="ebook-dashboard-topbar-actions">
-                  {onClose && (
-                    <button
-                      type="button"
-                      className="ebook-dashboard-close"
-                      onClick={onClose}
-                      aria-label="关闭阅读看板"
-                    >
-                      ×
-                    </button>
-                  )}
-                  {onToggleCollapsed && (
-                    <button
-                      type="button"
-                      className="ebook-dashboard-collapse"
-                      onClick={onToggleCollapsed}
-                      aria-label="收起阅读规划栏"
-                      aria-expanded={true}
-                      title="收起为图标竖栏"
-                    >
-                      <ChevronIcon direction="left" />
-                    </button>
-                  )}
+                  <button
+                    id="ebook-dashboard-books-tab"
+                    type="button"
+                    role="tab"
+                    aria-controls="ebook-dashboard-books-page"
+                    aria-selected={activePage === 'books'}
+                    tabIndex={activePage === 'books' ? 0 : -1}
+                    className={`ebook-dashboard-tab${activePage === 'books' ? ' is-active' : ''}`}
+                    onClick={() => selectPage('books')}
+                  >
+                    <BookPlanIcon />
+                    <span>单书计划</span>
+                    {plans.length > 0 && (
+                      <em className="ebook-dashboard-tab-count">
+                        {plans.length}
+                      </em>
+                    )}
+                  </button>
+                  <button
+                    id="ebook-dashboard-paths-tab"
+                    type="button"
+                    role="tab"
+                    aria-controls="ebook-dashboard-paths-page"
+                    aria-selected={activePage === 'paths'}
+                    tabIndex={activePage === 'paths' ? 0 : -1}
+                    className={`ebook-dashboard-tab${activePage === 'paths' ? ' is-active' : ''}`}
+                    onClick={() => selectPage('paths')}
+                    disabled={!rootPath}
+                  >
+                    <SkillPathIcon />
+                    <span>技能路径</span>
+                  </button>
                 </div>
-              )}
+                {!pageMode && (
+                  <div className="ebook-dashboard-topbar-actions">
+                    {onClose && (
+                      <button
+                        type="button"
+                        className="ebook-dashboard-close"
+                        onClick={onClose}
+                        aria-label="关闭阅读看板"
+                      >
+                        ×
+                      </button>
+                    )}
+                    {onToggleCollapsed && (
+                      <button
+                        type="button"
+                        className="ebook-dashboard-collapse"
+                        onClick={onToggleCollapsed}
+                        aria-label="收起阅读规划栏"
+                        aria-expanded={true}
+                        title="收起为图标竖栏"
+                      >
+                        <ChevronIcon direction="left" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </header>
 
             <div className="ebook-dashboard-scroll">

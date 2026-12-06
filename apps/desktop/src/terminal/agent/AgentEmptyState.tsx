@@ -1,12 +1,14 @@
 import { memo } from 'react';
 import { normalizeDisplayPath } from '../terminal-alacritty';
 import { AlertTriangleIcon, SparkCpuIcon } from './AgentIcons';
+import { SeamindAsciiBook } from './SeamindAsciiBook';
 
 export interface AgentEmptyStateProps {
   activeEngineTitle: string;
   engineModeLabel: string;
   cwd: string;
   compact?: boolean;
+  showFullWorld?: boolean;
   mcpToolCount: number | null;
   mcpReady: boolean;
   detectedPaneError: boolean;
@@ -16,68 +18,48 @@ export interface AgentEmptyStateProps {
   onOpenCommandPalette?: () => void;
 }
 
-const STARTER_PROMPTS: ReadonlyArray<{
-  id: string;
-  command: string;
-  label: string;
-  template: string;
-}> = [
-  {
-    id: 'book',
-    command: '/book',
-    label: '伴读当前章节推导',
-    template: '/book #chapter 提炼核心概念与关键推导步骤',
-  },
-  {
-    id: 'data',
-    command: '/data',
-    label: '分析已挂载数据与实验本',
-    template: '/data #data #lab 概览当前数据字段并给出分析方案',
-  },
-  {
-    id: 'code',
-    command: '/code',
-    label: '编写并验证实验代码',
-    template: '/code python ',
-  },
-  {
-    id: 'exec',
-    command: '/exec',
-    label: '诊断终端报错',
-    template: '/exec #last-error 分析报错原因并给出修复命令',
-  },
-];
-
 export const AgentEmptyState = memo(function AgentEmptyState({
   activeEngineTitle,
   engineModeLabel,
   cwd,
   compact = false,
+  showFullWorld = false,
   mcpToolCount,
   mcpReady,
   detectedPaneError,
   onInsertPrompt,
   onRunCommand,
   onOpenModelModal,
-  onOpenCommandPalette,
 }: AgentEmptyStateProps) {
   const displayPath = normalizeDisplayPath(cwd || '.');
 
   return (
-    <section className="ag-empty" aria-label="空白会话引导">
+    <section
+      className={`ag-empty${compact ? ' is-compact' : ''}${showFullWorld ? ' is-over-world' : ''}`}
+      aria-label="空白会话引导"
+    >
+      {!showFullWorld && (
+        <div className="ag-empty-ascii-hero">
+          <SeamindAsciiBook variant="hero" compact={compact} />
+        </div>
+      )}
+
       <div className="ag-empty-head">
         <div className="ag-empty-brand">
-          <span className="ag-brand-mark ag-ascii-mark" aria-hidden="true">
-            [::]
-          </span>
           <div className="ag-empty-titles">
             <h2 className="ag-empty-title">
-              {compact ? 'RESEARCH / AGENT' : 'SEAMIND / RESEARCH AGENT'}
+              {compact
+                ? 'Seamind Agent'
+                : showFullWorld
+                  ? 'What’s on your mind?'
+                  : 'Seamind Research Agent'}
             </h2>
             <p className="ag-empty-subtitle">
-              {compact ? '当前分析区块 · ' : '输入研究问题，用 '}
-              <code>/</code> {compact ? '指令' : '调度命令'} · <code>#</code>{' '}
-              上下文
+              {compact
+                ? '使用下方 ··· 展开指令与上下文工具'
+                : showFullWorld
+                  ? 'Seamind Research Agent · 书海与思想之海 · 点击 ··· 展开指令与上下文'
+                  : '从书本、数据与实验出发 · 点击下方 ··· 展开全部研究指令与上下文'}
             </p>
           </div>
         </div>
@@ -135,64 +117,6 @@ export const AgentEmptyState = memo(function AgentEmptyState({
           >
             附带 #last-error 诊断
           </button>
-        </div>
-      )}
-
-      <div className="ag-starter-section">
-        {compact && (
-          <div className="ag-starter-caption" aria-hidden="true">
-            [ COMMANDS ]
-          </div>
-        )}
-        <div className="ag-starter-row" role="group" aria-label="快捷起点">
-          {STARTER_PROMPTS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="ag-starter-chip"
-              title={item.label}
-              onClick={() => onInsertPrompt(item.template)}
-            >
-              <span className="ag-starter-cmd">{item.command}</span>
-              <span className="ag-starter-label">{item.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {!compact && (
-        <div className="ag-empty-hints">
-          <button
-            type="button"
-            className="ag-quiet-link"
-            onClick={() => onRunCommand('/help')}
-          >
-            <code>/help</code> 协议速查
-          </button>
-          <span className="ag-empty-sep" aria-hidden="true">
-            ·
-          </span>
-          <button
-            type="button"
-            className="ag-quiet-link"
-            onClick={onOpenModelModal}
-          >
-            <kbd>Ctrl+M</kbd> 切换内核
-          </button>
-          {onOpenCommandPalette && (
-            <>
-              <span className="ag-empty-sep" aria-hidden="true">
-                ·
-              </span>
-              <button
-                type="button"
-                className="ag-quiet-link"
-                onClick={onOpenCommandPalette}
-              >
-                <kbd>Ctrl+K</kbd> 命令面板
-              </button>
-            </>
-          )}
         </div>
       )}
     </section>

@@ -1,8 +1,9 @@
-/* Keep rectangular surfaces and controls on square pixel corners throughout the app. */
-.app-shell,
-.app-shell *,
-.app-shell *::before,
-.app-shell *::after {
+/* Legacy square-corner lock for workspaces pending tactile redesign.
+   Excludes `.app-shell` itself and redesigned tactile surfaces (`.ebook-workspace-stage`, `.agent-workspace-stage`). */
+.app-shell > :not(.ebook-workspace-stage):not(.agent-workspace-stage),
+.app-shell > :not(.ebook-workspace-stage):not(.agent-workspace-stage) *,
+.app-shell > :not(.ebook-workspace-stage):not(.agent-workspace-stage) *::before,
+.app-shell > :not(.ebook-workspace-stage):not(.agent-workspace-stage) *::after {
   border-radius: 0 !important;
 }
 

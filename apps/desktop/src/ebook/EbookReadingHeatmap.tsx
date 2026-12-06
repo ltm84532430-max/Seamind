@@ -707,23 +707,28 @@ export default function EbookReadingHeatmap({
             role="region"
             aria-label="阅读指标数据概览"
           >
-            <div className="ebook-institutional-kpi-tile">
+            <div className="ebook-institutional-kpi-tile is-hero">
               <span className="ebook-kpi-label">累计读量</span>
               <div className="ebook-kpi-main">
                 <strong className="ebook-kpi-value">
                   {formatWords(currentMetrics.totalWords)}
                 </strong>
                 <span className="ebook-kpi-unit">字</span>
+                {currentMetrics.activeDays > 0 && (
+                  <span className="ebook-kpi-hero-pill">
+                    活跃 {currentMetrics.activeRate}%
+                  </span>
+                )}
               </div>
               <span className="ebook-kpi-sub">
                 {viewUnit === 'month'
                   ? selectedYear === today.getFullYear() &&
                     selectedMonth === today.getMonth() + 1
-                    ? `截至 ${today.getDate()} 日`
-                    : `${selectedMonth} 月累计`
+                    ? `截至 ${today.getDate()} 日 · 活跃 ${currentMetrics.activeDays} 天`
+                    : `${selectedMonth} 月累计 · 活跃 ${currentMetrics.activeDays} 天`
                   : selectedYear === today.getFullYear()
-                    ? `截至 ${today.getMonth() + 1} 月 ${today.getDate()} 日`
-                    : `${selectedYear} 年累计`}
+                    ? `截至 ${today.getMonth() + 1} 月 ${today.getDate()} 日 · 活跃 ${currentMetrics.activeDays} 天`
+                    : `${selectedYear} 年累计 · 活跃 ${currentMetrics.activeDays} 天`}
               </span>
             </div>
 
@@ -1108,7 +1113,7 @@ export default function EbookReadingHeatmap({
 
               {/* Interactive Day / Period Inspector Card */}
               <div
-                className="ebook-institutional-inspector"
+                className={`ebook-institutional-inspector${inspectWords > 0 || inspectSeconds > 0 ? ' has-activity' : ''}`}
                 role="status"
                 aria-label="聚焦日详细阅读审计"
               >
@@ -1408,6 +1413,7 @@ function Month2DChart({
                 y={paddingTop}
                 width={slotWidth}
                 height={plotHeight}
+                rx={4}
                 className="ebook-chart-active-col"
               />
             )}
@@ -1416,9 +1422,10 @@ function Month2DChart({
             {item.words === 0 ? (
               <rect
                 x={x}
-                y={paddingTop + plotHeight - 1.5}
+                y={paddingTop + plotHeight - 2}
                 width={barWidth}
-                height={1.5}
+                height={2}
+                rx={1}
                 className="ebook-chart-bar-zero"
               />
             ) : (
@@ -1427,6 +1434,7 @@ function Month2DChart({
                 y={y}
                 width={barWidth}
                 height={barHeight}
+                rx={3}
                 className={`ebook-chart-bar-rect level-${level}${isActive ? ' is-active' : ''}`}
               />
             )}
@@ -1451,15 +1459,15 @@ function Month2DChart({
       {avgY !== null && (
         <g className="ebook-chart-avg-pill-group">
           <rect
-            x={svgWidth - paddingRight - 108}
-            y={4}
-            width={106}
-            height={16}
-            rx={4}
+            x={svgWidth - paddingRight - 114}
+            y={3}
+            width={112}
+            height={18}
+            rx={9}
             className="ebook-chart-avg-pill-bg"
           />
           <text
-            x={svgWidth - paddingRight - 55}
+            x={svgWidth - paddingRight - 58}
             y={15}
             textAnchor="middle"
             className="ebook-chart-avg-label"
@@ -1588,6 +1596,7 @@ function Year2DChart({
                 y={paddingTop + plotHeight - 2}
                 width={barWidth}
                 height={2}
+                rx={1}
                 className="ebook-chart-bar-zero"
               />
             ) : (
@@ -1596,6 +1605,7 @@ function Year2DChart({
                 y={y}
                 width={barWidth}
                 height={barHeight}
+                rx={4}
                 className={`ebook-chart-bar-rect level-${level}`}
               />
             )}
@@ -1613,15 +1623,15 @@ function Year2DChart({
       {avgY !== null && (
         <g className="ebook-chart-avg-pill-group">
           <rect
-            x={svgWidth - paddingRight - 122}
-            y={4}
-            width={120}
-            height={16}
-            rx={4}
+            x={svgWidth - paddingRight - 128}
+            y={3}
+            width={126}
+            height={18}
+            rx={9}
             className="ebook-chart-avg-pill-bg"
           />
           <text
-            x={svgWidth - paddingRight - 62}
+            x={svgWidth - paddingRight - 65}
             y={15}
             textAnchor="middle"
             className="ebook-chart-avg-label"
