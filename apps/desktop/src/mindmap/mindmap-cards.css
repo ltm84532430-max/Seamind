@@ -2629,40 +2629,11 @@
   color: #4ade80;
 }
 
-.settings-backdrop[data-theme='dark'] {
-  color-scheme: dark;
-  --panel: #1e464b;
-  --reading: #1a3330;
-  --line: #2a5558;
-  --ink: #f2fff9;
-  --muted: #8fb8b4;
-  --accent: #8fd9c4;
-  --mark: #e0a960;
-  background: rgba(5, 8, 11, 0.72);
-}
-
-.settings-backdrop[data-theme='navy'] {
-  color-scheme: dark;
-  --panel: #102456;
-  --reading: #0e2452;
-  --line: #1e3a6e;
-  --ink: #e0f7ff;
-  --muted: #8fb4d4;
-  --accent: #2abfd8;
-  --mark: #e0a960;
-  background: rgba(4, 10, 20, 0.76);
-}
-
+.settings-backdrop[data-theme='dark'],
+.settings-backdrop[data-theme='navy'],
 .settings-backdrop[data-theme='purple'] {
   color-scheme: dark;
-  --panel: #1c1540;
-  --reading: #1a1444;
-  --line: #3a2c6e;
-  --ink: #f6f0ff;
-  --muted: #b7a6d6;
-  --accent: #b49cff;
-  --mark: #e0a960;
-  background: rgba(9, 5, 18, 0.76);
+  background: var(--ui-surface-overlay);
 }
 
 .settings-backdrop[data-theme='dark'] .settings-dialog,

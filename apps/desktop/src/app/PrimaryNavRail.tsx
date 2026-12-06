@@ -52,6 +52,7 @@ export function PrimaryNavRail({
   const selectThemePreset = usePreferencesStore((s) => s.selectThemePreset);
   const setThemeBase = usePreferencesStore((s) => s.setThemeBase);
   const setThemeAccent = usePreferencesStore((s) => s.setThemeAccent);
+  const setReadingPaper = usePreferencesStore((s) => s.setReadingPaper);
   const setThemeCustomHex = usePreferencesStore((s) => s.setThemeCustomHex);
   const resetThemeCustomHex = usePreferencesStore((s) => s.resetThemeCustomHex);
   const catPetPrefs = usePreferencesStore((s) => s.catPetPrefs);
@@ -276,6 +277,7 @@ export function PrimaryNavRail({
           onSelectPreset={selectThemePreset}
           onSelectBase={setThemeBase}
           onSelectAccent={setThemeAccent}
+          onSelectReadingPaper={setReadingPaper}
           onSetCustomHex={setThemeCustomHex}
           onResetCustom={resetThemeCustomHex}
         />

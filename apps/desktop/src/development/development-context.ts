@@ -15,8 +15,15 @@ export interface SelectedRuntimeLink {
 }
 
 export interface DevelopmentContext {
-  section: 'code' | 'architecture' | 'runs' | 'compare';
+  section: 'code' | 'architecture' | 'runs' | 'compare' | 'nettrace';
   root: string;
+  nettrace?: {
+    mode: 'real' | 'sim';
+    activeHost?: string;
+    targetCount: number;
+    findings: string[];
+    activeAlerts: number;
+  };
   filePath?: string;
   notebookTitle?: string;
   notebookCells?: number;
@@ -80,6 +87,7 @@ export function publicDevelopmentContext(snapshot = current) {
     baselineId,
     targetId,
     graph,
+    nettrace,
   } = snapshot;
   return {
     section,
@@ -90,6 +98,7 @@ export function publicDevelopmentContext(snapshot = current) {
     baselineId,
     targetId,
     graph,
+    nettrace,
     project: root.split(/[/\\]/).filter(Boolean).at(-1) ?? '',
   };
 }

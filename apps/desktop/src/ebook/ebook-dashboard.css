@@ -381,9 +381,9 @@
 .app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
   .ebook-shelf-empty
   button {
-  border-color: var(--ui-accent-primary);
-  color: var(--ui-accent-on);
-  background: var(--ui-accent-primary);
+  border-color: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+  background: var(--ui-accent-solid);
 }
 .app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
   .ebook-book-cover {

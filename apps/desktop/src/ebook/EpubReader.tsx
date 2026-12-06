@@ -34,6 +34,7 @@ import type {
 } from '../exams/epub-exams';
 import { extractEpubSectionPlainText } from '../exams/epub-exams';
 import type { Theme } from '../app/app-storage';
+import { THEME_PALETTE_CHANGED_EVENT } from '../ui/theme-engine';
 import {
   ANNOTATION_COLORS,
   ANNOTATION_STYLES,
@@ -864,6 +865,12 @@ export default function EpubReader({
       }
     }
     applyReaderSettings(viewRef.current, readerSettings, theme);
+    const onPaletteChange = () => {
+      applyReaderSettings(viewRef.current, readerSettings, theme);
+    };
+    window.addEventListener(THEME_PALETTE_CHANGED_EVENT, onPaletteChange);
+    return () =>
+      window.removeEventListener(THEME_PALETTE_CHANGED_EVENT, onPaletteChange);
   }, [readerSettings, selection.progressKey, theme]);
 
   useEffect(() => {

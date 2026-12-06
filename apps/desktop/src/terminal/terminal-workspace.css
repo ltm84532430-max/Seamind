@@ -2627,11 +2627,13 @@
 }
 
 .tui-blockquote {
-  margin: 8px 0;
-  padding: 6px 10px;
-  border-left: 2px solid var(--term-primary);
-  background: var(--term-bg);
-  color: var(--term-muted);
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-left: 2.5px solid
+    var(--ui-prose-quote-border, var(--term-border-strong));
+  border-radius: 0 4px 4px 0;
+  background: var(--ui-prose-quote-bg, var(--term-subtle));
+  color: var(--ui-prose-muted, var(--term-muted));
 }
 
 .tui-list {
@@ -2644,9 +2646,11 @@
 }
 
 .tui-inline-code {
-  padding: 1px 4px;
-  border: 1px solid var(--term-border);
-  background: var(--term-bg);
+  padding: 1px 5px;
+  border: 1px solid var(--ui-prose-code-border, var(--term-border));
+  border-radius: 3px;
+  background: var(--ui-prose-code-bg, var(--term-subtle));
+  color: var(--ui-prose-code-ink, var(--term-ink));
   font: 500 11.5px var(--mono, Consolas, monospace);
 }
 
@@ -2654,19 +2658,22 @@
   margin: 10px 0;
   padding: 8px 10px;
   border: 1px solid var(--term-border);
-  background: var(--term-bg);
+  border-radius: 4px;
+  background: var(--ui-prose-pre-bg, var(--term-bg));
   overflow-x: auto;
 }
 
 .tui-book-hr {
   border: 0;
   border-top: 1px solid var(--term-border);
-  margin: 10px 0;
+  margin: 12px 0;
 }
 
 .tui-table-wrap {
-  margin: 8px 0;
+  margin: 10px 0;
   overflow-x: auto;
+  border: 1px solid var(--ui-prose-table-border, var(--term-border));
+  border-radius: 4px;
 }
 
 .tui-table {
@@ -2677,14 +2684,29 @@
 
 .tui-table th,
 .tui-table td {
-  border: 1px solid var(--term-border);
-  padding: 5px 8px;
+  border-bottom: 1px solid var(--ui-prose-table-border, var(--term-border));
+  padding: 7px 11px;
   text-align: left;
+  vertical-align: top;
+}
+
+.tui-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.tui-table tbody tr:nth-child(even) {
+  background: var(--ui-prose-table-stripe, transparent);
+}
+
+.tui-table tbody tr:hover {
+  background: var(--ui-prose-table-hover, var(--ui-surface-hover));
 }
 
 .tui-table thead th {
-  background: var(--term-subtle);
+  background: var(--ui-prose-table-head, var(--ui-surface-card));
+  color: var(--ui-prose-heading, var(--term-ink));
   font-weight: 600;
+  border-bottom-color: var(--ui-border-default, var(--term-border));
 }
 
 .tui-link {
@@ -4966,8 +4988,8 @@
 }
 
 .terminal-rail-file-row.is-active {
-  background: var(--term-accent-soft);
-  box-shadow: inset 2px 0 0 var(--term-accent);
+  background: color-mix(in srgb, var(--ui-accent-ink) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--ui-accent-ink);
 }
 
 .terminal-rail-file-main {

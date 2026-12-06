@@ -25,6 +25,10 @@ import { CodePreview } from './CodePreview';
 import { DevelopmentFileIcon } from './DevelopmentFileIcon';
 import { NotebookReference } from './NotebookReference';
 import { ArchitectureWorkspace } from './architecture/ArchitectureWorkspace';
+import {
+  NetTraceWorkspace,
+  type NetTraceContextSummary,
+} from './nettrace/NetTraceWorkspace';
 import { DevelopmentAnalysis } from './DevelopmentAnalysis';
 import { publishDevelopmentContext } from './development-context';
 import {
@@ -45,7 +49,7 @@ import {
 } from './TraceRunPanel';
 import './development-workspace.css';
 
-type Section = 'code' | 'architecture' | 'runs' | 'compare';
+type Section = 'code' | 'architecture' | 'runs' | 'compare' | 'nettrace';
 type SourceView =
   | { kind: 'project'; root: string }
   | { kind: 'editor' }
@@ -347,6 +351,9 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [architectureOpened, setArchitectureOpened] = useState(false);
   const [architectureRoot, setArchitectureRoot] = useState('');
+  const [nettraceOpened, setNettraceOpened] = useState(false);
+  const [nettraceSummary, setNettraceSummary] =
+    useState<NetTraceContextSummary>();
   const [locations, setLocations] = useState<DevelopmentLocations>();
   const [roots, setRoots] = useState(readProjects);
   const [view, setView] = useState<SourceView>(() =>
@@ -638,6 +645,7 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
       runId: section === 'runs' ? chosenRun?.id : undefined,
       baselineId: section === 'compare' ? baseline : undefined,
       targetId: section === 'compare' ? target : undefined,
+      nettrace: section === 'nettrace' ? nettraceSummary : undefined,
     });
   }, [
     active,
@@ -652,6 +660,7 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
     baseline,
     target,
     runs,
+    nettraceSummary,
   ]);
   const canRecord = Boolean(
     selected &&
@@ -743,7 +752,7 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
       <header className="dev-header">
         <div>
           <h1>开发工作台</h1>
-          <p>代码参考、架构星图与运行追踪</p>
+          <p>代码参考、架构星图、运行追踪与网络路径诊断</p>
         </div>
         <div className="dev-header-actions">
           {section !== 'architecture' && (
@@ -774,24 +783,33 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
             { id: 'architecture', label: '架构星图' },
             { id: 'runs', label: '运行记录' },
             { id: 'compare', label: '行为对比' },
+            { id: 'nettrace', label: '网络追踪' },
           ] as const
         ).map((tab) => (
           <button
             key={tab.id}
             aria-current={section === tab.id ? 'page' : undefined}
-            onClick={() =>
-              tab.id === 'architecture'
-                ? showArchitecture(
-                    section === 'code' && view.kind === 'project'
-                      ? view.root
-                      : undefined,
-                  )
-                : setSection(tab.id)
-            }
+            onClick={() => {
+              if (tab.id === 'architecture') {
+                showArchitecture(
+                  section === 'code' && view.kind === 'project'
+                    ? view.root
+                    : undefined,
+                );
+              } else if (tab.id === 'nettrace') {
+                setNettraceOpened(true);
+                setSection('nettrace');
+              } else {
+                setSection(tab.id);
+              }
+            }}
           >
             {tab.label}
             {tab.id === 'runs' && runs.length ? (
               <span>{runs.length}</span>
+            ) : null}
+            {tab.id === 'nettrace' && nettraceSummary?.targetCount ? (
+              <span>{nettraceSummary.targetCount}</span>
             ) : null}
           </button>
         ))}
@@ -860,6 +878,19 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
             onRootChange={setArchitectureRoot}
             runs={runs}
             onChooseFolder={() => void action(() => chooseFolder(true))}
+          />
+        </section>
+      )}
+
+      {nettraceOpened && (
+        <section
+          className="dev-body nettrace-stage"
+          hidden={section !== 'nettrace'}
+          aria-label="网络路径追踪与诊断"
+        >
+          <NetTraceWorkspace
+            active={active && section === 'nettrace'}
+            onContextChange={setNettraceSummary}
           />
         </section>
       )}

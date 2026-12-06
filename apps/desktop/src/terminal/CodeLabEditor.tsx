@@ -20,6 +20,7 @@ import {
 import { tags } from '@lezer/highlight';
 import { basicSetup, EditorView } from 'codemirror';
 import type { Theme } from '../app/app-storage';
+import { THEME_PALETTE_CHANGED_EVENT } from '../ui/theme-engine';
 import {
   resolveCodeLabFontFamilyCss,
   resolveCodeLabPalette,
@@ -739,21 +740,27 @@ export const CodeLabEditor = memo(function CodeLabEditor({
 
   // Zero-rebuild theme, typography, wrap & tabSize reconfiguration via Compartments
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    view.dispatch({
-      effects: [
-        cellThemeCompartment.reconfigure(
-          buildCodeLabCmTheme(theme, appearance),
-        ),
-        cellWrapCompartment.reconfigure(
-          appearance.wordWrap ? EditorView.lineWrapping : [],
-        ),
-        cellTabSizeCompartment.reconfigure(
-          EditorState.tabSize.of(appearance.tabSize),
-        ),
-      ],
-    });
+    const reconfigure = () => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: [
+          cellThemeCompartment.reconfigure(
+            buildCodeLabCmTheme(theme, appearance),
+          ),
+          cellWrapCompartment.reconfigure(
+            appearance.wordWrap ? EditorView.lineWrapping : [],
+          ),
+          cellTabSizeCompartment.reconfigure(
+            EditorState.tabSize.of(appearance.tabSize),
+          ),
+        ],
+      });
+    };
+    reconfigure();
+    window.addEventListener(THEME_PALETTE_CHANGED_EVENT, reconfigure);
+    return () =>
+      window.removeEventListener(THEME_PALETTE_CHANGED_EVENT, reconfigure);
   }, [theme, appearance]);
 
   // Sync external value changes (file switch / format / snippet insert) without clobbering fast local typing

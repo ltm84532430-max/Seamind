@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { CSSProperties } from 'react';
 import type { Theme } from '../app/app-storage';
+import { readLiveCssVar } from '../ui/theme-engine';
 
 export type CodeLabThemePresetId =
   | 'system'
@@ -358,7 +359,18 @@ export function resolveCodeLabPalette(
   const matched = PRESET_MAP.get(preset);
   if (matched) return matched;
 
-  if (appTheme === 'navy') {
+  const isDark = appTheme !== 'light';
+  const accent = readLiveCssVar(
+    '--ui-accent-ink',
+    appTheme === 'navy'
+      ? '#6db8f2'
+      : appTheme === 'purple'
+        ? '#b49cff'
+        : isDark
+          ? '#58d5c2'
+          : '#0f766e',
+  );
+  if (isDark) {
     return {
       id: 'system',
       label: '跟随系统',
@@ -366,77 +378,26 @@ export function resolveCodeLabPalette(
       isDark: true,
       bg: 'transparent',
       surfaceBg: 'var(--term-surface)',
-      fg: '#dce8f5',
+      fg: readLiveCssVar('--ui-syntax-fg', '#edebe6'),
       gutterBg: 'transparent',
-      gutterFg: '#547194',
-      gutterActiveFg: '#9dc5ec',
-      activeLine: 'rgba(100, 181, 246, 0.055)',
-      selection: 'rgba(100, 181, 246, 0.22)',
-      caret: '#64b5f6',
-      bracket: 'rgba(100, 181, 246, 0.24)',
-      border: '#172b47',
-      tokKw: '#7cc4fa',
-      tokStr: '#7bd8be',
-      tokNum: '#e5b878',
-      tokCmt: '#5b799b',
-      tokFn: '#a5d6ff',
-      tokType: '#7bd8be',
-      tokOp: '#9dc5ec',
-      tokProp: '#dce8f5',
-    };
-  }
-  if (appTheme === 'purple') {
-    return {
-      id: 'system',
-      label: '跟随系统',
-      shortLabel: '系统',
-      isDark: true,
-      bg: 'transparent',
-      surfaceBg: 'var(--term-surface)',
-      fg: '#efe6fb',
-      gutterBg: 'transparent',
-      gutterFg: '#775e96',
-      gutterActiveFg: '#cfb9ee',
-      activeLine: 'rgba(179, 152, 216, 0.06)',
-      selection: 'rgba(179, 152, 216, 0.24)',
-      caret: '#b398d8',
-      bracket: 'rgba(179, 152, 216, 0.26)',
-      border: '#2b1b42',
-      tokKw: '#c9a7f5',
-      tokStr: '#8fd4be',
-      tokNum: '#e5ba82',
-      tokCmt: '#7e679b',
-      tokFn: '#d7beff',
-      tokType: '#8fd4be',
-      tokOp: '#cfb9ee',
-      tokProp: '#efe6fb',
-    };
-  }
-  if (appTheme === 'dark') {
-    return {
-      id: 'system',
-      label: '跟随系统',
-      shortLabel: '系统',
-      isDark: true,
-      bg: 'transparent',
-      surfaceBg: 'var(--term-surface)',
-      fg: '#d8dfe4',
-      gutterBg: 'transparent',
-      gutterFg: '#55606a',
-      gutterActiveFg: '#9aa8b3',
-      activeLine: 'rgba(255, 255, 255, 0.032)',
-      selection: 'rgba(127, 182, 158, 0.22)',
-      caret: '#7fb69e',
-      bracket: 'rgba(127, 182, 158, 0.24)',
-      border: '#222930',
-      tokKw: '#8ab4d8',
-      tokStr: '#8cc2a6',
-      tokNum: '#d9a973',
-      tokCmt: '#66727c',
-      tokFn: '#c6d8ec',
-      tokType: '#7fb69e',
-      tokOp: '#9aa8b3',
-      tokProp: '#d8dfe4',
+      gutterFg: readLiveCssVar('--ui-syntax-gutter', '#716f68'),
+      gutterActiveFg: readLiveCssVar('--ui-syntax-gutter-active', '#edebe6'),
+      activeLine: readLiveCssVar(
+        '--ui-surface-hover',
+        'rgba(248, 246, 240, 0.05)',
+      ),
+      selection: readLiveCssVar('--ui-accent-soft', 'rgba(88, 213, 194, 0.16)'),
+      caret: accent,
+      bracket: readLiveCssVar('--ui-accent-ring', 'rgba(88, 213, 194, 0.28)'),
+      border: readLiveCssVar('--ui-border-subtle', '#2b2b27'),
+      tokKw: readLiveCssVar('--ui-syntax-kw', '#e38b78'),
+      tokStr: readLiveCssVar('--ui-syntax-str', '#84cfa3'),
+      tokNum: readLiveCssVar('--ui-syntax-num', '#e8b76d'),
+      tokCmt: readLiveCssVar('--ui-syntax-cmt', '#95928a'),
+      tokFn: readLiveCssVar('--ui-syntax-fn', '#7cc0f2'),
+      tokType: readLiveCssVar('--ui-syntax-type', accent),
+      tokOp: readLiveCssVar('--ui-syntax-op', '#c4c1b9'),
+      tokProp: readLiveCssVar('--ui-syntax-prop', '#c4a8f8'),
     };
   }
   return {
@@ -446,23 +407,23 @@ export function resolveCodeLabPalette(
     isDark: false,
     bg: 'transparent',
     surfaceBg: 'var(--term-surface)',
-    fg: '#1b2228',
+    fg: readLiveCssVar('--ui-syntax-fg', '#111827'),
     gutterBg: 'transparent',
-    gutterFg: '#98a2ac',
-    gutterActiveFg: '#4c5761',
-    activeLine: 'rgba(15, 23, 42, 0.026)',
-    selection: 'rgba(44, 110, 88, 0.16)',
-    caret: '#2c6e58',
-    bracket: 'rgba(44, 110, 88, 0.16)',
-    border: '#e5e9ee',
-    tokKw: '#1f4f8a',
-    tokStr: '#2c6e58',
-    tokNum: '#7c4d25',
-    tokCmt: '#8a949e',
-    tokFn: '#4c3a8a',
-    tokType: '#1c6b64',
-    tokOp: '#4c5761',
-    tokProp: '#1b2228',
+    gutterFg: readLiveCssVar('--ui-syntax-gutter', '#5c6776'),
+    gutterActiveFg: readLiveCssVar('--ui-syntax-gutter-active', '#111827'),
+    activeLine: readLiveCssVar('--ui-surface-hover', 'rgba(15, 23, 42, 0.04)'),
+    selection: readLiveCssVar('--ui-accent-soft', 'rgba(15, 118, 110, 0.14)'),
+    caret: accent,
+    bracket: readLiveCssVar('--ui-accent-ring', 'rgba(15, 118, 110, 0.24)'),
+    border: readLiveCssVar('--ui-border-subtle', '#e8ecef'),
+    tokKw: readLiveCssVar('--ui-syntax-kw', '#b44234'),
+    tokStr: readLiveCssVar('--ui-syntax-str', '#22744d'),
+    tokNum: readLiveCssVar('--ui-syntax-num', '#a6620c'),
+    tokCmt: readLiveCssVar('--ui-syntax-cmt', '#7a828c'),
+    tokFn: readLiveCssVar('--ui-syntax-fn', '#1f64a6'),
+    tokType: readLiveCssVar('--ui-syntax-type', accent),
+    tokOp: readLiveCssVar('--ui-syntax-op', '#475569'),
+    tokProp: readLiveCssVar('--ui-syntax-prop', '#6645d4'),
   };
 }
 

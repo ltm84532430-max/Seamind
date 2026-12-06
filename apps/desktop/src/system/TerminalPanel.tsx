@@ -5,6 +5,10 @@ import type { SearchAddon } from '@xterm/addon-search';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import type { Theme } from '../app/app-storage';
+import {
+  THEME_PALETTE_CHANGED_EVENT,
+  readLiveCssVar,
+} from '../ui/theme-engine';
 import { attachStandardXtermAddons } from '../terminal/terminal-addons';
 import { normalizeDisplayPath } from '../terminal/terminal-alacritty';
 import { terminalApi } from '../terminal/terminal-api';
@@ -356,8 +360,13 @@ export default function TerminalPanel({
   };
 
   useEffect(() => {
-    const terminal = terminalRef.current;
-    if (terminal) terminal.options.theme = terminalTheme(theme);
+    const apply = () => {
+      const terminal = terminalRef.current;
+      if (terminal) terminal.options.theme = terminalTheme(theme);
+    };
+    apply();
+    window.addEventListener(THEME_PALETTE_CHANGED_EVENT, apply);
+    return () => window.removeEventListener(THEME_PALETTE_CHANGED_EVENT, apply);
   }, [theme]);
 
   useEffect(() => {
@@ -854,101 +863,62 @@ export default function TerminalPanel({
 }
 
 function terminalTheme(theme: AppTheme) {
-  if (theme === 'navy') {
+  if (theme === 'light') {
+    const bg = readLiveCssVar('--ui-surface-canvas', '#ffffff');
+    const fg = readLiveCssVar('--ui-ink-primary', '#111827');
+    const accent = readLiveCssVar('--ui-accent-ink', '#0f766e');
     return {
-      background: '#07101e',
-      foreground: '#dce8f5',
-      cursor: '#38bdf8',
-      cursorAccent: '#07101e',
-      selectionBackground: '#173b64',
-      black: '#07101e',
-      red: '#f87171',
-      green: '#34d399',
-      yellow: '#fbbf24',
-      blue: '#38bdf8',
-      magenta: '#c084fc',
-      cyan: '#22d3ee',
-      white: '#e2eefb',
-      brightBlack: '#47688d',
-      brightRed: '#fca5a5',
-      brightGreen: '#6ee7b7',
-      brightYellow: '#fde68a',
-      brightBlue: '#60a5fa',
-      brightMagenta: '#d8b4fe',
-      brightCyan: '#67e8f9',
+      background: bg,
+      foreground: fg,
+      cursor: accent,
+      cursorAccent: bg,
+      selectionBackground: readLiveCssVar('--ui-accent-soft', '#d8e4ec'),
+      black: fg,
+      red: '#c42b2b',
+      green: '#197d4f',
+      yellow: '#a86209',
+      blue: '#246db2',
+      magenta: '#6645d4',
+      cyan: '#0f766e',
+      white: bg,
+      brightBlack: '#5c6776',
+      brightRed: '#dc2626',
+      brightGreen: '#16a34a',
+      brightYellow: '#c47a16',
+      brightBlue: '#2e7eca',
+      brightMagenta: '#7b60dc',
+      brightCyan: '#14b8a6',
       brightWhite: '#ffffff',
     };
   }
-  if (theme === 'purple') {
-    return {
-      background: '#0d0818',
-      foreground: '#eee4fa',
-      cursor: '#c084fc',
-      cursorAccent: '#0d0818',
-      selectionBackground: '#391c5c',
-      black: '#0d0818',
-      red: '#f472b6',
-      green: '#4ade80',
-      yellow: '#facc15',
-      blue: '#818cf8',
-      magenta: '#c084fc',
-      cyan: '#38bdf8',
-      white: '#f5eeff',
-      brightBlack: '#684a86',
-      brightRed: '#fbcfe8',
-      brightGreen: '#86efac',
-      brightYellow: '#fef08a',
-      brightBlue: '#a5b4fc',
-      brightMagenta: '#e879f9',
-      brightCyan: '#7dd3fc',
-      brightWhite: '#ffffff',
-    };
-  }
-  return theme === 'dark'
-    ? {
-        background: '#11171b',
-        foreground: '#d7e0e4',
-        cursor: '#e06d55',
-        cursorAccent: '#11171b',
-        selectionBackground: '#34434b',
-        black: '#11171b',
-        red: '#db7868',
-        green: '#9ab6a2',
-        yellow: '#d5b375',
-        blue: '#8eaeca',
-        magenta: '#be9ec6',
-        cyan: '#8ebcb9',
-        white: '#d7e0e4',
-        brightBlack: '#5b6b75',
-        brightRed: '#e58c7e',
-        brightGreen: '#abc4b2',
-        brightYellow: '#dfc28e',
-        brightBlue: '#a3bece',
-        brightMagenta: '#ceb2d4',
-        brightCyan: '#a2ccc9',
-        brightWhite: '#ffffff',
-      }
-    : {
-        background: '#ffffff',
-        foreground: '#243039',
-        cursor: '#d9664f',
-        cursorAccent: '#ffffff',
-        selectionBackground: '#d8e4ec',
-        black: '#243039',
-        red: '#cf222e',
-        green: '#1a7f37',
-        yellow: '#9a6700',
-        blue: '#0969da',
-        magenta: '#8250df',
-        cyan: '#1b7c83',
-        white: '#ffffff',
-        brightBlack: '#57606a',
-        brightRed: '#a40e26',
-        brightGreen: '#116329',
-        brightYellow: '#633c01',
-        brightBlue: '#0550ae',
-        brightMagenta: '#6639ba',
-        brightCyan: '#114f53',
-        brightWhite: '#8c959f',
-      };
+  const fallbackBg =
+    theme === 'navy' ? '#0d1524' : theme === 'purple' ? '#141120' : '#151513';
+  const fallbackFg =
+    theme === 'navy' ? '#e6effb' : theme === 'purple' ? '#efeaf9' : '#edebe6';
+  const bg = readLiveCssVar('--ui-syntax-bg', fallbackBg);
+  const fg = readLiveCssVar('--ui-syntax-fg', fallbackFg);
+  const accent = readLiveCssVar('--ui-accent-ink', '#58d5c2');
+  return {
+    background: bg,
+    foreground: fg,
+    cursor: accent,
+    cursorAccent: bg,
+    selectionBackground: readLiveCssVar('--ui-surface-elevated', '#2e2e2a'),
+    black: bg,
+    red: '#e87676',
+    green: '#5ec48b',
+    yellow: '#e7b052',
+    blue: '#6aa9e9',
+    magenta: '#b49cff',
+    cyan: '#58d5c2',
+    white: fg,
+    brightBlack: readLiveCssVar('--ui-ink-muted', '#95928a'),
+    brightRed: '#f59b9b',
+    brightGreen: '#84cfa3',
+    brightYellow: '#f2c878',
+    brightBlue: '#92ccf7',
+    brightMagenta: '#ccb9ff',
+    brightCyan: '#7ce4d4',
+    brightWhite: '#ffffff',
+  };
 }

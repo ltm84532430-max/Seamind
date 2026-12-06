@@ -5,36 +5,12 @@
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
-   1. Theme: NAVY (Deep Ocean)
+   1. Theme: NAVY (Deep Ocean — inherits dynamic tokens from theme-engine.ts)
    -------------------------------------------------------------------------- */
 .app-shell[data-theme='navy'] {
   color-scheme: dark;
-  --bg: #0a1a4a;
-  --line: #1e3a6e;
-  --line-strong: #2a5088;
-  --muted: #8fb4d4;
-  --ink: #e0f7ff;
-  --accent: #2abfd8;
-  --accent-hover: #7fd4f5;
-  --accent-active: #1493a8;
-  --accent-soft: rgba(42, 191, 216, 0.16);
-  --reading: #0e2452;
-  --mark: #e0a960;
-  --panel: #102456;
-  --panel-elevated: #16305f;
-  --card-bg: #12284f;
-  --input-bg: #0c1c3c;
-  --input-border: #24508a;
-  --hover-bg: rgba(42, 191, 216, 0.08);
-  --active-bg: rgba(42, 191, 216, 0.16);
-  --badge-bg: #0c2747;
-  --badge-border: #1e4a7d;
-  --badge-text: #7fd4f5;
-  --scrollbar-slider: rgba(42, 191, 216, 0.22);
-  --scrollbar-slider-hover: rgba(42, 191, 216, 0.42);
-  --scrollbar-slider-active: rgba(42, 191, 216, 0.65);
-  color: #d6f4fa;
-  background: #0a1a4a;
+  color: var(--ui-ink-primary);
+  background: var(--ui-surface-app);
 }
 
 /* Base Layout & Panels (Navy) */
@@ -244,10 +220,10 @@
   background: #071220;
 }
 
-/* Markdown Rendered Preview (Navy) */
+/* Markdown Rendered Preview (Navy — bound to unified prose tokens) */
 .app-shell[data-theme='navy'] .markdown-rendered-preview {
-  color: #d6e4f2;
-  background: #102456;
+  color: var(--ui-prose-ink);
+  background: var(--ui-prose-bg);
 }
 
 .app-shell[data-theme='navy'] .markdown-rendered-preview h1,
@@ -256,40 +232,49 @@
 .app-shell[data-theme='navy'] .markdown-rendered-preview h4,
 .app-shell[data-theme='navy'] .markdown-rendered-preview h5,
 .app-shell[data-theme='navy'] .markdown-rendered-preview h6 {
-  color: #eaf3fd;
+  color: var(--ui-prose-heading);
 }
 
 .app-shell[data-theme='navy'] .markdown-rendered-preview pre,
 .app-shell[data-theme='navy'] .markdown-rendered-preview th,
 .app-shell[data-theme='navy'] .markdown-rendered-preview td {
-  border-color: #24508a;
+  border-color: var(--ui-prose-table-border);
 }
 
-.app-shell[data-theme='navy'] .markdown-rendered-preview pre,
-.app-shell[data-theme='navy'] .markdown-rendered-preview th,
+.app-shell[data-theme='navy'] .markdown-rendered-preview pre {
+  color: var(--ui-prose-ink);
+  background: var(--ui-prose-pre-bg);
+}
+
+.app-shell[data-theme='navy'] .markdown-rendered-preview th {
+  color: var(--ui-prose-heading);
+  background: var(--ui-prose-table-head);
+}
+
 .app-shell[data-theme='navy'] .markdown-rendered-preview :not(pre) > code {
-  color: #7fd4f5;
-  background: #071220;
+  color: var(--ui-prose-code-ink);
+  background: var(--ui-prose-code-bg);
+  border-color: var(--ui-prose-code-border);
 }
 
 .app-shell[data-theme='navy'] .markdown-rendered-preview blockquote {
-  border-color: #1493a8;
-  color: #9bb7d4;
-  background: rgba(2, 132, 199, 0.08);
+  border-color: var(--ui-prose-quote-border);
+  color: var(--ui-prose-muted);
+  background: var(--ui-prose-quote-bg);
 }
 
 .app-shell[data-theme='navy'] .markdown-rendered-preview a {
-  color: #2abfd8;
+  color: var(--ui-prose-link);
 }
 
 .app-shell[data-theme='navy'] .markdown-rendered-preview hr {
-  border-color: #24508a;
+  border-color: var(--ui-prose-border);
 }
 
 .app-shell[data-theme='navy'] .markdown-mode-switch button.is-active {
-  color: var(--accent);
-  background: #102456;
-  border-bottom-color: var(--accent);
+  color: var(--ui-ink-primary);
+  background: var(--ui-surface-elevated);
+  border-bottom-color: var(--ui-accent-ink);
 }
 
 /* Canvas & Markmap (Navy) */
@@ -453,36 +438,12 @@
 }
 
 /* --------------------------------------------------------------------------
-   2. Theme: PURPLE (Lilac Haze)
+   2. Theme: PURPLE (Lilac Haze — inherits dynamic tokens from theme-engine.ts)
    -------------------------------------------------------------------------- */
 .app-shell[data-theme='purple'] {
   color-scheme: dark;
-  --bg: #140e2e;
-  --line: #3a2c6e;
-  --line-strong: #3e265f;
-  --muted: #a48fbe;
-  --ink: #f6f0ff;
-  --accent: #b49cff;
-  --accent-hover: #d4c4ff;
-  --accent-active: #8b74e8;
-  --accent-soft: rgba(180, 156, 255, 0.16);
-  --reading: #1a1444;
-  --mark: #e0a960;
-  --panel: #1c1540;
-  --panel-elevated: #1b1130;
-  --card-bg: #19102c;
-  --input-bg: #0d0818;
-  --input-border: #331e50;
-  --hover-bg: rgba(180, 156, 255, 0.08);
-  --active-bg: rgba(180, 156, 255, 0.16);
-  --badge-bg: #291447;
-  --badge-border: #5b2896;
-  --badge-text: #d4c4ff;
-  --scrollbar-slider: rgba(180, 156, 255, 0.22);
-  --scrollbar-slider-hover: rgba(180, 156, 255, 0.42);
-  --scrollbar-slider-active: rgba(180, 156, 255, 0.65);
-  color: #e5d7f7;
-  background: #140e2e;
+  color: var(--ui-ink-primary);
+  background: var(--ui-surface-app);
 }
 
 /* Base Layout & Panels (Purple) */
@@ -692,10 +653,10 @@
   background: #0d0818;
 }
 
-/* Markdown Rendered Preview (Purple) */
+/* Markdown Rendered Preview (Purple — bound to unified prose tokens) */
 .app-shell[data-theme='purple'] .markdown-rendered-preview {
-  color: #e8ddf7;
-  background: #1c1540;
+  color: var(--ui-prose-ink);
+  background: var(--ui-prose-bg);
 }
 
 .app-shell[data-theme='purple'] .markdown-rendered-preview h1,
@@ -704,40 +665,49 @@
 .app-shell[data-theme='purple'] .markdown-rendered-preview h4,
 .app-shell[data-theme='purple'] .markdown-rendered-preview h5,
 .app-shell[data-theme='purple'] .markdown-rendered-preview h6 {
-  color: #f8f4ff;
+  color: var(--ui-prose-heading);
 }
 
 .app-shell[data-theme='purple'] .markdown-rendered-preview pre,
 .app-shell[data-theme='purple'] .markdown-rendered-preview th,
 .app-shell[data-theme='purple'] .markdown-rendered-preview td {
-  border-color: #331e50;
+  border-color: var(--ui-prose-table-border);
 }
 
-.app-shell[data-theme='purple'] .markdown-rendered-preview pre,
-.app-shell[data-theme='purple'] .markdown-rendered-preview th,
+.app-shell[data-theme='purple'] .markdown-rendered-preview pre {
+  color: var(--ui-prose-ink);
+  background: var(--ui-prose-pre-bg);
+}
+
+.app-shell[data-theme='purple'] .markdown-rendered-preview th {
+  color: var(--ui-prose-heading);
+  background: var(--ui-prose-table-head);
+}
+
 .app-shell[data-theme='purple'] .markdown-rendered-preview :not(pre) > code {
-  color: #d4c4ff;
-  background: #0d0818;
+  color: var(--ui-prose-code-ink);
+  background: var(--ui-prose-code-bg);
+  border-color: var(--ui-prose-code-border);
 }
 
 .app-shell[data-theme='purple'] .markdown-rendered-preview blockquote {
-  border-color: #8b74e8;
-  color: #c3b2db;
-  background: rgba(139, 116, 232, 0.08);
+  border-color: var(--ui-prose-quote-border);
+  color: var(--ui-prose-muted);
+  background: var(--ui-prose-quote-bg);
 }
 
 .app-shell[data-theme='purple'] .markdown-rendered-preview a {
-  color: #b49cff;
+  color: var(--ui-prose-link);
 }
 
 .app-shell[data-theme='purple'] .markdown-rendered-preview hr {
-  border-color: #331e50;
+  border-color: var(--ui-prose-border);
 }
 
 .app-shell[data-theme='purple'] .markdown-mode-switch button.is-active {
-  color: var(--accent);
-  background: #1c1540;
-  border-bottom-color: var(--accent);
+  color: var(--ui-ink-primary);
+  background: var(--ui-surface-elevated);
+  border-bottom-color: var(--ui-accent-ink);
 }
 
 /* Canvas & Markmap (Purple) */

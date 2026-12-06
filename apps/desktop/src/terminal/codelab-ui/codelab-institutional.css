@@ -37,88 +37,39 @@
 }
 
 .app-shell[data-theme='dark'] .terminal-workspace,
-.app-shell[data-theme='dark'] .codelab-root {
-  --cl-topbar-bg: #16383c;
-  --cl-canvas: #1a3330;
-  --cl-sheet: #1e464b;
-  --cl-chrome: #24555a;
-  --cl-chrome-elev: #2c6266;
-  --cl-hover: #1f2937;
-  --cl-active: #273445;
-  --cl-hairline: rgba(226, 232, 240, 0.08);
-  --cl-border: rgba(226, 232, 240, 0.13);
-  --cl-border-strong: rgba(226, 232, 240, 0.22);
-  --cl-ink: #f2fff9;
-  --cl-ink-secondary: #c7f2e3;
-  --cl-muted: #8fb8b4;
-  --cl-accent: #8fd9c4;
-  --cl-accent-hover: #c7f2e3;
-  --cl-accent-soft: rgba(143, 217, 196, 0.16);
-  --cl-accent-border: rgba(143, 217, 196, 0.4);
-  --cl-success: #34d399;
-  --cl-warning: #fbbf24;
-  --cl-warning-soft: rgba(251, 191, 36, 0.12);
-  --cl-danger: #f87171;
-  --cl-danger-soft: rgba(248, 113, 113, 0.12);
-  --cl-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.26);
-  --cl-shadow-menu:
-    0 12px 30px rgba(0, 0, 0, 0.48), 0 1px 4px rgba(0, 0, 0, 0.3);
-}
-
+.app-shell[data-theme='dark'] .codelab-root,
 .app-shell[data-theme='navy'] .terminal-workspace,
-.app-shell[data-theme='navy'] .codelab-root {
-  --cl-topbar-bg: #0a1a4a;
-  --cl-canvas: #0e2452;
-  --cl-sheet: #102456;
-  --cl-chrome: #16305f;
-  --cl-chrome-elev: #1e3a6e;
-  --cl-hover: #1c3156;
-  --cl-active: #233c68;
-  --cl-hairline: rgba(148, 190, 255, 0.1);
-  --cl-border: rgba(148, 190, 255, 0.16);
-  --cl-border-strong: rgba(148, 190, 255, 0.28);
-  --cl-ink: #e5effd;
-  --cl-ink-secondary: #bfd4f2;
-  --cl-muted: #86a4cc;
-  --cl-accent: #2abfd8;
-  --cl-accent-hover: #7fd4f5;
-  --cl-accent-soft: rgba(42, 191, 216, 0.16);
-  --cl-accent-border: rgba(42, 191, 216, 0.42);
-  --cl-success: #34d399;
-  --cl-warning: #fbbf24;
-  --cl-warning-soft: rgba(251, 191, 36, 0.14);
-  --cl-danger: #f87171;
-  --cl-danger-soft: rgba(248, 113, 113, 0.14);
-  --cl-shadow-card: 0 1px 3px rgba(0, 6, 18, 0.36);
-  --cl-shadow-menu: 0 12px 32px rgba(0, 4, 14, 0.56);
-}
-
+.app-shell[data-theme='navy'] .codelab-root,
 .app-shell[data-theme='purple'] .terminal-workspace,
 .app-shell[data-theme='purple'] .codelab-root {
-  --cl-topbar-bg: #140e2e;
-  --cl-canvas: #1a1444;
-  --cl-sheet: #1c1540;
-  --cl-chrome: #261c52;
-  --cl-chrome-elev: #3a2c6e;
-  --cl-hover: #2d214c;
-  --cl-active: #37285c;
-  --cl-hairline: rgba(216, 188, 255, 0.1);
-  --cl-border: rgba(216, 188, 255, 0.16);
-  --cl-border-strong: rgba(216, 188, 255, 0.28);
-  --cl-ink: #f1eaff;
-  --cl-ink-secondary: #d5c4f5;
-  --cl-muted: #a691c9;
-  --cl-accent: #b49cff;
-  --cl-accent-hover: #d4c4ff;
-  --cl-accent-soft: rgba(180, 156, 255, 0.16);
-  --cl-accent-border: rgba(180, 156, 255, 0.42);
-  --cl-success: #34d399;
-  --cl-warning: #fbbf24;
-  --cl-warning-soft: rgba(251, 191, 36, 0.14);
-  --cl-danger: #f87171;
-  --cl-danger-soft: rgba(248, 113, 113, 0.14);
-  --cl-shadow-card: 0 1px 3px rgba(6, 2, 16, 0.42);
-  --cl-shadow-menu: 0 12px 32px rgba(4, 1, 12, 0.58);
+  --cl-topbar-bg: var(--ui-surface-app);
+  --cl-canvas: var(--ui-surface-app);
+  --cl-sheet: var(--ui-surface-canvas);
+  --cl-chrome: var(--ui-surface-sidebar);
+  --cl-chrome-elev: var(--ui-surface-card);
+  --cl-hover: var(--ui-surface-hover);
+  --cl-active: var(--ui-surface-active);
+  --cl-hairline: var(--ui-border-subtle);
+  --cl-border: var(--ui-border-subtle);
+  --cl-border-strong: var(--ui-border-strong);
+  --cl-border-focus: var(--ui-border-strong);
+  --cl-ink: var(--ui-ink-primary);
+  --cl-ink-secondary: var(--ui-ink-secondary);
+  --cl-muted: var(--ui-ink-muted);
+  --cl-accent: var(--ui-accent-ink);
+  --cl-accent-hover: var(--ui-accent-ink-hover);
+  --cl-accent-solid: var(--ui-accent-solid);
+  --cl-accent-solid-hover: var(--ui-accent-solid-hover);
+  --cl-accent-solid-on: var(--ui-accent-solid-on);
+  --cl-accent-soft: var(--ui-accent-soft);
+  --cl-accent-border: var(--badge-border);
+  --cl-success: var(--ui-success);
+  --cl-warning: var(--ui-warning);
+  --cl-warning-soft: var(--ui-warning-soft);
+  --cl-danger: var(--ui-danger);
+  --cl-danger-soft: var(--ui-danger-soft);
+  --cl-shadow-card: var(--ui-shadow-sm);
+  --cl-shadow-menu: var(--ui-shadow-lg);
 }
 
 /* ==========================================================================
@@ -429,22 +380,23 @@
 }
 
 .cl-ablock-btn.is-primary {
-  border-color: var(--cl-accent);
-  background: var(--cl-accent);
-  color: #ffffff;
+  border-color: var(--cl-accent-solid, var(--ui-accent-solid));
+  background: var(--cl-accent-solid, var(--ui-accent-solid));
+  color: var(--cl-accent-solid-on, var(--ui-accent-solid-on));
   font-weight: 550;
 }
 
 .cl-ablock-btn.is-primary:hover:not(:disabled) {
-  border-color: var(--cl-accent-hover);
-  background: var(--cl-accent-hover);
-  color: #ffffff;
+  border-color: var(--cl-accent-solid-hover, var(--ui-accent-solid-hover));
+  background: var(--cl-accent-solid-hover, var(--ui-accent-solid-hover));
+  color: var(--cl-accent-solid-on, var(--ui-accent-solid-on));
 }
 
 .cl-ablock-btn.is-active {
-  border-color: var(--cl-accent-border);
-  background: var(--cl-accent-soft);
-  color: var(--cl-accent);
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-elevated);
+  color: var(--ui-ink-primary);
+  box-shadow: inset 0 -1.5px 0 var(--cl-accent);
   font-weight: 550;
 }
 
@@ -481,7 +433,7 @@
   border-radius: 6px;
   border: 1px solid var(--cl-border);
   background: var(--cl-sheet);
-  box-shadow: var(--cl-shadow-card);
+  box-shadow: var(--cl-shadow-card), var(--ui-card-rim);
   transition:
     border-color 0.14s ease,
     box-shadow 0.14s ease;
@@ -503,12 +455,19 @@
 }
 
 .codelab-root .codelab-cell.is-cell-focused {
-  border-color: var(--cl-border-focus);
-  box-shadow: 0 0 0 1px var(--cl-accent-soft);
+  border-color: var(--cl-border-focus, var(--ui-border-strong));
+  box-shadow:
+    0 0 0 1px var(--cl-accent-soft),
+    var(--ui-card-rim);
 }
 
 .codelab-root .codelab-cell.is-cell-focused::before {
-  background: var(--cl-accent);
+  background: color-mix(in srgb, var(--cl-accent) 72%, transparent);
+}
+
+.codelab-root
+  .codelab-cell.is-markdown.is-md-preview-mode.is-cell-focused::before {
+  background: var(--ui-border-strong);
 }
 
 .codelab-root .codelab-cell.is-running::before {
@@ -1476,21 +1435,21 @@
    6. Institutional Top Tab Strip, Left Rail Header & CodeLab Top Toolbar
    ========================================================================== */
 
-/* Dark / Navy / Purple primary CTA button contrast calibration */
+/* Dark / Navy / Purple calm solid primary CTA calibration */
 .app-shell[data-theme='dark'] .cl-ablock-btn.is-primary,
 .app-shell[data-theme='navy'] .cl-ablock-btn.is-primary,
 .app-shell[data-theme='purple'] .cl-ablock-btn.is-primary {
-  border-color: var(--cl-accent);
-  background: var(--cl-accent);
-  color: #102018;
+  border-color: var(--cl-accent-solid, var(--ui-accent-solid));
+  background: var(--cl-accent-solid, var(--ui-accent-solid));
+  color: var(--cl-accent-solid-on, var(--ui-accent-solid-on));
 }
 
 .app-shell[data-theme='dark'] .cl-ablock-btn.is-primary:hover:not(:disabled),
 .app-shell[data-theme='navy'] .cl-ablock-btn.is-primary:hover:not(:disabled),
 .app-shell[data-theme='purple'] .cl-ablock-btn.is-primary:hover:not(:disabled) {
-  border-color: var(--cl-accent-hover);
-  background: var(--cl-accent-hover);
-  color: #102018;
+  border-color: var(--cl-accent-solid-hover, var(--ui-accent-solid-hover));
+  background: var(--cl-accent-solid-hover, var(--ui-accent-solid-hover));
+  color: var(--cl-accent-solid-on, var(--ui-accent-solid-on));
 }
 
 /* Row 1: Recessed Institutional Notebook Tab Strip */
@@ -2017,11 +1976,11 @@
   color: var(--cl-ink);
 }
 
-/* Primary Action: Institutional Cool Sapphire Solid CTA */
+/* Primary Action: Calm Institutional Solid CTA */
 .codelab-root .codelab-toolbar .codelab-tool-btn.is-primary {
-  border-color: var(--cl-accent);
-  background: var(--cl-accent);
-  color: #ffffff;
+  border-color: var(--cl-accent-solid, var(--ui-accent-solid));
+  background: var(--cl-accent-solid, var(--ui-accent-solid));
+  color: var(--cl-accent-solid-on, var(--ui-accent-solid-on));
   font-weight: 550;
   padding: 0 11px;
 }
@@ -2029,9 +1988,9 @@
 .codelab-root
   .codelab-toolbar
   .codelab-tool-btn.is-primary:hover:not(:disabled) {
-  border-color: var(--cl-accent-hover);
-  background: var(--cl-accent-hover);
-  color: #ffffff;
+  border-color: var(--cl-accent-solid-hover, var(--ui-accent-solid-hover));
+  background: var(--cl-accent-solid-hover, var(--ui-accent-solid-hover));
+  color: var(--cl-accent-solid-on, var(--ui-accent-solid-on));
 }
 
 .app-shell[data-theme='dark']
@@ -2046,9 +2005,9 @@
   .codelab-root
   .codelab-toolbar
   .codelab-tool-btn.is-primary {
-  border-color: var(--cl-accent);
-  background: var(--cl-accent);
-  color: #102018;
+  border-color: var(--cl-accent-solid, var(--ui-accent-solid));
+  background: var(--cl-accent-solid, var(--ui-accent-solid));
+  color: var(--cl-accent-solid-on, var(--ui-accent-solid-on));
 }
 
 .app-shell[data-theme='dark']
@@ -2063,15 +2022,17 @@
   .codelab-root
   .codelab-toolbar
   .codelab-tool-btn.is-primary:hover:not(:disabled) {
-  border-color: var(--cl-accent-hover);
-  background: var(--cl-accent-hover);
-  color: #102018;
+  border-color: var(--cl-accent-solid-hover, var(--ui-accent-solid-hover));
+  background: var(--cl-accent-solid-hover, var(--ui-accent-solid-hover));
+  color: var(--cl-accent-solid-on, var(--ui-accent-solid-on));
 }
 
+/* L2 Tonal Active State (recessed neutral elevation + subtle accent hairline) */
 .codelab-root .codelab-toolbar .codelab-tool-btn.is-active {
-  border-color: var(--cl-accent-border);
-  background: var(--cl-accent-soft);
-  color: var(--cl-accent);
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-elevated);
+  color: var(--ui-ink-primary);
+  box-shadow: inset 0 -1.5px 0 var(--cl-accent);
   font-weight: 550;
 }
 

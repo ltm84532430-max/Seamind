@@ -2,9 +2,13 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import { readTheme, themeStorageKey } from '../src/app/app-storage';
 import { mapNodeColor } from '../src/app/app-style-utils';
 import {
+  ACCENT_PALETTES,
   COLOR_SCALES,
+  READING_PAPER_OPTIONS,
+  SURFACE_BASES,
   THEME_PRESETS,
   configFromPreset,
+  contrastRatio,
   loadThemePaletteConfig,
   resolveThemeTokens,
   saveThemePaletteConfig,
@@ -158,37 +162,92 @@ describe('Unified Theme Palette Engine', () => {
     expect(COLOR_SCALES.sky[500]).toBe('#4DA3E2');
   });
 
-  it('resolves all 9 curated presets into unified --ui-* and legacy CSS tokens', () => {
+  it('resolves all 9 curated presets into unified 2.0 --ui-* and legacy CSS tokens', () => {
     expect(THEME_PRESETS).toHaveLength(9);
 
     const graphiteDark = resolveThemeTokens(configFromPreset('dark'));
     expect(graphiteDark.colorScheme).toBe('dark');
     expect(graphiteDark.legacyTheme).toBe('dark');
-    expect(graphiteDark.cssVars['--ui-surface-canvas']).toBe('#1F1F1C');
+    expect(graphiteDark.cssVars['--ui-surface-canvas']).toBe('#20201D');
+    expect(graphiteDark.cssVars['--ui-accent-solid']).toBe('#167B6E');
+    expect(graphiteDark.cssVars['--ui-accent-ink']).toBe('#58D5C2');
+    expect(graphiteDark.cssVars['--ui-accent-solid-on']).toBe('#FFFFFF');
     expect(graphiteDark.cssVars['--bg']).toBe(
       graphiteDark.cssVars['--ui-surface-app'],
     );
 
     const tealPreset = resolveThemeTokens(configFromPreset('teal'));
     expect(tealPreset.legacyTheme).toBe('dark');
-    expect(tealPreset.cssVars['--ui-surface-canvas']).toBe('#16383C');
+    expect(tealPreset.cssVars['--ui-surface-canvas']).toBe('#183034');
 
-    const crimsonPreset = resolveThemeTokens(configFromPreset('crimson'));
-    expect(crimsonPreset.cssVars['--ui-accent-primary']).toBe('#F87171');
-    expect(crimsonPreset.cssVars['--accent']).toBe('#F87171');
+    const ivoryPreset = resolveThemeTokens(configFromPreset('ivory'));
+    expect(ivoryPreset.colorScheme).toBe('light');
+    expect(ivoryPreset.cssVars['--ui-surface-canvas']).toBe('#FAF8F4');
+    expect(ivoryPreset.cssVars['--ui-accent-solid']).toBe('#0F766E');
 
     const skyPreset = resolveThemeTokens(configFromPreset('sky'));
     expect(skyPreset.colorScheme).toBe('light');
     expect(skyPreset.legacyTheme).toBe('light');
-    expect(skyPreset.cssVars['--ui-surface-canvas']).toBe('#F8F7F4');
-    expect(skyPreset.cssVars['--ui-accent-primary']).toBe('#3A88CD');
+    expect(skyPreset.cssVars['--ui-surface-canvas']).toBe('#FAF8F4');
+    expect(skyPreset.cssVars['--ui-accent-ink']).toBe('#246DB2');
   });
 
-  it('supports free Base x Accent mixing, custom hex overrides, and persistence', () => {
+  it('guarantees WCAG AA/AAA readability across all 36 Base x Accent combinations and all 4 reading papers', () => {
+    for (const base of SURFACE_BASES) {
+      for (const accent of ACCENT_PALETTES) {
+        const resolved = resolveThemeTokens({
+          presetId: 'custom',
+          baseId: base.id,
+          accentId: accent.id,
+          readingPaper: 'theme',
+        });
+        const v = resolved.cssVars;
+        // Primary body ink on canvas >= 10:1
+        expect(
+          contrastRatio(v['--ui-ink-primary'], v['--ui-surface-canvas']),
+        ).toBeGreaterThanOrEqual(10);
+        // Muted ink on canvas >= 4.5:1 (WCAG AA)
+        expect(
+          contrastRatio(v['--ui-ink-muted'], v['--ui-surface-canvas']),
+        ).toBeGreaterThanOrEqual(4.5);
+        // Prose body ink on reading surface >= 9:1
+        expect(
+          contrastRatio(v['--ui-prose-ink'], v['--ui-prose-bg']),
+        ).toBeGreaterThanOrEqual(9);
+        // Calm solid primary CTA button text contrast >= 4.5:1 (WCAG AA)
+        expect(
+          contrastRatio(v['--ui-accent-solid'], v['--ui-accent-solid-on']),
+        ).toBeGreaterThanOrEqual(4.5);
+        // Foreground accent ink on canvas >= 4.5:1 (WCAG AA)
+        expect(
+          contrastRatio(v['--ui-accent-ink'], v['--ui-surface-canvas']),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+
+    for (const paper of READING_PAPER_OPTIONS) {
+      const resolved = resolveThemeTokens({
+        presetId: 'dark',
+        baseId: 'graphite',
+        accentId: 'teal',
+        readingPaper: paper.id,
+      });
+      const v = resolved.cssVars;
+      expect(
+        contrastRatio(v['--ui-prose-ink'], v['--ui-prose-bg']),
+      ).toBeGreaterThanOrEqual(9);
+      expect(
+        contrastRatio(v['--ui-prose-muted'], v['--ui-prose-bg']),
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('supports free Base x Accent mixing, reading paper override, custom hex overrides, and persistence', () => {
     const customConfig = {
       presetId: 'custom' as const,
       baseId: 'paper' as const,
       accentId: 'rose' as const,
+      readingPaper: 'sepia' as const,
       customAccentHex: '#e85d8b',
     };
     saveThemePaletteConfig(customConfig);
@@ -196,11 +255,13 @@ describe('Unified Theme Palette Engine', () => {
     expect(loaded.presetId).toBe('custom');
     expect(loaded.baseId).toBe('paper');
     expect(loaded.accentId).toBe('rose');
+    expect(loaded.readingPaper).toBe('sepia');
     expect(loaded.customAccentHex).toBe('#E85D8B');
 
     const resolved = resolveThemeTokens(loaded);
-    expect(resolved.cssVars['--ui-accent-primary']).toBe('#E85D8B');
+    expect(resolved.cssVars['--ui-accent-ink']).toBe('#E85D8B');
     expect(resolved.cssVars['--accent']).toBe('#E85D8B');
+    expect(resolved.cssVars['--ui-prose-bg']).toBe('#F4ECD8');
     expect(resolved.legacyTheme).toBe('light');
   });
 });

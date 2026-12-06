@@ -560,17 +560,17 @@
   font-size: 10px;
 }
 .app-shell[data-theme='dark'] .ai-sidebar {
-  border-color: var(--line);
-  background: #1e464b;
+  border-color: var(--ui-border-subtle);
+  background: var(--ui-surface-sidebar);
 }
 .app-shell[data-theme='dark'] .ai-model-badge {
-  border-color: #38434c;
-  color: #a4b0b9;
-  background: #20272d;
+  border-color: var(--ui-border-default);
+  color: var(--ui-ink-secondary);
+  background: var(--ui-surface-card);
 }
 .app-shell[data-theme='dark'] .ai-mode-switch {
-  border-color: #38434c;
-  background: #151a1e;
+  border-color: var(--ui-border-subtle);
+  background: var(--ui-surface-app);
 }
 .app-shell[data-theme='dark'] .ai-mode-switch button {
   color: #9aa6ae;

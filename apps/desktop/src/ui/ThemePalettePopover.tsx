@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ACCENT_PALETTES,
+  READING_PAPER_OPTIONS,
   SURFACE_BASES,
   THEME_PRESETS,
+  contrastRatio,
   getAccentPalette,
   getSurfaceBase,
   getThemePreset,
   resolveThemeTokens,
   type AccentPaletteId,
+  type ReadingPaperId,
   type SurfaceBaseId,
   type ThemePaletteConfig,
   type ThemePresetId,
@@ -20,6 +23,7 @@ export interface ThemePalettePopoverProps {
   onSelectPreset: (presetId: ThemePresetId) => void;
   onSelectBase: (baseId: SurfaceBaseId) => void;
   onSelectAccent: (accentId: AccentPaletteId) => void;
+  onSelectReadingPaper?: (paper: ReadingPaperId) => void;
   onSetCustomHex: (patch: {
     customAccentHex?: string;
     customBgHex?: string;
@@ -34,10 +38,12 @@ export function ThemePalettePopover({
   onSelectPreset,
   onSelectBase,
   onSelectAccent,
+  onSelectReadingPaper,
   onSetCustomHex,
   onResetCustom,
 }: ThemePalettePopoverProps) {
   const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<'presets' | 'custom'>('presets');
   const hostRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -69,16 +75,35 @@ export function ThemePalettePopover({
   const activeLabel = activePreset
     ? activePreset.label
     : `${activeBase.shortLabel} · ${activeAccent.label}`;
+  const activePaper: ReadingPaperId = palette.readingPaper ?? 'theme';
   const hasCustomHex = Boolean(
-    palette.customAccentHex || palette.customBgHex || palette.customSurfaceHex,
+    palette.customAccentHex ||
+    palette.customBgHex ||
+    palette.customSurfaceHex ||
+    activePaper !== 'theme',
   );
 
   const currentAccentHex =
-    palette.customAccentHex ?? resolved.cssVars['--ui-accent-primary'];
+    palette.customAccentHex ?? resolved.cssVars['--ui-accent-ink'];
   const currentBgHex =
     palette.customBgHex ?? resolved.cssVars['--ui-surface-app'];
   const currentSurfaceHex =
     palette.customSurfaceHex ?? resolved.cssVars['--ui-surface-canvas'];
+
+  const inkContrast = contrastRatio(
+    resolved.cssVars['--ui-prose-ink'],
+    resolved.cssVars['--ui-prose-bg'],
+  );
+  const ctaContrast = contrastRatio(
+    resolved.cssVars['--ui-accent-solid'],
+    resolved.cssVars['--ui-accent-solid-on'],
+  );
+  const contrastLevel =
+    inkContrast >= 7 && ctaContrast >= 4.5
+      ? 'AAA'
+      : inkContrast >= 4.5 && ctaContrast >= 4.5
+        ? 'AA'
+        : 'LOW';
 
   return (
     <div className="theme-palette-host" ref={hostRef}>
@@ -134,178 +159,287 @@ export function ThemePalettePopover({
           <div className="theme-palette-head">
             <div className="theme-palette-title-group">
               <strong>统一配色器</strong>
-              <span>全站 13 个页面与组件同步联动</span>
+              <span>全站 13 工作区与阅读画布同步</span>
             </div>
             <span className="theme-palette-active-badge">{activeLabel}</span>
           </div>
 
-          <section className="theme-palette-section">
-            <div className="theme-palette-section-head">
-              <span>精选预设（9 套）</span>
-            </div>
-            <div className="theme-palette-preset-grid">
-              {THEME_PRESETS.map((preset) => {
-                const base = getSurfaceBase(preset.baseId);
-                const accent = getAccentPalette(preset.accentId);
-                const accentColor =
-                  base.colorScheme === 'dark'
-                    ? accent.darkAccent
-                    : accent.lightAccent;
-                const isSelected = palette.presetId === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`theme-palette-preset-card${isSelected ? ' is-selected' : ''}`}
-                    aria-pressed={isSelected}
-                    onClick={() => onSelectPreset(preset.id)}
-                  >
-                    <span
-                      className="theme-palette-preset-preview"
-                      style={{
-                        background: base.canvasBg,
-                        borderColor: base.borderDefault,
-                      }}
-                      aria-hidden="true"
-                    >
-                      <i
-                        className="theme-palette-preview-rail"
-                        style={{ background: base.railBg }}
-                      />
-                      <i
-                        className="theme-palette-preview-bar"
-                        style={{ background: accentColor }}
-                      />
-                    </span>
-                    <span className="theme-palette-preset-copy">
-                      <b>{preset.label}</b>
-                      <small>{preset.subtitle}</small>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="theme-palette-section">
-            <div className="theme-palette-section-head">
-              <span>底色基底</span>
-              <em>{activeBase.label}</em>
-            </div>
-            <div className="theme-palette-swatch-row">
-              {SURFACE_BASES.map((base) => {
-                const isSelected =
-                  palette.baseId === base.id &&
-                  !palette.customBgHex &&
-                  !palette.customSurfaceHex;
-                return (
-                  <button
-                    key={base.id}
-                    type="button"
-                    className={`theme-palette-chip${isSelected ? ' is-selected' : ''}`}
-                    aria-pressed={isSelected}
-                    title={base.label}
-                    onClick={() => onSelectBase(base.id)}
-                  >
-                    <span
-                      className="theme-palette-dot is-split"
-                      style={{
-                        background: base.swatchBg,
-                        borderColor: base.borderStrong,
-                      }}
-                    >
-                      <i style={{ background: base.swatchSidebar }} />
-                    </span>
-                    <span>{base.shortLabel}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="theme-palette-section">
-            <div className="theme-palette-section-head">
-              <span>主强调色</span>
-              <em>
-                {activeAccent.label} · {activeAccent.enName}
-              </em>
-            </div>
-            <div className="theme-palette-swatch-row">
-              {ACCENT_PALETTES.map((accent) => {
-                const isSelected =
-                  palette.accentId === accent.id && !palette.customAccentHex;
-                return (
-                  <button
-                    key={accent.id}
-                    type="button"
-                    className={`theme-palette-chip${isSelected ? ' is-selected' : ''}`}
-                    aria-pressed={isSelected}
-                    title={`${accent.label} (${accent.enName})`}
-                    onClick={() => onSelectAccent(accent.id)}
-                  >
-                    <span
-                      className="theme-palette-dot"
-                      style={{ background: accent.swatch }}
-                    />
-                    <span>{accent.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="theme-palette-section">
-            <div className="theme-palette-section-head">
-              <span>自由微调</span>
+          <div
+            className="theme-palette-mode-tabs"
+            role="tablist"
+            aria-label="配色模式"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'presets'}
+              className={`theme-palette-mode-tab${tab === 'presets' ? ' is-active' : ''}`}
+              onClick={() => setTab('presets')}
+            >
+              精选预设
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'custom'}
+              className={`theme-palette-mode-tab${tab === 'custom' ? ' is-active' : ''}`}
+              onClick={() => setTab('custom')}
+            >
+              自由混搭与微调
               {hasCustomHex && (
-                <button
-                  type="button"
-                  className="theme-palette-reset-btn"
-                  onClick={onResetCustom}
-                >
-                  恢复预设值
-                </button>
+                <i className="theme-palette-mode-dot" aria-hidden="true" />
               )}
+            </button>
+          </div>
+
+          {tab === 'presets' ? (
+            <>
+              <section className="theme-palette-section">
+                <div className="theme-palette-section-head">
+                  <span>精选方案（9 套）</span>
+                  <em>日间 · 暗炭 · 氛围</em>
+                </div>
+                <div className="theme-palette-preset-grid">
+                  {THEME_PRESETS.map((preset) => {
+                    const base = getSurfaceBase(preset.baseId);
+                    const accent = getAccentPalette(preset.accentId);
+                    const accentInk =
+                      base.colorScheme === 'dark'
+                        ? accent.darkAccent
+                        : accent.lightAccent;
+                    const accentSolid =
+                      base.colorScheme === 'dark'
+                        ? accent.darkSolid
+                        : accent.lightSolid;
+                    const isSelected = palette.presetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`theme-palette-preset-card${isSelected ? ' is-selected' : ''}`}
+                        aria-pressed={isSelected}
+                        onClick={() => onSelectPreset(preset.id)}
+                      >
+                        <span
+                          className="theme-palette-preset-preview"
+                          style={{
+                            background: base.canvasBg,
+                            borderColor: base.borderDefault,
+                          }}
+                          aria-hidden="true"
+                        >
+                          <i
+                            className="theme-palette-preview-rail"
+                            style={{ background: base.railBg }}
+                          />
+                          <i
+                            className="theme-palette-preview-sidebar"
+                            style={{
+                              background: base.sidebarBg,
+                              borderRightColor: base.borderSubtle,
+                            }}
+                          />
+                          <span className="theme-palette-preview-main">
+                            <i
+                              className="theme-palette-preview-card"
+                              style={{
+                                background: base.cardBg,
+                                borderColor: base.borderSubtle,
+                              }}
+                            />
+                            <span className="theme-palette-preview-accents">
+                              <i
+                                className="theme-palette-preview-solid"
+                                style={{ background: accentSolid }}
+                              />
+                              <i
+                                className="theme-palette-preview-ink"
+                                style={{ background: accentInk }}
+                              />
+                            </span>
+                          </span>
+                        </span>
+                        <span className="theme-palette-preset-copy">
+                          <b>{preset.label}</b>
+                          <small>{preset.subtitle}</small>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {onSelectReadingPaper && (
+                <section className="theme-palette-section">
+                  <div className="theme-palette-section-head">
+                    <span>长文阅读纸面</span>
+                    <em>
+                      {READING_PAPER_OPTIONS.find((o) => o.id === activePaper)
+                        ?.label ?? '随主题'}
+                    </em>
+                  </div>
+                  <div className="theme-palette-paper-row">
+                    {READING_PAPER_OPTIONS.map((opt) => {
+                      const isSelected = activePaper === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={`theme-palette-chip${isSelected ? ' is-selected' : ''}`}
+                          aria-pressed={isSelected}
+                          onClick={() => onSelectReadingPaper(opt.id)}
+                        >
+                          {opt.id !== 'theme' && (
+                            <span
+                              className="theme-palette-dot"
+                              style={{ background: opt.swatch }}
+                            />
+                          )}
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+            </>
+          ) : (
+            <>
+              <section className="theme-palette-section">
+                <div className="theme-palette-section-head">
+                  <span>底色基底</span>
+                  <em>{activeBase.label}</em>
+                </div>
+                <div className="theme-palette-swatch-row">
+                  {SURFACE_BASES.map((base) => {
+                    const isSelected =
+                      palette.baseId === base.id &&
+                      !palette.customBgHex &&
+                      !palette.customSurfaceHex;
+                    return (
+                      <button
+                        key={base.id}
+                        type="button"
+                        className={`theme-palette-chip${isSelected ? ' is-selected' : ''}`}
+                        aria-pressed={isSelected}
+                        title={base.label}
+                        onClick={() => onSelectBase(base.id)}
+                      >
+                        <span
+                          className="theme-palette-dot is-split"
+                          style={{
+                            background: base.swatchBg,
+                            borderColor: base.borderStrong,
+                          }}
+                        >
+                          <i style={{ background: base.swatchSidebar }} />
+                        </span>
+                        <span>{base.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="theme-palette-section">
+                <div className="theme-palette-section-head">
+                  <span>主强调色</span>
+                  <em>
+                    {activeAccent.label} · {activeAccent.enName}
+                  </em>
+                </div>
+                <div className="theme-palette-swatch-row">
+                  {ACCENT_PALETTES.map((accent) => {
+                    const isSelected =
+                      palette.accentId === accent.id &&
+                      !palette.customAccentHex;
+                    return (
+                      <button
+                        key={accent.id}
+                        type="button"
+                        className={`theme-palette-chip${isSelected ? ' is-selected' : ''}`}
+                        aria-pressed={isSelected}
+                        title={`${accent.label} (${accent.enName})`}
+                        onClick={() => onSelectAccent(accent.id)}
+                      >
+                        <span
+                          className="theme-palette-dot"
+                          style={{ background: accent.swatch }}
+                        />
+                        <span>{accent.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="theme-palette-section">
+                <div className="theme-palette-section-head">
+                  <span>自由色值微调</span>
+                  {hasCustomHex && (
+                    <button
+                      type="button"
+                      className="theme-palette-reset-btn"
+                      onClick={onResetCustom}
+                    >
+                      恢复默认
+                    </button>
+                  )}
+                </div>
+                <div className="theme-palette-custom-grid">
+                  <label className="theme-palette-color-input">
+                    <span>强调色</span>
+                    <input
+                      type="color"
+                      value={currentAccentHex}
+                      aria-label="自定义主强调色"
+                      onChange={(e) =>
+                        onSetCustomHex({ customAccentHex: e.target.value })
+                      }
+                    />
+                    <code>{currentAccentHex}</code>
+                  </label>
+                  <label className="theme-palette-color-input">
+                    <span>主底色</span>
+                    <input
+                      type="color"
+                      value={currentBgHex}
+                      aria-label="自定义主底色"
+                      onChange={(e) =>
+                        onSetCustomHex({ customBgHex: e.target.value })
+                      }
+                    />
+                    <code>{currentBgHex}</code>
+                  </label>
+                  <label className="theme-palette-color-input">
+                    <span>画布面</span>
+                    <input
+                      type="color"
+                      value={currentSurfaceHex}
+                      aria-label="自定义面板表面色"
+                      onChange={(e) =>
+                        onSetCustomHex({ customSurfaceHex: e.target.value })
+                      }
+                    />
+                    <code>{currentSurfaceHex}</code>
+                  </label>
+                </div>
+              </section>
+            </>
+          )}
+
+          <div className="theme-palette-contrast-bar">
+            <span>可读性校验</span>
+            <div className="theme-palette-contrast-metrics">
+              <span>正文 {inkContrast.toFixed(1)}:1</span>
+              <span>按钮 {ctaContrast.toFixed(1)}:1</span>
+              <b
+                className={`theme-palette-contrast-badge is-${contrastLevel.toLowerCase()}`}
+              >
+                {contrastLevel === 'LOW' ? '对比偏低' : `WCAG ${contrastLevel}`}
+              </b>
             </div>
-            <div className="theme-palette-custom-grid">
-              <label className="theme-palette-color-input">
-                <span>强调色</span>
-                <input
-                  type="color"
-                  value={currentAccentHex}
-                  aria-label="自定义主强调色"
-                  onChange={(e) =>
-                    onSetCustomHex({ customAccentHex: e.target.value })
-                  }
-                />
-                <code>{currentAccentHex}</code>
-              </label>
-              <label className="theme-palette-color-input">
-                <span>主底色</span>
-                <input
-                  type="color"
-                  value={currentBgHex}
-                  aria-label="自定义主底色"
-                  onChange={(e) =>
-                    onSetCustomHex({ customBgHex: e.target.value })
-                  }
-                />
-                <code>{currentBgHex}</code>
-              </label>
-              <label className="theme-palette-color-input">
-                <span>画布面</span>
-                <input
-                  type="color"
-                  value={currentSurfaceHex}
-                  aria-label="自定义面板表面色"
-                  onChange={(e) =>
-                    onSetCustomHex({ customSurfaceHex: e.target.value })
-                  }
-                />
-                <code>{currentSurfaceHex}</code>
-              </label>
-            </div>
-          </section>
+          </div>
         </div>
       )}
     </div>

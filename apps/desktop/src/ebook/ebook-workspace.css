@@ -65,8 +65,8 @@
   font-size: 11px;
 }
 .ebook-shelf-actions button:hover:not(:disabled) {
-  border-color: #c96b51;
-  color: #bd563b;
+  border-color: var(--ui-accent-ink);
+  color: var(--ui-accent-ink);
 }
 .ebook-shelf-actions button:disabled,
 .ebook-shelf-empty button:disabled {
@@ -74,40 +74,40 @@
   opacity: 0.58;
 }
 .ebook-shelf-actions .ebook-shelf-zlib {
-  border-color: #3b82f6;
-  color: #2563eb;
-  background: rgba(59, 130, 246, 0.08);
+  border-color: var(--ui-info-border);
+  color: var(--ui-info);
+  background: var(--ui-info-soft);
 }
 .ebook-shelf-actions .ebook-shelf-zlib:hover:not(:disabled) {
-  border-color: #2563eb;
-  color: #1d4ed8;
-  background: rgba(59, 130, 246, 0.15);
+  border-color: var(--ui-info);
+  color: var(--ui-info);
+  background: color-mix(in srgb, var(--ui-info) 18%, transparent);
 }
 .app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
   .ebook-shelf-actions
   .ebook-shelf-zlib {
-  border-color: #3b82f6;
-  color: #60a5fa;
-  background: rgba(59, 130, 246, 0.16);
+  border-color: var(--ui-info-border);
+  color: var(--ui-info);
+  background: var(--ui-info-soft);
 }
 .app-shell:is([data-theme='dark'], [data-theme='navy'], [data-theme='purple'])
   .ebook-shelf-actions
   .ebook-shelf-zlib:hover:not(:disabled) {
-  border-color: #60a5fa;
-  color: #93c5fd;
-  background: rgba(59, 130, 246, 0.24);
+  border-color: var(--ui-info);
+  color: var(--ui-info);
+  background: color-mix(in srgb, var(--ui-info) 22%, transparent);
 }
 .ebook-shelf-actions .ebook-shelf-import,
 .ebook-shelf-empty button {
-  border-color: #2f5d62;
-  color: #fff;
-  background: #2f5d62;
+  border-color: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+  background: var(--ui-accent-solid);
 }
 .ebook-shelf-actions .ebook-shelf-import:hover:not(:disabled),
 .ebook-shelf-empty button:hover {
-  border-color: #b94d34;
-  color: #fff;
-  background: #b94d34;
+  border-color: var(--ui-accent-solid-hover);
+  color: var(--ui-accent-solid-on);
+  background: var(--ui-accent-solid-hover);
 }
 .ebook-shelf-grid {
   display: grid;

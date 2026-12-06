@@ -64,14 +64,16 @@
   --term-success: var(--ui-success);
 }
 
-/* 3. CodeLab Institutional Editor & SQL Data Grid */
+/* 3. CodeLab Institutional Editor & SQL Data Grid (both terminal shell & codelab root) */
+.app-frame > .app-shell[data-theme] .terminal-workspace,
+.app-shell[data-theme][data-theme-base] .terminal-workspace,
 .app-frame > .app-shell[data-theme] .codelab-root,
 .app-shell[data-theme][data-theme-base] .codelab-root {
-  --cl-topbar-bg: var(--ui-surface-sidebar);
+  --cl-topbar-bg: var(--ui-surface-app);
   --cl-canvas: var(--ui-surface-app);
   --cl-sheet: var(--ui-surface-canvas);
-  --cl-chrome: var(--ui-surface-subtle);
-  --cl-chrome-elev: var(--ui-surface-elevated);
+  --cl-chrome: var(--ui-surface-sidebar);
+  --cl-chrome-elev: var(--ui-surface-card);
   --cl-hover: var(--ui-surface-hover);
   --cl-active: var(--ui-surface-active);
   --cl-border: var(--ui-border-subtle);
@@ -80,8 +82,11 @@
   --cl-ink: var(--ui-ink-primary);
   --cl-ink-secondary: var(--ui-ink-secondary);
   --cl-muted: var(--ui-ink-muted);
-  --cl-accent: var(--ui-accent-primary);
-  --cl-accent-hover: var(--ui-accent-hover);
+  --cl-accent: var(--ui-accent-ink);
+  --cl-accent-hover: var(--ui-accent-ink-hover);
+  --cl-accent-solid: var(--ui-accent-solid);
+  --cl-accent-solid-hover: var(--ui-accent-solid-hover);
+  --cl-accent-solid-on: var(--ui-accent-solid-on);
   --cl-accent-soft: var(--ui-accent-soft);
   --cl-accent-border: var(--badge-border);
   --cl-danger: var(--ui-danger);
@@ -215,15 +220,72 @@
 
 .app-frame > .app-shell[data-theme] .exam-center-sprint-btn,
 .app-frame > .app-shell[data-theme] .exam-btn-primary {
-  background: var(--ui-accent-primary);
-  border-color: var(--ui-accent-primary);
-  color: var(--ui-accent-on);
+  background: var(--ui-accent-solid);
+  border-color: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
 }
 
 .app-frame > .app-shell[data-theme] .exam-center-sprint-btn:hover,
 .app-frame > .app-shell[data-theme] .exam-btn-primary:hover {
-  background: var(--ui-accent-hover);
-  border-color: var(--ui-accent-hover);
+  background: var(--ui-accent-solid-hover);
+  border-color: var(--ui-accent-solid-hover);
+}
+
+/* 9b. Editorial Markdown Preview Binding (outranks legacy dark/navy/purple rules) */
+.app-frame > .app-shell[data-theme] .markdown-rendered-preview {
+  background: var(--ui-prose-bg);
+  color: var(--ui-prose-ink);
+}
+
+.app-frame > .app-shell[data-theme] .markdown-rendered-preview h1,
+.app-frame > .app-shell[data-theme] .markdown-rendered-preview h2,
+.app-frame > .app-shell[data-theme] .markdown-rendered-preview h3,
+.app-frame > .app-shell[data-theme] .markdown-rendered-preview h4,
+.app-frame > .app-shell[data-theme] .markdown-rendered-preview h5,
+.app-frame > .app-shell[data-theme] .markdown-rendered-preview h6 {
+  color: var(--ui-prose-heading);
+}
+
+.app-frame > .app-shell[data-theme] .markdown-rendered-preview a {
+  color: var(--ui-prose-link);
+}
+
+.app-frame > .app-shell[data-theme] .markdown-rendered-preview pre {
+  background: var(--ui-prose-pre-bg);
+  color: var(--ui-prose-ink);
+  border-color: var(--ui-prose-border);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .markdown-rendered-preview
+  :not(pre)
+  > code {
+  background: var(--ui-prose-code-bg);
+  color: var(--ui-prose-code-ink);
+  border-color: var(--ui-prose-code-border);
+}
+
+.app-frame > .app-shell[data-theme] .markdown-rendered-preview blockquote {
+  background: var(--ui-prose-quote-bg);
+  border-left-color: var(--ui-prose-quote-border);
+  color: var(--ui-prose-muted);
+}
+
+.app-frame > .app-shell[data-theme] .markdown-rendered-preview th {
+  background: var(--ui-prose-table-head);
+  color: var(--ui-prose-heading);
+  border-color: var(--ui-prose-table-border);
+}
+
+.app-frame > .app-shell[data-theme] .markdown-rendered-preview td {
+  border-color: var(--ui-prose-table-border);
+}
+
+.app-frame > .app-shell[data-theme] .markdown-mode-switch button.is-active {
+  background: var(--ui-surface-elevated);
+  color: var(--ui-ink-primary);
+  border-bottom-color: var(--ui-accent-ink);
 }
 
 .app-frame

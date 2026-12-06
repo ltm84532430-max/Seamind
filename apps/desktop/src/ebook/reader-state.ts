@@ -1,4 +1,5 @@
 import type { Theme } from '../app/app-storage';
+import { readLiveCssVar } from '../ui/theme-engine';
 import type { EpubAnnotationStyle } from './ebook-storage';
 
 export type FoliateTocItem = {
@@ -75,9 +76,9 @@ const READER_PALETTES: Record<
   ReaderPalette,
   { background: string; foreground: string; link: string }
 > = {
-  light: { background: '#fff8ee', foreground: '#0f172a', link: '#2f5d62' },
-  sepia: { background: '#f3ead8', foreground: '#43382a', link: '#9d4f32' },
-  dark: { background: '#1a3330', foreground: '#f2fff9', link: '#8fd9c4' },
+  light: { background: '#fbf9f4', foreground: '#1f1e1a', link: '#0f766e' },
+  sepia: { background: '#f4ecd8', foreground: '#3c2f21', link: '#8c4826' },
+  dark: { background: '#21211e', foreground: '#e2dfd9', link: '#58d5c2' },
 };
 
 export function displayLabel(value: unknown): string {
@@ -312,15 +313,32 @@ export function getReaderPalette(paletteKey: ReaderPalette, appTheme?: Theme) {
     return READER_PALETTES.sepia;
   }
   if (paletteKey === 'light') {
+    if (appTheme === 'light') {
+      return {
+        background: readLiveCssVar(
+          '--ui-prose-bg',
+          READER_PALETTES.light.background,
+        ),
+        foreground: readLiveCssVar(
+          '--ui-prose-ink',
+          READER_PALETTES.light.foreground,
+        ),
+        link: readLiveCssVar('--ui-prose-link', READER_PALETTES.light.link),
+      };
+    }
     return READER_PALETTES.light;
   }
-  if (appTheme === 'navy') {
-    return { background: '#0a1a4a', foreground: '#e0f7ff', link: '#2abfd8' };
-  }
-  if (appTheme === 'purple') {
-    return { background: '#140e2e', foreground: '#f6f0ff', link: '#b49cff' };
-  }
-  return READER_PALETTES.dark;
+  const fallback =
+    appTheme === 'navy'
+      ? { background: '#162238', foreground: '#e6effb', link: '#6db8f2' }
+      : appTheme === 'purple'
+        ? { background: '#201c32', foreground: '#efeaf9', link: '#b49cff' }
+        : READER_PALETTES.dark;
+  return {
+    background: readLiveCssVar('--ui-prose-bg', fallback.background),
+    foreground: readLiveCssVar('--ui-prose-ink', fallback.foreground),
+    link: readLiveCssVar('--ui-prose-link', fallback.link),
+  };
 }
 
 export interface ReaderTranslationTheme {

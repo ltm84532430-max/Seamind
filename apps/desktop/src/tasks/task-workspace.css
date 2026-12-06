@@ -84,10 +84,15 @@
 
 .task-workspace button.task-primary {
   min-height: 32px;
-  border-color: var(--accent);
-  color: var(--panel);
-  background: var(--accent);
-  font-weight: 650;
+  border-color: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+  background: var(--ui-accent-solid);
+  font-weight: 600;
+}
+
+.task-workspace button.task-primary:hover:not(:disabled) {
+  border-color: var(--ui-accent-solid-hover);
+  background: var(--ui-accent-solid-hover);
 }
 
 .task-workspace :is(button, input, select, textarea, summary):focus-visible {

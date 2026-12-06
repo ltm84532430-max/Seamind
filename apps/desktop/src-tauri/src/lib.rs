@@ -145,6 +145,7 @@ pub fn run() {
         .manage(browser_clipper::ExternalImageCacheState::default())
         .manage(paper_mineru::MineruState::default())
         .manage(literature::LocalPdfSelections::default())
+        .manage(development::NetTraceState::default())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.state::<agent_bridge::AgentBridgeState>()
@@ -251,6 +252,23 @@ pub fn run() {
             development::development_graph_details,
             development::development_graph_link,
             development::development_graph_overlay,
+            development::development_nettrace_overview,
+            development::development_nettrace_trace,
+            development::development_nettrace_history_strip,
+            development::development_nettrace_add_target,
+            development::development_nettrace_remove_target,
+            development::development_nettrace_set_paused,
+            development::development_nettrace_set_interval,
+            development::development_nettrace_reorder_rows,
+            development::development_nettrace_toggle_pin,
+            development::development_nettrace_compare,
+            development::development_nettrace_update_settings,
+            development::development_nettrace_set_home,
+            development::development_nettrace_export_report,
+            development::development_nettrace_save_png,
+            development::development_nettrace_clear_history,
+            development::development_nettrace_seed_sim_demo,
+            development::development_nettrace_ack_alerts,
             terminal::terminal_detect_shells,
             terminal::terminal_list_wsl_distros,
             terminal::terminal_terminate_wsl_distro,
@@ -532,6 +550,7 @@ pub fn run() {
                     .close_all();
                 app_handle.state::<r_lab::RKernelState>().close_all();
                 app_handle.state::<cli_agent::CliAgentState>().cancel_all();
+                app_handle.state::<development::NetTraceState>().shutdown();
             }
         });
 }

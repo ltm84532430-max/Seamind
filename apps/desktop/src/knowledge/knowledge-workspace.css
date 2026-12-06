@@ -27,14 +27,14 @@
 }
 
 .app-shell[data-theme='dark'] .knowledge-workspace-stage {
-  --kb-canvas: #14191e;
-  --kb-sidebar: #171d23;
-  --kb-surface: #1d242b;
-  --kb-surface-subtle: #192027;
-  --kb-hover: rgba(235, 240, 245, 0.055);
-  --kb-active: color-mix(in srgb, var(--accent) 15%, transparent);
-  --kb-danger: #f87171;
-  --kb-danger-soft: rgba(248, 113, 113, 0.14);
+  --kb-canvas: var(--ui-surface-canvas);
+  --kb-sidebar: var(--ui-surface-sidebar);
+  --kb-surface: var(--ui-surface-card);
+  --kb-surface-subtle: var(--ui-surface-subtle);
+  --kb-hover: var(--ui-surface-hover);
+  --kb-active: var(--ui-surface-active);
+  --kb-danger: var(--ui-danger);
+  --kb-danger-soft: var(--ui-danger-soft);
 }
 
 .knowledge-workspace {
@@ -127,14 +127,15 @@
 }
 
 .kb-mini-btn.is-primary {
-  border-color: var(--kb-accent);
-  background: var(--kb-accent);
-  color: #ffffff;
+  border-color: var(--ui-accent-solid);
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
 }
 
 .kb-mini-btn.is-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-  color: #ffffff;
+  border-color: var(--ui-accent-solid-hover);
+  background: var(--ui-accent-solid-hover);
+  color: var(--ui-accent-solid-on);
 }
 
 .kb-mini-btn:disabled {

@@ -131,14 +131,14 @@
 }
 
 .ep-btn-primary {
-  border: 1px solid var(--ui-accent-primary);
-  background: var(--ui-accent-primary);
-  color: var(--ui-accent-on);
+  border: 1px solid var(--ui-accent-solid);
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
 }
 
 .ep-btn-primary:hover {
-  background: var(--ui-accent-hover);
-  border-color: var(--ui-accent-hover);
+  background: var(--ui-accent-solid-hover);
+  border-color: var(--ui-accent-solid-hover);
 }
 
 .ep-btn-ghost {

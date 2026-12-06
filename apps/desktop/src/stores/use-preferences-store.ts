@@ -33,6 +33,7 @@ import {
   normalizeHex,
   saveThemePaletteConfig,
   type AccentPaletteId,
+  type ReadingPaperId,
   type SurfaceBaseId,
   type ThemePaletteConfig,
   type ThemePresetId,
@@ -82,6 +83,7 @@ export interface PreferencesStoreState {
   selectThemePreset: (presetId: ThemePresetId) => void;
   setThemeBase: (baseId: SurfaceBaseId) => void;
   setThemeAccent: (accentId: AccentPaletteId) => void;
+  setReadingPaper: (paper: ReadingPaperId) => void;
   setThemeCustomHex: (patch: {
     customAccentHex?: string;
     customBgHex?: string;
@@ -147,6 +149,7 @@ export const usePreferencesStore = create<PreferencesStoreState>((set) => ({
         presetId: findMatchingPresetId(baseId, cur.accentId, hasCustom),
         baseId,
         accentId: cur.accentId,
+        readingPaper: cur.readingPaper ?? 'theme',
         ...(cur.customAccentHex
           ? { customAccentHex: cur.customAccentHex }
           : {}),
@@ -162,10 +165,21 @@ export const usePreferencesStore = create<PreferencesStoreState>((set) => ({
         presetId: findMatchingPresetId(cur.baseId, accentId, hasCustom),
         baseId: cur.baseId,
         accentId,
+        readingPaper: cur.readingPaper ?? 'theme',
         ...(cur.customBgHex ? { customBgHex: cur.customBgHex } : {}),
         ...(cur.customSurfaceHex
           ? { customSurfaceHex: cur.customSurfaceHex }
           : {}),
+      };
+      return commitThemePalette(next);
+    }),
+
+  setReadingPaper: (readingPaper) =>
+    set((state) => {
+      const cur = state.themePalette;
+      const next: ThemePaletteConfig = {
+        ...cur,
+        readingPaper,
       };
       return commitThemePalette(next);
     }),
@@ -192,6 +206,7 @@ export const usePreferencesStore = create<PreferencesStoreState>((set) => ({
         presetId: findMatchingPresetId(cur.baseId, cur.accentId, hasCustom),
         baseId: cur.baseId,
         accentId: cur.accentId,
+        readingPaper: cur.readingPaper ?? 'theme',
         ...(customAccentHex ? { customAccentHex } : {}),
         ...(customBgHex ? { customBgHex } : {}),
         ...(customSurfaceHex ? { customSurfaceHex } : {}),
@@ -206,6 +221,7 @@ export const usePreferencesStore = create<PreferencesStoreState>((set) => ({
         presetId: findMatchingPresetId(cur.baseId, cur.accentId, false),
         baseId: cur.baseId,
         accentId: cur.accentId,
+        readingPaper: 'theme',
       };
       return commitThemePalette(next);
     }),

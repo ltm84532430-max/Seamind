@@ -16,6 +16,7 @@ import {
   type MathSurface3dController,
 } from './math-surface-3d';
 import type { Theme } from '../app/app-storage';
+import { readLiveCssVar } from '../ui/theme-engine';
 import { parseSafeSvgElement, preparePastedSvg } from '../app/svg-sanitize';
 import {
   codeLanguageDisplayName,
@@ -48,39 +49,27 @@ export type { MindmapCodeBlockAgentRequest, MindmapCodeBlockFullscreenRequest };
 type AppTheme = Theme;
 
 function getCodeMirrorThemeConfig(theme: AppTheme) {
-  if (theme === 'navy') {
+  if (theme === 'light') {
     return {
-      bg: '#07101e',
-      fg: '#dce8f5',
-      gutterBg: '#081424',
-      gutterFg: '#5d7e9f',
-      dark: true,
+      bg: readLiveCssVar('--ui-syntax-bg', '#f6f8fa'),
+      fg: readLiveCssVar('--ui-syntax-fg', '#111827'),
+      gutterBg: readLiveCssVar('--ui-syntax-bg', '#f6f8fa'),
+      gutterFg: readLiveCssVar('--ui-syntax-gutter', '#5c6776'),
+      dark: false,
     };
   }
-  if (theme === 'purple') {
-    return {
-      bg: '#0d0818',
-      fg: '#eee4fa',
-      gutterBg: '#130c22',
-      gutterFg: '#856a9e',
-      dark: true,
-    };
-  }
-  if (theme === 'dark') {
-    return {
-      bg: '#11171b',
-      fg: '#d7e0e4',
-      gutterBg: '#11171b',
-      gutterFg: '#71818a',
-      dark: true,
-    };
-  }
+  const fallbackBg =
+    theme === 'navy' ? '#0d1524' : theme === 'purple' ? '#141120' : '#151513';
+  const fallbackFg =
+    theme === 'navy' ? '#e6effb' : theme === 'purple' ? '#efeaf9' : '#edebe6';
+  const fallbackGutter =
+    theme === 'navy' ? '#8ba6c9' : theme === 'purple' ? '#9b8ebd' : '#716f68';
   return {
-    bg: '#ffffff',
-    fg: '#263238',
-    gutterBg: '#f5f7f8',
-    gutterFg: '#7a878d',
-    dark: false,
+    bg: readLiveCssVar('--ui-syntax-bg', fallbackBg),
+    fg: readLiveCssVar('--ui-syntax-fg', fallbackFg),
+    gutterBg: readLiveCssVar('--ui-syntax-bg', fallbackBg),
+    gutterFg: readLiveCssVar('--ui-syntax-gutter', fallbackGutter),
+    dark: true,
   };
 }
 
@@ -540,42 +529,56 @@ async function renderMermaid(
     throw new Error('Mermaid 代码块超过 50 KB。');
   const { default: mermaid } = await import('mermaid');
   if (signal.aborted || !output.isConnected) return;
-  const palette =
+  const fallbackPalette =
     theme === 'navy'
       ? {
-          background: '#0b172a',
-          surface: '#10233e',
-          surfaceAlt: '#142a47',
-          text: '#e0f0fe',
-          border: '#4e789e',
-          line: '#9ab7d1',
+          background: '#17243d',
+          surface: '#1d2c49',
+          surfaceAlt: '#243658',
+          text: '#e6effb',
+          border: '#3a588a',
+          line: '#8ba6c9',
         }
       : theme === 'purple'
         ? {
-            background: '#140d24',
-            surface: '#241733',
-            surfaceAlt: '#2b1d3e',
-            text: '#f6effe',
-            border: '#80659b',
-            line: '#b7a1cb',
+            background: '#211d35',
+            surface: '#282341',
+            surfaceAlt: '#312b4f',
+            text: '#efeaf9',
+            border: '#50467e',
+            line: '#9b8ebd',
           }
         : theme === 'dark'
           ? {
-              background: '#1c2227',
-              surface: '#263038',
-              surfaceAlt: '#303a41',
-              text: '#e6ebef',
-              border: '#74858e',
-              line: '#acb8be',
+              background: '#20201d',
+              surface: '#262622',
+              surfaceAlt: '#2e2e2a',
+              text: '#edebe6',
+              border: '#52504a',
+              line: '#95928a',
             }
           : {
               background: '#ffffff',
-              surface: '#f3f6f4',
-              surfaceAlt: '#f8faf9',
-              text: '#20252b',
-              border: '#9bada4',
-              line: '#687b72',
+              surface: '#f5f7fa',
+              surfaceAlt: '#f8f9fb',
+              text: '#111827',
+              border: '#b5c0cc',
+              line: '#5c6776',
             };
+  const palette = {
+    background: readLiveCssVar(
+      '--ui-surface-canvas',
+      fallbackPalette.background,
+    ),
+    surface: readLiveCssVar('--ui-surface-card', fallbackPalette.surface),
+    surfaceAlt: readLiveCssVar(
+      '--ui-surface-elevated',
+      fallbackPalette.surfaceAlt,
+    ),
+    text: readLiveCssVar('--ui-ink-primary', fallbackPalette.text),
+    border: readLiveCssVar('--ui-border-strong', fallbackPalette.border),
+    line: readLiveCssVar('--ui-ink-muted', fallbackPalette.line),
+  };
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
