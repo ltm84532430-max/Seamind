@@ -39,10 +39,8 @@ import {
   whiteboardCanvasTrail,
   writeWhiteboardCanvas,
 } from './whiteboard-hierarchy';
-import {
-  WhiteboardHierarchyTree,
-  WhiteboardNodeActions,
-} from './WhiteboardHierarchyTree';
+import { WhiteboardFilesPanel } from './WhiteboardFilesPanel';
+import { WhiteboardNodeActions } from './WhiteboardNodeActions';
 import {
   whiteboardToMindmapMarkdown,
   whiteboardToPng,
@@ -111,7 +109,6 @@ import {
   IconRedo,
   IconResources,
   IconSelect,
-  IconTrash,
   IconUndo,
 } from './WhiteboardIcons';
 import {
@@ -390,7 +387,6 @@ export default function WhiteboardWorkspace({
   const [pendingDelete, setPendingDelete] = useState<WhiteboardSummary | null>(
     null,
   );
-  const [boardQuery, setBoardQuery] = useState('');
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>(
     'saved',
@@ -3459,7 +3455,6 @@ export default function WhiteboardWorkspace({
     ? whiteboardCanvasTrail(rootBoard, canvasPath)
     : [];
   const entryNodeId = canvasTrail.at(-1)?.childCanvas?.entryNodeId;
-  const currentPathKey = JSON.stringify(canvasPath);
   const nodeScreenBox = (node: WhiteboardNode) => ({
     left: Math.round(vp.x) + node.x * vp.zoom,
     top: Math.round(vp.y) + node.y * vp.zoom,
@@ -3660,7 +3655,8 @@ export default function WhiteboardWorkspace({
           <button
             type="button"
             className={`wb-tool-btn is-icon-only${showBoardsRail ? ' is-active' : ''}`}
-            title="白板列表"
+            title="画布文件"
+            aria-expanded={showBoardsRail}
             onClick={() => setShowBoardsRail((v) => !v)}
           >
             <IconBoards />
@@ -4227,92 +4223,22 @@ export default function WhiteboardWorkspace({
       )}
       {/* Main 3-Pane Body */}
       <div className="wb-body">
-        {/* Left Board List Rail */}
-        {showBoardsRail && (
-          <aside className="wb-boards-rail" aria-label="白板列表">
-            <div className="wb-rail-header">
-              <span className="wb-rail-title">我的白板 ({boards.length})</span>
-              <button
-                type="button"
-                className="wb-tool-btn is-primary"
-                onClick={() =>
-                  void createNewBoard(`思维白板 ${boards.length + 1}`)
-                }
-              >
-                <IconPlus size={12} />
-                <span>新建</span>
-              </button>
-            </div>
-            <input
-              className="wb-board-search"
-              aria-label="搜索白板"
-              placeholder="搜索白板…"
-              value={boardQuery}
-              onChange={(event) => setBoardQuery(event.target.value)}
-            />
-            <div className="wb-boards-list">
-              {boards
-                .filter(
-                  (b) =>
-                    !boardQuery.trim() ||
-                    `${b.title} ${b.category}`
-                      .toLowerCase()
-                      .includes(boardQuery.trim().toLowerCase()),
-                )
-                .map((b) => (
-                  <div key={b.id}>
-                    <div
-                      className={`wb-board-item${doc?.id === b.id ? ' is-active' : ''}`}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => {
-                        if (doc?.id !== b.id) void openBoardById(b.id);
-                        else navigateCanvas([]);
-                      }}
-                      onKeyDown={(e) => {
-                        if (
-                          e.target === e.currentTarget &&
-                          (e.key === 'Enter' || e.key === ' ')
-                        ) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          if (doc?.id !== b.id) void openBoardById(b.id);
-                          else navigateCanvas([]);
-                        }
-                      }}
-                    >
-                      <div className="wb-board-item-main">
-                        <span className="wb-board-item-name">{b.title}</span>
-                        <span className="wb-board-item-meta">
-                          {b.nodeCount} 卡片 · {b.edgeCount} 连线 ·{' '}
-                          {b.strokeCount} 笔迹
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="wb-board-delete-btn"
-                        title="删除该白板"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setPendingDelete(b);
-                        }}
-                      >
-                        <IconTrash size={12} />
-                      </button>
-                    </div>
-                    {doc?.id === b.id && boardHierarchy && (
-                      <WhiteboardHierarchyTree
-                        entries={boardHierarchy.entries}
-                        activePath={currentPathKey}
-                        selectedNodeIds={selectedNodeIds}
-                        onOpen={navigateCanvas}
-                      />
-                    )}
-                  </div>
-                ))}
-            </div>
-          </aside>
-        )}
+        <WhiteboardFilesPanel
+          hidden={!showBoardsRail}
+          boards={boards}
+          activeBoard={doc ?? undefined}
+          activeCanvasId={canvasPath.at(-1)}
+          entries={boardHierarchy?.entries ?? []}
+          selectedNodeIds={selectedNodeIds}
+          loading={loadingBoard}
+          onCreate={() => void createNewBoard(`思维白板 ${boards.length + 1}`)}
+          onOpenBoard={(id) => {
+            if (doc?.id === id) navigateCanvas([]);
+            else void openBoardById(id);
+          }}
+          onOpenCanvas={navigateCanvas}
+          onDeleteBoard={setPendingDelete}
+        />
 
         {/* Center Infinite Canvas */}
         <div
