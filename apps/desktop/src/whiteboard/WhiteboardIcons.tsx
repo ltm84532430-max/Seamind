@@ -331,3 +331,64 @@ export function IconEdit({ size = 14, className }: IconProps) {
     </svg>
   );
 }
+
+export function IconChevronDown({ size = 11, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="m4.2 6.2 3.8 3.8 3.8-3.8" />
+    </svg>
+  );
+}
+
+export function IconImportFile({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M8 9.8V2.8" />
+      <path d="m5.2 5.4 2.8-2.8 2.8 2.8" />
+      <path d="M2.8 10.6v1.8a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.8" />
+    </svg>
+  );
+}
+
+export function IconBackupFile({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M4 2.3h5.6L12.8 5.5v8.2H4V2.3Z" />
+      <path d="M9.4 2.3v3.3h3.4" />
+      <path d="M8.4 7.4v4.1" />
+      <path d="m6.7 9.9 1.7 1.7 1.7-1.7" />
+    </svg>
+  );
+}
+
+export function IconExchange({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M3 5.5h9.6" />
+      <path d="m10 3 2.6 2.5L10 8" />
+      <path d="M13 10.5H3.4" />
+      <path d="m6 8-2.6 2.5L6 13" />
+    </svg>
+  );
+}
+
+export function IconSelectionBox({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M2.6 5.2V3.4a.8.8 0 0 1 .8-.8h1.8" />
+      <path d="M10.8 2.6h1.8a.8.8 0 0 1 .8.8v1.8" />
+      <path d="M13.4 10.8v1.8a.8.8 0 0 1-.8.8h-1.8" />
+      <path d="M5.2 13.4H3.4a.8.8 0 0 1-.8-.8v-1.8" />
+      <rect x="5.6" y="5.6" width="4.8" height="4.8" rx="0.8" />
+    </svg>
+  );
+}
+
+export function IconCopyImage({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="5.4" y="5.4" width="8" height="8" rx="1.2" />
+      <path d="M10.6 5.4V3.6a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1.8" />
+    </svg>
+  );
+}

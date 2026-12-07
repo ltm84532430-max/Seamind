@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { extractMarkdownHeadings } from '../src/workbench/markdown-outline';
+import {
+  collectActiveAncestorOutlineLines,
+  extractMarkdownHeadings,
+  pickActiveHeadingIndexByTopEdge,
+  pickActiveOutlineLineByLine,
+} from '../src/workbench/markdown-outline';
 
 const outline = (markdown: string) =>
   extractMarkdownHeadings(markdown).map(
@@ -114,5 +119,59 @@ describe('extractMarkdownHeadings', () => {
   it('has nothing for an empty document', () => {
     expect(outline('')).toEqual([]);
     expect(outline('just text')).toEqual([]);
+  });
+});
+
+describe('top-edge outline scroll-spy helpers', () => {
+  it('picks the heading nearest the top-edge reading zone rather than a heading near the bottom', () => {
+    // Mirrors reading DataFrame near the top while Series sits near the bottom.
+    const samples = [{ top: -640 }, { top: -320 }, { top: 36 }, { top: 690 }];
+    expect(pickActiveHeadingIndexByTopEdge(samples, 800)).toBe(2);
+  });
+
+  it('stays on the last passed heading while reading its body below the top edge', () => {
+    const samples = [{ top: -480 }, { top: -120 }, { top: 410 }];
+    expect(pickActiveHeadingIndexByTopEdge(samples, 800)).toBe(1);
+  });
+
+  it('falls back to the first heading at the top of a document and handles empty input', () => {
+    expect(pickActiveHeadingIndexByTopEdge([], 800)).toBe(-1);
+    expect(
+      pickActiveHeadingIndexByTopEdge([{ top: 220 }, { top: 640 }], 800),
+    ).toBe(0);
+  });
+
+  it('lights up a short trailing section when pinned to the bottom without displacing a top-edge heading', () => {
+    // At bottom, heading 1 passed off-screen (-260) and final short section (2) is visible at 360px
+    expect(
+      pickActiveHeadingIndexByTopEdge(
+        [{ top: -800 }, { top: -260 }, { top: 360 }],
+        700,
+        { atBottom: true },
+      ),
+    ).toBe(2);
+
+    // At bottom, heading 1 is actively sitting near the top edge (40px) — keep top-edge heading!
+    expect(
+      pickActiveHeadingIndexByTopEdge(
+        [{ top: -500 }, { top: 40 }, { top: 520 }],
+        700,
+        { atBottom: true },
+      ),
+    ).toBe(1);
+  });
+
+  it('maps source line numbers and collects parent ancestor chain accurately', () => {
+    const items = [
+      { depth: 1, lineIndex: 0 },
+      { depth: 2, lineIndex: 12 },
+      { depth: 3, lineIndex: 25 },
+      { depth: 3, lineIndex: 48 },
+      { depth: 2, lineIndex: 70 },
+    ];
+    expect(pickActiveOutlineLineByLine(items, 32)).toBe(25);
+    expect(pickActiveOutlineLineByLine(items, 5)).toBe(0);
+    expect([...collectActiveAncestorOutlineLines(items, 48)]).toEqual([12, 0]);
+    expect([...collectActiveAncestorOutlineLines(items, 70)]).toEqual([0]);
   });
 });

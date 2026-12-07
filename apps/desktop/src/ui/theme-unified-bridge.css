@@ -250,10 +250,105 @@
   color: var(--ui-prose-link);
 }
 
-.app-frame > .app-shell[data-theme] .markdown-rendered-preview pre {
+.app-frame
+  > .app-shell[data-theme]
+  .markdown-rendered-preview
+  pre:not(.seamind-text-code-pre) {
   background: var(--ui-prose-pre-bg);
   color: var(--ui-prose-ink);
   border-color: var(--ui-prose-border);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .markdown-rendered-preview
+  .seamind-text-code-panel {
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  border-color: var(--ui-border-default);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .markdown-rendered-preview
+  .seamind-text-code-panel
+  .seamind-code-panel-heading {
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-muted);
+  border-bottom-color: var(--ui-border-subtle);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .markdown-rendered-preview
+  .seamind-text-code-panel
+  .seamind-code-panel-heading
+  button {
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-secondary);
+  border-color: var(--ui-border-subtle);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .markdown-rendered-preview
+  .seamind-text-code-panel
+  .seamind-code-panel-heading
+  button:hover:not(:disabled) {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+  border-color: var(--badge-border);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .markdown-rendered-preview
+  .seamind-text-code-panel
+  .seamind-text-code-body {
+  background: var(--ui-syntax-bg);
+  color: var(--ui-syntax-fg);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .markdown-rendered-preview
+  .seamind-text-code-panel
+  .seamind-text-code-pre {
+  background: transparent;
+  color: inherit;
+  border-color: transparent;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .markdown-rendered-preview
+  .seamind-text-code-panel
+  .seamind-text-code-gutter {
+  background: color-mix(
+    in srgb,
+    var(--ui-syntax-bg) 78%,
+    var(--ui-surface-card)
+  );
+  color: var(--ui-syntax-gutter);
+  border-right-color: var(--ui-border-subtle);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .markdown-rendered-preview
+  .seamind-text-code-panel
+  .seamind-code-annotations-inline {
+  background: var(--ui-border-subtle);
+  border-top-color: var(--ui-border-subtle);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .markdown-rendered-preview
+  .seamind-text-code-panel
+  .seamind-code-annotation-section {
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-muted);
 }
 
 .app-frame

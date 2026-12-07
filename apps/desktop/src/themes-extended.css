@@ -235,13 +235,17 @@
   color: var(--ui-prose-heading);
 }
 
-.app-shell[data-theme='navy'] .markdown-rendered-preview pre,
+.app-shell[data-theme='navy']
+  .markdown-rendered-preview
+  pre:not(.seamind-text-code-pre),
 .app-shell[data-theme='navy'] .markdown-rendered-preview th,
 .app-shell[data-theme='navy'] .markdown-rendered-preview td {
   border-color: var(--ui-prose-table-border);
 }
 
-.app-shell[data-theme='navy'] .markdown-rendered-preview pre {
+.app-shell[data-theme='navy']
+  .markdown-rendered-preview
+  pre:not(.seamind-text-code-pre) {
   color: var(--ui-prose-ink);
   background: var(--ui-prose-pre-bg);
 }
@@ -668,13 +672,17 @@
   color: var(--ui-prose-heading);
 }
 
-.app-shell[data-theme='purple'] .markdown-rendered-preview pre,
+.app-shell[data-theme='purple']
+  .markdown-rendered-preview
+  pre:not(.seamind-text-code-pre),
 .app-shell[data-theme='purple'] .markdown-rendered-preview th,
 .app-shell[data-theme='purple'] .markdown-rendered-preview td {
   border-color: var(--ui-prose-table-border);
 }
 
-.app-shell[data-theme='purple'] .markdown-rendered-preview pre {
+.app-shell[data-theme='purple']
+  .markdown-rendered-preview
+  pre:not(.seamind-text-code-pre) {
   color: var(--ui-prose-ink);
   background: var(--ui-prose-pre-bg);
 }

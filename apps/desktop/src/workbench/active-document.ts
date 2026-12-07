@@ -529,6 +529,30 @@ export class ActiveDocumentController {
     this.set({ ...current, relativePath, category });
   }
 
+  /** One specific open document was moved to another folder; follow its new path and category. */
+  remapDocumentLocation(
+    oldRelativePath: string,
+    nextRelativePath: string,
+    nextCategory: string,
+  ): void {
+    const current = this.state;
+    if (!current || !current.relativePath) return;
+    const normalize = (value: string) =>
+      value.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (normalize(current.relativePath) !== normalize(oldRelativePath)) return;
+    if (
+      current.relativePath === nextRelativePath &&
+      current.category === nextCategory
+    ) {
+      return;
+    }
+    this.set({
+      ...current,
+      relativePath: nextRelativePath,
+      category: nextCategory,
+    });
+  }
+
   /**
    * Syncs an externally saved Markdown update (e.g. progressive AI stage refinement) into the
    * open clean document without overwriting unsaved user edits.

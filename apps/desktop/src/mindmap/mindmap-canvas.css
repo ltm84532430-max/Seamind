@@ -330,30 +330,45 @@
   max-width: 900px;
   min-width: 0;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 0;
-  background: var(--panel);
-  color: var(--ink);
+  overflow: hidden;
+  border: 1px solid var(--ui-border-default, var(--line));
+  border-radius: 6px;
+  background: var(--ui-surface-card, var(--panel));
+  color: var(--ui-ink-primary, var(--ink));
+  box-shadow: var(--ui-card-rim, none);
 }
 .seamind-text-code-panel .seamind-code-panel-heading {
-  min-height: 34px;
+  min-height: 36px;
   margin: 0;
-  padding: 4px 10px;
-  border-bottom: 1px solid var(--line);
-  color: var(--muted);
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--ui-border-subtle, var(--line));
+  background: var(--ui-surface-card, var(--panel));
+  color: var(--ui-ink-muted, var(--muted));
   font-family: var(--mono);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
+}
+.seamind-text-code-panel .seamind-code-panel-heading strong {
+  color: var(--ui-ink-secondary, var(--ink));
+  font-size: 11px;
+  font-weight: 600;
 }
 .seamind-text-code-panel .seamind-code-panel-heading button {
-  padding: 3px 7px;
-  border-color: transparent;
-  border-radius: 0;
-  background: transparent;
-  color: var(--muted);
+  padding: 3px 9px;
+  border: 1px solid var(--ui-border-subtle, var(--line));
+  border-radius: 4px;
+  background: var(--ui-surface-subtle, transparent);
+  color: var(--ui-ink-secondary, var(--muted));
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
 }
-.seamind-text-code-panel .seamind-code-panel-heading button:hover {
-  border-color: var(--line);
-  color: var(--ink);
+.seamind-text-code-panel
+  .seamind-code-panel-heading
+  button:hover:not(:disabled) {
+  border-color: var(--badge-border, var(--ui-accent-primary, var(--accent)));
+  background: var(--ui-accent-soft, var(--accent-soft));
+  color: var(--ui-accent-ink, var(--ui-accent-primary, var(--accent)));
 }
 .markdown-rendered-preview .seamind-text-code-panel pre {
   width: 100%;
@@ -364,33 +379,44 @@
   overflow: auto;
   border: 0;
   border-radius: 0;
-  background: color-mix(in srgb, var(--ink) 3%, var(--panel));
-  color: var(--ink);
+  background: var(
+    --ui-syntax-bg,
+    var(--ui-prose-pre-bg, var(--ui-surface-input))
+  );
+  color: var(--ui-syntax-fg, var(--ui-ink-primary, var(--ink)));
   white-space: pre;
   tab-size: 4;
 }
 .markdown-rendered-preview .seamind-text-code-panel .seamind-text-code-body,
 .seamind-code-fullscreen .seamind-text-code-body {
   display: flex;
+  align-items: stretch;
   min-width: 0;
   max-height: min(60vh, 620px);
+  padding: 0;
   overflow: auto;
-  background: #06234b;
-  color: #e4edff;
-  font: 12px/1.6 var(--mono);
+  overscroll-behavior: auto;
+  background: var(
+    --ui-syntax-bg,
+    var(--ui-prose-pre-bg, var(--ui-surface-input))
+  );
+  color: var(--ui-syntax-fg, var(--ui-ink-primary, var(--ink)));
+  font: 12.5px/1.65 var(--mono);
   tab-size: 4;
 }
 .markdown-rendered-preview .seamind-text-code-panel .seamind-text-code-pre,
 .seamind-code-fullscreen .seamind-text-code-pre {
+  box-sizing: border-box;
   flex: 1 0 auto;
   width: max-content;
   min-width: 0;
   max-width: none;
   max-height: none;
   margin: 0;
-  padding: 10px 18px 14px 6px;
+  padding: 12px 18px 12px 12px;
   overflow: visible;
   border: 0;
+  border-radius: 0;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -400,64 +426,72 @@
   position: sticky;
   left: 0;
   z-index: 1;
+  box-sizing: border-box;
   flex: 0 0 46px;
-  padding: 10px 6px 14px 0;
-  border-right: 1px solid #2f4b72;
-  background: #082044;
-  color: #7794ba;
+  padding: 12px 6px 12px 0;
+  border-right: 1px solid var(--ui-border-subtle, var(--line));
+  background: color-mix(
+    in srgb,
+    var(--ui-syntax-bg, var(--ui-prose-pre-bg, var(--ui-surface-input))) 78%,
+    var(--ui-surface-card, var(--panel))
+  );
+  color: var(--ui-syntax-gutter, var(--ui-ink-muted, var(--muted)));
   text-align: right;
   user-select: none;
 }
 .seamind-text-code-gutter span {
   display: block;
-  height: 1.6em;
+  height: 1.65em;
   padding-right: 6px;
   cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
 }
 .seamind-text-code-gutter span:hover,
 .seamind-text-code-gutter span:focus-visible {
-  background: #164577;
-  color: #fff;
+  background: var(--ui-accent-soft, var(--accent-soft));
+  color: var(--ui-accent-ink, var(--ui-accent-primary, var(--accent)));
   outline: 0;
 }
 .seamind-text-code-gutter span.has-code-footnote::after {
   content: '•';
   margin-left: 4px;
-  color: #f6c967;
+  color: var(--ui-accent-primary, var(--accent));
 }
 .seamind-text-code-pre code {
   display: block;
 }
 .seamind-text-code-pre .seamind-mm-code-line {
-  min-height: 1.6em;
+  min-height: 1.65em;
 }
 .seamind-text-code-pre .cl-tok-kw {
-  color: #d1a8ff;
+  color: var(--ui-syntax-kw, #e38b78);
 }
 .seamind-text-code-pre .cl-tok-str {
-  color: #dce887;
+  color: var(--ui-syntax-str, #84cfa3);
 }
 .seamind-text-code-pre .cl-tok-num {
-  color: #ffbb76;
+  color: var(--ui-syntax-num, #e8b76d);
 }
 .seamind-text-code-pre .cl-tok-com {
-  color: #7d9dc1;
+  color: var(--ui-syntax-cmt, var(--ui-ink-muted));
 }
 .seamind-text-code-pre .cl-tok-fn {
-  color: #83caff;
+  color: var(--ui-syntax-fn, #7cc0f2);
 }
 .seamind-text-code-pre .cl-tok-type {
-  color: #8fe3d9;
+  color: var(--ui-syntax-type, var(--ui-accent-primary));
 }
 .seamind-text-code-pre .cl-tok-op {
-  color: #c6dcfb;
+  color: var(--ui-syntax-op, var(--ui-ink-secondary));
 }
 .seamind-code-annotations-inline {
   display: flex;
   gap: 1px;
   flex-wrap: wrap;
-  border-top: 1px solid var(--line);
-  background: var(--line);
+  border-top: 1px solid var(--ui-border-subtle, var(--line));
+  background: var(--ui-border-subtle, var(--line));
 }
 .seamind-code-annotation-section {
   display: flex;
@@ -465,19 +499,19 @@
   flex: 1 1 190px;
   flex-direction: column;
   gap: 5px;
-  padding: 9px 11px;
-  background: var(--panel);
-  color: var(--muted);
+  padding: 9px 12px;
+  background: var(--ui-surface-card, var(--panel));
+  color: var(--ui-ink-muted, var(--muted));
   font: 11px/1.4 var(--mono);
 }
 .seamind-code-annotation-section strong {
-  color: var(--ink);
+  color: var(--ui-ink-primary, var(--ink));
   font-weight: 600;
 }
 .seamind-code-annotation-section code,
 .seamind-code-annotation-section small {
   overflow: hidden;
-  color: var(--muted);
+  color: var(--ui-ink-muted, var(--muted));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -485,16 +519,20 @@
   width: fit-content;
   max-width: 100%;
   overflow: hidden;
-  padding: 2px 4px;
-  border: 1px solid var(--line);
-  border-radius: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--ui-border-subtle, var(--line));
+  border-radius: 4px;
   background: transparent;
-  color: var(--accent);
+  color: var(--ui-accent-ink, var(--ui-accent-primary, var(--accent)));
   font: inherit;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+}
+.seamind-code-annotation-section button:hover {
+  border-color: var(--badge-border, var(--ui-accent-primary, var(--accent)));
+  background: var(--ui-accent-soft, var(--accent-soft));
 }
 .seamind-code-fullscreen {
   box-sizing: border-box;
@@ -505,11 +543,11 @@
   margin: 0;
   padding: 0;
   border: 0;
-  background: var(--panel);
-  color: var(--ink);
+  background: var(--ui-surface-canvas, var(--panel));
+  color: var(--ui-ink-primary, var(--ink));
 }
 .seamind-code-fullscreen::backdrop {
-  background: rgba(5, 13, 25, 0.78);
+  background: var(--ui-surface-overlay, rgba(5, 10, 18, 0.76));
 }
 .seamind-code-fullscreen > header {
   display: flex;
@@ -517,15 +555,22 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 14px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--ui-border-subtle, var(--line));
+  background: var(--ui-surface-card, var(--panel));
   font: 12px var(--mono);
 }
 .seamind-code-fullscreen > header button {
-  border: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink);
+  padding: 4px 10px;
+  border: 1px solid var(--ui-border-default, var(--line));
+  border-radius: 4px;
+  background: var(--ui-surface-subtle, transparent);
+  color: var(--ui-ink-primary, var(--ink));
   cursor: pointer;
+}
+.seamind-code-fullscreen > header button:hover {
+  border-color: var(--badge-border, var(--ui-accent-primary, var(--accent)));
+  background: var(--ui-accent-soft, var(--accent-soft));
+  color: var(--ui-accent-ink, var(--ui-accent-primary, var(--accent)));
 }
 .seamind-code-fullscreen-layout {
   display: grid;
@@ -539,11 +584,11 @@
 }
 .seamind-code-fullscreen-rail {
   overflow: auto;
-  border-left: 1px solid var(--line);
-  background: var(--panel);
+  border-left: 1px solid var(--ui-border-subtle, var(--line));
+  background: var(--ui-surface-sidebar, var(--panel));
 }
 .seamind-code-fullscreen-rail .seamind-code-annotation-section {
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--ui-border-subtle, var(--line));
 }
 @media (max-width: 700px) {
   .seamind-code-fullscreen-layout {
@@ -1672,10 +1717,14 @@
 .app-shell[data-theme='dark'] .markdown-rendered-preview h2,
 .app-shell[data-theme='dark'] .markdown-rendered-preview th,
 .app-shell[data-theme='dark'] .markdown-rendered-preview td,
-.app-shell[data-theme='dark'] .markdown-rendered-preview pre {
+.app-shell[data-theme='dark']
+  .markdown-rendered-preview
+  pre:not(.seamind-text-code-pre) {
   border-color: var(--ui-prose-table-border);
 }
-.app-shell[data-theme='dark'] .markdown-rendered-preview pre {
+.app-shell[data-theme='dark']
+  .markdown-rendered-preview
+  pre:not(.seamind-text-code-pre) {
   color: var(--ui-prose-ink);
   background: var(--ui-prose-pre-bg);
 }
@@ -2406,23 +2455,24 @@
   line-height: 1.5;
 }
 .app-shell[data-theme='dark'] .seamind-code-panel {
-  border-color: #3d4a52;
-  background: #1b2429;
-  color: #d7e0e4;
+  border-color: var(--ui-border-default, var(--line));
+  background: var(--ui-surface-card, var(--panel));
+  color: var(--ui-ink-primary, var(--ink));
 }
 .app-shell[data-theme='dark'] .seamind-code-panel-heading {
-  color: #a9b7be;
+  color: var(--ui-ink-muted, var(--muted));
 }
 .app-shell[data-theme='dark'] .seamind-code-panel-heading button {
-  border-color: #39454c;
-  color: #c1ccd2;
-  background: #20272d;
+  border-color: var(--ui-border-subtle, var(--line));
+  color: var(--ui-ink-secondary, var(--ink));
+  background: var(--ui-surface-subtle, transparent);
 }
 .app-shell[data-theme='dark']
   .seamind-code-panel-heading
   button:hover:not(:disabled) {
-  border-color: #8b594d;
-  color: #ed9c89;
+  border-color: var(--badge-border, var(--ui-accent-primary, var(--accent)));
+  background: var(--ui-accent-soft, var(--accent-soft));
+  color: var(--ui-accent-ink, var(--ui-accent-primary, var(--accent)));
 }
 .app-shell[data-theme='dark'] .seamind-math-controls {
   border-color: #35434a;

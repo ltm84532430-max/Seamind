@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -17,6 +18,7 @@ import { createPortal } from 'react-dom';
 import { hydrateCodeBlocks } from './code-blocks';
 import type { CodeBlockHandlers } from './code-blocks';
 import { createMarkdownPreviewMinimap } from './markdown-minimap';
+import { pickActiveHeadingIndexByTopEdge } from './markdown-outline';
 import { computeFootnotePopoverGeometry } from './markdown-footnotes';
 import {
   clampLightboxZoom,
@@ -95,6 +97,9 @@ interface MarkdownPreviewProps {
   onOpenCodeBlockEditor?: CodeBlockHandlers['onOpenCodeBlockEditor'];
   onAddCodeFootnote?: CodeBlockHandlers['onAddCodeFootnote'];
   onEditFootnote?: (footnoteId: string) => void;
+  onActiveHeadingChange?: (headingIndex: number) => void;
+  onScrollFractionChange?: (fraction: number) => void;
+  onUserScrollStart?: () => void;
   documents?: readonly MapDocument[];
 }
 
@@ -121,6 +126,9 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       onOpenCodeBlockEditor,
       onAddCodeFootnote,
       onEditFootnote,
+      onActiveHeadingChange,
+      onScrollFractionChange,
+      onUserScrollStart,
       documents,
     },
     ref,
@@ -158,6 +166,14 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     const [runningChapter, setRunningChapter] = useState('');
 
     const currentPageRef = useRef(0);
+    const onActiveHeadingChangeRef = useRef(onActiveHeadingChange);
+    const onScrollFractionChangeRef = useRef(onScrollFractionChange);
+    const onUserScrollStartRef = useRef(onUserScrollStart);
+    const lastReportedHeadingRef = useRef<number | null>(null);
+    const lastHandledFootnoteNonceRef = useRef<number | null>(null);
+    onActiveHeadingChangeRef.current = onActiveHeadingChange;
+    onScrollFractionChangeRef.current = onScrollFractionChange;
+    onUserScrollStartRef.current = onUserScrollStart;
     const totalPagesRef = useRef(1);
     const anchorBlockIdxRef = useRef(0);
     const restoredPathRef = useRef<string | null>(null);
@@ -796,6 +812,140 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       closeActiveFootnote();
     }, [html, currentPage, closeActiveFootnote]);
 
+    // Live scroll-spy: track the active chapter anchored near the top edge (scroll + paginated book modes)
+    useEffect(() => {
+      const root = rootRef.current;
+      if (!root) return;
+      lastReportedHeadingRef.current = null;
+      let rafId = 0;
+
+      const emitHeading = (index: number) => {
+        if (lastReportedHeadingRef.current === index) return;
+        lastReportedHeadingRef.current = index;
+        onActiveHeadingChangeRef.current?.(index);
+      };
+
+      const detectActive = () => {
+        rafId = 0;
+        const container = rootRef.current;
+        if (!container) return;
+        const headingNodes = Array.from(
+          container.querySelectorAll<HTMLElement>(HEADING_SELECTOR),
+        );
+
+        if (isPaginated) {
+          if (headingNodes.length === 0) {
+            const total = Math.max(1, totalPagesRef.current);
+            onScrollFractionChangeRef.current?.(
+              total > 1 ? currentPageRef.current / (total - 1) : 0,
+            );
+            emitHeading(-1);
+            return;
+          }
+          const containerRect = container.getBoundingClientRect();
+          const metrics = bookMetricsRef.current;
+          const total = totalPagesRef.current;
+          const page = currentPageRef.current;
+          const topOffset = Math.round(
+            Math.max(72, Math.min(148, containerRect.height * 0.18)),
+          );
+          let lastBeforeOrOnPage = -1;
+          let firstTopOnPage = -1;
+          for (let i = 0; i < headingNodes.length; i += 1) {
+            const rect = headingNodes[i].getBoundingClientRect();
+            const headingPage = computePageIndexForRelativeX(
+              rect.left - containerRect.left,
+              metrics,
+              total,
+            );
+            if (headingPage < page) {
+              lastBeforeOrOnPage = i;
+            } else if (headingPage === page) {
+              const relTop = rect.top - containerRect.top;
+              if (firstTopOnPage < 0 && relTop <= topOffset) {
+                firstTopOnPage = i;
+              }
+              if (lastBeforeOrOnPage < 0 || relTop <= topOffset) {
+                lastBeforeOrOnPage = i;
+              }
+            }
+          }
+          emitHeading(
+            firstTopOnPage >= 0
+              ? firstTopOnPage
+              : lastBeforeOrOnPage >= 0
+                ? lastBeforeOrOnPage
+                : 0,
+          );
+          return;
+        }
+
+        const scrollRange = Math.max(
+          0,
+          container.scrollHeight - container.clientHeight,
+        );
+        const fraction =
+          scrollRange > 0
+            ? Math.max(0, Math.min(1, container.scrollTop / scrollRange))
+            : 0;
+        if (headingNodes.length === 0) {
+          onScrollFractionChangeRef.current?.(fraction);
+          emitHeading(-1);
+          return;
+        }
+
+        const containerRect = container.getBoundingClientRect();
+        const samples = headingNodes.map((el) => ({
+          top: el.getBoundingClientRect().top - containerRect.top,
+        }));
+        const atBottom =
+          scrollRange > 0 && scrollRange - container.scrollTop <= 2;
+        const activeIdx = pickActiveHeadingIndexByTopEdge(
+          samples,
+          containerRect.height || container.clientHeight,
+          { atBottom },
+        );
+        emitHeading(activeIdx);
+      };
+
+      const scheduleDetect = () => {
+        if (rafId) return;
+        rafId = window.requestAnimationFrame(detectActive);
+      };
+
+      const handleUserInteract = () => {
+        onUserScrollStartRef.current?.();
+      };
+
+      scheduleDetect();
+      if (!isPaginated) {
+        root.addEventListener('scroll', scheduleDetect, { passive: true });
+        root.addEventListener('wheel', handleUserInteract, { passive: true });
+        root.addEventListener('pointerdown', handleUserInteract, {
+          passive: true,
+        });
+        root.addEventListener('touchstart', handleUserInteract, {
+          passive: true,
+        });
+      }
+      const resizeObserver =
+        typeof ResizeObserver !== 'undefined'
+          ? new ResizeObserver(scheduleDetect)
+          : null;
+      resizeObserver?.observe(root);
+
+      return () => {
+        if (rafId) window.cancelAnimationFrame(rafId);
+        if (!isPaginated) {
+          root.removeEventListener('scroll', scheduleDetect);
+          root.removeEventListener('wheel', handleUserInteract);
+          root.removeEventListener('pointerdown', handleUserInteract);
+          root.removeEventListener('touchstart', handleUserInteract);
+        }
+        resizeObserver?.disconnect();
+      };
+    }, [html, isPaginated, currentPage, bookMetrics]);
+
     useEffect(() => {
       closeImagePreview();
     }, [mediaDocumentPath, closeImagePreview]);
@@ -860,6 +1010,12 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
 
     useEffect(() => {
       if (!scrollToFootnoteRequest?.id || !rootRef.current) return;
+      if (
+        lastHandledFootnoteNonceRef.current === scrollToFootnoteRequest.nonce
+      ) {
+        return;
+      }
+      lastHandledFootnoteNonceRef.current = scrollToFootnoteRequest.nonce;
       const escapedId = CSS.escape(scrollToFootnoteRequest.id);
       const frame = window.requestAnimationFrame(() => {
         const target = rootRef.current?.querySelector(
@@ -1192,13 +1348,17 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
           )
         : null;
 
-    const readingTypographyStyle: CSSProperties | undefined = readingPrefs
-      ? ({
-          '--kb-read-font-size': `${bookFontSize}px`,
-          '--kb-read-line-height': String(bookLineHeight),
-          '--kb-page-inner-h': `${bookMetrics.viewportHeight}px`,
-        } as CSSProperties)
-      : undefined;
+    const readingTypographyStyle = useMemo<CSSProperties | undefined>(
+      () =>
+        readingPrefs
+          ? ({
+              '--kb-read-font-size': `${bookFontSize}px`,
+              '--kb-read-line-height': String(bookLineHeight),
+              '--kb-page-inner-h': `${bookMetrics.viewportHeight}px`,
+            } as CSSProperties)
+          : undefined,
+      [readingPrefs, bookFontSize, bookLineHeight, bookMetrics.viewportHeight],
+    );
 
     const paginatedArticleStyle: CSSProperties | undefined = isPaginated
       ? ({
@@ -1402,4 +1562,4 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
   },
 );
 
-export default MarkdownPreview;
+export default memo(MarkdownPreview);

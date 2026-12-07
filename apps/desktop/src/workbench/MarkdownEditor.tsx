@@ -1,4 +1,10 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import {
+  forwardRef,
+  memo,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+} from 'react';
 import { undo, redo } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import {
@@ -47,6 +53,8 @@ interface MarkdownEditorProps {
   value: string;
   onChange: (value: string) => void;
   onSelectionChange: (selection: MarkdownSelection) => void;
+  onTopVisibleLineChange?: (lineIndex: number) => void;
+  onUserScrollStart?: () => void;
   /** "plain" edits text that is not Markdown, such as a diagram's source, without highlighting. */
   language?: 'markdown' | 'plain';
   ariaLabel?: string;
@@ -103,6 +111,8 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
       value,
       onChange,
       onSelectionChange,
+      onTopVisibleLineChange,
+      onUserScrollStart,
       language = 'markdown',
       ariaLabel = 'Markdown 源文本',
       extraExtensions,
@@ -117,11 +127,15 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
     const valueRef = useRef(value);
     const onChangeRef = useRef(onChange);
     const onSelectionChangeRef = useRef(onSelectionChange);
+    const onTopVisibleLineChangeRef = useRef(onTopVisibleLineChange);
+    const onUserScrollStartRef = useRef(onUserScrollStart);
     const extraExtensionsRef = useRef(extraExtensions);
     const onPasteRef = useRef(onPaste);
     valueRef.current = value;
     onChangeRef.current = onChange;
     onSelectionChangeRef.current = onSelectionChange;
+    onTopVisibleLineChangeRef.current = onTopVisibleLineChange;
+    onUserScrollStartRef.current = onUserScrollStart;
     extraExtensionsRef.current = extraExtensions;
     onPasteRef.current = onPaste;
 
@@ -201,7 +215,43 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
       if (!hideMinimap) {
         minimap = createMarkdownMinimap(view, hostRef.current);
       }
+      let scrollRafId = 0;
+      let lastTopLine = -1;
+      const reportTopVisibleLine = () => {
+        scrollRafId = 0;
+        const cb = onTopVisibleLineChangeRef.current;
+        if (!cb) return;
+        const block = view.lineBlockAtHeight(view.scrollDOM.scrollTop + 40);
+        const lineNum = view.state.doc.lineAt(block.from).number - 1;
+        if (lineNum !== lastTopLine) {
+          lastTopLine = lineNum;
+          cb(lineNum);
+        }
+      };
+      const handleEditorScroll = () => {
+        if (scrollRafId) return;
+        scrollRafId = window.requestAnimationFrame(reportTopVisibleLine);
+      };
+      const handleEditorUserInteract = () => {
+        onUserScrollStartRef.current?.();
+      };
+      view.scrollDOM.addEventListener('scroll', handleEditorScroll, {
+        passive: true,
+      });
+      view.scrollDOM.addEventListener('wheel', handleEditorUserInteract, {
+        passive: true,
+      });
+      view.scrollDOM.addEventListener('pointerdown', handleEditorUserInteract, {
+        passive: true,
+      });
       return () => {
+        if (scrollRafId) window.cancelAnimationFrame(scrollRafId);
+        view.scrollDOM.removeEventListener('scroll', handleEditorScroll);
+        view.scrollDOM.removeEventListener('wheel', handleEditorUserInteract);
+        view.scrollDOM.removeEventListener(
+          'pointerdown',
+          handleEditorUserInteract,
+        );
         minimap?.destroy();
         view.destroy();
         viewRef.current = null;
@@ -345,4 +395,4 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
   },
 );
 
-export default MarkdownEditor;
+export default memo(MarkdownEditor);

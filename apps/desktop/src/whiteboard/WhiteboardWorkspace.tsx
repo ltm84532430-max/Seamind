@@ -22,7 +22,8 @@ import { literatureApi } from '../literature/literature-api';
 import type { PaperItem } from '../literature/types';
 import { playerApi } from '../player/player-api';
 import type { VideoItem } from '../player/types';
-import { WorkspaceMenu } from '../components/WorkspaceMenu';
+import { useSidebarCollapseShortcut } from '../components/WorkspaceSidebarRail';
+import { WhiteboardFileMenu } from './WhiteboardFileMenu';
 import {
   extractWhiteboardLinks,
   parseWhiteboardBackup,
@@ -90,7 +91,6 @@ import {
   type WhiteboardTool,
 } from './whiteboard-types';
 import {
-  IconBoards,
   IconClose,
   IconEdge,
   IconEraser,
@@ -197,13 +197,20 @@ const TONE_EDGE_COLOR_DARK: Record<WhiteboardColorTone, string> = {
   rose: '#f43f5e',
 };
 
-const BRANCH_TONE_CYCLE: readonly WhiteboardColorTone[] = [
-  'rose',
-  'amber',
-  'emerald',
-  'sapphire',
-  'violet',
-];
+const DEFAULT_BRANCH_TONE: WhiteboardColorTone = 'sapphire';
+
+function resolveChildNodeTone(
+  parentNode?: WhiteboardNode,
+): WhiteboardColorTone {
+  if (
+    parentNode &&
+    parentNode.tone !== 'neutral' &&
+    parentNode.visual !== 'root'
+  ) {
+    return parentNode.tone;
+  }
+  return DEFAULT_BRANCH_TONE;
+}
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -402,6 +409,8 @@ export default function WhiteboardWorkspace({
   const [showBoardsRail, setShowBoardsRail] = useState(
     () => !window.matchMedia(COMPACT_WHITEBOARD_QUERY).matches,
   );
+  const toggleBoardsRail = useCallback(() => setShowBoardsRail((v) => !v), []);
+  useSidebarCollapseShortcut(toggleBoardsRail, active);
   const [showResourceDrawer, setShowResourceDrawer] = useState(
     () => !window.matchMedia(COMPACT_WHITEBOARD_QUERY).matches,
   );
@@ -2551,11 +2560,9 @@ export default function WhiteboardWorkspace({
           if (rawW >= 24) created.autoSize = false;
         } else if (g.boxType === 'note') {
           const visual = isFirstNode ? 'root' : 'branch';
-          const tone = isFirstNode
+          const tone: WhiteboardColorTone = isFirstNode
             ? 'neutral'
-            : BRANCH_TONE_CYCLE[
-                (current?.nodes.length ?? 0) % BRANCH_TONE_CYCLE.length
-              ];
+            : DEFAULT_BRANCH_TONE;
           created = createNoteNode(
             x,
             y,
@@ -2678,15 +2685,7 @@ export default function WhiteboardWorkspace({
         );
         if (dist >= 38) {
           const parentNode = current.nodes.find((n) => n.id === g.fromNodeId);
-          const outgoingCount = current.edges.filter(
-            (ed) => ed.fromNode === g.fromNodeId,
-          ).length;
-          const childTone: WhiteboardColorTone =
-            parentNode &&
-            parentNode.tone !== 'neutral' &&
-            parentNode.visual !== 'root'
-              ? parentNode.tone
-              : BRANCH_TONE_CYCLE[outgoingCount % BRANCH_TONE_CYCLE.length];
+          const childTone = resolveChildNodeTone(parentNode);
           const isLeftward = world.x < g.fromPoint.x;
           const child =
             parentNode?.type === 'field'
@@ -2826,10 +2825,7 @@ export default function WhiteboardWorkspace({
         const outgoing = current.edges.filter(
           (ed) => ed.fromNode === parentNode.id,
         );
-        const childTone: WhiteboardColorTone =
-          parentNode.tone !== 'neutral' && parentNode.visual !== 'root'
-            ? parentNode.tone
-            : BRANCH_TONE_CYCLE[outgoing.length % BRANCH_TONE_CYCLE.length];
+        const childTone = resolveChildNodeTone(parentNode);
         const childY = parentNode.y + (outgoing.length - 0.5) * 52;
         const child = createNoteNode(
           parentNode.x + parentNode.width + 92,
@@ -3306,9 +3302,9 @@ export default function WhiteboardWorkspace({
   async function exportWhiteboard(
     format: 'svg' | 'png' | 'clipboard' | 'backup' | 'excalidraw',
     selection = false,
-  ) {
+  ): Promise<boolean> {
     const current = docRef.current;
-    if (!current) return;
+    if (!current) return false;
     const scene =
       format === 'backup'
         ? wholeBoard(current)
@@ -3344,8 +3340,10 @@ export default function WhiteboardWorkspace({
         );
         setExportNotices(notices);
       }
+      return true;
     } catch (error) {
       setBoardError(`白板导出失败：${String(error)}`);
+      return false;
     }
   }
 
@@ -3652,15 +3650,6 @@ export default function WhiteboardWorkspace({
       <header className="wb-topbar">
         <div className="wb-topbar-group">
           <span className="wb-workspace-label">[ WB ]</span>
-          <button
-            type="button"
-            className={`wb-tool-btn is-icon-only${showBoardsRail ? ' is-active' : ''}`}
-            title="画布文件"
-            aria-expanded={showBoardsRail}
-            onClick={() => setShowBoardsRail((v) => !v)}
-          >
-            <IconBoards />
-          </button>
           <input
             type="text"
             className="wb-board-title-input"
@@ -3906,72 +3895,14 @@ export default function WhiteboardWorkspace({
             <IconMindmap />
             <span>转导图</span>
           </button>
-          <WorkspaceMenu
-            label="白板文件"
-            trigger="文件"
-            panelClassName="wb-command-menu"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => backupInputRef.current?.click()}
-            >
-              导入白板文件…
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => void exportWhiteboard('backup')}
-            >
-              导出可编辑备份
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => void exportWhiteboard('excalidraw')}
-            >
-              导出 Excalidraw
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => void exportWhiteboard('svg')}
-            >
-              导出全图 SVG
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => void exportWhiteboard('png')}
-            >
-              导出全图 PNG
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              disabled={!selectedNodeIds.length}
-              onClick={() => void exportWhiteboard('svg', true)}
-            >
-              导出选区 SVG
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              disabled={!selectedNodeIds.length}
-              onClick={() => void exportWhiteboard('png', true)}
-            >
-              导出选区 PNG
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() =>
-                void exportWhiteboard('clipboard', selectedNodeIds.length > 0)
-              }
-            >
-              复制为图片
-            </button>
-          </WorkspaceMenu>
+          <WhiteboardFileMenu
+            hasDoc={Boolean(doc)}
+            selectedCount={selectedNodeIds.length}
+            onImportFile={() => backupInputRef.current?.click()}
+            onExport={(format, selection) =>
+              exportWhiteboard(format, selection)
+            }
+          />
           <input
             ref={backupInputRef}
             type="file"
@@ -4224,13 +4155,14 @@ export default function WhiteboardWorkspace({
       {/* Main 3-Pane Body */}
       <div className="wb-body">
         <WhiteboardFilesPanel
-          hidden={!showBoardsRail}
+          collapsed={!showBoardsRail}
           boards={boards}
           activeBoard={doc ?? undefined}
           activeCanvasId={canvasPath.at(-1)}
           entries={boardHierarchy?.entries ?? []}
           selectedNodeIds={selectedNodeIds}
           loading={loadingBoard}
+          onToggleCollapse={toggleBoardsRail}
           onCreate={() => void createNewBoard(`思维白板 ${boards.length + 1}`)}
           onOpenBoard={(id) => {
             if (doc?.id === id) navigateCanvas([]);
@@ -4287,9 +4219,7 @@ export default function WhiteboardWorkspace({
             const isFirst = current.nodes.length === 0;
             const tone: WhiteboardColorTone = isFirst
               ? 'neutral'
-              : BRANCH_TONE_CYCLE[
-                  current.nodes.length % BRANCH_TONE_CYCLE.length
-                ];
+              : DEFAULT_BRANCH_TONE;
             const created = createNoteNode(
               world.x - 74,
               world.y - 17,

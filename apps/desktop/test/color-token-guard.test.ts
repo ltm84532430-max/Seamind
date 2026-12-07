@@ -77,4 +77,24 @@ describe('Seamind Color System 2.0 Token Leak Guard', () => {
     const examCss = readSrc('exams/exam-center.css');
     expect(examCss).not.toContain('--exam-bg: #16383c');
   });
+
+  it('aligns markdown readable code blocks with unified syntax/surface tokens and avoids hover-scroll wheel trapping', () => {
+    const mindmapCss = readSrc('mindmap/mindmap-canvas.css');
+    expect(mindmapCss).not.toContain('#06234b');
+    expect(mindmapCss).not.toContain('#082044');
+    expect(mindmapCss).not.toContain('background: #1b2429');
+    expect(mindmapCss).toContain('var(--ui-syntax-bg');
+    expect(mindmapCss).toContain('var(--ui-syntax-kw');
+
+    const workbenchCss = readSrc('workbench/workbench.css');
+    expect(workbenchCss).not.toContain('#06234b');
+
+    const bridgeCss = readSrc('ui/theme-unified-bridge.css');
+    expect(bridgeCss).toContain('pre:not(.seamind-text-code-pre)');
+    expect(bridgeCss).toContain('.seamind-text-code-body');
+    expect(bridgeCss).toContain('background: var(--ui-syntax-bg)');
+
+    const codeWorkspaceTs = readSrc('workbench/readable-code-workspace.ts');
+    expect(codeWorkspaceTs).not.toContain('seamind-fn-hover-scroll');
+  });
 });

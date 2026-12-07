@@ -1,5 +1,10 @@
 import { useState } from 'react';
 import {
+  RailPlusIcon,
+  SidebarCollapseButton,
+  WorkspaceSidebarRail,
+} from '../components/WorkspaceSidebarRail';
+import {
   IconDoc,
   IconMindmap,
   IconPlus,
@@ -137,22 +142,24 @@ function CanvasChildren(props: CanvasChildrenProps) {
 }
 
 interface FilesPanelProps extends CanvasFilesProps {
-  hidden: boolean;
+  collapsed: boolean;
   boards: WhiteboardSummary[];
   activeBoard?: { id: string; title: string };
   entries: WhiteboardHierarchyEntry[];
   loading: boolean;
+  onToggleCollapse: () => void;
   onCreate: () => void;
   onOpenBoard: (id: string) => void;
   onDeleteBoard: (board: WhiteboardSummary) => void;
 }
 
 export function WhiteboardFilesPanel({
-  hidden,
+  collapsed,
   boards,
   activeBoard,
   entries,
   loading,
+  onToggleCollapse,
   onCreate,
   onOpenBoard,
   onDeleteBoard,
@@ -176,19 +183,78 @@ export function WhiteboardFilesPanel({
     });
   }
 
+  if (collapsed) {
+    return (
+      <aside
+        className="wb-boards-rail is-collapsed"
+        aria-label="已收起的画布文件"
+      >
+        <WorkspaceSidebarRail
+          ariaLabel="已收起的画布文件"
+          expandTitle="展开画布文件 (快捷键 Ctrl+B)"
+          expandAriaLabel="展开画布文件"
+          headerHeight={36}
+          onExpand={onToggleCollapse}
+          sections={[
+            {
+              key: 'actions',
+              items: [
+                {
+                  key: 'new-board',
+                  label: '新建白板',
+                  icon: <RailPlusIcon />,
+                  onClick: onCreate,
+                },
+              ],
+            },
+            {
+              key: 'boards',
+              items: boards.map((board) => {
+                const isOpen = activeBoard?.id === board.id;
+                const title =
+                  (isOpen ? activeBoard.title.trim() : board.title.trim()) ||
+                  '未命名白板';
+                return {
+                  key: board.id,
+                  label: title,
+                  active: isOpen,
+                  thumb: {
+                    name: title,
+                    shape: 'square' as const,
+                    tone: 'index' as const,
+                  },
+                  onClick: () => onOpenBoard(board.id),
+                };
+              }),
+            },
+          ]}
+        />
+      </aside>
+    );
+  }
+
   return (
-    <aside className="wb-boards-rail" aria-label="画布文件" hidden={hidden}>
+    <aside className="wb-boards-rail" aria-label="画布文件">
       <div className="wb-rail-header">
         <span className="wb-rail-title">画布文件</span>
-        <button
-          type="button"
-          className="wb-file-create"
-          aria-label="新建白板"
-          title="新建白板"
-          onClick={onCreate}
-        >
-          <IconPlus size={15} />
-        </button>
+        <div className="wb-rail-header-actions">
+          <button
+            type="button"
+            className="wb-file-create"
+            aria-label="新建白板"
+            title="新建白板"
+            onClick={onCreate}
+          >
+            <IconPlus size={14} />
+          </button>
+          <SidebarCollapseButton
+            collapsed={false}
+            title="收起画布文件 (快捷键 Ctrl+B)"
+            ariaLabel="收起画布文件"
+            className="wb-rail-collapse-btn"
+            onClick={onToggleCollapse}
+          />
+        </div>
       </div>
       <div className="wb-file-search">
         <IconSearch size={13} />

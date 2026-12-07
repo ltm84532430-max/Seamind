@@ -156,6 +156,10 @@ export interface WorkspaceStagesSectionProps {
   onRefreshLibrary: () => Promise<void> | void;
   onCreateKnowledgeCategory: (category: string) => Promise<boolean>;
   onRenameKnowledgeFolder: (path: string, newName: string) => Promise<boolean>;
+  onMoveKnowledgeNote: (
+    note: MapDocument,
+    targetFolder: string,
+  ) => Promise<boolean>;
   onOpenKnowledgeWorkspaceNote: (
     note: MapDocument,
     options?: OpenKnowledgeNoteOptions,
@@ -239,6 +243,7 @@ export function WorkspaceStagesSection({
   onRefreshLibrary,
   onCreateKnowledgeCategory,
   onRenameKnowledgeFolder,
+  onMoveKnowledgeNote,
   onOpenKnowledgeWorkspaceNote,
   onCreateKnowledgeNote,
   onDeleteKnowledgeNote,
@@ -454,6 +459,7 @@ export function WorkspaceStagesSection({
             onRefresh={() => void onRefreshLibrary()}
             onCreateCategory={onCreateKnowledgeCategory}
             onRenameFolder={onRenameKnowledgeFolder}
+            onMoveNoteToFolder={onMoveKnowledgeNote}
             onOpenNote={onOpenKnowledgeWorkspaceNote}
             onCreateNote={onCreateKnowledgeNote}
             onDeleteNote={onDeleteKnowledgeNote}

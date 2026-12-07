@@ -129,3 +129,88 @@ export function extractMarkdownHeadings(markdown: string): MarkdownHeading[] {
 
   return headings;
 }
+
+export interface HeadingPositionSample {
+  /** Top offset of the heading relative to the scroll viewport's top edge (px). */
+  top: number;
+}
+
+/**
+ * Picks the active chapter heading anchored near the top edge of the reading viewport.
+ * Returns the index of the last heading at or above the top-edge reading zone
+ * (clamped to ~18% of viewport height, 72..148px), falling back to 0 at document top.
+ */
+export function pickActiveHeadingIndexByTopEdge(
+  samples: readonly HeadingPositionSample[],
+  viewportHeight: number,
+  options?: {
+    activationOffsetPx?: number;
+    atBottom?: boolean;
+  },
+): number {
+  if (samples.length === 0) return -1;
+  const safeHeight = Math.max(120, viewportHeight);
+  const offset =
+    options?.activationOffsetPx ??
+    Math.round(Math.max(72, Math.min(148, safeHeight * 0.18)));
+
+  let activeIndex = -1;
+  for (let i = 0; i < samples.length; i += 1) {
+    if (samples[i].top <= offset) {
+      activeIndex = i;
+    } else {
+      break;
+    }
+  }
+
+  if (options?.atBottom && samples.length > 0) {
+    const activeIsNearTop =
+      activeIndex >= 0 &&
+      samples[activeIndex].top >= 0 &&
+      samples[activeIndex].top <= offset;
+    const lastTop = samples[samples.length - 1].top;
+    if (!activeIsNearTop && lastTop >= 0 && lastTop < safeHeight) {
+      return samples.length - 1;
+    }
+  }
+
+  return activeIndex >= 0 ? activeIndex : 0;
+}
+
+/** Resolves the active outline item lineIndex for a given source line (0-based). */
+export function pickActiveOutlineLineByLine(
+  items: readonly Pick<MarkdownHeading, 'lineIndex'>[],
+  lineIndex: number,
+): number {
+  if (items.length === 0 || lineIndex < 0) return -1;
+  let bestLine = items[0].lineIndex;
+  for (const item of items) {
+    if (item.lineIndex <= lineIndex) {
+      bestLine = item.lineIndex;
+    } else {
+      break;
+    }
+  }
+  return bestLine;
+}
+
+/** Computes the line indexes of parent ancestor headings (strictly shallower depth above active). */
+export function collectActiveAncestorOutlineLines(
+  items: readonly Pick<MarkdownHeading, 'depth' | 'lineIndex'>[],
+  activeLineIndex: number,
+): Set<number> {
+  const ancestors = new Set<number>();
+  if (activeLineIndex < 0) return ancestors;
+  const activeIdx = items.findIndex(
+    (item) => item.lineIndex === activeLineIndex,
+  );
+  if (activeIdx <= 0) return ancestors;
+  let minDepth = items[activeIdx].depth;
+  for (let i = activeIdx - 1; i >= 0 && minDepth > 1; i -= 1) {
+    if (items[i].depth < minDepth) {
+      ancestors.add(items[i].lineIndex);
+      minDepth = items[i].depth;
+    }
+  }
+  return ancestors;
+}

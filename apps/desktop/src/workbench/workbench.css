@@ -581,6 +581,7 @@
 .workbench-outline-pane {
   position: relative;
   z-index: 6;
+  contain: layout style;
   background: color-mix(in srgb, var(--ink) 1%, var(--panel));
 }
 
@@ -673,15 +674,20 @@
   border-color: var(--accent);
 }
 .workbench-outline-list {
+  position: relative;
   display: flex;
   min-height: 0;
   flex: 1 1 0;
   flex-direction: column;
   gap: 2px;
   overflow-y: auto;
+  overflow-x: hidden;
+  overflow-anchor: none;
+  contain: layout style;
   padding: 8px 6px 16px;
 }
 .workbench-outline-item {
+  position: relative;
   display: flex;
   flex: 0 0 auto;
   width: 100%;
@@ -700,19 +706,80 @@
   cursor: pointer;
   box-sizing: border-box;
   transition:
-    background-color 0.12s ease,
-    color 0.12s ease,
-    border-color 0.12s ease;
+    background 0.18s ease,
+    box-shadow 0.2s ease,
+    color 0.16s ease,
+    text-shadow 0.2s ease,
+    border-color 0.16s ease;
+}
+.workbench-outline-item::before {
+  content: '';
+  position: absolute;
+  left: -2px;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.18s ease,
+    box-shadow 0.2s ease,
+    background-color 0.18s ease;
 }
 .workbench-outline-item:hover {
   background: color-mix(in srgb, var(--ink) 5%, transparent);
   color: var(--accent);
 }
+.workbench-outline-item.is-ancestor {
+  color: color-mix(in srgb, var(--accent) 42%, var(--ink));
+}
 .workbench-outline-item.is-active {
-  border-left-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--accent);
-  font-weight: 600;
+  border-left-color: transparent;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 22%, transparent) 0%,
+    color-mix(in srgb, var(--accent) 11%, transparent) 58%,
+    color-mix(in srgb, var(--accent) 3%, transparent) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent),
+    0 0 16px -4px color-mix(in srgb, var(--accent) 36%, transparent);
+  color: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  font-weight: 620;
+}
+.workbench-outline-item.is-active::before {
+  opacity: 1;
+  background: var(--accent);
+  box-shadow:
+    0 0 7px 1px color-mix(in srgb, var(--accent) 72%, transparent),
+    0 0 16px 2px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.workbench-outline-item.is-active .workbench-outline-level-tag {
+  box-shadow: 0 0 8px color-mix(in srgb, currentColor 42%, transparent);
+}
+.app-shell[data-theme='dark'] .workbench-outline-item.is-active,
+.app-shell[data-theme='navy'] .workbench-outline-item.is-active,
+.app-shell[data-theme='purple'] .workbench-outline-item.is-active {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 28%, transparent) 0%,
+    color-mix(in srgb, var(--accent) 14%, transparent) 55%,
+    color-mix(in srgb, var(--accent) 4%, transparent) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent),
+    0 0 20px -4px color-mix(in srgb, var(--accent) 52%, transparent);
+  color: color-mix(in srgb, var(--accent) 74%, #ffffff);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 48%, transparent);
+}
+.app-shell[data-theme='dark'] .workbench-outline-item.is-active::before,
+.app-shell[data-theme='navy'] .workbench-outline-item.is-active::before,
+.app-shell[data-theme='purple'] .workbench-outline-item.is-active::before {
+  box-shadow:
+    0 0 9px 1px color-mix(in srgb, var(--accent) 88%, transparent),
+    0 0 20px 3px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 .workbench-outline-level-tag {
   flex: 0 0 auto;
@@ -1716,16 +1783,19 @@
   display: flex;
   max-height: 190px;
   overflow: auto;
-  background: #06234b;
-  color: #e4edff;
-  font: 12px/1.6 var(--mono);
+  background: var(
+    --ui-syntax-bg,
+    var(--ui-prose-pre-bg, var(--ui-surface-input))
+  );
+  color: var(--ui-syntax-fg, var(--ui-ink-primary, var(--ink)));
+  font: 12.5px/1.65 var(--mono);
   tab-size: 4;
 }
 .workbench-code-draft-preview pre {
   flex: 1 0 auto;
   min-width: 0;
   margin: 0;
-  padding: 10px 18px 14px 6px;
+  padding: 12px 18px 12px 12px;
   background: transparent;
   color: inherit;
   font: inherit;

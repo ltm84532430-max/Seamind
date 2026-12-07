@@ -26,6 +26,74 @@ interface ReadableCodeWorkspaceOptions {
   dispose: (callback: () => void) => void;
 }
 
+export interface CodeWheelScrollState {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  deltaY: number;
+}
+
+const CODE_SCROLL_OVERFLOW_EPSILON = 2;
+const CODE_SCROLL_EDGE_EPSILON = 1.5;
+
+export function hasCodeBlockVerticalOverflow(
+  scrollHeight: number,
+  clientHeight: number,
+): boolean {
+  return scrollHeight > clientHeight + CODE_SCROLL_OVERFLOW_EPSILON;
+}
+
+/**
+ * Returns true only when an inline code block actually has vertical overflow
+ * and can still scroll further in the wheel direction.
+ */
+export function shouldInnerCodeBlockConsumeWheel({
+  scrollTop,
+  scrollHeight,
+  clientHeight,
+  deltaY,
+}: CodeWheelScrollState): boolean {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return false;
+  if (!hasCodeBlockVerticalOverflow(scrollHeight, clientHeight)) return false;
+  if (deltaY > 0) {
+    return scrollTop + clientHeight < scrollHeight - CODE_SCROLL_EDGE_EPSILON;
+  }
+  return scrollTop > CODE_SCROLL_EDGE_EPSILON;
+}
+
+export function normalizeWheelDeltaY(
+  deltaY: number,
+  deltaMode: number,
+  pageHeight: number,
+): number {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return 0;
+  if (deltaMode === 1) return deltaY * 24;
+  if (deltaMode === 2) return deltaY * Math.max(120, pageHeight);
+  return deltaY;
+}
+
+function findVerticalScrollAncestor(
+  element: HTMLElement,
+  deltaY: number,
+): HTMLElement | null {
+  let node = element.parentElement;
+  while (node) {
+    const style = window.getComputedStyle(node);
+    const overflowY = style.overflowY;
+    const isScrollableY =
+      overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay';
+    if (isScrollableY && node.scrollHeight > node.clientHeight + 1) {
+      const canMoveDown =
+        deltaY > 0 &&
+        node.scrollTop + node.clientHeight < node.scrollHeight - 1;
+      const canMoveUp = deltaY < 0 && node.scrollTop > 1;
+      if (canMoveDown || canMoveUp) return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
 function makeButton(label: string, title?: string): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
@@ -76,10 +144,80 @@ export function attachReadableCodeWorkspace({
     }
   }
   const body = document.createElement('div');
-  body.className = 'seamind-text-code-body seamind-fn-hover-scroll';
+  body.className = 'seamind-text-code-body';
   body.append(gutter, pre);
   panel.append(body);
   let closeDialog = () => {};
+
+  const syncBodyVerticalOverflow = () => {
+    const overflowsY = hasCodeBlockVerticalOverflow(
+      body.scrollHeight,
+      body.clientHeight,
+    );
+    const desired = overflowsY ? 'auto' : 'hidden';
+    if (body.style.overflowY !== desired) {
+      body.style.overflowY = desired;
+    }
+  };
+  const overflowRaf = window.requestAnimationFrame(syncBodyVerticalOverflow);
+  const overflowObserver =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(syncBodyVerticalOverflow)
+      : null;
+  overflowObserver?.observe(body);
+  overflowObserver?.observe(pre);
+
+  const handleBodyWheel = (event: WheelEvent) => {
+    if (event.ctrlKey || event.metaKey) return;
+    if (
+      event.shiftKey ||
+      (Math.abs(event.deltaX) > Math.abs(event.deltaY) &&
+        Math.abs(event.deltaX) > 0)
+    ) {
+      return;
+    }
+    const deltaY = normalizeWheelDeltaY(
+      event.deltaY,
+      event.deltaMode,
+      body.clientHeight,
+    );
+    if (deltaY === 0) return;
+
+    const hasVerticalOverflow = hasCodeBlockVerticalOverflow(
+      body.scrollHeight,
+      body.clientHeight,
+    );
+    // Short code blocks without a vertical scrollbar must let Chromium's native
+    // compositor smooth-scroll glide straight over them without JS interception.
+    if (!hasVerticalOverflow) {
+      if (body.style.overflowY !== 'hidden') body.style.overflowY = 'hidden';
+      return;
+    }
+
+    if (body.style.overflowY !== 'auto') body.style.overflowY = 'auto';
+
+    if (
+      shouldInnerCodeBlockConsumeWheel({
+        scrollTop: body.scrollTop,
+        scrollHeight: body.scrollHeight,
+        clientHeight: body.clientHeight,
+        deltaY,
+      })
+    ) {
+      return;
+    }
+
+    // In paginated book mode, let wheel bubble cleanly to handleBookWheel.
+    if (body.closest('.kb-book-shell')) return;
+
+    // Only intercept at the exact top/bottom boundary of a genuinely tall code block
+    // to hand scroll off immediately without Chromium's inner scroll-latch delay.
+    const outerScroller = findVerticalScrollAncestor(body, deltaY);
+    if (!outerScroller) return;
+    event.preventDefault();
+    outerScroller.scrollTop += deltaY;
+  };
+  body.addEventListener('wheel', handleBodyWheel, { passive: false });
 
   const bindLineActions = (scope: HTMLElement) => {
     if (!sourceRange || !onAddCodeFootnote) return () => {};
@@ -315,6 +453,7 @@ export function attachReadableCodeWorkspace({
     const layout = document.createElement('div');
     layout.className = 'seamind-code-fullscreen-layout';
     const codeViewport = body.cloneNode(true) as HTMLElement;
+    codeViewport.style.overflowY = 'auto';
     codeViewport.classList.add('seamind-code-fullscreen-viewport');
     unbindDialog = bindLineActions(codeViewport);
     const rail = document.createElement('aside');
@@ -329,6 +468,9 @@ export function attachReadableCodeWorkspace({
     void loadBacklinks(rail, dialog);
   });
   dispose(() => {
+    window.cancelAnimationFrame(overflowRaf);
+    overflowObserver?.disconnect();
+    body.removeEventListener('wheel', handleBodyWheel);
     closeDialog();
     unbindInline();
     expand.remove();

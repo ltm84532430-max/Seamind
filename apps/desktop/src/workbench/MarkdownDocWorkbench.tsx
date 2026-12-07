@@ -43,8 +43,15 @@ import {
   upsertFootnoteInMarkdown,
   type MarkdownFootnote,
 } from './markdown-footnotes';
-import { extractMarkdownHeadings } from './markdown-outline';
+import {
+  extractMarkdownHeadings,
+  pickActiveOutlineLineByLine,
+} from './markdown-outline';
 import type { MarkdownHeading } from './markdown-outline';
+import DocumentOutlineList, {
+  type DocumentOutlineListHandle,
+  type OutlineFrameworkItem,
+} from './DocumentOutlineList';
 import { useDebouncedValue } from './use-debounced-value';
 import WorkbenchShell from './WorkbenchShell';
 import type {
@@ -262,7 +269,7 @@ function CodeBlockDraftPreview({
       );
   }, [delayedCode, language]);
   return (
-    <div className="workbench-code-draft-preview seamind-text-code-body seamind-fn-hover-scroll">
+    <div className="workbench-code-draft-preview seamind-text-code-body">
       <div ref={gutterRef} className="seamind-text-code-gutter" />
       <pre className="seamind-text-code-pre">
         <code ref={codeRef} />
@@ -387,6 +394,11 @@ export default function MarkdownDocWorkbench({
     'outline',
   );
   const [outlineFilter, setOutlineFilter] = useState('');
+  const latestOutlineLineRef = useRef<number>(-1);
+  const outlineListHandleRef = useRef<DocumentOutlineListHandle>(null);
+  const outlineListRef = useRef<HTMLDivElement>(null);
+  const isHoveringOutlineRef = useRef(false);
+  const outlineJumpLockUntilRef = useRef(0);
   const [localFootnoteJump, setLocalFootnoteJump] =
     useState<PreviewFootnoteJumpRequest | null>(null);
   const [addingTag, setAddingTag] = useState(false);
@@ -932,19 +944,90 @@ export default function MarkdownDocWorkbench({
     );
   }, [outlineFilter, outlineFrameworkItems]);
 
-  const activeOutlineLineIndex = useMemo(() => {
-    const cursorLine = editorSelection?.lineIndex ?? -1;
-    if (cursorLine < 0 || outlineFrameworkItems.length === 0) return -1;
-    let bestLine = -1;
-    for (const item of outlineFrameworkItems) {
-      if (item.lineIndex <= cursorLine) {
-        bestLine = item.lineIndex;
-      } else {
-        break;
+  const updatePassiveOutlineLine = useCallback((nextLine: number) => {
+    latestOutlineLineRef.current = nextLine;
+    outlineListHandleRef.current?.setActiveLine(nextLine);
+  }, []);
+
+  const handleUserScrollStart = useCallback(() => {
+    outlineJumpLockUntilRef.current = 0;
+  }, []);
+
+  useEffect(() => {
+    outlineJumpLockUntilRef.current = 0;
+    updatePassiveOutlineLine(-1);
+  }, [document.session, document.relativePath, updatePassiveOutlineLine]);
+
+  const handlePreviewActiveHeadingChange = useCallback(
+    (headingIndex: number) => {
+      if (Date.now() < outlineJumpLockUntilRef.current) return;
+      if (headingIndex < 0 || headingIndex >= headings.length) return;
+      const nextLine = headings[headingIndex].lineIndex;
+      if (latestOutlineLineRef.current !== nextLine) {
+        updatePassiveOutlineLine(nextLine);
       }
-    }
-    return bestLine;
-  }, [editorSelection?.lineIndex, outlineFrameworkItems]);
+    },
+    [headings, updatePassiveOutlineLine],
+  );
+
+  const handlePreviewScrollFractionChange = useCallback(
+    (fraction: number) => {
+      if (Date.now() < outlineJumpLockUntilRef.current) return;
+      if (headings.length > 0 || outlineFrameworkItems.length === 0) return;
+      const totalLines = Math.max(1, document.source.split(/\r?\n/).length - 1);
+      const approxLine = Math.round(
+        Math.max(0, Math.min(1, fraction)) * totalLines,
+      );
+      const nextLine = pickActiveOutlineLineByLine(
+        outlineFrameworkItems,
+        approxLine,
+      );
+      if (nextLine >= 0 && latestOutlineLineRef.current !== nextLine) {
+        updatePassiveOutlineLine(nextLine);
+      }
+    },
+    [
+      document.source,
+      headings.length,
+      outlineFrameworkItems,
+      updatePassiveOutlineLine,
+    ],
+  );
+
+  const handleEditorTopVisibleLineChange = useCallback(
+    (topLineIndex: number) => {
+      if (Date.now() < outlineJumpLockUntilRef.current) return;
+      if (outlineFrameworkItems.length === 0) return;
+      const nextLine = pickActiveOutlineLineByLine(
+        outlineFrameworkItems,
+        topLineIndex,
+      );
+      if (nextLine >= 0 && latestOutlineLineRef.current !== nextLine) {
+        updatePassiveOutlineLine(nextLine);
+      }
+    },
+    [outlineFrameworkItems, updatePassiveOutlineLine],
+  );
+
+  const handleEditorSelectionChange = useCallback(
+    (selection: MarkdownSelection) => {
+      setEditorSelection(selection);
+      if (Date.now() < outlineJumpLockUntilRef.current) return;
+      if (outlineFrameworkItems.length === 0) return;
+      const nextLine = pickActiveOutlineLineByLine(
+        outlineFrameworkItems,
+        selection.lineIndex,
+      );
+      if (nextLine >= 0 && latestOutlineLineRef.current !== nextLine) {
+        updatePassiveOutlineLine(nextLine);
+      }
+    },
+    [outlineFrameworkItems, updatePassiveOutlineLine],
+  );
+
+  const handleToggleReadingFullscreen = useCallback(() => {
+    setReadingFullscreen((prev) => !prev);
+  }, []);
 
   const footnotes = useMemo(
     () => parseMarkdownFootnotes(document.source).footnotes,
@@ -1546,39 +1629,45 @@ export default function MarkdownDocWorkbench({
     [onSourceChange],
   );
 
-  const goToOutlineItem = (
-    item: MarkdownHeading & { isHeading: boolean; headingIndex: number },
-  ) => {
-    if (showEditor) {
-      editorRef.current?.selectLine(item.lineIndex, viewMode === 'edit');
-    }
-    if (showPreview) {
-      if (
-        item.isHeading &&
-        item.headingIndex >= 0 &&
-        previewRef.current?.jumpToHeadingIndex(item.headingIndex)
-      ) {
-        return;
+  const goToOutlineItem = useCallback(
+    (item: OutlineFrameworkItem) => {
+      outlineJumpLockUntilRef.current = Date.now() + 650;
+      updatePassiveOutlineLine(item.lineIndex);
+      if (showEditor) {
+        editorRef.current?.selectLine(item.lineIndex, viewMode === 'edit');
       }
-      const totalLines = Math.max(1, document.source.split(/\r?\n/).length - 1);
-      if (previewRef.current) {
-        previewRef.current.jumpToFraction(item.lineIndex / totalLines);
-        return;
+      if (showPreview) {
+        if (
+          item.isHeading &&
+          item.headingIndex >= 0 &&
+          previewRef.current?.jumpToHeadingIndex(item.headingIndex)
+        ) {
+          return;
+        }
+        const totalLines = Math.max(
+          1,
+          sourceRef.current.split(/\r?\n/).length - 1,
+        );
+        if (previewRef.current) {
+          previewRef.current.jumpToFraction(item.lineIndex / totalLines);
+          return;
+        }
+        const previewEl = panesRef.current?.querySelector<HTMLElement>(
+          '.markdown-rendered-preview',
+        );
+        if (!previewEl) return;
+        const scrollRange = Math.max(
+          0,
+          previewEl.scrollHeight - previewEl.clientHeight,
+        );
+        previewEl.scrollTo({
+          top: Math.round((item.lineIndex / totalLines) * scrollRange),
+          behavior: 'smooth',
+        });
       }
-      const previewEl = panesRef.current?.querySelector<HTMLElement>(
-        '.markdown-rendered-preview',
-      );
-      if (!previewEl) return;
-      const scrollRange = Math.max(
-        0,
-        previewEl.scrollHeight - previewEl.clientHeight,
-      );
-      previewEl.scrollTo({
-        top: Math.round((item.lineIndex / totalLines) * scrollRange),
-        behavior: 'smooth',
-      });
-    }
-  };
+    },
+    [showEditor, showPreview, updatePassiveOutlineLine, viewMode],
+  );
 
   const commitNewTag = () => {
     const clean = tagDraft.trim().replace(/^#+/, '').slice(0, 32);
@@ -1998,7 +2087,9 @@ export default function MarkdownDocWorkbench({
                 id={`doc-source-${paneKey ? `${paneKey}-` : ''}${document.session}`}
                 value={document.source}
                 onChange={onSourceChange}
-                onSelectionChange={setEditorSelection}
+                onSelectionChange={handleEditorSelectionChange}
+                onTopVisibleLineChange={handleEditorTopVisibleLineChange}
+                onUserScrollStart={handleUserScrollStart}
                 extraExtensions={knowledgeExtensions}
                 onPaste={handleKnowledgePaste}
                 hideMinimap
@@ -2045,9 +2136,7 @@ export default function MarkdownDocWorkbench({
               documentTitle={document.title}
               readingPrefs={viewMode === 'read' ? readingPrefs : undefined}
               onToggleFullscreen={
-                viewMode === 'read'
-                  ? () => setReadingFullscreen((prev) => !prev)
-                  : undefined
+                viewMode === 'read' ? handleToggleReadingFullscreen : undefined
               }
               mediaDocumentPath={document.relativePath}
               hideMinimap
@@ -2060,6 +2149,9 @@ export default function MarkdownDocWorkbench({
               onOpenYouTubeLink={handleOpenYouTubeFromPreview}
               onRunInTerminal={onRunInTerminal}
               onEditFootnote={openEditFootnoteComposer}
+              onActiveHeadingChange={handlePreviewActiveHeadingChange}
+              onScrollFractionChange={handlePreviewScrollFractionChange}
+              onUserScrollStart={handleUserScrollStart}
             />
           </section>
         )}
@@ -2135,7 +2227,16 @@ export default function MarkdownDocWorkbench({
                   />
                 </div>
               )}
-            <div className="workbench-outline-list">
+            <div
+              ref={outlineListRef}
+              className="workbench-outline-list"
+              onPointerEnter={() => {
+                isHoveringOutlineRef.current = true;
+              }}
+              onPointerLeave={() => {
+                isHoveringOutlineRef.current = false;
+              }}
+            >
               {railTab === 'links' ? (
                 <div className="workbench-links-panel">
                   <section className="workbench-links-section">
@@ -2391,35 +2492,17 @@ export default function MarkdownDocWorkbench({
                     </div>
                   ))
                 )
-              ) : filteredOutlineItems.length === 0 ? (
-                <p className="workbench-outline-empty">
-                  {outlineFilter.trim()
-                    ? '未找到匹配的章节大纲项。'
-                    : '使用 # 编写各级标题或列表项后，文档框架会自动生成在此处。'}
-                </p>
               ) : (
-                filteredOutlineItems.map((item, index) => (
-                  <button
-                    type="button"
-                    key={`${item.lineIndex}-${index}`}
-                    className={`workbench-outline-item${item.lineIndex === activeOutlineLineIndex ? ' is-active' : ''}`}
-                    style={{
-                      paddingLeft: `${8 + Math.max(0, item.depth - 1) * 11}px`,
-                    }}
-                    title={`${item.text}（第 ${item.lineIndex + 1} 行 · 点击定位）`}
-                    onClick={() => goToOutlineItem(item)}
-                  >
-                    <span
-                      className={`workbench-outline-level-tag is-depth-${item.depth}`}
-                    >
-                      {item.isHeading ? `H${item.depth}` : '•'}
-                    </span>
-                    <span className="workbench-outline-text">{item.text}</span>
-                    <span className="workbench-outline-line">
-                      L{item.lineIndex + 1}
-                    </span>
-                  </button>
-                ))
+                <DocumentOutlineList
+                  ref={outlineListHandleRef}
+                  items={outlineFrameworkItems}
+                  filteredItems={filteredOutlineItems}
+                  filterText={outlineFilter}
+                  initialActiveLine={latestOutlineLineRef.current}
+                  scrollContainerRef={outlineListRef}
+                  isHoveringRef={isHoveringOutlineRef}
+                  onSelectItem={goToOutlineItem}
+                />
               )}
             </div>
           </nav>

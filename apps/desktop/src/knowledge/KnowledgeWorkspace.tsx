@@ -81,6 +81,10 @@ export interface KnowledgeWorkspaceProps {
   onRefresh(): void;
   onCreateCategory(category: string): Promise<boolean>;
   onRenameFolder?(path: string, newName: string): Promise<boolean>;
+  onMoveNoteToFolder?(
+    note: MapDocument,
+    targetFolder: string,
+  ): Promise<boolean>;
   onOpenNote(note: MapDocument, options?: OpenKnowledgeNoteOptions): void;
   onCreateNote(
     folder: string,
@@ -103,6 +107,37 @@ export interface KnowledgeWorkspaceProps {
 }
 
 const DOC_VIEW_MODE_STORAGE_KEY = 'seamind.docWorkbench.viewMode';
+
+interface KnowledgeNoteDragState {
+  note: MapDocument;
+  sourceFolder: string;
+  clientX: number;
+  clientY: number;
+  hoverFolder: string | null;
+}
+
+const KB_LONG_PRESS_MOUSE_MS = 180;
+const KB_LONG_PRESS_TOUCH_MS = 220;
+const KB_MOUSE_DRAG_START_PX = 7;
+const KB_TOUCH_MOVE_CANCEL_PX = 8;
+const KB_AUTO_EXPAND_HOVER_MS = 420;
+
+function detectKnowledgeDropFolderAtPoint(
+  clientX: number,
+  clientY: number,
+): string | null {
+  if (typeof document === 'undefined' || !document.elementsFromPoint) {
+    return null;
+  }
+  const elements = document.elementsFromPoint(clientX, clientY);
+  for (const el of elements) {
+    const folderEl = el.closest('[data-drop-folder]');
+    if (folderEl instanceof HTMLElement && folderEl.dataset.dropFolder) {
+      return folderEl.dataset.dropFolder;
+    }
+  }
+  return null;
+}
 
 function readPreferredDocViewMode(): KnowledgePaneDocViewMode {
   try {
@@ -598,6 +633,7 @@ export default function KnowledgeWorkspace({
   onRefresh,
   onCreateCategory,
   onRenameFolder,
+  onMoveNoteToFolder,
   onOpenNote,
   onCreateNote,
   onDeleteNote,
@@ -668,6 +704,20 @@ export default function KnowledgeWorkspace({
   } | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [renameError, setRenameError] = useState('');
+  const [noteDragState, setNoteDragState] =
+    useState<KnowledgeNoteDragState | null>(null);
+  const [justMovedNoteId, setJustMovedNoteId] = useState<string | null>(null);
+  const groupsScrollRef = useRef<HTMLDivElement>(null);
+  const noteDragStateRef = useRef<KnowledgeNoteDragState | null>(null);
+  const noteLongPressTimerRef = useRef<number | null>(null);
+  const noteAutoExpandTimerRef = useRef<number | null>(null);
+  const noteAutoExpandTargetRef = useRef<string | null>(null);
+  const noteJustMovedTimerRef = useRef<number | null>(null);
+  const suppressNoteClickRef = useRef(false);
+  const collapsedFoldersRef = useRef(collapsedFolders);
+  collapsedFoldersRef.current = collapsedFolders;
+  const onMoveNoteToFolderRef = useRef(onMoveNoteToFolder);
+  onMoveNoteToFolderRef.current = onMoveNoteToFolder;
   const [renamePending, setRenamePending] = useState(false);
   const [openSwitcherPane, setOpenSwitcherPane] = useState<number | null>(null);
   const [syncScrollEnabled, setSyncScrollEnabled] = useState(false);
@@ -1438,24 +1488,279 @@ export default function KnowledgeWorkspace({
     [activeSource, effectiveFolder, onCreateNote],
   );
 
+  const expandFolderIfCollapsed = useCallback((folderPath: string) => {
+    setCollapsedFolders((prev) => {
+      if (!prev.has(folderPath)) return prev;
+      const next = new Set(prev);
+      next.delete(folderPath);
+      writeCollapsedFolders(next);
+      return next;
+    });
+  }, []);
+
+  const clearNoteDragTimers = useCallback(() => {
+    if (noteLongPressTimerRef.current !== null) {
+      window.clearTimeout(noteLongPressTimerRef.current);
+      noteLongPressTimerRef.current = null;
+    }
+    if (noteAutoExpandTimerRef.current !== null) {
+      window.clearTimeout(noteAutoExpandTimerRef.current);
+      noteAutoExpandTimerRef.current = null;
+    }
+    noteAutoExpandTargetRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    noteDragStateRef.current = noteDragState;
+    if (typeof document !== 'undefined') {
+      document.body.classList.toggle(
+        'is-kb-note-dragging',
+        Boolean(noteDragState),
+      );
+    }
+  }, [noteDragState]);
+
+  useEffect(() => {
+    return () => {
+      clearNoteDragTimers();
+      if (noteJustMovedTimerRef.current !== null) {
+        window.clearTimeout(noteJustMovedTimerRef.current);
+      }
+      if (typeof document !== 'undefined') {
+        document.body.classList.remove('is-kb-note-dragging');
+      }
+    };
+  }, [clearNoteDragTimers]);
+
+  const handleNotePointerDown = useCallback(
+    (
+      event: ReactPointerEvent<HTMLButtonElement>,
+      note: MapDocument,
+      sourceFolder: string,
+    ) => {
+      if (event.button !== 0) return;
+      if (
+        !onMoveNoteToFolderRef.current ||
+        activeSource !== 'manual' ||
+        globalSearch ||
+        pendingDeletePath === note.relativePath
+      ) {
+        return;
+      }
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const isMouse = event.pointerType === 'mouse';
+      let latestX = startX;
+      let latestY = startY;
+      let dragActive = false;
+
+      clearNoteDragTimers();
+
+      const updateHoverAndAutoExpand = (clientX: number, clientY: number) => {
+        const scrollEl = groupsScrollRef.current;
+        if (scrollEl) {
+          const rect = scrollEl.getBoundingClientRect();
+          const edge = 42;
+          if (clientY < rect.top + edge && clientY >= rect.top - 12) {
+            scrollEl.scrollTop -= 8;
+          } else if (
+            clientY > rect.bottom - edge &&
+            clientY <= rect.bottom + 12
+          ) {
+            scrollEl.scrollTop += 8;
+          }
+        }
+
+        const hoverFolder = detectKnowledgeDropFolderAtPoint(clientX, clientY);
+        if (
+          hoverFolder &&
+          hoverFolder !== sourceFolder &&
+          collapsedFoldersRef.current.has(hoverFolder)
+        ) {
+          if (noteAutoExpandTargetRef.current !== hoverFolder) {
+            if (noteAutoExpandTimerRef.current !== null) {
+              window.clearTimeout(noteAutoExpandTimerRef.current);
+            }
+            noteAutoExpandTargetRef.current = hoverFolder;
+            noteAutoExpandTimerRef.current = window.setTimeout(() => {
+              if (
+                noteDragStateRef.current &&
+                noteAutoExpandTargetRef.current === hoverFolder &&
+                collapsedFoldersRef.current.has(hoverFolder)
+              ) {
+                expandFolderIfCollapsed(hoverFolder);
+              }
+              noteAutoExpandTimerRef.current = null;
+            }, KB_AUTO_EXPAND_HOVER_MS);
+          }
+        } else {
+          if (noteAutoExpandTimerRef.current !== null) {
+            window.clearTimeout(noteAutoExpandTimerRef.current);
+            noteAutoExpandTimerRef.current = null;
+          }
+          noteAutoExpandTargetRef.current = null;
+        }
+        return hoverFolder;
+      };
+
+      const startDrag = () => {
+        if (dragActive) return;
+        dragActive = true;
+        suppressNoteClickRef.current = true;
+        setFabMenuOpen(false);
+        setFolderContextMenu(null);
+        const hoverFolder = updateHoverAndAutoExpand(latestX, latestY);
+        const nextState: KnowledgeNoteDragState = {
+          note,
+          sourceFolder,
+          clientX: latestX,
+          clientY: latestY,
+          hoverFolder,
+        };
+        noteDragStateRef.current = nextState;
+        setNoteDragState(nextState);
+      };
+
+      const cleanupListeners = () => {
+        clearNoteDragTimers();
+        window.removeEventListener('pointermove', onWindowPointerMove);
+        window.removeEventListener('pointerup', onWindowPointerUp);
+        window.removeEventListener('pointercancel', onWindowPointerCancel);
+        window.removeEventListener('keydown', onWindowKeyDown);
+      };
+
+      const finishDrag = (commit: boolean) => {
+        cleanupListeners();
+        const current = noteDragStateRef.current;
+        noteDragStateRef.current = null;
+        setNoteDragState(null);
+        if (
+          commit &&
+          current &&
+          current.hoverFolder &&
+          current.hoverFolder !== current.sourceFolder &&
+          onMoveNoteToFolderRef.current
+        ) {
+          const targetFolder = current.hoverFolder;
+          const movedId = current.note.id;
+          expandFolderIfCollapsed(targetFolder);
+          setActiveFolder(targetFolder);
+          void onMoveNoteToFolderRef
+            .current(current.note, targetFolder)
+            .then((moved) => {
+              if (!moved) return;
+              setJustMovedNoteId(movedId);
+              if (noteJustMovedTimerRef.current !== null) {
+                window.clearTimeout(noteJustMovedTimerRef.current);
+              }
+              noteJustMovedTimerRef.current = window.setTimeout(() => {
+                setJustMovedNoteId(null);
+                noteJustMovedTimerRef.current = null;
+              }, 1100);
+            });
+        }
+        if (dragActive) {
+          window.requestAnimationFrame(() => {
+            suppressNoteClickRef.current = false;
+          });
+        }
+      };
+
+      const onWindowPointerMove = (moveEvent: PointerEvent) => {
+        latestX = moveEvent.clientX;
+        latestY = moveEvent.clientY;
+        if (!dragActive) {
+          const dist = Math.hypot(latestX - startX, latestY - startY);
+          if (isMouse) {
+            if (dist >= KB_MOUSE_DRAG_START_PX) {
+              if (noteLongPressTimerRef.current !== null) {
+                window.clearTimeout(noteLongPressTimerRef.current);
+                noteLongPressTimerRef.current = null;
+              }
+              startDrag();
+            }
+          } else if (dist > KB_TOUCH_MOVE_CANCEL_PX) {
+            cleanupListeners();
+          }
+          return;
+        }
+        moveEvent.preventDefault();
+        const hoverFolder = updateHoverAndAutoExpand(latestX, latestY);
+        const nextState: KnowledgeNoteDragState = {
+          note,
+          sourceFolder,
+          clientX: latestX,
+          clientY: latestY,
+          hoverFolder,
+        };
+        noteDragStateRef.current = nextState;
+        setNoteDragState(nextState);
+      };
+
+      const onWindowPointerUp = () => {
+        finishDrag(dragActive);
+      };
+
+      const onWindowPointerCancel = () => {
+        finishDrag(false);
+      };
+
+      const onWindowKeyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key === 'Escape') {
+          keyEvent.preventDefault();
+          finishDrag(false);
+        }
+      };
+
+      noteLongPressTimerRef.current = window.setTimeout(
+        () => {
+          noteLongPressTimerRef.current = null;
+          startDrag();
+        },
+        isMouse ? KB_LONG_PRESS_MOUSE_MS : KB_LONG_PRESS_TOUCH_MS,
+      );
+
+      window.addEventListener('pointermove', onWindowPointerMove);
+      window.addEventListener('pointerup', onWindowPointerUp);
+      window.addEventListener('pointercancel', onWindowPointerCancel);
+      window.addEventListener('keydown', onWindowKeyDown);
+    },
+    [
+      activeSource,
+      clearNoteDragTimers,
+      expandFolderIfCollapsed,
+      globalSearch,
+      pendingDeletePath,
+      setActiveFolder,
+    ],
+  );
+
   const renderFolderNode = (
     node: KnowledgeFolderTreeNode<MapDocument>,
   ): React.ReactNode => {
     const isCollapsed = collapsedFolders.has(node.path);
     const isSelected = selectedFolder === node.path;
+    const canDropInFolder =
+      activeSource === 'manual' && !globalSearch && Boolean(onMoveNoteToFolder);
     const canManageFolder =
       activeSource === 'manual' &&
       !globalSearch &&
       node.path !== UNFILED_FOLDER;
+    const isDropTarget =
+      Boolean(noteDragState) &&
+      noteDragState?.hoverFolder === node.path &&
+      noteDragState?.sourceFolder !== node.path;
     const dupCopies = folderDuplicateCopies.get(node.path) ?? [];
 
     return (
       <section
-        className={`knowledge-group${isCollapsed ? ' is-collapsed' : ''}${node.depth > 0 ? ' is-subfolder' : ''}`}
+        className={`knowledge-group${isCollapsed ? ' is-collapsed' : ''}${node.depth > 0 ? ' is-subfolder' : ''}${isDropTarget ? ' is-drop-target' : ''}`}
+        data-drop-folder={canDropInFolder ? node.path : undefined}
         key={node.path}
       >
         <div
-          className={`knowledge-folder-row${isSelected ? ' is-selected' : ''}`}
+          className={`knowledge-folder-row${isSelected ? ' is-selected' : ''}${isDropTarget ? ' is-drop-target' : ''}`}
           style={
             node.depth > 0 ? { paddingLeft: `${node.depth * 14}px` } : undefined
           }
@@ -1486,9 +1791,13 @@ export default function KnowledgeWorkspace({
             <ChevronRightIcon expanded={!isCollapsed} />
             <FolderIcon />
             <span className="knowledge-folder-name">{node.name}</span>
-            <span className="knowledge-folder-count">
-              {node.totalNotesCount}
-            </span>
+            {isDropTarget ? (
+              <span className="knowledge-folder-drop-pill">松手放入</span>
+            ) : (
+              <span className="knowledge-folder-count">
+                {node.totalNotesCount}
+              </span>
+            )}
           </button>
           {dupCopies.length > 0 && (
             <button
@@ -1572,17 +1881,32 @@ export default function KnowledgeWorkspace({
                   ? isDirty(split.documentsByPath[normPath])
                   : false;
                 const isDeleting = pendingDeletePath === note.relativePath;
+                const isDraggingSource =
+                  noteDragState?.note.relativePath === note.relativePath;
+                const isJustMoved = justMovedNoteId === note.id;
+                const canDragNote = canDropInFolder && !isDeleting;
 
                 return (
                   <div
-                    className={`knowledge-note-row${isFocusedActive ? ' is-active' : ''}${isSplitVisible ? ' is-split-visible' : ''}${isDeleting ? ' is-confirming' : ''}`}
+                    className={`knowledge-note-row${isFocusedActive ? ' is-active' : ''}${isSplitVisible ? ' is-split-visible' : ''}${isDeleting ? ' is-confirming' : ''}${isDraggingSource ? ' is-dragging-source' : ''}${isJustMoved ? ' is-just-moved' : ''}`}
                     key={note.relativePath}
                   >
                     <button
                       type="button"
                       className="knowledge-note-main"
-                      title={`${note.title}\n${note.relativePath}\n点击打开 · Alt+点击在分栏打开`}
+                      title={
+                        canDragNote
+                          ? `${note.title}\n${note.relativePath}\n点击打开 · Alt+点击分栏打开 · 长按拖动可移入其他文件夹`
+                          : `${note.title}\n${note.relativePath}\n点击打开 · Alt+点击在分栏打开`
+                      }
+                      onPointerDown={
+                        canDragNote
+                          ? (event) =>
+                              handleNotePointerDown(event, note, node.path)
+                          : undefined
+                      }
                       onClick={(event) => {
+                        if (suppressNoteClickRef.current) return;
                         setActiveFolder(node.path);
                         onOpenNote(note, {
                           split: event.altKey || event.ctrlKey || event.metaKey,
@@ -1992,6 +2316,7 @@ export default function KnowledgeWorkspace({
           </nav>
 
           <div
+            ref={groupsScrollRef}
             className="knowledge-groups"
             onMouseDown={(event) => {
               if (event.target === event.currentTarget) {
@@ -3404,6 +3729,44 @@ export default function KnowledgeWorkspace({
           </div>
         )}
       </main>
+      {noteDragState &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className={`knowledge-drag-ghost${
+              noteDragState.hoverFolder &&
+              noteDragState.hoverFolder !== noteDragState.sourceFolder
+                ? ' is-valid-drop'
+                : ''
+            }`}
+            style={{
+              left: Math.min(
+                Math.max(8, noteDragState.clientX + 14),
+                window.innerWidth - 260,
+              ),
+              top: Math.min(
+                Math.max(8, noteDragState.clientY - 18),
+                window.innerHeight - 68,
+              ),
+            }}
+            role="status"
+            aria-live="polite"
+          >
+            <div className="knowledge-drag-ghost-file">
+              <NoteIcon />
+              <span>{noteDragState.note.title}</span>
+            </div>
+            <div className="knowledge-drag-ghost-hint">
+              {noteDragState.hoverFolder &&
+              noteDragState.hoverFolder !== noteDragState.sourceFolder
+                ? `↳ 松手移入「${noteDragState.hoverFolder}」`
+                : noteDragState.hoverFolder === noteDragState.sourceFolder
+                  ? `已在「${noteDragState.sourceFolder}」中`
+                  : '拖到目标文件夹松手放入（Esc 取消）'}
+            </div>
+          </div>,
+          workspaceRef.current ?? document.body,
+        )}
     </div>
   );
 }

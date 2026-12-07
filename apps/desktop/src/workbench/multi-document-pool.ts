@@ -475,6 +475,28 @@ export class MultiDocumentPool {
     }
   }
 
+  remapDocumentLocation(
+    oldRelativePath: string,
+    nextRelativePath: string,
+    nextCategory: string,
+  ): void {
+    const oldKey = normalizeKnowledgePath(oldRelativePath);
+    const nextKey = normalizeKnowledgePath(nextRelativePath);
+    const entry = this.entries.get(oldKey);
+    if (!entry) return;
+    entry.controller.remapDocumentLocation(
+      oldRelativePath,
+      nextRelativePath,
+      nextCategory,
+    );
+    if (nextKey !== oldKey) {
+      this.entries.delete(oldKey);
+      entry.key = nextKey;
+      this.entries.set(nextKey, entry);
+    }
+    this.emit();
+  }
+
   canSyncSavedMarkdown(relativePath: string): boolean {
     const key = normalizeKnowledgePath(relativePath);
     const entry = this.entries.get(key);

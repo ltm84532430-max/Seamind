@@ -284,6 +284,7 @@ select option {
 .epub-reader-ai-footnote-body::-webkit-scrollbar-track,
 .seamind-fn-hover-scroll::-webkit-scrollbar-track,
 .seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar-track,
+.seamind-text-code-body::-webkit-scrollbar-track,
 .epub-reader-selection-note textarea::-webkit-scrollbar-track,
 .epub-reader-annotation-editor textarea::-webkit-scrollbar-track {
   background: transparent;
@@ -295,6 +296,7 @@ select option {
 .epub-reader-ai-footnote-body::-webkit-scrollbar-button,
 .seamind-fn-hover-scroll::-webkit-scrollbar-button,
 .seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar-button,
+.seamind-text-code-body::-webkit-scrollbar-button,
 .epub-reader-selection-note textarea::-webkit-scrollbar-button,
 .epub-reader-annotation-editor textarea::-webkit-scrollbar-button {
   display: none;
@@ -306,6 +308,7 @@ select option {
 .epub-reader-ai-footnote-body,
 .seamind-fn-hover-scroll,
 .seamind-fn-hover-scroll .seamind-fn-body pre,
+.seamind-text-code-body,
 .epub-reader-selection-note textarea,
 .epub-reader-annotation-editor textarea {
   --scrollbar-thumb: transparent;
@@ -319,6 +322,7 @@ select option {
 .seamind-fn-hover-card:hover .seamind-fn-hover-scroll,
 .seamind-fn-hover-scroll:hover,
 .seamind-fn-hover-scroll .seamind-fn-body pre:hover,
+.seamind-text-code-body:hover,
 .epub-reader-selection-note textarea:hover,
 .epub-reader-annotation-editor textarea:hover {
   --scrollbar-thumb: var(--scrollbar-slider);
@@ -329,6 +333,7 @@ select option {
 .epub-reader-ai-footnote-body::-webkit-scrollbar,
 .seamind-fn-hover-scroll::-webkit-scrollbar,
 .seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar,
+.seamind-text-code-body::-webkit-scrollbar,
 .epub-reader-selection-note textarea::-webkit-scrollbar,
 .epub-reader-annotation-editor textarea::-webkit-scrollbar {
   width: 6px;
@@ -339,6 +344,7 @@ select option {
 .epub-reader-ai-footnote-body::-webkit-scrollbar-thumb,
 .seamind-fn-hover-scroll::-webkit-scrollbar-thumb,
 .seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar-thumb,
+.seamind-text-code-body::-webkit-scrollbar-thumb,
 .epub-reader-selection-note textarea::-webkit-scrollbar-thumb,
 .epub-reader-annotation-editor textarea::-webkit-scrollbar-thumb {
   min-width: 20px;
@@ -350,6 +356,7 @@ select option {
 .epub-reader-ai-footnote-body::-webkit-scrollbar-thumb:hover,
 .seamind-fn-hover-scroll::-webkit-scrollbar-thumb:hover,
 .seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar-thumb:hover,
+.seamind-text-code-body::-webkit-scrollbar-thumb:hover,
 .epub-reader-selection-note textarea::-webkit-scrollbar-thumb:hover,
 .epub-reader-annotation-editor textarea::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-slider-hover);
@@ -359,6 +366,7 @@ select option {
 .epub-reader-ai-footnote-body::-webkit-scrollbar-thumb:active,
 .seamind-fn-hover-scroll::-webkit-scrollbar-thumb:active,
 .seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar-thumb:active,
+.seamind-text-code-body::-webkit-scrollbar-thumb:active,
 .epub-reader-selection-note textarea::-webkit-scrollbar-thumb:active,
 .epub-reader-annotation-editor textarea::-webkit-scrollbar-thumb:active {
   background: var(--scrollbar-slider-active);
@@ -368,6 +376,7 @@ select option {
 .epub-reader-ai-footnote-body::-webkit-scrollbar-corner,
 .seamind-fn-hover-scroll::-webkit-scrollbar-corner,
 .seamind-fn-hover-scroll .seamind-fn-body pre::-webkit-scrollbar-corner,
+.seamind-text-code-body::-webkit-scrollbar-corner,
 .epub-reader-selection-note textarea::-webkit-scrollbar-corner,
 .epub-reader-annotation-editor textarea::-webkit-scrollbar-corner {
   background: transparent;
@@ -380,6 +389,7 @@ select option {
   .epub-reader-ai-footnote-body,
   .seamind-fn-hover-scroll,
   .seamind-fn-hover-scroll .seamind-fn-body pre,
+  .seamind-text-code-body,
   .epub-reader-selection-note textarea,
   .epub-reader-annotation-editor textarea {
     scrollbar-width: thin;
@@ -395,6 +405,7 @@ select option {
   .seamind-fn-hover-card:hover .seamind-fn-hover-scroll,
   .seamind-fn-hover-scroll:hover,
   .seamind-fn-hover-scroll .seamind-fn-body pre:hover,
+  .seamind-text-code-body:hover,
   .epub-reader-selection-note textarea:hover,
   .epub-reader-annotation-editor textarea:hover {
     scrollbar-color: var(--scrollbar-slider) transparent;

@@ -274,6 +274,28 @@ export function useKnowledgeSplitWorkspace(environment: WorkbenchEnvironment) {
     [commitSplitState, pool],
   );
 
+  const remapDocumentLocation = useCallback(
+    (
+      oldRelativePath: string,
+      nextRelativePath: string,
+      nextCategory: string,
+    ) => {
+      const normOld = normalizeKnowledgePath(oldRelativePath);
+      const normNext = normalizeKnowledgePath(nextRelativePath);
+      pool.remapDocumentLocation(
+        oldRelativePath,
+        nextRelativePath,
+        nextCategory,
+      );
+      commitSplitState((prev) =>
+        remapKnowledgeTabPaths(prev, (p) =>
+          normalizeKnowledgePath(p) === normOld ? normNext : p,
+        ),
+      );
+    },
+    [commitSplitState, pool],
+  );
+
   const canSyncSavedMarkdown = useCallback(
     (relativePath: string) => pool.canSyncSavedMarkdown(relativePath),
     [pool],
@@ -464,6 +486,7 @@ export function useKnowledgeSplitWorkspace(environment: WorkbenchEnvironment) {
     discardDoc,
     discardFolder,
     remapPaths,
+    remapDocumentLocation,
     canSyncSavedMarkdown,
     syncSavedMarkdown,
     editDoc,

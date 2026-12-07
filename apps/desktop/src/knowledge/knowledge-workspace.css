@@ -3742,3 +3742,131 @@ button.knowledge-heatmap-cell.is-selected {
   gap: 8px;
   padding-top: 4px;
 }
+
+/* ─── Long-Press / Pointer Drag-to-Folder Interaction (Flat CSS) ─────────── */
+
+body.is-kb-note-dragging,
+body.is-kb-note-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+.knowledge-folder-row.is-drop-target {
+  background: color-mix(in srgb, var(--kb-accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--kb-accent) 55%, transparent);
+}
+
+.knowledge-folder-row.is-drop-target .knowledge-folder-name {
+  color: var(--kb-accent);
+  font-weight: 620;
+}
+
+.knowledge-group.is-drop-target > .knowledge-folder-notes,
+.knowledge-group.is-drop-target > .knowledge-folder-children {
+  border-left-color: color-mix(in srgb, var(--kb-accent) 58%, transparent);
+}
+
+.knowledge-group.is-drop-target
+  > .knowledge-folder-notes
+  > .knowledge-folder-empty,
+.knowledge-group.is-drop-target
+  > .knowledge-folder-children
+  > .knowledge-folder-empty {
+  border: 1px dashed color-mix(in srgb, var(--kb-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--kb-accent) 8%, transparent);
+  color: var(--kb-accent);
+}
+
+.knowledge-folder-drop-pill {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--kb-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--kb-accent) 16%, var(--kb-surface));
+  color: var(--kb-accent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.knowledge-note-row.is-dragging-source {
+  opacity: 0.44;
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--kb-accent) 40%, transparent);
+}
+
+.knowledge-note-row.is-just-moved {
+  animation: kb-note-just-moved 1.05s ease-out;
+}
+
+@keyframes kb-note-just-moved {
+  0% {
+    background: color-mix(in srgb, var(--kb-accent) 22%, transparent);
+    box-shadow: inset 2px 0 0 var(--kb-accent);
+  }
+  100% {
+    background: transparent;
+    box-shadow: inset 2px 0 0 transparent;
+  }
+}
+
+.knowledge-drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  width: 244px;
+  padding: 7px 10px;
+  border: 1px solid var(--kb-line-strong, var(--kb-line));
+  border-radius: 5px;
+  background: var(--kb-surface);
+  color: var(--kb-ink);
+  box-shadow:
+    0 12px 28px -6px rgba(15, 23, 42, 0.2),
+    0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.knowledge-drag-ghost.is-valid-drop {
+  border-color: var(--kb-accent);
+  box-shadow:
+    0 12px 28px -6px rgba(15, 23, 42, 0.22),
+    0 0 0 1px color-mix(in srgb, var(--kb-accent) 32%, transparent);
+}
+
+.knowledge-drag-ghost-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--kb-ink);
+}
+
+.knowledge-drag-ghost-file .kb-svg-icon {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  color: var(--kb-accent);
+}
+
+.knowledge-drag-ghost-file span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-drag-ghost-hint {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--kb-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-drag-ghost.is-valid-drop .knowledge-drag-ghost-hint {
+  color: var(--kb-accent);
+  font-weight: 550;
+}

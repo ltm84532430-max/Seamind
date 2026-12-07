@@ -92,9 +92,15 @@ import {
   readKnowledgeSidebarWidth,
 } from '../knowledge/KnowledgeWorkspace';
 import {
+  normalizeKnowledgeFolderPath,
+  UNFILED_FOLDER,
+} from '../knowledge/knowledge-notes';
+import { normalizeKnowledgePath } from '../knowledge/knowledge-split-model';
+import {
   useKnowledgeSplitWorkspace,
   type OpenKnowledgeNoteOptions,
 } from '../knowledge/use-knowledge-split';
+import { isDirty as isActiveDocDirty } from '../workbench/active-document';
 import {
   findWikilinkTarget,
   type KnowledgeNoteTemplate,
@@ -5593,6 +5599,85 @@ export function useAppController() {
     }
   };
 
+  const moveKnowledgeNoteToFolder = async (
+    note: MapDocument,
+    targetFolder: string,
+  ): Promise<boolean> => {
+    if (!librarySnapshotRef.current?.rootPath) {
+      setLibraryError('请先选择文件库目录，再移动笔记。');
+      return false;
+    }
+    const sourceCategory =
+      normalizeKnowledgeFolderPath(note.category) || UNFILED_FOLDER;
+    const targetCategory =
+      normalizeKnowledgeFolderPath(targetFolder) || UNFILED_FOLDER;
+    if (sourceCategory === targetCategory) return false;
+
+    const normOld = normalizeKnowledgePath(note.relativePath);
+    const openInSplit = knowledgeSplit.documentsByPath[normOld];
+    if (openInSplit && isActiveDocDirty(openInSplit)) {
+      const ok = await knowledgeSplit.saveDoc(normOld, true);
+      if (!ok) {
+        setLibraryError('当前笔记有未保存修改且保存失败，请先保存后再移动。');
+        return false;
+      }
+    }
+    const wbState = workbench.controller.getState();
+    if (
+      wbState &&
+      wbState.relativePath &&
+      normalizeKnowledgePath(wbState.relativePath) === normOld &&
+      isActiveDocDirty(wbState)
+    ) {
+      const ok = await workbench.controller.save({ manual: true });
+      if (!ok) {
+        setLibraryError('当前笔记有未保存修改且保存失败，请先保存后再移动。');
+        return false;
+      }
+    }
+
+    try {
+      const opened = await libraryApi.openDocument({
+        relativePath: note.relativePath,
+      });
+      const fallbackMarkdown = `# ${opened.document.title || note.title}`;
+      const saved = await libraryApi.saveDocument({
+        input: {
+          id: opened.document.id,
+          relativePath: opened.document.relativePath,
+          title: opened.document.title,
+          category: targetCategory,
+          mapType: opened.document.mapType,
+          tags: opened.document.tags,
+          markdown: opened.markdown.trim() ? opened.markdown : fallbackMarkdown,
+          kind: opened.document.kind,
+          origin: opened.document.origin,
+          sourceRef: opened.document.sourceRef,
+          historySource: 'manual',
+        },
+      });
+      workbench.controller.remapDocumentLocation(
+        note.relativePath,
+        saved.relativePath,
+        saved.category,
+      );
+      knowledgeSplit.remapDocumentLocation(
+        note.relativePath,
+        saved.relativePath,
+        saved.category,
+      );
+      upsertSavedInLibrary(saved);
+      void loadLibrary(false);
+      setLibraryError('');
+      setSaveMessage(`已将「${saved.title}」移入「${saved.category}」`);
+      return true;
+    } catch (error) {
+      const message = errorMessage(error, '移动笔记失败');
+      setLibraryError(message);
+      return false;
+    }
+  };
+
   const deleteMap = async (
     document: MapDocument,
     options: { skipConfirm?: boolean } = {},
@@ -7867,6 +7952,7 @@ export function useAppController() {
     onCreateKnowledgeCategory: createKnowledgeCategory,
     onRenameKnowledgeFolder: (path, newName) =>
       renameLibraryFolder(path, newName, 'knowledge'),
+    onMoveKnowledgeNote: moveKnowledgeNoteToFolder,
     onOpenKnowledgeWorkspaceNote: (note, options) =>
       void openKnowledgeWorkspaceNote(note, options),
     onCreateKnowledgeNote: (folder, template, targetPaneIndex) =>
