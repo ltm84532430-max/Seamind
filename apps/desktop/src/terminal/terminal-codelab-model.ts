@@ -1,6 +1,19 @@
 import type { TerminalCodeLabLanguage } from './terminal-types';
 import type { NotebookExecutionContext } from './codelab-performance';
 import { cascadeDeleteLogicGraphForFile } from './logic-graph/persistence/logic-graph-store';
+import {
+  getCachedCodeLabFiles,
+  getCachedCodeLabFolders,
+  isCodeLabIdbActive,
+  listCodeLabDraftsFromEngine,
+  setCachedCodeLabFiles,
+  setCachedCodeLabFolders,
+} from './codelab-storage-engine';
+import {
+  formatBytesCompact,
+  measureLocalStorageUsage,
+  reclaimRebuildableLocalStorage,
+} from '../app/storage-hygiene';
 import type {
   CodeLabFormSpec,
   CodeLabPlotSpec,
@@ -1052,7 +1065,29 @@ export function createDefaultCodeLabCollection(): CodeLabSavedFile[] {
   ];
 }
 
+export type CodeLabSaveMode = 'indexeddb' | 'localStorage' | 'code-only';
+
+let lastCodeLabSaveMode: CodeLabSaveMode | null = null;
+let lastCodeLabSaveDiagnostic: string | null = null;
+
+export function getLastCodeLabSaveMode(): CodeLabSaveMode | null {
+  return lastCodeLabSaveMode;
+}
+
+export function getLastCodeLabSaveDiagnostic(): string | null {
+  return lastCodeLabSaveDiagnostic;
+}
+
 export function loadCodeLabCollection(): CodeLabSavedFile[] {
+  if (isCodeLabIdbActive()) {
+    const cached = getCachedCodeLabFiles();
+    if (cached && cached.length > 0) {
+      return cached;
+    }
+    const defaults = createDefaultCodeLabCollection();
+    setCachedCodeLabFiles(defaults);
+    return defaults;
+  }
   if (typeof localStorage === 'undefined') {
     return createDefaultCodeLabCollection();
   }
@@ -1060,10 +1095,14 @@ export function loadCodeLabCollection(): CodeLabSavedFile[] {
     const raw = localStorage.getItem(CODELAB_COLLECTION_STORAGE_KEY);
     if (!raw) {
       const defaults = createDefaultCodeLabCollection();
-      localStorage.setItem(
-        CODELAB_COLLECTION_STORAGE_KEY,
-        JSON.stringify(defaults),
-      );
+      try {
+        localStorage.setItem(
+          CODELAB_COLLECTION_STORAGE_KEY,
+          JSON.stringify(defaults),
+        );
+      } catch {
+        // Return starter defaults even when localStorage is full/read-only.
+      }
       return defaults;
     }
     const parsed: unknown = JSON.parse(raw);
@@ -1077,21 +1116,89 @@ export function loadCodeLabCollection(): CodeLabSavedFile[] {
 }
 
 export function saveCodeLabCollection(files: CodeLabSavedFile[]): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  try {
+  if (isCodeLabIdbActive()) {
+    const prepared = files.map((file) => ({
+      ...file,
+      cells: stripHeavyOutputsForIdb(file.cells),
+    }));
+    if (setCachedCodeLabFiles(prepared)) {
+      lastCodeLabSaveMode = 'indexeddb';
+      lastCodeLabSaveDiagnostic = null;
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(CODELAB_COLLECTION_EVENT));
+      }
+      return true;
+    }
+  }
+
+  if (typeof localStorage === 'undefined') {
+    lastCodeLabSaveDiagnostic = '当前环境不支持本地持久化存储';
+    return false;
+  }
+
+  const writePayload = (
+    mapper: (cells: readonly CodeLabCell[]) => CodeLabCell[],
+  ): boolean => {
     const lightweight = files.map((file) => ({
       ...file,
-      cells: stripHeavyOutputsForStorage(file.cells),
+      cells: mapper(file.cells),
     }));
     localStorage.setItem(
       CODELAB_COLLECTION_STORAGE_KEY,
       JSON.stringify(lightweight),
     );
+    return true;
+  };
+
+  // Tier 1: standard compact localStorage write
+  try {
+    writePayload(stripHeavyOutputsForStorage);
+    lastCodeLabSaveMode = 'localStorage';
+    lastCodeLabSaveDiagnostic = null;
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(CODELAB_COLLECTION_EVENT));
     }
     return true;
   } catch {
+    // Proceed to Tier 2 cache reclamation
+  }
+
+  // Tier 2: reclaim strictly rebuildable localStorage caches and retry
+  try {
+    reclaimRebuildableLocalStorage({
+      keepSelectionCache: 0,
+      pruneOrphanedWindowDrafts: true,
+      purgeLegacyCodeLabIfIdb: false,
+    });
+    writePayload(stripHeavyOutputsForStorage);
+    lastCodeLabSaveMode = 'localStorage';
+    lastCodeLabSaveDiagnostic = null;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(CODELAB_COLLECTION_EVENT));
+    }
+    return true;
+  } catch {
+    // Proceed to Tier 3 emergency code-only save
+  }
+
+  // Tier 3: drop outputs to protect user source code & Markdown notes
+  try {
+    writePayload(stripAllOutputsForEmergencyStorage);
+    lastCodeLabSaveMode = 'code-only';
+    lastCodeLabSaveDiagnostic = null;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(CODELAB_COLLECTION_EVENT));
+    }
+    return true;
+  } catch (error) {
+    const usage = measureLocalStorageUsage();
+    const errMsg = error instanceof Error ? error.message : '';
+    lastCodeLabSaveDiagnostic =
+      usage.estimatedBytes > 0
+        ? `WebView localStorage 已占用 ${formatBytesCompact(usage.estimatedBytes)}（上限约 5 MB）`
+        : errMsg
+          ? `存储写入失败（${errMsg}）`
+          : '浏览器本地存储不可用或配额已满';
     return false;
   }
 }
@@ -1108,6 +1215,10 @@ const DEFAULT_OUTPUT_MAX_LINES = 240;
 const DEFAULT_OUTPUT_MAX_CHARS = 24_000;
 const STORAGE_MAX_TEXT_OUTPUT_CHARS = 8_000;
 const STORAGE_MAX_MEDIA_CHARS = 16_000;
+const IDB_MAX_TEXT_OUTPUT_CHARS = 64_000;
+const IDB_MAX_MEDIA_CHARS = 260_000;
+const IDB_MAX_TABLE_ROWS = 200;
+const IDB_MAX_PLOT_POINTS = 1_000;
 
 /**
  * Prevents massive stdout/stderr dumps from freezing the WebView DOM layout.
@@ -1170,15 +1281,21 @@ export function truncateOutputForDisplay(
  * Strips heavy binary/image/HTML outputs before synchronous localStorage writes
  * to avoid main-thread JSON.stringify jank and quota overflow while preserving code.
  */
-export function stripHeavyOutputsForStorage(
+function stripOutputsWithLimits(
   cells: readonly CodeLabCell[],
+  limits: {
+    maxTextChars: number;
+    maxMediaChars: number;
+    maxTableRows: number;
+    maxPlotPoints: number;
+  },
 ): CodeLabCell[] {
   return cells.map((cell) => {
     if (cell.outputs.length === 0) return cell;
     const slimOutputs: CodeLabOutputItem[] = [];
     for (const out of cell.outputs) {
       if (out.kind === 'image/png') {
-        if (out.dataUrl.length <= STORAGE_MAX_MEDIA_CHARS) {
+        if (out.dataUrl.length <= limits.maxMediaChars) {
           slimOutputs.push(out);
         } else {
           slimOutputs.push({
@@ -1187,7 +1304,7 @@ export function stripHeavyOutputsForStorage(
           });
         }
       } else if (out.kind === 'image/svg+xml') {
-        if (out.svg.length <= STORAGE_MAX_MEDIA_CHARS) {
+        if (out.svg.length <= limits.maxMediaChars) {
           slimOutputs.push(out);
         } else {
           slimOutputs.push({
@@ -1196,7 +1313,7 @@ export function stripHeavyOutputsForStorage(
           });
         }
       } else if (out.kind === 'text/html') {
-        if (out.html.length <= STORAGE_MAX_MEDIA_CHARS) {
+        if (out.html.length <= limits.maxMediaChars) {
           slimOutputs.push(out);
         } else {
           slimOutputs.push({
@@ -1206,27 +1323,27 @@ export function stripHeavyOutputsForStorage(
         }
       } else if (out.kind === 'stream') {
         slimOutputs.push(
-          out.text.length > STORAGE_MAX_TEXT_OUTPUT_CHARS
+          out.text.length > limits.maxTextChars
             ? {
                 ...out,
-                text: `${out.text.slice(0, STORAGE_MAX_TEXT_OUTPUT_CHARS)}\n… [持久化已截断]`,
+                text: `${out.text.slice(0, limits.maxTextChars)}\n… [持久化已截断]`,
               }
             : out,
         );
       } else if (out.kind === 'text') {
         slimOutputs.push(
-          out.text.length > STORAGE_MAX_TEXT_OUTPUT_CHARS
+          out.text.length > limits.maxTextChars
             ? {
                 ...out,
-                text: `${out.text.slice(0, STORAGE_MAX_TEXT_OUTPUT_CHARS)}\n… [持久化已截断]`,
+                text: `${out.text.slice(0, limits.maxTextChars)}\n… [持久化已截断]`,
               }
             : out,
         );
       } else if (out.kind === 'table') {
         slimOutputs.push({
           ...out,
-          rows: out.rows.slice(0, 30),
-          truncated: out.truncated || out.rows.length > 30,
+          rows: out.rows.slice(0, limits.maxTableRows),
+          truncated: out.truncated || out.rows.length > limits.maxTableRows,
         });
       } else if (out.kind === 'seamind/plot') {
         const spec = out.spec;
@@ -1234,13 +1351,15 @@ export function stripHeavyOutputsForStorage(
           kind: 'seamind/plot',
           spec: {
             ...spec,
-            x: spec.x?.slice(0, 200),
+            x: spec.x?.slice(0, limits.maxPlotPoints),
             series: spec.series?.map((s) => ({
               ...s,
-              data: s.data.slice(0, 200),
+              data: s.data.slice(0, limits.maxPlotPoints),
             })),
-            ohlc: spec.ohlc?.slice(0, 200),
-            volume: spec.volume ? spec.volume.slice(0, 200) : spec.volume,
+            ohlc: spec.ohlc?.slice(0, limits.maxPlotPoints),
+            volume: spec.volume
+              ? spec.volume.slice(0, limits.maxPlotPoints)
+              : spec.volume,
           },
         });
       } else {
@@ -1249,6 +1368,54 @@ export function stripHeavyOutputsForStorage(
     }
     return { ...cell, outputs: slimOutputs };
   });
+}
+
+export function stripHeavyOutputsForStorage(
+  cells: readonly CodeLabCell[],
+): CodeLabCell[] {
+  return stripOutputsWithLimits(cells, {
+    maxTextChars: STORAGE_MAX_TEXT_OUTPUT_CHARS,
+    maxMediaChars: STORAGE_MAX_MEDIA_CHARS,
+    maxTableRows: 30,
+    maxPlotPoints: 200,
+  });
+}
+
+/**
+ * Generous output bounds for IndexedDB persistence: retains standard charts,
+ * tables, and rich outputs across restarts while capping pathological dumps.
+ */
+export function stripHeavyOutputsForIdb(
+  cells: readonly CodeLabCell[],
+): CodeLabCell[] {
+  return stripOutputsWithLimits(cells, {
+    maxTextChars: IDB_MAX_TEXT_OUTPUT_CHARS,
+    maxMediaChars: IDB_MAX_MEDIA_CHARS,
+    maxTableRows: IDB_MAX_TABLE_ROWS,
+    maxPlotPoints: IDB_MAX_PLOT_POINTS,
+  });
+}
+
+/**
+ * Last-resort quota fallback when IndexedDB is unavailable and localStorage
+ * is nearly full: drops all cell outputs so user code & Markdown never fail to save.
+ */
+export function stripAllOutputsForEmergencyStorage(
+  cells: readonly CodeLabCell[],
+): CodeLabCell[] {
+  return cells.map((cell) =>
+    cell.outputs.length === 0
+      ? cell
+      : {
+          ...cell,
+          outputs: [
+            {
+              kind: 'text',
+              text: '[受存储配额限制，已省略运行输出以优先保存源码 · 重新运行即可恢复]',
+            },
+          ],
+        },
+  );
 }
 
 export function moveCodeLabCell(
@@ -1444,6 +1611,12 @@ function normalizeFolderList(
 export function loadCodeLabFolders(
   files: readonly CodeLabSavedFile[] = [],
 ): string[] {
+  if (isCodeLabIdbActive()) {
+    const cached = getCachedCodeLabFolders();
+    if (cached && cached.length > 0) {
+      return normalizeFolderList(cached, files);
+    }
+  }
   if (typeof localStorage === 'undefined') {
     return normalizeFolderList(DEFAULT_CODELAB_FOLDERS, files);
   }
@@ -1471,18 +1644,23 @@ export function loadCodeLabFolders(
 
 export function saveCodeLabFolders(folders: readonly string[]): string[] {
   const normalized = normalizeFolderList(folders);
+  let persisted = false;
+  if (isCodeLabIdbActive()) {
+    persisted = setCachedCodeLabFolders(normalized);
+  }
   if (typeof localStorage !== 'undefined') {
     try {
       localStorage.setItem(
         CODELAB_FOLDERS_STORAGE_KEY,
         JSON.stringify(normalized),
       );
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent(CODELAB_COLLECTION_EVENT));
-      }
+      persisted = true;
     } catch {
-      // ignore storage quota errors
+      // ignore storage quota errors when IndexedDB already holds folders
     }
+  }
+  if (persisted && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(CODELAB_COLLECTION_EVENT));
   }
   return normalized;
 }
@@ -1745,6 +1923,185 @@ export function assembleFullScriptSource(
     combinedBody,
     language === 'cpp',
   );
+}
+
+export type CodeExportExtension = 'py' | 'sql' | 'R' | 'c' | 'cpp';
+
+export interface CombinedCodeExportResult {
+  readonly language: TerminalCodeLabLanguage;
+  readonly extension: CodeExportExtension;
+  readonly filename: string;
+  readonly content: string;
+  readonly regionCount: number;
+  readonly codeRegionCount: number;
+}
+
+export function codeLanguageExtension(
+  language: TerminalCodeLabLanguage,
+): CodeExportExtension {
+  if (language === 'cpp') return 'cpp';
+  if (language === 'c') return 'c';
+  if (language === 'sql') return 'sql';
+  if (language === 'r') return 'R';
+  return 'py';
+}
+
+export function detectPrimaryCodeLanguage(
+  cells: readonly CodeLabCell[],
+  fallback: TerminalCodeLabLanguage,
+): TerminalCodeLabLanguage {
+  const counts = new Map<TerminalCodeLabLanguage, number>();
+  for (const cell of cells) {
+    if (cell.kind !== 'code' || !cell.source.trim()) continue;
+    const lang = cell.language || fallback;
+    counts.set(lang, (counts.get(lang) ?? 0) + 1);
+  }
+  if (counts.size === 0) return fallback;
+  let bestLang = fallback;
+  let bestCount = -1;
+  for (const [lang, count] of counts.entries()) {
+    if (
+      count > bestCount ||
+      (count === bestCount &&
+        (lang === 'python' || (bestLang !== 'python' && lang === fallback)))
+    ) {
+      bestLang = lang;
+      bestCount = count;
+    }
+  }
+  return bestLang;
+}
+
+export function sanitizeCodeExportFilename(
+  title: string,
+  extension: CodeExportExtension,
+): string {
+  const stem = title
+    .trim()
+    .replace(/\.[^.\s/\\]{1,8}$/, '')
+    .replace(/[<>:"/\\|?*\s]+/g, '_')
+    .replace(/[^\w\u4e00-\u9fa5-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[_.-]+|[_.-]+$/g, '')
+    .slice(0, 72);
+  return `${stem || 'seamind_code'}.${extension}`;
+}
+
+/**
+ * Combines cells from one fullscreen analysis block (or an entire notebook) into a
+ * single cleanly sectioned, syntactically valid source file (.py / .sql / .R / .c / .cpp).
+ *
+ * - Primary-language code cells are emitted directly with `# %%` / divider headers.
+ * - Markdown notes and cross-language polyglot cells (e.g. SQL inside a Python script)
+ *   are preserved cleanly as commented blocks so the exported script remains runnable.
+ */
+export function assembleCombinedCodeExport(
+  cells: readonly CodeLabCell[],
+  options: {
+    title: string;
+    fallbackLanguage: TerminalCodeLabLanguage;
+    prologueSource?: string;
+    includeGroupBanners?: boolean;
+  },
+): CombinedCodeExportResult {
+  const language = detectPrimaryCodeLanguage(cells, options.fallbackLanguage);
+  const extension = codeLanguageExtension(language);
+  const commentPrefix =
+    language === 'sql'
+      ? '-- '
+      : language === 'python' || language === 'r'
+        ? '# '
+        : '// ';
+  const cellMarker =
+    language === 'python' || language === 'r'
+      ? `${commentPrefix}%% `
+      : `${commentPrefix}--- `;
+
+  const nonEmptyCells = cells.filter((c) => c.source.trim().length > 0);
+  const codeRegionCount = nonEmptyCells.filter((c) => c.kind === 'code').length;
+  const segments: string[] = [];
+
+  const cleanTitle = options.title.trim() || 'Seamind 实验代码';
+  segments.push(
+    `${commentPrefix}================================================================\n` +
+      `${commentPrefix}${cleanTitle} (${nonEmptyCells.length} 分区 · ${codeRegionCount} 代码格)\n` +
+      `${commentPrefix}================================================================`,
+  );
+
+  let lastGroupId: string | undefined;
+  let regionIdx = 0;
+
+  for (const cell of nonEmptyCells) {
+    regionIdx += 1;
+    const trimmed = cell.source.trim();
+    if (
+      options.includeGroupBanners &&
+      cell.groupId &&
+      cell.groupId !== lastGroupId
+    ) {
+      lastGroupId = cell.groupId;
+      const gTitle = cell.groupTitle?.trim() || '复合分析区块';
+      segments.push(`${commentPrefix}=== 区块：${gTitle} ===`);
+    }
+
+    if (cell.kind === 'markdown') {
+      const commented = trimmed
+        .split(/\r?\n/)
+        .map((line) =>
+          line.trim() ? `${commentPrefix}${line}` : commentPrefix.trimEnd(),
+        )
+        .join('\n');
+      segments.push(
+        `${cellMarker}[笔记 #${regionIdx} · MARKDOWN]\n${commented}`,
+      );
+      continue;
+    }
+
+    const cellLang = cell.language || language;
+    const langTag = cellLang.toUpperCase();
+    if (cellLang === language) {
+      segments.push(
+        `${cellMarker}[分区 #${regionIdx} · ${langTag}]\n${trimmed}`,
+      );
+    } else {
+      const extraMeta =
+        cellLang === 'sql' && cell.sqlResultVar?.trim()
+          ? `${commentPrefix}目标共享变量: ${cell.sqlResultVar.trim()}\n`
+          : '';
+      const commented = trimmed
+        .split(/\r?\n/)
+        .map((line) =>
+          line.trim() ? `${commentPrefix}${line}` : commentPrefix.trimEnd(),
+        )
+        .join('\n');
+      segments.push(
+        `${cellMarker}[分区 #${regionIdx} · ${langTag} (跨语言保留)]\n${extraMeta}${commented}`,
+      );
+    }
+  }
+
+  let content: string;
+  if (nonEmptyCells.length === 0) {
+    content = `${commentPrefix}${cleanTitle} (暂无可导出代码)\n`;
+  } else if (language === 'c' || language === 'cpp') {
+    content = assembleCCellProgram(
+      options.prologueSource ??
+        (language === 'cpp' ? DEFAULT_CPP_PROLOGUE : DEFAULT_C_PROLOGUE),
+      segments.join('\n\n'),
+      language === 'cpp',
+    );
+  } else {
+    content = `${segments.join('\n\n')}\n`;
+  }
+
+  return {
+    language,
+    extension,
+    filename: sanitizeCodeExportFilename(cleanTitle, extension),
+    content,
+    regionCount: nonEmptyCells.length,
+    codeRegionCount,
+  };
 }
 
 /* ==========================================================================
@@ -2242,39 +2599,21 @@ export function readCodeLabNotebookSnapshot(selector?: {
     cells: CodeLabCell[];
   }> = [];
 
-  if (typeof localStorage !== 'undefined') {
-    try {
-      for (let i = 0; i < localStorage.length; i += 1) {
-        const key = localStorage.key(i);
-        if (!key || !key.startsWith('seamind:codelab-draft:v1:')) continue;
-        if (
-          key.endsWith(':vars') ||
-          key.endsWith(':console') ||
-          key.endsWith(':scroll')
-        ) {
-          continue;
-        }
-        const raw = localStorage.getItem(key);
-        if (!raw) continue;
-        const parsed = JSON.parse(raw) as {
-          fileId?: string | null;
-          title?: string;
-          folder?: string;
-          language?: TerminalCodeLabLanguage;
-          cells?: CodeLabCell[];
-        };
-        if (Array.isArray(parsed.cells)) {
-          drafts.push({
-            fileId: parsed.fileId ?? null,
-            title: parsed.title || '未命名实验本',
-            folder: parsed.folder || '未归类代码',
-            language: parsed.language || 'python',
-            cells: parsed.cells,
-          });
-        }
-      }
-    } catch {
-      // ignore draft read errors
+  for (const { draft: parsed } of listCodeLabDraftsFromEngine<{
+    fileId?: string | null;
+    title?: string;
+    folder?: string;
+    language?: TerminalCodeLabLanguage;
+    cells?: CodeLabCell[];
+  }>()) {
+    if (parsed && Array.isArray(parsed.cells)) {
+      drafts.push({
+        fileId: parsed.fileId ?? null,
+        title: parsed.title || '未命名实验本',
+        folder: parsed.folder || '未归类代码',
+        language: parsed.language || 'python',
+        cells: parsed.cells,
+      });
     }
   }
 

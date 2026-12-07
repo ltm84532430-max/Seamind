@@ -30,6 +30,7 @@ import {
   computeGroupBounds,
   computeLogicGraphFitViewport,
   computeLogicGraphWorldBounds,
+  estimateRenderedNodeHeight,
 } from '../algorithms/sugiyama-layout';
 import { CodeLogicNodeCard } from './CodeLogicNodeCard';
 
@@ -94,13 +95,13 @@ const CodeLogicEdgeLayer = memo(function CodeLogicEdgeLayer({
         <marker
           id="lg-arrow-default"
           viewBox="0 0 10 10"
-          refX="8.5"
+          refX="8.2"
           refY="5"
           markerWidth="6.5"
           markerHeight="6.5"
           orient="auto-start-reverse"
         >
-          <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="currentColor" />
+          <path d="M 0 1.8 L 8.5 5 L 0 8.2 L 2 5 z" fill="currentColor" />
         </marker>
       </defs>
       {routedEdges.map((r) => {
@@ -114,6 +115,8 @@ const CodeLogicEdgeLayer = memo(function CodeLogicEdgeLayer({
             !filterMatches.has(r.edge.sourceNodeId) &&
             !filterMatches.has(r.edge.targetNodeId)),
         );
+        const labelText = r.edge.label ? r.edge.label.slice(0, 22) : '';
+        const labelW = Math.max(40, labelText.length * 6.4 + 12);
         return (
           <g
             key={r.edge.id}
@@ -135,31 +138,38 @@ const CodeLogicEdgeLayer = memo(function CodeLogicEdgeLayer({
               d={r.pathD}
               fill="none"
               stroke={meta.color}
-              strokeWidth={isHighlighted ? 2.4 : 1.65}
-              strokeDasharray={meta.dashed ? '5 4' : undefined}
+              strokeWidth={isHighlighted ? 2.0 : 1.35}
+              strokeDasharray={meta.dashed ? '4 3' : undefined}
               markerEnd="url(#lg-arrow-default)"
               className="lg-edge-path"
             />
-            {r.edge.label && (
+            <circle
+              cx={r.sourcePoint.x}
+              cy={r.sourcePoint.y}
+              r={isHighlighted ? 3 : 2.4}
+              className="lg-port-terminal"
+              stroke={meta.color}
+            />
+            {labelText && (
               <g
                 transform={`translate(${r.labelPoint.x}, ${r.labelPoint.y})`}
                 className="lg-edge-label-wrap"
               >
                 <rect
-                  x={-Math.max(24, r.edge.label.length * 3.8 + 8)}
-                  y={-9}
-                  width={Math.max(48, r.edge.label.length * 7.6 + 16)}
-                  height={18}
-                  rx={9}
+                  x={-labelW / 2}
+                  y={-8}
+                  width={labelW}
+                  height={16}
+                  rx={2}
                   className="lg-edge-label-bg"
                 />
                 <text
                   x={0}
-                  y={3.5}
+                  y={3.2}
                   textAnchor="middle"
                   className="lg-edge-label-text"
                 >
-                  {r.edge.label.slice(0, 20)}
+                  {labelText}
                 </text>
               </g>
             )}
@@ -308,20 +318,18 @@ export function CodeLogicGraphCanvas({
   }, [scheduleViewportDomSync]);
 
   const effectiveNodes = useMemo(() => {
-    if (!draggingNode) return doc.nodes;
-    return doc.nodes.map((n) =>
-      n.id === draggingNode.id
-        ? { ...n, x: draggingNode.x, y: draggingNode.y }
-        : n,
-    );
+    return doc.nodes.map((n) => {
+      const safeH = estimateRenderedNodeHeight(n);
+      if (draggingNode && n.id === draggingNode.id) {
+        return { ...n, x: draggingNode.x, y: draggingNode.y, height: safeH };
+      }
+      return safeH !== n.height ? { ...n, height: safeH } : n;
+    });
   }, [doc.nodes, draggingNode]);
 
   const effectiveGroups = useMemo(
-    () =>
-      draggingNode
-        ? computeGroupBounds(doc.groups, effectiveNodes)
-        : doc.groups,
-    [doc.groups, draggingNode, effectiveNodes],
+    () => computeGroupBounds(doc.groups, effectiveNodes),
+    [doc.groups, effectiveNodes],
   );
 
   const effectiveDoc = useMemo(
@@ -717,8 +725,9 @@ export function CodeLogicGraphCanvas({
                 }}
               >
                 <span
-                  className="lg-group-dot"
+                  className="lg-group-bar"
                   style={{ backgroundColor: group.color }}
+                  aria-hidden="true"
                 />
                 <strong className="lg-group-title">{group.title}</strong>
                 {group.subtitle && (
@@ -847,10 +856,15 @@ export function CodeLogicGraphCanvas({
           title="适应画布 (F / 0)"
           onClick={() => fitToContainer(effectiveDoc)}
         >
-          适应画布
+          适应
         </button>
-        <button type="button" className="lg-hud-btn" onClick={onAutoLayout}>
-          自动排版
+        <button
+          type="button"
+          className="lg-hud-btn"
+          title="按层级自动整理节点位置"
+          onClick={onAutoLayout}
+        >
+          排版
         </button>
         {(selectedNodeId || selectedGroupId) && (
           <button
@@ -868,8 +882,8 @@ export function CodeLogicGraphCanvas({
         )}
       </div>
 
-      {/* Bottom-Right Interactive Minimap (viewport rect updated via DOM ref) */}
-      {effectiveNodes.length > 0 && (
+      {/* Bottom-Right Interactive Minimap (shown only when graph is large enough to pan) */}
+      {effectiveNodes.length >= 6 && (
         <div
           className="lg-minimap"
           title="点击小地图快速定位画布视角"

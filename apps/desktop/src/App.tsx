@@ -83,6 +83,8 @@ function AppShell() {
       data-theme-preset={themePalette.presetId}
       data-theme-base={themePalette.baseId}
       data-theme-accent={themePalette.accentId}
+      data-theme-pairing={themePalette.surfacePairing ?? 'balanced'}
+      data-theme-border={themePalette.borderContrast ?? 'standard'}
       style={themeVars}
     >
       <PrimaryNavRail {...navRail} />
@@ -93,6 +95,8 @@ function AppShell() {
         data-theme-preset={themePalette.presetId}
         data-theme-base={themePalette.baseId}
         data-theme-accent={themePalette.accentId}
+        data-theme-pairing={themePalette.surfacePairing ?? 'balanced'}
+        data-theme-border={themePalette.borderContrast ?? 'standard'}
         data-map-style={shell.mindmapStyle}
         data-sync-preview-media={shell.syncPreviewMedia ? 'true' : undefined}
         style={mergedShellStyle}

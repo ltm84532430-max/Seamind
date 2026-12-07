@@ -8,6 +8,7 @@ import {
   clearStaticAnalyzerCache,
   computeLineageSubgraph,
   deleteLogicGraph,
+  estimateRenderedNodeHeight,
   findCycleBackEdgeIds,
   getLogicGraph,
   getStaticAnalyzerCacheSize,
@@ -15,6 +16,7 @@ import {
   layoutLogicGraph,
   makeLogicGraphOwnerKey,
   makeLogicGraphStorageKey,
+  openLogicGraphDock,
   promoteDraftLogicGraphToFile,
   reconcileOrphanLogicGraphs,
   resolveLogicGraphHostSlot,
@@ -968,5 +970,129 @@ describe('Code Logic Graph — Drift Re-anchoring & Strict Cascade Lifecycle', (
     expect(hasLogicGraphForScope('file', 'file-multi', 'group', 'grp-2')).toBe(
       false,
     );
+  });
+
+  it('decomposes realistic pandas/matplotlib scripts into a rigorous variable-lineage DAG, avoids stub boxes on boilerplate or undrawn scopes, and encloses every node within swimlane bounds', () => {
+    const populationScript = `import pandas as pd
+import matplotlib.pyplot as plt
+
+plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei"]
+plt.rcParams["axes.unicode_minus"] = False
+
+if "df_population_with_un_projections" not in dir():
+    df_population_with_un_projections = pd.read_csv(
+        r"C:\\Users\\l8453\\Desktop\\population-with-un-projections\\population-with-un-projections.csv")
+
+world = (df_population_with_un_projections
+    .query("Entity == 'World'")
+    .sort_values("Year")
+    .copy())
+
+world["历史人口"] = world["Population"]
+world["预测人口"] = world["Population (Projected)"]
+world["总人口"] = world["历史人口"].fillna(world["预测人口"])
+world["十亿"] = world["总人口"] / 1e9
+
+hist = world.dropna(subset=["历史人口"])
+proj = world.dropna(subset=["预测人口"])
+proj_line = pd.concat([hist.tail(1), proj])
+
+peak = world.loc[world["十亿"].idxmax()]
+v1950, v2023, v2100 = hist["十亿"].iloc[0], hist["十亿"].iloc[-1], proj["十亿"].iloc[-1]
+cagr = (v2023 / v1950) ** (1 / (hist["Year"].iloc[-1] - hist["Year"].iloc[0])) - 1
+
+fig, ax = plt.subplots(figsize=(12, 6.3))
+ax.fill_between(world["Year"], world["十亿"], color="#1f6feb", alpha=0.07)
+ax.plot(hist["Year"], hist["十亿"], color="#1f6feb", lw=2.8)
+ax.plot(proj_line["Year"], proj_line["十亿"], color="#e8590c", lw=2.4)
+ax.scatter([peak["Year"]], [peak["十亿"]], s=60)
+
+for yr, val, txt, dx, dy in [(1950, v1950, "1950", 4, 0.35)]:
+    ax.annotate(txt, (yr, val))`;
+
+    const cells: CodeLogicAnchorCellInput[] = [
+      {
+        id: 'pop-cell',
+        kind: 'code',
+        language: 'python',
+        groupId: 'grp-pop',
+        groupTitle: '复合分析区块 #1',
+        status: 'success',
+        durationMs: 917,
+        source: populationScript,
+      },
+    ];
+
+    // 1. Opening dock for an undrawn scope must NOT fabricate & persist a stub graph by default
+    openLogicGraphDock({
+      ownerKind: 'file',
+      ownerId: 'nb-undrawn',
+      tabId: 'tab-undrawn',
+      title: '复合分析区块 #1',
+      cells,
+      scope: 'group',
+      scopeGroupId: 'grp-pop',
+    });
+    expect(
+      hasLogicGraphForScope('file', 'nb-undrawn', 'group', 'grp-pop'),
+    ).toBe(false);
+
+    // 2. Boilerplate/import-only cell produces 0 nodes (never manufactures a lonely stub box)
+    const boilerplateGraph = buildStaticCodeLogicGraph({
+      ownerKind: 'file',
+      ownerId: 'nb-empty',
+      title: '仅导入配置',
+      cells: [
+        {
+          id: 'bp-1',
+          kind: 'code',
+          language: 'python',
+          source: `import pandas as pd\nimport matplotlib.pyplot as plt\nplt.rcParams["axes.unicode_minus"] = False`,
+        },
+      ],
+    });
+    expect(boilerplateGraph.nodes).toHaveLength(0);
+
+    // 3. Explicit AST analysis decomposes the full pandas+matplotlib pipeline with real variable lineage
+    const graph = buildStaticCodeLogicGraph({
+      ownerKind: 'file',
+      ownerId: 'nb-pop',
+      title: '复合分析区块 #1',
+      cells,
+      scope: 'group',
+      scopeGroupId: 'grp-pop',
+    });
+
+    expect(graph.nodes.length).toBeGreaterThanOrEqual(5);
+    expect(graph.nodes.some((n) => n.kind === 'source')).toBe(true);
+    expect(
+      graph.nodes.filter((n) => n.kind === 'transform').length,
+    ).toBeGreaterThanOrEqual(3);
+    expect(graph.nodes.some((n) => n.kind === 'sink')).toBe(true);
+    // Annotation loop coalesced into chart sink instead of spawning a stray loop
+    expect(graph.nodes.some((n) => n.kind === 'loop')).toBe(false);
+    // Real variable-named dataflow edges link the stages
+    const dfLabels = graph.edges
+      .filter((e) => e.kind === 'data_flow')
+      .map((e) => e.label ?? '');
+    expect(
+      dfLabels.some((l) => l.includes('df_population_with_un_projections')),
+    ).toBe(true);
+    expect(dfLabels.some((l) => l.includes('world'))).toBe(true);
+
+    // 4. Every node's rendered height fits strictly inside its swimlane group bounds (zero overflow)
+    const groupById = new Map(graph.groups.map((g) => [g.id, g]));
+    for (const node of graph.nodes) {
+      if (!node.groupId) continue;
+      const bounds = groupById.get(node.groupId)?.bounds;
+      expect(bounds).toBeDefined();
+      if (bounds) {
+        const renderedH = estimateRenderedNodeHeight(node);
+        expect(node.y).toBeGreaterThanOrEqual(bounds.y + 28);
+        expect(node.y + renderedH).toBeLessThanOrEqual(
+          bounds.y + bounds.height,
+        );
+      }
+    }
   });
 });

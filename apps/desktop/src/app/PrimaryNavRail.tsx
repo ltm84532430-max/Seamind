@@ -52,8 +52,19 @@ export function PrimaryNavRail({
   const selectThemePreset = usePreferencesStore((s) => s.selectThemePreset);
   const setThemeBase = usePreferencesStore((s) => s.setThemeBase);
   const setThemeAccent = usePreferencesStore((s) => s.setThemeAccent);
+  const setSurfacePairing = usePreferencesStore((s) => s.setSurfacePairing);
+  const setBorderContrast = usePreferencesStore((s) => s.setBorderContrast);
+  const setComponentTintStrength = usePreferencesStore(
+    (s) => s.setComponentTintStrength,
+  );
   const setReadingPaper = usePreferencesStore((s) => s.setReadingPaper);
   const setThemeCustomHex = usePreferencesStore((s) => s.setThemeCustomHex);
+  const applyThemePaletteConfig = usePreferencesStore(
+    (s) => s.applyThemePaletteConfig,
+  );
+  const autoFixThemeContrast = usePreferencesStore(
+    (s) => s.autoFixThemeContrast,
+  );
   const resetThemeCustomHex = usePreferencesStore((s) => s.resetThemeCustomHex);
   const catPetPrefs = usePreferencesStore((s) => s.catPetPrefs);
   const dogPetPrefs = usePreferencesStore((s) => s.dogPetPrefs);
@@ -273,8 +284,13 @@ export function PrimaryNavRail({
           onSelectPreset={selectThemePreset}
           onSelectBase={setThemeBase}
           onSelectAccent={setThemeAccent}
+          onSelectSurfacePairing={setSurfacePairing}
+          onSelectBorderContrast={setBorderContrast}
+          onSetTintStrength={setComponentTintStrength}
           onSelectReadingPaper={setReadingPaper}
           onSetCustomHex={setThemeCustomHex}
+          onApplyConfig={applyThemePaletteConfig}
+          onAutoFixContrast={autoFixThemeContrast}
           onResetCustom={resetThemeCustomHex}
         />
 

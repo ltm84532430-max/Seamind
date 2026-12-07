@@ -405,6 +405,35 @@
   padding: 0;
 }
 
+.cl-ablock-export-split {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+
+.cl-ablock-export-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.cl-ablock-export-main.is-exported {
+  border-color: var(--cl-success, var(--ui-success));
+  color: var(--cl-success, var(--ui-success));
+  background: color-mix(
+    in srgb,
+    var(--cl-success, var(--ui-success)) 12%,
+    transparent
+  );
+}
+
+.cl-ablock-export-caret {
+  width: 22px;
+  padding: 0;
+  border-left: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
 .cl-bound-dot {
   width: 5px;
   height: 5px;

@@ -17,7 +17,7 @@ export interface RoutedLogicEdge {
   isBackEdge: boolean;
 }
 
-const CORNER_R = 8;
+const CORNER_R = 5;
 
 function r1(n: number): number {
   return Math.round(n * 10) / 10;

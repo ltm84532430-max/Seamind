@@ -3,6 +3,7 @@ import {
   CODE_LOGIC_NODE_META,
   type CodeLogicNode,
   type CodeLogicNodeDriftStatus,
+  type CodeLogicNodeKind,
 } from '../domain/types';
 
 export interface CodeLogicNodeCardProps {
@@ -20,6 +21,160 @@ export interface CodeLogicNodeCardProps {
   onSelectAndLocate: (node: CodeLogicNode, focusEditor: boolean) => void;
   onHoverNode?: (node: CodeLogicNode | null) => void;
   onToggleExpand: (nodeId: string) => void;
+}
+
+function NodeKindIcon({ kind }: { kind: CodeLogicNodeKind }) {
+  switch (kind) {
+    case 'source':
+      return (
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+          <ellipse
+            cx="6"
+            cy="3"
+            rx="4.2"
+            ry="1.6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
+          <path
+            d="M1.8 3v6c0 .9 1.9 1.6 4.2 1.6s4.2-.7 4.2-1.6V3"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
+          <path
+            d="M1.8 6c0 .9 1.9 1.6 4.2 1.6s4.2-.7 4.2-1.6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.1"
+          />
+        </svg>
+      );
+    case 'cte':
+      return (
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+          <path
+            d="M6 1.5L10.8 4 6 6.5 1.2 4 6 1.5z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M1.6 6.4L6 8.8l4.4-2.4M1.6 8.5L6 10.8l4.4-2.3"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'function':
+      return (
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+          <path
+            d="M4.2 2.4L1.6 6l2.6 3.6M7.8 2.4L10.4 6 7.8 9.6M6.8 2L5.2 10"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'branch':
+      return (
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+          <path
+            d="M6 1.6L10.4 6 6 10.4 1.6 6 6 1.6z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'loop':
+      return (
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+          <path
+            d="M9.6 5.4A3.8 3.8 0 1 0 9 8.4M9.6 2.8v2.6H7"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'bus':
+      return (
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+          <path
+            d="M1.5 4h7.5M6.8 2l2.2 2-2.2 2M10.5 8H3M5.2 6L3 8l2.2 2"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'sink':
+      return (
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+          <path
+            d="M2 10V6.5M5 10V4M8 10V5.2M10.5 10H1.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.25"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case 'guard':
+      return (
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+          <path
+            d="M6 1.4L10 3v3.1c0 2.2-1.7 3.8-4 4.5-2.3-.7-4-2.3-4-4.5V3l4-1.6z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+          <rect
+            x="1.6"
+            y="2.4"
+            width="8.8"
+            height="7.2"
+            rx="1"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
+          <path
+            d="M3.8 5h4.4M3.8 7.2h2.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.15"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+  }
+}
+
+function formatLangCode(language: CodeLogicNode['language']): string {
+  if (language === 'python') return 'PY';
+  if (language === 'markdown') return 'MD';
+  return language.toUpperCase();
 }
 
 export const CodeLogicNodeCard = memo(function CodeLogicNodeCard({
@@ -42,10 +197,17 @@ export const CodeLogicNodeCard = memo(function CodeLogicNodeCard({
       : `C${node.anchor.cellIndex} · L${node.anchor.startLine}-${node.anchor.endLine}`;
 
   const isDrifted = driftStatus === 'drifted' || driftStatus === 'missing_cell';
-  const hasDetails =
-    Boolean(node.inputs?.length) ||
-    Boolean(node.outputs?.length) ||
-    Boolean(node.metrics?.riskNote);
+  const hasInputs = Boolean(node.inputs && node.inputs.length > 0);
+  const hasOutputs = Boolean(node.outputs && node.outputs.length > 0);
+  const hasIo = hasInputs || hasOutputs;
+  const hasRisk = Boolean(node.metrics?.riskNote);
+  const hasDetails = hasIo || hasRisk;
+  const hasTelemetry =
+    isDrifted ||
+    driftStatus === 'reanchored' ||
+    node.metrics?.executionStatus === 'error' ||
+    (node.metrics?.executionStatus === 'success' &&
+      node.metrics.durationMs !== undefined);
 
   const classes = [
     'lg-node-card',
@@ -88,95 +250,144 @@ export const CodeLogicNodeCard = memo(function CodeLogicNodeCard({
         }
       }}
     >
+      {/* 2px Left Architectural Semantic Rail */}
       <div
-        className="lg-node-accent-bar"
+        className="lg-node-rail"
         style={{ backgroundColor: meta.color }}
         aria-hidden="true"
       />
 
+      {/* Band 1: Structured Technical Header Strip */}
       <div className="lg-node-head">
         <span
-          className="lg-node-kind-badge"
-          style={{ color: meta.color, borderColor: meta.color }}
+          className="lg-node-kind-icon"
+          style={{ color: meta.color }}
           title={meta.label}
         >
+          <NodeKindIcon kind={node.kind} />
+        </span>
+        <span className="lg-node-kind-code" style={{ color: meta.color }}>
           {meta.shortBadge}
         </span>
-        <span className="lg-node-lang-tag">{node.language.toUpperCase()}</span>
+        <span className="lg-node-lang-tag">
+          {formatLangCode(node.language)}
+        </span>
         <span
           className="lg-node-line-pill"
-          title="点击精准定位到代码对应行区间"
+          title="点击精准定位并框选代码对应行区间"
         >
           {linePill}
         </span>
       </div>
 
-      <div className="lg-node-title" title={node.title}>
-        {node.title}
-      </div>
-
-      <div className="lg-node-summary" title={node.summary}>
-        {node.summary}
-      </div>
-
-      {(expanded || isDrifted || node.metrics?.executionStatus === 'error') && (
-        <div className="lg-node-footer">
-          {isDrifted && (
-            <span
-              className="lg-node-status-chip is-drift"
-              title="对应源码已被实质修改，建议增量更新图谱"
-            >
-              {driftStatus === 'missing_cell' ? '原格已删' : '源码已变更'}
-            </span>
-          )}
-          {driftStatus === 'reanchored' && (
-            <span
-              className="lg-node-status-chip is-reanchored"
-              title="行号已自动随源码偏移校准"
-            >
-              已重锚定
-            </span>
-          )}
-          {node.metrics?.executionStatus === 'success' &&
-            node.metrics.durationMs !== undefined && (
-              <span className="lg-node-status-chip is-ok">
-                ✓ {Math.round(node.metrics.durationMs)}ms
+      {/* Band 2: Core Title, Technical Summary & Compact I/O Ribbon */}
+      <div className="lg-node-body">
+        <div className="lg-node-title" title={node.title}>
+          {node.title}
+        </div>
+        <div className="lg-node-summary" title={node.summary}>
+          {node.summary}
+        </div>
+        {hasIo && !expanded && (
+          <div className="lg-node-io-ribbon">
+            {hasInputs && (
+              <span
+                className="lg-io-chip"
+                title={`输入: ${node.inputs!.join(', ')}`}
+              >
+                <span className="lg-io-chip-key">IN</span>
+                <span className="lg-io-chip-val">
+                  {node.inputs!.slice(0, 2).join(', ')}
+                </span>
               </span>
             )}
-          {node.metrics?.executionStatus === 'error' && (
-            <span className="lg-node-status-chip is-err">执行异常</span>
-          )}
-          {expanded && node.inputs && node.inputs.length > 0 && (
+            {hasOutputs && (
+              <span
+                className="lg-io-chip is-out"
+                title={`输出: ${node.outputs!.join(', ')}`}
+              >
+                <span className="lg-io-chip-key">OUT</span>
+                <span className="lg-io-chip-val">
+                  {node.outputs!.slice(0, 2).join(', ')}
+                </span>
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Expanded Data Contract Inspector */}
+      {expanded && hasDetails && (
+        <div className="lg-node-contract">
+          {hasInputs && (
             <div className="lg-node-io-row">
               <span className="lg-io-key">IN</span>
-              <span className="lg-io-val">{node.inputs.join(', ')}</span>
+              <span className="lg-io-val">{node.inputs!.join(', ')}</span>
             </div>
           )}
-          {expanded && node.outputs && node.outputs.length > 0 && (
+          {hasOutputs && (
             <div className="lg-node-io-row">
               <span className="lg-io-key">OUT</span>
-              <span className="lg-io-val">{node.outputs.join(', ')}</span>
+              <span className="lg-io-val">{node.outputs!.join(', ')}</span>
             </div>
           )}
-          {expanded && node.metrics?.riskNote && (
-            <div className="lg-node-risk-note">⚠ {node.metrics.riskNote}</div>
+          {hasRisk && (
+            <div className="lg-node-risk-note">! {node.metrics!.riskNote}</div>
           )}
         </div>
       )}
 
-      {hasDetails && (
-        <button
-          type="button"
-          className="lg-node-expand-btn"
-          title={expanded ? '收起契约与细节' : '展开入参/出参与风险注记'}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleExpand(node.id);
-          }}
-        >
-          {expanded ? '收起' : '详情'}
-        </button>
+      {/* Band 3: Compact Single-Row Telemetry & Contract Toggle */}
+      {(hasTelemetry || hasDetails) && (
+        <div className="lg-node-footer">
+          <div className="lg-node-telemetry">
+            {isDrifted && (
+              <span
+                className="lg-telemetry-item is-drift"
+                title="对应源码已被修改，建议同步更新图谱"
+              >
+                <span className="lg-telemetry-dot" aria-hidden="true" />
+                {driftStatus === 'missing_cell' ? '原格已删' : '已变更'}
+              </span>
+            )}
+            {!isDrifted && driftStatus === 'reanchored' && (
+              <span
+                className="lg-telemetry-item is-reanchored"
+                title="行号已自动随源码偏移校准"
+              >
+                <span className="lg-telemetry-dot" aria-hidden="true" />
+                已校准
+              </span>
+            )}
+            {node.metrics?.executionStatus === 'success' &&
+              node.metrics.durationMs !== undefined && (
+                <span className="lg-telemetry-item is-ok">
+                  <span className="lg-telemetry-dot" aria-hidden="true" />
+                  {Math.round(node.metrics.durationMs)}ms
+                </span>
+              )}
+            {node.metrics?.executionStatus === 'error' && (
+              <span className="lg-telemetry-item is-err">
+                <span className="lg-telemetry-dot" aria-hidden="true" />
+                执行异常
+              </span>
+            )}
+          </div>
+          {hasDetails && (
+            <button
+              type="button"
+              className="lg-node-expand-btn"
+              title={expanded ? '收起完整契约' : '展开完整入参/出参与注记'}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleExpand(node.id);
+              }}
+            >
+              {expanded ? '收起' : '契约'}
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

@@ -860,11 +860,8 @@ export default function EbookWorkspace({
                             </>
                           )}
                         </span>
-                        <span className="ebook-book-title">{title}</span>
-                        <span className="ebook-book-meta">
-                          {metadata?.author ||
-                            book.category ||
-                            formatBookSize(book.fileSize)}
+                        <span className="ebook-book-title" title={title}>
+                          {title}
                         </span>
                         <span
                           className="ebook-book-progress"
@@ -943,11 +940,8 @@ export default function EbookWorkspace({
                             book={book}
                             colorIndex={index}
                           />
-                          <span className="ebook-book-title">{book.title}</span>
-                          <span className="ebook-book-meta">
-                            {manualCategory ||
-                              book.category ||
-                              formatBookSize(book.fileSize)}
+                          <span className="ebook-book-title" title={book.title}>
+                            {book.title}
                           </span>
                           <span
                             className="ebook-book-progress is-empty"

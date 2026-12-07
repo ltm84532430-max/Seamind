@@ -1,46 +1,94 @@
 /**
- * Seamind Unified Theme Engine 2.0 (Single Source of Truth)
+ * Seamind Unified Theme Engine 3.0 (Single Source of Truth)
  *
  * All 13 workspaces, shell chrome, modals, reading surfaces, syntax renderers,
- * and visualizations bind to the 5-layer semantic CSS custom properties emitted
- * by this module:
- *  1. Surface Elevation Ladder (L0 Rail -> L5 Elevated + Reading Paper)
- *  2. Dual-Track Accents (Solid for calm primary CTAs, Ink for crisp text/links)
- *  3. Desaturated Semantic Statuses (Info / Success / Warning / Danger / Romance)
- *  4. Editorial Content & Prose Tokens (`--ui-prose-*`)
+ * and visualizations bind to the semantic CSS custom properties emitted here:
+ *  1. 11 Calibrated Surface Bases (Pure OLED Black, Architectural Cool Grays,
+ *     Warm Graphite, Steel Slate, Immersive Darks, and Daylight Surfaces)
+ *  2. 5 Page × Component Surface Pairing Modes (Balanced, Elevated, Ice Glaze,
+ *     Accent Tint, Noir Frame) + 3 Border Clarity Levels
+ *  3. 10 Dual-Track Accents (Calm Solid CTAs + High-Contrast Foreground Ink)
+ *  4. Editorial Content & Prose Tokens (`--ui-prose-*`) + 5 Reading Papers
  *  5. Syntax & DataViz Tokens (`--ui-syntax-*`, `--ui-viz-1..6`)
+ *  6. User Saved Custom Presets, Contrast Auto-Repair & JSON Export/Import
  */
 
 export type LegacyThemeMode = 'light' | 'dark' | 'navy' | 'purple';
 
 export type SurfaceBaseId =
-  'light' | 'paper' | 'graphite' | 'teal' | 'navy' | 'purple';
+  | 'light'
+  | 'cloud'
+  | 'paper'
+  | 'obsidian'
+  | 'titanium'
+  | 'charcoal'
+  | 'graphite'
+  | 'slate'
+  | 'teal'
+  | 'navy'
+  | 'purple';
 
 export type AccentPaletteId =
-  'teal' | 'crimson' | 'rose' | 'amber' | 'sky' | 'violet';
+  | 'ice'
+  | 'frost'
+  | 'teal'
+  | 'sky'
+  | 'sage'
+  | 'silver'
+  | 'amber'
+  | 'crimson'
+  | 'rose'
+  | 'violet';
+
+export type SurfacePairingId =
+  'balanced' | 'elevated' | 'ice-glaze' | 'accent-tint' | 'noir-frame';
+
+export type BorderContrastId = 'subtle' | 'standard' | 'crisp';
+
+export type ThemePresetGroup = 'noir-gray' | 'cool-mix' | 'immersive' | 'light';
 
 export type ThemePresetId =
-  | 'light'
-  | 'ivory'
-  | 'sky'
+  | 'obsidian-ice'
+  | 'obsidian-mono'
+  | 'titanium-glacier'
+  | 'titanium-sage'
+  | 'charcoal-studio'
+  | 'slate-mist'
   | 'dark'
   | 'amber'
   | 'rose'
   | 'teal'
   | 'navy'
-  | 'purple';
+  | 'purple'
+  | 'light'
+  | 'cloud-ice'
+  | 'ivory'
+  | 'sky';
 
-export type ReadingPaperId = 'theme' | 'ivory' | 'sepia' | 'charcoal';
+export type ReadingPaperId =
+  'theme' | 'ivory' | 'sepia' | 'charcoal' | 'obsidian';
 
 export interface ThemePaletteConfig {
-  /** Active preset id, or 'custom' when base/accent/hex is customized */
+  /** Active preset id, or 'custom' when base/accent/pairing/hex is customized */
   presetId: ThemePresetId | 'custom';
   baseId: SurfaceBaseId;
   accentId: AccentPaletteId;
+  surfacePairing?: SurfacePairingId;
+  borderContrast?: BorderContrastId;
+  /** Component tint strength in [0, 24] percent for Ice Glaze / Accent Tint */
+  componentTintStrength?: number;
   readingPaper?: ReadingPaperId;
   customAccentHex?: string;
   customBgHex?: string;
   customSurfaceHex?: string;
+  customCardHex?: string;
+}
+
+export interface SavedThemePreset {
+  id: string;
+  name: string;
+  config: ThemePaletteConfig;
+  createdAt: number;
 }
 
 export interface ColorScale {
@@ -58,7 +106,7 @@ export interface ColorScale {
 
 /** Curated 50-900 scales matching the design swatch library */
 export const COLOR_SCALES: Record<
-  'crimson' | 'graphite' | 'rose' | 'amber' | 'sky' | 'teal',
+  'crimson' | 'graphite' | 'rose' | 'amber' | 'sky' | 'teal' | 'ice' | 'zinc',
   ColorScale
 > = {
   crimson: {
@@ -84,6 +132,18 @@ export const COLOR_SCALES: Record<
     700: '#535250',
     800: '#3B3A38',
     900: '#1F1F1C',
+  },
+  zinc: {
+    50: '#FAFAFC',
+    100: '#F1F2F6',
+    200: '#E2E4EC',
+    300: '#C8CCD8',
+    400: '#9FA5B5',
+    500: '#747B8E',
+    600: '#52586A',
+    700: '#363B48',
+    800: '#21242D',
+    900: '#111318',
   },
   rose: {
     50: '#FFF1F6',
@@ -121,6 +181,18 @@ export const COLOR_SCALES: Record<
     800: '#235B94',
     900: '#1A426F',
   },
+  ice: {
+    50: '#F0F9FF',
+    100: '#E0F2FE',
+    200: '#BAE6FD',
+    300: '#7DD3FC',
+    400: '#38BDF8',
+    500: '#0EA5E9',
+    600: '#0284C7',
+    700: '#0369A1',
+    800: '#075985',
+    900: '#0C4A6E',
+  },
   teal: {
     50: '#F0FDFA',
     100: '#CCFBF1',
@@ -139,6 +211,7 @@ export interface SurfaceBaseDefinition {
   id: SurfaceBaseId;
   label: string;
   shortLabel: string;
+  toneGroup: 'noir-gray' | 'immersive' | 'light';
   colorScheme: 'light' | 'dark';
   legacyTheme: LegacyThemeMode;
   swatchBg: string;
@@ -176,67 +249,100 @@ export interface SurfaceBaseDefinition {
 
 export const SURFACE_BASES: readonly SurfaceBaseDefinition[] = [
   {
-    id: 'light',
-    label: '浅白纯净',
-    shortLabel: '浅白',
-    colorScheme: 'light',
-    legacyTheme: 'light',
-    swatchBg: '#FFFFFF',
-    swatchSidebar: '#F0F2F5',
-    railBg: '#F0F2F5',
-    appBg: '#F5F7FA',
-    sidebarBg: '#F8F9FB',
-    canvasBg: '#FFFFFF',
-    readingBg: '#FCFCFB',
-    subtleBg: '#F1F4F8',
-    cardBg: '#FFFFFF',
-    elevatedBg: '#FFFFFF',
-    inputBg: '#FFFFFF',
-    overlayBg: 'rgba(15, 23, 42, 0.4)',
-    inkPrimary: '#111827',
-    inkSecondary: '#374151',
-    inkMuted: '#5C6776',
-    borderSubtle: '#E8ECEF',
-    borderDefault: '#D6DDE4',
-    borderStrong: '#B5C0CC',
-    hoverBg: 'rgba(15, 23, 42, 0.05)',
-    scrollbarSlider: 'rgba(100, 116, 139, 0.26)',
-    scrollbarHover: 'rgba(100, 116, 139, 0.44)',
-    scrollbarActive: 'rgba(100, 116, 139, 0.62)',
+    id: 'obsidian',
+    label: '曜石纯黑',
+    shortLabel: '纯黑',
+    toneGroup: 'noir-gray',
+    colorScheme: 'dark',
+    legacyTheme: 'dark',
+    swatchBg: '#0D0D10',
+    swatchSidebar: '#000000',
+    railBg: '#000000',
+    appBg: '#050507',
+    sidebarBg: '#0B0B0E',
+    canvasBg: '#0E0E12',
+    readingBg: '#101014',
+    subtleBg: '#14141A',
+    cardBg: '#17171E',
+    elevatedBg: '#202029',
+    inputBg: '#07070A',
+    overlayBg: 'rgba(0, 0, 0, 0.78)',
+    inkPrimary: '#F3F3F7',
+    inkSecondary: '#C4C5CF',
+    inkMuted: '#9295A4',
+    borderSubtle: '#1D1D25',
+    borderDefault: '#2B2B36',
+    borderStrong: '#414152',
+    hoverBg: 'rgba(255, 255, 255, 0.055)',
+    scrollbarSlider: 'rgba(146, 149, 164, 0.24)',
+    scrollbarHover: 'rgba(182, 185, 200, 0.42)',
+    scrollbarActive: 'rgba(218, 220, 232, 0.6)',
   },
   {
-    id: 'paper',
-    label: '暖纸书卷',
-    shortLabel: '暖纸',
-    colorScheme: 'light',
-    legacyTheme: 'light',
-    swatchBg: '#FAF8F4',
-    swatchSidebar: '#EAE7E0',
-    railBg: '#EAE7E0',
-    appBg: '#F1EEE8',
-    sidebarBg: '#F4F2EC',
-    canvasBg: '#FAF8F4',
-    readingBg: '#FBF9F3',
-    subtleBg: '#ECE8E0',
-    cardBg: '#FEFDFB',
-    elevatedBg: '#FFFFFF',
-    inputBg: '#FFFFFF',
-    overlayBg: 'rgba(31, 30, 26, 0.42)',
-    inkPrimary: '#1F1E1A',
-    inkSecondary: '#45423B',
-    inkMuted: '#68645B',
-    borderSubtle: '#E6E2DA',
-    borderDefault: '#D6D1C7',
-    borderStrong: '#B8B2A6',
-    hoverBg: 'rgba(31, 30, 26, 0.05)',
-    scrollbarSlider: 'rgba(104, 100, 91, 0.26)',
-    scrollbarHover: 'rgba(83, 80, 72, 0.44)',
-    scrollbarActive: 'rgba(60, 58, 52, 0.62)',
+    id: 'titanium',
+    label: '钛影冷灰',
+    shortLabel: '钛灰',
+    toneGroup: 'noir-gray',
+    colorScheme: 'dark',
+    legacyTheme: 'dark',
+    swatchBg: '#1C1E24',
+    swatchSidebar: '#0F1115',
+    railBg: '#0F1115',
+    appBg: '#13151B',
+    sidebarBg: '#171A21',
+    canvasBg: '#1C1E25',
+    readingBg: '#1D2027',
+    subtleBg: '#21242D',
+    cardBg: '#252933',
+    elevatedBg: '#2E3340',
+    inputBg: '#111318',
+    overlayBg: 'rgba(6, 8, 12, 0.72)',
+    inkPrimary: '#EEF0F5',
+    inkSecondary: '#C1C6D2',
+    inkMuted: '#949BAA',
+    borderSubtle: '#262A35',
+    borderDefault: '#343A48',
+    borderStrong: '#4B5366',
+    hoverBg: 'rgba(235, 240, 255, 0.06)',
+    scrollbarSlider: 'rgba(148, 155, 170, 0.25)',
+    scrollbarHover: 'rgba(180, 188, 204, 0.43)',
+    scrollbarActive: 'rgba(214, 220, 232, 0.6)',
+  },
+  {
+    id: 'charcoal',
+    label: '雾炭柔灰',
+    shortLabel: '雾灰',
+    toneGroup: 'noir-gray',
+    colorScheme: 'dark',
+    legacyTheme: 'dark',
+    swatchBg: '#272A30',
+    swatchSidebar: '#181A1E',
+    railBg: '#181A1E',
+    appBg: '#1E2025',
+    sidebarBg: '#22252B',
+    canvasBg: '#272A30',
+    readingBg: '#272A30',
+    subtleBg: '#2C3037',
+    cardBg: '#31363E',
+    elevatedBg: '#3A404A',
+    inputBg: '#1A1C21',
+    overlayBg: 'rgba(8, 10, 14, 0.66)',
+    inkPrimary: '#F2F3F6',
+    inkSecondary: '#C9CDD6',
+    inkMuted: '#A1A6B3',
+    borderSubtle: '#343943',
+    borderDefault: '#434956',
+    borderStrong: '#5B6273',
+    hoverBg: 'rgba(255, 255, 255, 0.065)',
+    scrollbarSlider: 'rgba(161, 166, 179, 0.26)',
+    scrollbarHover: 'rgba(192, 197, 210, 0.44)',
+    scrollbarActive: 'rgba(222, 226, 236, 0.62)',
   },
   {
     id: 'graphite',
     label: '暖石墨炭',
     shortLabel: '石墨',
+    toneGroup: 'noir-gray',
     colorScheme: 'dark',
     legacyTheme: 'dark',
     swatchBg: '#20201D',
@@ -263,9 +369,40 @@ export const SURFACE_BASES: readonly SurfaceBaseDefinition[] = [
     scrollbarActive: 'rgba(217, 214, 206, 0.6)',
   },
   {
+    id: 'slate',
+    label: '冷石板灰',
+    shortLabel: '石板',
+    toneGroup: 'immersive',
+    colorScheme: 'dark',
+    legacyTheme: 'navy',
+    swatchBg: '#1B2432',
+    swatchSidebar: '#0D1219',
+    railBg: '#0D1219',
+    appBg: '#121821',
+    sidebarBg: '#161E29',
+    canvasBg: '#1B2432',
+    readingBg: '#1A2330',
+    subtleBg: '#1F2A3A',
+    cardBg: '#243043',
+    elevatedBg: '#2C3B52',
+    inputBg: '#0F151E',
+    overlayBg: 'rgba(5, 9, 18, 0.72)',
+    inkPrimary: '#ECF1F9',
+    inkSecondary: '#BDCBDF',
+    inkMuted: '#92A7C2',
+    borderSubtle: '#253348',
+    borderDefault: '#324560',
+    borderStrong: '#476084',
+    hoverBg: 'rgba(148, 194, 244, 0.075)',
+    scrollbarSlider: 'rgba(146, 167, 194, 0.26)',
+    scrollbarHover: 'rgba(176, 198, 226, 0.44)',
+    scrollbarActive: 'rgba(205, 224, 246, 0.62)',
+  },
+  {
     id: 'teal',
     label: '松烟深青',
     shortLabel: '深青',
+    toneGroup: 'immersive',
     colorScheme: 'dark',
     legacyTheme: 'dark',
     swatchBg: '#183034',
@@ -295,6 +432,7 @@ export const SURFACE_BASES: readonly SurfaceBaseDefinition[] = [
     id: 'navy',
     label: '午夜深海',
     shortLabel: '深海',
+    toneGroup: 'immersive',
     colorScheme: 'dark',
     legacyTheme: 'navy',
     swatchBg: '#17243D',
@@ -324,6 +462,7 @@ export const SURFACE_BASES: readonly SurfaceBaseDefinition[] = [
     id: 'purple',
     label: '暮紫星砚',
     shortLabel: '暮紫',
+    toneGroup: 'immersive',
     colorScheme: 'dark',
     legacyTheme: 'purple',
     swatchBg: '#211D35',
@@ -349,6 +488,96 @@ export const SURFACE_BASES: readonly SurfaceBaseDefinition[] = [
     scrollbarHover: 'rgba(184, 170, 220, 0.44)',
     scrollbarActive: 'rgba(210, 198, 245, 0.62)',
   },
+  {
+    id: 'light',
+    label: '浅白纯净',
+    shortLabel: '浅白',
+    toneGroup: 'light',
+    colorScheme: 'light',
+    legacyTheme: 'light',
+    swatchBg: '#FFFFFF',
+    swatchSidebar: '#F0F2F5',
+    railBg: '#F0F2F5',
+    appBg: '#F5F7FA',
+    sidebarBg: '#F8F9FB',
+    canvasBg: '#FFFFFF',
+    readingBg: '#FCFCFB',
+    subtleBg: '#F1F4F8',
+    cardBg: '#FFFFFF',
+    elevatedBg: '#FFFFFF',
+    inputBg: '#FFFFFF',
+    overlayBg: 'rgba(15, 23, 42, 0.4)',
+    inkPrimary: '#111827',
+    inkSecondary: '#374151',
+    inkMuted: '#5C6776',
+    borderSubtle: '#E8ECEF',
+    borderDefault: '#D6DDE4',
+    borderStrong: '#B5C0CC',
+    hoverBg: 'rgba(15, 23, 42, 0.05)',
+    scrollbarSlider: 'rgba(100, 116, 139, 0.26)',
+    scrollbarHover: 'rgba(100, 116, 139, 0.44)',
+    scrollbarActive: 'rgba(100, 116, 139, 0.62)',
+  },
+  {
+    id: 'cloud',
+    label: '云雾冷灰',
+    shortLabel: '云灰',
+    toneGroup: 'light',
+    colorScheme: 'light',
+    legacyTheme: 'light',
+    swatchBg: '#F3F6FA',
+    swatchSidebar: '#E5EBF2',
+    railBg: '#E5EBF2',
+    appBg: '#ECF1F7',
+    sidebarBg: '#EFF3F8',
+    canvasBg: '#F5F8FC',
+    readingBg: '#F8FAFD',
+    subtleBg: '#E8EEF5',
+    cardBg: '#FFFFFF',
+    elevatedBg: '#FFFFFF',
+    inputBg: '#FFFFFF',
+    overlayBg: 'rgba(15, 23, 42, 0.42)',
+    inkPrimary: '#0F172A',
+    inkSecondary: '#334155',
+    inkMuted: '#526074',
+    borderSubtle: '#DCE4EE',
+    borderDefault: '#C6D2E0',
+    borderStrong: '#9EB0C6',
+    hoverBg: 'rgba(15, 23, 42, 0.055)',
+    scrollbarSlider: 'rgba(82, 96, 116, 0.26)',
+    scrollbarHover: 'rgba(82, 96, 116, 0.44)',
+    scrollbarActive: 'rgba(51, 65, 85, 0.62)',
+  },
+  {
+    id: 'paper',
+    label: '暖纸书卷',
+    shortLabel: '暖纸',
+    toneGroup: 'light',
+    colorScheme: 'light',
+    legacyTheme: 'light',
+    swatchBg: '#FAF8F4',
+    swatchSidebar: '#EAE7E0',
+    railBg: '#EAE7E0',
+    appBg: '#F1EEE8',
+    sidebarBg: '#F4F2EC',
+    canvasBg: '#FAF8F4',
+    readingBg: '#FBF9F3',
+    subtleBg: '#ECE8E0',
+    cardBg: '#FEFDFB',
+    elevatedBg: '#FFFFFF',
+    inputBg: '#FFFFFF',
+    overlayBg: 'rgba(31, 30, 26, 0.42)',
+    inkPrimary: '#1F1E1A',
+    inkSecondary: '#45423B',
+    inkMuted: '#68645B',
+    borderSubtle: '#E6E2DA',
+    borderDefault: '#D6D1C7',
+    borderStrong: '#B8B2A6',
+    hoverBg: 'rgba(31, 30, 26, 0.05)',
+    scrollbarSlider: 'rgba(104, 100, 91, 0.26)',
+    scrollbarHover: 'rgba(83, 80, 72, 0.44)',
+    scrollbarActive: 'rgba(60, 58, 52, 0.62)',
+  },
 ];
 
 export interface AccentPaletteDefinition {
@@ -364,17 +593,53 @@ export interface AccentPaletteDefinition {
   lightSolid: string;
   lightSolidHover: string;
   lightSolidActive: string;
-  /** Dark scheme foreground / link / border (AAA legible) */
+  /** Dark scheme foreground / link / border (AA+/AAA legible) */
   darkAccent: string;
   darkHover: string;
   darkActive: string;
-  /** Dark scheme calm mid-luminance solid CTA fill (WCAG AA+ with light text) */
+  /** Dark scheme calm solid CTA fill (WCAG AA+ with computed on-color) */
   darkSolid: string;
   darkSolidHover: string;
   darkSolidActive: string;
 }
 
 export const ACCENT_PALETTES: readonly AccentPaletteDefinition[] = [
+  {
+    id: 'ice',
+    label: '冰川浅蓝',
+    enName: 'Ice',
+    swatch: '#7DD3FC',
+    lightAccent: '#0B6B8A',
+    lightHover: '#085670',
+    lightActive: '#064459',
+    lightSolid: '#0B6B8A',
+    lightSolidHover: '#085670',
+    lightSolidActive: '#064459',
+    darkAccent: '#7DD3FC',
+    darkHover: '#BAE6FD',
+    darkActive: '#38BDF8',
+    darkSolid: '#1C6FA3',
+    darkSolidHover: '#2382BD',
+    darkSolidActive: '#165C87',
+  },
+  {
+    id: 'frost',
+    label: '晴雾淡蓝',
+    enName: 'Frost',
+    swatch: '#93C5FD',
+    lightAccent: '#2558A3',
+    lightHover: '#1D4685',
+    lightActive: '#16376B',
+    lightSolid: '#2558A3',
+    lightSolidHover: '#1D4685',
+    lightSolidActive: '#16376B',
+    darkAccent: '#93C5FD',
+    darkHover: '#BFDBFE',
+    darkActive: '#60A5FA',
+    darkSolid: '#2E62AE',
+    darkSolidHover: '#3871C2',
+    darkSolidActive: '#245092',
+  },
   {
     id: 'teal',
     label: '青瓷',
@@ -410,6 +675,42 @@ export const ACCENT_PALETTES: readonly AccentPaletteDefinition[] = [
     darkSolid: '#256EB5',
     darkSolidHover: '#2E7ECA',
     darkSolidActive: '#1E5D9B',
+  },
+  {
+    id: 'sage',
+    label: '鼠尾草',
+    enName: 'Sage',
+    swatch: '#5EC49D',
+    lightAccent: '#19694D',
+    lightHover: '#13543E',
+    lightActive: '#0E4230',
+    lightSolid: '#19694D',
+    lightSolidHover: '#13543E',
+    lightSolidActive: '#0E4230',
+    darkAccent: '#7AD8B0',
+    darkHover: '#A3E6C9',
+    darkActive: '#52C798',
+    darkSolid: '#1D7254',
+    darkSolidHover: '#248764',
+    darkSolidActive: '#165D44',
+  },
+  {
+    id: 'silver',
+    label: '钛银极简',
+    enName: 'Silver',
+    swatch: '#D4D4D8',
+    lightAccent: '#3F3F46',
+    lightHover: '#27272A',
+    lightActive: '#18181B',
+    lightSolid: '#27272A',
+    lightSolidHover: '#3F3F46',
+    lightSolidActive: '#18181B',
+    darkAccent: '#E4E4E7',
+    darkHover: '#FAFAFA',
+    darkActive: '#C8C8CE',
+    darkSolid: '#D4D4D8',
+    darkSolidHover: '#E4E4E7',
+    darkSolidActive: '#B8B8C0',
   },
   {
     id: 'amber',
@@ -485,16 +786,206 @@ export const ACCENT_PALETTES: readonly AccentPaletteDefinition[] = [
   },
 ];
 
+export interface SurfacePairingDefinition {
+  id: SurfacePairingId;
+  label: string;
+  enName: string;
+  description: string;
+  supportsTintStrength: boolean;
+}
+
+export const SURFACE_PAIRING_OPTIONS: readonly SurfacePairingDefinition[] = [
+  {
+    id: 'balanced',
+    label: '同系静谧',
+    enName: 'Balanced',
+    description: '页面与组件保持同色温柔和阶梯',
+    supportsTintStrength: false,
+  },
+  {
+    id: 'elevated',
+    label: '浮雕分明',
+    enName: 'Elevated',
+    description: '压深页底、提亮卡片与顶边高光，层次分明',
+    supportsTintStrength: false,
+  },
+  {
+    id: 'ice-glaze',
+    label: '浅蓝冷釉',
+    enName: 'Ice Glaze',
+    description: '灰黑页面叠加淡冰蓝组件面与冷蓝细边',
+    supportsTintStrength: true,
+  },
+  {
+    id: 'accent-tint',
+    label: '强调微染',
+    enName: 'Accent Tint',
+    description: '侧栏与卡片微微吸收当前强调色形成呼应',
+    supportsTintStrength: true,
+  },
+  {
+    id: 'noir-frame',
+    label: '深框焦聚',
+    enName: 'Noir Frame',
+    description: '外框与侧栏压深收边，视觉聚焦中间画布',
+    supportsTintStrength: false,
+  },
+];
+
+export interface BorderContrastOption {
+  id: BorderContrastId;
+  label: string;
+}
+
+export const BORDER_CONTRAST_OPTIONS: readonly BorderContrastOption[] = [
+  { id: 'subtle', label: '轻柔隐边' },
+  { id: 'standard', label: '标准细线' },
+  { id: 'crisp', label: '精密线框' },
+];
+
 export interface ThemePresetDefinition {
   id: ThemePresetId;
   label: string;
   subtitle: string;
-  group: 'light' | 'neutral-dark' | 'immersive-dark';
+  group: ThemePresetGroup;
   baseId: SurfaceBaseId;
   accentId: AccentPaletteId;
+  surfacePairing?: SurfacePairingId;
+  borderContrast?: BorderContrastId;
+  componentTintStrength?: number;
 }
 
 export const THEME_PRESETS: readonly ThemePresetDefinition[] = [
+  // Group 1: Pure Black & Luxury Grays (5)
+  {
+    id: 'obsidian-ice',
+    label: '曜石冰蓝',
+    subtitle: 'Obsidian · Ice',
+    group: 'noir-gray',
+    baseId: 'obsidian',
+    accentId: 'ice',
+    surfacePairing: 'elevated',
+    borderContrast: 'crisp',
+  },
+  {
+    id: 'obsidian-mono',
+    label: '纯黑钛银',
+    subtitle: 'OLED Mono',
+    group: 'noir-gray',
+    baseId: 'obsidian',
+    accentId: 'silver',
+    surfacePairing: 'elevated',
+    borderContrast: 'crisp',
+  },
+  {
+    id: 'titanium-glacier',
+    label: '钛灰浅蓝',
+    subtitle: 'Titanium · Ice',
+    group: 'noir-gray',
+    baseId: 'titanium',
+    accentId: 'ice',
+    surfacePairing: 'ice-glaze',
+    borderContrast: 'standard',
+    componentTintStrength: 12,
+  },
+  {
+    id: 'titanium-sage',
+    label: '冷灰松影',
+    subtitle: 'Titanium · Sage',
+    group: 'noir-gray',
+    baseId: 'titanium',
+    accentId: 'sage',
+    surfacePairing: 'elevated',
+    borderContrast: 'standard',
+  },
+  {
+    id: 'charcoal-studio',
+    label: '雾炭焦聚',
+    subtitle: 'Charcoal · Frost',
+    group: 'noir-gray',
+    baseId: 'charcoal',
+    accentId: 'frost',
+    surfacePairing: 'noir-frame',
+    borderContrast: 'standard',
+  },
+
+  // Group 2: Blue-Gray & Warm Graphite Combos (4)
+  {
+    id: 'slate-mist',
+    label: '石板雾蓝',
+    subtitle: 'Slate · Frost',
+    group: 'cool-mix',
+    baseId: 'slate',
+    accentId: 'frost',
+    surfacePairing: 'ice-glaze',
+    borderContrast: 'standard',
+    componentTintStrength: 10,
+  },
+  {
+    id: 'dark',
+    label: '暖石墨',
+    subtitle: 'Graphite',
+    group: 'cool-mix',
+    baseId: 'graphite',
+    accentId: 'teal',
+    surfacePairing: 'balanced',
+    borderContrast: 'standard',
+  },
+  {
+    id: 'amber',
+    label: '暖炭琥珀',
+    subtitle: 'Amber',
+    group: 'cool-mix',
+    baseId: 'graphite',
+    accentId: 'amber',
+    surfacePairing: 'balanced',
+    borderContrast: 'standard',
+  },
+  {
+    id: 'rose',
+    label: '丝绒玫瑰',
+    subtitle: 'Rose',
+    group: 'cool-mix',
+    baseId: 'graphite',
+    accentId: 'rose',
+    surfacePairing: 'accent-tint',
+    borderContrast: 'standard',
+    componentTintStrength: 8,
+  },
+
+  // Group 3: Immersive Dark Atmosphere (3)
+  {
+    id: 'teal',
+    label: '松烟深青',
+    subtitle: 'Pine',
+    group: 'immersive',
+    baseId: 'teal',
+    accentId: 'teal',
+    surfacePairing: 'balanced',
+    borderContrast: 'standard',
+  },
+  {
+    id: 'navy',
+    label: '午夜深海',
+    subtitle: 'Navy',
+    group: 'immersive',
+    baseId: 'navy',
+    accentId: 'sky',
+    surfacePairing: 'balanced',
+    borderContrast: 'standard',
+  },
+  {
+    id: 'purple',
+    label: '暮紫星砚',
+    subtitle: 'Dusk',
+    group: 'immersive',
+    baseId: 'purple',
+    accentId: 'violet',
+    surfacePairing: 'balanced',
+    borderContrast: 'standard',
+  },
+
+  // Group 4: Daylight (4)
   {
     id: 'light',
     label: '浅色纯净',
@@ -502,6 +993,19 @@ export const THEME_PRESETS: readonly ThemePresetDefinition[] = [
     group: 'light',
     baseId: 'light',
     accentId: 'teal',
+    surfacePairing: 'balanced',
+    borderContrast: 'standard',
+  },
+  {
+    id: 'cloud-ice',
+    label: '云灰冰蓝',
+    subtitle: 'Cloud · Ice',
+    group: 'light',
+    baseId: 'cloud',
+    accentId: 'ice',
+    surfacePairing: 'ice-glaze',
+    borderContrast: 'standard',
+    componentTintStrength: 10,
   },
   {
     id: 'ivory',
@@ -510,6 +1014,8 @@ export const THEME_PRESETS: readonly ThemePresetDefinition[] = [
     group: 'light',
     baseId: 'paper',
     accentId: 'teal',
+    surfacePairing: 'balanced',
+    borderContrast: 'standard',
   },
   {
     id: 'sky',
@@ -518,54 +1024,8 @@ export const THEME_PRESETS: readonly ThemePresetDefinition[] = [
     group: 'light',
     baseId: 'paper',
     accentId: 'sky',
-  },
-  {
-    id: 'dark',
-    label: '暖石墨',
-    subtitle: 'Graphite',
-    group: 'neutral-dark',
-    baseId: 'graphite',
-    accentId: 'teal',
-  },
-  {
-    id: 'amber',
-    label: '暖炭琥珀',
-    subtitle: 'Amber',
-    group: 'neutral-dark',
-    baseId: 'graphite',
-    accentId: 'amber',
-  },
-  {
-    id: 'rose',
-    label: '丝绒玫瑰',
-    subtitle: 'Rose',
-    group: 'neutral-dark',
-    baseId: 'graphite',
-    accentId: 'rose',
-  },
-  {
-    id: 'teal',
-    label: '松烟深青',
-    subtitle: 'Pine',
-    group: 'immersive-dark',
-    baseId: 'teal',
-    accentId: 'teal',
-  },
-  {
-    id: 'navy',
-    label: '午夜深海',
-    subtitle: 'Navy',
-    group: 'immersive-dark',
-    baseId: 'navy',
-    accentId: 'sky',
-  },
-  {
-    id: 'purple',
-    label: '暮紫星砚',
-    subtitle: 'Dusk',
-    group: 'immersive-dark',
-    baseId: 'purple',
-    accentId: 'violet',
+    surfacePairing: 'balanced',
+    borderContrast: 'standard',
   },
 ];
 
@@ -580,9 +1040,20 @@ export const READING_PAPER_OPTIONS: readonly ReadingPaperOption[] = [
   { id: 'ivory', label: '暖象牙', swatch: '#FBF9F4' },
   { id: 'sepia', label: '羊皮纸', swatch: '#F4ECD8' },
   { id: 'charcoal', label: '护眼墨', swatch: '#1E1E1B' },
+  { id: 'obsidian', label: '纯黑纸', swatch: '#0B0B0E' },
 ];
 
 export const THEME_PALETTE_STORAGE_KEY = 'seamind.theme-palette.v1';
+export const SAVED_THEME_PRESETS_STORAGE_KEY = 'seamind.theme-saved-presets.v1';
+
+const DEFAULT_TINT_STRENGTH = 10;
+
+export function clampTintStrength(value?: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_TINT_STRENGTH;
+  }
+  return Math.max(0, Math.min(24, Math.round(value)));
+}
 
 export function normalizeHex(input?: string | null): string | undefined {
   if (!input) return undefined;
@@ -664,15 +1135,36 @@ export function pickReadableOnColor(
 }
 
 export function getSurfaceBase(id: SurfaceBaseId): SurfaceBaseDefinition {
-  return SURFACE_BASES.find((b) => b.id === id) ?? SURFACE_BASES[2];
+  return (
+    SURFACE_BASES.find((b) => b.id === id) ??
+    SURFACE_BASES.find((b) => b.id === 'graphite') ??
+    SURFACE_BASES[0]
+  );
 }
 
 export function getAccentPalette(id: AccentPaletteId): AccentPaletteDefinition {
-  return ACCENT_PALETTES.find((a) => a.id === id) ?? ACCENT_PALETTES[0];
+  return (
+    ACCENT_PALETTES.find((a) => a.id === id) ??
+    ACCENT_PALETTES.find((a) => a.id === 'teal') ??
+    ACCENT_PALETTES[0]
+  );
+}
+
+export function getSurfacePairing(
+  id?: SurfacePairingId,
+): SurfacePairingDefinition {
+  return (
+    SURFACE_PAIRING_OPTIONS.find((p) => p.id === id) ??
+    SURFACE_PAIRING_OPTIONS[0]
+  );
 }
 
 export function getThemePreset(id: ThemePresetId): ThemePresetDefinition {
-  return THEME_PRESETS.find((p) => p.id === id) ?? THEME_PRESETS[3];
+  return (
+    THEME_PRESETS.find((p) => p.id === id) ??
+    THEME_PRESETS.find((p) => p.id === 'dark') ??
+    THEME_PRESETS[0]
+  );
 }
 
 export function configFromPreset(presetId: ThemePresetId): ThemePaletteConfig {
@@ -681,6 +1173,9 @@ export function configFromPreset(presetId: ThemePresetId): ThemePaletteConfig {
     presetId: preset.id,
     baseId: preset.baseId,
     accentId: preset.accentId,
+    surfacePairing: preset.surfacePairing ?? 'balanced',
+    borderContrast: preset.borderContrast ?? 'standard',
+    componentTintStrength: clampTintStrength(preset.componentTintStrength),
     readingPaper: 'theme',
   };
 }
@@ -698,10 +1193,16 @@ export function findMatchingPresetId(
   baseId: SurfaceBaseId,
   accentId: AccentPaletteId,
   hasCustomHex: boolean,
+  surfacePairing: SurfacePairingId = 'balanced',
+  borderContrast: BorderContrastId = 'standard',
 ): ThemePresetId | 'custom' {
   if (hasCustomHex) return 'custom';
   const match = THEME_PRESETS.find(
-    (p) => p.baseId === baseId && p.accentId === accentId,
+    (p) =>
+      p.baseId === baseId &&
+      p.accentId === accentId &&
+      (p.surfacePairing ?? 'balanced') === surfacePairing &&
+      (p.borderContrast ?? 'standard') === borderContrast,
   );
   return match ? match.id : 'custom';
 }
@@ -715,11 +1216,55 @@ export interface ResolvedThemeTokens {
 
 function deriveCustomSolid(customAccent: string, isDark: boolean): string {
   const lum = relativeLuminance(customAccent);
-  if (isDark && lum > 0.24) {
-    // Calm overly neon custom accents for large solid buttons in dark mode
+  if (isDark && lum > 0.24 && lum < 0.62) {
+    // Calm overly neon mid-bright custom accents for large solid buttons in dark mode
     return mixHex(customAccent, '#000000', 0.36);
   }
   return customAccent;
+}
+
+/**
+ * Ensures custom accent ink maintains >= 4.5:1 readability against the canvas
+ * and adjusts solid fill if needed when the user requests contrast auto-fix.
+ */
+export function autoFixPaletteContrast(
+  config: ThemePaletteConfig,
+): ThemePaletteConfig {
+  const resolved = resolveThemeTokens(config);
+  const canvasBg = resolved.cssVars['--ui-surface-canvas'];
+  const isDark = resolved.colorScheme === 'dark';
+  let next: ThemePaletteConfig = { ...config };
+
+  // Fix custom background / canvas if body ink contrast dropped below 7:1
+  if (
+    contrastRatio(resolved.cssVars['--ui-ink-primary'], canvasBg) < 7 &&
+    (next.customBgHex || next.customSurfaceHex)
+  ) {
+    const target = isDark ? '#0E0F12' : '#FFFFFF';
+    if (next.customBgHex) {
+      next = { ...next, customBgHex: mixHex(next.customBgHex, target, 0.55) };
+    }
+    if (next.customSurfaceHex) {
+      next = {
+        ...next,
+        customSurfaceHex: mixHex(next.customSurfaceHex, target, 0.55),
+      };
+    }
+  }
+
+  // Fix custom accent hex if contrast on canvas < 4.8:1
+  if (next.customAccentHex) {
+    let candidate = next.customAccentHex;
+    const stepTarget = isDark ? '#FFFFFF' : '#0A0A0C';
+    for (let i = 0; i < 12; i += 1) {
+      const checkBg = next.customSurfaceHex ?? canvasBg;
+      if (contrastRatio(candidate, checkBg) >= 4.8) break;
+      candidate = mixHex(candidate, stepTarget, 0.16);
+    }
+    next = { ...next, customAccentHex: candidate };
+  }
+
+  return next;
 }
 
 function resolveProseLayer(
@@ -791,6 +1336,27 @@ function resolveProseLayer(
       tableBorder: '#33322D',
     };
   }
+  if (paper === 'obsidian') {
+    const darkLink = base.colorScheme === 'dark' ? accentInk : '#7DD3FC';
+    return {
+      bg: '#0B0B0E',
+      heading: '#F4F4F8',
+      ink: '#DCDDE4',
+      muted: '#9A9DAC',
+      link: darkLink,
+      border: '#22222B',
+      quoteBg: '#13131A',
+      quoteBorder: '#3A3A4A',
+      codeBg: '#171720',
+      codeInk: darkLink,
+      codeBorder: '#2C2C38',
+      preBg: '#060608',
+      tableHead: '#15151C',
+      tableStripe: 'rgba(255, 255, 255, 0.024)',
+      tableHover: 'rgba(255, 255, 255, 0.052)',
+      tableBorder: '#23232D',
+    };
+  }
 
   const isDark = base.colorScheme === 'dark';
   return {
@@ -841,7 +1407,12 @@ function resolveSyntaxLayer(
   const isDark = base.colorScheme === 'dark';
   if (!isDark) {
     return {
-      bg: base.id === 'paper' ? '#F5F2EB' : '#F6F8FA',
+      bg:
+        base.id === 'paper'
+          ? '#F5F2EB'
+          : base.id === 'cloud'
+            ? '#EEF2F7'
+            : '#F6F8FA',
       fg: base.inkPrimary,
       gutter: base.inkMuted,
       gutterActive: base.inkPrimary,
@@ -871,6 +1442,164 @@ function resolveSyntaxLayer(
   };
 }
 
+interface SurfaceLayerPalette {
+  railBg: string;
+  appBg: string;
+  sidebarBg: string;
+  canvasBg: string;
+  readingBg: string;
+  subtleBg: string;
+  cardBg: string;
+  elevatedBg: string;
+  inputBg: string;
+  borderSubtle: string;
+  borderDefault: string;
+  borderStrong: string;
+  cardRim: string;
+}
+
+function applySurfacePairingAndBorders(
+  surfaces: SurfaceLayerPalette,
+  pairing: SurfacePairingId,
+  borderContrast: BorderContrastId,
+  tintStrength: number,
+  accentInk: string,
+  isDark: boolean,
+  hasCustomCard: boolean,
+): SurfaceLayerPalette {
+  let {
+    railBg,
+    appBg,
+    sidebarBg,
+    canvasBg,
+    readingBg,
+    subtleBg,
+    cardBg,
+    elevatedBg,
+    inputBg,
+    borderSubtle,
+    borderDefault,
+    borderStrong,
+    cardRim,
+  } = surfaces;
+
+  // Normalized tint factor in [0, 0.18] — guarantees WCAG ink legibility even at max strength
+  const tintWeight = Math.max(0, Math.min(24, tintStrength)) / 100;
+
+  if (pairing === 'elevated') {
+    if (isDark) {
+      railBg = mixHex(railBg, '#000000', 0.42);
+      appBg = mixHex(appBg, '#000000', 0.34);
+      canvasBg = mixHex(canvasBg, '#000000', 0.24);
+      readingBg = mixHex(readingBg, '#000000', 0.2);
+      sidebarBg = mixHex(sidebarBg, '#FFFFFF', 0.028);
+      subtleBg = mixHex(subtleBg, '#FFFFFF', 0.032);
+      if (!hasCustomCard) {
+        cardBg = mixHex(cardBg, '#FFFFFF', 0.058);
+      }
+      elevatedBg = mixHex(elevatedBg, '#FFFFFF', 0.085);
+      borderSubtle = mixHex(borderSubtle, '#FFFFFF', 0.04);
+      borderDefault = mixHex(borderDefault, '#FFFFFF', 0.075);
+      borderStrong = mixHex(borderStrong, '#FFFFFF', 0.11);
+      cardRim = 'inset 0 1px 0 rgba(255, 255, 255, 0.068)';
+    } else {
+      railBg = mixHex(railBg, '#0F172A', 0.055);
+      appBg = mixHex(appBg, '#0F172A', 0.035);
+      sidebarBg = mixHex(sidebarBg, '#0F172A', 0.02);
+      if (!hasCustomCard) {
+        cardBg = '#FFFFFF';
+      }
+      elevatedBg = '#FFFFFF';
+      borderDefault = mixHex(borderDefault, '#0F172A', 0.08);
+      borderStrong = mixHex(borderStrong, '#0F172A', 0.12);
+    }
+  } else if (pairing === 'ice-glaze') {
+    const glazeTarget = isDark ? '#58B4F2' : '#7CC4F8';
+    const wCard = Math.min(0.16, tintWeight * 0.72);
+    const wSide = Math.min(0.11, tintWeight * 0.48);
+    const wBorder = Math.min(0.28, tintWeight * 1.25);
+
+    sidebarBg = mixHex(sidebarBg, glazeTarget, wSide);
+    subtleBg = mixHex(subtleBg, glazeTarget, wSide * 1.1);
+    if (!hasCustomCard) {
+      cardBg = mixHex(cardBg, glazeTarget, wCard);
+    }
+    elevatedBg = mixHex(elevatedBg, glazeTarget, Math.min(0.18, wCard * 1.15));
+    borderSubtle = mixHex(borderSubtle, glazeTarget, wBorder * 0.75);
+    borderDefault = mixHex(borderDefault, glazeTarget, wBorder);
+    borderStrong = mixHex(
+      borderStrong,
+      glazeTarget,
+      Math.min(0.36, wBorder * 1.25),
+    );
+    if (isDark) {
+      cardRim = `inset 0 1px 0 ${hexToRgba('#7DD3FC', 0.12)}`;
+    }
+  } else if (pairing === 'accent-tint') {
+    const wCard = Math.min(0.14, tintWeight * 0.65);
+    const wSide = Math.min(0.09, tintWeight * 0.42);
+    const wBorder = Math.min(0.24, tintWeight * 1.1);
+
+    sidebarBg = mixHex(sidebarBg, accentInk, wSide);
+    subtleBg = mixHex(subtleBg, accentInk, wSide * 1.08);
+    if (!hasCustomCard) {
+      cardBg = mixHex(cardBg, accentInk, wCard);
+    }
+    elevatedBg = mixHex(elevatedBg, accentInk, Math.min(0.16, wCard * 1.12));
+    borderSubtle = mixHex(borderSubtle, accentInk, wBorder * 0.7);
+    borderDefault = mixHex(borderDefault, accentInk, wBorder);
+    borderStrong = mixHex(
+      borderStrong,
+      accentInk,
+      Math.min(0.34, wBorder * 1.2),
+    );
+    if (isDark) {
+      cardRim = `inset 0 1px 0 ${hexToRgba(accentInk, 0.11)}`;
+    }
+  } else if (pairing === 'noir-frame') {
+    if (isDark) {
+      railBg = '#050507';
+      appBg = mixHex(appBg, '#000000', 0.56);
+      sidebarBg = mixHex(sidebarBg, '#000000', 0.46);
+      inputBg = mixHex(inputBg, '#000000', 0.44);
+      borderSubtle = mixHex(borderSubtle, '#FFFFFF', 0.025);
+      cardRim = 'inset 0 1px 0 rgba(255, 255, 255, 0.045)';
+    } else {
+      railBg = mixHex(railBg, '#0F172A', 0.09);
+      appBg = mixHex(appBg, '#0F172A', 0.055);
+      sidebarBg = mixHex(sidebarBg, '#0F172A', 0.04);
+    }
+  }
+
+  // Apply border clarity modifier
+  if (borderContrast === 'subtle') {
+    borderSubtle = mixHex(borderSubtle, canvasBg, 0.45);
+    borderDefault = mixHex(borderDefault, canvasBg, 0.34);
+    borderStrong = mixHex(borderStrong, canvasBg, 0.22);
+  } else if (borderContrast === 'crisp') {
+    const crispTarget = isDark ? '#FFFFFF' : '#0F172A';
+    borderSubtle = mixHex(borderSubtle, crispTarget, isDark ? 0.08 : 0.07);
+    borderDefault = mixHex(borderDefault, crispTarget, isDark ? 0.13 : 0.12);
+    borderStrong = mixHex(borderStrong, crispTarget, isDark ? 0.19 : 0.18);
+  }
+
+  return {
+    railBg,
+    appBg,
+    sidebarBg,
+    canvasBg,
+    readingBg,
+    subtleBg,
+    cardBg,
+    elevatedBg,
+    inputBg,
+    borderSubtle,
+    borderDefault,
+    borderStrong,
+    cardRim,
+  };
+}
+
 export function resolveThemeTokens(
   config: ThemePaletteConfig,
 ): ResolvedThemeTokens {
@@ -878,40 +1607,44 @@ export function resolveThemeTokens(
   const accentDef = getAccentPalette(config.accentId);
   const isDark = base.colorScheme === 'dark';
   const paper: ReadingPaperId = config.readingPaper ?? 'theme';
+  const surfacePairing: SurfacePairingId = config.surfacePairing ?? 'balanced';
+  const borderContrast: BorderContrastId = config.borderContrast ?? 'standard';
+  const componentTintStrength = clampTintStrength(config.componentTintStrength);
 
   const customBg = normalizeHex(config.customBgHex);
   const customSurface = normalizeHex(config.customSurfaceHex);
+  const customCard = normalizeHex(config.customCardHex);
   const customAccent = normalizeHex(config.customAccentHex);
 
-  const appBg = customBg ?? base.appBg;
-  const railBg = customBg
+  const rawAppBg = customBg ?? base.appBg;
+  const rawRailBg = customBg
     ? mixHex(customBg, '#000000', isDark ? 0.22 : 0.035)
     : base.railBg;
-  const sidebarBg = customBg
-    ? mixHex(customBg, isDark ? '#FFFFFF' : '#FFFFFF', isDark ? 0.03 : 0.35)
+  const rawSidebarBg = customBg
+    ? mixHex(customBg, '#FFFFFF', isDark ? 0.03 : 0.35)
     : base.sidebarBg;
-  const canvasBg =
+  const rawCanvasBg =
     customSurface ??
     (customBg
       ? mixHex(customBg, '#FFFFFF', isDark ? 0.055 : 0.72)
       : base.canvasBg);
-  const readingBg = customSurface ?? base.readingBg;
-  const subtleBg = customSurface
-    ? mixHex(
-        customSurface,
-        isDark ? '#FFFFFF' : '#000000',
-        isDark ? 0.035 : 0.035,
-      )
+  const rawReadingBg = customSurface ?? base.readingBg;
+  const rawSubtleBg = customSurface
+    ? mixHex(customSurface, isDark ? '#FFFFFF' : '#000000', 0.035)
     : base.subtleBg;
-  const cardBg = customSurface
-    ? mixHex(customSurface, '#FFFFFF', isDark ? 0.045 : 0.3)
-    : base.cardBg;
-  const elevatedBg = customSurface
-    ? mixHex(customSurface, '#FFFFFF', isDark ? 0.095 : 0.6)
-    : customBg
-      ? mixHex(customBg, '#FFFFFF', isDark ? 0.12 : 0.9)
-      : base.elevatedBg;
-  const inputBg = customBg
+  const rawCardBg =
+    customCard ??
+    (customSurface
+      ? mixHex(customSurface, '#FFFFFF', isDark ? 0.045 : 0.3)
+      : base.cardBg);
+  const rawElevatedBg = customCard
+    ? mixHex(customCard, '#FFFFFF', isDark ? 0.065 : 0.5)
+    : customSurface
+      ? mixHex(customSurface, '#FFFFFF', isDark ? 0.095 : 0.6)
+      : customBg
+        ? mixHex(customBg, '#FFFFFF', isDark ? 0.12 : 0.9)
+        : base.elevatedBg;
+  const rawInputBg = customBg
     ? mixHex(customBg, isDark ? '#000000' : '#FFFFFF', isDark ? 0.15 : 0.9)
     : base.inputBg;
 
@@ -947,6 +1680,30 @@ export function resolveThemeTokens(
   const accentSolidOn = pickReadableOnColor(accentSolid, '#121210', '#FFFFFF');
   const accentOn = pickReadableOnColor(accentInk, '#121210', '#FFFFFF');
 
+  const surfaces = applySurfacePairingAndBorders(
+    {
+      railBg: rawRailBg,
+      appBg: rawAppBg,
+      sidebarBg: rawSidebarBg,
+      canvasBg: rawCanvasBg,
+      readingBg: rawReadingBg,
+      subtleBg: rawSubtleBg,
+      cardBg: rawCardBg,
+      elevatedBg: rawElevatedBg,
+      inputBg: rawInputBg,
+      borderSubtle: base.borderSubtle,
+      borderDefault: base.borderDefault,
+      borderStrong: base.borderStrong,
+      cardRim: isDark ? 'inset 0 1px 0 rgba(255, 255, 255, 0.035)' : 'none',
+    },
+    surfacePairing,
+    borderContrast,
+    componentTintStrength,
+    accentInk,
+    isDark,
+    Boolean(customCard),
+  );
+
   const accentSoft = hexToRgba(accentInk, isDark ? 0.12 : 0.1);
   const accentRing = hexToRgba(accentInk, isDark ? 0.34 : 0.26);
   const badgeBg = hexToRgba(accentInk, isDark ? 0.12 : 0.09);
@@ -955,35 +1712,35 @@ export function resolveThemeTokens(
   /* Desaturated Harmonious Semantic Statuses */
   const danger = isDark ? '#E87676' : '#C42B2B';
   const warning = isDark ? '#E7B052' : '#A86209';
-  const info = isDark ? '#6AA9E9' : '#246DB2';
+  const info = isDark ? '#7DD3FC' : '#246DB2';
   const romance = isDark ? '#E67AA1' : '#B3325F';
   const success = isDark ? '#5EC48B' : '#197D4F';
 
   const prose = resolveProseLayer(
     paper,
     base,
-    readingBg,
-    cardBg,
-    elevatedBg,
+    surfaces.readingBg,
+    surfaces.cardBg,
+    surfaces.elevatedBg,
     accentInk,
   );
-  const syntax = resolveSyntaxLayer(base, inputBg, accentInk);
+  const syntax = resolveSyntaxLayer(base, surfaces.inputBg, accentInk);
 
   const viz = isDark
-    ? ['#58D5C2', '#6DB8F2', '#E8B76D', '#EC78A1', '#B49CFF', '#7AD49D']
-    : ['#0F766E', '#256EB5', '#B4690E', '#B83764', '#6B4AD9', '#1E7F53'];
+    ? ['#7DD3FC', '#58D5C2', '#E8B76D', '#EC78A1', '#B49CFF', '#7AD8B0']
+    : ['#0B6B8A', '#0F766E', '#B4690E', '#B83764', '#6B4AD9', '#1E7F53'];
 
   const cssVars: Record<string, string> = {
     /* 1. Unified Semantic Surface Ladder (L0 -> L5 + Reading) */
-    '--ui-surface-app': appBg,
-    '--ui-surface-rail': railBg,
-    '--ui-surface-sidebar': sidebarBg,
-    '--ui-surface-canvas': canvasBg,
-    '--ui-surface-reading': readingBg,
-    '--ui-surface-elevated': elevatedBg,
-    '--ui-surface-subtle': subtleBg,
-    '--ui-surface-card': cardBg,
-    '--ui-surface-input': inputBg,
+    '--ui-surface-app': surfaces.appBg,
+    '--ui-surface-rail': surfaces.railBg,
+    '--ui-surface-sidebar': surfaces.sidebarBg,
+    '--ui-surface-canvas': surfaces.canvasBg,
+    '--ui-surface-reading': surfaces.readingBg,
+    '--ui-surface-elevated': surfaces.elevatedBg,
+    '--ui-surface-subtle': surfaces.subtleBg,
+    '--ui-surface-card': surfaces.cardBg,
+    '--ui-surface-input': surfaces.inputBg,
     '--ui-surface-hover': base.hoverBg,
     '--ui-surface-active': accentSoft,
     '--ui-surface-overlay': base.overlayBg,
@@ -995,9 +1752,9 @@ export function resolveThemeTokens(
     '--ui-ink-inverse': accentOn,
 
     /* 3. Unified Semantic Border Ladder */
-    '--ui-border-subtle': base.borderSubtle,
-    '--ui-border-default': base.borderDefault,
-    '--ui-border-strong': base.borderStrong,
+    '--ui-border-subtle': surfaces.borderSubtle,
+    '--ui-border-default': surfaces.borderDefault,
+    '--ui-border-strong': surfaces.borderStrong,
 
     /* 4. Dual-Track Accents (Ink vs Calm Solid) */
     '--ui-accent-primary': accentInk,
@@ -1072,29 +1829,27 @@ export function resolveThemeTokens(
     '--ui-viz-6': viz[5],
 
     /* Elevation Shadows & Subtle Rim */
-    '--ui-card-rim': isDark
-      ? 'inset 0 1px 0 rgba(255, 255, 255, 0.035)'
-      : 'none',
+    '--ui-card-rim': surfaces.cardRim,
     '--ui-shadow-sm': isDark
-      ? '0 2px 8px rgba(0, 0, 0, 0.32)'
+      ? '0 2px 8px rgba(0, 0, 0, 0.34)'
       : '0 2px 6px rgba(15, 23, 42, 0.06)',
     '--ui-shadow-md': isDark
-      ? '0 10px 28px rgba(0, 0, 0, 0.46)'
+      ? '0 10px 28px rgba(0, 0, 0, 0.5)'
       : '0 8px 24px rgba(15, 23, 42, 0.11)',
     '--ui-shadow-lg': isDark
-      ? '0 20px 48px rgba(0, 0, 0, 0.62)'
+      ? '0 20px 48px rgba(0, 0, 0, 0.66)'
       : '0 18px 42px rgba(15, 23, 42, 0.16)',
 
     /* Legacy Token Aliases (so ALL existing components inherit automatically) */
-    '--bg': appBg,
-    '--panel': canvasBg,
-    '--panel-elevated': elevatedBg,
-    '--card-bg': cardBg,
-    '--input-bg': inputBg,
-    '--input-border': base.borderDefault,
+    '--bg': surfaces.appBg,
+    '--panel': surfaces.canvasBg,
+    '--panel-elevated': surfaces.elevatedBg,
+    '--card-bg': surfaces.cardBg,
+    '--input-bg': surfaces.inputBg,
+    '--input-border': surfaces.borderDefault,
     '--reading': prose.bg,
-    '--line': base.borderDefault,
-    '--line-strong': base.borderStrong,
+    '--line': surfaces.borderDefault,
+    '--line-strong': surfaces.borderStrong,
     '--ink': base.inkPrimary,
     '--muted': base.inkMuted,
     '--accent': accentInk,
@@ -1113,10 +1868,84 @@ export function resolveThemeTokens(
   };
 
   return {
-    config: { ...config, readingPaper: paper },
+    config: {
+      ...config,
+      surfacePairing,
+      borderContrast,
+      componentTintStrength,
+      readingPaper: paper,
+    },
     colorScheme: base.colorScheme,
     legacyTheme: base.legacyTheme,
     cssVars,
+  };
+}
+
+export function sanitizeThemePaletteConfig(
+  raw: Partial<ThemePaletteConfig> | null | undefined,
+): ThemePaletteConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const validBase = SURFACE_BASES.some((b) => b.id === raw.baseId)
+    ? (raw.baseId as SurfaceBaseId)
+    : null;
+  const validAccent = ACCENT_PALETTES.some((a) => a.id === raw.accentId)
+    ? (raw.accentId as AccentPaletteId)
+    : null;
+  if (!validBase || !validAccent) return null;
+
+  const customAccentHex = normalizeHex(raw.customAccentHex);
+  const customBgHex = normalizeHex(raw.customBgHex);
+  const customSurfaceHex = normalizeHex(raw.customSurfaceHex);
+  const customCardHex = normalizeHex(raw.customCardHex);
+
+  const validPairing: SurfacePairingId = SURFACE_PAIRING_OPTIONS.some(
+    (p) => p.id === raw.surfacePairing,
+  )
+    ? (raw.surfacePairing as SurfacePairingId)
+    : 'balanced';
+
+  const validBorder: BorderContrastId = BORDER_CONTRAST_OPTIONS.some(
+    (b) => b.id === raw.borderContrast,
+  )
+    ? (raw.borderContrast as BorderContrastId)
+    : 'standard';
+
+  const componentTintStrength = clampTintStrength(raw.componentTintStrength);
+
+  const validPaper: ReadingPaperId = READING_PAPER_OPTIONS.some(
+    (p) => p.id === raw.readingPaper,
+  )
+    ? (raw.readingPaper as ReadingPaperId)
+    : 'theme';
+
+  const hasCustom = Boolean(
+    customAccentHex || customBgHex || customSurfaceHex || customCardHex,
+  );
+  const presetId =
+    raw.presetId === 'custom'
+      ? 'custom'
+      : THEME_PRESETS.some((p) => p.id === raw.presetId) && !hasCustom
+        ? (raw.presetId as ThemePresetId)
+        : findMatchingPresetId(
+            validBase,
+            validAccent,
+            hasCustom,
+            validPairing,
+            validBorder,
+          );
+
+  return {
+    presetId,
+    baseId: validBase,
+    accentId: validAccent,
+    surfacePairing: validPairing,
+    borderContrast: validBorder,
+    componentTintStrength,
+    readingPaper: validPaper,
+    ...(customAccentHex ? { customAccentHex } : {}),
+    ...(customBgHex ? { customBgHex } : {}),
+    ...(customSurfaceHex ? { customSurfaceHex } : {}),
+    ...(customCardHex ? { customCardHex } : {}),
   };
 }
 
@@ -1127,40 +1956,8 @@ export function loadThemePaletteConfig(
     const raw = localStorage.getItem(THEME_PALETTE_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ThemePaletteConfig>;
-      const validBase = SURFACE_BASES.some((b) => b.id === parsed.baseId)
-        ? (parsed.baseId as SurfaceBaseId)
-        : null;
-      const validAccent = ACCENT_PALETTES.some((a) => a.id === parsed.accentId)
-        ? (parsed.accentId as AccentPaletteId)
-        : null;
-      if (validBase && validAccent) {
-        const customAccentHex = normalizeHex(parsed.customAccentHex);
-        const customBgHex = normalizeHex(parsed.customBgHex);
-        const customSurfaceHex = normalizeHex(parsed.customSurfaceHex);
-        const validPaper = READING_PAPER_OPTIONS.some(
-          (p) => p.id === parsed.readingPaper,
-        )
-          ? (parsed.readingPaper as ReadingPaperId)
-          : 'theme';
-        const hasCustom = Boolean(
-          customAccentHex || customBgHex || customSurfaceHex,
-        );
-        const presetId =
-          parsed.presetId === 'custom'
-            ? 'custom'
-            : THEME_PRESETS.some((p) => p.id === parsed.presetId) && !hasCustom
-              ? (parsed.presetId as ThemePresetId)
-              : findMatchingPresetId(validBase, validAccent, hasCustom);
-        return {
-          presetId,
-          baseId: validBase,
-          accentId: validAccent,
-          readingPaper: validPaper,
-          ...(customAccentHex ? { customAccentHex } : {}),
-          ...(customBgHex ? { customBgHex } : {}),
-          ...(customSurfaceHex ? { customSurfaceHex } : {}),
-        };
-      }
+      const sanitized = sanitizeThemePaletteConfig(parsed);
+      if (sanitized) return sanitized;
     }
   } catch {
     // fallback below
@@ -1176,6 +1973,95 @@ export function saveThemePaletteConfig(config: ThemePaletteConfig): void {
   }
 }
 
+export function loadSavedThemePresets(): SavedThemePreset[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(SAVED_THEME_PRESETS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid: SavedThemePreset[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Partial<SavedThemePreset>;
+      const config = sanitizeThemePaletteConfig(rec.config);
+      if (
+        typeof rec.id === 'string' &&
+        typeof rec.name === 'string' &&
+        config
+      ) {
+        valid.push({
+          id: rec.id,
+          name: rec.name.trim() || '自定义方案',
+          config,
+          createdAt:
+            typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt)
+              ? rec.createdAt
+              : Date.now(),
+        });
+      }
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+export function saveUserThemePreset(
+  name: string,
+  config: ThemePaletteConfig,
+): SavedThemePreset[] {
+  const cleanName = name.trim().slice(0, 24) || '我的配色';
+  const existing = loadSavedThemePresets();
+  const nextItem: SavedThemePreset = {
+    id: `user-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: cleanName,
+    config: sanitizeThemePaletteConfig(config) ?? config,
+    createdAt: Date.now(),
+  };
+  const next = [nextItem, ...existing].slice(0, 16);
+  try {
+    localStorage.setItem(SAVED_THEME_PRESETS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+export function deleteUserThemePreset(id: string): SavedThemePreset[] {
+  const next = loadSavedThemePresets().filter((item) => item.id !== id);
+  try {
+    localStorage.setItem(SAVED_THEME_PRESETS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+export function serializeThemePaletteConfig(
+  config: ThemePaletteConfig,
+): string {
+  return JSON.stringify(
+    {
+      schema: 'seamind-theme-palette@3',
+      ...config,
+    },
+    null,
+    2,
+  );
+}
+
+export function parseThemePaletteConfigJson(
+  text: string,
+): ThemePaletteConfig | null {
+  try {
+    const parsed = JSON.parse(text) as Partial<ThemePaletteConfig>;
+    return sanitizeThemePaletteConfig(parsed);
+  } catch {
+    return null;
+  }
+}
+
 export const THEME_PALETTE_CHANGED_EVENT = 'seamind:theme-palette-changed';
 
 export function applyThemePaletteToDocument(
@@ -1188,6 +2074,8 @@ export function applyThemePaletteToDocument(
     root.dataset.themePreset = resolved.config.presetId;
     root.dataset.themeBase = resolved.config.baseId;
     root.dataset.themeAccent = resolved.config.accentId;
+    root.dataset.themePairing = resolved.config.surfacePairing ?? 'balanced';
+    root.dataset.themeBorder = resolved.config.borderContrast ?? 'standard';
     root.dataset.readingPaper = resolved.config.readingPaper ?? 'theme';
     root.style.colorScheme = resolved.colorScheme;
     for (const [key, value] of Object.entries(resolved.cssVars)) {

@@ -47,6 +47,7 @@ export interface DualPdfResult {
 
 const LOCAL_PAGE_PREFIX = 'seamind:paper-trans:v1:';
 const LOCAL_SELECTION_PREFIX = 'seamind:paper-sel-trans:v1:';
+const MAX_LOCAL_SELECTION_CACHE_ENTRIES = 80;
 const MEMORY_SELECTION_CACHE = new Map<string, PaperSelectionTranslation>();
 
 function pageFallbackKey(pdfSha256: string, pageNumber: number): string {
@@ -116,6 +117,39 @@ export function getCachedSelectionTranslation(
   }
 }
 
+export function pruneLocalSelectionTranslationCache(
+  maxEntries = MAX_LOCAL_SELECTION_CACHE_ENTRIES,
+): { removedKeys: number; reclaimedBytes: number } {
+  if (typeof localStorage === 'undefined') {
+    return { removedKeys: 0, reclaimedBytes: 0 };
+  }
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(LOCAL_SELECTION_PREFIX)) {
+        keys.push(k);
+      }
+    }
+    if (keys.length <= maxEntries) {
+      return { removedKeys: 0, reclaimedBytes: 0 };
+    }
+    const overflowCount = keys.length - Math.max(0, maxEntries);
+    let removedKeys = 0;
+    let reclaimedBytes = 0;
+    for (let i = 0; i < overflowCount; i += 1) {
+      const targetKey = keys[i];
+      const raw = localStorage.getItem(targetKey);
+      localStorage.removeItem(targetKey);
+      removedKeys += 1;
+      reclaimedBytes += (raw?.length ?? 0) * 2 + targetKey.length * 2;
+    }
+    return { removedKeys, reclaimedBytes };
+  } catch {
+    return { removedKeys: 0, reclaimedBytes: 0 };
+  }
+}
+
 export function setCachedSelectionTranslation(
   pdfSha256: string,
   mode: string,
@@ -129,6 +163,7 @@ export function setCachedSelectionTranslation(
   }
   MEMORY_SELECTION_CACHE.set(key, result);
   try {
+    pruneLocalSelectionTranslationCache(MAX_LOCAL_SELECTION_CACHE_ENTRIES - 1);
     localStorage.setItem(key, JSON.stringify(result));
   } catch {
     // Ignore quota errors

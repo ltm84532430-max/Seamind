@@ -6,6 +6,11 @@ import {
   type CodeLogicGraphScope,
   type CodeLogicOwnerKind,
 } from '../domain/types';
+import {
+  getCachedCodeLabLogicGraphs,
+  isCodeLabIdbActive,
+  setCachedCodeLabLogicGraphs,
+} from '../../codelab-storage-engine';
 
 /* ==========================================================================
    Code Logic Graph — Scoped Foreign-Key Sidecar Store & Cascade Lifecycle
@@ -47,6 +52,9 @@ function emitStoreChange(detail: LogicGraphStoreChangeDetail): void {
 }
 
 export function loadAllLogicGraphs(): StoredGraphMap {
+  if (isCodeLabIdbActive()) {
+    return getCachedCodeLabLogicGraphs() ?? {};
+  }
   if (typeof localStorage === 'undefined') return {};
   try {
     const raw = localStorage.getItem(CODELAB_LOGIC_GRAPH_STORAGE_KEY);
@@ -62,6 +70,9 @@ export function loadAllLogicGraphs(): StoredGraphMap {
 }
 
 function writeAllLogicGraphs(map: StoredGraphMap): boolean {
+  if (isCodeLabIdbActive()) {
+    return setCachedCodeLabLogicGraphs(map);
+  }
   if (typeof localStorage === 'undefined') return false;
   try {
     localStorage.setItem(CODELAB_LOGIC_GRAPH_STORAGE_KEY, JSON.stringify(map));

@@ -1904,9 +1904,10 @@
 
 /* Sculpted EPUB & PDF Book Cards (Clean Focused Gallery — Right-Click Context Menu) */
 .app-frame > .app-shell[data-theme] .ebook-shelf-grid .ebook-book-card {
-  grid-template-rows: minmax(0, 1fr);
-  padding: var(--shelf-card-pad, 9px);
-  border-radius: var(--shelf-card-radius, 16px);
+  grid-template-rows: auto;
+  align-self: stretch;
+  padding: var(--shelf-card-pad, 8px);
+  border-radius: var(--shelf-card-radius, 14px);
   border: 1px solid var(--eb-card-border);
   background: var(--eb-card-bg);
   box-shadow: var(--eb-card-shadow);
@@ -1959,6 +1960,7 @@
 .app-frame > .app-shell[data-theme] .ebook-shelf-grid .ebook-book-title {
   color: var(--ui-ink-primary);
   font-weight: 600;
+  margin-top: 2px;
 }
 
 .app-frame > .app-shell[data-theme] .ebook-shelf-grid .ebook-book-meta,

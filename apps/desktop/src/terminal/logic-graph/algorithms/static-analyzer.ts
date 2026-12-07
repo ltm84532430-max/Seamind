@@ -31,12 +31,12 @@ import { layoutLogicGraph } from './sugiyama-layout';
    ========================================================================== */
 
 const GROUP_PALETTE = [
-  '#2d7a5e',
-  '#3b7ea1',
-  '#4f66b8',
-  '#b87025',
-  '#7a5ca8',
-  '#1b8a85',
+  '#256f5b',
+  '#2b6a8c',
+  '#3f579a',
+  '#8f5d24',
+  '#67508f',
+  '#1b7678',
 ];
 
 function pickGroupColor(index: number): string {
@@ -509,6 +509,409 @@ function analyzeSqlCell(
   };
 }
 
+const PY_IGNORED_IDENTS = new Set([
+  'False',
+  'None',
+  'True',
+  'and',
+  'as',
+  'assert',
+  'async',
+  'await',
+  'break',
+  'class',
+  'continue',
+  'def',
+  'del',
+  'elif',
+  'else',
+  'except',
+  'finally',
+  'for',
+  'from',
+  'global',
+  'if',
+  'import',
+  'in',
+  'is',
+  'lambda',
+  'nonlocal',
+  'not',
+  'or',
+  'pass',
+  'raise',
+  'return',
+  'try',
+  'while',
+  'with',
+  'yield',
+  // Common builtins
+  'abs',
+  'all',
+  'any',
+  'bool',
+  'bytes',
+  'dict',
+  'dir',
+  'enumerate',
+  'filter',
+  'float',
+  'format',
+  'frozenset',
+  'getattr',
+  'globals',
+  'hasattr',
+  'hash',
+  'int',
+  'isinstance',
+  'iter',
+  'len',
+  'list',
+  'locals',
+  'map',
+  'max',
+  'min',
+  'next',
+  'object',
+  'open',
+  'pow',
+  'print',
+  'range',
+  'repr',
+  'reversed',
+  'round',
+  'set',
+  'setattr',
+  'slice',
+  'sorted',
+  'str',
+  'sum',
+  'super',
+  'tuple',
+  'type',
+  'vars',
+  'zip',
+  // Standard scientific/plotting module aliases & figure handles
+  'pd',
+  'np',
+  'plt',
+  'sns',
+  'px',
+  'go',
+  'mpl',
+  'sp',
+  'sm',
+  'os',
+  'sys',
+  're',
+  'math',
+  'json',
+  'time',
+  'datetime',
+  'pathlib',
+  'warnings',
+  'display',
+  'sm_load',
+  'sm_save',
+  'sm_sql',
+]);
+
+function stripPythonStringsAndComments(code: string): string {
+  return code
+    .replace(/([furbFURB]{0,2})(?:"""[\s\S]*?"""|'''[\s\S]*?''')/g, ' ')
+    .replace(
+      /([furbFURB]{0,2})(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')/g,
+      ' ',
+    )
+    .replace(/#[^\n]*/g, ' ');
+}
+
+function findTopLevelAssignIndex(stmt: string): number {
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < stmt.length; i += 1) {
+    const ch = stmt[i];
+    const prev = i > 0 ? stmt[i - 1] : '';
+    const next = i + 1 < stmt.length ? stmt[i + 1] : '';
+    if (!inDouble && ch === "'" && prev !== '\\') {
+      inSingle = !inSingle;
+      continue;
+    }
+    if (!inSingle && ch === '"' && prev !== '\\') {
+      inDouble = !inDouble;
+      continue;
+    }
+    if (inSingle || inDouble) continue;
+    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+    else if (ch === ')' || ch === ']' || ch === '}')
+      depth = Math.max(0, depth - 1);
+    else if (
+      depth === 0 &&
+      ch === '=' &&
+      next !== '=' &&
+      prev !== '=' &&
+      prev !== '!' &&
+      prev !== '<' &&
+      prev !== '>' &&
+      prev !== ':'
+    ) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+interface PythonAssignExtraction {
+  defs: string[];
+  mutatedTarget: string | null;
+  derivedCol: string | null;
+  rhs: string;
+}
+
+function extractPythonAssignment(stmt: string): PythonAssignExtraction | null {
+  const eqIdx = findTopLevelAssignIndex(stmt);
+  if (eqIdx <= 0) return null;
+  let lhsRaw = stmt.slice(0, eqIdx).trim();
+  const rhs = stmt.slice(eqIdx + 1).trim();
+  // Strip augmented assignment operator (+=, -=, *=, /=)
+  lhsRaw = lhsRaw.replace(/[+\-*/%@&|^]$/, '').trim();
+  if (!lhsRaw) return null;
+
+  // Subscript column assignment: e.g. world["历史人口"] = ...
+  const colMatch = /^([a-zA-Z_]\w*)\s*\[\s*['"]([^'"]+)['"]\s*\]$/.exec(lhsRaw);
+  if (colMatch) {
+    return {
+      defs: [],
+      mutatedTarget: colMatch[1],
+      derivedCol: colMatch[2],
+      rhs,
+    };
+  }
+  const dynSubMatch = /^([a-zA-Z_]\w*)\s*\[/.exec(lhsRaw);
+  if (dynSubMatch) {
+    return {
+      defs: [],
+      mutatedTarget: dynSubMatch[1],
+      derivedCol: null,
+      rhs,
+    };
+  }
+
+  // Tuple or simple assignment: v1950, v2023, v2100 = ...
+  const cleanedLhs = lhsRaw.replace(/[()[\]]/g, '');
+  const parts = cleanedLhs
+    .split(',')
+    .map((p) => p.split(':')[0].trim())
+    .filter((p) => /^[a-zA-Z_]\w*$/.test(p) && p !== '_');
+  if (parts.length === 0) return null;
+  return {
+    defs: dedupeStrings(parts),
+    mutatedTarget: null,
+    derivedCol: null,
+    rhs,
+  };
+}
+
+function extractPythonReferencedVars(
+  code: string,
+  exclude?: ReadonlySet<string>,
+): string[] {
+  const cleaned = stripPythonStringsAndComments(code);
+  // Remove attribute accesses (.query, .iloc, .plot) & keyword argument names (figsize=...)
+  const withoutAttrs = cleaned
+    .replace(/\.[a-zA-Z_]\w*/g, ' ')
+    .replace(/\b([a-zA-Z_]\w*)\s*=(?!=)/g, ' ');
+  const found: string[] = [];
+  const re = /\b([a-zA-Z_]\w*)\b/g;
+  let m: RegExpExecArray | null = null;
+  while ((m = re.exec(withoutAttrs)) !== null) {
+    const id = m[1];
+    if (PY_IGNORED_IDENTS.has(id) || exclude?.has(id)) continue;
+    found.push(id);
+  }
+  return dedupeStrings(found);
+}
+
+function extractDataFileDisplayName(code: string): string | null {
+  const m =
+    /\b(?:read_csv|read_parquet|read_excel|read_json|read_feather|read_pickle|read_sql|sm_sql|to_csv|to_parquet|to_excel|savefig)\s*\(\s*[rRbBfFuU]?['"]([^'"]+)['"]/.exec(
+      code,
+    );
+  if (!m?.[1]) return null;
+  const rawPath = m[1].trim();
+  const segments = rawPath.split(/[\\/]/).filter(Boolean);
+  return segments[segments.length - 1] ?? rawPath;
+}
+
+function isPythonBoilerplateStmt(typeName: string, slice: string): boolean {
+  if (
+    typeName === 'Comment' ||
+    typeName === 'ImportStatement' ||
+    typeName === 'ImportFromStatement'
+  ) {
+    return true;
+  }
+  const trimmed = slice.trim();
+  if (!trimmed) return true;
+  if (
+    /^(?:plt|mpl|matplotlib)\.rcParams\b/.test(trimmed) ||
+    /^pd\.(?:set_option|options)\b/.test(trimmed) ||
+    /^warnings\.filterwarnings\b/.test(trimmed) ||
+    /^sns\.set(?:_theme|_style|_context)?\s*\(/.test(trimmed) ||
+    /^np\.random\.seed\s*\(/.test(trimmed)
+  ) {
+    return true;
+  }
+  // Standalone docstring expression
+  if (
+    typeName === 'ExpressionStatement' &&
+    /^(?:"""[\s\S]*"""|'''[\s\S]*'''|"[^"\n]*"|'[^'\n]*')$/.test(trimmed)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+type PyTransformSubKind =
+  | 'feature_cols'
+  | 'filter_sort'
+  | 'combine_agg'
+  | 'metrics_model'
+  | 'general_proc';
+
+function classifyPyTransformSubKind(
+  code: string,
+  hasDerivedCol: boolean,
+): PyTransformSubKind {
+  if (hasDerivedCol) return 'feature_cols';
+  if (
+    /\b(?:concat|merge|join|groupby|pivot|pivot_table|melt|resample|agg|aggregate|rolling|ewm|stack|unstack)\s*\(/.test(
+      code,
+    )
+  ) {
+    return 'combine_agg';
+  }
+  if (
+    /\b(?:query|filter|dropna|drop|drop_duplicates|sort_values|sort_index|fillna|replace|rename|astype|reset_index|set_index)\s*\(/.test(
+      code,
+    )
+  ) {
+    return 'filter_sort';
+  }
+  if (
+    /\b(?:idxmax|idxmin|mean|median|std|var|sum|corr|cov|quantile|pct_change|diff|cumsum|cumprod|describe|fit|predict|transform|score|ols|ttest|cagr|sharpe|drawdown)\b/i.test(
+      code,
+    ) ||
+    /\.(?:iloc|loc)\s*\[/.test(code)
+  ) {
+    return 'metrics_model';
+  }
+  return 'general_proc';
+}
+
+function extractPlotOps(code: string): string[] {
+  const ops: string[] = [];
+  const re =
+    /\b(?:subplots|plot|fill_between|scatter|bar|barh|hist|boxplot|heatmap|axvline|axhline|annotate|imshow|contour|violinplot|lineplot|barplot|savefig|show)\b/g;
+  let m: RegExpExecArray | null = null;
+  while ((m = re.exec(code)) !== null) {
+    ops.push(m[0]);
+  }
+  return dedupeStrings(ops).slice(0, 5);
+}
+
+function isPureVisualizationCode(
+  code: string,
+  plotHandles: ReadonlySet<string>,
+): boolean {
+  const cleaned = stripPythonStringsAndComments(code);
+  if (
+    /\b(?:plt|sns|px|go)\.(?:subplots|figure|plot|bar|barh|hist|scatter|fill_between|axvline|axhline|annotate|title|xlabel|ylabel|legend|grid|tight_layout|show|savefig|heatmap|lineplot|barplot)\s*\(/.test(
+      cleaned,
+    )
+  ) {
+    return true;
+  }
+  for (const handle of plotHandles) {
+    if (
+      new RegExp(`\\b${handle}\\s*\\.\\s*[a-zA-Z_]\\w*\\s*\\(`).test(cleaned)
+    ) {
+      return true;
+    }
+  }
+  return /\.\s*plot\s*\(/.test(cleaned);
+}
+
+function summarizeTransformStage(
+  subKind: PyTransformSubKind,
+  defs: readonly string[],
+  mutatedTarget: string | null,
+  derivedCols: readonly string[],
+  code: string,
+): { title: string; summary: string } {
+  const varLabel =
+    defs.length > 0
+      ? defs.slice(0, 3).join(', ') + (defs.length > 3 ? '…' : '')
+      : mutatedTarget || '';
+
+  if (subKind === 'feature_cols') {
+    const target = mutatedTarget || defs[0] || 'DataFrame';
+    const colsText =
+      derivedCols.length > 0
+        ? `派生列: ${derivedCols.slice(0, 4).join(' · ')}${derivedCols.length > 4 ? '…' : ''}`
+        : `字段构造与列级计算 (${target})`;
+    return {
+      title: `特征列构造 · ${target}`,
+      summary: colsText,
+    };
+  }
+
+  const methodMatches: string[] = [];
+  const methodRe =
+    /\.\s*(query|filter|dropna|drop|sort_values|fillna|concat|merge|join|groupby|pivot|resample|agg|rolling|idxmax|idxmin|mean|std|pct_change|diff|iloc|loc|tail|head|copy|fit|predict)\b/g;
+  let m: RegExpExecArray | null = null;
+  while ((m = methodRe.exec(code)) !== null) {
+    methodMatches.push(m[1]);
+  }
+  const ops = dedupeStrings(methodMatches).slice(0, 4);
+
+  if (subKind === 'filter_sort') {
+    return {
+      title: varLabel ? `数据筛选与清洗 · ${varLabel}` : '数据筛选与清洗',
+      summary:
+        ops.length > 0
+          ? `操作链: ${ops.join(' → ')}`
+          : code.split('\n')[0].trim().slice(0, 56),
+    };
+  }
+  if (subKind === 'combine_agg') {
+    return {
+      title: varLabel ? `序列合并与重塑 · ${varLabel}` : '序列合并与重塑',
+      summary:
+        ops.length > 0
+          ? `操作链: ${ops.join(' → ')}`
+          : code.split('\n')[0].trim().slice(0, 56),
+    };
+  }
+  if (subKind === 'metrics_model') {
+    return {
+      title: varLabel ? `指标与统计计算 · ${varLabel}` : '指标与统计计算',
+      summary:
+        ops.length > 0
+          ? `统计原语: ${ops.join(' · ')}`
+          : code.split('\n')[0].trim().slice(0, 56),
+    };
+  }
+  return {
+    title: varLabel ? `数据变换 · ${varLabel}` : 'Python 计算步骤',
+    summary:
+      ops.length > 0
+        ? `操作: ${ops.join(' · ')}`
+        : code.split('\n')[0].trim().slice(0, 56),
+  };
+}
+
 function analyzePythonCell(
   cell: CodeLogicAnchorCellInput,
   cellIndex: number,
@@ -532,7 +935,7 @@ function analyzePythonCell(
     id: groupId,
     title: cell.groupTitle
       ? `格 ${cellIndex} · Python · ${cell.groupTitle}`
-      : `格 ${cellIndex} · Python 逻辑模块`,
+      : `格 ${cellIndex} · Python 逻辑管线`,
     subtitle: firstComment?.slice(0, 46),
     color: groupColor,
   };
@@ -540,17 +943,25 @@ function analyzePythonCell(
   interface RawAstBlock {
     id: string;
     kind: CodeLogicNode['kind'];
+    subKind?: PyTransformSubKind;
     title: string;
     summary: string;
     startLine: number;
     endLine: number;
     symbolName?: string;
     codeSlice: string;
-    inputs?: string[];
-    outputs?: string[];
+    defs: string[];
+    uses: string[];
+    mutatedTarget: string | null;
+    derivedCols: string[];
+    explicitInputs?: string[];
+    explicitOutputs?: string[];
   }
 
   const blocks: RawAstBlock[] = [];
+  const plotHandles = new Set<string>(['ax', 'axes', 'fig', 'ax1', 'ax2']);
+  let hasNonBoilerplateCode = false;
+
   const topCursor = tree.cursor();
   if (topCursor.firstChild()) {
     do {
@@ -561,6 +972,9 @@ function analyzePythonCell(
       const endLine = offsetToLine(offsets, Math.max(from, to - 1));
       const slice = src.slice(from, to);
 
+      if (isPythonBoilerplateStmt(typeName, slice)) continue;
+      hasNonBoilerplateCode = true;
+
       if (typeName === 'FunctionDefinition' || typeName === 'ClassDefinition') {
         const nameMatch = /(?:def|class)\s+([a-zA-Z_]\w*)/.exec(slice);
         const sym =
@@ -570,9 +984,16 @@ function analyzePythonCell(
           ? paramMatch[1]
               .split(',')
               .map((s) => s.split(':')[0].split('=')[0].trim())
-              .filter(Boolean)
+              .filter((p) => Boolean(p) && p !== 'self' && p !== 'cls')
               .slice(0, 4)
           : [];
+        const retMatch = /\breturn\s+([a-zA-Z_]\w*)/.exec(
+          stripPythonStringsAndComments(slice),
+        );
+        const retOut =
+          retMatch?.[1] && !PY_IGNORED_IDENTS.has(retMatch[1])
+            ? [retMatch[1]]
+            : [];
         blocks.push({
           id: `n-${cell.id}-fn-${blocks.length + 1}`,
           kind: 'function',
@@ -580,29 +1001,121 @@ function analyzePythonCell(
             typeName === 'ClassDefinition' ? `类 · ${sym}` : `函数 · ${sym}()`,
           summary:
             typeName === 'ClassDefinition'
-              ? `定义类结构 ${sym}（L${startLine}-L${endLine}）`
+              ? `类定义 ${sym}（L${startLine}-L${endLine}）`
               : params.length > 0
-                ? `参数: ${params.join(', ')}`
-                : `封装逻辑过程 ${sym}`,
+                ? `签名: ${sym}(${params.join(', ')})`
+                : `封装过程 ${sym}()`,
           startLine,
           endLine,
           symbolName: sym,
           codeSlice: slice,
-          inputs: params,
+          defs: [sym],
+          uses: [],
+          mutatedTarget: null,
+          derivedCols: [],
+          explicitInputs: params,
+          explicitOutputs: retOut,
         });
-      } else if (typeName === 'IfStatement') {
-        const condLine = (lines[startLine - 1] ?? '').trim().slice(0, 52);
+        continue;
+      }
+
+      if (typeName === 'IfStatement') {
+        const cleanedIf = stripPythonStringsAndComments(slice);
+        const condLine = (lines[startLine - 1] ?? '')
+          .trim()
+          .replace(/^if\s+/, '')
+          .replace(/:$/, '')
+          .trim();
+        // Lazy-load cache guard: `if "df" not in dir(): df = pd.read_csv(...)`
+        const isCacheGuard =
+          /\bnot\s+in\s+(?:dir|globals|locals)\s*\(/.test(cleanedIf) &&
+          /\b(?:read_csv|read_parquet|read_excel|read_json|read_sql|sm_sql|sm_load)\s*\(/.test(
+            cleanedIf,
+          );
+        if (isCacheGuard) {
+          const loadBusM = /sm_load\(\s*['"]([^'"]+)['"]\s*\)/.exec(slice);
+          const bodyAssignM =
+            /^\s+([a-zA-Z_]\w*)\s*=\s*(?:pd\.|sm_)?(?:read_|sm_load|sm_sql)/m.exec(
+              slice,
+            );
+          const assignedVar = bodyAssignM?.[1] ?? loadBusM?.[1];
+          const fileLabel = extractDataFileDisplayName(slice);
+          const id = `n-${cell.id}-src-${blocks.length + 1}`;
+          blocks.push({
+            id,
+            kind: 'source',
+            title: assignedVar ? `数据加载 · ${assignedVar}` : '外部数据加载',
+            summary: fileLabel
+              ? `惰性缓存读取 ${fileLabel}`
+              : condLine.slice(0, 52),
+            startLine,
+            endLine,
+            symbolName: assignedVar,
+            codeSlice: slice,
+            defs: assignedVar ? [assignedVar] : [],
+            uses: [],
+            mutatedTarget: null,
+            derivedCols: [],
+            explicitInputs: loadBusM ? [loadBusM[1]] : undefined,
+            explicitOutputs: assignedVar ? [assignedVar] : undefined,
+          });
+          if (loadBusM) {
+            busConsumers.push({ varName: loadBusM[1], nodeId: id });
+          }
+          continue;
+        }
+
+        // Extract vars defined & referenced inside real control branch
+        const bodyDefs: string[] = [];
+        for (const bl of slice.split('\n').slice(1)) {
+          const a = extractPythonAssignment(bl.trim());
+          if (a) bodyDefs.push(...a.defs);
+        }
+        const defSet = new Set(bodyDefs);
+        const uses = extractPythonReferencedVars(slice, defSet);
+        const id = `n-${cell.id}-if-${blocks.length + 1}`;
         blocks.push({
-          id: `n-${cell.id}-if-${blocks.length + 1}`,
+          id,
           kind: 'branch',
           title: '条件分支判断',
-          summary: condLine || '条件路由控制',
+          summary: condLine.slice(0, 52) || '条件路由控制',
           startLine,
           endLine,
           codeSlice: slice,
+          defs: dedupeStrings(bodyDefs),
+          uses,
+          mutatedTarget: null,
+          derivedCols: [],
         });
-      } else if (typeName === 'ForStatement' || typeName === 'WhileStatement') {
-        const headLine = (lines[startLine - 1] ?? '').trim().slice(0, 52);
+        continue;
+      }
+
+      if (typeName === 'ForStatement' || typeName === 'WhileStatement') {
+        const prev = blocks[blocks.length - 1];
+        // Coalesce pure chart-annotation loops (e.g. `for yr, val in ...: ax.annotate(...)`) into preceding chart sink
+        if (
+          prev &&
+          prev.kind === 'sink' &&
+          isPureVisualizationCode(slice, plotHandles)
+        ) {
+          prev.endLine = endLine;
+          prev.codeSlice = `${prev.codeSlice}\n${slice}`;
+          const extraUses = extractPythonReferencedVars(slice);
+          prev.uses = dedupeStrings([...prev.uses, ...extraUses]);
+          const ops = extractPlotOps(prev.codeSlice);
+          if (ops.length > 0) prev.summary = `绘图原语: ${ops.join(' · ')}`;
+          continue;
+        }
+        const headLine = (lines[startLine - 1] ?? '')
+          .trim()
+          .replace(/:$/, '')
+          .slice(0, 52);
+        const loopDefs: string[] = [];
+        for (const bl of slice.split('\n').slice(1)) {
+          const a = extractPythonAssignment(bl.trim());
+          if (a) loopDefs.push(...a.defs);
+        }
+        const uses = extractPythonReferencedVars(slice, new Set(loopDefs));
         blocks.push({
           id: `n-${cell.id}-loop-${blocks.length + 1}`,
           kind: 'loop',
@@ -611,34 +1124,89 @@ function analyzePythonCell(
           startLine,
           endLine,
           codeSlice: slice,
+          defs: dedupeStrings(loopDefs),
+          uses,
+          mutatedTarget: null,
+          derivedCols: [],
         });
-      } else if (typeName === 'TryStatement') {
+        continue;
+      }
+
+      if (typeName === 'TryStatement') {
+        const tryDefs: string[] = [];
+        for (const bl of slice.split('\n')) {
+          const a = extractPythonAssignment(bl.trim());
+          if (a) tryDefs.push(...a.defs);
+        }
         blocks.push({
           id: `n-${cell.id}-try-${blocks.length + 1}`,
           kind: 'guard',
-          title: '异常捕获与防护',
+          title: '异常防护边界',
           summary: `try / except 容错边界（L${startLine}-L${endLine}）`,
           startLine,
           endLine,
           codeSlice: slice,
+          defs: dedupeStrings(tryDefs),
+          uses: extractPythonReferencedVars(slice, new Set(tryDefs)),
+          mutatedTarget: null,
+          derivedCols: [],
         });
-      } else if (
+        continue;
+      }
+
+      if (typeName === 'WithStatement') {
+        const isWrite = /\bopen\s*\([^)]*['"][wa]['"]/.test(slice);
+        const isRead = /\bopen\s*\(/.test(slice) && !isWrite;
+        const withDefs: string[] = [];
+        for (const bl of slice.split('\n')) {
+          const a = extractPythonAssignment(bl.trim());
+          if (a) withDefs.push(...a.defs);
+        }
+        blocks.push({
+          id: `n-${cell.id}-with-${blocks.length + 1}`,
+          kind: isRead ? 'source' : isWrite ? 'sink' : 'transform',
+          title: isRead
+            ? '文件上下文读取'
+            : isWrite
+              ? '文件上下文写入'
+              : '上下文资源管理',
+          summary: (lines[startLine - 1] ?? '').trim().slice(0, 56),
+          startLine,
+          endLine,
+          codeSlice: slice,
+          defs: dedupeStrings(withDefs),
+          uses: extractPythonReferencedVars(slice, new Set(withDefs)),
+          mutatedTarget: null,
+          derivedCols: [],
+        });
+        continue;
+      }
+
+      if (
         typeName === 'ExpressionStatement' ||
         typeName === 'AssignStatement'
       ) {
-        // Detect sm_load / sm_save / plot / data read statements
+        const assign = extractPythonAssignment(slice);
         const loadMatch = /sm_load\(\s*['"]([^'"]+)['"]\s*\)/.exec(slice);
         const saveMatch = /sm_save\(\s*['"]([^'"]+)['"]/.exec(slice);
-        const isPlot =
-          /\b(plt\.|sns\.|px\.|go\.|subplots|plot\(|hist\(|bar\()/.test(slice);
         const isReadFile =
-          /\b(read_csv|read_parquet|read_excel|read_sql|sm_sql)\s*\(/.test(
+          /\b(?:read_csv|read_parquet|read_excel|read_json|read_feather|read_pickle|read_sql|sm_sql)\s*\(/.test(
             slice,
           );
+        const isSubplots = /\b(?:plt\.subplots|plt\.figure)\s*\(/.test(slice);
+        if (isSubplots && assign) {
+          for (const d of assign.defs) plotHandles.add(d);
+        }
+        const isPlot =
+          isSubplots || isPureVisualizationCode(slice, plotHandles);
+        const isFileExport =
+          /\.\s*(?:to_csv|to_parquet|to_excel|to_json)\s*\(/.test(slice);
+        const isConsoleSink = /^\s*(?:print|display)\s*\(/.test(slice);
 
         if (loadMatch) {
           const varName = loadMatch[1];
           const id = `n-${cell.id}-load-${blocks.length + 1}`;
+          const outVars = assign?.defs.length ? assign.defs : [varName];
           blocks.push({
             id,
             kind: 'source',
@@ -648,12 +1216,21 @@ function analyzePythonCell(
             endLine,
             symbolName: varName,
             codeSlice: slice,
-            inputs: [varName],
+            defs: outVars,
+            uses: [],
+            mutatedTarget: null,
+            derivedCols: [],
+            explicitInputs: [varName],
+            explicitOutputs: outVars,
           });
           busConsumers.push({ varName, nodeId: id });
-        } else if (saveMatch) {
+          continue;
+        }
+
+        if (saveMatch) {
           const varName = saveMatch[1];
           const id = `n-${cell.id}-save-${blocks.length + 1}`;
+          const used = extractPythonReferencedVars(slice);
           blocks.push({
             id,
             kind: 'bus',
@@ -663,34 +1240,188 @@ function analyzePythonCell(
             endLine,
             symbolName: varName,
             codeSlice: slice,
-            outputs: [varName],
+            defs: [varName],
+            uses: used,
+            mutatedTarget: null,
+            derivedCols: [],
+            explicitInputs: used.slice(0, 3),
+            explicitOutputs: [varName],
           });
           busProducers.push({ varName, nodeId: id });
-        } else if (isReadFile) {
+          continue;
+        }
+
+        if (isReadFile) {
+          const fileLabel = extractDataFileDisplayName(slice);
+          const outVars = assign?.defs ?? [];
           blocks.push({
             id: `n-${cell.id}-src-${blocks.length + 1}`,
             kind: 'source',
-            title: '外部数据加载',
-            summary: (lines[startLine - 1] ?? '').trim().slice(0, 64),
+            title: outVars[0] ? `外部数据加载 · ${outVars[0]}` : '外部数据加载',
+            summary: fileLabel
+              ? `读取数据源 ${fileLabel}`
+              : (lines[startLine - 1] ?? '').trim().slice(0, 56),
             startLine,
             endLine,
+            symbolName: outVars[0],
             codeSlice: slice,
+            defs: outVars,
+            uses: [],
+            mutatedTarget: null,
+            derivedCols: [],
+            explicitOutputs: outVars.length > 0 ? outVars : undefined,
           });
-        } else if (isPlot) {
-          // Coalesce consecutive plot statements into one visualization sink
+          continue;
+        }
+
+        if (isPlot) {
+          const rhsToScan = assign ? assign.rhs : slice;
+          const usedVars = extractPythonReferencedVars(rhsToScan, plotHandles);
           const prev = blocks[blocks.length - 1];
-          if (prev && prev.kind === 'sink') {
+          if (prev && prev.kind === 'sink' && prev.symbolName === '__plot__') {
             prev.endLine = endLine;
             prev.codeSlice = `${prev.codeSlice}\n${slice}`;
+            prev.uses = dedupeStrings([...prev.uses, ...usedVars]);
+            const ops = extractPlotOps(prev.codeSlice);
+            if (ops.length > 0) prev.summary = `绘图原语: ${ops.join(' · ')}`;
           } else {
+            const ops = extractPlotOps(slice);
             blocks.push({
               id: `n-${cell.id}-plot-${blocks.length + 1}`,
               kind: 'sink',
-              title: '图表绘制与呈现',
-              summary: '可视化渲染与图表输出',
+              title: '图表可视化渲染',
+              summary:
+                ops.length > 0
+                  ? `绘图原语: ${ops.join(' · ')}`
+                  : '可视化渲染与图表输出',
+              startLine,
+              endLine,
+              symbolName: '__plot__',
+              codeSlice: slice,
+              defs: [],
+              uses: usedVars,
+              mutatedTarget: null,
+              derivedCols: [],
+            });
+          }
+          continue;
+        }
+
+        if (isFileExport || isConsoleSink) {
+          const usedVars = extractPythonReferencedVars(slice);
+          const fileLabel = isFileExport
+            ? extractDataFileDisplayName(slice)
+            : null;
+          const prev = blocks[blocks.length - 1];
+          if (
+            prev &&
+            prev.kind === 'sink' &&
+            prev.symbolName !== '__plot__' &&
+            startLine - prev.endLine <= 1
+          ) {
+            prev.endLine = endLine;
+            prev.codeSlice = `${prev.codeSlice}\n${slice}`;
+            prev.uses = dedupeStrings([...prev.uses, ...usedVars]);
+          } else {
+            blocks.push({
+              id: `n-${cell.id}-out-${blocks.length + 1}`,
+              kind: 'sink',
+              title: fileLabel ? `结果导出 · ${fileLabel}` : '结果摘要输出',
+              summary: fileLabel
+                ? `写入输出文件 ${fileLabel}`
+                : (lines[startLine - 1] ?? '').trim().slice(0, 56),
               startLine,
               endLine,
               codeSlice: slice,
+              defs: [],
+              uses: usedVars,
+              mutatedTarget: null,
+              derivedCols: [],
+            });
+          }
+          continue;
+        }
+
+        // General Python data transformation / feature engineering / metric assignment stage
+        if (assign) {
+          const subKind = classifyPyTransformSubKind(
+            slice,
+            Boolean(assign.derivedCol),
+          );
+          const rhsUses = extractPythonReferencedVars(assign.rhs);
+          const stmtUses = assign.mutatedTarget
+            ? dedupeStrings([assign.mutatedTarget, ...rhsUses])
+            : rhsUses;
+          const derivedCols = assign.derivedCol ? [assign.derivedCol] : [];
+
+          const prev = blocks[blocks.length - 1];
+          const contiguousParagraph = prev
+            ? startLine - prev.endLine <= 1
+            : false;
+          const sameFeatureTarget =
+            prev?.kind === 'transform' &&
+            prev.subKind === 'feature_cols' &&
+            subKind === 'feature_cols' &&
+            prev.mutatedTarget === assign.mutatedTarget &&
+            startLine - prev.endLine <= 2;
+          const canCoalesce =
+            prev &&
+            prev.kind === 'transform' &&
+            (sameFeatureTarget ||
+              (contiguousParagraph &&
+                endLine - prev.startLine <= 12 &&
+                (prev.subKind === subKind ||
+                  prev.subKind === 'general_proc' ||
+                  subKind === 'general_proc')));
+
+          if (canCoalesce && prev) {
+            prev.endLine = endLine;
+            prev.codeSlice = `${prev.codeSlice}\n${slice}`;
+            prev.defs = dedupeStrings([...prev.defs, ...assign.defs]);
+            prev.uses = dedupeStrings([...prev.uses, ...stmtUses]);
+            if (assign.derivedCol) {
+              prev.derivedCols = dedupeStrings([
+                ...prev.derivedCols,
+                assign.derivedCol,
+              ]);
+            }
+            if (!prev.mutatedTarget && assign.mutatedTarget) {
+              prev.mutatedTarget = assign.mutatedTarget;
+            }
+            if (prev.subKind === 'general_proc' && subKind !== 'general_proc') {
+              prev.subKind = subKind;
+            }
+            const nextMeta = summarizeTransformStage(
+              prev.subKind ?? 'general_proc',
+              prev.defs,
+              prev.mutatedTarget,
+              prev.derivedCols,
+              prev.codeSlice,
+            );
+            prev.title = nextMeta.title;
+            prev.summary = nextMeta.summary;
+          } else {
+            const stageMeta = summarizeTransformStage(
+              subKind,
+              assign.defs,
+              assign.mutatedTarget,
+              derivedCols,
+              slice,
+            );
+            blocks.push({
+              id: `n-${cell.id}-xfm-${blocks.length + 1}`,
+              kind: 'transform',
+              subKind,
+              title: stageMeta.title,
+              summary: stageMeta.summary,
+              startLine,
+              endLine,
+              symbolName: assign.defs[0] ?? assign.mutatedTarget ?? undefined,
+              codeSlice: slice,
+              defs: assign.defs,
+              uses: stmtUses,
+              mutatedTarget: assign.mutatedTarget,
+              derivedCols,
             });
           }
         }
@@ -698,29 +1429,104 @@ function analyzePythonCell(
     } while (topCursor.nextSibling());
   }
 
-  // Fallback: if Python cell is pure sequential script with no defs/loops/special calls, create a clean transform node
+  // Strict empty / boilerplate gate: never manufacture a fake stub node for empty or import-only cells
   if (blocks.length === 0) {
+    if (!hasNonBoilerplateCode) {
+      return {
+        group,
+        nodes: [],
+        edges: [],
+        entryNodeIds: [],
+        exitNodeIds: [],
+        busProducers: [],
+        busConsumers: [],
+      };
+    }
     const nonEmptyStart = Math.max(
       1,
-      lines.findIndex((l) => l.trim().length > 0) + 1,
+      lines.findIndex((l) => l.trim().length > 0 && !l.trim().startsWith('#')) +
+        1,
     );
     blocks.push({
       id: `n-${cell.id}-proc-1`,
       kind: 'transform',
-      title: firstComment?.slice(0, 26) || `Python 计算脚本`,
-      summary: `顺序执行 ${lines.length} 行逻辑`,
+      title: firstComment?.slice(0, 26) || 'Python 表达式执行',
+      summary: (lines[nonEmptyStart - 1] ?? '').trim().slice(0, 56),
       startLine: nonEmptyStart,
       endLine: Math.max(nonEmptyStart, lines.length),
       codeSlice: src,
+      defs: [],
+      uses: [],
+      mutatedTarget: null,
+      derivedCols: [],
     });
   }
 
-  // Convert blocks to nodes
+  // Convert blocks to semantic nodes with accurate I/O metadata & variable lineage
   const fnNodeByName = new Map<string, string>();
+  const producerByVar = new Map<string, string>();
+  const edgeKeys = new Set<string>();
+  const addEdge = (e: CodeLogicEdge) => {
+    const k = `${e.sourceNodeId}->${e.targetNodeId}:${e.kind}`;
+    if (edgeKeys.has(k) || e.sourceNodeId === e.targetNodeId) return;
+    edgeKeys.add(k);
+    edges.push(e);
+  };
+
   for (const blk of blocks) {
     if (blk.kind === 'function' && blk.symbolName) {
       fnNodeByName.set(blk.symbolName, blk.id);
     }
+  }
+
+  const incomingCount = new Map<string, number>();
+  for (const blk of blocks) {
+    // Resolve real upstream dataflow dependencies from previously defined variables
+    const varsByProducer = new Map<string, string[]>();
+    const resolvedInputs: string[] = [];
+
+    if (blk.kind !== 'function') {
+      for (const usedVar of blk.uses) {
+        const srcId = producerByVar.get(usedVar);
+        if (srcId && srcId !== blk.id) {
+          let arr = varsByProducer.get(srcId);
+          if (!arr) {
+            arr = [];
+            varsByProducer.set(srcId, arr);
+          }
+          if (!arr.includes(usedVar)) arr.push(usedVar);
+          if (!resolvedInputs.includes(usedVar)) resolvedInputs.push(usedVar);
+        }
+      }
+      for (const [srcId, varList] of varsByProducer.entries()) {
+        const label =
+          varList.length <= 2
+            ? varList.join(', ')
+            : `${varList.slice(0, 2).join(', ')} +${varList.length - 2}`;
+        addEdge({
+          id: `e-df-${srcId}-${blk.id}`,
+          sourceNodeId: srcId,
+          targetNodeId: blk.id,
+          kind: 'data_flow',
+          label,
+          contractNote: `数据流传递变量: ${varList.join(', ')}`,
+        });
+        incomingCount.set(blk.id, (incomingCount.get(blk.id) ?? 0) + 1);
+      }
+
+      // Register variables defined or mutated by this stage for downstream lineage
+      for (const d of blk.defs) producerByVar.set(d, blk.id);
+      if (blk.mutatedTarget) producerByVar.set(blk.mutatedTarget, blk.id);
+    }
+
+    const nodeInputs = blk.explicitInputs ?? resolvedInputs.slice(0, 4);
+    const nodeOutputs =
+      blk.explicitOutputs ??
+      dedupeStrings([
+        ...blk.defs,
+        ...(blk.mutatedTarget ? [blk.mutatedTarget] : []),
+      ]).slice(0, 4);
+
     nodes.push({
       id: blk.id,
       kind: blk.kind,
@@ -733,10 +1539,10 @@ function analyzePythonCell(
         cellIndex,
         blk.startLine,
         blk.endLine,
-        blk.symbolName,
+        blk.symbolName === '__plot__' ? undefined : blk.symbolName,
       ),
-      inputs: blk.inputs,
-      outputs: blk.outputs,
+      inputs: nodeInputs.length > 0 ? nodeInputs : undefined,
+      outputs: nodeOutputs.length > 0 ? nodeOutputs : undefined,
       metrics: {
         executionStatus: cell.status,
         durationMs: cell.durationMs,
@@ -748,15 +1554,7 @@ function analyzePythonCell(
     });
   }
 
-  // Wire call edges & sequential flow edges inside cell
-  const edgeKeys = new Set<string>();
-  const addEdge = (e: CodeLogicEdge) => {
-    const k = `${e.sourceNodeId}->${e.targetNodeId}:${e.kind}`;
-    if (edgeKeys.has(k) || e.sourceNodeId === e.targetNodeId) return;
-    edgeKeys.add(k);
-    edges.push(e);
-  };
-
+  // Wire function call edges
   for (const blk of blocks) {
     for (const [fnName, targetId] of fnNodeByName.entries()) {
       if (targetId === blk.id) continue;
@@ -768,27 +1566,32 @@ function analyzePythonCell(
           kind: 'call',
           label: `${fnName}()`,
         });
+        incomingCount.set(targetId, (incomingCount.get(targetId) ?? 0) + 1);
       }
     }
   }
 
+  // Wire lightweight sequential control_flow ONLY for stages without an existing upstream dataflow edge
   const nonFnBlocks = blocks.filter((b) => b.kind !== 'function');
-  for (let i = 0; i < nonFnBlocks.length - 1; i += 1) {
+  for (let i = 1; i < nonFnBlocks.length; i += 1) {
+    const prev = nonFnBlocks[i - 1];
     const cur = nonFnBlocks[i];
-    const nxt = nonFnBlocks[i + 1];
-    addEdge({
-      id: `e-seq-${cur.id}-${nxt.id}`,
-      sourceNodeId: cur.id,
-      targetNodeId: nxt.id,
-      kind:
-        cur.kind === 'source' || nxt.kind === 'bus'
-          ? 'data_flow'
-          : 'control_flow',
-    });
+    if ((incomingCount.get(cur.id) ?? 0) === 0) {
+      addEdge({
+        id: `e-seq-${prev.id}-${cur.id}`,
+        sourceNodeId: prev.id,
+        targetNodeId: cur.id,
+        kind: 'control_flow',
+      });
+    }
   }
 
-  const entryNodeIds = [nodes[0].id];
-  const exitNodeIds = [nodes[nodes.length - 1].id];
+  const entryNodeIds =
+    nonFnBlocks.length > 0 ? [nonFnBlocks[0].id] : [nodes[0].id];
+  const exitNodeIds =
+    nonFnBlocks.length > 0
+      ? [nonFnBlocks[nonFnBlocks.length - 1].id]
+      : [nodes[nodes.length - 1].id];
 
   return {
     group,
@@ -1304,24 +2107,28 @@ export function buildStaticCodeLogicGraph(
   const groups: CodeLogicGroup[] = [];
   const allNodes: CodeLogicNode[] = [];
   const allEdges: CodeLogicEdge[] = [];
-  const cellOutputs: CellAnalysisOutput[] = [];
+  const emittedCells: Array<{
+    cell: CodeLogicAnchorCellInput;
+    out: CellAnalysisOutput;
+  }> = [];
 
   targetCells.forEach(({ cell, cellIndex }, idx) => {
     const color = pickGroupColor(idx);
     const result = analyzeCellCached(cell, cellIndex, idx + 1, color, scope);
+    if (result.nodes.length === 0) return;
 
     groups.push(result.group);
     allNodes.push(...result.nodes);
     allEdges.push(...result.edges);
-    cellOutputs.push(result);
+    emittedCells.push({ cell, out: result });
   });
 
   // Cross-cell shared bus lineage edges (sqlResultVar / sm_save -> sm_load)
   const busLinkedTargetGroups = new Set<string>();
   const nodeById = new Map(allNodes.map((n) => [n.id, n]));
   const producerByVar = new Map<string, string>();
-  for (const cell of cellOutputs) {
-    for (const consumer of cell.busConsumers) {
+  for (const { out } of emittedCells) {
+    for (const consumer of out.busConsumers) {
       const prodNodeId = producerByVar.get(consumer.varName);
       if (!prodNodeId) continue;
       allEdges.push({
@@ -1332,20 +2139,20 @@ export function buildStaticCodeLogicGraph(
         label: consumer.varName,
         contractNote: `跨语言 Parquet 共享总线传递变量「${consumer.varName}」`,
       });
-      busLinkedTargetGroups.add(cell.group.id);
+      busLinkedTargetGroups.add(out.group.id);
     }
-    for (const producer of cell.busProducers) {
+    for (const producer of out.busProducers) {
       producerByVar.set(producer.varName, producer.nodeId);
     }
   }
 
   // Stitch sequential partitions within composite analysis blocks cleanly
   // Avoid wiring a bus output node misleadingly into an external physical DB table node
-  for (let i = 0; i < cellOutputs.length - 1; i += 1) {
-    const prevCell = targetCells[i]?.cell;
-    const nextCell = targetCells[i + 1]?.cell;
-    const prevOut = cellOutputs[i];
-    const nextOut = cellOutputs[i + 1];
+  for (let i = 0; i < emittedCells.length - 1; i += 1) {
+    const prevCell = emittedCells[i].cell;
+    const nextCell = emittedCells[i + 1].cell;
+    const prevOut = emittedCells[i].out;
+    const nextOut = emittedCells[i + 1].out;
     const sameCompositeGroup =
       scope === 'group' ||
       (Boolean(prevCell?.groupId) && prevCell?.groupId === nextCell?.groupId);

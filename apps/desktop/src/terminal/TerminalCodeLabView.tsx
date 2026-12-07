@@ -17,6 +17,7 @@ import {
   cascadeDeleteLogicGraphForCell,
   cascadeDeleteLogicGraphForGroup,
   closeLogicGraphDock,
+  getLogicGraphDockState,
   hasLogicGraphForFile,
   hasLogicGraphForScope,
   makeLogicGraphOwnerKey,
@@ -49,6 +50,7 @@ import {
   LabCloseIcon,
   LabCodeIcon,
   LabCopyIcon,
+  LabDownloadIcon,
   LabExpandIcon,
   LabFolderIcon,
   LabGraphIcon,
@@ -73,6 +75,7 @@ import {
 } from './terminal-api';
 import {
   assembleCCellProgram,
+  assembleCombinedCodeExport,
   assembleFullScriptSource,
   buildNotebookRenderItems,
   CODELAB_COLLECTION_EVENT,
@@ -88,6 +91,8 @@ import {
   exportCodeLabToMarkdown,
   formatCellStudyExportMarkdown,
   formatDurationCompact,
+  getLastCodeLabSaveDiagnostic,
+  getLastCodeLabSaveMode,
   loadCodeLabCollection,
   loadCodeLabFolders,
   loadCustomEnvPaths,
@@ -100,6 +105,7 @@ import {
   saveDataLabConnections,
   saveDataLabFiles,
   serializeIpynbJson,
+  stripHeavyOutputsForIdb,
   stripHeavyOutputsForStorage,
   summarizeCellOutputsForAgent,
   upsertCodeLabFile,
@@ -133,6 +139,13 @@ import {
   buildCodeLabAppearanceCssVars,
   useCodeLabAppearance,
 } from './codelab-appearance';
+import {
+  flushCodeLabStorage,
+  isCodeLabIdbActive,
+  readCodeLabDraftFromEngine,
+  removeCodeLabDraftFromEngine,
+  writeCodeLabDraftToEngine,
+} from './codelab-storage-engine';
 import {
   TerminalAgentView,
   type PaneReaderAccessor,
@@ -276,9 +289,8 @@ function codeLabDraftKey(tabId: string, standalone: boolean): string {
 
 function readCodeLabDraft(key: string, fileId?: string): CodeLabDraft | null {
   try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return null;
-    const value = JSON.parse(raw) as CodeLabDraft;
+    const value = readCodeLabDraftFromEngine<CodeLabDraft>(key);
+    if (!value) return null;
     if (!Array.isArray(value.cells) || value.fileId !== (fileId ?? null))
       return null;
     return value;
@@ -428,6 +440,10 @@ export const TerminalCodeLabView = forwardRef<
   const [showFolderMenu, setShowFolderMenu] = useState(false);
   const [showKernelMenu, setShowKernelMenu] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [focusExportFeedback, setFocusExportFeedback] = useState<string | null>(
+    null,
+  );
+  const focusExportTimerRef = useRef<number | null>(null);
   const [showVars, setShowVars] = useState(() => {
     try {
       return localStorage.getItem(`${draftKey}:vars`) === 'true';
@@ -500,6 +516,17 @@ export const TerminalCodeLabView = forwardRef<
   const [focusLeftRatio, setFocusLeftRatio] = useState(60);
   const focusReturnScrollRef = useRef(0);
   const focusReturnCellRef = useRef<string | null>(null);
+  const focusReturnLogicDockRef = useRef<{
+    open: boolean;
+    ownerKind: 'file' | 'draft';
+    ownerId: string;
+    tabId: string;
+    title: string;
+    scope: 'file' | 'group' | 'cell';
+    scopeGroupId: string | null;
+    scopeCellId: string | null;
+  } | null>(null);
+  const focusLogicHydratedKeyRef = useRef<string | null>(null);
 
   // Python & R Kernels + Data Lab state
   const [localPythonEnvs, setLocalPythonEnvs] = useState<PythonEnvInfo[]>([]);
@@ -752,14 +779,12 @@ export const TerminalCodeLabView = forwardRef<
       folder: activeFileFolder,
       language,
       starred: activeFileStarred,
-      cells: stripHeavyOutputsForStorage(getCellsWithLiveSources()),
+      cells: isCodeLabIdbActive()
+        ? stripHeavyOutputsForIdb(getCellsWithLiveSources())
+        : stripHeavyOutputsForStorage(getCellsWithLiveSources()),
       prologueSource,
     };
-    try {
-      localStorage.setItem(draftKey, JSON.stringify(draft));
-    } catch {
-      // The explicit save path reports storage failures to the user.
-    }
+    writeCodeLabDraftToEngine(draftKey, draft);
   }, [
     activeFileFolder,
     activeFileId,
@@ -775,11 +800,7 @@ export const TerminalCodeLabView = forwardRef<
 
   useEffect(() => {
     if (!dirty) {
-      try {
-        localStorage.removeItem(draftKey);
-      } catch {
-        /* optional draft cleanup */
-      }
+      removeCodeLabDraftFromEngine(draftKey);
       return;
     }
     const timer = window.setTimeout(persistDraft, 900);
@@ -910,14 +931,22 @@ export const TerminalCodeLabView = forwardRef<
     };
     const onExternalSaved = () => {
       if (dirty) return;
+      const targetFileId = activeFileId ?? tab.labFileId ?? null;
+      if (!targetFileId) return;
       const latest = loadCodeLabCollection().find(
-        (item) => item.id === activeFileId,
+        (item) => item.id === targetFileId,
       );
-      if (!latest || latest.updatedAt === activeFileRevision) return;
+      if (
+        !latest ||
+        (activeFileId === latest.id && latest.updatedAt === activeFileRevision)
+      ) {
+        return;
+      }
       isApplyingSyncRef.current = true;
       liveSourceMapRef.current = new Map(
         latest.cells.map((c) => [c.id, c.source]),
       );
+      setActiveFileId(latest.id);
       setCells(latest.cells);
       setActiveFileTitle(latest.title);
       setActiveFileFolder(latest.folder);
@@ -934,7 +963,7 @@ export const TerminalCodeLabView = forwardRef<
       window.removeEventListener(CODELAB_SYNC_VIEW_EVENT, onSyncView);
       window.removeEventListener(CODELAB_COLLECTION_EVENT, onExternalSaved);
     };
-  }, [activeFileId, activeFileRevision, dirty, tab.id]);
+  }, [activeFileId, activeFileRevision, dirty, tab.id, tab.labFileId]);
 
   const handleLoadSavedFile = useCallback(
     (file: CodeLabSavedFile) => {
@@ -1048,17 +1077,33 @@ export const TerminalCodeLabView = forwardRef<
         if (!asNew && !activeFileId) {
           promoteDraftLogicGraphToFile(tab.id, saved.id, saved.title);
         }
+        const saveMode = getLastCodeLabSaveMode();
         showTempNotice(
           conflictCopy
             ? `另一窗口已修改原文件，已保存为冲突副本：${saved.title}`
-            : asNew
-              ? `已另存至代码库：${saved.title}`
-              : `已归档：${saved.title}`,
+            : saveMode === 'code-only'
+              ? `已优先保存源码与笔记（受存储配额限制，已省略运行输出）：${saved.title}`
+              : asNew
+                ? `已另存至代码库：${saved.title}`
+                : `已归档：${saved.title}`,
         );
+        if (isCodeLabIdbActive()) {
+          void flushCodeLabStorage().then((result) => {
+            if (!result.ok) {
+              setDirty(true);
+              showTempNotice(
+                `磁盘持久化失败（${result.error || '写入未完成'}），请导出 .ipynb 备份`,
+              );
+            }
+          });
+        }
         return saved;
       } catch {
+        const detail = getLastCodeLabSaveDiagnostic();
         showTempNotice(
-          '保存失败：本地空间不足或存储不可用，请导出 .ipynb 备份',
+          detail
+            ? `保存失败（${detail}），请导出 .ipynb 备份`
+            : '保存失败：本地存储配额不足或不可用，请导出 .ipynb 备份',
         );
         return null;
       }
@@ -3163,6 +3208,89 @@ export const TerminalCodeLabView = forwardRef<
     [bridge, getCellsWithLiveSources, language, showTempNotice],
   );
 
+  useEffect(
+    () => () => {
+      if (focusExportTimerRef.current !== null) {
+        window.clearTimeout(focusExportTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const flashFocusExportFeedback = useCallback((label: string) => {
+    setFocusExportFeedback(label);
+    if (focusExportTimerRef.current !== null) {
+      window.clearTimeout(focusExportTimerRef.current);
+    }
+    focusExportTimerRef.current = window.setTimeout(() => {
+      setFocusExportFeedback(null);
+      focusExportTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  const handleExportCombinedCode = useCallback(
+    async (
+      groupId: string,
+      blockTitle: string,
+      scope: 'block' | 'notebook' | 'copy-block',
+    ) => {
+      const allLiveCells = getCellsWithLiveSources();
+      const targetCells =
+        scope === 'notebook'
+          ? allLiveCells
+          : allLiveCells.filter((c) => c.groupId === groupId);
+      const exportTitle =
+        scope === 'notebook'
+          ? activeFileTitle.trim() || tab.title
+          : blockTitle.trim() || activeFileTitle.trim() || tab.title;
+      const result = assembleCombinedCodeExport(targetCells, {
+        title: exportTitle,
+        fallbackLanguage: language,
+        prologueSource:
+          language === 'c' || language === 'cpp' ? prologueSource : undefined,
+        includeGroupBanners: scope === 'notebook',
+      });
+
+      if (scope === 'copy-block') {
+        try {
+          await navigator.clipboard?.writeText(result.content);
+          flashFocusExportFeedback('已复制代码');
+          showTempNotice(
+            `已复制整合后的 ${result.regionCount} 个分区源码（.${result.extension}）`,
+          );
+        } catch {
+          showTempNotice('复制整合源码失败');
+        }
+        return;
+      }
+
+      const blob = new Blob([result.content], {
+        type: 'text/plain;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = result.filename;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      flashFocusExportFeedback(`已导出 .${result.extension}`);
+      showTempNotice(
+        scope === 'notebook'
+          ? `已整合导出整本源码：${result.filename}（${result.regionCount} 分区）`
+          : `已整合导出源码：${result.filename}（${result.regionCount} 分区）`,
+      );
+    },
+    [
+      activeFileTitle,
+      flashFocusExportFeedback,
+      getCellsWithLiveSources,
+      language,
+      prologueSource,
+      showTempNotice,
+      tab.title,
+    ],
+  );
+
   const handleAddAnalysisBlock = useCallback(
     (kind: 'empty' | 'polyglot') => {
       const baseProf = loadDataLabBaseProfile();
@@ -4018,7 +4146,36 @@ export const TerminalCodeLabView = forwardRef<
     [paneAccessor, handleInsertFocusedDataCell],
   );
   const exitAnalysisFocus = useCallback(() => {
+    const priorDock = focusReturnLogicDockRef.current;
+    focusReturnLogicDockRef.current = null;
+    focusLogicHydratedKeyRef.current = null;
     setFocusedGroupId(null);
+
+    const ownerPrefix = makeLogicGraphOwnerKey(
+      activeFileId ? 'file' : 'draft',
+      activeFileId ?? tab.id,
+    );
+    if (priorDock?.open) {
+      openLogicGraphDock({
+        ownerKind: priorDock.ownerKind,
+        ownerId: priorDock.ownerId,
+        tabId: priorDock.tabId,
+        title: priorDock.title,
+        cells: getCellsWithLiveSources(),
+        scope: priorDock.scope,
+        scopeGroupId: priorDock.scopeGroupId,
+        scopeCellId: priorDock.scopeCellId,
+      });
+    } else {
+      const liveDock = getLogicGraphDockState();
+      if (
+        liveDock.open &&
+        (liveDock.tabId === tab.id || liveDock.ownerPrefix === ownerPrefix)
+      ) {
+        closeLogicGraphDock();
+      }
+    }
+
     requestAnimationFrame(() => {
       if (cellsScrollRef.current) {
         cellsScrollRef.current.scrollTop = focusReturnScrollRef.current;
@@ -4028,11 +4185,34 @@ export const TerminalCodeLabView = forwardRef<
       }
       rootContainerRef.current?.focus();
     });
-  }, []);
+  }, [activeFileId, getCellsWithLiveSources, tab.id]);
   const enterAnalysisFocus = useCallback(
     (groupId: string) => {
       focusReturnScrollRef.current = cellsScrollRef.current?.scrollTop ?? 0;
       focusReturnCellRef.current = focusedCellId;
+      if (!focusedGroupId) {
+        const liveDock = getLogicGraphDockState();
+        const ownerPrefix = makeLogicGraphOwnerKey(
+          activeFileId ? 'file' : 'draft',
+          activeFileId ?? tab.id,
+        );
+        const isOpenForThisTab =
+          liveDock.open &&
+          (liveDock.tabId === tab.id || liveDock.ownerPrefix === ownerPrefix);
+        focusReturnLogicDockRef.current = isOpenForThisTab
+          ? {
+              open: true,
+              ownerKind: liveDock.ownerKind,
+              ownerId: liveDock.ownerId,
+              tabId: liveDock.tabId,
+              title: liveDock.title,
+              scope: liveDock.scope,
+              scopeGroupId: liveDock.scopeGroupId,
+              scopeCellId: liveDock.scopeCellId,
+            }
+          : null;
+      }
+      focusLogicHydratedKeyRef.current = null;
       setFocusAgentMounted(true);
       setFocusTopTab('agent');
       setFocusBottomTab('logic');
@@ -4041,7 +4221,7 @@ export const TerminalCodeLabView = forwardRef<
         if (cellsScrollRef.current) cellsScrollRef.current.scrollTop = 0;
       });
     },
-    [focusedCellId],
+    [activeFileId, focusedCellId, focusedGroupId, tab.id],
   );
   const getAnalysisContext = useCallback((): string | null => {
     if (!focusedGroupId) return null;
@@ -4254,16 +4434,21 @@ export const TerminalCodeLabView = forwardRef<
     tab.id,
   ]);
 
-  // Ensure composite block logic graph is automatically hydrated when viewing the Logic tab in Focus Mode
+  // Ensure composite block logic graph is automatically hydrated once when entering
+  // Focus Mode or switching back to the Logic tab (without hijacking manual cell scopes/deletes)
   useEffect(() => {
     if (!focusedGroupId || focusBottomTab !== 'logic') return;
-    if (
-      isLogicDockOpenForThisTab &&
-      logicDock.scope === 'group' &&
-      logicDock.scopeGroupId === focusedGroupId
-    ) {
-      return;
-    }
+    const hydrateKey = `${focusedGroupId}:${currentLogicOwnerKey}`;
+    if (focusLogicHydratedKeyRef.current === hydrateKey) return;
+    focusLogicHydratedKeyRef.current = hydrateKey;
+    const liveDock = getLogicGraphDockState();
+    const sameGroupAlreadyOpen =
+      liveDock.open &&
+      (liveDock.tabId === tab.id ||
+        liveDock.ownerPrefix === currentLogicOwnerKey) &&
+      liveDock.scope === 'group' &&
+      liveDock.scopeGroupId === focusedGroupId;
+    if (sameGroupAlreadyOpen) return;
     const liveCells = getCellsWithLiveSources();
     openLogicGraphDock({
       ownerKind: currentLogicOwnerKind,
@@ -4279,13 +4464,11 @@ export const TerminalCodeLabView = forwardRef<
     activeFileTitle,
     currentLogicOwnerId,
     currentLogicOwnerKind,
+    currentLogicOwnerKey,
     focusBottomTab,
     focusedBlockTitle,
     focusedGroupId,
     getCellsWithLiveSources,
-    isLogicDockOpenForThisTab,
-    logicDock.scope,
-    logicDock.scopeGroupId,
     tab.id,
   ]);
 
@@ -5583,6 +5766,87 @@ export const TerminalCodeLabView = forwardRef<
                               <LabPlayIcon size={10.5} />
                               <span>运行整块</span>
                             </button>
+                            {focusedGroupId === item.groupId && (
+                              <div className="cl-ablock-export-split">
+                                <button
+                                  type="button"
+                                  className={`cl-ablock-btn cl-ablock-export-main${focusExportFeedback ? ' is-exported' : ''}`}
+                                  onClick={() =>
+                                    void handleExportCombinedCode(
+                                      item.groupId,
+                                      item.title,
+                                      'block',
+                                    )
+                                  }
+                                  title="一键整合当前全屏内所有分区代码并导出为单个源码文件"
+                                >
+                                  {focusExportFeedback ? (
+                                    <LabCheckIcon size={11} />
+                                  ) : (
+                                    <LabDownloadIcon size={11} />
+                                  )}
+                                  <span>
+                                    {focusExportFeedback ?? '导出代码'}
+                                  </span>
+                                </button>
+                                <CodeLabDropdown
+                                  align="right"
+                                  menuMinWidth={210}
+                                  triggerClassName="cl-ablock-btn cl-ablock-export-caret"
+                                  triggerTitle="更多代码导出范围（整本全部区块 / 复制整合源码）"
+                                  triggerAriaLabel="更多代码导出选项"
+                                  trigger={<LabChevronDownIcon size={9.5} />}
+                                >
+                                  {(close) => (
+                                    <>
+                                      <div className="cl-menu-section-label">
+                                        整合导出代码文件
+                                      </div>
+                                      <CodeLabMenuItem
+                                        label="导出当前全屏块代码"
+                                        hint={`${item.cells.length} 分区`}
+                                        icon={<LabDownloadIcon size={11} />}
+                                        onSelect={() => {
+                                          void handleExportCombinedCode(
+                                            item.groupId,
+                                            item.title,
+                                            'block',
+                                          );
+                                          close();
+                                        }}
+                                      />
+                                      <CodeLabMenuItem
+                                        label="导出整本全部区块代码"
+                                        hint={`${cells.length} 格`}
+                                        icon={<LabCodeIcon size={11} />}
+                                        onSelect={() => {
+                                          void handleExportCombinedCode(
+                                            item.groupId,
+                                            item.title,
+                                            'notebook',
+                                          );
+                                          close();
+                                        }}
+                                      />
+                                      <div className="cl-menu-sep" />
+                                      <CodeLabMenuItem
+                                        label="复制整块整合源码"
+                                        hint="剪贴板"
+                                        icon={<LabCopyIcon size={11} />}
+                                        onSelect={() => {
+                                          void handleExportCombinedCode(
+                                            item.groupId,
+                                            item.title,
+                                            'copy-block',
+                                          );
+                                          close();
+                                        }}
+                                      />
+                                    </>
+                                  )}
+                                </CodeLabDropdown>
+                              </div>
+                            )}
                             <button
                               type="button"
                               className={`cl-ablock-btn${focusedGroupId === item.groupId ? ' is-active' : ''}`}
@@ -5741,6 +6005,18 @@ export const TerminalCodeLabView = forwardRef<
                                           ...prev,
                                           [item.groupId]: !prev[item.groupId],
                                         }));
+                                        close();
+                                      }}
+                                    />
+                                    <CodeLabMenuItem
+                                      label="导出整块整合代码"
+                                      icon={<LabDownloadIcon size={11} />}
+                                      onSelect={() => {
+                                        void handleExportCombinedCode(
+                                          item.groupId,
+                                          item.title,
+                                          'block',
+                                        );
                                         close();
                                       }}
                                     />

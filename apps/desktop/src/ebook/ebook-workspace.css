@@ -4976,15 +4976,17 @@
 }
 
 .ebook-shelf-grid .ebook-category-folder > strong {
-  display: -webkit-box;
-  min-height: 36px;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: 18px;
+  min-height: 18px;
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: #28343b;
   font-size: 12px;
   line-height: 18px;
-  white-space: normal;
 }
 
 .ebook-shelf-grid .ebook-category-folder-count {
@@ -5008,15 +5010,15 @@
 }
 
 .ebook-shelf-grid .ebook-book-card {
-  grid-template-rows: 1fr auto;
-  gap: 6px;
+  grid-template-rows: auto;
+  gap: 5px;
   align-self: stretch;
 }
 
 .ebook-shelf-grid .ebook-book-open {
-  grid-template-rows: auto 36px 14px 4px 14px;
+  grid-template-rows: auto 18px 4px 14px;
   align-content: start;
-  gap: 6px;
+  gap: 5px;
 }
 
 .ebook-shelf-grid .ebook-book-cover,
@@ -5028,18 +5030,18 @@
 }
 
 .ebook-shelf-grid .ebook-book-title {
-  display: -webkit-box;
+  display: block;
   width: 100%;
   max-width: 100%;
-  min-height: 36px;
+  height: 18px;
+  min-height: 18px;
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: #28343b;
   font-size: 12px;
   font-weight: 650;
   line-height: 18px;
-  white-space: normal;
 }
 
 .ebook-shelf-grid .ebook-book-meta,
@@ -6693,6 +6695,7 @@
 }
 
 .ebook-shelf-grid[data-shelf-columns] .ebook-category-folder > strong {
+  height: var(--shelf-folder-title-lh, 20px);
   min-height: var(--shelf-folder-title-lh, 20px);
   font-size: var(--shelf-title-size, 12.5px);
   line-height: var(--shelf-folder-title-lh, 20px);
@@ -6712,18 +6715,19 @@
 }
 
 .ebook-shelf-grid[data-shelf-columns] .ebook-book-card {
-  gap: var(--shelf-card-gap, 6px);
+  gap: var(--shelf-card-gap, 5px);
 }
 
 .ebook-shelf-grid[data-shelf-columns] .ebook-book-open {
   grid-template-rows:
-    auto var(--shelf-title-min-h, 36px) var(--shelf-meta-lh, 14px)
-    var(--shelf-progress-h, 4px) var(--shelf-meta-lh, 14px);
-  gap: var(--shelf-card-gap, 6px);
+    auto var(--shelf-title-lh, 18px) var(--shelf-progress-h, 4px)
+    var(--shelf-meta-lh, 14px);
+  gap: var(--shelf-card-gap, 5px);
 }
 
 .ebook-shelf-grid[data-shelf-columns] .ebook-book-title {
-  min-height: var(--shelf-title-min-h, 36px);
+  height: var(--shelf-title-lh, 18px);
+  min-height: var(--shelf-title-lh, 18px);
   font-size: var(--shelf-title-size, 12.5px);
   line-height: var(--shelf-title-lh, 18px);
 }

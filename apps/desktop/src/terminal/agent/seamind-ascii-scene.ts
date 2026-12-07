@@ -15,16 +15,7 @@
 import {
   ASCII_GLYPH_RAMP,
   hashCell2D,
-  PART_BOOK_STROKE,
-  PART_BRANCH,
-  PART_FOCAL_ORB,
-  PART_FOCAL_STEM,
-  PART_NODE,
-  PART_NONE,
-  PART_PAPER,
-  PART_PARTICLE,
   pickAsciiGlyph,
-  sampleSeamindBookPoint,
 } from './seamind-ascii-book-model';
 
 export type AsciiScenePreset = 'sunset-whale' | 'book-horizon' | 'minimal';
@@ -51,6 +42,7 @@ export interface AsciiWorldPalette {
   readonly isDark: boolean;
   readonly ink: RgbColor;
   readonly accent: RgbColor;
+  readonly beamGlow: RgbColor;
   readonly sunCore: RgbColor;
   readonly sunCoral: RgbColor;
   readonly duskRose: RgbColor;
@@ -65,6 +57,7 @@ export const DEFAULT_LIGHT_WORLD_PALETTE: AsciiWorldPalette = {
   isDark: false,
   ink: { r: 30, g: 45, b: 58 },
   accent: { r: 18, g: 122, b: 118 },
+  beamGlow: { r: 18, g: 122, b: 118 },
   sunCore: { r: 232, g: 152, b: 54 },
   sunCoral: { r: 222, g: 94, b: 64 },
   duskRose: { r: 196, g: 92, b: 126 },
@@ -79,6 +72,7 @@ export const DEFAULT_DARK_WORLD_PALETTE: AsciiWorldPalette = {
   isDark: true,
   ink: { r: 234, g: 232, b: 225 },
   accent: { r: 86, g: 214, b: 196 },
+  beamGlow: { r: 86, g: 214, b: 196 },
   sunCore: { r: 255, g: 188, b: 102 },
   sunCoral: { r: 244, g: 114, b: 84 },
   duskRose: { r: 216, g: 106, b: 156 },
@@ -98,6 +92,10 @@ export const SCENE_LAYER_BOOK = 5;
 export const SCENE_LAYER_OCEAN = 6;
 export const SCENE_LAYER_WHALE = 7;
 export const SCENE_LAYER_SPRAY = 8;
+export const SCENE_LAYER_ISLAND = 9;
+export const SCENE_LAYER_LIGHTHOUSE = 10;
+export const SCENE_LAYER_BOAT = 11;
+export const SCENE_LAYER_BEAM = 12;
 
 export type SceneLayerId =
   | typeof SCENE_LAYER_NONE
@@ -108,7 +106,11 @@ export type SceneLayerId =
   | typeof SCENE_LAYER_BOOK
   | typeof SCENE_LAYER_OCEAN
   | typeof SCENE_LAYER_WHALE
-  | typeof SCENE_LAYER_SPRAY;
+  | typeof SCENE_LAYER_SPRAY
+  | typeof SCENE_LAYER_ISLAND
+  | typeof SCENE_LAYER_LIGHTHOUSE
+  | typeof SCENE_LAYER_BOAT
+  | typeof SCENE_LAYER_BEAM;
 
 export interface SceneCellSample {
   readonly layer: SceneLayerId;
@@ -117,6 +119,8 @@ export interface SceneCellSample {
   readonly color: RgbColor;
   readonly alpha: number;
   readonly tileAlpha: number;
+  /** Lighthouse beam illumination strength in [0, 1] for glowing theme-synced characters */
+  readonly glow?: number;
 }
 
 export interface WhaleSpineNode {
@@ -131,6 +135,7 @@ export interface WhaleSpineNode {
 }
 
 export interface WhalePose {
+  readonly scale: number;
   readonly spine: readonly WhaleSpineNode[];
   readonly pecBase: { readonly x: number; readonly y: number };
   readonly pecMid: { readonly x: number; readonly y: number };
@@ -159,6 +164,46 @@ export interface PrebakedBookOverlay {
   readonly bookX: Float32Array;
 }
 
+export interface LighthousePose {
+  readonly islandX: number;
+  readonly islandBaseY: number;
+  readonly islandHalfW: number;
+  readonly islandPeakH: number;
+  readonly towerX: number;
+  readonly towerBottomY: number;
+  readonly towerTopY: number;
+  readonly towerHalfWBottom: number;
+  readonly towerHalfWTop: number;
+  readonly lanternX: number;
+  readonly lanternY: number;
+  readonly lanternR: number;
+  readonly scale: number;
+  readonly beamAngle: number;
+  readonly beamHalfAngleBase: number;
+  readonly beamSpread: number;
+  readonly beamRange: number;
+  readonly pulse: number;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+}
+
+export interface FishermanBoatPose {
+  readonly x: number;
+  readonly waterY: number;
+  readonly scale: number;
+  readonly rockCos: number;
+  readonly rockSin: number;
+  readonly rodFlex: number;
+  readonly bobberX: number;
+  readonly bobberY: number;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+}
+
 export interface SceneFrameContext {
   readonly time: number;
   readonly aspect: number;
@@ -172,6 +217,10 @@ export interface SceneFrameContext {
   readonly bookCenterY: number;
   readonly bookScale: number;
   readonly whale: WhalePose | null;
+  readonly lighthouse: LighthousePose;
+  readonly boat: FishermanBoatPose;
+  readonly cols?: number;
+  readonly rows?: number;
   readonly prebakedBook?: PrebakedBookOverlay | null;
 }
 
@@ -257,30 +306,37 @@ function evalCubic(
  * the centered frosted glass composer — never leaving the viewport empty.
  */
 export function buildWhalePose(time: number, aspect: number): WhalePose {
-  const safeAspect = Math.max(0.8, aspect);
-  const scale = Math.min(1.12, Math.max(0.78, safeAspect / 1.55));
+  const safeAspect = Math.max(0.28, aspect);
+  const isPortrait = safeAspect < 0.95;
+  // Scale 1:1 with true viewport width in narrow split panes so the whale never stretches or clips
+  const scale = isPortrait
+    ? Math.min(0.86, Math.max(0.36, safeAspect * 1.08))
+    : Math.min(1.12, Math.max(0.76, safeAspect / 1.55));
   const spineSteps = 20;
 
   // Smooth rhythmic breach cycle: gracefully leaps & undulates behind the centered glass composer
   const breachOsc = Math.sin(time * 0.45);
   const tailBeat = Math.sin(time * 1.45);
-  const driftX = Math.sin(time * 0.25) * 0.055 * safeAspect;
-  const cx = safeAspect * 0.5 + driftX;
-  const cy = 0.56 - breachOsc * 0.038;
-  const span = Math.min(safeAspect * 0.74, 1.02 * scale);
+  const driftX =
+    Math.sin(time * 0.25) * (isPortrait ? 0.025 : 0.048) * safeAspect;
+  const cx = safeAspect * (isPortrait ? 0.5 : 0.49) + driftX;
+  const cy = (isPortrait ? 0.495 : 0.43) - breachOsc * 0.026 * scale;
+  const span = isPortrait
+    ? Math.min(safeAspect * 0.84, 0.94 * scale)
+    : Math.min(safeAspect * 0.66, 0.96 * scale);
 
   // Graceful breaching S/C cubic Bezier: head surging forward-right, back arching cleanly, tail lifting from sea
   const p0 = {
     x: cx + span * 0.36,
-    y: cy - 0.115 * scale - breachOsc * 0.032,
+    y: cy - 0.115 * scale - breachOsc * 0.028 * scale,
   };
   const p1 = {
     x: cx + span * 0.14,
-    y: cy - 0.245 * scale - breachOsc * 0.025,
+    y: cy - 0.245 * scale - breachOsc * 0.022 * scale,
   };
   const p2 = {
     x: cx - span * 0.18,
-    y: cy - 0.125 * scale + breachOsc * 0.015,
+    y: cy - 0.125 * scale + breachOsc * 0.014 * scale,
   };
   const p3 = {
     x: cx - span * 0.38,
@@ -412,6 +468,7 @@ export function buildWhalePose(time: number, aspect: number): WhalePose {
   };
 
   return {
+    scale,
     spine,
     pecBase,
     pecMid,
@@ -432,8 +489,170 @@ export function buildWhalePose(time: number, aspect: number): WhalePose {
   };
 }
 
+function resolveSceneAnchors(aspect: number, preset: AsciiScenePreset) {
+  const safeAspect = Math.max(0.28, aspect);
+  const isPortrait = safeAspect < 0.95;
+  const horizonY = isPortrait ? 0.635 : 0.615;
+
+  const sunX = isPortrait
+    ? safeAspect * 0.74
+    : preset === 'book-horizon'
+      ? safeAspect * 0.72
+      : safeAspect * 0.78;
+  const sunY = isPortrait ? 0.14 : 0.235;
+  const sunR = isPortrait
+    ? Math.min(0.095, safeAspect * 0.155)
+    : Math.min(0.125, safeAspect * 0.088);
+
+  const bookCenterX =
+    preset === 'book-horizon'
+      ? safeAspect * 0.5
+      : isPortrait
+        ? safeAspect * 0.31
+        : safeAspect * 0.21;
+  const bookCenterY =
+    preset === 'book-horizon'
+      ? isPortrait
+        ? 0.22
+        : 0.23
+      : isPortrait
+        ? 0.195
+        : 0.185;
+  const bookScale =
+    preset === 'book-horizon'
+      ? isPortrait
+        ? Math.min(0.36, safeAspect * 0.78)
+        : Math.min(0.43, safeAspect * 0.29)
+      : isPortrait
+        ? Math.min(0.25, safeAspect * 0.52)
+        : Math.min(0.3, safeAspect * 0.205);
+
+  return {
+    safeAspect,
+    horizonY,
+    sunX,
+    sunY,
+    sunR,
+    bookCenterX,
+    bookCenterY,
+    bookScale,
+  };
+}
+
 /**
- * Builds shared per-frame scene constants (sun position, horizon, open book anchor, whale pose).
+ * Builds the coastal lake islet + tapered lighthouse tower + sweeping theme-synced
+ * Fresnel beacon geometry in isotropic coordinates.
+ */
+export function buildLighthousePose(
+  time: number,
+  aspect: number,
+  horizonY: number,
+): LighthousePose {
+  const safeAspect = Math.max(0.28, aspect);
+  const isPortrait = safeAspect < 0.95;
+  const scale = isPortrait
+    ? Math.min(0.84, Math.max(0.48, safeAspect * 1.15))
+    : Math.min(1.06, Math.max(0.82, safeAspect / 1.65));
+
+  const islandX = isPortrait ? safeAspect * 0.2 : safeAspect * 0.125;
+  const islandBaseY = horizonY + 0.028 * scale;
+  const islandHalfW = 0.112 * scale;
+  const islandPeakH = 0.044 * scale;
+
+  const towerX = islandX - 0.004 * scale;
+  const towerBottomY = islandBaseY - 0.022 * scale;
+  const towerHeight = 0.132 * scale;
+  const towerTopY = towerBottomY - towerHeight;
+  const towerHalfWBottom = 0.017 * scale;
+  const towerHalfWTop = 0.0095 * scale;
+
+  const lanternX = towerX;
+  const lanternY = towerTopY - 0.009 * scale;
+  const lanternR = 0.012 * scale;
+
+  // Delicate, focused Fresnel optical beam: gently sweeps horizon, whale & lake without washing the ceiling
+  const beamAngle = 0.04 + Math.sin(time * 0.48) * 0.24;
+  const beamHalfAngleBase = 0.022;
+  const beamSpread = 0.052;
+  const beamRange = isPortrait
+    ? Math.max(0.42, safeAspect * 0.86)
+    : Math.max(0.58, safeAspect * 0.45);
+  const pulse = 0.9 + 0.1 * Math.sin(time * 2.2);
+
+  return {
+    islandX,
+    islandBaseY,
+    islandHalfW,
+    islandPeakH,
+    towerX,
+    towerBottomY,
+    towerTopY,
+    towerHalfWBottom,
+    towerHalfWTop,
+    lanternX,
+    lanternY,
+    lanternR,
+    scale,
+    beamAngle,
+    beamHalfAngleBase,
+    beamSpread,
+    beamRange,
+    pulse,
+    minX: islandX - islandHalfW - 0.03 * scale,
+    maxX: islandX + islandHalfW + 0.03 * scale,
+    minY: lanternY - 0.042 * scale,
+    maxY: islandBaseY + 0.034 * scale,
+  };
+}
+
+/**
+ * Builds the gently bobbing lake skiff with seated bamboo-hat fisherman,
+ * arching fishing rod, vertical line & rippling water bobber.
+ */
+export function buildFishermanBoatPose(
+  time: number,
+  aspect: number,
+  horizonY: number,
+): FishermanBoatPose {
+  const safeAspect = Math.max(0.28, aspect);
+  const isPortrait = safeAspect < 0.95;
+  const scale = isPortrait
+    ? Math.min(0.115, Math.max(0.074, safeAspect * 0.185))
+    : Math.min(0.155, Math.max(0.12, safeAspect * 0.088));
+
+  const driftX = Math.sin(time * 0.32) * 0.01 * (isPortrait ? 0.5 : 1);
+  const x = (isPortrait ? safeAspect * 0.64 : safeAspect * 0.805) + driftX;
+  const waterY =
+    (isPortrait ? horizonY + 0.11 : horizonY + 0.095) +
+    Math.sin(time * 1.45 + 0.7) * 0.004;
+  const rockAngle = Math.sin(time * 1.25 + 0.4) * 0.045;
+  const rockCos = Math.cos(rockAngle);
+  const rockSin = Math.sin(rockAngle);
+  const rodFlex = Math.sin(time * 2.15) * 0.018;
+
+  // Bobber sits calmly on the lake to the left of the bow below the arched rod tip
+  const bobberX = x - 0.68 * scale;
+  const bobberY = waterY + 0.145 * scale + Math.sin(time * 2.8) * 0.0025;
+
+  return {
+    x,
+    waterY,
+    scale,
+    rockCos,
+    rockSin,
+    rodFlex,
+    bobberX,
+    bobberY,
+    minX: x - 0.86 * scale,
+    maxX: x + 0.68 * scale,
+    minY: waterY - 0.58 * scale,
+    maxY: waterY + 0.28 * scale,
+  };
+}
+
+/**
+ * Builds shared per-frame scene constants (sun, horizon, open book, whale,
+ * lighthouse island + beam, and fisherman boat).
  */
 export function buildSceneFrameContext(
   time: number,
@@ -441,20 +660,16 @@ export function buildSceneFrameContext(
   preset: AsciiScenePreset,
   palette: AsciiWorldPalette,
 ): SceneFrameContext {
-  const safeAspect = Math.max(0.8, aspect);
-  const horizonY = 0.675;
-  const sunX =
-    preset === 'book-horizon' ? safeAspect * 0.72 : safeAspect * 0.78;
-  const sunY = 0.255;
-  const sunR = Math.min(0.125, safeAspect * 0.088);
-
-  const bookCenterX =
-    preset === 'book-horizon' ? safeAspect * 0.5 : safeAspect * 0.21;
-  const bookCenterY = preset === 'book-horizon' ? 0.25 : 0.2;
-  const bookScale =
-    preset === 'book-horizon'
-      ? Math.min(0.43, safeAspect * 0.29)
-      : Math.min(0.3, safeAspect * 0.205);
+  const {
+    safeAspect,
+    horizonY,
+    sunX,
+    sunY,
+    sunR,
+    bookCenterX,
+    bookCenterY,
+    bookScale,
+  } = resolveSceneAnchors(aspect, preset);
 
   return {
     time,
@@ -469,12 +684,15 @@ export function buildSceneFrameContext(
     bookCenterY,
     bookScale,
     whale: preset === 'sunset-whale' ? buildWhalePose(time, safeAspect) : null,
+    lighthouse: buildLighthousePose(time, safeAspect, horizonY),
+    boat: buildFishermanBoatPose(time, safeAspect, horizonY),
   };
 }
 
 /**
- * Pre-bakes the static horizon Seamind open-book SDF onto the viewport `(cols, rows)`
- * grid once per resize so per-frame rendering avoids re-evaluating 140+ segments per cell.
+ * Pre-bakes lightweight grid dimensions & book-cell bounds once per resize.
+ * Fine-art Open Book rendering now samples an exact O(1) high-resolution ASCII
+ * engraving sprite (`sampleOpenBookAt`) so resize & per-frame costs stay instant.
  */
 export function buildPrebakedBookOverlay(
   cols: number,
@@ -484,42 +702,47 @@ export function buildPrebakedBookOverlay(
 ): PrebakedBookOverlay {
   const safeCols = Math.max(8, Math.floor(cols));
   const safeRows = Math.max(6, Math.floor(rows));
-  const safeAspect = Math.max(0.8, aspect);
+  const { safeAspect, bookCenterX, bookCenterY, horizonY } =
+    resolveSceneAnchors(aspect, preset);
   const count = safeCols * safeRows;
   const intensity = new Float32Array(count);
   const partId = new Uint8Array(count);
   const flowParam = new Float32Array(count);
   const bookX = new Float32Array(count);
 
-  const bookCenterX =
-    preset === 'book-horizon' ? safeAspect * 0.5 : safeAspect * 0.21;
-  const bookCenterY = preset === 'book-horizon' ? 0.25 : 0.2;
-  const bookScale =
-    preset === 'book-horizon'
-      ? Math.min(0.43, safeAspect * 0.29)
-      : Math.min(0.3, safeAspect * 0.205);
-  const compactStroke = preset !== 'book-horizon';
+  const sprite =
+    safeCols >= 96 && safeRows >= 40
+      ? OPEN_BOOK_LARGE_GLYPHS
+      : OPEN_BOOK_COMPACT_GLYPHS;
+  const spriteH = sprite.length;
+  const spriteW = sprite[0].length;
+  const halfW = Math.floor(spriteW / 2);
+  const halfH = Math.floor(spriteH / 2);
+  const rawCenterCol = Math.round((bookCenterX / safeAspect) * safeCols);
+  const rawCenterRow = Math.round(bookCenterY * safeRows);
+  const maxCenterRow = Math.max(
+    halfH,
+    Math.floor(horizonY * safeRows) - halfH - 2,
+  );
+  const centerCol = Math.max(
+    halfW + 1,
+    Math.min(safeCols - halfW - 2, rawCenterCol),
+  );
+  const centerRow = Math.max(halfH, Math.min(maxCenterRow, rawCenterRow));
 
-  for (let r = 0; r < safeRows; r += 1) {
-    const ay = (r + 0.5) / safeRows;
-    const by = 518 + ((ay - bookCenterY) / bookScale) * 1040;
-    if (by < 80 || by > 950) continue;
-    for (let c = 0; c < safeCols; c += 1) {
-      const ax = ((c + 0.5) / safeCols) * safeAspect;
-      const bx = 512 + ((ax - bookCenterX) / bookScale) * 1040;
-      if (bx < -20 || bx > 1044) continue;
-      const sample = sampleSeamindBookPoint(bx, by, compactStroke);
-      if (
-        sample.partId !== PART_NONE &&
-        sample.partId !== PART_PARTICLE &&
-        sample.intensity > 0.08
-      ) {
-        const idx = r * safeCols + c;
-        intensity[idx] = sample.intensity;
-        partId[idx] = sample.partId;
-        flowParam[idx] = sample.flowParam;
-        bookX[idx] = bx;
-      }
+  for (let sr = 0; sr < spriteH; sr += 1) {
+    const r = centerRow - halfH + sr;
+    if (r < 0 || r >= safeRows) continue;
+    const rowGlyphs = sprite[sr];
+    for (let sc = 0; sc < spriteW; sc += 1) {
+      if (rowGlyphs[sc] === ' ') continue;
+      const c = centerCol - halfW + sc;
+      if (c < 0 || c >= safeCols) continue;
+      const idx = r * safeCols + c;
+      intensity[idx] = 0.85;
+      partId[idx] = 1;
+      flowParam[idx] = sc / Math.max(1, spriteW - 1);
+      bookX[idx] = (sc / Math.max(1, spriteW - 1)) * 1024;
     }
   }
 
@@ -591,7 +814,8 @@ function sampleWhaleAt(
     }
   }
 
-  // 2. Pectoral flipper (2-segment swept wing)
+  // 2. Pectoral flipper (2-segment swept wing, scaled 1:1 with whale size)
+  const wScale = whale.scale;
   const pecSeg1 = distToSegmentSq(
     ax,
     ay,
@@ -600,8 +824,8 @@ function sampleWhaleAt(
     whale.pecMid.x,
     whale.pecMid.y,
   );
-  const pecR1 = 0.026 * (1 - pecSeg1.t * 0.28);
-  const pecD1 = Math.sqrt(pecSeg1.distSq) / pecR1;
+  const pecR1 = 0.026 * wScale * (1 - pecSeg1.t * 0.28);
+  const pecD1 = Math.sqrt(pecSeg1.distSq) / Math.max(0.004, pecR1);
   if (pecD1 < bestNormDist) {
     bestNormDist = pecD1;
     bestS = 0.34;
@@ -617,8 +841,8 @@ function sampleWhaleAt(
     whale.pecTip.x,
     whale.pecTip.y,
   );
-  const pecR2 = 0.019 * (1 - pecSeg2.t * 0.72);
-  const pecD2 = Math.sqrt(pecSeg2.distSq) / Math.max(0.005, pecR2);
+  const pecR2 = 0.019 * wScale * (1 - pecSeg2.t * 0.72);
+  const pecD2 = Math.sqrt(pecSeg2.distSq) / Math.max(0.0035, pecR2);
   if (pecD2 < bestNormDist) {
     bestNormDist = pecD2;
     bestS = 0.36;
@@ -635,8 +859,8 @@ function sampleWhaleAt(
     whale.dorsalTip.x,
     whale.dorsalTip.y,
   );
-  const dorR = 0.018 * (1 - dorSeg.t * 0.72);
-  const dorD = Math.sqrt(dorSeg.distSq) / Math.max(0.004, dorR);
+  const dorR = 0.018 * wScale * (1 - dorSeg.t * 0.72);
+  const dorD = Math.sqrt(dorSeg.distSq) / Math.max(0.003, dorR);
   if (dorD < bestNormDist) {
     bestNormDist = dorD;
     bestS = 0.64;
@@ -653,10 +877,10 @@ function sampleWhaleAt(
       number,
     ]
   > = [
-    [whale.flukeCenter, whale.flukeLeftMid, 0.026, 0.021],
-    [whale.flukeLeftMid, whale.flukeLeftTip, 0.021, 0.005],
-    [whale.flukeCenter, whale.flukeRightMid, 0.026, 0.021],
-    [whale.flukeRightMid, whale.flukeRightTip, 0.021, 0.005],
+    [whale.flukeCenter, whale.flukeLeftMid, 0.026 * wScale, 0.021 * wScale],
+    [whale.flukeLeftMid, whale.flukeLeftTip, 0.021 * wScale, 0.005 * wScale],
+    [whale.flukeCenter, whale.flukeRightMid, 0.026 * wScale, 0.021 * wScale],
+    [whale.flukeRightMid, whale.flukeRightTip, 0.021 * wScale, 0.005 * wScale],
   ];
   for (const [p0, p1, r0, r1] of flukeChains) {
     const seg = distToSegmentSq(ax, ay, p0.x, p0.y, p1.x, p1.y);
@@ -695,9 +919,9 @@ function sampleWhaleAt(
     edgeMask *
     (1 - submerge * 0.38);
 
-  // Subtle glowing eye point
+  // Subtle glowing eye point (scaled proportionally with whale size)
   const eyeDist = Math.hypot(ax - whale.eye.x, ay - whale.eye.y);
-  const isEye = eyeDist < 0.011;
+  const isEye = eyeDist < 0.011 * wScale;
 
   // Color blending: deep oceanic whale body + glowing sunset coral-gold dorsal rim + bioluminescent flecks
   let color = mixRgb(palette.whaleBody, palette.whaleBelly, bellyFactor * 0.65);
@@ -769,10 +993,11 @@ function sampleBreachSprayAt(
     (ax - chestX) * 0.85,
     (ay - (horizonY - 0.01)) * 1.25,
   );
+  const sprayR = 0.17 * whale.scale;
   const near = Math.min(dTail, dChest);
-  if (near > 0.17 || ay > horizonY + 0.06) return null;
+  if (near > sprayR || ay > horizonY + 0.06 * whale.scale) return null;
 
-  const falloff = 1 - near / 0.17;
+  const falloff = 1 - near / Math.max(0.04, sprayR);
   const risePhase = (time * (0.9 + seed * 0.8) + seed * 6.28) % 1;
   const sparkle =
     Math.sin(ax * 48 - time * 2.4 + seed * 19.3) *
@@ -804,22 +1029,905 @@ function sampleBreachSprayAt(
   };
 }
 
+function wrapAnglePi(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
 /**
- * Evaluates the sunset sky, glowing sun disc, drifting ASCII clouds, gliding seabirds,
- * horizon Seamind open book, and rolling parallax sunset ocean for a single cell.
+ * Evaluates the sweeping lighthouse Fresnel beam illumination strength in [0, 1]
+ * at isotropic coordinate `(ax, ay)`. Includes primary sweeping cone, dimmer
+ * opposite Fresnel lobe, and radial lantern halo.
  */
-export function sampleAsciiWorldCell(
+export function evaluateLighthouseBeamAt(
+  ax: number,
+  ay: number,
+  lh: LighthousePose,
+): number {
+  const dx = ax - lh.lanternX;
+  const dy = ay - lh.lanternY;
+  const dist = Math.hypot(dx, dy);
+
+  const haloR = 0.056 * lh.scale;
+  const halo = Math.exp(-Math.pow(dist / Math.max(0.01, haloR), 2)) * 0.88;
+  if (dist < 0.006 * lh.scale) {
+    return clamp01(halo * lh.pulse);
+  }
+  if (dist > lh.beamRange * 1.32) {
+    return clamp01(halo * lh.pulse);
+  }
+
+  const angle = Math.atan2(dy, dx);
+  const halfAngle = lh.beamHalfAngleBase + dist * lh.beamSpread;
+  const distFade =
+    Math.exp(-Math.pow(dist / Math.max(0.18, lh.beamRange), 1.65)) *
+    smoothstep(0.005 * lh.scale, 0.022 * lh.scale, dist);
+
+  const primaryDiff = Math.abs(wrapAnglePi(angle - lh.beamAngle));
+  const primaryCone =
+    Math.exp(-Math.pow(primaryDiff / halfAngle, 2) * 3.1) * distFade;
+
+  const counterDiff = Math.abs(wrapAnglePi(angle - (lh.beamAngle + Math.PI)));
+  const counterHalf = halfAngle * 0.75;
+  const counterFade =
+    Math.exp(-Math.pow(dist / Math.max(0.1, lh.beamRange * 0.3), 1.7)) *
+    smoothstep(0.005 * lh.scale, 0.02 * lh.scale, dist);
+  const counterCone =
+    Math.exp(-Math.pow(counterDiff / counterHalf, 2) * 3.4) *
+    counterFade *
+    0.22;
+
+  return clamp01((primaryCone + counterCone + halo) * lh.pulse);
+}
+
+/**
+ * Illuminates any ASCII cell caught inside the refined lighthouse beam so its
+ * character glows cleanly in alignment with the active theme accent (`palette.beamGlow`).
+ */
+function applyBeamIllumination(
+  sample: SceneCellSample,
+  beam: number,
+  palette: AsciiWorldPalette,
+): SceneCellSample {
+  if (beam <= 0.05) return sample;
+
+  const isLineArtLayer =
+    sample.layer === SCENE_LAYER_LIGHTHOUSE ||
+    sample.layer === SCENE_LAYER_BOAT ||
+    sample.layer === SCENE_LAYER_BOOK ||
+    sample.layer === SCENE_LAYER_ISLAND;
+
+  const white: RgbColor = { r: 255, g: 255, b: 255 };
+  const beamTint = mixRgb(
+    palette.beamGlow,
+    white,
+    clamp01(beam * (palette.isDark ? 0.45 : 0.2)),
+  );
+  const blend = clamp01(
+    beam * (sample.layer === SCENE_LAYER_LIGHTHOUSE ? 0.45 : 0.88),
+  );
+  let glyph = sample.glyph;
+  if (!isLineArtLayer && beam > 0.5) {
+    if (glyph === '·' || glyph === '.') glyph = ':';
+    else if (glyph === ':' && beam > 0.72) glyph = '*';
+  }
+
+  return {
+    ...sample,
+    glyph,
+    intensity: clamp01(sample.intensity + beam * 0.28),
+    color: mixRgb(sample.color, beamTint, blend),
+    alpha: clamp01(sample.alpha + beam * (palette.isDark ? 0.42 : 0.3)),
+    tileAlpha: isLineArtLayer
+      ? sample.tileAlpha
+      : Math.max(
+          sample.tileAlpha,
+          beam > 0.32 ? beam * (palette.isDark ? 0.12 : 0.07) : 0,
+        ),
+    glow: clamp01(Math.max(sample.glow ?? 0, beam)),
+  };
+}
+
+/**
+ * Fine-art 45x21 literary open book engraving (`书海之书`): arched double-walled
+ * fanned pages, delicate verse typography lines, arched hardcover binding, silk
+ * bookmark tassel & ascending starlight constellation above the open spine.
+ * Part codes: S=starlight sparks, P=parchment page arch, T=verse text lines, C=hardcover, M=spine/bookmark
+ */
+const OPEN_BOOK_LARGE_GLYPHS: readonly string[] = [
+  '                      .                      ',
+  '                 ·   .+.   ·                 ',
+  '              .     . * .     .              ',
+  '                ·   \\ | /   ·                ',
+  '          .          :|:          .          ',
+  '        _..---.._    :|:    _..---.._        ',
+  "     .-'         '-. \\|/ .-'         '-.     ",
+  "   .'   ~ --- ~     '-v-'     ~ --- ~   '.   ",
+  '  /|  . --- - --- .   |   . --- - --- .  |\\  ',
+  ' / |    ~ -- ---      |      --- -- ~    | \\ ',
+  ' | | · ----  ---  .   |   .  ---  ---- · | | ',
+  ' | |    -- ~ ----     |     ---- ~ --    | | ',
+  ' | |  . --- -- ~      |      ~ -- --- .  | | ',
+  ' | |    -----  --  ·  |  ·  --  -----    | | ',
+  ' | |    ~ ---  --     |     --  --- ~    | | ',
+  ' | |  _..---.._       |       _..---.._  | | ',
+  " | \\-'         '-._   |   _.-'         '-/ | ",
+  " |  `-._________.-'`-.v.-'`-._________.-'  | ",
+  '  \\___________________V___________________/  ',
+  "   `=================| |================='   ",
+  '                     \\|/                     ',
+];
+
+const OPEN_BOOK_LARGE_PARTS: readonly string[] = [
+  '                      S                      ',
+  '                 S   SSS   S                 ',
+  '              S     S S S     S              ',
+  '                S   S S S   S                ',
+  '          S          SSS          S          ',
+  '        PPPPPPPPP    SSS    PPPPPPPPP        ',
+  '     PPP         PPP SSS PPP         PPP     ',
+  '   PP   TTTTTTT     PPMPP     TTTTTTT   PP   ',
+  '  CP  TTTTTTTTTTTTT   M   TTTTTTTTTTTTT  PC  ',
+  ' C P    TTTTTTTT      M      TTTTTTTT    P C ',
+  ' C P TTTTTTTTTTTTTT   M   TTTTTTTTTTTTTT P C ',
+  ' C P    TTTTTTTTT     M     TTTTTTTTT    P C ',
+  ' C P  TTTTTTTTTT      M      TTTTTTTTTT  P C ',
+  ' C P    TTTTTTTTTTTT  M  TTTTTTTTTTTT    P C ',
+  ' C P    TTTTTTTTT     M     TTTTTTTTT    P C ',
+  ' C P  PPPPPPPPP       M       PPPPPPPPP  P C ',
+  ' C PPP         PPPP   M   PPPP         PPP C ',
+  ' C  PPPPPPPPPPPPPPPPPPMPPPPPPPPPPPPPPPPPP  C ',
+  '  CCCCCCCCCCCCCCCCCCCCMCCCCCCCCCCCCCCCCCCCC  ',
+  '   CCCCCCCCCCCCCCCCCCMMMCCCCCCCCCCCCCCCCCC   ',
+  '                     MMM                     ',
+];
+
+/**
+ * Compact 31x15 symmetric open book engraving for narrow portrait split panes.
+ */
+const OPEN_BOOK_COMPACT_GLYPHS: readonly string[] = [
+  '               .               ',
+  '           ·  .+.  ·           ',
+  '             \\ * /             ',
+  '              :|:              ',
+  '     _..--._  \\|/  _.--.._     ',
+  "   .' ~ --  '. v .'  -- ~ '.   ",
+  '  /|  --- -   .|.   - ---  |\\  ',
+  '  ||  -- ~ -   |   - ~ --  ||  ',
+  '  ||  ----  .  |  .  ----  ||  ',
+  '  ||  ~ -- -   |   - -- ~  ||  ',
+  '  ||  _..--._  |  _.--.._  ||  ',
+  "  |\\-'       '-v-'       '-/|  ",
+  '  \\____________V____________/  ',
+  "   `==========| |=========='   ",
+  '              \\|/              ',
+];
+
+const OPEN_BOOK_COMPACT_PARTS: readonly string[] = [
+  '               S               ',
+  '           S  SSS  S           ',
+  '             S S S             ',
+  '              SSS              ',
+  '     PPPPPPP  SSS  PPPPPPP     ',
+  '   PP TTTTT PP M PP TTTTT PP   ',
+  '  CP  TTTTT   MMM   TTTTT  PC  ',
+  '  CP  TTTTTT   M   TTTTTT  PC  ',
+  '  CP  TTTTTTT  M  TTTTTTT  PC  ',
+  '  CP  TTTTTT   M   TTTTTT  PC  ',
+  '  CP  PPPPPPP  M  PPPPPPP  PC  ',
+  '  CPPP       PPMPP       PPPC  ',
+  '  CCCCCCCCCCCCCMCCCCCCCCCCCCC  ',
+  '   CCCCCCCCCCCMMMCCCCCCCCCCC   ',
+  '              MMM              ',
+];
+
+/**
+ * Evaluates the fine-art high-resolution Open Book engraving (`书海之书`) in O(1)
+ * with pure line-art ink strokes (zero blocky rectangular background tiles).
+ */
+function sampleOpenBookAt(
+  col: number,
+  row: number,
+  gridCols: number,
+  gridRows: number,
+  aspect: number,
+  bookCenterX: number,
+  bookCenterY: number,
+  horizonY: number,
+  preset: AsciiScenePreset,
+  time: number,
+  seed: number,
+  interactiveBoost: number,
+  palette: AsciiWorldPalette,
+): SceneCellSample | null {
+  const useLarge = gridCols >= 96 && gridRows >= 40;
+  const glyphs = useLarge ? OPEN_BOOK_LARGE_GLYPHS : OPEN_BOOK_COMPACT_GLYPHS;
+  const parts = useLarge ? OPEN_BOOK_LARGE_PARTS : OPEN_BOOK_COMPACT_PARTS;
+  const spriteH = glyphs.length;
+  const spriteW = glyphs[0].length;
+  const halfW = Math.floor(spriteW / 2);
+  const halfH = Math.floor(spriteH / 2);
+
+  const rawCenterCol = Math.round((bookCenterX / aspect) * gridCols);
+  const rawCenterRow = Math.round(bookCenterY * gridRows);
+  const maxCenterRow = Math.max(
+    halfH,
+    Math.floor(horizonY * gridRows) - halfH - 2,
+  );
+  const centerCol = Math.max(
+    halfW + 1,
+    Math.min(gridCols - halfW - 2, rawCenterCol),
+  );
+  const centerRow = Math.max(halfH, Math.min(maxCenterRow, rawCenterRow));
+
+  const sr = row - (centerRow - halfH);
+  const sc = col - (centerCol - halfW);
+  if (sr < 0 || sr >= spriteH || sc < 0 || sc >= spriteW) {
+    return null;
+  }
+
+  const ch = glyphs[sr][sc];
+  if (ch === ' ') return null;
+  const part = parts[sr][sc];
+  const u = sc / Math.max(1, spriteW - 1);
+  const sunKiss = clamp01((u - 0.35) / 0.65);
+  const isFocalPreset = preset === 'book-horizon';
+
+  if (part === 'S') {
+    const isCoreStar = ch === '*' || ch === '+';
+    const twinkle =
+      0.55 + 0.45 * Math.sin(time * (isCoreStar ? 2.6 : 1.9) + seed * 17.4);
+    const starColor = isCoreStar
+      ? mixRgb(palette.sunCore, palette.sunCoral, 0.25)
+      : mixRgb(palette.beamGlow, palette.sunCore, 0.55);
+    return {
+      layer: SCENE_LAYER_BOOK,
+      glyph: ch,
+      intensity: clamp01((isCoreStar ? 0.96 : 0.72) * twinkle),
+      color: mixRgb(starColor, palette.sunCore, interactiveBoost * 0.5),
+      alpha: clamp01(
+        (isCoreStar ? 0.92 : 0.58) * (0.68 + 0.32 * twinkle) +
+          interactiveBoost * 0.28,
+      ),
+      tileAlpha: 0,
+      glow: isCoreStar ? 0.42 * twinkle : 0,
+    };
+  }
+
+  if (part === 'T') {
+    // Gentle left-to-right reading-light wave sweeping across the printed verse lines
+    const readWave =
+      0.5 + 0.5 * Math.sin(time * 1.35 - u * 4.6 - sr * 0.45 + seed * 1.6);
+    const inkColor = mixRgb(
+      palette.ink,
+      palette.sunCore,
+      sunKiss * 0.28 + readWave * 0.24 + interactiveBoost * 0.45,
+    );
+    return {
+      layer: SCENE_LAYER_BOOK,
+      glyph: ch,
+      intensity: 0.45 + readWave * 0.28,
+      color: inkColor,
+      alpha: clamp01(
+        (isFocalPreset ? 0.46 : 0.36) +
+          readWave * 0.22 +
+          interactiveBoost * 0.32,
+      ),
+      tileAlpha: 0,
+    };
+  }
+
+  if (part === 'M') {
+    // Central binding spine & hanging silk bookmark ribbon
+    const ribbonColor = mixRgb(
+      palette.sunCoral,
+      palette.accent,
+      sr > spriteH - 4 ? 0.28 : 0.55,
+    );
+    return {
+      layer: SCENE_LAYER_BOOK,
+      glyph: ch,
+      intensity: 0.84,
+      color: mixRgb(ribbonColor, palette.sunCore, interactiveBoost * 0.45),
+      alpha: clamp01((isFocalPreset ? 0.84 : 0.74) + interactiveBoost * 0.22),
+      tileAlpha: 0,
+    };
+  }
+
+  if (part === 'C') {
+    // Hardcover binding & stacked page edges
+    const coverBase = palette.isDark
+      ? mixRgb(palette.ink, palette.duskRose, 0.36)
+      : mixRgb(palette.ink, palette.oceanDeep, 0.32);
+    const coverColor = mixRgb(
+      coverBase,
+      palette.sunCoral,
+      sunKiss * (palette.isDark ? 0.44 : 0.32) + interactiveBoost * 0.35,
+    );
+    return {
+      layer: SCENE_LAYER_BOOK,
+      glyph: ch,
+      intensity: 0.82,
+      color: coverColor,
+      alpha: clamp01((isFocalPreset ? 0.86 : 0.74) + interactiveBoost * 0.24),
+      tileAlpha: 0,
+    };
+  }
+
+  // Delicate arched parchment page curves (`P`)
+  const pageColor = mixRgb(
+    palette.ink,
+    mixRgb(palette.sunCore, palette.sunCoral, 0.38),
+    sunKiss * (palette.isDark ? 0.42 : 0.3) + interactiveBoost * 0.4,
+  );
+  return {
+    layer: SCENE_LAYER_BOOK,
+    glyph: ch,
+    intensity: 0.88,
+    color: pageColor,
+    alpha: clamp01((isFocalPreset ? 0.9 : 0.8) + interactiveBoost * 0.2),
+    tileAlpha: 0,
+  };
+}
+
+/**
+ * Etched 21x22 maritime lighthouse & sculpted organic rocky coastal outcrop.
+ * Pure fine-art line-art strokes (zero blocky rectangular tiles) with cupola finial,
+ * two-row blazing glass lantern room, iron gallery deck, striped cylindrical shaft,
+ * stairwell watch windows, arched keeper's doorway, craggy headland & coastal surf.
+ * Part codes: R=cupola, L=lantern glass/lens, B=gallery/plinth, W=whitewash stone,
+ *             S=coastal stripe, *=watch window, D=arched doorway, I=rocky islet, F=surf foam
+ */
+const LIGHTHOUSE_SPRITE_GLYPHS: readonly string[] = [
+  '          |          ',
+  '         /^\\         ',
+  '       _/===\\_       ',
+  '      |  :*:  |      ',
+  '      | *(@)* |      ',
+  '     [=========]     ',
+  '      \\_______/      ',
+  '       |:::::|       ',
+  '       |/////|       ',
+  '      /|::*::|\\      ',
+  '      |:::::::|      ',
+  '      |///////|      ',
+  '     /|:::::::|\\     ',
+  '     |::: * :::|     ',
+  '     |/////////|     ',
+  '    /|::::_::::|\\    ',
+  '    |::::| |::::|    ',
+  '   _/====|_|====\\_   ',
+  '  /..:::/^^^\\:::..\\  ',
+  ' /::..//:::.::\\\\..:\\ ',
+  '/..::/..:::::..\\::..\\',
+  ' ~ - ~~ - - ~~ - ~ ~ ',
+];
+
+const LIGHTHOUSE_SPRITE_PARTS: readonly string[] = [
+  '          R          ',
+  '         RRR         ',
+  '       RRRRRRR       ',
+  '      LLLLLLLLL      ',
+  '      LLLLLLLLL      ',
+  '     BBBBBBBBBBB     ',
+  '      BBBBBBBBB      ',
+  '       WWWWWWW       ',
+  '       WSSSSSW       ',
+  '      WWWW*WWWW      ',
+  '      WWWWWWWWW      ',
+  '      WSSSSSSSW      ',
+  '     WWWWWWWWWWW     ',
+  '     WWWWW*WWWWW     ',
+  '     WSSSSSSSSSW     ',
+  '    WWWWWWBWWWWWW    ',
+  '    WWWWWDWDWWWWW    ',
+  '   BBBBBBDBDBBBBBB   ',
+  '  IIIIIIIIIIIIIIIII  ',
+  ' IIIIIIIIIIIIIIIIIII ',
+  'IIIIIIIIIIIIIIIIIIIII',
+  ' F F FF F F FF F F F ',
+];
+
+const LIGHTHOUSE_LANTERN_ROW = 4;
+const LIGHTHOUSE_CENTER_COL = 10;
+
+/**
+ * Poetic 39x14 left-facing wooden sampan (`右岸孤舟蓑笠翁`) floating calmly on
+ * the right-hand twilight lake: upturned bow & stern, hanging warm paper lantern,
+ * seated bamboo-hat angler in layered straw rain-cape, graceful leftward-arching
+ * bamboo fishing rod, animated vertical silk line & rippling water bobber.
+ * Part codes: H=bamboo hat, F=face, C=straw cloak, R=bamboo rod, L=silk line,
+ *             O=bobber, P=lantern crook, G=glowing stern lantern & shimmer, B=hull, W=wake
+ */
+const FISHERMAN_SPRITE_BASE: readonly string[] = [
+  '                       _.-._           ',
+  "  .-''-.             .'  ^  '.         ",
+  " |      '.         .'--=====--'.       ",
+  " |        '.            (o)       .-.  ",
+  " |          '.        ./:::\\.     | '. ",
+  " |            '.     /::;:::\\     |(*) ",
+  " |              '._ /:::;::::\\    |    ",
+  " |                 '\\:::;:::::\\   |    ",
+  ' |      _.-----------\\________\\___|_.  ',
+  " |      `\\=======================/''   ",
+  ' |        \\_____________________/      ',
+  "(o)        `~~~~~~~~~~~~~~~~~~~'    ·  ",
+  '~ ~          ~   -   ~   -   ~      ~  ',
+  '  ·            ·   ~   ·   ~           ',
+];
+
+const FISHERMAN_SPRITE_PARTS: readonly string[] = [
+  '                       HHHHH           ',
+  '  RRRRRR             HHHHHHHHH         ',
+  ' L      RR         HHHHHHHHHHHHH       ',
+  ' L        RR            FFF       PPP  ',
+  ' L          RR        CCCCCCC     PPPP ',
+  ' L            RR     CCCCCCCC     PGGG ',
+  ' L              RRR CCCCCCCCCC    P    ',
+  ' L                 RCCCCCCCCCC    P    ',
+  ' L      BBBBBBBBBBBBBBBBBBBBBBBBBBBBB  ',
+  ' L      BBBBBBBBBBBBBBBBBBBBBBBBBBBB   ',
+  ' L        BBBBBBBBBBBBBBBBBBBBBBB      ',
+  'OOO        WWWWWWWWWWWWWWWWWWWWW    G  ',
+  'W W          W   W   W   W   W      G  ',
+  '  W            W   W   W   W           ',
+];
+
+const FISHERMAN_ANCHOR_COL = 21;
+const FISHERMAN_ANCHOR_ROW = 9;
+
+/**
+ * Evaluates the etched architectural lighthouse tower + organic rocky coastal islet.
+ * Uses pure fine-art ASCII linework (zero chunky halftone tile boxes behind strokes).
+ */
+function sampleLighthouseIslandAt(
+  ax: number,
+  ay: number,
+  col: number,
+  row: number,
+  gridCols: number,
+  gridRows: number,
+  aspect: number,
+  lh: LighthousePose,
+  time: number,
+  seed: number,
+  palette: AsciiWorldPalette,
+): SceneCellSample | null {
+  const white: RgbColor = { r: 255, g: 255, b: 255 };
+
+  // 1. Etched Architectural Lighthouse & Sculpted Coastal Outcrop Sprite
+  const lanternCol = Math.round((lh.lanternX / aspect) * gridCols);
+  const lanternRow = Math.round(lh.lanternY * gridRows);
+  const sr = row - (lanternRow - LIGHTHOUSE_LANTERN_ROW);
+  const sc = col - (lanternCol - LIGHTHOUSE_CENTER_COL);
+
+  if (
+    sr >= 0 &&
+    sr < LIGHTHOUSE_SPRITE_GLYPHS.length &&
+    sc >= 0 &&
+    sc < LIGHTHOUSE_SPRITE_GLYPHS[0].length
+  ) {
+    let ch = LIGHTHOUSE_SPRITE_GLYPHS[sr][sc];
+    if (ch !== ' ') {
+      const part = LIGHTHOUSE_SPRITE_PARTS[sr][sc];
+      const sunSide = clamp01((sc - 5) / 11);
+
+      if (part === 'L') {
+        const isCore = ch === '@' || ch === '*';
+        return {
+          layer: SCENE_LAYER_LIGHTHOUSE,
+          glyph: ch,
+          intensity: 1,
+          color: mixRgb(palette.beamGlow, white, isCore ? 0.78 : 0.38),
+          alpha: isCore ? 1 : 0.92,
+          tileAlpha: 0,
+          glow: isCore ? 0.95 * lh.pulse : 0.55 * lh.pulse,
+        };
+      }
+      if (part === '*') {
+        return {
+          layer: SCENE_LAYER_LIGHTHOUSE,
+          glyph: '*',
+          intensity: 0.94,
+          color: mixRgb(palette.sunCore, palette.beamGlow, 0.35),
+          alpha: 0.96,
+          tileAlpha: 0,
+          glow: 0.52,
+        };
+      }
+      if (part === 'R' || part === 'B') {
+        return {
+          layer: SCENE_LAYER_LIGHTHOUSE,
+          glyph: ch,
+          intensity: 0.86,
+          color: mixRgb(palette.ink, palette.beamGlow, 0.34 + sunSide * 0.16),
+          alpha: 0.92,
+          tileAlpha: 0,
+        };
+      }
+      if (part === 'D') {
+        return {
+          layer: SCENE_LAYER_LIGHTHOUSE,
+          glyph: ch,
+          intensity: 0.72,
+          color: mixRgb(palette.oceanDeep, palette.sunCoral, 0.25),
+          alpha: 0.84,
+          tileAlpha: 0,
+        };
+      }
+      if (part === 'I') {
+        const rockBase = palette.isDark
+          ? mixRgb(palette.oceanDeep, palette.ink, 0.34)
+          : mixRgb(palette.ink, palette.oceanDeep, 0.32);
+        const color = mixRgb(
+          rockBase,
+          mixRgb(palette.sunCoral, palette.beamGlow, 0.38),
+          sunSide * 0.45,
+        );
+        return {
+          layer: SCENE_LAYER_ISLAND,
+          glyph: ch,
+          intensity: 0.78,
+          color,
+          alpha: palette.isDark ? 0.86 : 0.8,
+          tileAlpha: 0,
+        };
+      }
+      if (part === 'F') {
+        const surfTick = Math.floor(time * 2.2);
+        ch = (sc + surfTick) % 4 === 0 ? '-' : ch === '~' ? '~' : '·';
+        return {
+          layer: SCENE_LAYER_ISLAND,
+          glyph: ch,
+          intensity: 0.52,
+          color: mixRgb(palette.oceanFoam, palette.beamGlow, 0.38),
+          alpha: palette.isDark ? 0.62 : 0.5,
+          tileAlpha: 0,
+        };
+      }
+
+      // Cylindrical stone masonry: sunlit right rim, etched coastal stripe bands
+      const isStripe = part === 'S';
+      const neckGlow = sr <= 8 ? (9 - sr) / 5 : 0;
+      let color = isStripe
+        ? mixRgb(palette.sunCoral, palette.beamGlow, 0.42)
+        : mixRgb(palette.ink, palette.sunCore, sunSide * 0.28);
+      if (neckGlow > 0) {
+        color = mixRgb(color, palette.beamGlow, clamp01(neckGlow) * 0.32);
+      }
+      return {
+        layer: SCENE_LAYER_LIGHTHOUSE,
+        glyph: ch,
+        intensity: isStripe ? 0.72 : 0.86,
+        color,
+        alpha: (palette.isDark ? 0.9 : 0.84) * (isStripe ? 0.85 : 1),
+        tileAlpha: 0,
+        glow: neckGlow > 0.3 ? neckGlow * 0.28 : 0,
+      };
+    }
+  }
+
+  // 2. Soft Organic Coastal Shoulder Boulders & Subtle Water Reflection around Islet Base
+  const s = lh.scale;
+  const isletBottomRow =
+    lanternRow - LIGHTHOUSE_LANTERN_ROW + LIGHTHOUSE_SPRITE_GLYPHS.length - 1;
+  const isletBaseY = (isletBottomRow + 0.5) / gridRows;
+  if (
+    ax < lh.islandX - lh.islandHalfW * 1.35 ||
+    ax > lh.islandX + lh.islandHalfW * 1.35 ||
+    ay < isletBaseY - 0.045 * s ||
+    ay > isletBaseY + 0.04 * s
+  ) {
+    return null;
+  }
+
+  const dxIsland = (ax - lh.islandX) / Math.max(0.01, lh.islandHalfW * 1.18);
+  const absU = Math.abs(dxIsland);
+
+  // Tapered rocky coastal wings sloping gently into the lake on both sides of the outcrop
+  if (absU <= 1.0 && ay <= isletBaseY - 0.002) {
+    const slope = Math.pow(Math.max(0, 1 - absU), 1.45);
+    const wingTopY = isletBaseY - 0.032 * s * slope;
+    if (ay >= wingTopY) {
+      const sunFacing = clamp01((dxIsland + 0.5) * 0.55);
+      const isTopEdge = ay - wingTopY < 1.1 / gridRows;
+      const glyph = isTopEdge
+        ? dxIsland < 0
+          ? '/'
+          : '\\'
+        : seed > 0.55
+          ? ':'
+          : '.';
+      const rockBase = palette.isDark
+        ? mixRgb(palette.oceanDeep, palette.ink, 0.3)
+        : mixRgb(palette.ink, palette.oceanDeep, 0.34);
+      return {
+        layer: SCENE_LAYER_ISLAND,
+        glyph,
+        intensity: 0.62,
+        color: mixRgb(rockBase, palette.sunCoral, sunFacing * 0.35),
+        alpha: palette.isDark ? 0.72 : 0.66,
+        tileAlpha: 0,
+      };
+    }
+  }
+
+  // Shimmering dark water reflection & delicate coastal ripples right below the islet
+  if (ay > isletBaseY && ay <= isletBaseY + 0.036 * s) {
+    const refDepth = (ay - isletBaseY) / Math.max(0.006, 0.036 * s);
+    const waveShift = Math.sin(time * 2.0 + ay * 170 + seed * 6) * 0.08;
+    if (Math.abs(dxIsland + waveShift) < 0.96 - refDepth * 0.35) {
+      const isFoam = refDepth < 0.32;
+      return {
+        layer: SCENE_LAYER_ISLAND,
+        glyph: isFoam ? (seed > 0.5 ? '~' : '-') : seed > 0.55 ? ':' : '·',
+        intensity: isFoam ? 0.5 : 0.28,
+        color: isFoam
+          ? mixRgb(palette.oceanFoam, palette.beamGlow, 0.34)
+          : palette.oceanDeep,
+        alpha: clamp01((isFoam ? 0.56 : 0.32) * (1 - refDepth * 0.65)),
+        tileAlpha: 0,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Evaluates the poetic left-facing wooden sampan + warm stern lantern + bamboo-hat
+ * angler + arching fishing rod + swaying line + bobbing float on the right lake.
+ * Pure ink-wash ASCII linework (zero chunky tile boxes behind characters).
+ */
+function sampleFishermanBoatAt(
+  col: number,
+  row: number,
+  gridCols: number,
+  gridRows: number,
+  aspect: number,
+  boat: FishermanBoatPose,
+  time: number,
+  seed: number,
+  palette: AsciiWorldPalette,
+): SceneCellSample | null {
+  const spriteH = FISHERMAN_SPRITE_BASE.length;
+  const spriteW = FISHERMAN_SPRITE_BASE[0].length;
+  const rawAnchorCol = Math.round((boat.x / aspect) * gridCols);
+  const rightMargin = spriteW - FISHERMAN_ANCHOR_COL + 1;
+  const anchorCol =
+    gridCols >= spriteW + 4
+      ? Math.max(
+          FISHERMAN_ANCHOR_COL + 1,
+          Math.min(gridCols - rightMargin, rawAnchorCol),
+        )
+      : rawAnchorCol;
+  const anchorRow = Math.round(boat.waterY * gridRows);
+  const sr = row - (anchorRow - FISHERMAN_ANCHOR_ROW);
+  const sc = col - (anchorCol - FISHERMAN_ANCHOR_COL);
+
+  if (sr < 0 || sr >= spriteH || sc < 0 || sc >= spriteW) {
+    return null;
+  }
+
+  let ch = FISHERMAN_SPRITE_BASE[sr][sc];
+  const part = FISHERMAN_SPRITE_PARTS[sr][sc];
+  if (ch === ' ') return null;
+
+  // Gentle living motion: swaying silk line, pulsing stern lantern, rippling bobber & wake
+  const waveTick = Math.floor(time * 2.5);
+  if (part === 'L') {
+    ch = (sr + waveTick) % 3 === 0 ? ':' : '|';
+  } else if (part === 'W') {
+    if (sr >= 12 && sc <= 3) {
+      const rPhase = (waveTick + sc) % 3;
+      ch = rPhase === 0 ? '~' : rPhase === 1 ? '-' : '·';
+    } else if (sr === 11 && ch === '~') {
+      ch = (sc + waveTick) % 4 === 0 ? '-' : '~';
+    }
+  } else if (part === 'O') {
+    if (ch === '(' || ch === ')') {
+      ch = Math.sin(time * 2.8) > 0.2 ? ch : '·';
+    }
+  }
+
+  const woodWarm = palette.isDark
+    ? mixRgb(palette.sunCoral, palette.ink, 0.42)
+    : mixRgb(palette.ink, palette.sunCoral, 0.34);
+  const woodDeep = palette.isDark
+    ? mixRgb(palette.oceanDeep, palette.sunCoral, 0.34)
+    : mixRgb(palette.ink, palette.oceanDeep, 0.28);
+  const strawHatColor = mixRgb(palette.sunCore, palette.ink, 0.2);
+  const cloakColor = palette.isDark
+    ? mixRgb(palette.ink, palette.whaleBelly, 0.36)
+    : mixRgb(palette.ink, palette.oceanDeep, 0.24);
+
+  if (part === 'H') {
+    return {
+      layer: SCENE_LAYER_BOAT,
+      glyph: ch,
+      intensity: 0.92,
+      color: strawHatColor,
+      alpha: 0.96,
+      tileAlpha: 0,
+    };
+  }
+  if (part === 'F') {
+    return {
+      layer: SCENE_LAYER_BOAT,
+      glyph: ch,
+      intensity: 0.88,
+      color: mixRgb(palette.ink, palette.sunCore, 0.28),
+      alpha: 0.94,
+      tileAlpha: 0,
+    };
+  }
+  if (part === 'C') {
+    return {
+      layer: SCENE_LAYER_BOAT,
+      glyph: ch,
+      intensity: 0.84,
+      color: cloakColor,
+      alpha: 0.92,
+      tileAlpha: 0,
+    };
+  }
+  if (part === 'R') {
+    return {
+      layer: SCENE_LAYER_BOAT,
+      glyph: ch,
+      intensity: 0.84,
+      color: mixRgb(palette.sunCore, palette.ink, 0.28),
+      alpha: 0.92,
+      tileAlpha: 0,
+    };
+  }
+  if (part === 'L') {
+    return {
+      layer: SCENE_LAYER_BOAT,
+      glyph: ch,
+      intensity: 0.46,
+      color: mixRgb(palette.ink, palette.beamGlow, 0.42),
+      alpha: palette.isDark ? 0.54 : 0.46,
+      tileAlpha: 0,
+    };
+  }
+  if (part === 'P') {
+    return {
+      layer: SCENE_LAYER_BOAT,
+      glyph: ch,
+      intensity: 0.8,
+      color: woodWarm,
+      alpha: 0.9,
+      tileAlpha: 0,
+    };
+  }
+  if (part === 'G') {
+    // Warm hanging paper lantern on the stern & golden shimmer on the lake beneath it
+    const lanternPulse = 0.82 + 0.18 * Math.sin(time * 3.2);
+    const isWaterGlow = sr >= 11;
+    const isCore = ch === '*';
+    return {
+      layer: SCENE_LAYER_BOAT,
+      glyph: ch,
+      intensity: isWaterGlow ? 0.65 * lanternPulse : 0.98 * lanternPulse,
+      color: isCore
+        ? palette.sunCore
+        : mixRgb(palette.sunCore, palette.sunCoral, isWaterGlow ? 0.45 : 0.3),
+      alpha: isWaterGlow ? 0.72 * lanternPulse : 0.98,
+      tileAlpha: 0,
+      glow: isCore ? 0.55 * lanternPulse : isWaterGlow ? 0.2 : 0.3,
+    };
+  }
+  if (part === 'O') {
+    const isCore = ch === 'o';
+    return {
+      layer: SCENE_LAYER_BOAT,
+      glyph: ch,
+      intensity: isCore ? 0.94 : 0.56,
+      color: isCore
+        ? mixRgb(palette.sunCoral, palette.beamGlow, 0.36)
+        : mixRgb(palette.oceanFoam, palette.beamGlow, 0.5),
+      alpha: isCore ? 0.96 : 0.68,
+      tileAlpha: 0,
+      glow: isCore ? 0.4 : 0,
+    };
+  }
+  if (part === 'B') {
+    const isGunwale = sr === 8;
+    const isMidPlank = sr === 9;
+    return {
+      layer: SCENE_LAYER_BOAT,
+      glyph: ch,
+      intensity: isGunwale ? 0.94 : isMidPlank ? 0.86 : 0.78,
+      color: isGunwale
+        ? woodWarm
+        : isMidPlank
+          ? mixRgb(woodWarm, woodDeep, 0.42)
+          : woodDeep,
+      alpha: 0.96,
+      tileAlpha: 0,
+    };
+  }
+  // Wake ripples & gentle hull reflection
+  return {
+    layer: SCENE_LAYER_BOAT,
+    glyph: ch,
+    intensity: sr === 11 ? 0.52 : 0.34,
+    color:
+      sr === 11 || sc <= 3
+        ? mixRgb(palette.oceanFoam, palette.beamGlow, 0.32)
+        : palette.oceanDeep,
+    alpha: sr === 11 ? 0.62 : 0.42 * (0.75 + seed * 0.25),
+    tileAlpha: 0,
+  };
+}
+
+/**
+ * Evaluates raw scene geometry before applying the sweeping lighthouse beam illumination.
+ */
+function sampleSceneGeometry(
   ax: number,
   ay: number,
   col: number,
   row: number,
   ctx: SceneFrameContext,
-  interactiveBoost = 0,
+  interactiveBoost: number,
+  beam: number,
 ): SceneCellSample {
-  const { time, palette, horizonY, sunX, sunY, sunR, whale, preset } = ctx;
+  const {
+    time,
+    aspect,
+    palette,
+    horizonY,
+    sunX,
+    sunY,
+    sunR,
+    whale,
+    lighthouse,
+    boat,
+    preset,
+  } = ctx;
   const seed = hashCell2D(col, row);
+  const gridCols = ctx.cols ?? ctx.prebakedBook?.cols ?? 160;
+  const gridRows = ctx.rows ?? ctx.prebakedBook?.rows ?? 72;
 
-  // 1. Foreground Leaping ASCII Whale (highest priority so it surges boldly across sky & sea)
+  // 0a. Foreground Lake Skiff with Seated Bamboo-Hat Fisherman & Fishing Rod
+  const boatSample = sampleFishermanBoatAt(
+    col,
+    row,
+    gridCols,
+    gridRows,
+    aspect,
+    boat,
+    time,
+    seed,
+    palette,
+  );
+  if (boatSample) {
+    return boatSample;
+  }
+
+  // 0b. Lake Island + Crisp Architectural Lighthouse Tower & Blazing Lantern
+  const lighthouseSample = sampleLighthouseIslandAt(
+    ax,
+    ay,
+    col,
+    row,
+    gridCols,
+    gridRows,
+    aspect,
+    lighthouse,
+    time,
+    seed,
+    palette,
+  );
+  if (lighthouseSample) {
+    return lighthouseSample;
+  }
+
+  // 1. Leaping ASCII Whale
   if (whale) {
     const whaleSample = sampleWhaleAt(
       ax,
@@ -857,107 +1965,48 @@ export function sampleAsciiWorldCell(
     if (spray) return spray;
   }
 
-  // 2. Horizon Seamind Open Book (O(1) lookup from prebaked cache when available)
-  const prebaked = ctx.prebakedBook;
-  let bookPart: number = PART_NONE;
-  let bookBase = 0;
-  let bookFlow = 0;
-  let bx = 512;
-
-  if (prebaked && col < prebaked.cols && row < prebaked.rows) {
-    const bIdx = row * prebaked.cols + col;
-    bookPart = prebaked.partId[bIdx];
-    if (bookPart !== PART_NONE) {
-      bookBase = prebaked.intensity[bIdx];
-      bookFlow = prebaked.flowParam[bIdx];
-      bx = prebaked.bookX[bIdx];
-    }
-  } else {
-    bx = 512 + ((ax - ctx.bookCenterX) / ctx.bookScale) * 1040;
-    const by = 518 + ((ay - ctx.bookCenterY) / ctx.bookScale) * 1040;
-    if (bx >= -20 && bx <= 1044 && by >= 80 && by <= 950) {
-      const book = sampleSeamindBookPoint(bx, by, preset !== 'book-horizon');
-      if (
-        book.partId !== PART_NONE &&
-        book.partId !== PART_PARTICLE &&
-        book.intensity > 0.08
-      ) {
-        bookPart = book.partId;
-        bookBase = book.intensity;
-        bookFlow = book.flowParam;
-      }
-    }
-  }
-
-  if (bookPart !== PART_NONE) {
-    const bookWave = Math.sin(time * 1.45 + bx * 0.008 + seed * 5.2) * 0.065;
-    const intensity = clamp01(bookBase + bookWave + interactiveBoost * 0.7);
-    let color = palette.ink;
-    let alpha = 0.52;
-    let tileAlpha = 0;
-
-    if (bookPart === PART_FOCAL_ORB || bookPart === PART_FOCAL_STEM) {
-      color = mixRgb(palette.sunCoral, palette.sunCore, 0.32);
-      alpha = clamp01(0.62 + intensity * 0.34);
-      tileAlpha =
-        intensity > 0.4 ? (palette.isDark ? 0.16 : 0.12) * intensity : 0;
-    } else if (bookPart === PART_BRANCH || bookPart === PART_NODE) {
-      const pulse = 0.5 + 0.5 * Math.sin(time * 2.0 - bookFlow * 4.2);
-      color = mixRgb(palette.accent, palette.sunCoral, pulse * 0.45);
-      alpha = clamp01(0.45 + intensity * 0.42);
-      tileAlpha =
-        intensity > 0.5 ? (palette.isDark ? 0.12 : 0.09) * intensity : 0;
-    } else if (bookPart === PART_BOOK_STROKE) {
-      // Warm sunset edge light kissing the right/top rim of the open book
-      const sunSide = clamp01((bx - 360) / 520);
-      color = mixRgb(
-        palette.ink,
-        palette.sunCoral,
-        sunSide * (palette.isDark ? 0.46 : 0.34),
-      );
-      alpha = clamp01(
-        (preset === 'book-horizon' ? 0.54 : 0.38) + intensity * 0.42,
-      );
-      tileAlpha =
-        intensity > 0.55 ? (palette.isDark ? 0.12 : 0.085) * intensity : 0;
-    } else if (bookPart === PART_PAPER) {
-      color = mixRgb(palette.ink, palette.sunCore, 0.22);
-      alpha = clamp01(0.18 + intensity * 0.42);
-    }
-
-    const glyph = pickAsciiGlyph(intensity, bookWave * 0.4);
-    if (glyph !== ' ') {
-      return {
-        layer: SCENE_LAYER_BOOK,
-        glyph,
-        intensity,
-        color,
-        alpha,
-        tileAlpha,
-      };
-    }
+  // 2. Fine-Art Literary Open Book (`书海之书`) in O(1) with pure linework strokes
+  const bookSample = sampleOpenBookAt(
+    col,
+    row,
+    gridCols,
+    gridRows,
+    aspect,
+    ctx.bookCenterX,
+    ctx.bookCenterY,
+    horizonY,
+    preset,
+    time,
+    seed,
+    interactiveBoost,
+    palette,
+  );
+  if (bookSample) {
+    return bookSample;
   }
 
   // 3. Rolling 3-Layer Parallax Ocean Waves & Glittering Sunset Reflection Path
-  const surfaceY = evaluateHorizonWaveY(ax, time, horizonY);
+  const waveFreqX = 1 / Math.max(0.45, Math.min(1, ctx.aspect));
+  const surfaceY = evaluateHorizonWaveY(ax * waveFreqX, time, horizonY);
   if (ay >= surfaceY) {
     const depth = clamp01((ay - surfaceY) / Math.max(0.08, 1 - surfaceY));
     // Perspective wave frequency compresses near horizon, expands in foreground
     const persp = 1 / (0.24 + depth * 1.15);
     const wave1 = Math.sin(
-      ax * 8.5 * (0.65 + depth * 0.45) - time * 1.15 + depth * 12,
+      ax * waveFreqX * 8.5 * (0.65 + depth * 0.45) - time * 1.15 + depth * 12,
     );
-    const wave2 = Math.sin(ax * 15.2 + time * 0.78 - depth * 18);
+    const wave2 = Math.sin(ax * waveFreqX * 15.2 + time * 0.78 - depth * 18);
     const wave3 = Math.sin(
-      (ay - surfaceY) * 58 * persp * 0.45 - time * 1.9 + ax * 4.2,
+      (ay - surfaceY) * 58 * persp * 0.45 - time * 1.9 + ax * waveFreqX * 4.2,
     );
     const crest = wave1 * 0.42 + wave2 * 0.24 + wave3 * 0.34;
 
     // Horizon crisp dividing shimmer line right at the waterline
     const atHorizonLine = ay - surfaceY < 0.015;
 
-    // Sunset reflection path shimmering straight down below sunX
-    const sunColHalfWidth = 0.068 + depth * 0.34;
+    // Sunset reflection path shimmering straight down below sunX (scaled to pane width)
+    const sunColHalfWidth =
+      (0.068 + depth * 0.34) * Math.min(1, ctx.aspect * 0.95);
     const sunDx = Math.abs(ax - sunX) / sunColHalfWidth;
     const sunPath = Math.exp(-sunDx * sunDx * 1.85);
     const glitter =
@@ -965,10 +2014,19 @@ export function sampleAsciiWorldCell(
       clamp01(0.5 + 0.5 * Math.sin(ax * 38 + time * 3.1 + seed * 14.5)) *
       (0.55 + 0.45 * clamp01(crest + 0.5));
 
+    // Theme-aligned lighthouse beam reflection shimmer across the lake surface
+    const beamShimmer =
+      beam > 0.06
+        ? beam *
+          (0.6 + 0.4 * Math.sin(ax * 42 - time * 2.8 + seed * 11.4)) *
+          (0.55 + 0.45 * clamp01(crest + 0.5))
+        : 0;
+
     const combined =
       (atHorizonLine ? 0.52 : 0) +
       clamp01((crest + 0.32) * (0.42 + depth * 0.42)) +
       glitter * 0.62 +
+      beamShimmer * 0.55 +
       interactiveBoost * 0.75;
 
     if (combined > 0.14 || (seed > 0.92 && depth > 0.08)) {
@@ -1188,6 +2246,37 @@ export function sampleAsciiWorldCell(
     }
   }
 
+  // Delicate sparse luminous motes revealed inside the refined lighthouse pencil beam
+  // (no heavy blocky tiles in open air — keeps sky crisp & lets real objects shine!)
+  if (beam > 0.16) {
+    const dustWave =
+      0.5 + 0.5 * Math.sin(ax * 42 - time * 1.8 + ay * 34 + seed * 19.3);
+    const keepCell =
+      beam > 0.58
+        ? seed > 0.52
+        : beam > 0.34
+          ? seed > 0.68 && dustWave > 0.42
+          : seed > 0.8 && dustWave > 0.55;
+    if (keepCell) {
+      const white: RgbColor = { r: 255, g: 255, b: 255 };
+      const glyph = beam > 0.68 ? ':' : beam > 0.38 ? '.' : '·';
+      const color = mixRgb(
+        palette.beamGlow,
+        white,
+        clamp01(beam * (palette.isDark ? 0.45 : 0.2)),
+      );
+      return {
+        layer: SCENE_LAYER_BEAM,
+        glyph,
+        intensity: clamp01(beam * 0.72),
+        color,
+        alpha: clamp01(beam * (palette.isDark ? 0.68 : 0.48)),
+        tileAlpha: 0,
+        glow: beam * 0.78,
+      };
+    }
+  }
+
   return {
     layer: SCENE_LAYER_NONE,
     glyph: ' ',
@@ -1196,6 +2285,39 @@ export function sampleAsciiWorldCell(
     alpha: 0,
     tileAlpha: 0,
   };
+}
+
+/**
+ * Evaluates the complete Seamind ASCII world (sky, sun, birds, clouds, open book,
+ * breaching whale, island lighthouse + theme-aligned sweeping beam, bobbing fisherman
+ * boat, and rolling sunset ocean) for a single monospace grid cell.
+ */
+export function sampleAsciiWorldCell(
+  ax: number,
+  ay: number,
+  col: number,
+  row: number,
+  ctx: SceneFrameContext,
+  interactiveBoost = 0,
+): SceneCellSample {
+  const beam = evaluateLighthouseBeamAt(ax, ay, ctx.lighthouse);
+  const base = sampleSceneGeometry(
+    ax,
+    ay,
+    col,
+    row,
+    ctx,
+    interactiveBoost,
+    beam,
+  );
+  if (
+    base.layer === SCENE_LAYER_NONE ||
+    base.layer === SCENE_LAYER_BEAM ||
+    base.glyph === ' '
+  ) {
+    return base;
+  }
+  return applyBeamIllumination(base, beam, ctx.palette);
 }
 
 export function readStoredAsciiScenePreset(): AsciiScenePreset {

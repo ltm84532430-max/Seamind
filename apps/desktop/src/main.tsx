@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { readTheme, type Theme } from './app/app-storage';
 import { LaunchSplash } from './app/LaunchSplash';
+import { runBackgroundStorageHygiene } from './app/storage-hygiene';
+import { hydrateEpubCoverStore } from './ebook/epub-cover-store';
+import { hydrateCodeLabStorage } from './terminal/codelab-storage-engine';
 import {
   applyThemePaletteToDocument,
   loadThemePaletteConfig,
@@ -97,6 +100,8 @@ function Root() {
         data-theme-preset={palette.presetId}
         data-theme-base={palette.baseId}
         data-theme-accent={palette.accentId}
+        data-theme-pairing={palette.surfacePairing ?? 'balanced'}
+        data-theme-border={palette.borderContrast ?? 'standard'}
         style={resolved.cssVars as CSSProperties}
       >
         <Suspense
@@ -127,8 +132,24 @@ function Root() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <Root />
-  </React.StrictMode>,
-);
+async function bootstrapApp() {
+  // Hydrate IndexedDB stores (CodeLab notebooks/drafts/logic-graphs + EPUB covers)
+  // before first render, bounded by a short guard so startup never blocks.
+  await Promise.race([
+    Promise.allSettled([hydrateCodeLabStorage(), hydrateEpubCoverStore()]),
+    new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 300);
+    }),
+  ]);
+
+  // Run non-blocking cleanup for redundant localStorage translation caches.
+  void runBackgroundStorageHygiene();
+
+  createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <Root />
+    </React.StrictMode>,
+  );
+}
+
+void bootstrapApp();

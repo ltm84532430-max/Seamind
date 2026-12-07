@@ -252,28 +252,28 @@ export const CODE_LOGIC_NODE_META: Record<
   CodeLogicNodeKind,
   CodeLogicNodeKindMeta
 > = {
-  source: { label: '数据源 / 输入', shortBadge: 'SRC', color: '#3b7ea1' },
-  cte: { label: 'SQL CTE / 子查询', shortBadge: 'CTE', color: '#2d7a5e' },
-  function: { label: '函数 / 模块', shortBadge: 'FN', color: '#4f66b8' },
-  transform: { label: '变换 / 计算', shortBadge: 'PROC', color: '#2f8569' },
-  branch: { label: '条件分支', shortBadge: 'IF', color: '#c77f2b' },
-  loop: { label: '循环迭代', shortBadge: 'LOOP', color: '#b87025' },
-  bus: { label: '跨语共享总线', shortBadge: 'BUS', color: '#1b8a85' },
-  sink: { label: '产出 / 可视化', shortBadge: 'OUT', color: '#7a5ca8' },
-  guard: { label: '校验 / 异常防护', shortBadge: 'CHK', color: '#c9544b' },
+  source: { label: '数据源 / 输入', shortBadge: 'SRC', color: '#2b6a8c' },
+  cte: { label: 'SQL CTE / 子查询', shortBadge: 'CTE', color: '#256f5b' },
+  function: { label: '函数 / 模块', shortBadge: 'FN', color: '#3f579a' },
+  transform: { label: '数据变换 / 计算', shortBadge: 'PROC', color: '#2a7562' },
+  branch: { label: '条件分支', shortBadge: 'IF', color: '#9f6624' },
+  loop: { label: '循环迭代', shortBadge: 'LOOP', color: '#8f5d24' },
+  bus: { label: '跨语共享总线', shortBadge: 'BUS', color: '#1b7678' },
+  sink: { label: '可视化 / 产出', shortBadge: 'OUT', color: '#67508f' },
+  guard: { label: '异常防护边界', shortBadge: 'CHK', color: '#a6453e' },
 };
 
 export const CODE_LOGIC_EDGE_META: Record<
   CodeLogicEdgeKind,
   { label: string; dashed: boolean; color: string }
 > = {
-  data_flow: { label: '数据流', dashed: false, color: '#2d7a5e' },
-  control_flow: { label: '执行顺序', dashed: false, color: '#6b7a86' },
-  call: { label: '函数调用', dashed: false, color: '#4f66b8' },
-  bus_transfer: { label: '共享总线', dashed: true, color: '#1b8a85' },
-  branch_true: { label: '条件成立', dashed: true, color: '#2f8569' },
-  branch_false: { label: '条件回退', dashed: true, color: '#c9544b' },
+  data_flow: { label: '数据流', dashed: false, color: '#4d6575' },
+  control_flow: { label: '执行顺序', dashed: true, color: '#7a8a96' },
+  call: { label: '函数调用', dashed: false, color: '#475e96' },
+  bus_transfer: { label: '共享总线', dashed: true, color: '#1e7878' },
+  branch_true: { label: '条件成立', dashed: true, color: '#2c755f' },
+  branch_false: { label: '条件回退', dashed: true, color: '#a6453e' },
 };
 
-export const DEFAULT_NODE_WIDTH = 248;
-export const DEFAULT_NODE_HEIGHT = 104;
+export const DEFAULT_NODE_WIDTH = 264;
+export const DEFAULT_NODE_HEIGHT = 110;

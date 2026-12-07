@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef } from 'react';
+import { THEME_PALETTE_CHANGED_EVENT } from '../../ui/theme-engine';
 import {
   buildPrebakedBookOverlay,
   buildSceneFrameContext,
@@ -72,12 +73,18 @@ function readWorldPalette(el: HTMLElement): AsciiWorldPalette {
     ),
     base.accent,
   );
+  const beamGlow = parseCssColor(
+    styles.getPropertyValue(isDark ? '--ui-accent-ink' : '--ui-accent-solid') ||
+      styles.getPropertyValue('--ui-accent-primary'),
+    accent,
+  );
 
-  // Harmonize whale & ocean slightly with the active theme accent while keeping rich sunset colors
+  // Harmonize whale, ocean & lighthouse beam directly with the active Theme Studio palette
   return {
     ...base,
     ink,
     accent,
+    beamGlow,
     whaleBody: isDark
       ? mixRgb(base.whaleBody, accent, 0.28)
       : mixRgb(base.whaleBody, ink, 0.22),
@@ -106,11 +113,32 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
 
-    const cellW = 8.4;
-    const cellH = 10.6;
-    const fontSize = 9.2;
-    const cellAspect = cellW / cellH;
-    const minFrameMs = 34; // Smooth ~30fps oceanic motion with minimal main-thread overhead
+    let cellW = 6.1;
+    let cellH = 7.9;
+    let fontSize = 7.1;
+    let cellAspect = cellW / cellH;
+    const baseFrameMs = 35; // Smooth ~28fps oceanic motion
+    const MAX_GRID_CELLS = 22_000; // Caps total cells on ultra-wide / 4K displays for guaranteed UI responsiveness
+
+    // Quantized RGBA fillStyle cache eliminates ~20k string allocations per frame
+    const rgbaCache = new Map<number, string>();
+    const getCachedRgba = (
+      c: RgbColor,
+      alpha: number,
+    ): { key: number; value: string } => {
+      const rq = (c.r + 4) >> 3;
+      const gq = (c.g + 4) >> 3;
+      const bq = (c.b + 4) >> 3;
+      const aq = Math.max(0, Math.min(20, Math.round(alpha * 20)));
+      const key = (rq << 15) | (gq << 10) | (bq << 5) | aq;
+      let value = rgbaCache.get(key);
+      if (value === undefined) {
+        value = `rgba(${Math.min(255, rq << 3)},${Math.min(255, gq << 3)},${Math.min(255, bq << 3)},${(aq / 20).toFixed(2)})`;
+        if (rgbaCache.size > 2048) rgbaCache.clear();
+        rgbaCache.set(key, value);
+      }
+      return { key, value };
+    };
 
     let palette = readWorldPalette(host);
     let prebakedBook: PrebakedBookOverlay | null = null;
@@ -122,6 +150,8 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
     let visible = true;
     let rafId = 0;
     let lastDrawMs = 0;
+    let adaptiveFrameMs = baseFrameMs;
+    let lastTypingMs = 0;
     let startTime = performance.now() - 1600;
 
     const pointer = {
@@ -142,17 +172,34 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
       if (rect.width < 24 || rect.height < 24) return;
       cssW = Math.round(rect.width);
       cssH = Math.round(rect.height);
+      // High-resolution micro-ASCII grid (~1.9x finer detail) with automatic 4K cell-budget cap
+      const pitchScale = Math.max(0.76, Math.min(1, cssW / 680));
+      let nextW = 6.1 * pitchScale;
+      let nextH = 7.9 * pitchScale;
+      let nextFont = Math.max(5.6, 7.1 * pitchScale);
+      const rawCells = (cssW / nextW) * (cssH / nextH);
+      if (rawCells > MAX_GRID_CELLS) {
+        const up = Math.sqrt(rawCells / MAX_GRID_CELLS);
+        nextW *= up;
+        nextH *= up;
+        nextFont *= up;
+      }
+      cellW = nextW;
+      cellH = nextH;
+      fontSize = nextFont;
+      cellAspect = cellW / cellH;
       dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       canvas.width = Math.max(1, Math.round(cssW * dpr));
       canvas.height = Math.max(1, Math.round(cssH * dpr));
-      cols = Math.max(24, Math.floor(cssW / cellW));
-      rows = Math.max(16, Math.floor(cssH / cellH));
+      cols = Math.max(32, Math.floor(cssW / cellW));
+      rows = Math.max(20, Math.floor(cssH / cellH));
       const aspect = (cols * cellAspect) / rows;
       prebakedBook = buildPrebakedBookOverlay(cols, rows, aspect, preset);
     };
 
     const drawFrame = (nowMs: number) => {
       if (cssW <= 0 || cssH <= 0 || cols <= 0 || rows <= 0) return;
+      const frameStartMs = performance.now();
       const t = reducedMotion ? 1.4 : (nowMs - startTime) * 0.001;
 
       // Damped interactive cursor tracking
@@ -171,14 +218,21 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
       const aspect = (cols * cellAspect) / rows;
       const frameCtx = {
         ...buildSceneFrameContext(t, aspect, preset, palette),
+        cols,
+        rows,
         prebakedBook,
       };
 
       const gridOffsetX = (cssW - cols * cellW) * 0.5;
       const gridOffsetY = (cssH - rows * cellH) * 0.5;
-      const sunPx = gridOffsetX + (frameCtx.sunX / aspect) * (cols * cellW);
-      const sunPy = gridOffsetY + frameCtx.sunY * (rows * cellH);
-      const horizonPy = gridOffsetY + frameCtx.horizonY * (rows * cellH);
+      const gridPixelW = cols * cellW;
+      const gridPixelH = rows * cellH;
+      const sunPx = gridOffsetX + (frameCtx.sunX / aspect) * gridPixelW;
+      const sunPy = gridOffsetY + frameCtx.sunY * gridPixelH;
+      const horizonPy = gridOffsetY + frameCtx.horizonY * gridPixelH;
+      const lh = frameCtx.lighthouse;
+      const lanternPx = gridOffsetX + (lh.lanternX / aspect) * gridPixelW;
+      const lanternPy = gridOffsetY + lh.lanternY * gridPixelH;
 
       // 1. Atmospheric Sunset Sky Wash & Horizon Twilight Glow
       ctx.save();
@@ -199,8 +253,8 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
       ctx.fillStyle = skyGrad;
       ctx.fillRect(0, 0, cssW, cssH);
 
-      // Radiant Sunset Sun Aura
-      const sunAuraR = Math.max(cssW, cssH) * 0.42;
+      // Radiant Sunset Sun Aura (scales proportionally in narrow split panes)
+      const sunAuraR = Math.min(cssW * 0.78, Math.max(cssW, cssH) * 0.42);
       const sunAura = ctx.createRadialGradient(
         sunPx,
         sunPy,
@@ -247,6 +301,101 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
       ctx.fillStyle = reflectGrad;
       ctx.fillRect(0, horizonPy - 12, cssW, cssH - horizonPy + 12);
 
+      // Feathered Multi-Layer Optical Lighthouse Pencil Beam (no hard geometric triangle edges)
+      const beamLenPx = Math.min(cssW * 0.56, Math.max(cssW, cssH) * 0.52);
+      const beamLayers: ReadonlyArray<{
+        readonly spread: number;
+        readonly lenScale: number;
+        readonly darkA: number;
+        readonly lightA: number;
+      }> = [
+        { spread: 0.095, lenScale: 0.86, darkA: 0.032, lightA: 0.022 },
+        { spread: 0.056, lenScale: 0.96, darkA: 0.055, lightA: 0.038 },
+        { spread: 0.026, lenScale: 1.0, darkA: 0.085, lightA: 0.055 },
+      ];
+      for (const layer of beamLayers) {
+        const len = beamLenPx * layer.lenScale;
+        const grad = ctx.createLinearGradient(
+          lanternPx,
+          lanternPy,
+          lanternPx + Math.cos(lh.beamAngle) * len,
+          lanternPy + Math.sin(lh.beamAngle) * len,
+        );
+        const peakA = (palette.isDark ? layer.darkA : layer.lightA) * lh.pulse;
+        grad.addColorStop(0, rgba(palette.beamGlow, peakA));
+        grad.addColorStop(0.42, rgba(palette.beamGlow, peakA * 0.48));
+        grad.addColorStop(0.78, rgba(palette.beamGlow, peakA * 0.12));
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(lanternPx, lanternPy);
+        ctx.lineTo(
+          lanternPx + Math.cos(lh.beamAngle - layer.spread) * len,
+          lanternPy + Math.sin(lh.beamAngle - layer.spread) * len,
+        );
+        ctx.lineTo(
+          lanternPx + Math.cos(lh.beamAngle + layer.spread) * len,
+          lanternPy + Math.sin(lh.beamAngle + layer.spread) * len,
+        );
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Soft opposite Fresnel lens whisper
+      const counterAngle = lh.beamAngle + Math.PI;
+      const counterLenPx = beamLenPx * 0.24;
+      const counterGrad = ctx.createLinearGradient(
+        lanternPx,
+        lanternPy,
+        lanternPx + Math.cos(counterAngle) * counterLenPx,
+        lanternPy + Math.sin(counterAngle) * counterLenPx,
+      );
+      counterGrad.addColorStop(
+        0,
+        rgba(palette.beamGlow, (palette.isDark ? 0.075 : 0.045) * lh.pulse),
+      );
+      counterGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = counterGrad;
+      ctx.beginPath();
+      ctx.moveTo(lanternPx, lanternPy);
+      ctx.lineTo(
+        lanternPx + Math.cos(counterAngle - 0.048) * counterLenPx,
+        lanternPy + Math.sin(counterAngle - 0.048) * counterLenPx,
+      );
+      ctx.lineTo(
+        lanternPx + Math.cos(counterAngle + 0.048) * counterLenPx,
+        lanternPy + Math.sin(counterAngle + 0.048) * counterLenPx,
+      );
+      ctx.closePath();
+      ctx.fill();
+
+      // Focused radial lantern bloom anchored right at the glass lantern room
+      const lanternAuraR = Math.max(24, Math.min(cssW, cssH) * 0.085);
+      const lanternAura = ctx.createRadialGradient(
+        lanternPx,
+        lanternPy,
+        1.5,
+        lanternPx,
+        lanternPy,
+        lanternAuraR,
+      );
+      lanternAura.addColorStop(
+        0,
+        rgba(palette.beamGlow, (palette.isDark ? 0.36 : 0.24) * lh.pulse),
+      );
+      lanternAura.addColorStop(
+        0.38,
+        rgba(palette.beamGlow, (palette.isDark ? 0.12 : 0.08) * lh.pulse),
+      );
+      lanternAura.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = lanternAura;
+      ctx.fillRect(
+        lanternPx - lanternAuraR,
+        lanternPy - lanternAuraR,
+        lanternAuraR * 2,
+        lanternAuraR * 2,
+      );
+
       // Ultra-fine Haj-inspired architectural coordinate grid
       const gridStep = 24;
       ctx.strokeStyle = rgba(palette.ink, palette.isDark ? 0.032 : 0.028);
@@ -268,9 +417,18 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      const tileInset = 0.65;
+      const tileInset = 0.45;
       const hasPointer = pointer.strength > 0.015;
       const hasRipples = ripples.length > 0;
+      let lastFillKey = -1;
+
+      const setFillCached = (c: RgbColor, alpha: number) => {
+        const entry = getCachedRgba(c, alpha);
+        if (entry.key !== lastFillKey) {
+          ctx.fillStyle = entry.value;
+          lastFillKey = entry.key;
+        }
+      };
 
       for (let r = 0; r < rows; r += 1) {
         const ay = (r + 0.5) / rows;
@@ -314,8 +472,18 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
             continue;
           }
 
-          if (sample.tileAlpha > 0.012) {
-            ctx.fillStyle = rgba(sample.color, sample.tileAlpha);
+          if (sample.glow && sample.glow > 0.52) {
+            setFillCached(
+              sample.color,
+              sample.glow * (palette.isDark ? 0.13 : 0.075),
+            );
+            ctx.beginPath();
+            ctx.arc(cellX, cellY, cellW * 0.76, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          if (sample.tileAlpha > 0.015) {
+            setFillCached(sample.color, sample.tileAlpha);
             ctx.fillRect(
               cellX - cellW * 0.5 + tileInset,
               cellY - cellH * 0.5 + tileInset,
@@ -324,9 +492,17 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
             );
           }
 
-          ctx.fillStyle = rgba(sample.color, sample.alpha);
+          setFillCached(sample.color, sample.alpha);
           ctx.fillText(sample.glyph, cellX, cellY);
         }
+      }
+
+      // Adaptive frame-budget guard: always keep >70% main-thread headroom for instant UI response
+      const elapsedMs = performance.now() - frameStartMs;
+      if (elapsedMs > 11) {
+        adaptiveFrameMs = Math.min(84, Math.max(baseFrameMs, elapsedMs * 3.5));
+      } else {
+        adaptiveFrameMs = adaptiveFrameMs * 0.88 + baseFrameMs * 0.12;
       }
     };
 
@@ -335,7 +511,8 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
         rafId = 0;
         return;
       }
-      if (nowMs - lastDrawMs >= minFrameMs) {
+      const typingGuard = nowMs - lastTypingMs < 380 ? 24 : 0;
+      if (nowMs - lastDrawMs >= adaptiveFrameMs + typingGuard) {
         lastDrawMs = nowMs;
         drawFrame(nowMs);
       }
@@ -387,6 +564,12 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
       palette = readWorldPalette(host);
       drawFrame(performance.now());
     });
+    const onPaletteChanged = () => {
+      palette = readWorldPalette(host);
+      drawFrame(performance.now());
+    };
+    window.addEventListener(THEME_PALETTE_CHANGED_EVENT, onPaletteChanged);
+
     if (shellEl) {
       themeObserver.observe(shellEl, {
         attributes: true,
@@ -395,6 +578,7 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
           'data-theme-preset',
           'data-theme-base',
           'data-theme-accent',
+          'data-theme-pairing',
           'style',
         ],
       });
@@ -444,19 +628,26 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
       if (ripples.length > 4) ripples.shift();
     };
 
+    const onUserInput = () => {
+      lastTypingMs = performance.now();
+    };
+
     interactiveEl.addEventListener('pointermove', onPointerMove);
     interactiveEl.addEventListener('pointerleave', onPointerLeave);
     interactiveEl.addEventListener('click', onClick);
+    interactiveEl.addEventListener('input', onUserInput, { passive: true });
 
     return () => {
       stopLoop();
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
       themeObserver.disconnect();
+      window.removeEventListener(THEME_PALETTE_CHANGED_EVENT, onPaletteChanged);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       interactiveEl.removeEventListener('pointermove', onPointerMove);
       interactiveEl.removeEventListener('pointerleave', onPointerLeave);
       interactiveEl.removeEventListener('click', onClick);
+      interactiveEl.removeEventListener('input', onUserInput);
     };
   }, [preset, active]);
 

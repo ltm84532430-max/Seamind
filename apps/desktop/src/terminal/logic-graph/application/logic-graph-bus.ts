@@ -220,6 +220,8 @@ export interface OpenLogicGraphDockArgs {
   scope?: CodeLogicGraphScope;
   scopeGroupId?: string | null;
   scopeCellId?: string | null;
+  /** When true, explicitly builds & persists a static AST graph if none exists yet (default false — never manufacture stub boxes automatically). */
+  autoBuildStatic?: boolean;
   forceStaticRebuild?: boolean;
 }
 
@@ -227,6 +229,8 @@ export interface OpenLogicGraphDockArgs {
  * Opens the interactive Code Logic Graph dock for a file, composite analysis block, or cell.
  * Each scope persists independently under its composite storage key so switching scopes
  * never overwrites saved layouts or AI-refined semantic graphs.
+ * When no graph has been drawn yet for a scope, opens cleanly to the empty blueprint launchpad
+ * instead of fabricating a stub diagram unless `autoBuildStatic` or `forceStaticRebuild` is requested.
  */
 export function openLogicGraphDock(args: OpenLogicGraphDockArgs): void {
   const scope: CodeLogicGraphScope = args.scope ?? 'file';
@@ -243,7 +247,7 @@ export function openLogicGraphDock(args: OpenLogicGraphDockArgs): void {
   );
 
   const existing = getLogicGraphByOwnerKey(storageKey);
-  if (!existing || args.forceStaticRebuild) {
+  if (args.forceStaticRebuild || (!existing && args.autoBuildStatic)) {
     const built = buildStaticCodeLogicGraph({
       ownerKind: args.ownerKind,
       ownerId: args.ownerId,
@@ -254,7 +258,9 @@ export function openLogicGraphDock(args: OpenLogicGraphDockArgs): void {
       scopeCellId,
       direction: existing?.direction ?? 'TB',
     });
-    saveLogicGraph(built);
+    if (built.nodes.length > 0) {
+      saveLogicGraph(built);
+    }
   }
 
   setDockState((prev) => ({

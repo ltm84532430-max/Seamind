@@ -19,15 +19,33 @@ import {
    5. Fit-to-viewport framing math
    ========================================================================== */
 
-const RANK_GAP_TB = 64;
-const NODE_GAP_TB = 44;
-const RANK_GAP_LR = 86;
-const NODE_GAP_LR = 34;
-const GROUP_PAD_X = 24;
-const GROUP_PAD_TOP = 42;
-const GROUP_PAD_BOTTOM = 22;
+const RANK_GAP_TB = 58;
+const NODE_GAP_TB = 40;
+const RANK_GAP_LR = 82;
+const NODE_GAP_LR = 32;
+const GROUP_PAD_X = 22;
+const GROUP_PAD_TOP = 46;
+const GROUP_PAD_BOTTOM = 26;
 const ORIGIN_X = 48;
 const ORIGIN_Y = 48;
+
+/**
+ * Computes a guaranteed-safe rendered height for a semantic node card so cards
+ * with I/O ribbons, telemetry footers, or risk notes NEVER overflow their swimlane frame.
+ */
+export function estimateRenderedNodeHeight(node: CodeLogicNode): number {
+  let minH = 98;
+  const hasIo =
+    (node.inputs && node.inputs.length > 0) ||
+    (node.outputs && node.outputs.length > 0);
+  if (hasIo) minH += 22;
+  const hasTelemetry =
+    node.metrics?.executionStatus === 'success' ||
+    node.metrics?.executionStatus === 'error' ||
+    Boolean(node.metrics?.riskNote);
+  if (hasTelemetry) minH += 24;
+  return Math.max(node.height || DEFAULT_NODE_HEIGHT, minH);
+}
 
 export interface LayoutLogicGraphOptions {
   direction?: CodeLogicLayoutDirection;
@@ -292,7 +310,7 @@ export function computeGroupBounds(
     if (!n.groupId) continue;
     const acc = accByGroup.get(n.groupId);
     const nx2 = n.x + n.width;
-    const ny2 = n.y + n.height;
+    const ny2 = n.y + estimateRenderedNodeHeight(n);
     if (!acc) {
       accByGroup.set(n.groupId, {
         minX: n.x,
@@ -342,7 +360,7 @@ export function layoutLogicGraph(
   const normalizedNodes = doc.nodes.map((n) => ({
     ...n,
     width: n.width || DEFAULT_NODE_WIDTH,
-    height: n.height || DEFAULT_NODE_HEIGHT,
+    height: estimateRenderedNodeHeight(n),
   }));
   const nodeById = new Map(normalizedNodes.map((n) => [n.id, n]));
   const groupOrderMap = new Map(doc.groups.map((g, i) => [g.id, i]));
@@ -588,7 +606,7 @@ export function computeLogicGraphWorldBounds(doc: CodeLogicGraphDocument): {
     minX = Math.min(minX, n.x);
     minY = Math.min(minY, n.y);
     maxX = Math.max(maxX, n.x + n.width);
-    maxY = Math.max(maxY, n.y + n.height);
+    maxY = Math.max(maxY, n.y + estimateRenderedNodeHeight(n));
   }
   if (!Number.isFinite(minX)) {
     return { minX: 0, minY: 0, width: 800, height: 600 };

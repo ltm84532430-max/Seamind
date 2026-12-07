@@ -45,24 +45,13 @@ export const AgentEmptyState = memo(function AgentEmptyState({
       )}
 
       <div className="ag-empty-head">
-        <div className="ag-empty-brand">
-          <div className="ag-empty-titles">
-            <h2 className="ag-empty-title">
-              {compact
-                ? 'Seamind Agent'
-                : showFullWorld
-                  ? 'What’s on your mind?'
-                  : 'Seamind Research Agent'}
-            </h2>
-            <p className="ag-empty-subtitle">
-              {compact
-                ? '使用下方 ··· 展开指令与上下文工具'
-                : showFullWorld
-                  ? 'Seamind Research Agent · 书海与思想之海 · 点击 ··· 展开指令与上下文'
-                  : '从书本、数据与实验出发 · 点击下方 ··· 展开全部研究指令与上下文'}
-            </p>
+        {compact && (
+          <div className="ag-empty-brand">
+            <div className="ag-empty-titles">
+              <h2 className="ag-empty-title">Seamind Agent</h2>
+            </div>
           </div>
-        </div>
+        )}
 
         {!compact && (
           <div className="ag-empty-meta" aria-label="当前工作区状态">

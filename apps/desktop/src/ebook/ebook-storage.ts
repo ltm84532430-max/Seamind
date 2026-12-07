@@ -1,4 +1,11 @@
 import type { EpubBookDocument } from '../library/library';
+import {
+  findCachedEpubCoverByEncodedBookKey,
+  getCachedEpubCover,
+  isEpubCoverIdbActive,
+  rebindCachedEpubCover,
+  saveCachedEpubCover,
+} from './epub-cover-store.ts';
 
 export interface EpubBookMetadata {
   title: string;
@@ -179,6 +186,12 @@ export function rebindRenamedEpubProgress(progressKey: string): void {
       }
       if (!best) continue;
       localStorage.setItem(`${prefix}${suffix(progressKey)}`, best.value);
+      if (prefix === METADATA_PREFIX) {
+        rebindCachedEpubCover(
+          `${METADATA_PREFIX}${suffix(best.key)}`,
+          `${METADATA_PREFIX}${suffix(progressKey)}`,
+        );
+      }
       const prefixes = copied.get(best.key) ?? new Set<string>();
       prefixes.add(prefix);
       copied.set(best.key, prefixes);
@@ -200,6 +213,10 @@ export function rebindRenamedEpubProgress(progressKey: string): void {
       localStorage.setItem(
         `${METADATA_PREFIX}${suffix(progressKey)}`,
         richer.meta,
+      );
+      rebindCachedEpubCover(
+        `${METADATA_PREFIX}${suffix(richer.key)}`,
+        `${METADATA_PREFIX}${suffix(progressKey)}`,
       );
       const legacyLocation = localStorage.getItem(
         `${PROGRESS_PREFIX}${suffix(richer.key)}`,
@@ -282,12 +299,19 @@ export function loadEpubBookMetadata(
 ): EpubBookMetadata | null {
   rebindRenamedEpubProgress(progressKey);
   try {
+    const storageKey = `${METADATA_PREFIX}${suffix(progressKey)}`;
     const parsed: unknown = JSON.parse(
-      localStorage.getItem(`${METADATA_PREFIX}${suffix(progressKey)}`) ??
-        'null',
+      localStorage.getItem(storageKey) ?? 'null',
     );
     if (!parsed || typeof parsed !== 'object') return null;
     const value = parsed as Partial<EpubBookMetadata>;
+    const cachedCover = getCachedEpubCover(storageKey);
+    const resolvedCover =
+      cachedCover ??
+      (typeof value.coverDataUrl === 'string' &&
+      value.coverDataUrl.startsWith('data:image/')
+        ? value.coverDataUrl
+        : undefined);
     return {
       title: typeof value.title === 'string' ? value.title : '',
       author: typeof value.author === 'string' ? value.author : '',
@@ -295,10 +319,7 @@ export function loadEpubBookMetadata(
       value.manualCategory.trim()
         ? { manualCategory: value.manualCategory.trim() }
         : {}),
-      ...(typeof value.coverDataUrl === 'string' &&
-      value.coverDataUrl.startsWith('data:image/')
-        ? { coverDataUrl: value.coverDataUrl }
-        : {}),
+      ...(resolvedCover ? { coverDataUrl: resolvedCover } : {}),
       progress:
         typeof value.progress === 'number' && Number.isFinite(value.progress)
           ? Math.max(0, Math.min(1, value.progress))
@@ -337,11 +358,15 @@ export function findStoredCoverByBookKey(bookKey: string): string | null {
   if (!bookKey) {
     return null;
   }
+  const encodedTarget = encodeURIComponent(`library:${bookKey}:`);
+  const cachedCover = findCachedEpubCoverByEncodedBookKey(encodedTarget);
+  if (cachedCover) {
+    return cachedCover;
+  }
   try {
     if (typeof localStorage === 'undefined') {
       return null;
     }
-    const encodedTarget = encodeURIComponent(`library:${bookKey}:`);
     for (let index = 0; index < localStorage.length; index += 1) {
       const key = localStorage.key(index);
       if (
@@ -408,6 +433,17 @@ export function saveEpubBookMetadata(
       : {}),
   };
   const key = `${METADATA_PREFIX}${suffix(progressKey)}`;
+  if (isEpubCoverIdbActive() && next.coverDataUrl) {
+    saveCachedEpubCover(key, next.coverDataUrl);
+    const lightweight: Partial<EpubBookMetadata> = { ...next };
+    delete lightweight.coverDataUrl;
+    try {
+      localStorage.setItem(key, JSON.stringify(lightweight));
+      return true;
+    } catch {
+      return false;
+    }
+  }
   try {
     localStorage.setItem(key, JSON.stringify(next));
     return true;
