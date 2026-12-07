@@ -44,7 +44,7 @@ interface WhiteboardNodeCardProps {
   onSelectNode: (nodeId: string, additive: boolean) => void;
   onCreateChild?: (nodeId: string) => void;
   onCreateSibling?: (nodeId: string) => void;
-  onAttachMemo?: (nodeId: string) => void;
+  onDrillDown?: (nodeId: string) => void;
   onUpdateNode: (
     nodeId: string,
     patch: Partial<WhiteboardNode>,
@@ -217,7 +217,7 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
   onSelectNode,
   onCreateChild,
   onCreateSibling,
-  onAttachMemo,
+  onDrillDown,
   onUpdateNode,
   onSyncNodeSize,
   onStartConnect,
@@ -1215,57 +1215,42 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
       )}
 
       {/* Contextual Floating Node Toolbar */}
-      {selected && !isEditingCard && node.type !== 'group' && (
+      {selected && !isEditingCard && node.type === 'memo' && (
         <div
           className="wb-node-toolbar"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          {node.type === 'memo' ? (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingMemo(true);
-                  window.requestAnimationFrame(() =>
-                    memoBodyRef.current?.focus(),
-                  );
-                }}
-              >
-                编辑
-              </button>
-              {!hasMemoTitle && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMemoTitle(true);
-                    setEditingMemo(true);
-                    window.requestAnimationFrame(() =>
-                      memoTitleRef.current?.focus(),
-                    );
-                  }}
-                >
-                  + 标题
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              {onCreateChild && (
-                <button type="button" onClick={() => onCreateChild(node.id)}>
-                  子主题
-                </button>
-              )}
-              {onCreateSibling && (
-                <button type="button" onClick={() => onCreateSibling(node.id)}>
-                  同级
-                </button>
-              )}
-              {onAttachMemo && (
-                <button type="button" onClick={() => onAttachMemo(node.id)}>
-                  备注
-                </button>
-              )}
-            </>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingMemo(true);
+              window.requestAnimationFrame(() => memoBodyRef.current?.focus());
+            }}
+          >
+            编辑
+          </button>
+          {!hasMemoTitle && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowMemoTitle(true);
+                setEditingMemo(true);
+                window.requestAnimationFrame(() =>
+                  memoTitleRef.current?.focus(),
+                );
+              }}
+            >
+              + 标题
+            </button>
+          )}
+          {onDrillDown && (
+            <button
+              type="button"
+              className="wb-node-drill-action"
+              onClick={() => onDrillDown(node.id)}
+            >
+              {node.childCanvas ? '进入子画布' : '下钻'}
+            </button>
           )}
         </div>
       )}

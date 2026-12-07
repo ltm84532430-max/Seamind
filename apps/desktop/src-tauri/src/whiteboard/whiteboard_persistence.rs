@@ -8,9 +8,18 @@ use uuid::Uuid;
 /// Reject malformed scenes before touching either the file or its SQLite index.
 pub fn validate_scene(raw: &str, expected_id: &str) -> Result<(i64, i64, i64), String> {
     let value: Value = serde_json::from_str(raw).map_err(|e| format!("白板 JSON 无效：{e}"))?;
-    if value["version"].as_u64() != Some(1) || value["id"].as_str() != Some(expected_id) {
+    let version = value["version"].as_u64();
+    if !matches!(version, Some(1 | 2)) || value["id"].as_str() != Some(expected_id) {
         return Err("白板版本或标识不匹配，原文件未被修改".into());
     }
+    validate_canvas(&value, version == Some(2), &mut HashSet::new())
+}
+
+fn validate_canvas<'a>(
+    value: &'a Value,
+    hierarchical: bool,
+    all_ids: &mut HashSet<&'a str>,
+) -> Result<(i64, i64, i64), String> {
     let nodes = value["nodes"].as_array().ok_or("白板缺少节点数组")?;
     let edges = value["edges"].as_array().ok_or("白板缺少连线数组")?;
     let strokes = value["strokes"].as_array().ok_or("白板缺少笔迹数组")?;
@@ -20,9 +29,10 @@ pub fn validate_scene(raw: &str, expected_id: &str) -> Result<(i64, i64, i64), S
             .as_str()
             .filter(|id| !id.is_empty())
             .ok_or("节点标识无效")?;
-        if !ids.insert(id) {
+        if !all_ids.insert(id) {
             return Err("节点标识重复".into());
         }
+        ids.insert(id);
         if !matches!(
             node["type"].as_str(),
             Some("note" | "field" | "memo" | "ref" | "group" | "shape" | "text" | "image")
@@ -78,6 +88,23 @@ pub fn validate_scene(raw: &str, expected_id: &str) -> Result<(i64, i64, i64), S
         .filter_map(|node| node["id"].as_str())
         .collect();
     for node in nodes {
+        if let Some(child) = node.get("childCanvas") {
+            if !hierarchical {
+                return Err("白板版本不支持子画布".into());
+            }
+            validate_canvas(child, hierarchical, all_ids)?;
+            if let Some(entry) = child.get("entryNodeId") {
+                if !entry.as_str().is_some_and(|id| {
+                    child["nodes"].as_array().is_some_and(|nodes| {
+                        nodes
+                            .iter()
+                            .any(|n| n["id"] == id && n.get("childCanvas").is_none())
+                    })
+                }) {
+                    return Err("子画布的入口节点无效".into());
+                }
+            }
+        }
         if let Some(members) = node.get("memberIds") {
             if node["type"] != "group"
                 || !members.as_array().is_some_and(|members| {
@@ -205,6 +232,40 @@ mod tests {
 
     fn scene() -> Value {
         serde_json::json!({"version":1,"id":"board","nodes":[{"id":"n","type":"note","title":"N","x":0,"y":0,"width":100,"height":40}],"edges":[],"strokes":[]})
+    }
+
+    #[test]
+    fn validates_nested_canvas_round_trip_and_local_connector_scope() {
+        let mut board = scene();
+        board["version"] = 2.into();
+        let mut entry = board["nodes"][0].clone();
+        entry["id"] = "entry".into();
+        let mut step = entry.clone();
+        step["id"] = "step".into();
+        let mut deep_entry = entry.clone();
+        deep_entry["id"] = "deep-entry".into();
+        step["childCanvas"] = serde_json::json!({
+            "entryNodeId": "deep-entry", "viewport": {"x": 2, "y": 4, "zoom": 1.1},
+            "nodes": [deep_entry], "edges": [], "strokes": []
+        });
+        board["nodes"][0]["childCanvas"] = serde_json::json!({
+            "entryNodeId": "entry", "viewport": {"x": 42, "y": 21, "zoom": 1.2},
+            "nodes": [entry, step], "strokes": [],
+            "edges": [{"id":"edge","fromNode":"entry","fromSide":"right",
+                "toNode":"step","toSide":"left","label":"","style":"straight"}]
+        });
+        let encoded = board.to_string();
+        assert_eq!(validate_scene(&encoded, "board").unwrap(), (1, 0, 0));
+        let dir = std::env::temp_dir().join(format!("seamind-wb-nested-test-{}", Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("board.smboard");
+        atomic_write(&path, encoded.as_bytes()).unwrap();
+        let decoded: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(decoded, board);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+        board["nodes"][0]["childCanvas"]["edges"][0]["toNode"] = "n".into();
+        assert!(validate_scene(&board.to_string(), "board").is_err());
     }
 
     #[test]

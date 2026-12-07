@@ -5,8 +5,10 @@ import {
   isWhiteboardShape,
   validWhiteboardImage,
 } from './whiteboard-primitives';
+import { walkWhiteboardNodes } from './whiteboard-hierarchy';
 import type {
   WhiteboardBacklink,
+  WhiteboardCanvas,
   WhiteboardDocument,
   WhiteboardLinkInput,
   WhiteboardRecord,
@@ -69,6 +71,175 @@ export const whiteboardApi = {
   },
 };
 
+function parseWhiteboardCanvas(
+  parsed: Partial<WhiteboardCanvas>,
+  hierarchical: boolean,
+  allIds: Set<string>,
+): WhiteboardCanvas {
+  if (
+    !parsed ||
+    !Array.isArray(parsed.nodes) ||
+    !Array.isArray(parsed.edges) ||
+    (parsed.strokes !== undefined && !Array.isArray(parsed.strokes))
+  ) {
+    throw new Error('Invalid whiteboard structure');
+  }
+  const ids = new Set<string>();
+  const validRef = (ref: unknown) => {
+    if (!ref || typeof ref !== 'object') return false;
+    const value = ref as Record<string, unknown>;
+    return (
+      ['doc', 'mindmap', 'ebook', 'paper', 'video'].includes(
+        String(value.kind),
+      ) &&
+      typeof value.targetRef === 'string' &&
+      typeof value.label === 'string'
+    );
+  };
+  for (const node of parsed.nodes) {
+    if (
+      !node ||
+      typeof node.id !== 'string' ||
+      !node.id ||
+      allIds.has(node.id) ||
+      ![
+        'note',
+        'field',
+        'memo',
+        'ref',
+        'group',
+        'shape',
+        'text',
+        'image',
+      ].includes(node.type) ||
+      ![node.x, node.y, node.width, node.height].every(Number.isFinite) ||
+      node.width <= 0 ||
+      node.height <= 0 ||
+      typeof node.title !== 'string'
+    ) {
+      throw new Error('Invalid whiteboard node');
+    }
+    ids.add(node.id);
+    allIds.add(node.id);
+    if (
+      (node.markdown !== undefined && typeof node.markdown !== 'string') ||
+      (node.autoSize !== undefined && typeof node.autoSize !== 'boolean') ||
+      (node.collapsed !== undefined && typeof node.collapsed !== 'boolean') ||
+      (node.locked !== undefined && typeof node.locked !== 'boolean') ||
+      (node.reverseLine !== undefined &&
+        typeof node.reverseLine !== 'boolean') ||
+      (node.type === 'shape' && !isWhiteboardShape(node.shape)) ||
+      (node.type === 'image' && !validWhiteboardImage(node.imageData)) ||
+      (node.scale !== undefined &&
+        (!Number.isFinite(node.scale) || node.scale <= 0)) ||
+      (node.fields !== undefined &&
+        (!Array.isArray(node.fields) ||
+          !node.fields.every(
+            (field) =>
+              field &&
+              typeof field.id === 'string' &&
+              typeof field.key === 'string' &&
+              typeof field.value === 'string',
+          ))) ||
+      (node.links !== undefined &&
+        (!Array.isArray(node.links) || !node.links.every(validRef))) ||
+      (node.entityRef !== undefined && !validRef(node.entityRef))
+    ) {
+      throw new Error('Invalid whiteboard node content');
+    }
+  }
+  const frameIds = new Set(
+    parsed.nodes.filter((node) => node.type === 'group').map((node) => node.id),
+  );
+  for (const node of parsed.nodes) {
+    if (
+      node.memberIds !== undefined &&
+      (node.type !== 'group' ||
+        !Array.isArray(node.memberIds) ||
+        !node.memberIds.every((id) => ids.has(id) && !frameIds.has(id)))
+    ) {
+      throw new Error('Invalid whiteboard frame membership');
+    }
+  }
+  const edgeIds = new Set<string>();
+  for (const edge of parsed.edges) {
+    if (
+      !edge ||
+      typeof edge.id !== 'string' ||
+      !ids.has(edge.fromNode) ||
+      !ids.has(edge.toNode) ||
+      edgeIds.has(edge.id) ||
+      typeof edge.label !== 'string' ||
+      (edge.mindmap !== undefined && typeof edge.mindmap !== 'boolean') ||
+      (edge.bends !== undefined &&
+        (!Array.isArray(edge.bends) ||
+          !edge.bends.every(
+            (point) =>
+              point && Number.isFinite(point.x) && Number.isFinite(point.y),
+          ))) ||
+      !['top', 'right', 'bottom', 'left'].includes(edge.fromSide) ||
+      !['top', 'right', 'bottom', 'left'].includes(edge.toSide) ||
+      !['curved', 'orthogonal', 'straight'].includes(edge.style)
+    ) {
+      throw new Error('Invalid whiteboard edge');
+    }
+    edgeIds.add(edge.id);
+  }
+  for (const stroke of parsed.strokes ?? []) {
+    if (
+      !stroke ||
+      !Array.isArray(stroke.points) ||
+      !Number.isFinite(stroke.width) ||
+      stroke.width <= 0 ||
+      typeof stroke.id !== 'string' ||
+      typeof stroke.color !== 'string' ||
+      !Number.isFinite(stroke.opacity) ||
+      !stroke.points.every(
+        (point) =>
+          point && Number.isFinite(point.x) && Number.isFinite(point.y),
+      )
+    ) {
+      throw new Error('Invalid whiteboard stroke');
+    }
+  }
+  const nodes = parsed.nodes.map((node) => {
+    const child = node.childCanvas;
+    if (child === undefined) return node;
+    if (!hierarchical || !child || typeof child !== 'object') {
+      throw new Error('Invalid whiteboard child canvas');
+    }
+    const scene = parseWhiteboardCanvas(child, hierarchical, allIds);
+    if (
+      child.entryNodeId !== undefined &&
+      !scene.nodes.some(
+        (entry) => entry.id === child.entryNodeId && !entry.childCanvas,
+      )
+    ) {
+      throw new Error('Invalid whiteboard canvas entry');
+    }
+    return {
+      ...node,
+      childCanvas: { ...scene, entryNodeId: child.entryNodeId },
+    };
+  });
+  return {
+    viewport:
+      parsed.viewport &&
+      Number.isFinite(parsed.viewport.x) &&
+      Number.isFinite(parsed.viewport.y) &&
+      Number.isFinite(parsed.viewport.zoom) &&
+      parsed.viewport.zoom > 0
+        ? {
+            ...parsed.viewport,
+            zoom: Math.min(2.5, Math.max(0.25, parsed.viewport.zoom)),
+          }
+        : { x: 0, y: 0, zoom: 1 },
+    nodes,
+    edges: parsed.edges,
+    strokes: parsed.strokes ?? [],
+  };
+}
+
 export function parseWhiteboardDocument(
   record: WhiteboardRecord,
 ): WhiteboardDocument {
@@ -76,153 +247,14 @@ export function parseWhiteboardDocument(
     const parsed = JSON.parse(
       record.contentJson,
     ) as Partial<WhiteboardDocument>;
-    if (
-      !parsed ||
-      !Array.isArray(parsed.nodes) ||
-      !Array.isArray(parsed.edges) ||
-      (parsed.strokes !== undefined && !Array.isArray(parsed.strokes)) ||
-      (parsed.version !== undefined && parsed.version !== 1)
-    ) {
-      throw new Error('Invalid whiteboard structure');
-    }
-    const ids = new Set<string>();
-    const validRef = (ref: unknown) => {
-      if (!ref || typeof ref !== 'object') return false;
-      const value = ref as Record<string, unknown>;
-      return (
-        ['doc', 'mindmap', 'ebook', 'paper', 'video'].includes(
-          String(value.kind),
-        ) &&
-        typeof value.targetRef === 'string' &&
-        typeof value.label === 'string'
-      );
-    };
-    for (const node of parsed.nodes) {
-      if (
-        !node ||
-        typeof node.id !== 'string' ||
-        !node.id ||
-        ids.has(node.id) ||
-        ![
-          'note',
-          'field',
-          'memo',
-          'ref',
-          'group',
-          'shape',
-          'text',
-          'image',
-        ].includes(node.type) ||
-        ![node.x, node.y, node.width, node.height].every(Number.isFinite) ||
-        node.width <= 0 ||
-        node.height <= 0 ||
-        typeof node.title !== 'string'
-      ) {
-        throw new Error('Invalid whiteboard node');
-      }
-      ids.add(node.id);
-      if (
-        (node.markdown !== undefined && typeof node.markdown !== 'string') ||
-        (node.autoSize !== undefined && typeof node.autoSize !== 'boolean') ||
-        (node.collapsed !== undefined && typeof node.collapsed !== 'boolean') ||
-        (node.locked !== undefined && typeof node.locked !== 'boolean') ||
-        (node.reverseLine !== undefined &&
-          typeof node.reverseLine !== 'boolean') ||
-        (node.type === 'shape' && !isWhiteboardShape(node.shape)) ||
-        (node.type === 'image' && !validWhiteboardImage(node.imageData)) ||
-        (node.scale !== undefined &&
-          (!Number.isFinite(node.scale) || node.scale <= 0)) ||
-        (node.fields !== undefined &&
-          (!Array.isArray(node.fields) ||
-            !node.fields.every(
-              (field) =>
-                field &&
-                typeof field.id === 'string' &&
-                typeof field.key === 'string' &&
-                typeof field.value === 'string',
-            ))) ||
-        (node.links !== undefined &&
-          (!Array.isArray(node.links) || !node.links.every(validRef))) ||
-        (node.entityRef !== undefined && !validRef(node.entityRef))
-      ) {
-        throw new Error('Invalid whiteboard node content');
-      }
-    }
-    const frameIds = new Set(
-      parsed.nodes
-        .filter((node) => node.type === 'group')
-        .map((node) => node.id),
-    );
-    for (const node of parsed.nodes) {
-      if (
-        node.memberIds !== undefined &&
-        (node.type !== 'group' ||
-          !Array.isArray(node.memberIds) ||
-          !node.memberIds.every((id) => ids.has(id) && !frameIds.has(id)))
-      ) {
-        throw new Error('Invalid whiteboard frame membership');
-      }
-    }
-    const edgeIds = new Set<string>();
-    for (const edge of parsed.edges) {
-      if (
-        !edge ||
-        typeof edge.id !== 'string' ||
-        !ids.has(edge.fromNode) ||
-        !ids.has(edge.toNode) ||
-        edgeIds.has(edge.id) ||
-        typeof edge.label !== 'string' ||
-        (edge.mindmap !== undefined && typeof edge.mindmap !== 'boolean') ||
-        (edge.bends !== undefined &&
-          (!Array.isArray(edge.bends) ||
-            !edge.bends.every(
-              (point) =>
-                point && Number.isFinite(point.x) && Number.isFinite(point.y),
-            ))) ||
-        !['top', 'right', 'bottom', 'left'].includes(edge.fromSide) ||
-        !['top', 'right', 'bottom', 'left'].includes(edge.toSide) ||
-        !['curved', 'orthogonal', 'straight'].includes(edge.style)
-      ) {
-        throw new Error('Invalid whiteboard edge');
-      }
-      edgeIds.add(edge.id);
-    }
-    for (const stroke of parsed.strokes ?? []) {
-      if (
-        !stroke ||
-        !Array.isArray(stroke.points) ||
-        !Number.isFinite(stroke.width) ||
-        stroke.width <= 0 ||
-        typeof stroke.id !== 'string' ||
-        typeof stroke.color !== 'string' ||
-        !Number.isFinite(stroke.opacity) ||
-        !stroke.points.every(
-          (point) =>
-            point && Number.isFinite(point.x) && Number.isFinite(point.y),
-        )
-      ) {
-        throw new Error('Invalid whiteboard stroke');
-      }
-    }
+    if (!parsed || ![undefined, 1, 2].includes(parsed.version))
+      throw new Error('Unsupported whiteboard version');
     return {
-      version: 1,
+      ...parseWhiteboardCanvas(parsed, parsed.version === 2, new Set()),
+      version: parsed.version ?? 1,
       id: record.summary.id,
       title: record.summary.title || parsed.title || '未命名白板',
       category: record.summary.category || parsed.category || '默认白板',
-      viewport:
-        parsed.viewport &&
-        Number.isFinite(parsed.viewport.x) &&
-        Number.isFinite(parsed.viewport.y) &&
-        Number.isFinite(parsed.viewport.zoom) &&
-        parsed.viewport.zoom > 0
-          ? {
-              ...parsed.viewport,
-              zoom: Math.min(2.5, Math.max(0.25, parsed.viewport.zoom)),
-            }
-          : { x: 0, y: 0, zoom: 1 },
-      nodes: Array.isArray(parsed.nodes) ? parsed.nodes : [],
-      edges: Array.isArray(parsed.edges) ? parsed.edges : [],
-      strokes: Array.isArray(parsed.strokes) ? parsed.strokes : [],
       updatedAt: record.summary.updatedAt || Date.now(),
     };
   } catch {
@@ -234,7 +266,7 @@ export function parseWhiteboardBackup(contentJson: string): WhiteboardDocument {
   const scene = JSON.parse(contentJson) as Partial<WhiteboardDocument> | null;
   if (
     !scene ||
-    scene.version !== 1 ||
+    (scene.version !== 1 && scene.version !== 2) ||
     typeof scene.id !== 'string' ||
     !scene.id ||
     typeof scene.title !== 'string' ||
@@ -361,7 +393,7 @@ export function extractWhiteboardLinks(
     }
   };
 
-  for (const node of doc.nodes) {
+  for (const { node } of walkWhiteboardNodes(doc)) {
     const nodeTitle =
       node.title.trim() || (node.type === 'memo' ? '备注卡片' : '未命名节点');
     if (node.entityRef) {

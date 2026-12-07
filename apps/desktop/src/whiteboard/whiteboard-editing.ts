@@ -167,9 +167,17 @@ export function whiteboardSelection(
       for (const id of findGroupChildIds(node, scene.nodes)) ids.add(id);
     }
   }
+  const nodes = scene.nodes
+    .filter((node) => ids.has(node.id))
+    .map((node) =>
+      node.memberIds
+        ? { ...node, memberIds: node.memberIds.filter((id) => ids.has(id)) }
+        : node,
+    );
   return {
     ...scene,
-    nodes: scene.nodes.filter((node) => ids.has(node.id)),
+    version: nodes.some((node) => node.childCanvas) ? 2 : 1,
+    nodes,
     edges: scene.edges.filter(
       (edge) => ids.has(edge.fromNode) && ids.has(edge.toNode),
     ),

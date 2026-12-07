@@ -75,6 +75,7 @@ export interface WhiteboardNode {
   entityRef?: WhiteboardEntityRef;
   /** Optional attached backlinks on any card */
   links?: WhiteboardEntityRef[];
+  childCanvas?: WhiteboardChildCanvas;
 }
 
 export interface WhiteboardEdge {
@@ -115,15 +116,22 @@ export interface WhiteboardViewport {
   zoom: number;
 }
 
-export interface WhiteboardDocument {
-  version: 1;
-  id: string;
-  title: string;
-  category: string;
+export interface WhiteboardCanvas {
   viewport: WhiteboardViewport;
   nodes: WhiteboardNode[];
   edges: WhiteboardEdge[];
   strokes: WhiteboardStroke[];
+}
+
+export interface WhiteboardChildCanvas extends WhiteboardCanvas {
+  entryNodeId?: string;
+}
+
+export interface WhiteboardDocument extends WhiteboardCanvas {
+  version: 1 | 2;
+  id: string;
+  title: string;
+  category: string;
   updatedAt: number;
 }
 

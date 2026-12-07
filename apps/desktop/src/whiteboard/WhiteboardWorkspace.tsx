@@ -30,6 +30,20 @@ import {
   whiteboardApi,
 } from './whiteboard-api';
 import {
+  cloneWhiteboardChildCanvas,
+  describeWhiteboardHierarchy,
+  readWhiteboardCanvas,
+  restoreWhiteboardCanvasNodes,
+  syncWhiteboardChildEntry,
+  walkWhiteboardNodes,
+  whiteboardCanvasTrail,
+  writeWhiteboardCanvas,
+} from './whiteboard-hierarchy';
+import {
+  WhiteboardHierarchyTree,
+  WhiteboardNodeActions,
+} from './WhiteboardHierarchyTree';
+import {
   whiteboardToMindmapMarkdown,
   whiteboardToPng,
   whiteboardToSvg,
@@ -369,6 +383,8 @@ export default function WhiteboardWorkspace({
   const markerPrefix = useId().replace(/:/g, '');
   const [boards, setBoards] = useState<WhiteboardSummary[]>([]);
   const [doc, setDoc] = useState<WhiteboardDocument | null>(null);
+  const [canvasPath, setCanvasPath] = useState<string[]>([]);
+  const [canvasInputFocused, setCanvasInputFocused] = useState(false);
   const [loadingBoard, setLoadingBoard] = useState(false);
   const [boardError, setBoardError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<WhiteboardSummary | null>(
@@ -450,6 +466,7 @@ export default function WhiteboardWorkspace({
 
   // Live interaction states
   const [isPanning, setIsPanning] = useState(false);
+  const [isDraggingNode, setIsDraggingNode] = useState(false);
   const [drawBoxPreview, setDrawBoxPreview] = useState<Rect2D | null>(null);
   const [marqueeRect, setMarqueeRect] = useState<Rect2D | null>(null);
   const [liveStroke, setLiveStroke] = useState<WhiteboardStroke | null>(null);
@@ -463,6 +480,32 @@ export default function WhiteboardWorkspace({
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const docRef = useRef<WhiteboardDocument | null>(null);
+  const canvasNavigation = useRef<{
+    root: WhiteboardDocument;
+    path: string[];
+  } | null>(null);
+  const canvasSessions = useRef(
+    new Map<
+      string,
+      {
+        undo: BoardSnapshot[];
+        redo: BoardSnapshot[];
+        selection: string[];
+      }
+    >(),
+  );
+  const canvasUi = useRef({
+    undo: undoStack,
+    redo: redoStack,
+    selection: selectedNodeIds,
+  });
+  useEffect(() => {
+    canvasUi.current = {
+      undo: undoStack,
+      redo: redoStack,
+      selection: selectedNodeIds,
+    };
+  }, [undoStack, redoStack, selectedNodeIds]);
   const documentsRef = useRef(documents);
   const initializedRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
@@ -660,10 +703,24 @@ export default function WhiteboardWorkspace({
     [],
   );
 
+  const wholeBoard = useCallback((activeBoard: WhiteboardDocument) => {
+    const navigation = canvasNavigation.current;
+    return navigation
+      ? writeWhiteboardCanvas(navigation.root, navigation.path, activeBoard)
+      : writeWhiteboardCanvas(activeBoard, [], activeBoard);
+  }, []);
+
+  const resetCanvasNavigation = useCallback(() => {
+    canvasNavigation.current = null;
+    canvasSessions.current.clear();
+    setCanvasPath([]);
+  }, []);
+
   const flushSaveNow = useCallback(
     async (targetDoc?: WhiteboardDocument | null): Promise<boolean> => {
-      const current = targetDoc ?? docRef.current;
-      if (!current) return true;
+      const activeBoard = targetDoc ?? docRef.current;
+      if (!activeBoard) return true;
+      const current = wholeBoard(activeBoard);
       if (waitingForRecoveryRef.current && !dirtyRef.current) return true;
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
@@ -694,9 +751,7 @@ export default function WhiteboardWorkspace({
           if (docRef.current?.id === current.id) {
             savedUpdatedAtRef.current = summary.updatedAt;
             // Acknowledging an older snapshot must never clear newer pending edits.
-            const clean =
-              docRef.current === current &&
-              saveRevisionRef.current === revision;
+            const clean = saveRevisionRef.current === revision;
             dirtyRef.current = !clean;
             setSaveState(clean ? 'saved' : 'saving');
             setBoardError(null);
@@ -718,7 +773,7 @@ export default function WhiteboardWorkspace({
         }
       });
     },
-    [checkpoint],
+    [checkpoint, wholeBoard],
   );
 
   const scheduleAutosave = useCallback(() => {
@@ -732,7 +787,7 @@ export default function WhiteboardWorkspace({
         const current = docRef.current;
         if (current && dirtyRef.current) {
           void writeWhiteboardDraft(
-            checkpoint(current, saveRevisionRef.current),
+            checkpoint(wholeBoard(current), saveRevisionRef.current),
           ).catch(() => undefined);
         }
       }, 140);
@@ -743,7 +798,7 @@ export default function WhiteboardWorkspace({
       saveTimerRef.current = null;
       void flushSaveNow();
     }, 520);
-  }, [checkpoint, flushSaveNow]);
+  }, [checkpoint, flushSaveNow, wholeBoard]);
 
   const openBoardById = useCallback(
     async (boardId: string): Promise<WhiteboardDocument | null> => {
@@ -769,6 +824,7 @@ export default function WhiteboardWorkspace({
         const alreadySaved =
           draft && JSON.stringify(draft.scene) === record.contentJson;
         waitingForRecoveryRef.current = Boolean(draft && !alreadySaved);
+        resetCanvasNavigation();
         docRef.current = parsed;
         savedUpdatedAtRef.current = record.summary.updatedAt;
         setDoc(parsed);
@@ -806,7 +862,7 @@ export default function WhiteboardWorkspace({
         if (request === loadRequestRef.current) setLoadingBoard(false);
       }
     },
-    [flushSaveNow],
+    [flushSaveNow, resetCanvasNavigation],
   );
 
   const createNewBoard = useCallback(
@@ -828,6 +884,7 @@ export default function WhiteboardWorkspace({
           ...prev.filter((b) => b.id !== record.summary.id),
         ]);
         if (request !== loadRequestRef.current || !mountedRef.current) return;
+        resetCanvasNavigation();
         docRef.current = parsed;
         waitingForRecoveryRef.current = false;
         savedUpdatedAtRef.current = record.summary.updatedAt;
@@ -848,7 +905,7 @@ export default function WhiteboardWorkspace({
         if (request === loadRequestRef.current) setLoadingBoard(false);
       }
     },
-    [flushSaveNow],
+    [flushSaveNow, resetCanvasNavigation],
   );
 
   const deleteBoard = useCallback(
@@ -865,6 +922,7 @@ export default function WhiteboardWorkspace({
         setPendingDelete(null);
         if (docRef.current?.id === boardId) {
           dirtyRef.current = false;
+          resetCanvasNavigation();
           docRef.current = null;
           setDoc(null);
           if (remaining.length) await openBoardById(remaining[0].id);
@@ -874,7 +932,7 @@ export default function WhiteboardWorkspace({
         setBoardError(String(error));
       }
     },
-    [boards, createNewBoard, openBoardById],
+    [boards, createNewBoard, openBoardById, resetCanvasNavigation],
   );
 
   const retryBoardOperation = useCallback(async () => {
@@ -944,11 +1002,11 @@ export default function WhiteboardWorkspace({
       }
       if (dirtyRef.current && docRef.current) {
         const current = docRef.current;
-        const draft = checkpoint(current, saveRevisionRef.current);
+        const draft = checkpoint(wholeBoard(current), saveRevisionRef.current);
         void writeWhiteboardDraft(draft).catch(() => undefined);
       }
     };
-  }, [checkpoint]);
+  }, [checkpoint, wholeBoard]);
 
   // ─── Document Mutation + Undo/Redo Helpers ────────────────────────────────
 
@@ -994,7 +1052,7 @@ export default function WhiteboardWorkspace({
       curr
         ? {
             ...curr,
-            nodes: prevSnap.nodes,
+            nodes: restoreWhiteboardCanvasNodes(curr.nodes, prevSnap.nodes),
             edges: prevSnap.edges,
             strokes: prevSnap.strokes,
             updatedAt: Date.now(),
@@ -1018,7 +1076,7 @@ export default function WhiteboardWorkspace({
       curr
         ? {
             ...curr,
-            nodes: nextSnap.nodes,
+            nodes: restoreWhiteboardCanvasNodes(curr.nodes, nextSnap.nodes),
             edges: nextSnap.edges,
             strokes: nextSnap.strokes,
             updatedAt: Date.now(),
@@ -1130,10 +1188,23 @@ export default function WhiteboardWorkspace({
   );
 
   const centerOnNode = useCallback(
-    (targetDoc: WhiteboardDocument, nodeId: string) => {
+    (targetDoc: WhiteboardDocument, nodeId: string, reveal = false) => {
       const node = targetDoc.nodes.find((n) => n.id === nodeId);
       const rect = viewportRef.current?.getBoundingClientRect();
       if (!node || !rect) return;
+      const ancestors = new Set<string>();
+      if (reveal) {
+        const { parent } = mindmapForest(targetDoc.nodes, targetDoc.edges);
+        for (
+          let id = parent.get(nodeId);
+          id && !ancestors.has(id);
+          id = parent.get(id)
+        )
+          ancestors.add(id);
+      }
+      const expandsBranch = targetDoc.nodes.some(
+        (item) => item.collapsed && ancestors.has(item.id),
+      );
       const zoom = clampZoom(Math.max(targetDoc.viewport.zoom, 0.95));
       const cx = node.x + node.width / 2;
       const cy = node.y + node.height / 2;
@@ -1141,6 +1212,13 @@ export default function WhiteboardWorkspace({
         prev && prev.id === targetDoc.id
           ? {
               ...prev,
+              nodes: expandsBranch
+                ? prev.nodes.map((item) =>
+                    ancestors.has(item.id) && item.collapsed
+                      ? { ...item, collapsed: false }
+                      : item,
+                  )
+                : prev.nodes,
               viewport: {
                 zoom,
                 x: rect.width / 2 - cx * zoom,
@@ -1149,6 +1227,7 @@ export default function WhiteboardWorkspace({
             }
           : prev,
       );
+      if (expandsBranch) scheduleAutosave();
       setSelectedNodeIds([node.id]);
       setSelectedEdgeId(null);
       setFocusedPulseNodeId(node.id);
@@ -1156,7 +1235,129 @@ export default function WhiteboardWorkspace({
         setFocusedPulseNodeId((curr) => (curr === node.id ? null : curr));
       }, 2200);
     },
-    [],
+    [scheduleAutosave],
+  );
+
+  const navigateCanvas = useCallback(
+    (path: string[], focusId?: string, createdFrom?: WhiteboardDocument) => {
+      const current = docRef.current;
+      if (!current || waitingForRecoveryRef.current) return;
+      const root = wholeBoard(current);
+      const trail = whiteboardCanvasTrail(root, path);
+      if (trail.length !== path.length) return;
+      const from = canvasNavigation.current?.path ?? [];
+      const fromKey = JSON.stringify(from);
+      const toKey = JSON.stringify(path);
+      if (fromKey === toKey) {
+        if (focusId) centerOnNode(current, focusId, true);
+        return;
+      }
+      imageImportRef.current?.abort();
+      const ui = canvasUi.current;
+      const originSelection =
+        path.length === from.length + 1 && from.every((id, i) => id === path[i])
+          ? [path[from.length]]
+          : ui.selection;
+      canvasSessions.current.set(fromKey, {
+        selection: originSelection,
+        undo: createdFrom
+          ? [
+              ...ui.undo.slice(-(MAX_HISTORY - 1)),
+              {
+                nodes: createdFrom.nodes,
+                edges: createdFrom.edges,
+                strokes: createdFrom.strokes,
+              },
+            ]
+          : ui.undo,
+        redo: createdFrom ? [] : ui.redo,
+      });
+      const session = canvasSessions.current.get(toKey);
+      const target = readWhiteboardCanvas(root, path);
+      canvasNavigation.current = path.length ? { root, path } : null;
+      const selection =
+        session?.selection ??
+        (trail.at(-1)?.childCanvas?.entryNodeId
+          ? [trail.at(-1)!.childCanvas!.entryNodeId!]
+          : []);
+      const nextSelection = selection.filter((id) =>
+        target.nodes.some((node) => node.id === id),
+      );
+      canvasUi.current = {
+        undo: session?.undo ?? [],
+        redo: session?.redo ?? [],
+        selection: nextSelection,
+      };
+      setUndoStack(canvasUi.current.undo);
+      setRedoStack(canvasUi.current.redo);
+      setSelectedNodeIds(nextSelection);
+      setSelectedEdgeId(null);
+      setAutoFocusNodeId(null);
+      setNodeEditRequest(null);
+      setCanvasInputFocused(false);
+      setIsDraggingNode(false);
+      setFocusedPulseNodeId(null);
+      setShowCanvasSearch(false);
+      docRef.current = target;
+      setDoc(target);
+      setCanvasPath(path);
+      if (focusId) centerOnNode(target, focusId, true);
+      viewportRef.current?.focus({ preventScroll: true });
+    },
+    [centerOnNode, wholeBoard],
+  );
+
+  const handleDrillDown = useCallback(
+    (nodeId: string) => {
+      const current = docRef.current;
+      const note = current?.nodes.find((node) => node.id === nodeId);
+      if (!current || !note || waitingForRecoveryRef.current) return;
+      const path = [...(canvasNavigation.current?.path ?? []), nodeId];
+      if (note.childCanvas) {
+        navigateCanvas(path);
+        return;
+      }
+      const rect = viewportRef.current?.getBoundingClientRect();
+      const entry = {
+        ...createNoteNode(
+          0,
+          0,
+          Math.max(120, Math.min(note.width, 240)),
+          42,
+          1,
+          1,
+          note.tone,
+          'root',
+        ),
+        title: note.title,
+      };
+      mutateDoc(
+        (board) => ({
+          ...board,
+          nodes: board.nodes.map((node) =>
+            node.id === nodeId
+              ? {
+                  ...node,
+                  childCanvas: {
+                    entryNodeId: entry.id,
+                    viewport: {
+                      x: ((rect?.width ?? 760) - entry.width) / 2,
+                      y: ((rect?.height ?? 500) - entry.height) / 2,
+                      zoom: 1,
+                    },
+                    nodes: [entry],
+                    edges: [],
+                    strokes: [],
+                  },
+                }
+              : node,
+          ),
+        }),
+        false,
+      );
+      navigateCanvas(path, undefined, current);
+    },
+    [mutateDoc, navigateCanvas],
   );
 
   // Handle focus requests coming from Knowledge Base reverse backlinks
@@ -1169,9 +1370,11 @@ export default function WhiteboardWorkspace({
         target = await openBoardById(focusRequest.boardId);
       }
       if (!cancelled && target) {
-        window.requestAnimationFrame(() => {
-          if (target) centerOnNode(target, focusRequest.nodeId);
-        });
+        for (const { node, path } of walkWhiteboardNodes(wholeBoard(target))) {
+          if (node.id !== focusRequest.nodeId) continue;
+          navigateCanvas(path, node.id);
+          break;
+        }
       }
       if (!cancelled) {
         onFocusRequestHandled(focusRequest.id);
@@ -1182,10 +1385,11 @@ export default function WhiteboardWorkspace({
     };
   }, [
     active,
-    centerOnNode,
     focusRequest,
+    navigateCanvas,
     onFocusRequestHandled,
     openBoardById,
+    wholeBoard,
   ]);
 
   // ─── Node & Edge Mutations ────────────────────────────────────────────────
@@ -1215,9 +1419,17 @@ export default function WhiteboardWorkspace({
       mutateDoc(
         (prev) => ({
           ...prev,
-          nodes: prev.nodes.map((n) =>
-            n.id === nodeId && !n.locked ? { ...n, ...patch } : n,
-          ),
+          nodes: prev.nodes.map((node) => {
+            if (node.id !== nodeId || node.locked) return node;
+            const next = { ...node, ...patch };
+            const child = next.childCanvas;
+            if (
+              !child?.entryNodeId ||
+              (next.title === node.title && next.tone === node.tone)
+            )
+              return next;
+            return syncWhiteboardChildEntry(next);
+          }),
         }),
         recordHistory,
       );
@@ -1327,6 +1539,9 @@ export default function WhiteboardWorkspace({
         y: node.y + 40,
         zIndex: node.type === 'group' ? 0 : z++,
         fields: node.fields?.map((field) => ({ ...field, id: makeId('f') })),
+        childCanvas: node.childCanvas
+          ? cloneWhiteboardChildCanvas(node.childCanvas)
+          : undefined,
       });
     }
     for (const copy of copies) {
@@ -1471,6 +1686,9 @@ export default function WhiteboardWorkspace({
         y: node.y + dy,
         zIndex: base + index,
         memberIds: node.memberIds?.flatMap((id) => ids.get(id) ?? []),
+        childCanvas: node.childCanvas
+          ? cloneWhiteboardChildCanvas(node.childCanvas)
+          : undefined,
       }));
     const edges = scene.edges.map((edge) => ({
       ...edge,
@@ -1497,6 +1715,7 @@ export default function WhiteboardWorkspace({
   const insertImages = useCallback(
     async (sources: readonly (File | string)[], dropPoint?: Point2D) => {
       const boardId = docRef.current?.id;
+      const navigation = canvasNavigation.current;
       if (
         !active ||
         !boardId ||
@@ -1544,6 +1763,7 @@ export default function WhiteboardWorkspace({
         if (
           signal.aborted ||
           current?.id !== boardId ||
+          canvasNavigation.current !== navigation ||
           request !== loadRequestRef.current ||
           waitingForRecoveryRef.current ||
           !rect
@@ -1614,6 +1834,7 @@ export default function WhiteboardWorkspace({
       return;
     }
     const request = loadRequestRef.current;
+    const navigation = canvasNavigation.current;
     imagePickerOpenRef.current = true;
     try {
       const paths = await openFileDialog({
@@ -1621,7 +1842,11 @@ export default function WhiteboardWorkspace({
         multiple: true,
         filters: [{ name: '图片', extensions: WHITEBOARD_IMAGE_EXTENSIONS }],
       });
-      if (paths?.length && request === loadRequestRef.current) {
+      if (
+        paths?.length &&
+        request === loadRequestRef.current &&
+        canvasNavigation.current === navigation
+      ) {
         await insertImages(paths);
       }
     } catch {
@@ -2065,6 +2290,7 @@ export default function WhiteboardWorkspace({
       if (g.kind === 'drag-nodes') {
         if (e.buttons === 0) {
           gestureRef.current = null;
+          setIsDraggingNode(false);
           return;
         }
         const dx = world.x - g.startWorld.x;
@@ -2072,6 +2298,7 @@ export default function WhiteboardWorkspace({
         if (!g.historyPushed && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) {
           if (docRef.current) pushHistorySnapshot(docRef.current);
           g.historyPushed = true;
+          setIsDraggingNode(true);
           e.currentTarget.setPointerCapture(e.pointerId);
         }
         if (!g.historyPushed) return;
@@ -2100,6 +2327,7 @@ export default function WhiteboardWorkspace({
         if (!g.historyPushed && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) {
           if (docRef.current) pushHistorySnapshot(docRef.current);
           g.historyPushed = true;
+          setIsDraggingNode(true);
         }
         setDoc((prev) =>
           prev
@@ -2269,6 +2497,7 @@ export default function WhiteboardWorkspace({
       const g = gestureRef.current;
       if (!g) return;
       gestureRef.current = null;
+      setIsDraggingNode(false);
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
@@ -3054,6 +3283,7 @@ export default function WhiteboardWorkspace({
       updatedAt: Date.now(),
     };
     waitingForRecoveryRef.current = false;
+    resetCanvasNavigation();
     setRecovery(null);
     setUndoStack([]);
     setRedoStack([]);
@@ -3083,9 +3313,12 @@ export default function WhiteboardWorkspace({
   ) {
     const current = docRef.current;
     if (!current) return;
-    const scene = selection
-      ? whiteboardSelection(current, selectedNodeIds)
-      : current;
+    const scene =
+      format === 'backup'
+        ? wholeBoard(current)
+        : selection
+          ? whiteboardSelection(current, selectedNodeIds)
+          : current;
     const name = (current.title || 'whiteboard').replace(/[\\/:*?"<>|]+/g, '_');
     const filename = `${name}${selection ? '-选区' : ''}`;
     try {
@@ -3214,6 +3447,25 @@ export default function WhiteboardWorkspace({
     selectedNodeIds.length === 1
       ? (nodeMap.get(selectedNodeIds[0]) ?? null)
       : null;
+  const rootBoard = useMemo(
+    () => (doc ? wholeBoard(doc) : null),
+    [doc, wholeBoard],
+  );
+  const boardHierarchy = useMemo(
+    () => (rootBoard ? describeWhiteboardHierarchy(rootBoard) : null),
+    [rootBoard],
+  );
+  const canvasTrail = rootBoard
+    ? whiteboardCanvasTrail(rootBoard, canvasPath)
+    : [];
+  const entryNodeId = canvasTrail.at(-1)?.childCanvas?.entryNodeId;
+  const currentPathKey = JSON.stringify(canvasPath);
+  const nodeScreenBox = (node: WhiteboardNode) => ({
+    left: Math.round(vp.x) + node.x * vp.zoom,
+    top: Math.round(vp.y) + node.y * vp.zoom,
+    width: node.width * vp.zoom,
+    height: node.height * vp.zoom,
+  });
   const searchMatches = canvasQuery.trim()
     ? (doc?.nodes ?? []).filter((node) => {
         const query = canvasQuery.trim().toLocaleLowerCase();
@@ -4008,38 +4260,54 @@ export default function WhiteboardWorkspace({
                       .includes(boardQuery.trim().toLowerCase()),
                 )
                 .map((b) => (
-                  <div
-                    key={b.id}
-                    className={`wb-board-item${doc?.id === b.id ? ' is-active' : ''}`}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
-                      if (doc?.id !== b.id) void openBoardById(b.id);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && doc?.id !== b.id) {
-                        void openBoardById(b.id);
-                      }
-                    }}
-                  >
-                    <div className="wb-board-item-main">
-                      <span className="wb-board-item-name">{b.title}</span>
-                      <span className="wb-board-item-meta">
-                        {b.nodeCount} 卡片 · {b.edgeCount} 连线 ·{' '}
-                        {b.strokeCount} 笔迹
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="wb-board-delete-btn"
-                      title="删除该白板"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setPendingDelete(b);
+                  <div key={b.id}>
+                    <div
+                      className={`wb-board-item${doc?.id === b.id ? ' is-active' : ''}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        if (doc?.id !== b.id) void openBoardById(b.id);
+                        else navigateCanvas([]);
+                      }}
+                      onKeyDown={(e) => {
+                        if (
+                          e.target === e.currentTarget &&
+                          (e.key === 'Enter' || e.key === ' ')
+                        ) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (doc?.id !== b.id) void openBoardById(b.id);
+                          else navigateCanvas([]);
+                        }
                       }}
                     >
-                      <IconTrash size={12} />
-                    </button>
+                      <div className="wb-board-item-main">
+                        <span className="wb-board-item-name">{b.title}</span>
+                        <span className="wb-board-item-meta">
+                          {b.nodeCount} 卡片 · {b.edgeCount} 连线 ·{' '}
+                          {b.strokeCount} 笔迹
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="wb-board-delete-btn"
+                        title="删除该白板"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPendingDelete(b);
+                        }}
+                      >
+                        <IconTrash size={12} />
+                      </button>
+                    </div>
+                    {doc?.id === b.id && boardHierarchy && (
+                      <WhiteboardHierarchyTree
+                        entries={boardHierarchy.entries}
+                        activePath={currentPathKey}
+                        selectedNodeIds={selectedNodeIds}
+                        onOpen={navigateCanvas}
+                      />
+                    )}
                   </div>
                 ))}
             </div>
@@ -4056,6 +4324,14 @@ export default function WhiteboardWorkspace({
           aria-busy={loadingBoard}
           className={`wb-canvas-viewport tool-${effectiveTool}${showGrid ? ' is-grid' : ''}${isPanning ? ' is-panning' : ''}${connectDraft ? ' is-connecting' : ''}`}
           inert={Boolean(recovery)}
+          onFocusCapture={(event) => {
+            if (isEditableEventTarget(event.target))
+              setCanvasInputFocused(true);
+          }}
+          onBlurCapture={(event) => {
+            if (isEditableEventTarget(event.target))
+              setCanvasInputFocused(false);
+          }}
           style={
             showGrid
               ? {
@@ -4070,6 +4346,7 @@ export default function WhiteboardWorkspace({
           onPointerCancel={() => {
             gestureRef.current = null;
             setIsPanning(false);
+            setIsDraggingNode(false);
             setDrawBoxPreview(null);
             setMarqueeRect(null);
             setLiveStroke(null);
@@ -4438,7 +4715,9 @@ export default function WhiteboardWorkspace({
                   onSelectNode={handleCardSelect}
                   onCreateChild={handleCreateChild}
                   onCreateSibling={handleCreateSibling}
-                  onAttachMemo={handleAttachMemo}
+                  onDrillDown={
+                    node.id === entryNodeId ? undefined : handleDrillDown
+                  }
                   onUpdateNode={handleUpdateNode}
                   onSyncNodeSize={handleSyncNodeSize}
                   onStartConnect={handleStartConnect}
@@ -4486,6 +4765,100 @@ export default function WhiteboardWorkspace({
               />
             )}
           </div>
+
+          {doc &&
+            (canvasTrail.length > 0 ||
+              Boolean(boardHierarchy?.canvasCount)) && (
+              <nav
+                className="wb-canvas-hierarchy"
+                aria-label="白板层级"
+                onPointerDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+              >
+                {canvasTrail.length ? (
+                  <>
+                    <button type="button" onClick={() => navigateCanvas([])}>
+                      {doc.title || '主画布'}
+                    </button>
+                    {canvasTrail.map((node, index) => (
+                      <span className="wb-canvas-crumb" key={node.id}>
+                        <span aria-hidden="true">›</span>
+                        {index + 1 < canvasTrail.length ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigateCanvas(canvasPath.slice(0, index + 1))
+                            }
+                          >
+                            {node.title || '未命名节点'}
+                          </button>
+                        ) : (
+                          <span aria-current="location">
+                            {node.title || '未命名节点'}
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </>
+                ) : (
+                  boardHierarchy && (
+                    <span className="wb-canvas-hierarchy-stats">
+                      {boardHierarchy.canvasCount} 子画布 ·{' '}
+                      {boardHierarchy.nestedNodes} 步骤节点 · 最深{' '}
+                      {boardHierarchy.maxDepth} 层
+                    </span>
+                  )
+                )}
+              </nav>
+            )}
+          {boardHierarchy &&
+            visibleNodes.map((node) => {
+              const count = boardHierarchy.byOwner.get(node.id);
+              if (!count) return null;
+              const box = nodeScreenBox(node);
+              return (
+                <button
+                  key={node.id}
+                  type="button"
+                  className="wb-drill-count"
+                  style={{
+                    left: box.left + box.width,
+                    top: box.top + box.height,
+                  }}
+                  aria-label={`进入「${node.title || '未命名节点'}」的子画布，含 ${count} 个子画布`}
+                  title={`下钻 · ${count} 个子画布`}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => event.stopPropagation()}
+                  onClick={() => handleDrillDown(node.id)}
+                >
+                  {count}
+                </button>
+              );
+            })}
+          {inspectorNode &&
+            inspectorNode.type !== 'group' &&
+            inspectorNode.type !== 'memo' &&
+            effectiveTool === 'select' &&
+            !canvasInputFocused &&
+            !isDraggingNode &&
+            !connectDraft &&
+            viewportSize.width > 0 &&
+            !loadingBoard &&
+            visibleNodes.some((node) => node.id === inspectorNode.id) && (
+              <WhiteboardNodeActions
+                box={nodeScreenBox(inspectorNode)}
+                viewport={viewportSize}
+                hasChildCanvas={Boolean(inspectorNode.childCanvas)}
+                onChild={() => handleCreateChild(inspectorNode.id)}
+                onSibling={() => handleCreateSibling(inspectorNode.id)}
+                onMemo={() => handleAttachMemo(inspectorNode.id)}
+                onDrill={
+                  inspectorNode.id === entryNodeId
+                    ? undefined
+                    : () => handleDrillDown(inspectorNode.id)
+                }
+              />
+            )}
 
           {/* Bottom-Left Minimal Shortcut Hint */}
           <div className="wb-bottom-bar">
