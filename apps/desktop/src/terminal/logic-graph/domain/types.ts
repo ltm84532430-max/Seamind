@@ -21,7 +21,80 @@ export type CodeLogicEdgeKind =
   | 'call'
   | 'bus_transfer'
   | 'branch_true'
-  | 'branch_false';
+  | 'branch_false'
+  | 'mutates'
+  | 'loop_back'
+  | 'exception_flow';
+
+export type CodeLogicEvidenceSource =
+  'static_ast' | 'static_inferred' | 'runtime_trace' | 'ai_semantic';
+
+export type CodeLogicViewMode =
+  'all' | 'dataflow' | 'control_flow' | 'call_graph' | 'runtime_trace';
+
+export interface CodeLogicStatementTiming {
+  startLine: number;
+  endLine: number;
+  durationMs: number;
+  status: 'ok' | 'error';
+}
+
+export interface CodeLogicVarSnapshot {
+  name: string;
+  typeName: string;
+  shape?: string;
+  rows?: number;
+  cols?: number;
+  columns?: string[];
+  nullCount?: number;
+  memoryKb?: number;
+  dtype?: string;
+  preview?: string;
+}
+
+export interface CodeLogicCellRuntimeTelemetry {
+  statementTimings: CodeLogicStatementTiming[];
+  varSnapshots: CodeLogicVarSnapshot[];
+  errorLine?: number | null;
+  hotspots?: Array<{
+    name: string;
+    file: string;
+    line: number;
+    calls: number;
+    selfMs: number;
+    totalMs: number;
+  }>;
+}
+
+export interface CodeLogicNodeRuntime {
+  executed: boolean;
+  selfMs: number;
+  totalMs: number;
+  /** 0..1 normalized heat intensity relative to slowest node in the graph */
+  hotRatio: number;
+  /** 0..100 percentage of total measured execution time */
+  sharePct: number;
+  errorLine?: number | null;
+  varSnapshots?: CodeLogicVarSnapshot[];
+}
+
+export interface CodeLogicPoint {
+  x: number;
+  y: number;
+}
+
+export interface CodeLogicColumnLink {
+  source: string;
+  target: string;
+  transform?: string;
+}
+
+export interface CodeLogicDataContract {
+  reads: string[];
+  writes: string[];
+  mutates: string[];
+  columns?: string[];
+}
 
 export type CodeLogicLayoutDirection = 'TB' | 'LR';
 
@@ -64,6 +137,8 @@ export interface CodeLogicGroup {
   subtitle?: string;
   color: string;
   collapsed?: boolean;
+  /** True when collapsed automatically by smart complexity compaction */
+  autoCollapsed?: boolean;
   bounds?: CodeLogicGroupBounds;
 }
 
@@ -84,6 +159,21 @@ export interface CodeLogicNode {
   anchor: CodeSourceAnchor;
   inputs?: string[];
   outputs?: string[];
+  /** Variables or data structures mutated in-place (e.g. world["col"] = ...) */
+  mutates?: string[];
+  /** Formal CPG v2 data contract */
+  dataContract?: CodeLogicDataContract;
+  /** SQL column-level lineage mappings */
+  columnLineage?: CodeLogicColumnLink[];
+  /** Provenance layer separating deterministic AST, runtime trace, and AI synthesis */
+  evidence?: CodeLogicEvidenceSource;
+  /** Live per-node runtime execution telemetry (latency heatmap & DataFrame snapshots) */
+  runtime?: CodeLogicNodeRuntime;
+  /** Runtime projection flag when this card represents a collapsed compound phase */
+  isCollapsedPhase?: boolean;
+  collapsedGroupId?: string;
+  collapsedNodeCount?: number;
+  collapsedNodeIds?: string[];
   metrics?: CodeLogicNodeMetrics;
   x: number;
   y: number;
@@ -99,6 +189,17 @@ export interface CodeLogicEdge {
   kind: CodeLogicEdgeKind;
   label?: string;
   contractNote?: string;
+  evidence?: CodeLogicEvidenceSource;
+  /** All merged carrier variable names when parallel edges are coalesced */
+  bundledCarriers?: string[];
+  /** SQL column-level links flowing along this edge */
+  columnLinks?: CodeLogicColumnLink[];
+  /** Obstacle-avoiding orthogonal polyline coordinates produced by ELK.js */
+  routedPoints?: CodeLogicPoint[];
+  /** Collision-free edge label coordinate produced by layout/routing */
+  labelPosition?: CodeLogicPoint;
+  /** Live row cardinality funnel label (e.g. "18,944 → 152 行") */
+  rowTransition?: string;
 }
 
 export interface CodeLogicViewport {
@@ -108,7 +209,7 @@ export interface CodeLogicViewport {
 }
 
 export interface CodeLogicGraphDocument {
-  version: 1;
+  version: 1 | 2;
   ownerKind: CodeLogicOwnerKind;
   /** CodeLabSavedFile.id when ownerKind==='file', or tabId when ownerKind==='draft' */
   ownerId: string;
@@ -118,6 +219,8 @@ export interface CodeLogicGraphDocument {
   title: string;
   generator: CodeLogicGenerator;
   direction: CodeLogicLayoutDirection;
+  layoutEngine?: 'elk-layered' | 'sugiyama';
+  activeView?: CodeLogicViewMode;
   sourceDigest: string;
   groups: CodeLogicGroup[];
   nodes: CodeLogicNode[];
@@ -138,6 +241,8 @@ export interface CodeLogicAnchorCellInput {
   groupTitle?: string;
   sqlConnectionId?: string;
   sqlResultVar?: string;
+  /** Live runtime telemetry from latest cell execution */
+  runtimeTelemetry?: CodeLogicCellRuntimeTelemetry;
 }
 
 /**
@@ -273,6 +378,32 @@ export const CODE_LOGIC_EDGE_META: Record<
   bus_transfer: { label: '共享总线', dashed: true, color: '#1e7878' },
   branch_true: { label: '条件成立', dashed: true, color: '#2c755f' },
   branch_false: { label: '条件回退', dashed: true, color: '#a6453e' },
+  mutates: { label: '原地修改', dashed: false, color: '#b86820' },
+  loop_back: { label: '循环回边', dashed: true, color: '#8f5d24' },
+  exception_flow: { label: '异常跳转', dashed: true, color: '#a6453e' },
+};
+
+export const CODE_LOGIC_VIEW_META: Record<
+  CodeLogicViewMode,
+  { label: string; description: string }
+> = {
+  all: { label: '全景', description: '数据血缘、调用关系与控制流统一视角' },
+  dataflow: {
+    label: '数据血缘',
+    description: '聚焦数据源、CTE、变量流转、原地修改与跨语总线',
+  },
+  control_flow: {
+    label: '控制流',
+    description: '聚焦条件分支、循环、守卫与顺序执行骨架',
+  },
+  call_graph: {
+    label: '调用链',
+    description: '聚焦函数/类定义、调用关系与外部 I/O 边界',
+  },
+  runtime_trace: {
+    label: '运行态',
+    description: '叠加实测行级耗时热力、异常路径定位与 DataFrame 行数快照',
+  },
 };
 
 export const DEFAULT_NODE_WIDTH = 264;

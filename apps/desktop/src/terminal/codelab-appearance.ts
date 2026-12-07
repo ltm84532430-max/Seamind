@@ -17,6 +17,8 @@ export type CodeLabFontFamilyId =
   'default' | 'jetbrains' | 'cascadia' | 'fira' | 'consolas';
 
 export type CodeLabCellRadius = 'soft' | 'sharp';
+export type CodeLabJupyterPromptStyle = 'jupyter' | 'compact';
+export type CodeLabCellDensity = 'institutional' | 'comfortable';
 
 export interface CodeLabEditorAppearance {
   themePreset: CodeLabThemePresetId;
@@ -27,6 +29,9 @@ export interface CodeLabEditorAppearance {
   wordWrap: boolean;
   showLineNumbers: boolean;
   cellRadius: CodeLabCellRadius;
+  quietCellHeaders: boolean;
+  jupyterPromptStyle: CodeLabJupyterPromptStyle;
+  cellDensity: CodeLabCellDensity;
   customCss: string;
 }
 
@@ -67,7 +72,10 @@ export const DEFAULT_CODELAB_APPEARANCE: CodeLabEditorAppearance = {
   tabSize: 4,
   wordWrap: false,
   showLineNumbers: true,
-  cellRadius: 'soft',
+  cellRadius: 'sharp',
+  quietCellHeaders: true,
+  jupyterPromptStyle: 'jupyter',
+  cellDensity: 'institutional',
   customCss: '',
 };
 
@@ -328,7 +336,17 @@ export function normalizeCodeLabAppearance(
       ? raw.showLineNumbers
       : DEFAULT_CODELAB_APPEARANCE.showLineNumbers;
   const cellRadius: CodeLabCellRadius =
-    raw.cellRadius === 'sharp' ? 'sharp' : 'soft';
+    raw.cellRadius === 'soft' || raw.cellRadius === 'sharp'
+      ? raw.cellRadius
+      : DEFAULT_CODELAB_APPEARANCE.cellRadius;
+  const quietCellHeaders =
+    typeof raw.quietCellHeaders === 'boolean'
+      ? raw.quietCellHeaders
+      : DEFAULT_CODELAB_APPEARANCE.quietCellHeaders;
+  const jupyterPromptStyle: CodeLabJupyterPromptStyle =
+    raw.jupyterPromptStyle === 'compact' ? 'compact' : 'jupyter';
+  const cellDensity: CodeLabCellDensity =
+    raw.cellDensity === 'comfortable' ? 'comfortable' : 'institutional';
   const customCss =
     typeof raw.customCss === 'string' ? raw.customCss.slice(0, 8000) : '';
 
@@ -341,6 +359,9 @@ export function normalizeCodeLabAppearance(
     wordWrap,
     showLineNumbers,
     cellRadius,
+    quietCellHeaders,
+    jupyterPromptStyle,
+    cellDensity,
     customCss,
   };
 }

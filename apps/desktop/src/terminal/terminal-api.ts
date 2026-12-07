@@ -83,6 +83,40 @@ export interface CodeLabFormSpec {
   fields: CodeLabFormFieldSpec[];
 }
 
+export interface PythonStatementTiming {
+  startLine: number;
+  endLine: number;
+  durationMs: number;
+  status: 'ok' | 'error';
+}
+
+export interface PythonVarSnapshot {
+  name: string;
+  typeName: string;
+  shape?: string;
+  rows?: number;
+  cols?: number;
+  columns?: string[];
+  nullCount?: number;
+  memoryKb?: number;
+  dtype?: string;
+  preview?: string;
+}
+
+export interface PythonCellRuntimeTelemetry {
+  statementTimings: PythonStatementTiming[];
+  varSnapshots: PythonVarSnapshot[];
+  errorLine?: number | null;
+  hotspots?: Array<{
+    name: string;
+    file: string;
+    line: number;
+    calls: number;
+    selfMs: number;
+    totalMs: number;
+  }>;
+}
+
 export interface PythonEvalResult {
   ok: boolean;
   stdout: string;
@@ -98,6 +132,7 @@ export interface PythonEvalResult {
   forms?: CodeLabFormSpec[];
   savedBusTables?: string[];
   profile?: import('./codelab-performance').PythonCellProfile;
+  telemetry?: PythonCellRuntimeTelemetry;
   variables: PythonVarSummary[];
   error?: string | null;
   durationMs: number;

@@ -143,6 +143,9 @@ importers:
       echarts:
         specifier: 6.1.0
         version: 6.1.0
+      elkjs:
+        specifier: ^0.12.2
+        version: 0.12.2
       googlevideo:
         specifier: 4.1.1
         version: 4.1.1
@@ -2063,6 +2066,9 @@ packages:
 
   electron-to-chromium@1.5.495:
     resolution: {integrity: sha512-dZcmtNbDI5oeT9uP9Z+D7h/H5C1mvBewDTLgZgo9WgyPmqOXSt2cmoCK99evPygUOn9lyXZ4w0Eb8APrkBjqBA==}
+
+  elkjs@0.12.2:
+    resolution: {integrity: sha512-YC42gyUwsOeKWB/EVTr1abEnNhDEoz+qeLshCBufNW0qrJPcxk+/s1lih4Sbke4BOgjficJGvJ2D9jL/QTC/ew==}
 
   elkjs@0.9.3:
     resolution: {integrity: sha512-f/ZeWvW/BCXbhGEf1Ujp29EASo/lk1FDnETgNKwJrsVvGZhUWCZyg3xLJjAsxfOmt8KjswHmI5EwCQcPMpOYhQ==}
@@ -4991,6 +4997,8 @@ snapshots:
       zrender: 6.1.0
 
   electron-to-chromium@1.5.495: {}
+
+  elkjs@0.12.2: {}
 
   elkjs@0.9.3: {}
 

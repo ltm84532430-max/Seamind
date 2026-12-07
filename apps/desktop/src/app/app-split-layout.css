@@ -1,9 +1,24 @@
 /* Legacy square-corner lock for workspaces pending tactile redesign.
-   Excludes `.app-shell` itself and redesigned tactile surfaces (`.ebook-workspace-stage`, `.agent-workspace-stage`). */
-.app-shell > :not(.ebook-workspace-stage):not(.agent-workspace-stage),
-.app-shell > :not(.ebook-workspace-stage):not(.agent-workspace-stage) *,
-.app-shell > :not(.ebook-workspace-stage):not(.agent-workspace-stage) *::before,
-.app-shell > :not(.ebook-workspace-stage):not(.agent-workspace-stage) *::after {
+   Excludes `.app-shell` itself and redesigned tactile/institutional surfaces (`.ebook-workspace-stage`, `.agent-workspace-stage`, `.lab-workspace-stage`). */
+.app-shell
+  > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
+    .lab-workspace-stage
+  ),
+.app-shell
+  > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
+    .lab-workspace-stage
+  )
+  *,
+.app-shell
+  > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
+    .lab-workspace-stage
+  )
+  *::before,
+.app-shell
+  > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
+    .lab-workspace-stage
+  )
+  *::after {
   border-radius: 0 !important;
 }
 
@@ -20,7 +35,11 @@
 .app-shell .youtube-player-loading::before,
 .app-shell .youtube-player-state-dot,
 .app-shell .epub-reader-annotation-color,
-.app-shell .epub-reader-selection-colors button {
+.app-shell .epub-reader-selection-colors button,
+.app-shell .cl-telemetry-dot,
+.app-shell .cl-bound-dot,
+.app-shell .obsidian-dirty-dot,
+.app-shell .codelab-gutter-status-dot {
   border-radius: 50% !important;
 }
 

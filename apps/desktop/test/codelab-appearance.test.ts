@@ -65,4 +65,19 @@ describe('codelab-appearance model & VS Code presets', () => {
     expect(vars['--cl-editor-surface-bg']).toBe('#282c34');
     expect(vars['--cl-tok-kw']).toBe('#c678dd');
   });
+
+  it('defaults to institutional Jupyter preferences and normalizes quiet headers & prompt styles', () => {
+    expect(DEFAULT_CODELAB_APPEARANCE.quietCellHeaders).toBe(true);
+    expect(DEFAULT_CODELAB_APPEARANCE.jupyterPromptStyle).toBe('jupyter');
+    expect(DEFAULT_CODELAB_APPEARANCE.cellDensity).toBe('institutional');
+
+    const compact = normalizeCodeLabAppearance({
+      quietCellHeaders: false,
+      jupyterPromptStyle: 'compact',
+      cellDensity: 'comfortable',
+    });
+    expect(compact.quietCellHeaders).toBe(false);
+    expect(compact.jupyterPromptStyle).toBe('compact');
+    expect(compact.cellDensity).toBe('comfortable');
+  });
 });

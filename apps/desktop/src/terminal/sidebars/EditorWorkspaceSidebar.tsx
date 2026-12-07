@@ -7,6 +7,10 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  CodeLanguageIcon,
+  DevelopmentFileIcon,
+} from '../../development/DevelopmentFileIcon';
 import { CodeLabAppearancePanel } from '../CodeLabAppearancePanel';
 import { CodeLabDataPanel } from '../CodeLabDataPanel';
 import { CodeLabEnvPanel } from '../CodeLabEnvPanel';
@@ -102,28 +106,6 @@ export interface EditorWorkspaceSidebarProps {
   onNotify: (message: string) => void;
 }
 
-function FolderGlyph({ open }: { open: boolean }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width="13"
-      height="13"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.35"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {open ? (
-        <path d="M1.8 4.2a1.2 1.2 0 0 1 1.2-1.2h3.1l1.3 1.5H13a1.2 1.2 0 0 1 1.2 1.2v.8H3.4L2 12.2A1 1 0 0 1 1.8 11.6V4.2Zm1.6 2.3h10.8l-1.2 5.4a1.1 1.1 0 0 1-1.1.9H2.5a.8.8 0 0 1-.8-1l1.7-5.3Z" />
-      ) : (
-        <path d="M2 4a1.2 1.2 0 0 1 1.2-1.2h3.1l1.4 1.5H12.8A1.2 1.2 0 0 1 14 5.5v6.3a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4Z" />
-      )}
-    </svg>
-  );
-}
-
 function FolderPlusGlyph() {
   return (
     <svg
@@ -139,25 +121,6 @@ function FolderPlusGlyph() {
     >
       <path d="M2 4a1.2 1.2 0 0 1 1.2-1.2h3l1.3 1.4h5.3A1.2 1.2 0 0 1 14 5.4v6.4a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4Z" />
       <path d="M8 7v3.6M6.2 8.8h3.6" />
-    </svg>
-  );
-}
-
-function NotebookGlyph() {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width="13"
-      height="13"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.3"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M4 2.2h6l2.8 2.8v8.8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z" />
-      <path d="M10 2.2V5h2.8" />
     </svg>
   );
 }
@@ -757,7 +720,7 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
                           onCreateNotebook(lang, activeFileFolder);
                         }}
                       >
-                        <span className={`obsidian-lang-dot is-${lang}`} />
+                        <CodeLanguageIcon language={lang} size={14} />
                         <span className="obsidian-new-label">{label}</span>
                         <span className="obsidian-new-tag">{tag}</span>
                       </button>
@@ -837,7 +800,7 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
               }}
             >
               <span className="obsidian-folder-icon">
-                <FolderGlyph open={false} />
+                <DevelopmentFileIcon name="folder" kind="folder" size={15} />
               </span>
               <input
                 ref={newFolderInputRef}
@@ -920,7 +883,11 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
                         }}
                       >
                         <span className="obsidian-folder-icon">
-                          <FolderGlyph open={!isCollapsed} />
+                          <DevelopmentFileIcon
+                            name={group.folder}
+                            kind="folder"
+                            size={15}
+                          />
                         </span>
                         <input
                           ref={renameInputRef}
@@ -953,7 +920,11 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
                             )}
                           </span>
                           <span className="obsidian-folder-icon">
-                            <FolderGlyph open={!isCollapsed} />
+                            <DevelopmentFileIcon
+                              name={group.folder}
+                              kind="folder"
+                              size={15}
+                            />
                           </span>
                           <span className="obsidian-folder-name">
                             {group.folder}
@@ -1027,7 +998,7 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
                               onCreateNotebook(lang, group.folder);
                             }}
                           >
-                            <span className={`obsidian-lang-dot is-${lang}`} />
+                            <CodeLanguageIcon language={lang} size={14} />
                             <span className="obsidian-new-label">{label}</span>
                             <span className="obsidian-new-tag">{tag}</span>
                           </button>
@@ -1073,7 +1044,10 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
                                 <span
                                   className={`obsidian-file-icon is-${file.language}`}
                                 >
-                                  <NotebookGlyph />
+                                  <CodeLanguageIcon
+                                    language={file.language}
+                                    size={15}
+                                  />
                                 </span>
                                 <span className="obsidian-file-name">
                                   {file.title}
@@ -1298,7 +1272,7 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
           >
             <div className="obsidian-drag-ghost-file">
               <span className={`obsidian-file-icon is-${dragState.language}`}>
-                <NotebookGlyph />
+                <CodeLanguageIcon language={dragState.language} size={15} />
               </span>
               <span>{dragState.title}</span>
             </div>

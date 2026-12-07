@@ -252,6 +252,7 @@ pub fn run() {
             development::development_graph_details,
             development::development_graph_link,
             development::development_graph_overlay,
+            development::development_analyze_code_cpg,
             development::development_nettrace_overview,
             development::development_nettrace_trace,
             development::development_nettrace_history_strip,

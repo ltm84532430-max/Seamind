@@ -3441,14 +3441,18 @@
   transition: opacity 110ms ease;
 }
 
-.codelab-cell:hover .codelab-gutter-run-btn:not(:disabled) .codelab-cell-prompt,
+.codelab-cell-gutter:hover
+  .codelab-gutter-run-btn:not(:disabled)
+  .codelab-cell-prompt,
+.codelab-gutter-run-btn:hover:not(:disabled) .codelab-cell-prompt,
 .codelab-gutter-run-btn:focus-visible .codelab-cell-prompt {
   opacity: 0;
 }
 
-.codelab-cell:hover
+.codelab-cell-gutter:hover
   .codelab-gutter-run-btn:not(:disabled)
   .codelab-gutter-play-glyph,
+.codelab-gutter-run-btn:hover:not(:disabled) .codelab-gutter-play-glyph,
 .codelab-gutter-run-btn:focus-visible .codelab-gutter-play-glyph {
   opacity: 1;
 }
@@ -6257,9 +6261,9 @@
   color: var(--term-muted);
 }
 
-.codelab-cell:hover .codelab-gutter-run-btn:not(:disabled),
-.codelab-cell.is-cell-focused .codelab-gutter-run-btn:not(:disabled) {
-  border-color: var(--term-border);
+.codelab-cell-gutter:hover .codelab-gutter-run-btn:not(:disabled),
+.codelab-gutter-run-btn:focus-visible {
+  border-color: var(--term-accent);
   color: var(--term-accent);
 }
 
@@ -7911,17 +7915,12 @@
 }
 
 .codelab-root[data-editor-theme]:not([data-editor-theme='system'])
-  .codelab-cell.is-code {
-  background: var(--cl-editor-surface-bg, var(--term-surface));
-  border-color: var(--cl-editor-border, var(--term-border));
-}
-
+  .codelab-cell.is-code
+  .codelab-cm-wrap,
 .codelab-root[data-editor-theme]:not([data-editor-theme='system'])
   .codelab-cell.is-code
-  .codelab-cell-gutter {
-  background: var(--cl-editor-gutter-bg, transparent);
-  border-right-color: var(--cl-editor-border, var(--term-border));
-  color: var(--cl-editor-gutter-fg, var(--term-muted));
+  .codelab-static-code {
+  background: var(--cl-editor-surface-bg, var(--term-surface));
 }
 
 .codelab-root[data-editor-theme]:not([data-editor-theme='system'])
@@ -7935,12 +7934,6 @@
   .codelab-static-gutter {
   background: var(--cl-editor-gutter-bg, transparent);
   border-right-color: var(--cl-editor-border, var(--term-border));
-  color: var(--cl-editor-gutter-fg, var(--term-muted));
-}
-
-.codelab-root[data-editor-theme]:not([data-editor-theme='system'])
-  .codelab-cell.is-code
-  .codelab-cell-prompt {
   color: var(--cl-editor-gutter-fg, var(--term-muted));
 }
 

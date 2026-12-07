@@ -5,6 +5,7 @@ import {
   type CodeLogicGraphDocument,
 } from '../domain/types';
 import { routeAllLogicEdges } from './orthogonal-router';
+import { foldCollapsedGroups } from './cpg-view-projector';
 import { computeLogicGraphWorldBounds } from './sugiyama-layout';
 
 /* ==========================================================================
@@ -26,9 +27,10 @@ function truncateText(raw: string, maxChars: number): string {
 }
 
 export function serializeLogicGraphToSvg(
-  doc: CodeLogicGraphDocument,
+  rawDoc: CodeLogicGraphDocument,
   theme: Theme = 'light',
 ): { svg: string; width: number; height: number } {
+  const doc = foldCollapsedGroups(rawDoc);
   const isDark = theme !== 'light';
   const bg =
     theme === 'navy'
@@ -162,15 +164,98 @@ export function serializeLogicGraphToSvg(
   return { svg: parts.join('\n'), width, height };
 }
 
+function safeMermaidId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_]/g, '_');
+  return /^[a-zA-Z]/.test(cleaned) ? cleaned : `n_${cleaned}`;
+}
+
+function escapeMermaidLabel(raw: string): string {
+  return raw
+    .replace(/"/g, "'")
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Serializes a CodeLogicGraphDocument into clean Mermaid `flowchart LR|TD` syntax
+ * with compound subgraphs and quoted labels (safe for docs, PRs, and Markdown notes).
+ */
+export function serializeLogicGraphToMermaid(
+  rawDoc: CodeLogicGraphDocument,
+): string {
+  const doc = foldCollapsedGroups(rawDoc);
+  const dir = doc.direction === 'TB' ? 'TD' : 'LR';
+  const lines: string[] = [`flowchart ${dir}`];
+
+  const groupedIds = new Set<string>();
+  for (const g of doc.groups) {
+    const members = doc.nodes.filter((n) => n.groupId === g.id);
+    if (members.length === 0) continue;
+    lines.push(
+      `  subgraph ${safeMermaidId(g.id)}["${escapeMermaidLabel(g.title)}"]`,
+    );
+    for (const n of members) {
+      groupedIds.add(n.id);
+      const badge = CODE_LOGIC_NODE_META[n.kind].shortBadge;
+      const loc = `L${n.anchor.startLine}-${n.anchor.endLine}`;
+      lines.push(
+        `    ${safeMermaidId(n.id)}["${escapeMermaidLabel(`${badge}: ${n.title} (${loc})`)}"]`,
+      );
+    }
+    lines.push('  end');
+  }
+
+  for (const n of doc.nodes) {
+    if (groupedIds.has(n.id)) continue;
+    const badge = n.isCollapsedPhase
+      ? `STAGE(${n.collapsedNodeCount ?? 0})`
+      : CODE_LOGIC_NODE_META[n.kind].shortBadge;
+    lines.push(
+      `  ${safeMermaidId(n.id)}["${escapeMermaidLabel(`${badge}: ${n.title}`)}"]`,
+    );
+  }
+
+  for (const e of doc.edges) {
+    const src = safeMermaidId(e.sourceNodeId);
+    const dst = safeMermaidId(e.targetNodeId);
+    const arrow = CODE_LOGIC_EDGE_META[e.kind].dashed ? '-.->' : '-->';
+    if (e.label) {
+      const lbl = escapeMermaidLabel(e.label);
+      if (CODE_LOGIC_EDGE_META[e.kind].dashed) {
+        lines.push(`  ${src} -. "${lbl}" .-> ${dst}`);
+      } else {
+        lines.push(`  ${src} -- "${lbl}" --> ${dst}`);
+      }
+    } else {
+      lines.push(`  ${src} ${arrow} ${dst}`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
 export async function exportLogicGraphImage(
   doc: CodeLogicGraphDocument,
-  format: 'svg' | 'png',
+  format: 'svg' | 'png' | 'mermaid',
   theme: Theme = 'light',
 ): Promise<void> {
-  const { svg, width, height } = serializeLogicGraphToSvg(doc, theme);
   const safeBase =
     doc.title.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '_').slice(0, 42) ||
     'code_logic_graph';
+
+  if (format === 'mermaid') {
+    const mmd = serializeLogicGraphToMermaid(doc);
+    const blob = new Blob([mmd], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeBase}_logic_graph.mmd`;
+    a.click();
+    URL.revokeObjectURL(url);
+    return;
+  }
+
+  const { svg, width, height } = serializeLogicGraphToSvg(doc, theme);
 
   if (format === 'svg') {
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });

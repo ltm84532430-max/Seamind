@@ -1,3 +1,4 @@
+mod cpg;
 mod index;
 mod overlay;
 mod resolve;
@@ -17,6 +18,7 @@ use std::sync::{
 use tauri::{ipc::Channel, AppHandle};
 use uuid::Uuid;
 
+pub use cpg::*;
 pub use overlay::*;
 
 const ROOT_ID: &str = "project";

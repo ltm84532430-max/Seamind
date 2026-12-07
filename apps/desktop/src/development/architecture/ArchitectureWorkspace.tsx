@@ -14,6 +14,7 @@ import {
 import { readTrace } from '../trace-model';
 import { DevelopmentAnalysis } from '../DevelopmentAnalysis';
 import { ArchitectureGalaxy } from './ArchitectureGalaxy';
+import { ArchitectureLayeredView } from './ArchitectureLayeredView';
 import { ArchitectureGitHistory } from './ArchitectureGitHistory';
 import { ArchitectureInspector } from './ArchitectureInspector';
 import {
@@ -122,6 +123,9 @@ function ArchitectureProject({
   const [rightPanel, setRightPanel] = useState<
     'node' | 'git' | 'runtime' | 'ai' | null
   >(null);
+  const [graphViewMode, setGraphViewMode] = useState<'galaxy' | 'layered'>(
+    'galaxy',
+  );
   const [sliceResult, setSliceResult] = useState<{
     key: string;
     data: ArchitectureSlice;
@@ -652,6 +656,27 @@ function ArchitectureProject({
                 {item.label}
               </label>
             ))}
+            <div
+              className="architecture-view-switch"
+              role="group"
+              aria-label="架构视图切换"
+            >
+              <button
+                type="button"
+                aria-pressed={graphViewMode === 'galaxy'}
+                onClick={() => setGraphViewMode('galaxy')}
+              >
+                星系图
+              </button>
+              <button
+                type="button"
+                aria-pressed={graphViewMode === 'layered'}
+                onClick={() => setGraphViewMode('layered')}
+                title="ELK 避障分层架构视图（支持循环依赖健康检测与文件内部 CPG 下钻）"
+              >
+                分层架构
+              </button>
+            </div>
             <select
               className="architecture-trace-select"
               aria-label="叠加运行记录"
@@ -805,41 +830,60 @@ function ArchitectureProject({
             }}
           />
         ) : slice && inspected ? (
-          <ArchitectureGalaxy
-            key={`${root}:${slice.focus.id}:${offset}`}
-            root={root}
-            slice={slice}
-            links={visibleLinks}
-            containment={filters.containment}
-            neighbours={filters.neighbours}
-            selected={selected}
-            overlay={overlay}
-            onSelect={(node) =>
-              navigate({
-                focus,
-                offset,
-                selected: node.id === focus ? null : node.id,
-              })
-            }
-            onEnter={enter}
-            onLink={(next) => {
-              setLink(next);
-              if (next) setRightPanel('node');
-            }}
-            onObservedLink={(edge) => {
-              const nodes = [slice.focus, ...slice.nodes];
-              selectObservedLink({
-                source:
-                  nodes.find((node) => node.id === edge.source)?.name ??
-                  edge.source,
-                target:
-                  nodes.find((node) => node.id === edge.target)?.name ??
-                  edge.target,
-                count: edge.count,
-                inferred: edge.inferred ?? 0,
-              });
-            }}
-          />
+          graphViewMode === 'layered' ? (
+            <ArchitectureLayeredView
+              key={`layered:${root}:${slice.focus.id}:${offset}`}
+              root={root}
+              slice={slice}
+              links={visibleLinks}
+              selected={selected}
+              overlay={overlay}
+              onSelect={(node) =>
+                navigate({
+                  focus,
+                  offset,
+                  selected: node.id === focus ? null : node.id,
+                })
+              }
+              onEnter={enter}
+            />
+          ) : (
+            <ArchitectureGalaxy
+              key={`${root}:${slice.focus.id}:${offset}`}
+              root={root}
+              slice={slice}
+              links={visibleLinks}
+              containment={filters.containment}
+              neighbours={filters.neighbours}
+              selected={selected}
+              overlay={overlay}
+              onSelect={(node) =>
+                navigate({
+                  focus,
+                  offset,
+                  selected: node.id === focus ? null : node.id,
+                })
+              }
+              onEnter={enter}
+              onLink={(next) => {
+                setLink(next);
+                if (next) setRightPanel('node');
+              }}
+              onObservedLink={(edge) => {
+                const nodes = [slice.focus, ...slice.nodes];
+                selectObservedLink({
+                  source:
+                    nodes.find((node) => node.id === edge.source)?.name ??
+                    edge.source,
+                  target:
+                    nodes.find((node) => node.id === edge.target)?.name ??
+                    edge.target,
+                  count: edge.count,
+                  inferred: edge.inferred ?? 0,
+                });
+              }}
+            />
+          )
         ) : (
           <div className="dev-empty dev-centered">
             {meta === undefined || meta

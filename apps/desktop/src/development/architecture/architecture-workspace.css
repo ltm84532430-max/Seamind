@@ -567,3 +567,136 @@
     margin-inline-start: 0;
   }
 }
+
+/* P3 Layered ELK Architecture View & Health Strip */
+.architecture-view-switch {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.architecture-view-switch button {
+  border: 0;
+  border-radius: 0;
+  padding: 3px 9px;
+  font-size: 11px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.architecture-view-switch button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.architecture-layered-host {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.architecture-health-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  flex: none;
+}
+
+.arch-health-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: transparent;
+}
+
+.arch-health-pill.is-ok {
+  color: var(--ui-success, #2d8a67);
+  border-color: color-mix(in srgb, var(--ui-success, #2d8a67) 42%, var(--line));
+}
+
+.arch-health-pill.is-warn {
+  color: var(--ui-warning, #c77a24);
+  border-color: color-mix(in srgb, var(--ui-warning, #c77a24) 42%, var(--line));
+}
+
+.arch-health-pill.is-danger {
+  color: var(--ui-danger, #c94a3f);
+  border-color: color-mix(in srgb, var(--ui-danger, #c94a3f) 48%, var(--line));
+  cursor: pointer;
+}
+
+.arch-health-pill.is-danger.is-active {
+  background: color-mix(in srgb, var(--ui-danger, #c94a3f) 14%, transparent);
+}
+
+.arch-health-meta {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.arch-micro-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.arch-micro-views {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.arch-health-btn {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.arch-health-btn.is-active,
+.arch-health-btn.is-primary {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  font-weight: 600;
+}
+
+.arch-health-btn.is-primary {
+  margin-left: auto;
+}
+
+.arch-health-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ui-danger, #c94a3f);
+  font-size: 11px;
+}
+
+.architecture-layered-canvas {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}

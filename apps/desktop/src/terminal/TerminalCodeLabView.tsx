@@ -8,6 +8,10 @@ import {
   useState,
 } from 'react';
 import type { Theme } from '../app/app-storage';
+import {
+  CodeLanguageIcon,
+  DevelopmentFileIcon,
+} from '../development/DevelopmentFileIcon';
 import { systemApi } from '../system/system-api';
 import { AnalysisChartGallery } from './AnalysisChartGallery';
 import { AnalysisFocusPanels } from './AnalysisFocusPanels';
@@ -52,9 +56,9 @@ import {
   LabCopyIcon,
   LabDownloadIcon,
   LabExpandIcon,
-  LabFolderIcon,
   LabGraphIcon,
   LabMoreIcon,
+  LabSettingsIcon,
   LabNoteIcon,
   LabPlayAllIcon,
   LabPlayIcon,
@@ -137,8 +141,10 @@ import {
 } from './codelab-performance';
 import {
   buildCodeLabAppearanceCssVars,
+  patchCodeLabAppearance,
   useCodeLabAppearance,
 } from './codelab-appearance';
+import { CodeLabAppearancePanel } from './CodeLabAppearancePanel';
 import {
   flushCodeLabStorage,
   isCodeLabIdbActive,
@@ -440,6 +446,9 @@ export const TerminalCodeLabView = forwardRef<
   const [showFolderMenu, setShowFolderMenu] = useState(false);
   const [showKernelMenu, setShowKernelMenu] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showThemeStudioInSettings, setShowThemeStudioInSettings] =
+    useState(false);
   const [focusExportFeedback, setFocusExportFeedback] = useState<string | null>(
     null,
   );
@@ -707,6 +716,7 @@ export const TerminalCodeLabView = forwardRef<
   const folderMenuRef = useRef<HTMLDivElement>(null);
   const kernelMenuRef = useRef<HTMLDivElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
+  const settingsMenuRef = useRef<HTMLDivElement>(null);
   const rootContainerRef = useRef<HTMLDivElement>(null);
   const cellsScrollRef = useRef<HTMLDivElement>(null);
   const replInputRef = useRef<HTMLInputElement>(null);
@@ -813,7 +823,13 @@ export const TerminalCodeLabView = forwardRef<
 
   // Dismiss popovers on outside mousedown
   useEffect(() => {
-    if (!showFolderMenu && !showKernelMenu && !showExportMenu) return;
+    if (
+      !showFolderMenu &&
+      !showKernelMenu &&
+      !showExportMenu &&
+      !showSettingsMenu
+    )
+      return;
     const onDown = (e: MouseEvent) => {
       const node = e.target instanceof Node ? e.target : null;
       if (!node) return;
@@ -826,10 +842,13 @@ export const TerminalCodeLabView = forwardRef<
       if (showExportMenu && !exportMenuRef.current?.contains(node)) {
         setShowExportMenu(false);
       }
+      if (showSettingsMenu && !settingsMenuRef.current?.contains(node)) {
+        setShowSettingsMenu(false);
+      }
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
-  }, [showExportMenu, showFolderMenu, showKernelMenu]);
+  }, [showExportMenu, showFolderMenu, showKernelMenu, showSettingsMenu]);
 
   const showTempNotice = useCallback((msg: string) => {
     setNotice(msg);
@@ -1536,6 +1555,7 @@ export const TerminalCodeLabView = forwardRef<
       plainError: string;
       savedBusTables?: string[];
       profile?: PythonCellProfile;
+      telemetry?: import('./terminal-api').PythonCellRuntimeTelemetry;
       kernelSetupMs?: number;
     }> => {
       const started = performance.now();
@@ -1545,6 +1565,8 @@ export const TerminalCodeLabView = forwardRef<
       let savedBusTables: string[] = [];
       let ok = true;
       let measured: PythonCellProfile | undefined;
+      let telemetry:
+        import('./terminal-api').PythonCellRuntimeTelemetry | undefined;
       let kernelSetupMs: number | undefined;
 
       if (selectedPyRuntime === 'pyodide') {
@@ -1614,6 +1636,7 @@ export const TerminalCodeLabView = forwardRef<
           });
         savedBusTables = res.savedBusTables ?? [];
         measured = res.profile;
+        telemetry = res.telemetry;
         for (const formSpec of res.forms ?? []) {
           if (formSpec?.fields?.length) {
             outputs.push({ kind: 'seamind/form', spec: formSpec });
@@ -1686,6 +1709,7 @@ export const TerminalCodeLabView = forwardRef<
         plainError,
         savedBusTables,
         profile: measured,
+        telemetry,
         kernelSetupMs,
       };
     },
@@ -1772,6 +1796,7 @@ export const TerminalCodeLabView = forwardRef<
                     lastExecutedSource: liveSource,
                     durationMs: res.durationMs,
                     paramValues: activeParams ?? item.paramValues,
+                    runtimeTelemetry: res.telemetry,
                   }
                 : item,
             ),
@@ -4635,6 +4660,9 @@ export const TerminalCodeLabView = forwardRef<
       tabIndex={0}
       data-editor-theme={appearance.themePreset}
       data-cell-radius={appearance.cellRadius}
+      data-cl-quiet-chrome={appearance.quietCellHeaders ? '1' : '0'}
+      data-cl-prompt-style={appearance.jupyterPromptStyle}
+      data-cl-density={appearance.cellDensity}
       className={`codelab-root${active ? '' : ' is-hidden-pane'}${isFocused ? ' is-focused' : ''}${isSplitView ? ' is-split-view' : ''}${focusedGroupId ? ' is-analysis-focus' : ''}`}
       style={
         {
@@ -4661,7 +4689,11 @@ export const TerminalCodeLabView = forwardRef<
               aria-haspopup="menu"
               title="切换归档目录"
             >
-              <LabFolderIcon size={12} />
+              <DevelopmentFileIcon
+                name={activeFileFolder}
+                kind="folder"
+                size={14}
+              />
               <span>{activeFileFolder}</span>
               <LabChevronDownIcon size={10} />
             </button>
@@ -4719,6 +4751,11 @@ export const TerminalCodeLabView = forwardRef<
               onClick={() => setEditingTitle(true)}
               title="点击重命名当前实验文件"
             >
+              <CodeLanguageIcon
+                language={language}
+                size={14}
+                className="cl-lang-icon"
+              />
               <span>{activeFileTitle || '未命名实验'}</span>
             </button>
           )}
@@ -4853,7 +4890,7 @@ export const TerminalCodeLabView = forwardRef<
                     ?.removeAttribute('open');
                 }}
               >
-                <LabCodeIcon size={13} /> Python 代码格
+                <CodeLanguageIcon language="python" size={14} /> Python 代码格
               </button>
               <button
                 type="button"
@@ -4864,7 +4901,7 @@ export const TerminalCodeLabView = forwardRef<
                     ?.removeAttribute('open');
                 }}
               >
-                <LabCodeIcon size={13} /> SQL 查询格
+                <CodeLanguageIcon language="sql" size={14} /> SQL 查询格
               </button>
               <button
                 type="button"
@@ -4875,7 +4912,7 @@ export const TerminalCodeLabView = forwardRef<
                     ?.removeAttribute('open');
                 }}
               >
-                <LabCodeIcon size={13} /> R 语言代码格
+                <CodeLanguageIcon language="r" size={14} /> R 语言代码格
               </button>
               <button
                 type="button"
@@ -4886,7 +4923,11 @@ export const TerminalCodeLabView = forwardRef<
                     ?.removeAttribute('open');
                 }}
               >
-                <LabCodeIcon size={13} /> C / C++ 代码格
+                <CodeLanguageIcon
+                  language={language === 'cpp' ? 'cpp' : 'c'}
+                  size={14}
+                />{' '}
+                C / C++ 代码格
               </button>
               <button
                 type="button"
@@ -4897,7 +4938,8 @@ export const TerminalCodeLabView = forwardRef<
                     ?.removeAttribute('open');
                 }}
               >
-                <LabNoteIcon size={13} /> Markdown 笔记格
+                <CodeLanguageIcon language="markdown" size={14} /> Markdown
+                笔记格
               </button>
               <button
                 type="button"
@@ -5214,49 +5256,256 @@ export const TerminalCodeLabView = forwardRef<
             )}
           </button>
 
-          <button
-            type="button"
-            className={`codelab-tool-btn codelab-width-toggle${fullWidth ? ' is-active' : ''}`}
-            onClick={() => setFullWidth((value) => !value)}
-            aria-pressed={fullWidth}
-            title={fullWidth ? '切换标准正文宽度' : '使用全宽编辑区'}
-          >
-            <LabExpandIcon size={11.5} />
-            <span>{fullWidth ? '标准宽度' : '全宽'}</span>
-          </button>
+          {/* Unified Institutional Jupyter Settings & Display Popover */}
+          <div className="codelab-popover-wrap" ref={settingsMenuRef}>
+            <button
+              type="button"
+              className={`codelab-icon-only-btn${showSettingsMenu ? ' is-active' : ''}`}
+              onClick={() => setShowSettingsMenu((v) => !v)}
+              aria-expanded={showSettingsMenu}
+              aria-haspopup="dialog"
+              aria-label="实验本视图与设置"
+              title="视图布局、变量检查器、机构 Jupyter 样式与快捷键"
+            >
+              <LabSettingsIcon size={13.5} />
+            </button>
+            {showSettingsMenu && (
+              <div
+                className="codelab-popover-menu cl-settings-popover"
+                role="dialog"
+                aria-label="实验本设置"
+              >
+                <div className="codelab-popover-head">画布与视图</div>
+                <div className="cl-settings-row">
+                  <span className="cl-settings-label">页面宽度</span>
+                  <div className="cl-settings-seg">
+                    <button
+                      type="button"
+                      className={!fullWidth ? 'is-active' : ''}
+                      onClick={() => setFullWidth(false)}
+                    >
+                      标准
+                    </button>
+                    <button
+                      type="button"
+                      className={fullWidth ? 'is-active' : ''}
+                      onClick={() => setFullWidth(true)}
+                    >
+                      全宽
+                    </button>
+                  </div>
+                </div>
+                <div className="cl-settings-row">
+                  <span className="cl-settings-label">编辑模式</span>
+                  <div className="cl-settings-seg">
+                    <button
+                      type="button"
+                      className={
+                        canvasViewMode === 'notebook' ? 'is-active' : ''
+                      }
+                      onClick={() => setCanvasViewMode('notebook')}
+                    >
+                      单元格
+                    </button>
+                    <button
+                      type="button"
+                      className={canvasViewMode === 'script' ? 'is-active' : ''}
+                      onClick={() => {
+                        setCells(getCellsWithLiveSources());
+                        setCanvasViewMode('script');
+                      }}
+                    >
+                      源码
+                    </button>
+                  </div>
+                </div>
+                {supportsVarsDrawer && (
+                  <button
+                    type="button"
+                    className={`cl-settings-toggle-row${showVars && activeBottomTab === 'vars' ? ' is-on' : ''}`}
+                    onClick={() => {
+                      if (bottomDrawerOpen && activeBottomTab === 'vars') {
+                        setShowVars(false);
+                        setReplOpen(false);
+                      } else {
+                        setBottomDrawerTab('vars');
+                        setShowVars(true);
+                      }
+                    }}
+                  >
+                    <span className="cl-settings-toggle-main">
+                      <LabVarsIcon size={12} />
+                      <span>底部变量检查器 ({variables.length})</span>
+                    </span>
+                    <span className="cl-settings-pill">
+                      {showVars && activeBottomTab === 'vars'
+                        ? '已开启'
+                        : '关闭'}
+                    </span>
+                  </button>
+                )}
+                {(language === 'c' || language === 'cpp') && (
+                  <button
+                    type="button"
+                    className={`cl-settings-toggle-row${showPrologue ? ' is-on' : ''}`}
+                    onClick={() => setShowPrologue((s) => !s)}
+                  >
+                    <span>#include 前置定义格</span>
+                    <span className="cl-settings-pill">
+                      {showPrologue ? '展开' : '收起'}
+                    </span>
+                  </button>
+                )}
 
-          {supportsVarsDrawer ? (
-            <button
-              type="button"
-              className={`codelab-tool-btn is-tabular${showVars && activeBottomTab === 'vars' ? ' is-active' : ''}`}
-              onClick={() => {
-                if (bottomDrawerOpen && activeBottomTab === 'vars') {
-                  setShowVars(false);
-                  setReplOpen(false);
-                } else {
-                  setBottomDrawerTab('vars');
-                  setShowVars(true);
-                }
-              }}
-              title="在底部抽屉打开 / 收起内核变量检查器"
-              aria-expanded={showVars && activeBottomTab === 'vars'}
-            >
-              <LabVarsIcon size={12} />
-              <span>变量</span>
-              {variables.length > 0 && (
-                <span className="codelab-vars-badge">{variables.length}</span>
-              )}
-            </button>
-          ) : language === 'c' || language === 'cpp' ? (
-            <button
-              type="button"
-              className={`codelab-tool-btn${showPrologue ? ' is-active' : ''}`}
-              onClick={() => setShowPrologue((s) => !s)}
-              title="切换共享头文件与前置定义"
-            >
-              <span>#include</span>
-            </button>
-          ) : null}
+                <div className="codelab-popover-sep" />
+                <div className="codelab-popover-head">机构 Jupyter 样式</div>
+                <div className="cl-settings-row">
+                  <span className="cl-settings-label">提示符栏</span>
+                  <div className="cl-settings-seg">
+                    <button
+                      type="button"
+                      className={
+                        appearance.jupyterPromptStyle === 'jupyter'
+                          ? 'is-active'
+                          : ''
+                      }
+                      onClick={() =>
+                        patchCodeLabAppearance({
+                          jupyterPromptStyle: 'jupyter',
+                        })
+                      }
+                    >
+                      In [n]:
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        appearance.jupyterPromptStyle === 'compact'
+                          ? 'is-active'
+                          : ''
+                      }
+                      onClick={() =>
+                        patchCodeLabAppearance({
+                          jupyterPromptStyle: 'compact',
+                        })
+                      }
+                    >
+                      [n]
+                    </button>
+                  </div>
+                </div>
+                <div className="cl-settings-row">
+                  <span className="cl-settings-label">排版密度</span>
+                  <div className="cl-settings-seg">
+                    <button
+                      type="button"
+                      className={
+                        appearance.cellDensity === 'institutional'
+                          ? 'is-active'
+                          : ''
+                      }
+                      onClick={() =>
+                        patchCodeLabAppearance({
+                          cellDensity: 'institutional',
+                          cellRadius: 'sharp',
+                        })
+                      }
+                    >
+                      机构紧凑
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        appearance.cellDensity === 'comfortable'
+                          ? 'is-active'
+                          : ''
+                      }
+                      onClick={() =>
+                        patchCodeLabAppearance({
+                          cellDensity: 'comfortable',
+                          cellRadius: 'soft',
+                        })
+                      }
+                    >
+                      舒适阅读
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`cl-settings-toggle-row${appearance.quietCellHeaders ? ' is-on' : ''}`}
+                  onClick={() =>
+                    patchCodeLabAppearance({
+                      quietCellHeaders: !appearance.quietCellHeaders,
+                    })
+                  }
+                >
+                  <span>静谧单元格头（悬停显示操作）</span>
+                  <span className="cl-settings-pill">
+                    {appearance.quietCellHeaders ? '开' : '关'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={`cl-settings-toggle-row${appearance.showLineNumbers ? ' is-on' : ''}`}
+                  onClick={() =>
+                    patchCodeLabAppearance({
+                      showLineNumbers: !appearance.showLineNumbers,
+                    })
+                  }
+                >
+                  <span>显示代码行号</span>
+                  <span className="cl-settings-pill">
+                    {appearance.showLineNumbers ? '开' : '关'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={`cl-settings-toggle-row${appearance.wordWrap ? ' is-on' : ''}`}
+                  onClick={() =>
+                    patchCodeLabAppearance({ wordWrap: !appearance.wordWrap })
+                  }
+                >
+                  <span>长行自动折行</span>
+                  <span className="cl-settings-pill">
+                    {appearance.wordWrap ? '开' : '关'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="cl-settings-toggle-row"
+                  onClick={() => setShowThemeStudioInSettings((v) => !v)}
+                >
+                  <span>代码主题、字体与字号</span>
+                  <span className="cl-settings-pill">
+                    {showThemeStudioInSettings ? '收起 ▴' : '展开 ▾'}
+                  </span>
+                </button>
+                {showThemeStudioInSettings && (
+                  <div className="cl-settings-theme-embed">
+                    <CodeLabAppearancePanel onNotify={showTempNotice} />
+                  </div>
+                )}
+
+                <div className="codelab-popover-sep" />
+                <div className="codelab-popover-head">快捷键速查</div>
+                <div className="cl-settings-shortcuts">
+                  <span>
+                    <kbd>Shift+Enter</kbd> 运行并下移
+                  </span>
+                  <span>
+                    <kbd>Ctrl+Enter</kbd> 运行当前格
+                  </span>
+                  <span>
+                    <kbd>Esc</kbd> 命令模式 · <kbd>J/K</kbd> 移动
+                  </span>
+                  <span>
+                    <kbd>A/B</kbd> 插格 · <kbd>DD</kbd> 删除
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className="codelab-popover-wrap" ref={exportMenuRef}>
             <button
@@ -5403,32 +5652,6 @@ export const TerminalCodeLabView = forwardRef<
               </div>
             )}
           </div>
-
-          <details className="codelab-help-menu">
-            <summary
-              className="codelab-icon-only-btn"
-              aria-label="实验本快捷键帮助"
-              title="实验本快捷键帮助"
-            >
-              ?
-            </summary>
-            <div className="codelab-help-content">
-              <strong>快捷键</strong>
-              <span>
-                <kbd>Shift+Enter</kbd> 运行并跳到下一格
-              </span>
-              <span>
-                <kbd>Ctrl+Enter</kbd> 运行当前格
-              </span>
-              <span>
-                <kbd>Esc</kbd> 命令模式 · <kbd>Enter</kbd> 编辑模式
-              </span>
-              <span>
-                <kbd>J / K</kbd> 移动 · <kbd>A / B</kbd> 插格 · <kbd>DD</kbd>{' '}
-                删除
-              </span>
-            </div>
-          </details>
 
           <input
             ref={fileInputRef}
@@ -5739,9 +5962,10 @@ export const TerminalCodeLabView = forwardRef<
                             <div className="cl-ablock-stack-meta">
                               {langTags.map((tag) => (
                                 <span key={tag} className="cl-ablock-lang-chip">
-                                  <span
-                                    className={`cl-lang-dot is-${tag.toLowerCase()}`}
-                                    aria-hidden="true"
+                                  <CodeLanguageIcon
+                                    language={tag}
+                                    size={13}
+                                    className="cl-lang-icon"
                                   />
                                   <span>{tag}</span>
                                 </span>
@@ -5925,7 +6149,12 @@ export const TerminalCodeLabView = forwardRef<
                                   <CodeLabMenuItem
                                     label="SQL 查询分区"
                                     hint="SQL"
-                                    dotColor="#2563eb"
+                                    icon={
+                                      <CodeLanguageIcon
+                                        language="sql"
+                                        size={14}
+                                      />
+                                    }
                                     onSelect={() => {
                                       handleInsertSubBlockInGroup(
                                         item.groupId,
@@ -5939,7 +6168,12 @@ export const TerminalCodeLabView = forwardRef<
                                   <CodeLabMenuItem
                                     label="Python 分析分区"
                                     hint="PY"
-                                    dotColor="#10b981"
+                                    icon={
+                                      <CodeLanguageIcon
+                                        language="python"
+                                        size={14}
+                                      />
+                                    }
                                     onSelect={() => {
                                       handleInsertSubBlockInGroup(
                                         item.groupId,
@@ -5953,7 +6187,12 @@ export const TerminalCodeLabView = forwardRef<
                                   <CodeLabMenuItem
                                     label="R 统计分区"
                                     hint="R"
-                                    dotColor="#8b5cf6"
+                                    icon={
+                                      <CodeLanguageIcon
+                                        language="r"
+                                        size={14}
+                                      />
+                                    }
                                     onSelect={() => {
                                       handleInsertSubBlockInGroup(
                                         item.groupId,
@@ -5968,7 +6207,12 @@ export const TerminalCodeLabView = forwardRef<
                                   <CodeLabMenuItem
                                     label="Markdown 结论分区"
                                     hint="MD"
-                                    dotColor="#64748b"
+                                    icon={
+                                      <CodeLanguageIcon
+                                        language="markdown"
+                                        size={14}
+                                      />
+                                    }
                                     onSelect={() => {
                                       handleInsertSubBlockInGroup(
                                         item.groupId,

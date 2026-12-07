@@ -20,6 +20,11 @@ import {
   type CodeLogicOwnerKind,
 } from '../domain/types';
 import { layoutLogicGraph } from '../algorithms/sugiyama-layout';
+import {
+  applySmartDefaultGroupFolding,
+  coalesceParallelEdges,
+} from '../algorithms/cpg-view-projector';
+import { layoutLogicGraphWithElk } from '../algorithms/elk-layout-adapter';
 import { saveLogicGraph } from '../persistence/logic-graph-store';
 
 /* ==========================================================================
@@ -46,6 +51,9 @@ const VALID_EDGE_KINDS: ReadonlySet<CodeLogicEdgeKind> = new Set([
   'bus_transfer',
   'branch_true',
   'branch_false',
+  'mutates',
+  'loop_back',
+  'exception_flow',
 ]);
 
 const GROUP_COLORS = [
@@ -62,6 +70,7 @@ export interface AgentRawLogicGroup {
   title: string;
   subtitle?: string;
   color?: string;
+  collapsed?: boolean;
 }
 
 export interface AgentRawLogicNode {
@@ -77,6 +86,7 @@ export interface AgentRawLogicNode {
   symbolName?: string;
   inputs?: string[];
   outputs?: string[];
+  mutates?: string[];
   complexityHint?: 'low' | 'medium' | 'high';
   riskNote?: string;
 }
@@ -151,6 +161,7 @@ export function buildValidatedAgentLogicGraph(
       title: (g.title || `阶段 ${idx + 1}`).trim().slice(0, 64),
       subtitle: g.subtitle?.trim().slice(0, 80) || undefined,
       color: g.color?.trim() || GROUP_COLORS[idx % GROUP_COLORS.length],
+      collapsed: g.collapsed ? true : undefined,
     }));
   const groupIdSet = new Set(groups.map((g) => g.id));
 
@@ -251,6 +262,14 @@ export function buildValidatedAgentLogicGraph(
             )
             .slice(0, 5)
         : undefined,
+      mutates: Array.isArray(raw.mutates)
+        ? raw.mutates
+            .filter(
+              (s): s is string => typeof s === 'string' && s.trim().length > 0,
+            )
+            .slice(0, 5)
+        : undefined,
+      evidence: 'ai_semantic',
       metrics: {
         complexityHint: raw.complexityHint,
         riskNote: raw.riskNote?.trim().slice(0, 140) || undefined,
@@ -283,7 +302,8 @@ export function buildValidatedAgentLogicGraph(
       rawEdge.kind && VALID_EDGE_KINDS.has(rawEdge.kind as CodeLogicEdgeKind)
         ? (rawEdge.kind as CodeLogicEdgeKind)
         : 'data_flow';
-    const key = `${src}->${dst}:${kind}`;
+    const label = rawEdge.label?.trim().slice(0, 32) || undefined;
+    const key = `${src}->${dst}:${kind}:${label ?? ''}`;
     if (seenEdges.has(key)) continue;
     seenEdges.add(key);
     edges.push({
@@ -291,8 +311,9 @@ export function buildValidatedAgentLogicGraph(
       sourceNodeId: src,
       targetNodeId: dst,
       kind,
-      label: rawEdge.label?.trim().slice(0, 32) || undefined,
+      label,
       contractNote: rawEdge.contractNote?.trim().slice(0, 160) || undefined,
+      evidence: 'ai_semantic',
     });
   }
 
@@ -300,12 +321,12 @@ export function buildValidatedAgentLogicGraph(
   const direction: CodeLogicLayoutDirection =
     payload.direction === 'LR' || payload.direction === 'TB'
       ? payload.direction
-      : (ctx.existingGraph?.direction ?? 'TB');
+      : (ctx.existingGraph?.direction ?? 'LR');
 
   const scopedCells = scopedEntries.map((item) => item.cell);
 
-  const doc: CodeLogicGraphDocument = {
-    version: 1,
+  const doc: CodeLogicGraphDocument = applySmartDefaultGroupFolding({
+    version: 2,
     ownerKind: ctx.ownerKind,
     ownerId: ctx.ownerId,
     scope: ctx.scope,
@@ -314,16 +335,17 @@ export function buildValidatedAgentLogicGraph(
     title: payload.title?.trim() || ctx.title,
     generator: 'agent-semantic',
     direction,
+    activeView: 'all',
     sourceDigest: computeCellsSourceDigest(
       scopedCells.length > 0 ? scopedCells : ctx.cells,
     ),
     groups,
     nodes,
-    edges,
+    edges: coalesceParallelEdges(edges),
     viewport: ctx.existingGraph?.viewport ?? { x: 24, y: 24, zoom: 1 },
     createdAt: ctx.existingGraph?.createdAt ?? now,
     updatedAt: now,
-  };
+  });
 
   return layoutLogicGraph(doc, {
     direction,
@@ -390,8 +412,8 @@ export async function synthesizeLogicGraphWithAgent(
     '严格输出纯 JSON（不要多余解释），Schema 如下：',
     '{',
     '  "title": "简短图谱标题",',
-    '  "direction": "TB" | "LR",',
-    '  "groups": [{ "id": "g1", "title": "阶段/模块名", "subtitle": "可选职责说明" }],',
+    '  "direction": "LR" | "TB",',
+    '  "groups": [{ "id": "g1", "title": "阶段/模块名", "subtitle": "可选职责说明", "collapsed": false }],',
     '  "nodes": [{',
     '    "id": "n1",',
     '    "kind": "source|cte|function|transform|branch|loop|bus|sink|guard",',
@@ -405,18 +427,19 @@ export async function synthesizeLogicGraphWithAgent(
     '    "symbolName": "可选函数/CTE/变量名",',
     '    "inputs": ["输入表或变量"],',
     '    "outputs": ["产出变量或结果"],',
+    '    "mutates": ["可选：被原地修改的对象/DataFrame名"],',
     '    "complexityHint": "low|medium|high",',
     '    "riskNote": "可选：仅在确实存在性能/边界/空值/全表扫描风险时填写"',
     '  }],',
     '  "edges": [{',
     '    "sourceNodeId": "n1",',
     '    "targetNodeId": "n2",',
-    '    "kind": "data_flow|control_flow|call|bus_transfer|branch_true|branch_false",',
+    '    "kind": "data_flow|control_flow|call|bus_transfer|branch_true|branch_false|mutates|loop_back|exception_flow",',
     '    "label": "变量/表名/条件",',
     '    "contractNote": "可选：简短数据或调用契约"',
     '  }]',
     '}',
-    '严谨要求：每个节点必须精确对应真实行号区间 [startLine, endLine]；控制节点总数在 4–24 个之间，突出真实数据流、SQL CTE 链、关键分支与跨语言共享总线，拒绝无意义琐碎单行拆分。',
+    '严谨要求：1) 默认优先输出 direction="LR"（横向流水线，防止纵向拉长）；2) 每个节点必须精确对应真实行号区间 [startLine, endLine]；3) 合并同类连续微步骤（例如连续 4 句列衍生或连续 6 句 matplotlib/ax 绘图修饰合并为 1–2 个高内聚节点，拒绝逐行碎片爆炸）；4) 总节点控制在 4–14 个为佳，显式标注 mutates 原地修改与数据契约。',
   ].join('\n');
 
   const res = await runAgentSession({
@@ -432,6 +455,11 @@ export async function synthesizeLogicGraphWithAgent(
 
   const parsed = extractJsonObject(res.reply) as AgentLogicGraphPayload;
   const validated = buildValidatedAgentLogicGraph(parsed, options);
-  saveLogicGraph(validated);
-  return validated;
+  const elkLaidOut = await layoutLogicGraphWithElk(validated, {
+    direction: validated.direction,
+    preservePinned: validated.nodes.some((n) => n.pinnedPosition),
+    foldCollapsed: false,
+  });
+  saveLogicGraph(elkLaidOut);
+  return elkLaidOut;
 }

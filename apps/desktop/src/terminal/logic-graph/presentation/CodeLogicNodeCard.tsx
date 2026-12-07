@@ -5,12 +5,15 @@ import {
   type CodeLogicNodeDriftStatus,
   type CodeLogicNodeKind,
 } from '../domain/types';
+import { formatMsCompact } from '../algorithms/cpg-runtime-overlay';
 
 export interface CodeLogicNodeCardProps {
   node: CodeLogicNode;
   selected: boolean;
   dimmed: boolean;
   lineageRole: 'focus' | 'upstream' | 'downstream' | 'none';
+  blastHop?: number | null;
+  runtimeViewActive?: boolean;
   cursorActive: boolean;
   driftStatus: CodeLogicNodeDriftStatus;
   expanded: boolean;
@@ -21,6 +24,7 @@ export interface CodeLogicNodeCardProps {
   onSelectAndLocate: (node: CodeLogicNode, focusEditor: boolean) => void;
   onHoverNode?: (node: CodeLogicNode | null) => void;
   onToggleExpand: (nodeId: string) => void;
+  onExpandCollapsedGroup?: (groupId: string) => void;
 }
 
 function NodeKindIcon({ kind }: { kind: CodeLogicNodeKind }) {
@@ -182,6 +186,8 @@ export const CodeLogicNodeCard = memo(function CodeLogicNodeCard({
   selected,
   dimmed,
   lineageRole,
+  blastHop,
+  runtimeViewActive = false,
   cursorActive,
   driftStatus,
   expanded,
@@ -189,6 +195,7 @@ export const CodeLogicNodeCard = memo(function CodeLogicNodeCard({
   onSelectAndLocate,
   onHoverNode,
   onToggleExpand,
+  onExpandCollapsedGroup,
 }: CodeLogicNodeCardProps) {
   const meta = CODE_LOGIC_NODE_META[node.kind];
   const linePill =
@@ -199,12 +206,37 @@ export const CodeLogicNodeCard = memo(function CodeLogicNodeCard({
   const isDrifted = driftStatus === 'drifted' || driftStatus === 'missing_cell';
   const hasInputs = Boolean(node.inputs && node.inputs.length > 0);
   const hasOutputs = Boolean(node.outputs && node.outputs.length > 0);
-  const hasIo = hasInputs || hasOutputs;
+  const hasMutates = Boolean(node.mutates && node.mutates.length > 0);
+  const hasIo = hasInputs || hasOutputs || hasMutates;
   const hasRisk = Boolean(node.metrics?.riskNote);
   const hasDetails = hasIo || hasRisk;
+  const isCollapsedPhase = Boolean(node.isCollapsedPhase);
+  const rt = node.runtime;
+  const primarySnap = rt?.varSnapshots?.find(
+    (s) => typeof s.rows === 'number' || Boolean(s.shape),
+  );
+  const snapBadge = primarySnap
+    ? typeof primarySnap.rows === 'number' &&
+      typeof primarySnap.cols === 'number'
+      ? `${primarySnap.rows.toLocaleString('en-US')}×${primarySnap.cols}`
+      : primarySnap.shape || ''
+    : '';
+  const hasRuntimeError = Boolean(rt?.errorLine);
+  const isUntakenInRuntime = Boolean(
+    runtimeViewActive && rt && !rt.executed && !hasRuntimeError,
+  );
+  const heatColor =
+    rt && rt.hotRatio >= 0.7
+      ? '#c94a3f'
+      : rt && rt.hotRatio >= 0.3
+        ? '#c77a24'
+        : '#2b8a6b';
   const hasTelemetry =
+    isCollapsedPhase ||
     isDrifted ||
     driftStatus === 'reanchored' ||
+    Boolean(rt) ||
+    Boolean(node.columnLineage && node.columnLineage.length > 0) ||
     node.metrics?.executionStatus === 'error' ||
     (node.metrics?.executionStatus === 'success' &&
       node.metrics.durationMs !== undefined);
@@ -212,9 +244,13 @@ export const CodeLogicNodeCard = memo(function CodeLogicNodeCard({
   const classes = [
     'lg-node-card',
     `is-kind-${node.kind}`,
+    isCollapsedPhase ? 'is-collapsed-phase' : '',
+    hasRuntimeError ? 'is-runtime-error' : '',
+    isUntakenInRuntime ? 'is-untaken' : '',
     selected ? 'is-selected' : '',
     dimmed ? 'is-dimmed' : '',
     lineageRole !== 'none' ? `is-lineage-${lineageRole}` : '',
+    blastHop === 1 ? 'is-blast-h1' : '',
     cursorActive ? 'is-cursor-active' : '',
     isDrifted ? 'is-drifted' : '',
     expanded ? 'is-expanded' : '',
@@ -267,11 +303,21 @@ export const CodeLogicNodeCard = memo(function CodeLogicNodeCard({
           <NodeKindIcon kind={node.kind} />
         </span>
         <span className="lg-node-kind-code" style={{ color: meta.color }}>
-          {meta.shortBadge}
+          {isCollapsedPhase
+            ? `STAGE · ${node.collapsedNodeCount ?? 0}`
+            : meta.shortBadge}
         </span>
         <span className="lg-node-lang-tag">
           {formatLangCode(node.language)}
         </span>
+        {blastHop && blastHop > 0 && lineageRole === 'downstream' && (
+          <span
+            className={`lg-node-hop-tag${blastHop === 1 ? ' is-h1' : ''}`}
+            title={`修改选中节点后第 ${blastHop} 跳受影响`}
+          >
+            H{blastHop}
+          </span>
+        )}
         <span
           className="lg-node-line-pill"
           title="点击精准定位并框选代码对应行区间"
@@ -309,6 +355,17 @@ export const CodeLogicNodeCard = memo(function CodeLogicNodeCard({
                 <span className="lg-io-chip-key">OUT</span>
                 <span className="lg-io-chip-val">
                   {node.outputs!.slice(0, 2).join(', ')}
+                </span>
+              </span>
+            )}
+            {hasMutates && (
+              <span
+                className="lg-io-chip is-mut"
+                title={`原地修改: ${node.mutates!.join(', ')}`}
+              >
+                <span className="lg-io-chip-key">MUT</span>
+                <span className="lg-io-chip-val">
+                  {node.mutates!.slice(0, 2).join(', ')}
                 </span>
               </span>
             )}
@@ -359,34 +416,101 @@ export const CodeLogicNodeCard = memo(function CodeLogicNodeCard({
                 已校准
               </span>
             )}
-            {node.metrics?.executionStatus === 'success' &&
+            {rt && rt.executed && !hasRuntimeError ? (
+              <span
+                className="lg-telemetry-item is-ok"
+                title={`本节点实测耗时 ${formatMsCompact(rt.selfMs)}（占执行总耗时 ${rt.sharePct}%）`}
+              >
+                <span
+                  className="lg-telemetry-dot"
+                  style={{ backgroundColor: heatColor }}
+                  aria-hidden="true"
+                />
+                {formatMsCompact(rt.selfMs)}
+              </span>
+            ) : (
+              node.metrics?.executionStatus === 'success' &&
               node.metrics.durationMs !== undefined && (
                 <span className="lg-telemetry-item is-ok">
                   <span className="lg-telemetry-dot" aria-hidden="true" />
                   {Math.round(node.metrics.durationMs)}ms
                 </span>
-              )}
-            {node.metrics?.executionStatus === 'error' && (
+              )
+            )}
+            {snapBadge && (
+              <span
+                className="lg-telemetry-item is-shape"
+                title={
+                  primarySnap
+                    ? `${primarySnap.name}: ${primarySnap.typeName} ${primarySnap.shape ?? ''}`
+                    : undefined
+                }
+              >
+                {snapBadge}
+              </span>
+            )}
+            {isUntakenInRuntime && (
+              <span className="lg-telemetry-item is-untaken-tag">未执行</span>
+            )}
+            {node.columnLineage && node.columnLineage.length > 0 && (
+              <span
+                className="lg-telemetry-item is-cols"
+                title={`已解析 ${node.columnLineage.length} 条 SQL 列级血缘映射`}
+              >
+                {node.columnLineage.length} 列血缘
+              </span>
+            )}
+            {(hasRuntimeError || node.metrics?.executionStatus === 'error') && (
               <span className="lg-telemetry-item is-err">
                 <span className="lg-telemetry-dot" aria-hidden="true" />
-                执行异常
+                {rt?.errorLine ? `L${rt.errorLine} 报错` : '执行异常'}
               </span>
             )}
           </div>
-          {hasDetails && (
+          {isCollapsedPhase &&
+          node.collapsedGroupId &&
+          onExpandCollapsedGroup ? (
             <button
               type="button"
-              className="lg-node-expand-btn"
-              title={expanded ? '收起完整契约' : '展开完整入参/出参与注记'}
+              className="lg-node-expand-btn is-phase-expand"
+              title="展开该复合阶段的全部子步骤"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                onToggleExpand(node.id);
+                onExpandCollapsedGroup(node.collapsedGroupId!);
               }}
             >
-              {expanded ? '收起' : '契约'}
+              展开 {node.collapsedNodeCount ?? 0} 步 ▸
             </button>
+          ) : (
+            hasDetails && (
+              <button
+                type="button"
+                className="lg-node-expand-btn"
+                title={expanded ? '收起完整契约' : '展开完整入参/出参与注记'}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleExpand(node.id);
+                }}
+              >
+                {expanded ? '收起' : '契约'}
+              </button>
+            )
           )}
+        </div>
+      )}
+
+      {/* P2 Bottom 2px Runtime Latency Heat Bar */}
+      {rt && rt.executed && rt.hotRatio > 0.01 && (
+        <div className="lg-node-heat-track" aria-hidden="true">
+          <div
+            className="lg-node-heat-fill"
+            style={{
+              width: `${Math.max(8, Math.round(rt.hotRatio * 100))}%`,
+              backgroundColor: heatColor,
+            }}
+          />
         </div>
       )}
     </div>

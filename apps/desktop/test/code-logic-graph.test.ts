@@ -1,30 +1,51 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  applyRuntimeTelemetryToGraph,
+  applySmartDefaultGroupFolding,
   auditGraphDrift,
+  buildDocumentFromRustCpg,
   buildStaticCodeLogicGraph,
   buildValidatedAgentLogicGraph,
   cascadeDeleteLogicGraphForCell,
   cascadeDeleteLogicGraphForGroup,
   clearStaticAnalyzerCache,
+  coalesceParallelEdges,
+  computeBlastRadius,
   computeLineageSubgraph,
   deleteLogicGraph,
   estimateRenderedNodeHeight,
   findCycleBackEdgeIds,
+  foldCollapsedGroups,
+  getAvailableViewStats,
   getLogicGraph,
   getStaticAnalyzerCacheSize,
   hasLogicGraphForScope,
   layoutLogicGraph,
+  layoutLogicGraphWithElk,
   makeLogicGraphOwnerKey,
   makeLogicGraphStorageKey,
   openLogicGraphDock,
+  projectLogicGraphView,
   promoteDraftLogicGraphToFile,
   reconcileOrphanLogicGraphs,
   resolveLogicGraphHostSlot,
   routeAllLogicEdges,
   saveLogicGraph,
+  serializeLogicGraphToMermaid,
   serializeLogicGraphToSvg,
   type CodeLogicAnchorCellInput,
+  type CodeLogicGraphDocument,
+  type RustCpgAnalyzeResponse,
 } from '../src/terminal/logic-graph';
+import {
+  analyzeArchitectureHealth,
+  buildLayeredArchitectureDocument,
+} from '../src/development/architecture/architecture-health';
+import type {
+  ArchitectureLink,
+  ArchitectureNode,
+  ArchitectureSlice,
+} from '../src/development/architecture/architecture-api';
 import {
   CODELAB_COLLECTION_STORAGE_KEY,
   buildNotebookRenderItems,
@@ -1094,5 +1115,860 @@ for yr, val, txt, dx, dy in [(1950, v1950, "1950", 4, 0.35)]:
         );
       }
     }
+  });
+});
+
+describe('Code Logic Intelligence 2.0 — P0 ELK Layout, Phase Folding, Obstacle Routing & P1 CPG v2', () => {
+  it('eliminates 15-node vertical collapse with ELK LR layout, coalesces parallel edges, and auto-folds dense plot phases', async () => {
+    const cells: CodeLogicAnchorCellInput[] = [
+      {
+        id: 'pop-15',
+        kind: 'code',
+        language: 'python',
+        source: Array.from(
+          { length: 65 },
+          (_, i) => `line_${i + 1} = ${i}`,
+        ).join('\n'),
+      },
+    ];
+
+    const payload = {
+      title: '复合分析区块 #1',
+      groups: [
+        { id: 'g1', title: '环境与数据源', subtitle: '加载与缓存守卫' },
+        {
+          id: 'g2',
+          title: '数据清洗与指标计算',
+          subtitle: '世界筛选与峰值计算',
+        },
+        { id: 'g3', title: '主图绘制', subtitle: '7步Matplotlib可视化修饰' },
+      ],
+      nodes: [
+        {
+          id: 'n1',
+          kind: 'guard',
+          groupId: 'g1',
+          title: '缓存检查与CSV加载',
+          cellId: 'pop-15',
+          startLine: 1,
+          endLine: 6,
+          outputs: ['df'],
+        },
+        {
+          id: 'n2',
+          kind: 'transform',
+          groupId: 'g2',
+          title: '筛选世界实体并排序',
+          cellId: 'pop-15',
+          startLine: 8,
+          endLine: 12,
+          inputs: ['df'],
+          outputs: ['world'],
+        },
+        {
+          id: 'n3',
+          kind: 'transform',
+          groupId: 'g2',
+          title: '列衍生与十亿换算',
+          cellId: 'pop-15',
+          startLine: 14,
+          endLine: 18,
+          inputs: ['world'],
+          outputs: ['world'],
+          mutates: ['world'],
+        },
+        {
+          id: 'n4',
+          kind: 'transform',
+          groupId: 'g2',
+          title: '拆分历史与预测序列',
+          cellId: 'pop-15',
+          startLine: 20,
+          endLine: 23,
+          inputs: ['world'],
+          outputs: ['hist', 'proj'],
+        },
+        {
+          id: 'n5',
+          kind: 'transform',
+          groupId: 'g2',
+          title: '计算峰值与CAGR',
+          cellId: 'pop-15',
+          startLine: 25,
+          endLine: 28,
+          inputs: ['world', 'hist', 'proj'],
+          outputs: ['peak', 'cagr'],
+        },
+        {
+          id: 'n6',
+          kind: 'sink',
+          groupId: 'g3',
+          title: '初始化画布',
+          cellId: 'pop-15',
+          startLine: 30,
+          endLine: 32,
+          inputs: ['world'],
+          outputs: ['fig', 'ax'],
+        },
+        {
+          id: 'n7',
+          kind: 'sink',
+          groupId: 'g3',
+          title: '绘制历史与预测曲线',
+          cellId: 'pop-15',
+          startLine: 33,
+          endLine: 36,
+          inputs: ['ax', 'hist', 'proj'],
+          outputs: ['ax'],
+        },
+        {
+          id: 'n8',
+          kind: 'sink',
+          groupId: 'g3',
+          title: '标记2023分界线',
+          cellId: 'pop-15',
+          startLine: 37,
+          endLine: 39,
+          inputs: ['ax'],
+          outputs: ['ax'],
+        },
+        {
+          id: 'n9',
+          kind: 'sink',
+          groupId: 'g3',
+          title: '绘制峰值散点',
+          cellId: 'pop-15',
+          startLine: 40,
+          endLine: 42,
+          inputs: ['ax', 'peak'],
+          outputs: ['ax'],
+        },
+        {
+          id: 'n10',
+          kind: 'sink',
+          groupId: 'g3',
+          title: '添加关键年份注释',
+          cellId: 'pop-15',
+          startLine: 43,
+          endLine: 48,
+          inputs: ['ax', 'peak'],
+          outputs: ['ax'],
+        },
+        {
+          id: 'n11',
+          kind: 'sink',
+          groupId: 'g3',
+          title: '配置坐标轴与图例',
+          cellId: 'pop-15',
+          startLine: 50,
+          endLine: 56,
+          inputs: ['ax'],
+          outputs: ['ax'],
+        },
+        {
+          id: 'n12',
+          kind: 'sink',
+          groupId: 'g3',
+          title: '导出高清图表',
+          cellId: 'pop-15',
+          startLine: 58,
+          endLine: 62,
+          inputs: ['fig'],
+          outputs: ['png'],
+        },
+      ],
+      edges: [
+        {
+          sourceNodeId: 'n1',
+          targetNodeId: 'n2',
+          kind: 'data_flow',
+          label: 'df',
+        },
+        {
+          sourceNodeId: 'n2',
+          targetNodeId: 'n3',
+          kind: 'mutates',
+          label: 'world',
+        },
+        {
+          sourceNodeId: 'n3',
+          targetNodeId: 'n4',
+          kind: 'data_flow',
+          label: 'world',
+        },
+        {
+          sourceNodeId: 'n3',
+          targetNodeId: 'n5',
+          kind: 'data_flow',
+          label: 'world',
+        },
+        {
+          sourceNodeId: 'n4',
+          targetNodeId: 'n5',
+          kind: 'data_flow',
+          label: 'hist',
+        },
+        {
+          sourceNodeId: 'n4',
+          targetNodeId: 'n5',
+          kind: 'data_flow',
+          label: 'proj',
+        },
+        {
+          sourceNodeId: 'n3',
+          targetNodeId: 'n6',
+          kind: 'data_flow',
+          label: 'world',
+        },
+        {
+          sourceNodeId: 'n6',
+          targetNodeId: 'n7',
+          kind: 'data_flow',
+          label: 'ax',
+        },
+        {
+          sourceNodeId: 'n4',
+          targetNodeId: 'n7',
+          kind: 'data_flow',
+          label: 'hist',
+        },
+        { sourceNodeId: 'n7', targetNodeId: 'n8', kind: 'control_flow' },
+        {
+          sourceNodeId: 'n5',
+          targetNodeId: 'n9',
+          kind: 'data_flow',
+          label: 'peak',
+        },
+        { sourceNodeId: 'n8', targetNodeId: 'n9', kind: 'control_flow' },
+        { sourceNodeId: 'n9', targetNodeId: 'n10', kind: 'control_flow' },
+        { sourceNodeId: 'n10', targetNodeId: 'n11', kind: 'control_flow' },
+        {
+          sourceNodeId: 'n11',
+          targetNodeId: 'n12',
+          kind: 'data_flow',
+          label: 'fig',
+        },
+      ],
+    };
+
+    const doc = buildValidatedAgentLogicGraph(payload, {
+      ownerKind: 'file',
+      ownerId: 'pop-15-file',
+      title: '复合分析区块 #1',
+      cells,
+      scope: 'group',
+      scopeGroupId: 'g-all',
+    });
+
+    // 1. Default direction is LR and dense 7-step plot group auto-collapsed
+    expect(doc.version).toBe(2);
+    expect(doc.direction).toBe('LR');
+    expect(doc.groups.find((g) => g.id === 'g3')?.collapsed).toBe(true);
+
+    // 2. Parallel edges (n4 -> n5 carrying hist + proj) coalesced cleanly into 1 trunk edge
+    const n4ToN5 = doc.edges.filter(
+      (e) => e.sourceNodeId === 'n4' && e.targetNodeId === 'n5',
+    );
+    expect(n4ToN5).toHaveLength(1);
+    expect(n4ToN5[0].bundledCarriers).toEqual(['hist', 'proj']);
+    expect(n4ToN5[0].label).toBe('hist (+1)');
+
+    // 3. Folding replaces 7 sink cards with 1 crisp super-node & rewires incoming edges
+    const folded = foldCollapsedGroups(doc);
+    expect(folded.nodes.length).toBe(6);
+    const superNode = folded.nodes.find((n) => n.isCollapsedPhase);
+    expect(superNode?.collapsedGroupId).toBe('g3');
+    expect(superNode?.collapsedNodeCount).toBe(7);
+
+    // 4. ELK compound layout computes LR coordinates + obstacle-free routedPoints
+    const elkDoc = await layoutLogicGraphWithElk(folded, { direction: 'LR' });
+    expect(elkDoc.layoutEngine).toBe('elk-layered');
+    expect(elkDoc.edges.every((e) => (e.routedPoints?.length ?? 0) >= 2)).toBe(
+      true,
+    );
+    // Mathematically verify ZERO routed edge segments penetrate any non-endpoint node box!
+    for (const edge of elkDoc.edges) {
+      const pts = edge.routedPoints ?? [];
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const minX = Math.min(a.x, b.x);
+        const maxX = Math.max(a.x, b.x);
+        const minY = Math.min(a.y, b.y);
+        const maxY = Math.max(a.y, b.y);
+        for (const n of elkDoc.nodes) {
+          if (n.id === edge.sourceNodeId || n.id === edge.targetNodeId)
+            continue;
+          const penetrates =
+            maxX > n.x + 2 &&
+            minX < n.x + n.width - 2 &&
+            maxY > n.y + 2 &&
+            minY < n.y + n.height - 2;
+          expect(penetrates, `Edge ${edge.id} penetrated node ${n.id}`).toBe(
+            false,
+          );
+        }
+      }
+    }
+    const maxX = Math.max(...elkDoc.nodes.map((n) => n.x + n.width));
+    const maxY = Math.max(...elkDoc.nodes.map((n) => n.y + n.height));
+    // LR layout expands horizontally rather than collapsing into a narrow vertical column
+    expect(maxX).toBeGreaterThan(maxY);
+
+    // 5. Blast Radius & Shared-State Mutator audit answer downstream impact & shared mutations
+    const blast = computeBlastRadius('n2', doc.nodes, doc.edges);
+    expect(blast.directDownstream.map((n) => n.id)).toContain('n3');
+    expect(blast.indirectDownstream.length).toBeGreaterThanOrEqual(4);
+    expect(
+      blast.sharedDataAudit.some(
+        (item) => item.variable === 'world' && item.mutatorNodes.length >= 2,
+      ),
+    ).toBe(true);
+  });
+
+  it('routes synchronous skip-edges around intermediate obstacle cards with zero card penetration', () => {
+    const mkNode = (
+      id: string,
+      x: number,
+      y: number,
+    ): CodeLogicGraphDocument['nodes'][number] => ({
+      id,
+      kind: 'transform',
+      title: id,
+      summary: id,
+      language: 'python',
+      anchor: {
+        cellId: 'c1',
+        cellIndex: 1,
+        startLine: 1,
+        endLine: 2,
+        snippetHash: id,
+        anchorTextPreview: id,
+      },
+      x,
+      y,
+      width: 240,
+      height: 100,
+    });
+
+    const nodes = [
+      mkNode('A', 100, 50),
+      mkNode('B', 100, 220),
+      mkNode('C', 100, 390),
+    ];
+    const edges: CodeLogicGraphDocument['edges'] = [
+      {
+        id: 'e-skip',
+        sourceNodeId: 'A',
+        targetNodeId: 'C',
+        kind: 'data_flow',
+        label: 'world',
+      },
+    ];
+
+    const routed = routeAllLogicEdges(nodes, edges, 'TB');
+    expect(routed).toHaveLength(1);
+    // Detour produces a multi-segment path around B instead of cutting through x=220
+    expect(routed[0].pathD).toContain('Q ');
+    // Label point must NOT sit inside card B [100..340, 220..320]
+    const lp = routed[0].labelPoint;
+    const insideB = lp.x > 100 && lp.x < 340 && lp.y > 220 && lp.y < 320;
+    expect(insideB).toBe(false);
+  });
+
+  it('projects CPG v2 multi-views, hydrates Rust CPG SQL column lineage, and exports Mermaid', () => {
+    const cells: CodeLogicAnchorCellInput[] = [
+      {
+        id: 'sql-1',
+        kind: 'code',
+        language: 'sql',
+        sqlResultVar: 'us_returns',
+        source: `WITH r AS (SELECT b.adjusted_close FROM market.daily_bars AS b)\nSELECT r.adjusted_close FROM r;`,
+      },
+      {
+        id: 'py-2',
+        kind: 'code',
+        language: 'python',
+        source: `def calc(df):\n  return df\nif True:\n  out = calc(sm_load("us_returns"))`,
+      },
+    ];
+
+    const rustMock: RustCpgAnalyzeResponse = {
+      engine: 'rust-tree-sitter-cpg-v2',
+      durationMs: 3.4,
+      groups: [
+        {
+          id: 'g-sql',
+          title: 'SQL 查询',
+          color: '#256f5b',
+          suggestedCollapsed: false,
+        },
+        {
+          id: 'g-py',
+          title: 'Python 处理',
+          color: '#3f579a',
+          suggestedCollapsed: false,
+        },
+      ],
+      nodes: [
+        {
+          id: 'src1',
+          kind: 'source',
+          groupId: 'g-sql',
+          title: 'market.daily_bars',
+          summary: '基表',
+          language: 'sql',
+          cellId: 'sql-1',
+          cellIndex: 1,
+          startLine: 1,
+          endLine: 1,
+          evidence: 'static_ast',
+          inputs: [],
+          outputs: ['market.daily_bars'],
+          mutates: [],
+          dataContract: {
+            reads: [],
+            writes: ['market.daily_bars'],
+            mutates: [],
+          },
+        },
+        {
+          id: 'cte1',
+          kind: 'cte',
+          groupId: 'g-sql',
+          title: 'CTE · r',
+          summary: '输出 1 列',
+          language: 'sql',
+          cellId: 'sql-1',
+          cellIndex: 1,
+          startLine: 1,
+          endLine: 2,
+          evidence: 'static_ast',
+          inputs: ['market.daily_bars'],
+          outputs: ['adjusted_close'],
+          mutates: [],
+          dataContract: {
+            reads: ['market.daily_bars'],
+            writes: ['r'],
+            mutates: [],
+            columns: ['adjusted_close'],
+          },
+          columnLineage: [
+            {
+              source: 'market.daily_bars.adjusted_close',
+              target: 'r.adjusted_close',
+            },
+          ],
+        },
+        {
+          id: 'fn1',
+          kind: 'function',
+          groupId: 'g-py',
+          title: '函数 calc()',
+          summary: 'def calc(df)',
+          language: 'python',
+          cellId: 'py-2',
+          cellIndex: 2,
+          startLine: 1,
+          endLine: 2,
+          symbolName: 'calc',
+          evidence: 'static_ast',
+          inputs: ['df'],
+          outputs: ['calc'],
+          mutates: [],
+          dataContract: { reads: ['df'], writes: ['calc'], mutates: [] },
+        },
+        {
+          id: 'br1',
+          kind: 'branch',
+          groupId: 'g-py',
+          title: '条件分支: True',
+          summary: 'if True',
+          language: 'python',
+          cellId: 'py-2',
+          cellIndex: 2,
+          startLine: 3,
+          endLine: 4,
+          evidence: 'static_ast',
+          inputs: ['us_returns'],
+          outputs: ['out'],
+          mutates: [],
+          dataContract: { reads: ['us_returns'], writes: ['out'], mutates: [] },
+        },
+      ],
+      edges: [
+        {
+          id: 'e1',
+          sourceNodeId: 'src1',
+          targetNodeId: 'cte1',
+          kind: 'data_flow',
+          label: 'market.daily_bars (1 列)',
+          evidence: 'static_ast',
+          columnLinks: [
+            {
+              source: 'market.daily_bars.adjusted_close',
+              target: 'r.adjusted_close',
+            },
+          ],
+        },
+        {
+          id: 'e2',
+          sourceNodeId: 'br1',
+          targetNodeId: 'fn1',
+          kind: 'call',
+          label: 'calc()',
+          evidence: 'static_ast',
+        },
+      ],
+    };
+
+    const doc = buildDocumentFromRustCpg(rustMock, {
+      ownerKind: 'file',
+      ownerId: 'rust-cpg-1',
+      title: 'SQL + Python',
+      cells,
+      scope: 'file',
+      direction: 'LR',
+    });
+
+    expect(doc.version).toBe(2);
+    expect(doc.nodes.find((n) => n.id === 'cte1')?.columnLineage).toHaveLength(
+      1,
+    );
+
+    const stats = getAvailableViewStats(doc);
+    expect(stats.all).toBe(4);
+    expect(stats.dataflow).toBeGreaterThanOrEqual(2);
+    expect(stats.control_flow).toBeGreaterThanOrEqual(1);
+    expect(stats.call_graph).toBeGreaterThanOrEqual(2);
+
+    const callOnly = projectLogicGraphView(doc, 'call_graph');
+    expect(
+      callOnly.edges.every(
+        (e) => e.kind === 'call' || e.kind === 'bus_transfer',
+      ),
+    ).toBe(true);
+
+    const mmd = serializeLogicGraphToMermaid(doc);
+    expect(mmd).toContain('flowchart LR');
+    expect(mmd).toContain('subgraph g_sql["SQL 查询"]');
+    expect(mmd).toContain('calc()');
+
+    // Parallel edge helper smoke check
+    const merged = coalesceParallelEdges([
+      {
+        id: 'p1',
+        sourceNodeId: 'a',
+        targetNodeId: 'b',
+        kind: 'data_flow',
+        label: 'x',
+      },
+      {
+        id: 'p2',
+        sourceNodeId: 'a',
+        targetNodeId: 'b',
+        kind: 'mutates',
+        label: 'y',
+      },
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].kind).toBe('mutates');
+    expect(merged[0].bundledCarriers).toEqual(['y', 'x']);
+
+    // Smart folding leaves compact 4-node graphs untouched
+    expect(
+      applySmartDefaultGroupFolding(doc).groups.every((g) => !g.collapsed),
+    ).toBe(true);
+  });
+
+  it('overlays P2 statement timings, error lines, DataFrame snapshots, and row-drop funnel labels', () => {
+    const cells: CodeLogicAnchorCellInput[] = [
+      {
+        id: 'rt-cell',
+        kind: 'code',
+        language: 'python',
+        status: 'error',
+        durationMs: 245,
+        source: `df = pd.read_csv("pop.csv")\nworld = df.query("Entity == 'World'")\nboom = 1 / 0\nnever_ran = world.head()`,
+        runtimeTelemetry: {
+          statementTimings: [
+            { startLine: 1, endLine: 1, durationMs: 200, status: 'ok' },
+            { startLine: 2, endLine: 2, durationMs: 40, status: 'ok' },
+            { startLine: 3, endLine: 3, durationMs: 5, status: 'error' },
+          ],
+          varSnapshots: [
+            {
+              name: 'df',
+              typeName: 'DataFrame',
+              shape: '(18944, 6)',
+              rows: 18944,
+              cols: 6,
+              columns: ['Entity', 'Year', 'Population'],
+              nullCount: 12,
+              memoryKb: 920.5,
+            },
+            {
+              name: 'world',
+              typeName: 'DataFrame',
+              shape: '(152, 6)',
+              rows: 152,
+              cols: 6,
+              columns: ['Entity', 'Year', 'Population'],
+              nullCount: 0,
+              memoryKb: 14.2,
+            },
+          ],
+          errorLine: 3,
+        },
+      },
+    ];
+
+    const baseDoc: CodeLogicGraphDocument = {
+      version: 2,
+      ownerKind: 'file',
+      ownerId: 'rt-file',
+      scope: 'file',
+      title: '运行态测试',
+      generator: 'static-ast',
+      direction: 'LR',
+      sourceDigest: 'rt',
+      groups: [],
+      nodes: [
+        {
+          id: 'n-load',
+          kind: 'source',
+          title: '读取 CSV',
+          summary: 'read_csv',
+          language: 'python',
+          anchor: {
+            cellId: 'rt-cell',
+            cellIndex: 1,
+            startLine: 1,
+            endLine: 1,
+            snippetHash: '1',
+            anchorTextPreview: '',
+          },
+          outputs: ['df'],
+          x: 0,
+          y: 0,
+          width: 264,
+          height: 110,
+        },
+        {
+          id: 'n-filter',
+          kind: 'transform',
+          title: '筛选 World',
+          summary: 'query',
+          language: 'python',
+          anchor: {
+            cellId: 'rt-cell',
+            cellIndex: 1,
+            startLine: 2,
+            endLine: 2,
+            snippetHash: '2',
+            anchorTextPreview: '',
+          },
+          inputs: ['df'],
+          outputs: ['world'],
+          x: 0,
+          y: 0,
+          width: 264,
+          height: 110,
+        },
+        {
+          id: 'n-err',
+          kind: 'transform',
+          title: '除零异常',
+          summary: '1/0',
+          language: 'python',
+          anchor: {
+            cellId: 'rt-cell',
+            cellIndex: 1,
+            startLine: 3,
+            endLine: 3,
+            snippetHash: '3',
+            anchorTextPreview: '',
+          },
+          outputs: ['boom'],
+          x: 0,
+          y: 0,
+          width: 264,
+          height: 110,
+        },
+        {
+          id: 'n-skip',
+          kind: 'sink',
+          title: '未执行尾步',
+          summary: 'head',
+          language: 'python',
+          anchor: {
+            cellId: 'rt-cell',
+            cellIndex: 1,
+            startLine: 4,
+            endLine: 4,
+            snippetHash: '4',
+            anchorTextPreview: '',
+          },
+          inputs: ['world'],
+          outputs: ['never_ran'],
+          x: 0,
+          y: 0,
+          width: 264,
+          height: 110,
+        },
+      ],
+      edges: [
+        {
+          id: 'e-1',
+          sourceNodeId: 'n-load',
+          targetNodeId: 'n-filter',
+          kind: 'data_flow',
+          label: 'df',
+        },
+        {
+          id: 'e-2',
+          sourceNodeId: 'n-filter',
+          targetNodeId: 'n-skip',
+          kind: 'data_flow',
+          label: 'world',
+        },
+      ],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const enriched = applyRuntimeTelemetryToGraph(baseDoc, cells);
+    const loadNode = enriched.nodes.find((n) => n.id === 'n-load');
+    const filterNode = enriched.nodes.find((n) => n.id === 'n-filter');
+    const errNode = enriched.nodes.find((n) => n.id === 'n-err');
+    const skipNode = enriched.nodes.find((n) => n.id === 'n-skip');
+
+    expect(loadNode?.runtime?.selfMs).toBe(200);
+    expect(loadNode?.runtime?.hotRatio).toBe(1);
+    expect(loadNode?.runtime?.varSnapshots?.[0]?.rows).toBe(18944);
+    expect(filterNode?.runtime?.selfMs).toBe(40);
+    expect(filterNode?.runtime?.hotRatio).toBeCloseTo(0.2, 2);
+    expect(errNode?.runtime?.errorLine).toBe(3);
+    expect(skipNode?.runtime?.executed).toBe(false);
+
+    // Dataflow edge between df (18,944 rows) and world (152 rows) gets exact funnel label
+    const e1 = enriched.edges.find((e) => e.id === 'e-1');
+    expect(e1?.rowTransition).toBe('18,944 → 152 行');
+    expect(getAvailableViewStats(enriched).runtime_trace).toBe(4);
+  });
+
+  it('detects P3 circular dependencies via Tarjan SCC, flags God modules, and converts slice to layered CPG v2 doc', () => {
+    const mkArch = (id: string, name: string): ArchitectureNode => ({
+      id,
+      parentId: 'project',
+      kind: 'file',
+      name,
+      path: `src/${name}`,
+      language: 'TypeScript',
+      qualifiedName: name,
+      symbolKind: null,
+      line: 1,
+      endLine: 120,
+      lines: 120,
+      children: 4,
+      sourceHash: id,
+    });
+
+    const nodes = [
+      mkArch('a', 'alpha.ts'),
+      mkArch('b', 'beta.ts'),
+      mkArch('c', 'gamma.ts'),
+      mkArch('god', 'orchestrator.ts'),
+      mkArch('u1', 'u1.ts'),
+      mkArch('u2', 'u2.ts'),
+      mkArch('u3', 'u3.ts'),
+      mkArch('u4', 'u4.ts'),
+    ];
+    const links: ArchitectureLink[] = [
+      { source: 'a', target: 'b', kind: 'import', quality: 'direct', count: 2 },
+      { source: 'b', target: 'c', kind: 'import', quality: 'direct', count: 1 },
+      { source: 'c', target: 'a', kind: 'import', quality: 'direct', count: 1 },
+      {
+        source: 'god',
+        target: 'a',
+        kind: 'import',
+        quality: 'direct',
+        count: 1,
+      },
+      {
+        source: 'god',
+        target: 'b',
+        kind: 'import',
+        quality: 'direct',
+        count: 1,
+      },
+      {
+        source: 'god',
+        target: 'u1',
+        kind: 'import',
+        quality: 'direct',
+        count: 1,
+      },
+      {
+        source: 'god',
+        target: 'u2',
+        kind: 'import',
+        quality: 'direct',
+        count: 1,
+      },
+      {
+        source: 'god',
+        target: 'u3',
+        kind: 'import',
+        quality: 'direct',
+        count: 1,
+      },
+      {
+        source: 'god',
+        target: 'u4',
+        kind: 'import',
+        quality: 'direct',
+        count: 1,
+      },
+    ];
+
+    const health = analyzeArchitectureHealth(nodes, links);
+    expect(health.cycles).toHaveLength(1);
+    expect(Array.from(health.cycleNodeIds).sort()).toEqual(['a', 'b', 'c']);
+    expect(health.cycleEdgeKeys.size).toBe(3);
+    expect(health.godModuleIds.has('god')).toBe(true);
+
+    const slice: ArchitectureSlice = {
+      focus: mkArch('project', 'root'),
+      breadcrumbs: [],
+      nodes,
+      links,
+    };
+    const layeredDoc = buildLayeredArchitectureDocument(
+      slice,
+      links,
+      {
+        counts: { a: 42 },
+        metrics: { a: { durationMs: 88, timed: 42, errors: 0 } },
+        links: [],
+        matchedSymbols: 42,
+        matchedFiles: 1,
+        unmatched: 0,
+        staleSource: null,
+      },
+      health,
+    );
+
+    expect(layeredDoc.direction).toBe('LR');
+    expect(
+      layeredDoc.edges.filter((e) => e.kind === 'exception_flow'),
+    ).toHaveLength(3);
+    expect(
+      layeredDoc.nodes.find((n) => n.id === 'god')?.metrics?.riskNote,
+    ).toContain('高扇出');
+    expect(layeredDoc.nodes.find((n) => n.id === 'a')?.runtime?.selfMs).toBe(
+      88,
+    );
   });
 });

@@ -21,6 +21,7 @@ import type {
   DataDbCustomType,
   DataDbTableSchema,
   DataScalarValue,
+  PythonCellRuntimeTelemetry,
   PythonVarSummary,
 } from './terminal-api';
 
@@ -93,6 +94,8 @@ export interface CodeLabCell {
   groupId?: string;
   groupTitle?: string;
   groupCollapsed?: boolean;
+  /** Transient live runtime telemetry captured by python_lab.rs (not persisted to ipynb) */
+  runtimeTelemetry?: PythonCellRuntimeTelemetry;
 }
 
 export type NotebookRenderItem =

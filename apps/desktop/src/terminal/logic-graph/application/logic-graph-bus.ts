@@ -256,7 +256,7 @@ export function openLogicGraphDock(args: OpenLogicGraphDockArgs): void {
       scope,
       scopeGroupId,
       scopeCellId,
-      direction: existing?.direction ?? 'TB',
+      direction: existing?.direction ?? 'LR',
     });
     if (built.nodes.length > 0) {
       saveLogicGraph(built);
@@ -325,7 +325,12 @@ export function syncLogicGraphLiveCells(
   if (!dockState.open) return;
   if (dockState.tabId !== tabId && dockState.ownerPrefix !== ownerPrefix)
     return;
-  const nextDigest = `${computeCellsSourceDigest(cells)}|${cells.map((c) => `${c.status ?? ''}:${c.durationMs ?? ''}`).join(',')}`;
+  const nextDigest = `${computeCellsSourceDigest(cells)}|${cells
+    .map(
+      (c) =>
+        `${c.status ?? ''}:${c.durationMs ?? ''}:${c.runtimeTelemetry?.statementTimings.length ?? 0}:${c.runtimeTelemetry?.varSnapshots.length ?? 0}:${c.runtimeTelemetry?.errorLine ?? ''}`,
+    )
+    .join(',')}`;
   if (
     nextDigest === dockState.cellsDigest &&
     (dockState.scope !== 'file' || title === dockState.title)

@@ -78,6 +78,7 @@ function resolveCollisionFreeLabelPoint(
   desiredY: number,
   label: string | undefined,
   placed: LabelRect[],
+  nodeRects: readonly LabelRect[] = [],
 ): { x: number; y: number } {
   if (!label) return { x: desiredX, y: desiredY };
   const halfW = Math.max(24, Math.min(20, label.length) * 3.8 + 10);
@@ -93,6 +94,8 @@ function resolveCollisionFreeLabelPoint(
     [0, 26],
     [48, -14],
     [-48, 14],
+    [68, 0],
+    [-68, 0],
   ];
 
   for (const [dx, dy] of candidateOffsets) {
@@ -105,10 +108,18 @@ function resolveCollisionFreeLabelPoint(
       y2: cy + halfH,
     };
     let collides = false;
-    for (let i = 0; i < placed.length; i += 1) {
-      if (rectsOverlap(rect, placed[i])) {
+    for (let i = 0; i < nodeRects.length; i += 1) {
+      if (rectsOverlap(rect, nodeRects[i])) {
         collides = true;
         break;
+      }
+    }
+    if (!collides) {
+      for (let i = 0; i < placed.length; i += 1) {
+        if (rectsOverlap(rect, placed[i])) {
+          collides = true;
+          break;
+        }
       }
     }
     if (!collides) {
@@ -125,6 +136,54 @@ function resolveCollisionFreeLabelPoint(
   };
   placed.push(fallbackRect);
   return { x: r1(desiredX), y: r1(desiredY) };
+}
+
+function pointNearNodeBorder(
+  pt: { x: number; y: number },
+  node: CodeLogicNode,
+  tolerance = 14,
+): boolean {
+  const inX =
+    pt.x >= node.x - tolerance && pt.x <= node.x + node.width + tolerance;
+  const inY =
+    pt.y >= node.y - tolerance && pt.y <= node.y + node.height + tolerance;
+  return inX && inY;
+}
+
+function segmentHitsRect(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  rect: LabelRect,
+): boolean {
+  const minX = Math.min(a.x, b.x);
+  const maxX = Math.max(a.x, b.x);
+  const minY = Math.min(a.y, b.y);
+  const maxY = Math.max(a.y, b.y);
+  if (
+    maxX <= rect.x1 ||
+    minX >= rect.x2 ||
+    maxY <= rect.y1 ||
+    minY >= rect.y2
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function pathHitsObstacles(
+  pts: ReadonlyArray<{ x: number; y: number }>,
+  obstacles: readonly LabelRect[],
+): LabelRect[] {
+  const hits: LabelRect[] = [];
+  for (const obs of obstacles) {
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      if (segmentHitsRect(pts[i], pts[i + 1], obs)) {
+        hits.push(obs);
+        break;
+      }
+    }
+  }
+  return hits;
 }
 
 /**
@@ -183,13 +242,65 @@ export function routeAllLogicEdges(
 
   // Track channel lane occupancy so parallel edges never stack on the same horizontal/vertical track
   const channelCounts = new Map<number, number>();
+  const detourLaneCount = { left: 0, right: 0, top: 0, bottom: 0 };
   const placedLabels: LabelRect[] = [];
+  const allNodeRects: LabelRect[] = nodes.map((n) => ({
+    x1: n.x - 4,
+    y1: n.y - 4,
+    x2: n.x + n.width + 4,
+    y2: n.y + n.height + 4,
+  }));
   const routed: RoutedLogicEdge[] = [];
 
   for (const edge of edges) {
     const src = nodeById.get(edge.sourceNodeId);
     const dst = nodeById.get(edge.targetNodeId);
     if (!src || !dst) continue;
+
+    // Prefer ELK.js obstacle-avoiding polyline when present and still attached to src/dst
+    if (
+      edge.routedPoints &&
+      edge.routedPoints.length >= 2 &&
+      pointNearNodeBorder(edge.routedPoints[0], src) &&
+      pointNearNodeBorder(edge.routedPoints[edge.routedPoints.length - 1], dst)
+    ) {
+      const pts = edge.routedPoints;
+      const startPt = pts[0];
+      const endPt = pts[pts.length - 1];
+      const isBackEdge =
+        direction === 'TB'
+          ? endPt.y < startPt.y - 10
+          : endPt.x < startPt.x - 10;
+      const labelPoint = edge.labelPosition
+        ? edge.labelPosition
+        : resolveCollisionFreeLabelPoint(
+            (startPt.x + endPt.x) / 2,
+            (startPt.y + endPt.y) / 2,
+            edge.label,
+            placedLabels,
+            allNodeRects,
+          );
+      routed.push({
+        edge,
+        pathD: buildRoundedOrthoPath(pts),
+        sourcePoint: startPt,
+        targetPoint: endPt,
+        labelPoint,
+        isBackEdge,
+      });
+      continue;
+    }
+
+    const otherObstacles: LabelRect[] = [];
+    for (const n of nodes) {
+      if (n.id === src.id || n.id === dst.id) continue;
+      otherObstacles.push({
+        x1: n.x - 6,
+        y1: n.y - 6,
+        x2: n.x + n.width + 6,
+        y2: n.y + n.height + 6,
+      });
+    }
 
     const outLen = outGroups.get(edge.sourceNodeId)?.length ?? 1;
     const inLen = inGroups.get(edge.targetNodeId)?.length ?? 1;
@@ -221,7 +332,7 @@ export function routeAllLogicEdges(
         );
         const midY = rawMidY + clampedOffset;
 
-        const pts =
+        let pts =
           Math.abs(sx - tx) < 1.5
             ? [
                 { x: sx, y: sy },
@@ -233,11 +344,41 @@ export function routeAllLogicEdges(
                 { x: tx, y: midY },
                 { x: tx, y: ty },
               ];
+
+        let labelAnchor = { x: (sx + tx) / 2, y: midY };
+
+        // Obstacle avoidance: detour around intermediate cards via clean left/right side spine
+        const hits = pathHitsObstacles(pts, otherObstacles);
+        if (hits.length > 0) {
+          const minObsX = Math.min(...hits.map((h) => h.x1));
+          const maxObsX = Math.max(...hits.map((h) => h.x2));
+          const avgX = (sx + tx) / 2;
+          const goRight = Math.abs(maxObsX - avgX) <= Math.abs(avgX - minObsX);
+          const lane = goRight
+            ? detourLaneCount.right++
+            : detourLaneCount.left++;
+          const detourX = goRight
+            ? maxObsX + 20 + (lane % 5) * 14
+            : minObsX - 20 - (lane % 5) * 14;
+          const stubOutY = sy + 14;
+          const stubInY = ty - 14;
+          pts = [
+            { x: sx, y: sy },
+            { x: sx, y: stubOutY },
+            { x: detourX, y: stubOutY },
+            { x: detourX, y: stubInY },
+            { x: tx, y: stubInY },
+            { x: tx, y: ty },
+          ];
+          labelAnchor = { x: detourX, y: (stubOutY + stubInY) / 2 };
+        }
+
         const labelPoint = resolveCollisionFreeLabelPoint(
-          (sx + tx) / 2,
-          midY,
+          labelAnchor.x,
+          labelAnchor.y,
           edge.label,
           placedLabels,
+          allNodeRects,
         );
         routed.push({
           edge,
@@ -265,6 +406,7 @@ export function routeAllLogicEdges(
           (syMid + tyMid) / 2,
           edge.label,
           placedLabels,
+          allNodeRects,
         );
         routed.push({
           edge,
@@ -298,7 +440,7 @@ export function routeAllLogicEdges(
         );
         const midX = rawMidX + clampedOffset;
 
-        const pts =
+        let pts =
           Math.abs(sy - ty) < 1.5
             ? [
                 { x: sx, y: sy },
@@ -310,11 +452,40 @@ export function routeAllLogicEdges(
                 { x: midX, y: ty },
                 { x: tx, y: ty },
               ];
+        let labelAnchor = { x: midX, y: (sy + ty) / 2 };
+
+        // Obstacle avoidance for LR: detour cleanly above or below intermediate cards
+        const hits = pathHitsObstacles(pts, otherObstacles);
+        if (hits.length > 0) {
+          const minObsY = Math.min(...hits.map((h) => h.y1));
+          const maxObsY = Math.max(...hits.map((h) => h.y2));
+          const avgY = (sy + ty) / 2;
+          const goBottom = Math.abs(maxObsY - avgY) <= Math.abs(avgY - minObsY);
+          const lane = goBottom
+            ? detourLaneCount.bottom++
+            : detourLaneCount.top++;
+          const detourY = goBottom
+            ? maxObsY + 20 + (lane % 5) * 14
+            : minObsY - 20 - (lane % 5) * 14;
+          const stubOutX = sx + 14;
+          const stubInX = tx - 14;
+          pts = [
+            { x: sx, y: sy },
+            { x: stubOutX, y: sy },
+            { x: stubOutX, y: detourY },
+            { x: stubInX, y: detourY },
+            { x: stubInX, y: ty },
+            { x: tx, y: ty },
+          ];
+          labelAnchor = { x: (stubOutX + stubInX) / 2, y: detourY };
+        }
+
         const labelPoint = resolveCollisionFreeLabelPoint(
-          midX,
-          (sy + ty) / 2,
+          labelAnchor.x,
+          labelAnchor.y,
           edge.label,
           placedLabels,
+          allNodeRects,
         );
         routed.push({
           edge,
@@ -341,6 +512,7 @@ export function routeAllLogicEdges(
           channelY,
           edge.label,
           placedLabels,
+          allNodeRects,
         );
         routed.push({
           edge,

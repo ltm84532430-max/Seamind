@@ -1,6 +1,8 @@
 import { memo, useState, type MutableRefObject } from 'react';
 import type { Theme } from '../app/app-storage';
+import { CodeLanguageIcon } from '../development/DevelopmentFileIcon';
 import { CodeLabEditor } from './CodeLabEditor';
+import { useCodeLabAppearance } from './codelab-appearance';
 import {
   LabArrowDownIcon,
   LabArrowUpIcon,
@@ -48,14 +50,6 @@ const LANG_FULL: Record<TerminalCodeLabLanguage, string> = {
   r: 'R 语言',
   c: 'C (GCC)',
   cpp: 'C++ (G++)',
-};
-
-const LANG_DOT_COLOR: Record<TerminalCodeLabLanguage, string> = {
-  sql: '#2563eb',
-  python: '#10b981',
-  r: '#8b5cf6',
-  c: '#d97706',
-  cpp: '#d97706',
 };
 
 const LEGACY_STARTER_NOTES = new Set([
@@ -346,6 +340,8 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
   hideChartOutputs = false,
 }: CodeLabCellRowProps) {
   const [copiedSource, setCopiedSource] = useState(false);
+  const appearance = useCodeLabAppearance();
+  const isJupyterPrompt = appearance.jupyterPromptStyle === 'jupyter';
 
   const hasErr = cell.outputs.some((o) => o.kind === 'error');
   const isMarkdown = cell.kind === 'markdown';
@@ -364,11 +360,17 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
     : cell.outputs;
   const execLabel = isMarkdown
     ? 'MD'
-    : cell.status === 'running'
-      ? '[*]'
-      : cell.executionCount !== null
-        ? `[${cell.executionCount}]`
-        : `[${index + 1}]`;
+    : isJupyterPrompt
+      ? cell.status === 'running'
+        ? 'In [*]:'
+        : cell.executionCount !== null
+          ? `In [${cell.executionCount}]:`
+          : 'In [ ]:'
+      : cell.status === 'running'
+        ? '[*]'
+        : cell.executionCount !== null
+          ? `[${cell.executionCount}]`
+          : `[${index + 1}]`;
 
   return (
     <article
@@ -412,14 +414,15 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
             {!isMarkdown ? (
               <CodeLabDropdown
                 align="left"
-                menuMinWidth={168}
+                menuMinWidth={184}
                 triggerClassName="cl-lang-trigger"
                 triggerTitle="切换此格执行语言"
                 trigger={
                   <>
-                    <span
-                      className={`cl-lang-dot is-${cell.language}`}
-                      aria-hidden="true"
+                    <CodeLanguageIcon
+                      language={cell.language}
+                      size={14}
+                      className="cl-lang-icon"
                     />
                     <span>{LANG_LABEL[cell.language]}</span>
                     <LabChevronDownIcon size={9.5} />
@@ -432,7 +435,7 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
                       <CodeLabMenuItem
                         key={langOpt}
                         label={LANG_FULL[langOpt]}
-                        dotColor={LANG_DOT_COLOR[langOpt]}
+                        icon={<CodeLanguageIcon language={langOpt} size={14} />}
                         active={cell.language === langOpt}
                         onSelect={() => {
                           onChangeLanguage(cell.id, langOpt);
@@ -445,7 +448,11 @@ export const CodeLabCellRow = memo(function CodeLabCellRow({
               </CodeLabDropdown>
             ) : (
               <span className="cl-cell-note-kicker">
-                <span className="cl-lang-dot is-md" aria-hidden="true" />
+                <CodeLanguageIcon
+                  language="markdown"
+                  size={13}
+                  className="cl-lang-icon"
+                />
                 <span>NOTE</span>
               </span>
             )}

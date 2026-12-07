@@ -6,6 +6,7 @@ import {
   type CodeLogicGraphScope,
   type CodeLogicOwnerKind,
 } from '../domain/types';
+import { normalizeLogicGraphDocument } from '../algorithms/cpg-view-projector';
 import {
   getCachedCodeLabLogicGraphs,
   isCodeLabIdbActive,
@@ -86,7 +87,8 @@ export function getLogicGraphByOwnerKey(
   storageKey: string,
 ): CodeLogicGraphDocument | null {
   const all = loadAllLogicGraphs();
-  return all[storageKey] ?? null;
+  const doc = all[storageKey];
+  return doc ? normalizeLogicGraphDocument(doc) : null;
 }
 
 export function getLogicGraph(

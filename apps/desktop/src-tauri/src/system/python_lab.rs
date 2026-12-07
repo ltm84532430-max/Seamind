@@ -81,6 +81,8 @@ pub struct PythonEvalResult {
     pub duration_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<serde_json::Value>,
 }
 
 struct KernelProcess {
@@ -1443,6 +1445,67 @@ def _collect_vars(env):
             break
     return items
 
+def _collect_var_snapshots(env):
+    snaps = []
+    for k, v in list(env.items()):
+        if k.startswith('_') or k in _RESERVED_VAR_NAMES:
+            continue
+        tname = type(v).__name__
+        if tname in ('module', 'function', 'builtin_function_or_method', 'type'):
+            continue
+        snap = {'name': k, 'typeName': tname}
+        try:
+            shape = getattr(v, 'shape', None)
+            if shape is not None and isinstance(shape, tuple):
+                snap['shape'] = str(shape)
+                if len(shape) >= 1 and isinstance(shape[0], int):
+                    snap['rows'] = int(shape[0])
+                if len(shape) >= 2 and isinstance(shape[1], int):
+                    snap['cols'] = int(shape[1])
+                cols_attr = getattr(v, 'columns', None)
+                if cols_attr is not None:
+                    try:
+                        snap['columns'] = [str(c)[:36] for c in list(cols_attr)[:14]]
+                    except Exception:
+                        pass
+                if tname == 'DataFrame':
+                    try:
+                        rows_n = snap.get('rows', 0)
+                        cols_n = snap.get('cols', 0)
+                        if rows_n * cols_n <= 2_000_000:
+                            snap['nullCount'] = int(v.isna().sum().sum())
+                        mem_fn = getattr(v, 'memory_usage', None)
+                        if callable(mem_fn):
+                            snap['memoryKb'] = round(float(mem_fn(deep=False).sum()) / 1024.0, 1)
+                    except Exception:
+                        pass
+                dtype_attr = getattr(v, 'dtype', None)
+                if dtype_attr is not None:
+                    snap['dtype'] = str(dtype_attr)[:32]
+            elif isinstance(v, (list, dict, tuple, set)):
+                snap['rows'] = len(v)
+                snap['shape'] = f'len={len(v)}'
+            elif isinstance(v, (int, float, bool, str)):
+                r = repr(v)
+                snap['preview'] = r[:61] + '...' if len(r) > 64 else r
+            else:
+                continue
+        except Exception:
+            continue
+        snaps.append(snap)
+        if len(snaps) >= 32:
+            break
+    return snaps
+
+def _extract_cell_error_line(exc_tb):
+    line = None
+    tb = exc_tb
+    while tb is not None:
+        if tb.tb_frame.f_code.co_filename == '<cell>':
+            line = tb.tb_lineno
+        tb = tb.tb_next
+    return line
+
 def _run_code(code, params=None, profile=False):
     global _ACTIVE_COLLECTOR, _ACTIVE_PROFILE, _SM_PARAMS
     ns['SEAMIND_FILES'] = sm_files()
@@ -1469,6 +1532,8 @@ def _run_code(code, params=None, profile=False):
     }
     result_text = ''
     err_text = None
+    error_line = None
+    stmt_timings = []
     ok = True
     _ACTIVE_COLLECTOR = collector
     measured = {'nested': False, 'phaseMs': {}, 'phaseCpu': 0.0, 'thread': threading.get_ident(), 'codeCpuMs': 0.0, 'hotspots': []} if profile else None
@@ -1478,12 +1543,43 @@ def _run_code(code, params=None, profile=False):
         last_expr = None
         if tree.body and isinstance(tree.body[-1], ast.Expr):
             last_expr = tree.body.pop()
+        has_future = any(isinstance(s, ast.ImportFrom) and s.module == '__future__' for s in tree.body)
         with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf), _profile_user_code(measured):
             if tree.body:
-                exec(compile(tree, '<cell>', 'exec'), ns, ns)
+                if has_future:
+                    t0 = time.perf_counter()
+                    exec(compile(tree, '<cell>', 'exec'), ns, ns)
+                    dt_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+                    s_line = getattr(tree.body[0], 'lineno', 1)
+                    e_line = getattr(tree.body[-1], 'end_lineno', None) or getattr(tree.body[-1], 'lineno', s_line)
+                    stmt_timings.append({'startLine': s_line, 'endLine': e_line, 'durationMs': dt_ms, 'status': 'ok'})
+                else:
+                    for stmt in tree.body:
+                        s_line = getattr(stmt, 'lineno', 1)
+                        e_line = getattr(stmt, 'end_lineno', None) or s_line
+                        t0 = time.perf_counter()
+                        try:
+                            mod_node = ast.Module(body=[stmt], type_ignores=[])
+                            exec(compile(mod_node, '<cell>', 'exec'), ns, ns)
+                            dt_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+                            stmt_timings.append({'startLine': s_line, 'endLine': e_line, 'durationMs': dt_ms, 'status': 'ok'})
+                        except Exception:
+                            dt_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+                            stmt_timings.append({'startLine': s_line, 'endLine': e_line, 'durationMs': dt_ms, 'status': 'error'})
+                            raise
                 _install_runtime_hooks()
             if last_expr is not None:
-                val = eval(compile(ast.Expression(last_expr.value), '<cell>', 'eval'), ns, ns)
+                s_line = getattr(last_expr, 'lineno', 1)
+                e_line = getattr(last_expr, 'end_lineno', None) or s_line
+                t0 = time.perf_counter()
+                try:
+                    val = eval(compile(ast.Expression(last_expr.value), '<cell>', 'eval'), ns, ns)
+                    dt_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+                    stmt_timings.append({'startLine': s_line, 'endLine': e_line, 'durationMs': dt_ms, 'status': 'ok'})
+                except Exception:
+                    dt_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+                    stmt_timings.append({'startLine': s_line, 'endLine': e_line, 'durationMs': dt_ms, 'status': 'error'})
+                    raise
                 if val is not None:
                     ns['_'] = val
                     result_text = _extract_rich(val, collector)
@@ -1493,6 +1589,7 @@ def _run_code(code, params=None, profile=False):
             _load_image_file_into_collector(saved_path, collector)
     except Exception:
         ok = False
+        error_line = _extract_cell_error_line(sys.exc_info()[2])
         err_text = traceback.format_exc(limit=12)[-8000:]
     finally:
         if collector['form_fields']:
@@ -1519,6 +1616,12 @@ def _run_code(code, params=None, profile=False):
         'variables': _collect_vars(ns),
         'error': err_text,
         'profile': {key: measured[key] for key in ('phaseMs', 'codeCpuMs', 'hotspots')} if measured is not None else None,
+        'telemetry': {
+            'statementTimings': stmt_timings[:120],
+            'varSnapshots': _collect_var_snapshots(ns),
+            'errorLine': error_line,
+            'hotspots': measured['hotspots'] if measured is not None else [],
+        },
     }
 
 for raw in sys.stdin:
@@ -2270,6 +2373,7 @@ async fn send_kernel_request(
             .map(|s| s.to_string()),
         duration_ms: start.elapsed().as_millis() as u64,
         profile: parsed.get("profile").filter(|value| value.is_object()).cloned(),
+        telemetry: parsed.get("telemetry").filter(|value| value.is_object()).cloned(),
     })
 }
 
@@ -2411,6 +2515,7 @@ pub async fn python_kernel_reset(
         error: None,
         duration_ms: 0,
         profile: None,
+        telemetry: None,
     })
 }
 

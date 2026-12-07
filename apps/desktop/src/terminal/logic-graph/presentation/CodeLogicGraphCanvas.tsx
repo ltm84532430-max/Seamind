@@ -12,14 +12,23 @@ import {
 import {
   CODE_LOGIC_EDGE_META,
   CODE_LOGIC_NODE_META,
+  type CodeLogicAnchorCellInput,
   type CodeLogicEdge,
   type CodeLogicGraphDocument,
   type CodeLogicGroup,
   type CodeLogicNode,
   type CodeLogicNodeDriftStatus,
   type CodeLogicNodeKind,
+  type CodeLogicViewMode,
   type CodeLogicViewport,
 } from '../domain/types';
+import {
+  computeBlastRadius,
+  foldCollapsedGroups,
+  projectLogicGraphView,
+} from '../algorithms/cpg-view-projector';
+import { applyRuntimeTelemetryToGraph } from '../algorithms/cpg-runtime-overlay';
+import { layoutLogicGraphWithElk } from '../algorithms/elk-layout-adapter';
 import {
   computeLineageSubgraph,
   routeAllLogicEdges,
@@ -32,6 +41,7 @@ import {
   computeLogicGraphWorldBounds,
   estimateRenderedNodeHeight,
 } from '../algorithms/sugiyama-layout';
+import { CodeLogicInspectorDrawer } from './CodeLogicInspectorDrawer';
 import { CodeLogicNodeCard } from './CodeLogicNodeCard';
 
 /* ==========================================================================
@@ -46,6 +56,10 @@ import { CodeLogicNodeCard } from './CodeLogicNodeCard';
 
 export interface CodeLogicGraphCanvasProps {
   doc: CodeLogicGraphDocument;
+  cells?: readonly CodeLogicAnchorCellInput[];
+  viewMode?: CodeLogicViewMode;
+  showMinimap?: boolean;
+  showEdgeLabels?: boolean;
   nodeDriftById: Record<string, CodeLogicNodeDriftStatus>;
   selectedNodeId: string | null;
   cursorCellId: string | null;
@@ -57,6 +71,8 @@ export interface CodeLogicGraphCanvasProps {
   onLocateNode: (node: CodeLogicNode, focusEditor: boolean) => void;
   onHoverNode?: (node: CodeLogicNode | null) => void;
   onLocateGroup?: (group: CodeLogicGroup, groupNodes: CodeLogicNode[]) => void;
+  onToggleGroupCollapse?: (groupId: string) => void;
+  onToggleAllGroupsCollapsed?: (collapse: boolean) => void;
   onClearLocate?: () => void;
   onCommitNodePosition: (nodeId: string, x: number, y: number) => void;
   onAutoLayout: () => void;
@@ -72,6 +88,8 @@ interface CodeLogicEdgeLayerProps {
   lineage: LineageSubgraph | null;
   selectedEdgeId: string | null;
   filterMatches: ReadonlySet<string> | null;
+  showEdgeLabels: boolean;
+  runtimeViewActive: boolean;
   onSelectEdge: (edge: CodeLogicEdge) => void;
 }
 
@@ -82,6 +100,8 @@ const CodeLogicEdgeLayer = memo(function CodeLogicEdgeLayer({
   lineage,
   selectedEdgeId,
   filterMatches,
+  showEdgeLabels,
+  runtimeViewActive,
   onSelectEdge,
 }: CodeLogicEdgeLayerProps) {
   return (
@@ -115,7 +135,12 @@ const CodeLogicEdgeLayer = memo(function CodeLogicEdgeLayer({
             !filterMatches.has(r.edge.sourceNodeId) &&
             !filterMatches.has(r.edge.targetNodeId)),
         );
-        const labelText = r.edge.label ? r.edge.label.slice(0, 22) : '';
+        const rawLabel =
+          runtimeViewActive && r.edge.rowTransition
+            ? r.edge.rowTransition
+            : r.edge.label;
+        const labelText =
+          showEdgeLabels && rawLabel ? rawLabel.slice(0, 24) : '';
         const labelW = Math.max(40, labelText.length * 6.4 + 12);
         return (
           <g
@@ -182,6 +207,10 @@ const CodeLogicEdgeLayer = memo(function CodeLogicEdgeLayer({
 
 export function CodeLogicGraphCanvas({
   doc,
+  cells = [],
+  viewMode = 'all',
+  showMinimap = true,
+  showEdgeLabels = true,
   nodeDriftById,
   selectedNodeId,
   cursorCellId,
@@ -193,6 +222,8 @@ export function CodeLogicGraphCanvas({
   onLocateNode,
   onHoverNode,
   onLocateGroup,
+  onToggleGroupCollapse,
+  onToggleAllGroupsCollapsed,
   onClearLocate,
   onCommitNodePosition,
   onAutoLayout,
@@ -205,6 +236,7 @@ export function CodeLogicGraphCanvas({
   const viewportRef = useRef<CodeLogicViewport>({ ...doc.viewport });
   const [selectedEdge, setSelectedEdge] = useState<CodeLogicEdge | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [inspectorDismissed, setInspectorDismissed] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [draggingNode, setDraggingNode] = useState<{
     id: string;
@@ -212,6 +244,88 @@ export function CodeLogicGraphCanvas({
     y: number;
   } | null>(null);
   const [isPanning, setIsPanning] = useState(false);
+  const [elkProjectedState, setElkProjectedState] = useState<{
+    key: string;
+    doc: CodeLogicGraphDocument;
+  } | null>(null);
+
+  // Apply P2 runtime telemetry overlay -> view projection -> phase folding -> parallel edge coalescing
+  const runtimeEnrichedDoc = useMemo(
+    () => applyRuntimeTelemetryToGraph(doc, cells),
+    [cells, doc],
+  );
+
+  const projectedBaseDoc = useMemo(() => {
+    const viewDoc = projectLogicGraphView(runtimeEnrichedDoc, viewMode);
+    return foldCollapsedGroups(viewDoc);
+  }, [runtimeEnrichedDoc, viewMode]);
+
+  const projectionKey = useMemo(() => {
+    const grpKey = doc.groups
+      .map((g) => `${g.id}:${g.collapsed ? 1 : 0}`)
+      .join(',');
+    return `${doc.ownerId}:${doc.scope}:${doc.scopeGroupId ?? ''}:${doc.scopeCellId ?? ''}:${doc.updatedAt}:${doc.direction}:${viewMode}:${grpKey}:${projectedBaseDoc.nodes.length}:${projectedBaseDoc.edges.length}`;
+  }, [
+    doc.direction,
+    doc.groups,
+    doc.ownerId,
+    doc.scope,
+    doc.scopeCellId,
+    doc.scopeGroupId,
+    doc.updatedAt,
+    projectedBaseDoc.edges.length,
+    projectedBaseDoc.nodes.length,
+    viewMode,
+  ]);
+
+  // Run ELK.js compound obstacle-avoiding layout asynchronously in Web Worker
+  // whenever projection/folding/direction changes or legacy Sugiyama graph opens
+  const needsElkPass = useMemo(() => {
+    const hasCollapsed = doc.groups.some((g) => g.collapsed);
+    const hasPinned = projectedBaseDoc.nodes.some((n) => n.pinnedPosition);
+    if (hasPinned && !hasCollapsed && viewMode === 'all') return false;
+    return (
+      doc.layoutEngine !== 'elk-layered' ||
+      hasCollapsed ||
+      viewMode !== 'all' ||
+      projectedBaseDoc.edges.some((e) => !e.routedPoints)
+    );
+  }, [
+    doc.groups,
+    doc.layoutEngine,
+    projectedBaseDoc.edges,
+    projectedBaseDoc.nodes,
+    viewMode,
+  ]);
+
+  useEffect(() => {
+    if (!needsElkPass || projectedBaseDoc.nodes.length === 0) return;
+    let cancelled = false;
+    void layoutLogicGraphWithElk(projectedBaseDoc, {
+      direction: projectedBaseDoc.direction,
+      preservePinned: false,
+      foldCollapsed: false,
+    }).then((laidOut) => {
+      if (!cancelled) {
+        setElkProjectedState({ key: projectionKey, doc: laidOut });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsElkPass, projectedBaseDoc, projectionKey]);
+
+  const activeDoc =
+    elkProjectedState && elkProjectedState.key === projectionKey
+      ? elkProjectedState.doc
+      : projectedBaseDoc;
+
+  // Reset inspector dismissed state when user clicks a new node or edge
+  useEffect(() => {
+    if (selectedNodeId || selectedEdge) {
+      setInspectorDismissed(false);
+    }
+  }, [selectedNodeId, selectedEdge]);
 
   const rafTransformIdRef = useRef<number | null>(null);
   const pendingNodeDragPosRef = useRef<{
@@ -240,13 +354,18 @@ export function CodeLogicGraphCanvas({
     moved: boolean;
   } | null>(null);
 
-  /** Direct DOM transform application — zero React reconciliation during 60fps pan/zoom */
+  /** Direct DOM transform + 3-level Semantic Zoom LOD — zero React reconciliation during 60fps pan/zoom */
   const flushViewportToDom = useCallback(() => {
     rafTransformIdRef.current = null;
     const vp = viewportRef.current;
     const stage = worldStageRef.current;
     if (stage) {
       stage.style.transform = `translate3d(${vp.x}px, ${vp.y}px, 0) scale(${vp.zoom})`;
+      const lod =
+        vp.zoom < 0.5 ? 'macro' : vp.zoom < 0.82 ? 'standard' : 'detail';
+      if (stage.dataset.lod !== lod) {
+        stage.dataset.lod = lod;
+      }
     }
     if (zoomTextRef.current) {
       zoomTextRef.current.textContent = `${Math.round(vp.zoom * 100)}%`;
@@ -301,12 +420,16 @@ export function CodeLogicGraphCanvas({
     };
   }, []);
 
-  // Re-fit when switching file/group/cell scope or layout direction
-  const graphIdentity = `${doc.ownerId}:${doc.scope}:${doc.scopeGroupId ?? ''}:${doc.scopeCellId ?? ''}:${doc.direction}:${doc.generator}:${doc.nodes.length}`;
+  // Re-fit when switching file/group/cell scope, layout direction, view, collapse, or ELK result
+  const elkReadyTag =
+    elkProjectedState && elkProjectedState.key === projectionKey
+      ? 'elk'
+      : 'base';
+  const graphIdentity = `${projectionKey}:${elkReadyTag}`;
   useEffect(() => {
-    const raf = window.requestAnimationFrame(() => fitToContainer(doc));
+    const raf = window.requestAnimationFrame(() => fitToContainer(activeDoc));
     return () => window.cancelAnimationFrame(raf);
-  }, [graphIdentity, fitToContainer]);
+  }, [activeDoc, graphIdentity, fitToContainer]);
 
   // Keep minimap viewport rectangle synchronized when dock is resized
   useEffect(() => {
@@ -318,28 +441,34 @@ export function CodeLogicGraphCanvas({
   }, [scheduleViewportDomSync]);
 
   const effectiveNodes = useMemo(() => {
-    return doc.nodes.map((n) => {
+    return activeDoc.nodes.map((n) => {
       const safeH = estimateRenderedNodeHeight(n);
       if (draggingNode && n.id === draggingNode.id) {
         return { ...n, x: draggingNode.x, y: draggingNode.y, height: safeH };
       }
       return safeH !== n.height ? { ...n, height: safeH } : n;
     });
-  }, [doc.nodes, draggingNode]);
+  }, [activeDoc.nodes, draggingNode]);
 
   const effectiveGroups = useMemo(
-    () => computeGroupBounds(doc.groups, effectiveNodes),
-    [doc.groups, effectiveNodes],
+    () =>
+      draggingNode
+        ? computeGroupBounds(activeDoc.groups, effectiveNodes)
+        : activeDoc.groups.every((g) => g.bounds)
+          ? activeDoc.groups
+          : computeGroupBounds(activeDoc.groups, effectiveNodes),
+    [activeDoc.groups, draggingNode, effectiveNodes],
   );
 
   const effectiveDoc = useMemo(
-    () => ({ ...doc, nodes: effectiveNodes, groups: effectiveGroups }),
-    [doc, effectiveGroups, effectiveNodes],
+    () => ({ ...activeDoc, nodes: effectiveNodes, groups: effectiveGroups }),
+    [activeDoc, effectiveGroups, effectiveNodes],
   );
 
   const routedEdges = useMemo(
-    () => routeAllLogicEdges(effectiveNodes, doc.edges, doc.direction),
-    [doc.direction, doc.edges, effectiveNodes],
+    () =>
+      routeAllLogicEdges(effectiveNodes, activeDoc.edges, activeDoc.direction),
+    [activeDoc.direction, activeDoc.edges, effectiveNodes],
   );
 
   const worldBounds = useMemo(
@@ -365,8 +494,18 @@ export function CodeLogicGraphCanvas({
 
   const lineage = useMemo(
     () =>
-      selectedNodeId ? computeLineageSubgraph(selectedNodeId, doc.edges) : null,
-    [doc.edges, selectedNodeId],
+      selectedNodeId && effectiveNodes.some((n) => n.id === selectedNodeId)
+        ? computeLineageSubgraph(selectedNodeId, activeDoc.edges)
+        : null,
+    [activeDoc.edges, effectiveNodes, selectedNodeId],
+  );
+
+  const blastRadius = useMemo(
+    () =>
+      selectedNodeId && effectiveNodes.some((n) => n.id === selectedNodeId)
+        ? computeBlastRadius(selectedNodeId, effectiveNodes, activeDoc.edges)
+        : null,
+    [activeDoc.edges, effectiveNodes, selectedNodeId],
   );
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -395,7 +534,7 @@ export function CodeLogicGraphCanvas({
     const inM = new Map<string, CodeLogicEdge[]>();
     const outM = new Map<string, CodeLogicEdge[]>();
     const grpM = new Map<string, CodeLogicNode[]>();
-    for (const e of doc.edges) {
+    for (const e of activeDoc.edges) {
       let iArr = inM.get(e.targetNodeId);
       if (!iArr) {
         iArr = [];
@@ -419,7 +558,7 @@ export function CodeLogicGraphCanvas({
       gArr.push(n);
     }
     return { inEdgeMap: inM, outEdgeMap: outM, nodesByGroupId: grpM };
-  }, [doc.edges, effectiveNodes]);
+  }, [activeDoc.edges, effectiveNodes]);
 
   // Auto-pan gently when cursor-follow highlights an off-screen node
   useEffect(() => {
@@ -496,7 +635,7 @@ export function CodeLogicGraphCanvas({
     if (event.button !== 0) return;
     if (
       (event.target as HTMLElement).closest(
-        '.lg-node-card, .lg-group-header, .lg-hud-bar, .lg-minimap, .lg-edge-popover',
+        '.lg-node-card, .lg-group-header, .lg-group-collapse-btn, .lg-hud-bar, .lg-minimap, .lg-edge-popover, .lg-inspector-drawer',
       )
     ) {
       return;
@@ -692,7 +831,7 @@ export function CodeLogicGraphCanvas({
           transform: `translate3d(${viewportRef.current.x}px, ${viewportRef.current.y}px, 0) scale(${viewportRef.current.zoom})`,
         }}
       >
-        {/* Swimlane Group Containers (clickable header locates whole partition code with glow frame) */}
+        {/* Swimlane Group Containers (clickable header locates partition; collapse button folds into super-node) */}
         {effectiveGroups.map((group) => {
           if (!group.bounds) return null;
           const b = group.bounds;
@@ -709,32 +848,48 @@ export function CodeLogicGraphCanvas({
                 borderColor: group.color,
               }}
             >
-              <button
-                type="button"
-                className="lg-group-header"
-                title="点击定位并框选高亮该分区全部代码"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedEdge(null);
-                  onSelectNode(null);
-                  setSelectedGroupId(group.id);
-                  if (onLocateGroup && gNodes.length > 0) {
-                    onLocateGroup(group, gNodes);
-                  }
-                }}
-              >
-                <span
-                  className="lg-group-bar"
-                  style={{ backgroundColor: group.color }}
-                  aria-hidden="true"
-                />
-                <strong className="lg-group-title">{group.title}</strong>
-                {group.subtitle && (
-                  <span className="lg-group-sub">{group.subtitle}</span>
+              <div className="lg-group-header-row">
+                <button
+                  type="button"
+                  className="lg-group-header"
+                  title="点击定位并框选高亮该分区全部代码"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedEdge(null);
+                    onSelectNode(null);
+                    setSelectedGroupId(group.id);
+                    if (onLocateGroup && gNodes.length > 0) {
+                      onLocateGroup(group, gNodes);
+                    }
+                  }}
+                >
+                  <span
+                    className="lg-group-bar"
+                    style={{ backgroundColor: group.color }}
+                    aria-hidden="true"
+                  />
+                  <strong className="lg-group-title">{group.title}</strong>
+                  {group.subtitle && (
+                    <span className="lg-group-sub">{group.subtitle}</span>
+                  )}
+                  <span className="lg-group-locate-hint">定位源码 ↗</span>
+                </button>
+                {onToggleGroupCollapse && gNodes.length >= 2 && (
+                  <button
+                    type="button"
+                    className="lg-group-collapse-btn"
+                    title="折叠此阶段为单张复合卡片（自动重排）"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleGroupCollapse(group.id);
+                    }}
+                  >
+                    ▾ 收起
+                  </button>
                 )}
-                <span className="lg-group-locate-hint">定位源码 ↗</span>
-              </button>
+              </div>
             </div>
           );
         })}
@@ -747,7 +902,12 @@ export function CodeLogicGraphCanvas({
           lineage={lineage}
           selectedEdgeId={selectedEdge?.id ?? null}
           filterMatches={filterMatches}
-          onSelectEdge={setSelectedEdge}
+          showEdgeLabels={showEdgeLabels}
+          runtimeViewActive={viewMode === 'runtime_trace'}
+          onSelectEdge={(edge) => {
+            onSelectNode(null);
+            setSelectedEdge(edge);
+          }}
         />
 
         {/* Crisp HTML Semantic Node Cards */}
@@ -761,6 +921,10 @@ export function CodeLogicGraphCanvas({
                 : lineage.downstreamNodeIds.has(node.id)
                   ? 'downstream'
                   : 'none';
+          const blastHop =
+            blastRadius && lineageRole === 'downstream'
+              ? (blastRadius.downstreamByHop.get(node.id) ?? null)
+              : null;
           const dimmedByLineage = Boolean(
             lineage && !lineage.highlightedNodeIds.has(node.id),
           );
@@ -774,6 +938,8 @@ export function CodeLogicGraphCanvas({
               selected={selectedNodeId === node.id}
               dimmed={dimmedByLineage || dimmedByFilter}
               lineageRole={lineageRole}
+              blastHop={blastHop}
+              runtimeViewActive={viewMode === 'runtime_trace'}
               cursorActive={cursorMatchedNodeId === node.id}
               driftStatus={nodeDriftById[node.id] ?? 'synced'}
               expanded={Boolean(expandedIds[node.id])}
@@ -781,54 +947,35 @@ export function CodeLogicGraphCanvas({
               onSelectAndLocate={handleSelectAndLocate}
               onHoverNode={onHoverNode}
               onToggleExpand={handleToggleExpand}
+              onExpandCollapsedGroup={onToggleGroupCollapse}
             />
           );
         })}
       </div>
 
-      {/* Edge Contract Micro-Inspector */}
-      {selectedEdge && (
-        <div className="lg-edge-popover" role="status">
-          <div className="lg-edge-pop-head">
-            <strong>{CODE_LOGIC_EDGE_META[selectedEdge.kind].label}</strong>
-            {selectedEdge.label && <code>{selectedEdge.label}</code>}
-            <button
-              type="button"
-              className="lg-edge-pop-close"
-              onClick={() => setSelectedEdge(null)}
-              aria-label="关闭关系详情"
-            >
-              ×
-            </button>
-          </div>
-          <div className="lg-edge-pop-body">
-            {selectedEdge.contractNote ||
-              `${nodeById.get(selectedEdge.sourceNodeId)?.title ?? ''} → ${nodeById.get(selectedEdge.targetNodeId)?.title ?? ''}`}
-          </div>
-          <div className="lg-edge-pop-actions">
-            <button
-              type="button"
-              onClick={() => {
-                const src = nodeById.get(selectedEdge.sourceNodeId);
-                if (src) handleSelectAndLocate(src, false);
-              }}
-            >
-              跳上游源码
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const dst = nodeById.get(selectedEdge.targetNodeId);
-                if (dst) handleSelectAndLocate(dst, false);
-              }}
-            >
-              跳下游源码
-            </button>
-          </div>
-        </div>
+      {/* Institutional Right-Hand Node & Edge Inspector Drawer */}
+      {!inspectorDismissed && (
+        <CodeLogicInspectorDrawer
+          selectedNode={
+            selectedNodeId ? (nodeById.get(selectedNodeId) ?? null) : null
+          }
+          selectedEdge={selectedEdge}
+          blastRadius={blastRadius}
+          nodesById={nodeById}
+          cells={cells}
+          onClose={() => {
+            setInspectorDismissed(true);
+            if (selectedEdge) setSelectedEdge(null);
+          }}
+          onJumpNode={(target, focus) => {
+            setSelectedEdge(null);
+            handleSelectAndLocate(target, focus);
+          }}
+          onExpandCollapsedGroup={onToggleGroupCollapse}
+        />
       )}
 
-      {/* Institutional Bottom-Left Zoom & Fit HUD */}
+      {/* Institutional Bottom-Left Zoom, Fit & Phase Folding HUD */}
       <div className="lg-hud-bar">
         <button
           type="button"
@@ -861,11 +1008,27 @@ export function CodeLogicGraphCanvas({
         <button
           type="button"
           className="lg-hud-btn"
-          title="按层级自动整理节点位置"
+          title="用 ELK 避障引擎重新整理布局"
           onClick={onAutoLayout}
         >
           排版
         </button>
+        {onToggleAllGroupsCollapsed && doc.groups.length >= 2 && (
+          <button
+            type="button"
+            className="lg-hud-btn"
+            title={
+              doc.groups.some((g) => g.collapsed)
+                ? '展开所有已折叠阶段'
+                : '折叠所有复合阶段为宏观总览'
+            }
+            onClick={() =>
+              onToggleAllGroupsCollapsed(!doc.groups.some((g) => g.collapsed))
+            }
+          >
+            {doc.groups.some((g) => g.collapsed) ? '展开阶段' : '折叠阶段'}
+          </button>
+        )}
         {(selectedNodeId || selectedGroupId) && (
           <button
             type="button"
@@ -882,8 +1045,8 @@ export function CodeLogicGraphCanvas({
         )}
       </div>
 
-      {/* Bottom-Right Interactive Minimap (shown only when graph is large enough to pan) */}
-      {effectiveNodes.length >= 6 && (
+      {/* Bottom-Right Interactive Minimap (shown when enabled & graph is large enough to pan) */}
+      {showMinimap && effectiveNodes.length >= 6 && (
         <div
           className="lg-minimap"
           title="点击小地图快速定位画布视角"

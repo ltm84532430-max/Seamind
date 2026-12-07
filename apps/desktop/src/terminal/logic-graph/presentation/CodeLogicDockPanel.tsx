@@ -3,18 +3,20 @@ import type { Theme } from '../../../app/app-storage';
 import type { ProviderSettings } from '../../../app/app-storage';
 import {
   CODE_LOGIC_NODE_META,
+  CODE_LOGIC_VIEW_META,
   type CodeLogicGroup,
   type CodeLogicHostSlot,
   type CodeLogicNode,
   type CodeLogicNodeKind,
+  type CodeLogicViewMode,
 } from '../domain/types';
 import { auditGraphDrift, splitSourceLines } from '../domain/anchor-guard';
+import { applyRuntimeTelemetryToGraph } from '../algorithms/cpg-runtime-overlay';
+import { getAvailableViewStats } from '../algorithms/cpg-view-projector';
+import { layoutLogicGraphWithElk } from '../algorithms/elk-layout-adapter';
 import { exportLogicGraphImage } from '../algorithms/export-renderer';
-import { buildStaticCodeLogicGraph } from '../algorithms/static-analyzer';
-import {
-  computeGroupBounds,
-  layoutLogicGraph,
-} from '../algorithms/sugiyama-layout';
+import { computeGroupBounds } from '../algorithms/sugiyama-layout';
+import { analyzeCodeLogicGraphAsync } from '../application/cpg-backend-bridge';
 import { synthesizeLogicGraphWithAgent } from '../application/agent-graph-synthesizer';
 import {
   clearLocateCodeAnchor,
@@ -83,12 +85,24 @@ function IconFilter() {
   );
 }
 
-function IconMoreDots() {
+function IconSettingsGear() {
   return (
-    <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
-      <circle cx="3" cy="7" r="1.15" fill="currentColor" />
-      <circle cx="7" cy="7" r="1.15" fill="currentColor" />
-      <circle cx="11" cy="7" r="1.15" fill="currentColor" />
+    <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
+      <circle
+        cx="7"
+        cy="7"
+        r="2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+      />
+      <path
+        d="M7 1.8v1.4M7 10.8v1.4M1.8 7h1.4M10.8 7h1.4M3.3 3.3l1 1M9.7 9.7l1 1M10.7 3.3l-1 1M4.3 9.7l-1 1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -275,10 +289,14 @@ export function CodeLogicDockPanel({
   const [kindFilter, setKindFilter] = useState<CodeLogicNodeKind | 'all'>(
     'all',
   );
+  const [activeView, setActiveView] = useState<CodeLogicViewMode>('all');
   const [filterOpen, setFilterOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [cursorFollow, setCursorFollow] = useState(true);
+  const [showMinimap, setShowMinimap] = useState(true);
+  const [showEdgeLabels, setShowEdgeLabels] = useState(true);
   const [aiBusy, setAiBusy] = useState(false);
+  const [staticBusy, setStaticBusy] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
@@ -331,6 +349,15 @@ export function CodeLogicDockPanel({
 
   const doc = driftAudit?.healedGraph ?? null;
   const hasGraph = Boolean(doc && doc.nodes.length > 0);
+  const runtimeEnrichedDoc = useMemo(
+    () => (doc ? applyRuntimeTelemetryToGraph(doc, dock.cells) : null),
+    [doc, dock.cells],
+  );
+  const viewStats = useMemo(
+    () =>
+      runtimeEnrichedDoc ? getAvailableViewStats(runtimeEnrichedDoc) : null,
+    [runtimeEnrichedDoc],
+  );
 
   // Scoped cell & line telemetry for the institutional empty blueprint launchpad
   const scopeStats = useMemo(() => {
@@ -372,40 +399,44 @@ export function CodeLogicDockPanel({
     searchQuery.trim().length > 0 || activeKindFilter !== 'all';
 
   const handleRebuildStatic = useCallback(
-    (nextScope?: 'file' | 'group' | 'cell') => {
-      if (!dock.ownerKey || dock.cells.length === 0) return;
+    async (nextScope?: 'file' | 'group' | 'cell') => {
+      if (!dock.ownerKey || dock.cells.length === 0 || staticBusy) return;
       const scope = nextScope ?? dock.scope;
-      const rebuilt = buildStaticCodeLogicGraph({
-        ownerKind: dock.ownerKind,
-        ownerId: dock.ownerId,
-        title: dock.title || '代码文件',
-        cells: dock.cells,
-        scope,
-        scopeGroupId: scope === 'group' ? dock.scopeGroupId : null,
-        scopeCellId: scope === 'cell' ? dock.scopeCellId : null,
-        direction: doc?.direction ?? 'TB',
-      });
-      if (rebuilt.nodes.length === 0) {
-        setExportNotice('当前代码仅含导入/配置或为空，无可绘制的执行节点');
-        window.setTimeout(() => setExportNotice(null), 2400);
-        return;
-      }
-      if (!dock.open) {
-        openLogicGraphDock({
+      setStaticBusy(true);
+      try {
+        const rebuilt = await analyzeCodeLogicGraphAsync({
           ownerKind: dock.ownerKind,
           ownerId: dock.ownerId,
-          tabId: dock.tabId,
           title: dock.title || '代码文件',
           cells: dock.cells,
           scope,
           scopeGroupId: scope === 'group' ? dock.scopeGroupId : null,
           scopeCellId: scope === 'cell' ? dock.scopeCellId : null,
-          forceStaticRebuild: true,
+          direction: doc?.direction ?? 'LR',
         });
-      } else {
+        if (rebuilt.nodes.length === 0) {
+          setExportNotice('当前代码仅含导入/配置或为空，无可绘制的执行节点');
+          window.setTimeout(() => setExportNotice(null), 2400);
+          return;
+        }
         saveLogicGraph(rebuilt);
+        if (!dock.open) {
+          openLogicGraphDock({
+            ownerKind: dock.ownerKind,
+            ownerId: dock.ownerId,
+            tabId: dock.tabId,
+            title: dock.title || '代码文件',
+            cells: dock.cells,
+            scope,
+            scopeGroupId: scope === 'group' ? dock.scopeGroupId : null,
+            scopeCellId: scope === 'cell' ? dock.scopeCellId : null,
+          });
+        }
+        setActiveView('all');
+        setAiError(null);
+      } finally {
+        setStaticBusy(false);
       }
-      setAiError(null);
     },
     [
       doc?.direction,
@@ -419,6 +450,7 @@ export function CodeLogicDockPanel({
       dock.scopeGroupId,
       dock.tabId,
       dock.title,
+      staticBusy,
     ],
   );
 
@@ -471,24 +503,56 @@ export function CodeLogicDockPanel({
     provider?.model,
   ]);
 
-  const handleToggleDirection = useCallback(() => {
+  const handleToggleDirection = useCallback(async () => {
     if (!doc) return;
     const nextDir = doc.direction === 'TB' ? 'LR' : 'TB';
-    const nextDoc = layoutLogicGraph(doc, {
+    const nextDoc = await layoutLogicGraphWithElk(doc, {
       direction: nextDir,
       preservePinned: false,
+      foldCollapsed: false,
     });
     saveLogicGraph(nextDoc);
   }, [doc]);
 
-  const handleAutoLayout = useCallback(() => {
+  const handleAutoLayout = useCallback(async () => {
     if (!doc) return;
-    const nextDoc = layoutLogicGraph(doc, {
+    const nextDoc = await layoutLogicGraphWithElk(doc, {
       direction: doc.direction,
       preservePinned: false,
+      foldCollapsed: false,
     });
     saveLogicGraph(nextDoc);
   }, [doc]);
+
+  const handleToggleGroupCollapse = useCallback(
+    (groupId: string) => {
+      if (!doc) return;
+      const nextGroups = doc.groups.map((g) =>
+        g.id === groupId
+          ? { ...g, collapsed: !g.collapsed, autoCollapsed: false }
+          : g,
+      );
+      saveLogicGraph({ ...doc, groups: nextGroups });
+    },
+    [doc],
+  );
+
+  const handleToggleAllGroupsCollapsed = useCallback(
+    (collapse: boolean) => {
+      if (!doc) return;
+      const counts = new Map<string, number>();
+      for (const n of doc.nodes) {
+        if (n.groupId) counts.set(n.groupId, (counts.get(n.groupId) ?? 0) + 1);
+      }
+      const nextGroups = doc.groups.map((g) =>
+        (counts.get(g.id) ?? 0) >= 2
+          ? { ...g, collapsed: collapse, autoCollapsed: false }
+          : g,
+      );
+      saveLogicGraph({ ...doc, groups: nextGroups });
+    },
+    [doc],
+  );
 
   const handleCommitNodePosition = useCallback(
     (nodeId: string, x: number, y: number) => {
@@ -598,11 +662,15 @@ export function CodeLogicDockPanel({
   }, [dock.ownerKey]);
 
   const handleExport = useCallback(
-    async (format: 'png' | 'svg') => {
+    async (format: 'png' | 'svg' | 'mermaid') => {
       if (!doc) return;
       try {
         await exportLogicGraphImage(doc, format, theme);
-        setExportNotice(`已导出高清 ${format.toUpperCase()}`);
+        setExportNotice(
+          format === 'mermaid'
+            ? '已导出 Mermaid (.mmd)'
+            : `已导出高清 ${format.toUpperCase()}`,
+        );
         window.setTimeout(() => setExportNotice(null), 1800);
       } catch {
         setExportNotice('导出失败');
@@ -674,7 +742,7 @@ export function CodeLogicDockPanel({
               type="button"
               className="lg-drift-pill"
               title={driftTooltip}
-              onClick={() => handleRebuildStatic()}
+              onClick={() => void handleRebuildStatic()}
             >
               <IconSync />
               <span>同步变更</span>
@@ -725,43 +793,49 @@ export function CodeLogicDockPanel({
               <button
                 type="button"
                 className={`lg-tool-btn is-icon${moreMenuOpen ? ' is-active' : ''}`}
-                title="更多操作（AST 静态刷新、排版方向、导出、删除）"
-                aria-label="更多逻辑图操作"
-                aria-haspopup="menu"
+                title="逻辑图设置（排版方向、显示偏好、重绘、导出与清理）"
+                aria-label="逻辑图设置"
+                aria-haspopup="dialog"
                 aria-expanded={moreMenuOpen}
                 onClick={() => setMoreMenuOpen((v) => !v)}
               >
-                <IconMoreDots />
+                <IconSettingsGear />
               </button>
 
               {moreMenuOpen && (
-                <div className="lg-more-menu" role="menu">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="lg-menu-item"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      handleRebuildStatic();
-                    }}
-                  >
-                    <span>AST 静态重绘</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="lg-menu-item"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      handleToggleDirection();
-                    }}
-                  >
-                    <span>
-                      排版方向：
-                      {doc?.direction === 'LR' ? '横向 LR' : '纵向 TB'}
-                    </span>
-                    <span className="lg-menu-hint">切换</span>
-                  </button>
+                <div
+                  className="lg-more-menu lg-settings-popover"
+                  role="dialog"
+                  aria-label="代码逻辑图设置"
+                >
+                  <div className="lg-settings-head">排版与显示</div>
+                  <div className="lg-settings-row">
+                    <span>布局方向</span>
+                    <div className="lg-settings-seg">
+                      <button
+                        type="button"
+                        className={doc?.direction === 'LR' ? 'is-active' : ''}
+                        onClick={() => {
+                          if (doc?.direction !== 'LR') {
+                            void handleToggleDirection();
+                          }
+                        }}
+                      >
+                        横向 LR
+                      </button>
+                      <button
+                        type="button"
+                        className={doc?.direction === 'TB' ? 'is-active' : ''}
+                        onClick={() => {
+                          if (doc?.direction !== 'TB') {
+                            void handleToggleDirection();
+                          }
+                        }}
+                      >
+                        纵向 TB
+                      </button>
+                    </div>
+                  </div>
                   <button
                     type="button"
                     role="menuitemcheckbox"
@@ -771,31 +845,46 @@ export function CodeLogicDockPanel({
                   >
                     <span>光标跟随定位</span>
                     <span className="lg-menu-check">
-                      {cursorFollow ? '✓' : ''}
+                      {cursorFollow ? '开' : '关'}
                     </span>
                   </button>
-                  <div className="lg-menu-sep" role="separator" />
                   <button
                     type="button"
-                    role="menuitem"
+                    role="menuitemcheckbox"
+                    aria-checked={showMinimap}
                     className="lg-menu-item"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      void handleExport('png');
-                    }}
+                    onClick={() => setShowMinimap((v) => !v)}
                   >
-                    <span>导出高清 PNG</span>
+                    <span>显示右下角小地图</span>
+                    <span className="lg-menu-check">
+                      {showMinimap ? '开' : '关'}
+                    </span>
                   </button>
                   <button
                     type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={showEdgeLabels}
+                    className="lg-menu-item"
+                    onClick={() => setShowEdgeLabels((v) => !v)}
+                  >
+                    <span>显示链路变量标签</span>
+                    <span className="lg-menu-check">
+                      {showEdgeLabels ? '开' : '关'}
+                    </span>
+                  </button>
+
+                  <div className="lg-menu-sep" role="separator" />
+                  <div className="lg-settings-head">图谱维护与导出</div>
+                  <button
+                    type="button"
                     role="menuitem"
                     className="lg-menu-item"
                     onClick={() => {
                       setMoreMenuOpen(false);
-                      void handleExport('svg');
+                      void handleRebuildStatic();
                     }}
                   >
-                    <span>导出矢量 SVG</span>
+                    <span>CPG 静态重绘</span>
                   </button>
                   <button
                     type="button"
@@ -810,6 +899,38 @@ export function CodeLogicDockPanel({
                       {dock.maximized ? '还原停靠尺寸' : '全屏放大全览'}
                     </span>
                   </button>
+                  <div className="lg-export-grid">
+                    <button
+                      type="button"
+                      className="lg-export-chip"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        void handleExport('png');
+                      }}
+                    >
+                      PNG
+                    </button>
+                    <button
+                      type="button"
+                      className="lg-export-chip"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        void handleExport('svg');
+                      }}
+                    >
+                      SVG
+                    </button>
+                    <button
+                      type="button"
+                      className="lg-export-chip"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        void handleExport('mermaid');
+                      }}
+                    >
+                      Mermaid
+                    </button>
+                  </div>
                   <div className="lg-menu-sep" role="separator" />
                   <button
                     type="button"
@@ -840,6 +961,43 @@ export function CodeLogicDockPanel({
           )}
         </div>
       </header>
+
+      {/* CPG v2 Multi-View Projection Bar (clean responsive 5-view strip, zero right-edge clipping) */}
+      {hasGraph && doc && viewStats && (
+        <div
+          className="lg-view-bar"
+          role="tablist"
+          aria-label="代码逻辑多视图投影"
+        >
+          {(
+            [
+              'all',
+              'dataflow',
+              'control_flow',
+              'call_graph',
+              'runtime_trace',
+            ] as const
+          ).map((mode) => {
+            const count = viewStats[mode];
+            if (mode !== 'all' && count === 0) return null;
+            const meta = CODE_LOGIC_VIEW_META[mode];
+            return (
+              <button
+                key={mode}
+                type="button"
+                role="tab"
+                aria-selected={activeView === mode}
+                title={meta.description}
+                className={`lg-view-tab${activeView === mode ? ' is-active' : ''}${mode === 'runtime_trace' ? ' is-runtime-tab' : ''}`}
+                onClick={() => setActiveView(mode)}
+              >
+                <span>{meta.label}</span>
+                <span className="lg-view-count">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Collapsible Filter & Search Drawer (only shown on demand when graph exists) */}
       {hasGraph && (filterOpen || hasActiveFilter) && (
@@ -957,6 +1115,10 @@ export function CodeLogicDockPanel({
         {hasGraph && doc ? (
           <CodeLogicGraphCanvas
             doc={doc}
+            cells={dock.cells}
+            viewMode={activeView}
+            showMinimap={showMinimap}
+            showEdgeLabels={showEdgeLabels}
             nodeDriftById={driftAudit?.nodeDriftById ?? {}}
             selectedNodeId={dock.focusedNodeId}
             cursorCellId={dock.activeCursorCellId}
@@ -968,9 +1130,11 @@ export function CodeLogicDockPanel({
             onLocateNode={handleLocateNode}
             onHoverNode={handleHoverNode}
             onLocateGroup={handleLocateGroup}
+            onToggleGroupCollapse={handleToggleGroupCollapse}
+            onToggleAllGroupsCollapsed={handleToggleAllGroupsCollapsed}
             onClearLocate={handleClearLocate}
             onCommitNodePosition={handleCommitNodePosition}
-            onAutoLayout={handleAutoLayout}
+            onAutoLayout={() => void handleAutoLayout()}
           />
         ) : (
           <div className="lg-empty-blueprint">
@@ -995,11 +1159,11 @@ export function CodeLogicDockPanel({
                 <button
                   type="button"
                   className="lg-tool-btn"
-                  disabled={scopeStats.cellCount === 0}
-                  onClick={() => handleRebuildStatic()}
+                  disabled={scopeStats.cellCount === 0 || staticBusy}
+                  onClick={() => void handleRebuildStatic()}
                 >
                   <IconSync />
-                  <span>AST 静态解析</span>
+                  <span>{staticBusy ? '正在解析…' : 'CPG 静态解析'}</span>
                 </button>
               </div>
             </div>

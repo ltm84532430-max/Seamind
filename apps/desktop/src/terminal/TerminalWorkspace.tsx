@@ -12,6 +12,7 @@ import {
   type REnvInfo,
 } from './terminal-api';
 import type { Theme } from '../app/app-storage';
+import { CodeLanguageIcon } from '../development/DevelopmentFileIcon';
 import type { EpubBookDocument } from '../library/library';
 import {
   LINUX_CHEAT_ITEMS,
@@ -3214,22 +3215,13 @@ export function TerminalWorkspace({
                     </span>
                   ) : (
                     <span
-                      className={`tab-note-glyph is-${tab.labLanguage ?? 'python'}`}
+                      className={`tab-note-glyph is-lang-icon is-${tab.labLanguage ?? 'python'}`}
                       aria-hidden="true"
                     >
-                      <svg
-                        viewBox="0 0 16 16"
-                        width="12"
-                        height="12"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.35"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <path d="M4 2.2h5.8L12.6 5v8.8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z" />
-                        <path d="M9.6 2.2V5h3" />
-                      </svg>
+                      <CodeLanguageIcon
+                        language={tab.labLanguage ?? 'python'}
+                        size={14}
+                      />
                     </span>
                   )
                 ) : (
