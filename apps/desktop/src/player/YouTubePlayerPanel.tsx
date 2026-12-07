@@ -1,4 +1,5 @@
 import { playerApi } from './player-api';
+import { browserApi, isTauriDesktopRuntime } from '../browser/browser-api';
 import {
   lazy,
   Suspense,
@@ -155,6 +156,7 @@ export default function YouTubePlayerPanel({
   const [volumePercent, setVolumePercent] = useState(100);
   const [muted, setMuted] = useState(false);
   const [volumeHudVisible, setVolumeHudVisible] = useState(false);
+  const [fallbackBannerDismissed, setFallbackBannerDismissed] = useState(false);
 
   const embedHostRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -225,9 +227,20 @@ export default function YouTubePlayerPanel({
     onCloseRef.current?.();
   };
 
+  const openInSystemBrowser = useCallback((url: string) => {
+    if (isTauriDesktopRuntime()) {
+      void browserApi.openExternal(url).catch(() => {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      });
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }, []);
+
   /** The latest call wins: starting again aborts a resolution that is still running. */
   const startNative = async (auto: boolean) => {
     if (!auto) suppressAutoPlayRef.current = false;
+    setFallbackBannerDismissed(false);
     captureResume();
     nativeAbortRef.current?.abort();
     const controller = new AbortController();
@@ -875,6 +888,14 @@ export default function YouTubePlayerPanel({
   const watchUrl = `https://www.youtube.com/watch?v=${selection.id}${
     resumeRef.current > 0 ? `&t=${resumeRef.current}s` : ''
   }`;
+  const showEmbedFallbackBar =
+    mode === 'embed' &&
+    !fallbackBannerDismissed &&
+    status !== 'playing' &&
+    status !== 'loading' &&
+    status !== 'resolving' &&
+    !stageNotice &&
+    (native.phase === 'failed' || autoplayStalled);
 
   const controls = (
     <>
@@ -962,8 +983,16 @@ export default function YouTubePlayerPanel({
               ? '本地 HTML5 媒体播放'
               : '视频由 YouTube 提供'}
         </span>
-        <a href={watchUrl} target="_blank" rel="noopener noreferrer">
-          在 YouTube 打开
+        <a
+          href={watchUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(event) => {
+            event.preventDefault();
+            openInSystemBrowser(watchUrl);
+          }}
+        >
+          在系统浏览器打开
         </a>
       </div>
     </>
@@ -1096,6 +1125,49 @@ export default function YouTubePlayerPanel({
           {stageNotice && (
             <div className="youtube-player-notice" role="alert">
               {stageNotice}
+            </div>
+          )}
+          {showEmbedFallbackBar && (
+            <div className="youtube-player-fallback-bar" role="status">
+              <div className="youtube-player-fallback-text">
+                {native.phase === 'failed'
+                  ? `内置解析失败（${native.error.message}）。内嵌页的“登录”弹窗会被桌面容器拦截，可换节点后重试、用 yt-dlp 本地解析或在系统浏览器打开。`
+                  : '视频未自动开始，可能触发了 YouTube 人机验证；内嵌页的“登录”无法直接弹窗，可重试内置解析、本地解析或在系统浏览器打开。'}
+              </div>
+              <div className="youtube-player-fallback-actions">
+                <button
+                  type="button"
+                  className="youtube-player-fallback-btn"
+                  onClick={() => void startNative(false)}
+                  disabled={resolvingNative}
+                >
+                  {resolvingNative ? '正在解析…' : '重试内置解析'}
+                </button>
+                <button
+                  type="button"
+                  className="youtube-player-fallback-btn"
+                  onClick={() => void resolveLocally()}
+                  disabled={localBusy}
+                >
+                  {localBusy ? '正在解析…' : '本地解析 (yt-dlp)'}
+                </button>
+                <button
+                  type="button"
+                  className="youtube-player-fallback-btn is-primary"
+                  onClick={() => openInSystemBrowser(watchUrl)}
+                >
+                  在浏览器打开
+                </button>
+                <button
+                  type="button"
+                  className="youtube-player-fallback-dismiss"
+                  aria-label="收起提示"
+                  title="收起提示"
+                  onClick={() => setFallbackBannerDismissed(true)}
+                >
+                  ×
+                </button>
+              </div>
             </div>
           )}
           {children}

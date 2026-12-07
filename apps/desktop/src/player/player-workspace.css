@@ -1322,11 +1322,34 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-left: auto;
+  height: 30px;
+  padding: 0 4px 0 9px;
+  border: 1px solid var(--player-line-strong);
+  border-radius: 4px;
+  background: var(--player-panel);
   color: var(--player-muted);
   font-size: 12px;
+  box-sizing: border-box;
 }
-.player-rate select,
+.player-rate select {
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 3px;
+  color: var(--player-ink);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.player-rate select:focus-visible {
+  outline: 1px solid var(--ui-accent-primary, var(--player-accent));
+  outline-offset: 1px;
+}
+.player-rate select option {
+  background-color: var(--ui-surface-elevated, var(--player-panel));
+  color: var(--ui-ink-primary, var(--player-ink));
+}
 .player-field select {
   height: 30px;
   padding: 0 6px;
@@ -1599,23 +1622,19 @@
   white-space: nowrap;
 }
 .player-watch-settings {
+  display: flex;
   min-height: 0;
-  flex: 1;
+  flex: 1 1 0;
+  flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 .player-watch-settings[hidden] {
   display: none;
 }
-.player-watch-settings-speed {
+.player-watch-settings-host {
   display: flex;
-  height: 38px;
-  align-items: center;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--player-line);
-}
-.player-watch-settings > div {
-  min-height: 100%;
+  flex-direction: column;
 }
 
 /* Tabs switcher in header */
@@ -1653,9 +1672,15 @@
   background: rgba(255, 255, 255, 0.04);
 }
 .player-watch-tab.is-active {
-  color: var(--player-accent);
-  background: rgba(143, 217, 196, 0.12);
-  border-color: rgba(143, 217, 196, 0.3);
+  color: var(--ui-accent-ink, var(--player-accent));
+  background: var(
+    --ui-accent-soft,
+    color-mix(in srgb, var(--player-accent) 14%, transparent)
+  );
+  border-color: var(
+    --badge-border,
+    color-mix(in srgb, var(--player-accent) 32%, transparent)
+  );
   font-weight: 600;
 }
 .player-watch-tab.is-static {

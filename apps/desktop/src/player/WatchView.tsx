@@ -900,6 +900,25 @@ export default function WatchView({
               {subtitlesVisible ? '字幕开' : '字幕关'}
             </button>
 
+            <label className="player-rate" title="播放倍速">
+              <span>倍速</span>
+              <select
+                aria-label="播放倍速"
+                value={rate}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  setRate(next);
+                  rememberRate(next);
+                }}
+              >
+                {RATES.map((value) => (
+                  <option key={value} value={value}>
+                    {value}×
+                  </option>
+                ))}
+              </select>
+            </label>
+
             {/* 单句循环指示/取消 */}
             {loopingCue && (
               <button
@@ -1194,26 +1213,10 @@ export default function WatchView({
           hidden={queueCollapsed || activeTab !== 'settings'}
           aria-label="播放设置与诊断"
         >
-          <div className="player-watch-settings-speed">
-            <label className="player-rate">
-              倍速
-              <select
-                value={rate}
-                onChange={(event) => {
-                  const next = Number(event.target.value);
-                  setRate(next);
-                  rememberRate(next);
-                }}
-              >
-                {RATES.map((value) => (
-                  <option key={value} value={value}>
-                    {value}×
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div ref={setPlaybackOptionsHost} />
+          <div
+            ref={setPlaybackOptionsHost}
+            className="player-watch-settings-host"
+          />
         </div>
       </aside>
     </section>

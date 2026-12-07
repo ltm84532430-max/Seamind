@@ -208,6 +208,16 @@ export default function YouTubeDiagnostics({
               </button>
             </div>
             {settingsMessage && <p role="status">{settingsMessage}</p>}
+            {settings &&
+              settings.proxyUrl !== settings.webviewProxyUrl &&
+              !settingsMessage && (
+                <p role="status">
+                  提示：当前保存的代理（{settings.proxyUrl || '直连'}
+                  ）与内嵌 WebView 启动时的代理（
+                  {settings.webviewProxyUrl || '直连'}
+                  ）不一致，内嵌播放器需重启应用后生效。
+                </p>
+              )}
             {checks && (
               <ul className="youtube-diagnostics-checks">
                 {checks.map((check) => (
