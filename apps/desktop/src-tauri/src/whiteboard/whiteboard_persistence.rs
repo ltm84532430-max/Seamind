@@ -35,7 +35,17 @@ fn validate_canvas<'a>(
         ids.insert(id);
         if !matches!(
             node["type"].as_str(),
-            Some("note" | "field" | "memo" | "ref" | "group" | "shape" | "text" | "image")
+            Some(
+                "note"
+                    | "field"
+                    | "memo"
+                    | "ref"
+                    | "group"
+                    | "shape"
+                    | "text"
+                    | "image"
+                    | "web"
+            )
         ) {
             let kind = node["type"].as_str().unwrap_or("缺失或非字符串");
             return Err(format!("节点 {id} 的类型不受支持：{kind}"));
@@ -61,6 +71,14 @@ fn validate_canvas<'a>(
         }
         if node["type"] == "image" && !node["imageData"].as_str().is_some_and(valid_image) {
             return Err(format!("节点 {id} 的本地图片无效"));
+        }
+        if node["type"] == "web" {
+            let url = node.get("url").map_or(Some(""), |url| url.as_str());
+            if !url.is_some_and(|url| {
+                url.is_empty() || url.starts_with("http://") || url.starts_with("https://")
+            }) {
+                return Err(format!("节点 {id} 的网页地址无效"));
+            }
         }
         if let Some(fields) = node.get("fields") {
             let fields = fields.as_array().ok_or("节点字段必须为数组")?;
@@ -277,6 +295,22 @@ mod tests {
         assert_eq!(
             validate_scene(&invalid.to_string(), "board").unwrap_err(),
             "画框成员无效"
+        );
+    }
+
+    #[test]
+    fn accepts_embedded_web_nodes_and_rejects_non_http_urls() {
+        let mut value = scene();
+        value["nodes"][0]["type"] = "web".into();
+        value["nodes"][0]["url"] = "https://www.desmos.com/calculator".into();
+        assert_eq!(
+            validate_scene(&value.to_string(), "board").unwrap(),
+            (1, 0, 0)
+        );
+        value["nodes"][0]["url"] = "javascript:alert(1)".into();
+        assert_eq!(
+            validate_scene(&value.to_string(), "board").unwrap_err(),
+            "节点 n 的网页地址无效"
         );
     }
 

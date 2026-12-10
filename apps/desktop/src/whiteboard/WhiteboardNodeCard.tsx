@@ -1,5 +1,20 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { formatVideoTimestamp } from './whiteboard-geometry';
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  formatVideoTimestamp,
+  normalizeWebEmbedUrl,
+  webEmbedHostLabel,
+} from './whiteboard-geometry';
+import {
+  isTauriDesktopRuntime,
+  resolveExternalImageUrl,
+} from '../browser/browser-api';
 import { resolveNodeSizing } from './whiteboard-node-sizing';
 import {
   ENTITY_KIND_LABEL_ZH,
@@ -14,9 +29,12 @@ import {
   IconBook,
   IconClose,
   IconDoc,
+  IconExpand,
+  IconGlobe,
   IconLink,
   IconMindmap,
   IconPaper,
+  IconRefresh,
   IconVideo,
 } from './WhiteboardIcons';
 
@@ -63,6 +81,9 @@ interface WhiteboardNodeCardProps {
     mode: 'proportional' | 'width',
   ) => void;
   onOpenEntityRef: (ref: WhiteboardEntityRef) => void;
+  webFullscreen?: boolean;
+  onExpandWebNode?: (nodeId: string) => void;
+  onOpenExternalUrl?: (url: string) => void;
 }
 
 const WIKILINK_TOKEN_RE = /\[\[([^\]\n|]+?)(?:\|([^\]\n]+?))?\]\]/g;
@@ -202,6 +223,115 @@ function PixelTextarea({
   );
 }
 
+function videoCoverCandidates(ref: WhiteboardEntityRef): string[] {
+  const urls: string[] = [];
+  if (ref.thumbnailUrl?.trim()) urls.push(ref.thumbnailUrl.trim());
+  const id = ref.targetRef.trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(id)) {
+    const hq = `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+    const mq = `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+    if (!urls.includes(hq)) urls.push(hq);
+    if (!urls.includes(mq)) urls.push(mq);
+  }
+  return urls;
+}
+
+function VideoRefCover({
+  entityRef,
+  title,
+  onOpen,
+}: {
+  entityRef: WhiteboardEntityRef;
+  title: string;
+  onOpen: () => void;
+}) {
+  const candidates = useMemo(
+    () => videoCoverCandidates(entityRef),
+    [entityRef.targetRef, entityRef.thumbnailUrl],
+  );
+  const [candidateIdx, setCandidateIdx] = useState(0);
+  const [proxiedSrc, setProxiedSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setCandidateIdx(0);
+    setProxiedSrc(null);
+    setFailed(false);
+  }, [candidates]);
+
+  const currentUrl = candidates[candidateIdx] ?? '';
+  const displaySrc = proxiedSrc ?? currentUrl;
+
+  const handleError = () => {
+    if (!proxiedSrc && currentUrl && isTauriDesktopRuntime()) {
+      void resolveExternalImageUrl(currentUrl)
+        .then((dataUrl) => {
+          if (dataUrl) {
+            setProxiedSrc(dataUrl);
+          } else if (candidateIdx + 1 < candidates.length) {
+            setCandidateIdx((idx) => idx + 1);
+          } else {
+            setFailed(true);
+          }
+        })
+        .catch(() => {
+          if (candidateIdx + 1 < candidates.length) {
+            setCandidateIdx((idx) => idx + 1);
+          } else {
+            setFailed(true);
+          }
+        });
+      return;
+    }
+    if (candidateIdx + 1 < candidates.length) {
+      setProxiedSrc(null);
+      setCandidateIdx((idx) => idx + 1);
+    } else {
+      setFailed(true);
+    }
+  };
+
+  const ts =
+    entityRef.startSeconds && entityRef.startSeconds > 0
+      ? formatVideoTimestamp(entityRef.startSeconds)
+      : '';
+
+  return (
+    <div className="wb-ref-video-cover">
+      {displaySrc && !failed ? (
+        <img
+          src={displaySrc}
+          alt={title}
+          loading="lazy"
+          draggable={false}
+          referrerPolicy="no-referrer"
+          onError={handleError}
+        />
+      ) : (
+        <div className="wb-ref-video-cover-fallback" aria-hidden="true">
+          <IconVideo size={22} />
+        </div>
+      )}
+      <button
+        type="button"
+        className="wb-ref-video-play"
+        title="在播放器中打开视频"
+        aria-label={`播放 ${title}`}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen();
+        }}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path d="M5 3.2L13 8L5 12.8Z" fill="currentColor" />
+        </svg>
+      </button>
+      {ts && <span className="wb-ref-video-ts">{ts}</span>}
+    </div>
+  );
+}
+
 export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
   node,
   selected,
@@ -224,6 +354,9 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
   onEndConnect,
   onStartResize,
   onOpenEntityRef,
+  webFullscreen = false,
+  onExpandWebNode,
+  onOpenExternalUrl,
 }: WhiteboardNodeCardProps) {
   const [activeWikiTarget, setActiveWikiTarget] = useState<string | null>(null);
   const [wikiMenuIndex, setWikiMenuIndex] = useState(0);
@@ -232,6 +365,9 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
   const [editingMemo, setEditingMemo] = useState(false);
   const [showMemoTitle, setShowMemoTitle] = useState(false);
   const [showEmptyFields, setShowEmptyFields] = useState(false);
+  const [webUrlDraft, setWebUrlDraft] = useState(node.url ?? '');
+  const [webUrlError, setWebUrlError] = useState<string | null>(null);
+  const [webReloadNonce, setWebReloadNonce] = useState(0);
   const scalerRef = useRef<HTMLDivElement | null>(null);
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
   const memoTitleRef = useRef<HTMLTextAreaElement | null>(null);
@@ -240,13 +376,23 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const refTitleRef = useRef<HTMLInputElement | null>(null);
   const groupTitleRef = useRef<HTMLInputElement | null>(null);
+  const webUrlInputRef = useRef<HTMLInputElement | null>(null);
   const measureRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setWebUrlDraft(node.url ?? '');
+    setWebUrlError(null);
+  }, [node.url]);
 
   const visual: WhiteboardNodeVisual =
     node.visual ??
-    (node.type === 'field' || node.type === 'memo' ? 'box' : 'branch');
+    (node.type === 'field' || node.type === 'memo' || node.type === 'web'
+      ? 'box'
+      : 'branch');
   const scale =
-    node.type === 'group' ? 1 : Math.max(0.45, Math.min(3, node.scale ?? 1));
+    node.type === 'group' || node.type === 'web'
+      ? 1
+      : Math.max(0.45, Math.min(3, node.scale ?? 1));
   const framed = visual === 'box' || visual === 'branch';
   const logicalWidth = Math.max(18, (node.width - (framed ? 2 : 0)) / scale);
   const hasMemoTitle =
@@ -266,6 +412,9 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
       memoBodyRef.current.focus();
     } else if (node.type === 'field' && fieldTitleRef.current) {
       fieldTitleRef.current.focus();
+    } else if (node.type === 'web' && webUrlInputRef.current) {
+      webUrlInputRef.current.focus();
+      webUrlInputRef.current.select();
     }
   }, [autoFocusEdit, node.type]);
 
@@ -300,7 +449,9 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
                   ? fieldTitleRef.current
                   : node.type === 'ref'
                     ? refTitleRef.current
-                    : groupTitleRef.current;
+                    : node.type === 'web'
+                      ? webUrlInputRef.current
+                      : groupTitleRef.current;
       target?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
@@ -319,7 +470,7 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
   // Measure untransformed DOM text, then size the editor before measuring its wrapped height.
   // This shrinks as well as grows and uses the actual CJK/font metrics, not character counts.
   useLayoutEffect(() => {
-    if (node.type === 'group') return;
+    if (node.type === 'group' || node.type === 'web') return;
     const el = scalerRef.current;
     if (!el) return;
     const syncSize = () => {
@@ -549,6 +700,33 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
     );
   };
 
+  const handleCommitWebUrl = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const normalized = normalizeWebEmbedUrl(webUrlDraft);
+    if (!normalized) {
+      setWebUrlError('请输入有效的 http(s) 网址');
+      return;
+    }
+    setWebUrlError(null);
+    setWebUrlDraft(normalized);
+    const hostLabel = webEmbedHostLabel(normalized);
+    onUpdateNode(
+      node.id,
+      {
+        url: normalized,
+        title:
+          !node.title.trim() ||
+          node.title === '嵌入网页' ||
+          node.title === (node.url ? webEmbedHostLabel(node.url) : '')
+            ? hostLabel
+            : node.title,
+      },
+      true,
+    );
+    webUrlInputRef.current?.blur();
+    onFinishEdit();
+  };
+
   const cardInner = (
     <>
       {/* 1. Group Frame: minimal dashed outline + clean corner label */}
@@ -690,64 +868,76 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
         </div>
       )}
 
-      {/* 3. Ref Node: sleek Image-1 link leaf ([icon] Title ↗) sitting on colored underline */}
-      {node.type === 'ref' && node.entityRef && (
-        <div
-          className="wb-ref-leaf"
-          onPointerDown={(e) => onPointerDownNode(e, node)}
-        >
-          <span className="wb-ref-leaf-icon">
-            {renderEntityIcon(node.entityRef.kind)}
-          </span>
-          {editingRefTitle ? (
-            <input
-              ref={refTitleRef}
-              type="text"
-              className="wb-ref-leaf-input"
-              value={node.title}
-              autoFocus
-              aria-label="编辑链接显示名称"
-              onFocus={onBeginEdit}
-              onPointerDown={(e) => e.stopPropagation()}
-              onChange={(e) => onUpdateNode(node.id, { title: e.target.value })}
-              onBlur={() => setEditingRefTitle(false)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                if (e.key === 'Enter' || e.key === 'Escape') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setEditingRefTitle(false);
-                  onFinishEdit();
-                }
+      {/* 3. Ref Node: video cover card for video refs, sleek link leaf for other refs */}
+      {node.type === 'ref' &&
+        node.entityRef &&
+        node.entityRef.kind === 'video' && (
+          <div
+            className="wb-ref-video-card"
+            onPointerDown={(e) => onPointerDownNode(e, node)}
+          >
+            <VideoRefCover
+              entityRef={node.entityRef}
+              title={node.title || node.entityRef.label}
+              onOpen={() => {
+                if (node.entityRef) onOpenEntityRef(node.entityRef);
               }}
             />
-          ) : (
-            <div
-              className="wb-ref-leaf-link"
-              title={
-                node.entityRef.subtitle
-                  ? `${node.entityRef.subtitle} · 双击编辑名称`
-                  : '双击编辑名称'
-              }
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                setEditingRefTitle(true);
-              }}
-            >
-              <span className="wb-ref-leaf-text">
-                {node.title || node.entityRef.label}
+            <div className="wb-ref-video-footer">
+              <span className="wb-ref-leaf-icon">
+                {renderEntityIcon(node.entityRef.kind)}
               </span>
-              {node.entityRef.kind === 'video' &&
-                node.entityRef.startSeconds &&
-                node.entityRef.startSeconds > 0 && (
-                  <span className="wb-ref-leaf-ts">
-                    {formatVideoTimestamp(node.entityRef.startSeconds)}
+              {editingRefTitle ? (
+                <input
+                  ref={refTitleRef}
+                  type="text"
+                  className="wb-ref-leaf-input"
+                  value={node.title}
+                  autoFocus
+                  aria-label="编辑视频显示名称"
+                  onFocus={onBeginEdit}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onChange={(e) =>
+                    onUpdateNode(node.id, { title: e.target.value })
+                  }
+                  onBlur={() => setEditingRefTitle(false)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === 'Enter' || e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setEditingRefTitle(false);
+                      onFinishEdit();
+                    }
+                  }}
+                />
+              ) : (
+                <div
+                  className="wb-ref-video-meta"
+                  title={
+                    node.entityRef.subtitle
+                      ? `${node.entityRef.subtitle} · 双击编辑名称`
+                      : '双击编辑名称'
+                  }
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    setEditingRefTitle(true);
+                  }}
+                >
+                  <span className="wb-ref-video-title">
+                    {node.title || node.entityRef.label}
                   </span>
-                )}
+                  {node.entityRef.subtitle && (
+                    <span className="wb-ref-video-sub">
+                      {node.entityRef.subtitle}
+                    </span>
+                  )}
+                </div>
+              )}
               <button
                 type="button"
                 className="wb-ref-open"
-                title="打开引用资料"
+                title="打开视频"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -757,9 +947,74 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
                 ↗
               </button>
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      {node.type === 'ref' &&
+        node.entityRef &&
+        node.entityRef.kind !== 'video' && (
+          <div
+            className="wb-ref-leaf"
+            onPointerDown={(e) => onPointerDownNode(e, node)}
+          >
+            <span className="wb-ref-leaf-icon">
+              {renderEntityIcon(node.entityRef.kind)}
+            </span>
+            {editingRefTitle ? (
+              <input
+                ref={refTitleRef}
+                type="text"
+                className="wb-ref-leaf-input"
+                value={node.title}
+                autoFocus
+                aria-label="编辑链接显示名称"
+                onFocus={onBeginEdit}
+                onPointerDown={(e) => e.stopPropagation()}
+                onChange={(e) =>
+                  onUpdateNode(node.id, { title: e.target.value })
+                }
+                onBlur={() => setEditingRefTitle(false)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === 'Enter' || e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setEditingRefTitle(false);
+                    onFinishEdit();
+                  }
+                }}
+              />
+            ) : (
+              <div
+                className="wb-ref-leaf-link"
+                title={
+                  node.entityRef.subtitle
+                    ? `${node.entityRef.subtitle} · 双击编辑名称`
+                    : '双击编辑名称'
+                }
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setEditingRefTitle(true);
+                }}
+              >
+                <span className="wb-ref-leaf-text">
+                  {node.title || node.entityRef.label}
+                </span>
+                <button
+                  type="button"
+                  className="wb-ref-open"
+                  title="打开引用资料"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (node.entityRef) onOpenEntityRef(node.entityRef);
+                  }}
+                >
+                  ↗
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
       {/* 4. Structured Field Box: tight bordered mindmap frame, direct inline Key : Value rows */}
       {node.type === 'field' && (
@@ -1114,6 +1369,125 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
           </div>
         </div>
       )}
+      {/* 5. Embedded Interactive Webpage Card */}
+      {node.type === 'web' && (
+        <div className="wb-web-card">
+          <div
+            className="wb-web-head"
+            onPointerDown={(e) => onPointerDownNode(e, node)}
+          >
+            <span className="wb-web-icon" title="拖拽此栏移动网页卡片">
+              <IconGlobe size={13} />
+            </span>
+            <form
+              className="wb-web-url-form"
+              onSubmit={handleCommitWebUrl}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <input
+                ref={webUrlInputRef}
+                type="text"
+                className="wb-web-url-input"
+                value={webUrlDraft}
+                placeholder="输入网址并按 Enter 加载，如 desmos.com/calculator"
+                aria-label="嵌入网页地址"
+                onFocus={onBeginEdit}
+                onChange={(e) => {
+                  setWebUrlDraft(e.target.value);
+                  if (webUrlError) setWebUrlError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setWebUrlDraft(node.url ?? '');
+                    setWebUrlError(null);
+                    e.currentTarget.blur();
+                    onFinishEdit();
+                  }
+                }}
+              />
+            </form>
+            <div
+              className="wb-web-actions"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              {node.url && (
+                <button
+                  type="button"
+                  className="wb-web-action-btn"
+                  title="刷新网页"
+                  aria-label="刷新网页"
+                  onClick={() => setWebReloadNonce((n) => n + 1)}
+                >
+                  <IconRefresh size={12} />
+                </button>
+              )}
+              {node.url && onExpandWebNode && (
+                <button
+                  type="button"
+                  className="wb-web-action-btn is-primary"
+                  title="小全屏交互"
+                  aria-label="小全屏交互"
+                  onClick={() => onExpandWebNode(node.id)}
+                >
+                  <IconExpand size={12} />
+                </button>
+              )}
+              {node.url && onOpenExternalUrl && (
+                <button
+                  type="button"
+                  className="wb-web-action-btn"
+                  title="在系统浏览器中打开"
+                  aria-label="在系统浏览器中打开"
+                  onClick={() => onOpenExternalUrl(node.url!)}
+                >
+                  ↗
+                </button>
+              )}
+            </div>
+          </div>
+          <div
+            className="wb-web-body"
+            onPointerDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+          >
+            {webFullscreen ? (
+              <div className="wb-web-placeholder">
+                <IconExpand size={18} />
+                <span>正在小全屏中浏览</span>
+                <small>{node.url ? webEmbedHostLabel(node.url) : ''}</small>
+              </div>
+            ) : node.url ? (
+              <iframe
+                key={`${node.url}-${webReloadNonce}`}
+                src={node.url}
+                title={node.title || webEmbedHostLabel(node.url)}
+                className="wb-web-iframe"
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-presentation"
+                allow="fullscreen; clipboard-read; clipboard-write"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="wb-web-empty">
+                <IconGlobe size={22} />
+                <p>在上方地址栏粘贴任意可视化或交互网页链接</p>
+                {webUrlError && (
+                  <span className="wb-web-error">{webUrlError}</span>
+                )}
+                <button
+                  type="button"
+                  className="wb-web-load-btn"
+                  onClick={() => handleCommitWebUrl()}
+                >
+                  加载网页
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </>
   );
 
@@ -1156,7 +1530,7 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
       }}
     >
       {/* Node Body */}
-      {node.type === 'group' ? (
+      {node.type === 'group' || node.type === 'web' ? (
         cardInner
       ) : (
         <div
@@ -1255,6 +1629,7 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
         </div>
       )}
       {node.type !== 'group' &&
+        node.type !== 'web' &&
         (childCount > 0 ||
           (node.type !== 'memo' && Boolean(onCreateChild))) && (
           <button
@@ -1311,7 +1686,13 @@ export const WhiteboardNodeCard = memo(function WhiteboardNodeCard({
       {selected && (
         <div
           className="wb-resize-handle"
-          title={node.type === 'group' ? '调整分组大小' : '拖拽等比缩放'}
+          title={
+            node.type === 'group'
+              ? '调整分组大小'
+              : node.type === 'web'
+                ? '自由调整网页窗口大小'
+                : '拖拽等比缩放'
+          }
           onPointerDown={(e) => {
             e.stopPropagation();
             onStartResize(e, node, 'proportional');

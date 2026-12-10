@@ -111,6 +111,7 @@ function parseWhiteboardCanvas(
         'shape',
         'text',
         'image',
+        'web',
       ].includes(node.type) ||
       ![node.x, node.y, node.width, node.height].every(Number.isFinite) ||
       node.width <= 0 ||
@@ -130,6 +131,7 @@ function parseWhiteboardCanvas(
         typeof node.reverseLine !== 'boolean') ||
       (node.type === 'shape' && !isWhiteboardShape(node.shape)) ||
       (node.type === 'image' && !validWhiteboardImage(node.imageData)) ||
+      (node.url !== undefined && typeof node.url !== 'string') ||
       (node.scale !== undefined &&
         (!Number.isFinite(node.scale) || node.scale <= 0)) ||
       (node.fields !== undefined &&

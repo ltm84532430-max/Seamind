@@ -32,7 +32,7 @@ const SECTIONS = [
 ] as const;
 
 export type WhiteboardInsertSection = (typeof SECTIONS)[number][0];
-type Graphic = WhiteboardShape | 'text' | 'image';
+type Graphic = WhiteboardShape | 'text' | 'image' | 'web';
 const GRAPHICS: readonly { id: Graphic; label: string }[] = [
   ...Object.entries(WHITEBOARD_SHAPES).map(([id, label]) => ({
     id: id as WhiteboardShape,
@@ -40,6 +40,7 @@ const GRAPHICS: readonly { id: Graphic; label: string }[] = [
   })),
   { id: 'text', label: '文本' },
   { id: 'image', label: '插入图片…' },
+  { id: 'web', label: '嵌入网页…' },
 ];
 
 interface Props {
@@ -50,8 +51,9 @@ interface Props {
   canSaveSelection: boolean;
   importingImages: boolean;
   onSectionChange: (section: WhiteboardInsertSection | null) => void;
-  onDraw: (tool: Exclude<Graphic, 'image'>) => void;
+  onDraw: (tool: Exclude<Graphic, 'image' | 'web'>) => void;
   onPickImage: () => void;
+  onInsertWeb: () => void;
   onInsertScene: (scene: WhiteboardDocument) => void;
   onSaveSelection: () => void;
   onRemoveItem: (id: string) => void;
@@ -73,6 +75,13 @@ function GraphicIcon({ graphic }: { graphic: Graphic }) {
           <rect x="10" y="7" width="24" height="18" rx="2" />
           <circle cx="17" cy="13" r="2" />
           <path d="m12 23 7-5 4 3 5-6 4 8" />
+        </>
+      ) : graphic === 'web' ? (
+        <>
+          <rect x="9" y="7" width="26" height="18" rx="2" />
+          <path d="M9 12h26" />
+          <circle cx="22" cy="18.5" r="4.2" />
+          <path d="M18 18.5h8" />
         </>
       ) : (
         <path
@@ -207,6 +216,7 @@ export function WhiteboardInsertPanel({
   onSectionChange,
   onDraw,
   onPickImage,
+  onInsertWeb,
   onInsertScene,
   onSaveSelection,
   onRemoveItem,
@@ -371,12 +381,15 @@ export function WhiteboardInsertPanel({
                     type="button"
                     className="wb-graphic-option"
                     aria-pressed={
-                      graphic === 'image' ? undefined : tool === graphic
+                      graphic === 'image' || graphic === 'web'
+                        ? undefined
+                        : tool === graphic
                     }
                     disabled={graphic === 'image' && importingImages}
                     onClick={() => {
                       close();
                       if (graphic === 'image') onPickImage();
+                      else if (graphic === 'web') onInsertWeb();
                       else onDraw(graphic);
                     }}
                   >

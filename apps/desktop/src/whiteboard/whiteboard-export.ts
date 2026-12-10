@@ -82,6 +82,9 @@ export function whiteboardToMindmapMarkdown(doc: WhiteboardDocument): string {
   const lines: string[] = [`# ${title}`, ''];
 
   const renderNodeDetails = (node: WhiteboardNode, indent: string) => {
+    if (node.type === 'web' && node.url) {
+      lines.push(`${indent}- [网页] ${node.url}`);
+    }
     if (node.entityRef) {
       const tag = ENTITY_KIND_LABEL_ZH[node.entityRef.kind] ?? '链接';
       const ts = formatVideoTimestamp(node.entityRef.startSeconds);

@@ -1,5 +1,6 @@
 export type WhiteboardTool =
   | 'select'
+  | 'lasso'
   | 'pan'
   | 'field'
   | 'note'
@@ -15,7 +16,15 @@ export type WhiteboardTool =
 export type WhiteboardShape = 'rectangle' | 'diamond' | 'ellipse' | 'line';
 
 export type WhiteboardNodeType =
-  'field' | 'note' | 'memo' | 'ref' | 'group' | 'shape' | 'text' | 'image';
+  | 'field'
+  | 'note'
+  | 'memo'
+  | 'ref'
+  | 'group'
+  | 'shape'
+  | 'text'
+  | 'image'
+  | 'web';
 
 export type WhiteboardNodeVisual = 'branch' | 'box' | 'root';
 
@@ -41,6 +50,8 @@ export interface WhiteboardEntityRef {
   targetRef: string;
   label: string;
   subtitle?: string;
+  /** Optional cover/thumbnail image URL (e.g., YouTube video cover) */
+  thumbnailUrl?: string;
   /** Optional timestamp in seconds for player video links */
   startSeconds?: number;
 }
@@ -60,6 +71,8 @@ export interface WhiteboardNode {
   shape?: WhiteboardShape;
   reverseLine?: boolean;
   imageData?: string;
+  /** Embedded interactive webpage URL (used when type === 'web') */
+  url?: string;
   /** Visual presentation: bordered topic, field box, or solid root topic */
   visual?: WhiteboardNodeVisual;
   /** Proportional zoom scale for card content (default 1, range 0.45..3.0) */

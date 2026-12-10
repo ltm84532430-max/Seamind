@@ -4,6 +4,84 @@ import type {
   WhiteboardNode,
 } from './whiteboard-types';
 
+export const MINDMAP_HORIZONTAL_GAP = 92;
+export const MINDMAP_MULTI_HORIZONTAL_GAP = 110;
+
+/** More generous vertical sibling gap as branches grow denser. */
+export function mindmapSiblingGap(siblingCount: number): number {
+  if (siblingCount >= 9) return 48;
+  if (siblingCount >= 5) return 42;
+  return 36;
+}
+
+export function mindmapHorizontalGap(siblingCount: number): number {
+  return siblingCount >= 6
+    ? MINDMAP_MULTI_HORIZONTAL_GAP
+    : MINDMAP_HORIZONTAL_GAP;
+}
+
+/**
+ * Computes a clean, non-overlapping position for a newly created child node
+ * without disturbing any existing manually-arranged nodes on the canvas.
+ */
+export function placeNewMindmapChild(
+  doc: WhiteboardDocument,
+  parentNode: WhiteboardNode,
+  childSize: { width: number; height: number },
+  afterId?: string,
+): { x: number; y: number } {
+  const forest = mindmapForest(doc.nodes, doc.edges, false);
+  const existingChildIds = forest.children.get(parentNode.id) ?? [];
+  const existingChildren = existingChildIds
+    .map((id) => doc.nodes.find((n) => n.id === id))
+    .filter((n): n is WhiteboardNode => Boolean(n));
+
+  const nextCount = existingChildren.length + 1;
+  const gapX = mindmapHorizontalGap(nextCount);
+  const gapY = mindmapSiblingGap(nextCount);
+
+  const x = Math.round(parentNode.x + parentNode.width + gapX);
+  let y: number;
+
+  if (existingChildren.length === 0) {
+    y = Math.round(parentNode.y + (parentNode.height - childSize.height) / 2);
+  } else {
+    const afterNode = afterId
+      ? existingChildren.find((n) => n.id === afterId)
+      : undefined;
+    if (afterNode) {
+      y = Math.round(afterNode.y + afterNode.height + gapY);
+    } else {
+      const lowestBottom = existingChildren.reduce(
+        (maxBottom, n) => Math.max(maxBottom, n.y + n.height),
+        -Infinity,
+      );
+      y = Math.round(lowestBottom + gapY);
+    }
+  }
+
+  // Avoid landing directly on top of another visible non-group node.
+  const hidden = hiddenMindmapNodes(doc.nodes, doc.edges);
+  const obstacles = doc.nodes.filter(
+    (n) => n.type !== 'group' && n.id !== parentNode.id && !hidden.has(n.id),
+  );
+  const padX = 12;
+  const padY = 14;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const hit = obstacles.find(
+      (n) =>
+        x < n.x + n.width + padX &&
+        x + childSize.width + padX > n.x &&
+        y < n.y + n.height + padY &&
+        y + childSize.height + padY > n.y,
+    );
+    if (!hit) break;
+    y = Math.round(hit.y + hit.height + gapY);
+  }
+
+  return { x, y };
+}
+
 /** Builds a deterministic spanning forest. Cross-links and cycles remain relations. */
 export function mindmapForest(
   nodes: readonly WhiteboardNode[],
@@ -89,9 +167,10 @@ function layoutForestRoots(
       const children = forest.byId.get(key)?.collapsed
         ? []
         : (forest.children.get(key) ?? []);
+      const gapY = mindmapSiblingGap(children.length);
       const total =
         children.reduce((sum, child) => sum + (spans.get(child) ?? 0), 0) +
-        Math.max(0, children.length - 1) * 24;
+        Math.max(0, children.length - 1) * gapY;
       spans.set(key, Math.max(forest.byId.get(key)!.height, total));
     }
     positions.set(id, { x: root.x, y: root.y });
@@ -99,17 +178,19 @@ function layoutForestRoots(
       const node = forest.byId.get(key)!;
       const pos = positions.get(key)!;
       const children = node.collapsed ? [] : (forest.children.get(key) ?? []);
+      const gapY = mindmapSiblingGap(children.length);
+      const gapX = mindmapHorizontalGap(children.length);
       const total =
         children.reduce((sum, child) => sum + spans.get(child)!, 0) +
-        Math.max(0, children.length - 1) * 24;
+        Math.max(0, children.length - 1) * gapY;
       let top = pos.y + node.height / 2 - total / 2;
       for (const child of children) {
         const next = forest.byId.get(child)!;
         positions.set(child, {
-          x: Math.round(pos.x + node.width + 64),
+          x: Math.round(pos.x + node.width + gapX),
           y: Math.round(top + (spans.get(child)! - next.height) / 2),
         });
-        top += spans.get(child)! + 24;
+        top += spans.get(child)! + gapY;
       }
     }
   }

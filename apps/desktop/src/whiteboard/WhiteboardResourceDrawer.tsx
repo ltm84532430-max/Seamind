@@ -111,6 +111,7 @@ export function WhiteboardResourceDrawer({
             targetRef: v.videoId,
             label: v.title || v.videoId,
             subtitle: ts ? `${channel} · 上次看到 ${ts}` : channel,
+            thumbnailUrl: v.thumbnailUrl || undefined,
             startSeconds: progress > 0 ? progress : 0,
           };
         });

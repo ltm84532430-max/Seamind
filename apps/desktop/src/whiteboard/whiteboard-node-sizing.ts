@@ -28,10 +28,14 @@ export function resolveNodeSizing(
   metrics: NodeTextMetrics,
 ) {
   const scale =
-    node.type === 'group' ? 1 : Math.max(0.45, Math.min(3, node.scale ?? 1));
+    node.type === 'group' || node.type === 'web'
+      ? 1
+      : Math.max(0.45, Math.min(3, node.scale ?? 1));
   const visual =
     node.visual ??
-    (node.type === 'field' || node.type === 'memo' ? 'box' : 'branch');
+    (node.type === 'field' || node.type === 'memo' || node.type === 'web'
+      ? 'box'
+      : 'branch');
   const framed =
     node.type !== 'group' && (visual === 'box' || visual === 'branch');
   const borderX = framed ? 2 : 0;
@@ -48,15 +52,19 @@ export function resolveNodeSizing(
           : node.type === 'ref'
             ? (metrics.refExtra ?? 46)
             : NODE_LAYOUT.notePadX;
+  const isVideoRef = node.type === 'ref' && node.entityRef?.kind === 'video';
   const minimum = hasRows
     ? keyWidth + NODE_LAYOUT.valueMin + NODE_LAYOUT.fieldRowChrome
-    : node.type === 'ref'
-      ? padding + 16
-      : node.type === 'memo'
-        ? 120
-        : 32;
-  const natural =
-    node.type === 'memo'
+    : isVideoRef
+      ? 148
+      : node.type === 'ref'
+        ? padding + 16
+        : node.type === 'memo'
+          ? 120
+          : 32;
+  const natural = isVideoRef
+    ? 248
+    : node.type === 'memo'
       ? Math.max(176, Math.max(metrics.title, metrics.body ?? 0) + padding + 2)
       : Math.max(
           metrics.title + padding + 2,
@@ -66,8 +74,13 @@ export function resolveNodeSizing(
                 NODE_LAYOUT.fieldRowChrome
             : 0,
         );
-  const maximum =
-    node.type === 'field' ? 440 : node.type === 'memo' ? 320 : 360;
+  const maximum = isVideoRef
+    ? 560
+    : node.type === 'field'
+      ? 440
+      : node.type === 'memo'
+        ? 320
+        : 360;
   const logicalWidth =
     node.autoSize === false
       ? Math.max(minimum, (node.width - borderX) / scale)

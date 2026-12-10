@@ -23,6 +23,7 @@ import type { PaperItem } from '../literature/types';
 import { playerApi } from '../player/player-api';
 import type { VideoItem } from '../player/types';
 import { useSidebarCollapseShortcut } from '../components/WorkspaceSidebarRail';
+import { browserApi, isTauriDesktopRuntime } from '../browser/browser-api';
 import { WhiteboardFileMenu } from './WhiteboardFileMenu';
 import {
   extractWhiteboardLinks,
@@ -59,6 +60,7 @@ import {
   mindmapNeighbor,
   hiddenMindmapNodes,
   managedBranchIds,
+  placeNewMindmapChild,
 } from './whiteboard-mindmap';
 import {
   computeContentBounds,
@@ -66,12 +68,16 @@ import {
   edgeMatchesNode,
   findGroupChildIds,
   getNodeAnchorPoint,
+  lassoPolygonPath,
   minimapPointToWorld,
+  normalizeWebEmbedUrl,
   pickNearestSide,
   pointsToSmoothSvgPath,
   rectIntersects,
+  rectIntersectsPolygon,
   simplifyPoints,
   strokeHitTest,
+  webEmbedHostLabel,
   type Point2D,
   type Rect2D,
 } from './whiteboard-geometry';
@@ -92,14 +98,17 @@ import {
 } from './whiteboard-types';
 import {
   IconClose,
+  IconCollapse,
   IconEdge,
   IconEraser,
   IconFieldCard,
   IconFit,
+  IconGlobe,
   IconGrid,
   IconGroupFrame,
   IconHighlighter,
   IconImage,
+  IconLasso,
   IconMemoCard,
   IconMindmap,
   IconNoteCard,
@@ -107,6 +116,7 @@ import {
   IconPen,
   IconPlus,
   IconRedo,
+  IconRefresh,
   IconResources,
   IconSelect,
   IconUndo,
@@ -356,20 +366,46 @@ function createRefNode(
     ebook: 'amber',
     paper: 'violet',
   };
+  const isVideo = ref.kind === 'video';
   return {
     id: makeId('ref'),
     type: 'ref',
-    visual: 'branch',
+    visual: isVideo ? 'box' : 'branch',
     x: Math.round(x),
     y: Math.round(y),
-    width: Math.min(260, Math.max(140, ref.label.length * 12 + 56)),
-    height: 32,
+    width: isVideo
+      ? 248
+      : Math.min(260, Math.max(140, ref.label.length * 12 + 56)),
+    height: isVideo ? 196 : 32,
     title: ref.label,
     tone: toneByKind[ref.kind] ?? 'sapphire',
     zIndex,
     scale: 1,
     entityRef: ref,
     markdown: '',
+  };
+}
+
+function createWebNode(
+  x: number,
+  y: number,
+  zIndex = 1,
+  url = '',
+): WhiteboardNode {
+  return {
+    id: makeId('web'),
+    type: 'web',
+    visual: 'box',
+    x: Math.round(x),
+    y: Math.round(y),
+    width: 560,
+    height: 380,
+    title: url ? webEmbedHostLabel(url) : '嵌入网页',
+    tone: 'neutral',
+    zIndex,
+    scale: 1,
+    autoSize: false,
+    url,
   };
 }
 
@@ -406,6 +442,14 @@ export default function WhiteboardWorkspace({
     notices?: string[];
   } | null>(null);
   const [exportNotices, setExportNotices] = useState<string[]>([]);
+  const [expandedWebNodeId, setExpandedWebNodeId] = useState<string | null>(
+    null,
+  );
+  const [expandedWebUrlDraft, setExpandedWebUrlDraft] = useState('');
+  const [expandedWebUrlError, setExpandedWebUrlError] = useState<string | null>(
+    null,
+  );
+  const [expandedWebReloadNonce, setExpandedWebReloadNonce] = useState(0);
   const [showBoardsRail, setShowBoardsRail] = useState(
     () => !window.matchMedia(COMPACT_WHITEBOARD_QUERY).matches,
   );
@@ -474,6 +518,7 @@ export default function WhiteboardWorkspace({
   const [isDraggingNode, setIsDraggingNode] = useState(false);
   const [drawBoxPreview, setDrawBoxPreview] = useState<Rect2D | null>(null);
   const [marqueeRect, setMarqueeRect] = useState<Rect2D | null>(null);
+  const [lassoPoints, setLassoPoints] = useState<Point2D[] | null>(null);
   const [liveStroke, setLiveStroke] = useState<WhiteboardStroke | null>(null);
   const [connectDraft, setConnectDraft] = useState<{
     fromNodeId: string;
@@ -567,6 +612,12 @@ export default function WhiteboardWorkspace({
         startWorld: Point2D;
       }
     | { kind: 'marquee'; startWorld: Point2D }
+    | {
+        kind: 'lasso';
+        points: Point2D[];
+        additive: boolean;
+        baseSelection: string[];
+      }
     | { kind: 'stroke'; points: WhiteboardStrokePoint[] }
     | { kind: 'erase'; erasedAny: boolean }
     | {
@@ -1303,6 +1354,7 @@ export default function WhiteboardWorkspace({
       setIsDraggingNode(false);
       setFocusedPulseNodeId(null);
       setShowCanvasSearch(false);
+      setExpandedWebNodeId(null);
       docRef.current = target;
       setDoc(target);
       setCanvasPath(path);
@@ -1469,9 +1521,7 @@ export default function WhiteboardWorkspace({
             changedIds.push(n.id);
             return { ...n, ...size };
           });
-          return changedIds.length
-            ? layoutMindmapComponents({ ...prev, nodes }, changedIds)
-            : prev;
+          return changedIds.length ? { ...prev, nodes } : prev;
         }, false);
       });
     },
@@ -1869,11 +1919,77 @@ export default function WhiteboardWorkspace({
   useEffect(() => {
     setImageImportNotice(null);
     setIsImageDropTarget(false);
+    setExpandedWebNodeId(null);
     return () => {
       imageImportRef.current?.abort();
       imageImportRef.current = null;
     };
   }, [active, doc?.id]);
+
+  const expandedWebNode = useMemo(
+    () =>
+      expandedWebNodeId && doc
+        ? (doc.nodes.find(
+            (n) => n.id === expandedWebNodeId && n.type === 'web',
+          ) ?? null)
+        : null,
+    [doc, expandedWebNodeId],
+  );
+
+  useEffect(() => {
+    if (!expandedWebNode) return;
+    setExpandedWebUrlDraft(expandedWebNode.url ?? '');
+    setExpandedWebUrlError(null);
+  }, [expandedWebNode?.id, expandedWebNode?.url]);
+
+  useEffect(() => {
+    if (!expandedWebNodeId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setExpandedWebNodeId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [expandedWebNodeId]);
+
+  const handleOpenExternalUrl = useCallback((url: string) => {
+    const normalized = normalizeWebEmbedUrl(url);
+    if (!normalized) return;
+    if (isTauriDesktopRuntime()) {
+      void browserApi.openExternal(normalized);
+      return;
+    }
+    window.open(normalized, '_blank', 'noopener,noreferrer');
+  }, []);
+
+  const handleInsertWebNode = useCallback(
+    (initialUrl = '') => {
+      const current = docRef.current;
+      const rect = viewportRef.current?.getBoundingClientRect();
+      if (!current || !rect) return;
+      const center = clientToWorld(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+      );
+      const created = createWebNode(
+        center.x - 280,
+        center.y - 190,
+        nextZIndex(current.nodes),
+        initialUrl,
+      );
+      mutateDoc((prev) => ({
+        ...prev,
+        nodes: [...prev.nodes, created],
+      }));
+      setSelectedNodeIds([created.id]);
+      setSelectedEdgeId(null);
+      setAutoFocusNodeId(created.id);
+      setTool('select');
+    },
+    [clientToWorld, mutateDoc],
+  );
 
   useEffect(() => {
     if (!active || !doc?.id || loadingBoard || recovery || !isTauri()) return;
@@ -2256,6 +2372,24 @@ export default function WhiteboardWorkspace({
         return;
       }
 
+      if (tool === 'lasso') {
+        const additive = e.shiftKey;
+        const baseSelection = additive ? canvasUi.current.selection : [];
+        if (!additive) {
+          setSelectedNodeIds([]);
+        }
+        setSelectedEdgeId(null);
+        gestureRef.current = {
+          kind: 'lasso',
+          points: [world],
+          additive,
+          baseSelection,
+        };
+        setLassoPoints([world]);
+        e.currentTarget.setPointerCapture(e.pointerId);
+        return;
+      }
+
       if (tool === 'select') {
         setSelectedNodeIds([]);
         setSelectedEdgeId(null);
@@ -2347,6 +2481,21 @@ export default function WhiteboardWorkspace({
                       height: Math.max(120, Math.round(g.startH + dy)),
                     };
                   }
+                  if (g.nodeType === 'web') {
+                    if (g.mode === 'width') {
+                      return {
+                        ...n,
+                        autoSize: false,
+                        width: Math.max(280, Math.round(g.startW + dx)),
+                      };
+                    }
+                    return {
+                      ...n,
+                      autoSize: false,
+                      width: Math.max(280, Math.round(g.startW + dx)),
+                      height: Math.max(200, Math.round(g.startH + dy)),
+                    };
+                  }
                   if (g.mode === 'width') {
                     const minW = g.minimumWidth;
                     return {
@@ -2404,6 +2553,33 @@ export default function WhiteboardWorkspace({
             .filter((n) => rectIntersects(rect, n))
             .map((n) => n.id);
           setSelectedNodeIds(hitIds);
+        }
+        return;
+      }
+
+      if (g.kind === 'lasso') {
+        const current = docRef.current;
+        const minStep = 3 / (current?.viewport.zoom ?? 1);
+        const last = g.points[g.points.length - 1];
+        if (
+          !last ||
+          Math.hypot(world.x - last.x, world.y - last.y) >= minStep
+        ) {
+          g.points.push(world);
+          setLassoPoints([...g.points]);
+          if (current && g.points.length >= 3) {
+            const hidden = hiddenMindmapNodes(current.nodes, current.edges);
+            const hitIds = current.nodes
+              .filter(
+                (n) => !hidden.has(n.id) && rectIntersectsPolygon(n, g.points),
+              )
+              .map((n) => n.id);
+            setSelectedNodeIds(
+              g.additive
+                ? [...new Set([...g.baseSelection, ...hitIds])]
+                : hitIds,
+            );
+          }
         }
         return;
       }
@@ -2524,6 +2700,11 @@ export default function WhiteboardWorkspace({
 
       if (g.kind === 'marquee') {
         setMarqueeRect(null);
+        return;
+      }
+
+      if (g.kind === 'lasso') {
+        setLassoPoints(null);
         return;
       }
 
@@ -2822,16 +3003,19 @@ export default function WhiteboardWorkspace({
         (n) => n.id === parentId && n.type !== 'group',
       );
       if (current && parentNode) {
-        const outgoing = current.edges.filter(
-          (ed) => ed.fromNode === parentNode.id,
-        );
         const childTone = resolveChildNodeTone(parentNode);
-        const childY = parentNode.y + (outgoing.length - 0.5) * 52;
+        const childSize = { width: 148, height: 34 };
+        const placed = placeNewMindmapChild(
+          current,
+          parentNode,
+          childSize,
+          afterId,
+        );
         const child = createNoteNode(
-          parentNode.x + parentNode.width + 92,
-          childY,
-          148,
-          34,
+          placed.x,
+          placed.y,
+          childSize.width,
+          childSize.height,
           nextZIndex(current.nodes),
           1,
           childTone,
@@ -2861,20 +3045,16 @@ export default function WhiteboardWorkspace({
             0,
             edge,
           );
-          return layoutMindmap(
-            {
-              ...prev,
-              nodes: [
-                ...prev.nodes.map((n) =>
-                  n.id === parentId ? { ...n, collapsed: false } : n,
-                ),
-                child,
-              ],
-              edges,
-            },
-            parentId,
-            true,
-          );
+          return {
+            ...prev,
+            nodes: [
+              ...prev.nodes.map((n) =>
+                n.id === parentId ? { ...n, collapsed: false } : n,
+              ),
+              child,
+            ],
+            edges,
+          };
         });
         setSelectedNodeIds([child.id]);
         setAutoFocusNodeId(child.id);
@@ -3009,17 +3189,12 @@ export default function WhiteboardWorkspace({
 
   const handleToggleCollapse = useCallback(
     (nodeId: string) => {
-      mutateDoc((prev) =>
-        layoutMindmap(
-          {
-            ...prev,
-            nodes: prev.nodes.map((n) =>
-              n.id === nodeId ? { ...n, collapsed: !n.collapsed } : n,
-            ),
-          },
-          nodeId,
+      mutateDoc((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) =>
+          n.id === nodeId ? { ...n, collapsed: !n.collapsed } : n,
         ),
-      );
+      }));
       setSelectedNodeIds([nodeId]);
       setAutoFocusNodeId(null);
       viewportRef.current?.focus();
@@ -3170,6 +3345,7 @@ export default function WhiteboardWorkspace({
       }
       if (!mod && !e.altKey && !e.shiftKey) {
         if (k === 'v') setTool('select');
+        else if (k === 'l') setTool('lasso');
         else if (k === 'h') setTool('pan');
         else if (k === 'b') setTool('field');
         else if (k === 'n') setTool('note');
@@ -3197,6 +3373,7 @@ export default function WhiteboardWorkspace({
       setLiveStroke(null);
       setDrawBoxPreview(null);
       setMarqueeRect(null);
+      setLassoPoints(null);
       setConnectDraft(null);
     };
     window.addEventListener('blur', onBlur);
@@ -3492,6 +3669,65 @@ export default function WhiteboardWorkspace({
     setShowCanvasSearch(false);
     viewportRef.current?.focus();
   }
+  const selectedRelatedEdges = useMemo(() => {
+    if (!doc || selectedNodeIds.length <= 1) return [] as WhiteboardEdge[];
+    const selectedSet = new Set(selectedNodeIds);
+    const primary = doc.edges.filter((edge) => selectedSet.has(edge.toNode));
+    if (primary.length > 0) return primary;
+    return doc.edges.filter(
+      (edge) => selectedSet.has(edge.fromNode) || selectedSet.has(edge.toNode),
+    );
+  }, [doc, selectedNodeIds]);
+
+  const batchCommonTone = useMemo<WhiteboardColorTone | null>(() => {
+    if (!doc || selectedNodeIds.length <= 1) return null;
+    const tones = selectedNodeIds
+      .map((id) => nodeMap.get(id)?.tone)
+      .filter((t): t is WhiteboardColorTone => Boolean(t));
+    if (tones.length === 0) return null;
+    return tones.every((t) => t === tones[0]) ? tones[0] : null;
+  }, [doc, nodeMap, selectedNodeIds]);
+
+  const batchAllDashed =
+    selectedRelatedEdges.length > 0 &&
+    selectedRelatedEdges.every((edge) => Boolean(edge.dashed));
+
+  const batchAnyArrow = selectedRelatedEdges.some((edge) =>
+    Boolean(edge.arrow),
+  );
+
+  const handleBatchTone = useCallback(
+    (tone: WhiteboardColorTone) => {
+      if (selectedNodeIds.length <= 1) return;
+      const selectedSet = new Set(selectedNodeIds);
+      const edgeIdSet = new Set(selectedRelatedEdges.map((edge) => edge.id));
+      mutateDoc((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((node) =>
+          selectedSet.has(node.id) && !node.locked ? { ...node, tone } : node,
+        ),
+        edges: prev.edges.map((edge) =>
+          edgeIdSet.has(edge.id) ? { ...edge, tone } : edge,
+        ),
+      }));
+    },
+    [mutateDoc, selectedNodeIds, selectedRelatedEdges],
+  );
+
+  const handleBatchUpdateEdges = useCallback(
+    (patch: Partial<WhiteboardEdge>) => {
+      if (selectedRelatedEdges.length === 0) return;
+      const edgeIdSet = new Set(selectedRelatedEdges.map((edge) => edge.id));
+      mutateDoc((prev) => ({
+        ...prev,
+        edges: prev.edges.map((edge) =>
+          edgeIdSet.has(edge.id) ? { ...edge, ...patch } : edge,
+        ),
+      }));
+    },
+    [mutateDoc, selectedRelatedEdges],
+  );
+
   const updateInspectorNode = useCallback(
     (patch: Partial<WhiteboardNode>) => {
       if (selectedNodeIds.length === 1)
@@ -3695,6 +3931,16 @@ export default function WhiteboardWorkspace({
           </button>
           <button
             type="button"
+            className={`wb-tool-btn${effectiveTool === 'lasso' ? ' is-active' : ''}`}
+            aria-pressed={effectiveTool === 'lasso'}
+            title="套索圈选区域，批量修改颜色与虚线状态 (L)"
+            onClick={() => setTool('lasso')}
+          >
+            <IconLasso />
+            <span>套索</span>
+          </button>
+          <button
+            type="button"
             className={`wb-tool-btn${effectiveTool === 'pan' ? ' is-active' : ''}`}
             aria-pressed={effectiveTool === 'pan'}
             title="抓手平移 (H / 空格)"
@@ -3755,6 +4001,16 @@ export default function WhiteboardWorkspace({
             <IconEdge />
             <span>连线</span>
           </button>
+          <button
+            type="button"
+            className="wb-tool-btn"
+            title="在画布上嵌入可交互浏览器网页"
+            disabled={!active || !doc || loadingBoard || Boolean(recovery)}
+            onClick={() => handleInsertWebNode()}
+          >
+            <IconGlobe />
+            <span>网页</span>
+          </button>
           <WhiteboardInsertPanel
             section={insertSection}
             disabled={!active || !doc || loadingBoard || Boolean(recovery)}
@@ -3765,6 +4021,7 @@ export default function WhiteboardWorkspace({
             onSectionChange={setInsertSection}
             onDraw={setTool}
             onPickImage={() => void pickImages()}
+            onInsertWeb={() => handleInsertWebNode()}
             onInsertScene={(scene) => insertScene(scene, true)}
             onSaveSelection={() => void saveSelectionToLibrary()}
             onRemoveItem={(id) => void deleteSelectedTemplate(id)}
@@ -3941,6 +4198,10 @@ export default function WhiteboardWorkspace({
         node={inspectorNode}
         edge={selectedEdge}
         selectedCount={selectedNodeIds.length}
+        selectedEdgeCount={selectedRelatedEdges.length}
+        batchCommonTone={batchCommonTone}
+        batchAllDashed={batchAllDashed}
+        batchAnyArrow={batchAnyArrow}
         tool={effectiveTool}
         penColor={penColor}
         penWidth={penWidth}
@@ -3948,6 +4209,8 @@ export default function WhiteboardWorkspace({
         onPenWidth={setPenWidth}
         onUpdateNode={updateInspectorNode}
         onUpdateEdge={updateInspectorEdge}
+        onBatchTone={handleBatchTone}
+        onBatchUpdateEdges={handleBatchUpdateEdges}
         onAction={inspectorAction}
         onApplyTemplate={applyInspectorTemplate}
         onBeginEdit={handleBeginEdit}
@@ -4180,7 +4443,7 @@ export default function WhiteboardWorkspace({
           data-whiteboard-drop-zone
           tabIndex={0}
           aria-busy={loadingBoard}
-          className={`wb-canvas-viewport tool-${effectiveTool}${showGrid ? ' is-grid' : ''}${isPanning ? ' is-panning' : ''}${connectDraft ? ' is-connecting' : ''}`}
+          className={`wb-canvas-viewport tool-${effectiveTool}${showGrid ? ' is-grid' : ''}${isPanning ? ' is-panning' : ''}${connectDraft ? ' is-connecting' : ''}${isDraggingNode || isPanning || Boolean(connectDraft) || Boolean(marqueeRect) || Boolean(lassoPoints) || Boolean(drawBoxPreview) ? ' is-canvas-interacting' : ''}`}
           inert={Boolean(recovery)}
           onFocusCapture={(event) => {
             if (isEditableEventTarget(event.target))
@@ -4207,6 +4470,7 @@ export default function WhiteboardWorkspace({
             setIsDraggingNode(false);
             setDrawBoxPreview(null);
             setMarqueeRect(null);
+            setLassoPoints(null);
             setLiveStroke(null);
             setConnectDraft(null);
             if (docRef.current) scheduleAutosave();
@@ -4580,6 +4844,9 @@ export default function WhiteboardWorkspace({
                   onEndConnect={handleEndConnect}
                   onStartResize={handleStartResize}
                   onOpenEntityRef={handleCardOpen}
+                  webFullscreen={expandedWebNodeId === node.id}
+                  onExpandWebNode={(id) => setExpandedWebNodeId(id)}
+                  onOpenExternalUrl={handleOpenExternalUrl}
                 />
               ),
             )}
@@ -4619,6 +4886,16 @@ export default function WhiteboardWorkspace({
                   height: marqueeRect.height,
                 }}
               />
+            )}
+
+            {/* Freehand Lasso Selection Overlay */}
+            {lassoPoints && lassoPoints.length >= 2 && (
+              <svg className="wb-svg-layer wb-svg-lasso" aria-hidden="true">
+                <path
+                  className="wb-lasso-path"
+                  d={lassoPolygonPath(lassoPoints)}
+                />
+              </svg>
             )}
           </div>
 
@@ -4830,6 +5107,127 @@ export default function WhiteboardWorkspace({
           />
         )}
       </div>
+
+      {/* Mini-Fullscreen Embedded Webpage Overlay */}
+      {expandedWebNode && (
+        <div
+          className="wb-web-fullscreen-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="嵌入网页小全屏"
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) setExpandedWebNodeId(null);
+          }}
+        >
+          <div className="wb-web-fullscreen-shell">
+            <header className="wb-web-fullscreen-head">
+              <span className="wb-web-icon">
+                <IconGlobe size={14} />
+              </span>
+              <form
+                className="wb-web-url-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const normalized = normalizeWebEmbedUrl(expandedWebUrlDraft);
+                  if (!normalized) {
+                    setExpandedWebUrlError('请输入有效的 http(s) 网址');
+                    return;
+                  }
+                  setExpandedWebUrlError(null);
+                  setExpandedWebUrlDraft(normalized);
+                  handleUpdateNode(
+                    expandedWebNode.id,
+                    {
+                      url: normalized,
+                      title:
+                        !expandedWebNode.title.trim() ||
+                        expandedWebNode.title === '嵌入网页' ||
+                        expandedWebNode.title ===
+                          (expandedWebNode.url
+                            ? webEmbedHostLabel(expandedWebNode.url)
+                            : '')
+                          ? webEmbedHostLabel(normalized)
+                          : expandedWebNode.title,
+                    },
+                    true,
+                  );
+                }}
+              >
+                <input
+                  type="text"
+                  className="wb-web-url-input"
+                  value={expandedWebUrlDraft}
+                  aria-label="小全屏网页地址"
+                  placeholder="输入网址并按 Enter 加载"
+                  onChange={(e) => {
+                    setExpandedWebUrlDraft(e.target.value);
+                    if (expandedWebUrlError) setExpandedWebUrlError(null);
+                  }}
+                />
+              </form>
+              {expandedWebUrlError && (
+                <span className="wb-web-error-inline">
+                  {expandedWebUrlError}
+                </span>
+              )}
+              <div className="wb-web-actions">
+                {expandedWebNode.url && (
+                  <button
+                    type="button"
+                    className="wb-web-action-btn"
+                    title="刷新网页"
+                    aria-label="刷新网页"
+                    onClick={() => setExpandedWebReloadNonce((n) => n + 1)}
+                  >
+                    <IconRefresh size={13} />
+                  </button>
+                )}
+                {expandedWebNode.url && (
+                  <button
+                    type="button"
+                    className="wb-web-action-btn"
+                    title="在系统浏览器中打开"
+                    aria-label="在系统浏览器中打开"
+                    onClick={() => handleOpenExternalUrl(expandedWebNode.url!)}
+                  >
+                    ↗
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="wb-web-fullscreen-exit"
+                  title="退出小全屏 (Esc)"
+                  onClick={() => setExpandedWebNodeId(null)}
+                >
+                  <IconCollapse size={13} />
+                  <span>退出小全屏</span>
+                </button>
+              </div>
+            </header>
+            <div className="wb-web-fullscreen-body">
+              {expandedWebNode.url ? (
+                <iframe
+                  key={`${expandedWebNode.url}-${expandedWebReloadNonce}`}
+                  src={expandedWebNode.url}
+                  title={
+                    expandedWebNode.title ||
+                    webEmbedHostLabel(expandedWebNode.url)
+                  }
+                  className="wb-web-iframe"
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-presentation"
+                  allow="fullscreen; clipboard-read; clipboard-write"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <div className="wb-web-empty">
+                  <IconGlobe size={24} />
+                  <p>在上方地址栏输入网址并按 Enter 加载</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

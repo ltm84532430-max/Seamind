@@ -6,7 +6,14 @@ import {
   layoutMindmapComponents,
   mindmapForest,
   mindmapNeighbor,
+  mindmapSiblingGap,
+  MINDMAP_HORIZONTAL_GAP,
+  placeNewMindmapChild,
 } from '../src/whiteboard/whiteboard-mindmap';
+import {
+  pointInPolygon,
+  rectIntersectsPolygon,
+} from '../src/whiteboard/whiteboard-geometry';
 import {
   whiteboardToSvg,
   whiteboardToMindmapMarkdown,
@@ -187,7 +194,7 @@ describe('content-sized mindmap trees', () => {
       ],
     );
     const result = layoutMindmapComponents(source, ['root-a', 'child-a']);
-    expect(result.nodes[1].x).toBe(404);
+    expect(result.nodes[1].x).toBe(100 + 240 + MINDMAP_HORIZONTAL_GAP);
     expect(result.nodes[2]).toBe(source.nodes[2]);
     expect(result.nodes[3]).toBe(source.nodes[3]);
     expect(result.nodes[4]).toBe(source.nodes[4]);
@@ -304,13 +311,15 @@ describe('content-sized mindmap trees', () => {
     const result = layoutMindmap(source);
     const byId = new Map(result.nodes.map((n) => [n.id, n]));
     expect(byId.get('root')).toMatchObject({ x: 100, y: 200 });
-    expect(byId.get('a')!.x).toBe(344);
-    expect(byId.get('c')!.x).toBe(638);
+    expect(byId.get('a')!.x).toBe(100 + 180 + MINDMAP_HORIZONTAL_GAP);
+    expect(byId.get('c')!.x).toBe(
+      100 + 180 + MINDMAP_HORIZONTAL_GAP + 230 + MINDMAP_HORIZONTAL_GAP,
+    );
     expect(byId.get('d')!.y - (byId.get('c')!.y + 110)).toBeGreaterThanOrEqual(
-      24,
+      36,
     );
     const bottomA = Math.max(byId.get('a')!.y + 140, byId.get('d')!.y + 55);
-    expect(byId.get('b')!.y - bottomA).toBeGreaterThanOrEqual(24);
+    expect(byId.get('b')!.y - bottomA).toBeGreaterThanOrEqual(36);
     expect(layoutMindmap(result)).toEqual(result);
     expect(source.nodes[1].x).toBe(100);
   });
@@ -340,7 +349,7 @@ describe('content-sized mindmap trees', () => {
     const result = layoutMindmap(source, undefined, true);
     expect(result.nodes[0]).toEqual(source.nodes[0]);
     expect(result.nodes[1]).toEqual(source.nodes[1]);
-    expect(result.nodes[2].x).toBe(224);
+    expect(result.nodes[2].x).toBe(100 + 60 + MINDMAP_HORIZONTAL_GAP);
     expect(result.edges[0].mindmap).toBeUndefined();
   });
   it('collapses descendants without losing them, and restores their layout', () => {
@@ -372,7 +381,9 @@ describe('content-sized mindmap trees', () => {
     const nodes = Array.from({ length: 6000 }, (_, i) => node(String(i)));
     const edges = nodes.slice(1).map((n, i) => edge(String(i), n.id));
     const result = layoutMindmap(doc(nodes, edges));
-    expect(result.nodes.at(-1)!.x).toBe(100 + 5999 * 124);
+    expect(result.nodes.at(-1)!.x).toBe(
+      100 + 5999 * (60 + MINDMAP_HORIZONTAL_GAP),
+    );
   });
   it('persists sizing, fold state and branch semantics in the existing document format', () => {
     const source = doc(
@@ -412,5 +423,47 @@ describe('content-sized mindmap trees', () => {
     expect(svg).toContain('研究&lt;&amp;&gt;');
     expect(svg).toContain('>第二行</tspan>');
     expect(svg).toContain('rx="5"');
+  });
+  it('places new child nodes cleanly without disturbing manually-spaced siblings and widens multi-node gaps', () => {
+    expect(mindmapSiblingGap(2)).toBe(36);
+    expect(mindmapSiblingGap(6)).toBe(42);
+    expect(mindmapSiblingGap(12)).toBe(48);
+
+    const root = { ...node('panda', 100, 36), x: 50, y: 300 };
+    const child1 = { ...node('c1', 140, 34), x: 300, y: 120 };
+    const child2 = { ...node('c2', 140, 34), x: 300, y: 260 };
+    const source = doc(
+      [root, child1, child2],
+      [edge('panda', 'c1'), edge('panda', 'c2')],
+    );
+
+    const firstSub = placeNewMindmapChild(source, child1, {
+      width: 148,
+      height: 34,
+    });
+    expect(firstSub.x).toBe(300 + 140 + MINDMAP_HORIZONTAL_GAP);
+    expect(firstSub.y).toBe(120);
+    // Existing manually-spaced nodes remain untouched
+    expect(source.nodes[1].y).toBe(120);
+    expect(source.nodes[2].y).toBe(260);
+  });
+  it('selects nodes intersecting a freehand lasso polygon accurately', () => {
+    const polygon = [
+      { x: 0, y: 0 },
+      { x: 200, y: 0 },
+      { x: 200, y: 200 },
+      { x: 0, y: 200 },
+    ];
+    expect(pointInPolygon({ x: 100, y: 100 }, polygon)).toBe(true);
+    expect(pointInPolygon({ x: 250, y: 100 }, polygon)).toBe(false);
+    expect(
+      rectIntersectsPolygon({ x: 50, y: 50, width: 60, height: 30 }, polygon),
+    ).toBe(true);
+    expect(
+      rectIntersectsPolygon({ x: 180, y: 180, width: 60, height: 30 }, polygon),
+    ).toBe(true);
+    expect(
+      rectIntersectsPolygon({ x: 240, y: 240, width: 60, height: 30 }, polygon),
+    ).toBe(false);
   });
 });

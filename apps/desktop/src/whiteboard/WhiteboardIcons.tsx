@@ -24,6 +24,16 @@ export function IconSelect({ size = 14, className }: IconProps) {
   );
 }
 
+export function IconLasso({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <ellipse cx="8" cy="6.8" rx="5.4" ry="4.1" strokeDasharray="2.4 1.6" />
+      <circle cx="5.2" cy="11.2" r="1.4" />
+      <path d="M5.2 12.6c0 1.2 1.1 1.8 2.4 1.8" />
+    </svg>
+  );
+}
+
 export function IconPan({ size = 14, className }: IconProps) {
   return (
     <svg {...baseProps(size, className)}>
@@ -389,6 +399,49 @@ export function IconCopyImage({ size = 14, className }: IconProps) {
     <svg {...baseProps(size, className)}>
       <rect x="5.4" y="5.4" width="8" height="8" rx="1.2" />
       <path d="M10.6 5.4V3.6a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1.8" />
+    </svg>
+  );
+}
+
+export function IconGlobe({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <circle cx="8" cy="8" r="5.6" />
+      <ellipse cx="8" cy="8" rx="2.5" ry="5.6" />
+      <path d="M2.6 8h10.8" />
+    </svg>
+  );
+}
+
+export function IconExpand({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M9.6 2.8h3.6v3.6" />
+      <path d="M13.2 2.8 9 7" />
+      <path d="M6.4 13.2H2.8V9.6" />
+      <path d="M2.8 13.2 7 9" />
+    </svg>
+  );
+}
+
+export function IconCollapse({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M9 7V3.4" />
+      <path d="M9 7h3.6" />
+      <path d="M13.2 2.8 9 7" />
+      <path d="M7 9v3.6" />
+      <path d="M7 9H3.4" />
+      <path d="M2.8 13.2 7 9" />
+    </svg>
+  );
+}
+
+export function IconRefresh({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M13 8a5 5 0 1 1-1.3-3.4" />
+      <path d="M13 2.8v2.6h-2.6" />
     </svg>
   );
 }

@@ -26,6 +26,10 @@ interface Props {
   node: WhiteboardNode | null;
   edge: WhiteboardEdge | null;
   selectedCount: number;
+  selectedEdgeCount: number;
+  batchCommonTone: WhiteboardNode['tone'] | null;
+  batchAllDashed: boolean;
+  batchAnyArrow: boolean;
   tool: WhiteboardTool;
   penColor: string;
   penWidth: number;
@@ -36,6 +40,8 @@ interface Props {
     patch: Partial<WhiteboardEdge>,
     recordHistory?: boolean,
   ) => void;
+  onBatchTone: (tone: WhiteboardNode['tone']) => void;
+  onBatchUpdateEdges: (patch: Partial<WhiteboardEdge>) => void;
   onBeginEdit: () => void;
   onAction: (action: WhiteboardInspectorAction) => void;
   onApplyTemplate: (id: string) => void;
@@ -54,6 +60,7 @@ const NODE_LABEL = {
   shape: '图形',
   text: '文本',
   image: '图片',
+  web: '嵌入网页',
 };
 
 /** Workbench chrome: never portaled into or transformed with the drawing surface. */
@@ -61,6 +68,10 @@ export function WhiteboardInspector({
   node,
   edge,
   selectedCount,
+  selectedEdgeCount,
+  batchCommonTone,
+  batchAllDashed,
+  batchAnyArrow,
   tool,
   penColor,
   penWidth,
@@ -68,6 +79,8 @@ export function WhiteboardInspector({
   onPenWidth,
   onUpdateNode,
   onUpdateEdge,
+  onBatchTone,
+  onBatchUpdateEdges,
   onAction,
   onApplyTemplate,
   onBeginEdit,
@@ -438,10 +451,60 @@ export function WhiteboardInspector({
         </>
       ) : selectedCount > 1 ? (
         <>
-          <span className="wb-inspector-kind">已选 {selectedCount} 项</span>
-          <span className="wb-inspector-hint">
-            Ctrl+C 复制 · Ctrl+V 粘贴 · Delete 删除
+          <span className="wb-inspector-kind">
+            已选 {selectedCount} 项
+            {selectedEdgeCount > 0 ? ` · ${selectedEdgeCount} 连线` : ''}
           </span>
+          <div
+            className="wb-inspector-section"
+            role="group"
+            aria-label="批量修改节点与连线颜色"
+          >
+            {WHITEBOARD_TONE_OPTIONS.map((tone) => (
+              <button
+                key={tone.id}
+                type="button"
+                className="wb-inspector-swatch"
+                aria-label={`批量设为${tone.label}`}
+                title={`批量设为${tone.label}`}
+                aria-pressed={batchCommonTone === tone.id}
+                style={{ '--swatch': tone.swatch } as React.CSSProperties}
+                onClick={() => onBatchTone(tone.id)}
+              />
+            ))}
+          </div>
+          {selectedEdgeCount > 0 && (
+            <div
+              className="wb-inspector-section"
+              role="group"
+              aria-label="批量修改连线虚实与箭头"
+            >
+              <button
+                type="button"
+                aria-pressed={batchAllDashed}
+                title="将选区内关联连线批量设为虚线"
+                onClick={() => onBatchUpdateEdges({ dashed: true })}
+              >
+                虚线
+              </button>
+              <button
+                type="button"
+                aria-pressed={!batchAllDashed}
+                title="将选区内关联连线批量设为实线"
+                onClick={() => onBatchUpdateEdges({ dashed: false })}
+              >
+                实线
+              </button>
+              <button
+                type="button"
+                aria-pressed={batchAnyArrow}
+                title="批量切换选区内连线箭头"
+                onClick={() => onBatchUpdateEdges({ arrow: !batchAnyArrow })}
+              >
+                箭头
+              </button>
+            </div>
+          )}
           <button
             type="button"
             className="is-danger"
@@ -454,22 +517,26 @@ export function WhiteboardInspector({
         <>
           <span className="wb-inspector-kind">
             {graphicTool ||
-              (tool === 'pan'
-                ? '平移'
-                : tool === 'memo'
-                  ? '备注卡片'
-                  : tool === 'edge'
-                    ? '连线'
-                    : tool === 'eraser'
-                      ? '橡皮'
-                      : '就绪')}
+              (tool === 'lasso'
+                ? '套索框选'
+                : tool === 'pan'
+                  ? '平移'
+                  : tool === 'memo'
+                    ? '备注卡片'
+                    : tool === 'edge'
+                      ? '连线'
+                      : tool === 'eraser'
+                        ? '橡皮'
+                        : '就绪')}
           </span>
           <span className="wb-inspector-hint">
             {graphicTool
               ? '拖动指定尺寸，单击使用默认尺寸。'
-              : tool === 'memo'
-                ? '点击画布直接新建备注卡片，或拖拽指定卡片初始宽度'
-                : '单击选择 · 双击编辑 · Tab 子主题 · Enter 同级 · M 备注卡 · 滚轮平移'}
+              : tool === 'lasso'
+                ? '自由拖动圈选多个节点，批量修改颜色或连线虚实状态（按住 Shift 加选）'
+                : tool === 'memo'
+                  ? '点击画布直接新建备注卡片，或拖拽指定卡片初始宽度'
+                  : '单击选择 · 套索 L 圈选 · 双击编辑 · Tab 子主题 · Enter 同级 · 空格平移'}
           </span>
         </>
       )}

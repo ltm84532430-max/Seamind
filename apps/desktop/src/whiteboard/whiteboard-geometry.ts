@@ -462,3 +462,153 @@ export function formatVideoTimestamp(seconds?: number): string {
 export function edgeMatchesNode(edge: WhiteboardEdge, nodeId: string): boolean {
   return edge.fromNode === nodeId || edge.toNode === nodeId;
 }
+
+/** Standard ray-casting point-in-polygon test. */
+export function pointInPolygon(
+  point: Point2D,
+  polygon: readonly Point2D[],
+): boolean {
+  if (polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+    const intersects =
+      yi > point.y !== yj > point.y &&
+      point.x < ((xj - xi) * (point.y - yi)) / (yj - yi) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+function segmentsIntersect(
+  a1: Point2D,
+  a2: Point2D,
+  b1: Point2D,
+  b2: Point2D,
+): boolean {
+  const cross = (o: Point2D, p: Point2D, q: Point2D) =>
+    (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+  const d1 = cross(a1, a2, b1);
+  const d2 = cross(a1, a2, b2);
+  const d3 = cross(b1, b2, a1);
+  const d4 = cross(b1, b2, a2);
+  if (
+    ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) &&
+    ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** True when a node bounding box lies inside or overlaps a freehand lasso polygon. */
+export function rectIntersectsPolygon(
+  rect: Rect2D,
+  polygon: readonly Point2D[],
+): boolean {
+  if (polygon.length < 3) return false;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const pt of polygon) {
+    if (pt.x < minX) minX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+  if (
+    rect.x + rect.width < minX ||
+    rect.x > maxX ||
+    rect.y + rect.height < minY ||
+    rect.y > maxY
+  ) {
+    return false;
+  }
+
+  const rx2 = rect.x + rect.width;
+  const ry2 = rect.y + rect.height;
+  const testPoints: Point2D[] = [
+    { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
+    { x: rect.x, y: rect.y },
+    { x: rx2, y: rect.y },
+    { x: rx2, y: ry2 },
+    { x: rect.x, y: ry2 },
+  ];
+  for (const pt of testPoints) {
+    if (pointInPolygon(pt, polygon)) return true;
+  }
+  for (const pt of polygon) {
+    if (pt.x >= rect.x && pt.x <= rx2 && pt.y >= rect.y && pt.y <= ry2) {
+      return true;
+    }
+  }
+  const rectEdges: Array<[Point2D, Point2D]> = [
+    [testPoints[1], testPoints[2]],
+    [testPoints[2], testPoints[3]],
+    [testPoints[3], testPoints[4]],
+    [testPoints[4], testPoints[1]],
+  ];
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const p1 = polygon[j];
+    const p2 = polygon[i];
+    for (const [r1, r2] of rectEdges) {
+      if (segmentsIntersect(p1, p2, r1, r2)) return true;
+    }
+  }
+  return false;
+}
+
+export function lassoPolygonPath(points: readonly Point2D[]): string {
+  if (points.length < 2) return '';
+  return `${points
+    .map(
+      (pt, index) =>
+        `${index === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`,
+    )
+    .join(' ')} Z`;
+}
+
+/**
+ * Normalizes a user-entered webpage URL for whiteboard iframe embedding.
+ * Only permits http(s) URLs; automatically prepends https:// (or http:// for localhost).
+ */
+export function normalizeWebEmbedUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^(javascript|data|vbscript|file):/i.test(trimmed)) return null;
+  const withScheme = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(\/|$)/i.test(
+          trimmed,
+        )
+      ? `http://${trimmed}`
+      : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (
+      !parsed.hostname ||
+      (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost')
+    ) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export function webEmbedHostLabel(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname.replace(/^www\./i, '') || url;
+  } catch {
+    return url;
+  }
+}
