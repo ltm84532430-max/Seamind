@@ -1139,10 +1139,11 @@ export default function HabitWorkspace({
             }
             aria-label="习惯日历"
           >
-            <WorkspaceCalendarNav
+            <WorkspaceCalendarNav<HabitCalendarMode>
               date={selectedDate}
               today={today}
               mode={calendarMode}
+              modes={['week', 'month']}
               onDateChange={(date) => {
                 setSelectedDate(date);
                 setAgendaFocusId(null);

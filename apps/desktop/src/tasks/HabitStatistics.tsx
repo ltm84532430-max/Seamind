@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { habitApi, TASKS_CHANGED_EVENT } from './task-api';
 import type { HabitSnapshot } from './types';
+import ActivityHeatmap from './ActivityHeatmap';
 import { parseDateKey } from './calendar-model';
 import { habitDateFromOrdinal, habitDateOrdinal } from './habit-list-model';
 import {
@@ -9,7 +10,6 @@ import {
 } from './habit-statistics-model';
 import type { DailyHabitStats } from './habit-statistics-model';
 
-const DAY_MS = 86_400_000;
 const PERIODS = [7, 30, 90, 365] as const;
 
 function shortDate(value: string): string {
@@ -152,119 +152,6 @@ function HabitTrendChart({ days }: { days: DailyHabitStats[] }) {
           </text>
         ))}
       </svg>
-    </div>
-  );
-}
-
-function HabitHeatmap({
-  days,
-  onSelectDate,
-}: {
-  days: DailyHabitStats[];
-  onSelectDate(date: string): void;
-}) {
-  const [focusedDate, setFocusedDate] = useState(days.at(-1)?.date ?? '');
-  const cellRefs = useRef(new Map<string, HTMLButtonElement>());
-  useEffect(() => {
-    if (days.length && !days.some((day) => day.date === focusedDate)) {
-      setFocusedDate(days.at(-1)!.date);
-    }
-  }, [days, focusedDate]);
-  const firstDate = days[0]?.date;
-  const firstOrdinal = firstDate ? habitDateOrdinal(firstDate) : null;
-  const mondayOffset =
-    firstOrdinal == null
-      ? 0
-      : (new Date(firstOrdinal * DAY_MS).getUTCDay() + 6) % 7;
-  const weekCount = Math.ceil((mondayOffset + days.length) / 7);
-  const cells = days.map((day, index) => {
-    const position = mondayOffset + index;
-    return {
-      ...day,
-      week: Math.floor(position / 7) + 1,
-      weekday: (position % 7) + 1,
-      level: Math.min(4, day.done),
-      skippedOnly: day.done === 0 && day.skipped > 0,
-    };
-  });
-  const monthTicks = cells.flatMap((cell, index) => {
-    const parsed = parseDateKey(cell.date);
-    if (!parsed || (index !== 0 && parsed.day !== 1)) return [];
-    return [{ week: cell.week, label: `${parsed.month}月` }];
-  });
-  const weekdayLabels = ['一', '', '三', '', '五', '', '日'];
-
-  return (
-    <div className="habit-heatmap-layout">
-      <div className="habit-heatmap-weekdays" aria-hidden="true">
-        {weekdayLabels.map((label, index) => (
-          <span key={index}>{label}</span>
-        ))}
-      </div>
-      <div className="habit-heatmap-scroll">
-        <div
-          className="habit-heatmap-months"
-          style={{ gridTemplateColumns: `repeat(${weekCount}, 20px)` }}
-          aria-hidden="true"
-        >
-          {monthTicks.map((month) => (
-            <span
-              key={`${month.week}:${month.label}`}
-              style={{ gridColumn: month.week }}
-            >
-              {month.label}
-            </span>
-          ))}
-        </div>
-        <div
-          className="habit-heatmap-grid"
-          role="group"
-          aria-label="习惯每日打卡热力图"
-          style={{ gridTemplateColumns: `repeat(${weekCount}, 20px)` }}
-        >
-          {cells.map((cell, index) => (
-            <button
-              type="button"
-              className={`habit-heatmap-cell level-${cell.level}${cell.skippedOnly ? ' is-skipped' : ''}`}
-              key={cell.date}
-              style={{ gridColumn: cell.week, gridRow: cell.weekday }}
-              title={`${fullDate(cell.date)} · 完成 ${cell.done} 次 · 跳过 ${cell.skipped} 次`}
-              aria-label={`${fullDate(cell.date)}，完成 ${cell.done} 次，跳过 ${cell.skipped} 次`}
-              tabIndex={cell.date === focusedDate ? 0 : -1}
-              ref={(node) => {
-                if (node) cellRefs.current.set(cell.date, node);
-                else cellRefs.current.delete(cell.date);
-              }}
-              onFocus={() => setFocusedDate(cell.date)}
-              onKeyDown={(event) => {
-                const offset = {
-                  ArrowLeft: -7,
-                  ArrowRight: 7,
-                  ArrowUp: -1,
-                  ArrowDown: 1,
-                }[
-                  event.key as
-                    'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown'
-                ];
-                const targetIndex =
-                  event.key === 'Home'
-                    ? 0
-                    : event.key === 'End'
-                      ? cells.length - 1
-                      : offset == null
-                        ? -1
-                        : index + offset;
-                if (targetIndex < 0 || targetIndex >= cells.length) return;
-                event.preventDefault();
-                const next = cells[targetIndex].date;
-                setFocusedDate(next);
-                cellRefs.current.get(next)?.focus();
-              }}
-              onClick={() => onSelectDate(cell.date)}
-            />
-          ))}
-        </div>
-      </div>
     </div>
   );
 }
@@ -567,7 +454,12 @@ export default function HabitStatistics({
                 <span>多</span>
               </div>
             </header>
-            <HabitHeatmap days={days} onSelectDate={onSelectDate} />
+            <ActivityHeatmap
+              days={days}
+              label="?????????"
+              describe={({ done, skipped }) => `?? ${done} ? ? ?? ${skipped} ?`}
+              onSelectDate={onSelectDate}
+            />
           </section>
 
           <details className="habit-stats-records">

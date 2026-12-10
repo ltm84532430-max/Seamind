@@ -76,6 +76,9 @@ describe('task deadline calendar', () => {
   });
 
   it('formats month and week labels for the toolbar', () => {
+    expect(formatCalendarPeriod('year', { year: 2026, month: 11 })).toBe(
+      '2026年',
+    );
     expect(formatCalendarPeriod('month', { year: 2026, month: 11 })).toBe(
       '2026年11月',
     );
@@ -103,6 +106,12 @@ describe('task deadline calendar', () => {
         '2027-01-03',
       ),
     ).toBe('2026年12月28日 – 2027年1月3日');
+  });
+
+  it('navigates whole years without dropping leap day or leaving supported years', () => {
+    expect(shiftedDateByMonth('2024-02-29', 12)).toBe('2025-02-28');
+    expect(shiftedDateByMonth('0001-01-30', -12)).toBe('0001-01-30');
+    expect(shiftedDateByMonth('9999-12-30', 12)).toBe('9999-12-30');
   });
 
   it('shows all entries in week view and adapts month cell limit to row height', () => {

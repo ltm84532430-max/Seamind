@@ -1,0 +1,258 @@
+﻿.task-archive-activity {
+  flex: 0 0 auto;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.task-archive-activity-head,
+.task-archive-activity-foot,
+.task-archive-activity-controls,
+.task-archive-year-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-archive-activity-head,
+.task-archive-activity-foot {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.task-archive-activity-head {
+  min-height: 48px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.task-archive-activity-head h2,
+.task-archive-activity-inspector h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.task-archive-activity-controls {
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.task-archive-year-nav {
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.task-workspace .task-archive-year-nav button {
+  min-width: 27px;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  font-size: 14px;
+}
+
+.task-archive-year-nav strong {
+  padding: 0 9px;
+  border-inline: 1px solid var(--archive-divider);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-archive-activity-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(185px, 19%);
+}
+
+.task-archive-chart {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.task-archive-activity .habit-heatmap-layout {
+  --activity-cell-size: clamp(10px, calc((100cqw - 166px) / 54), 26px);
+  gap: 7px;
+  padding: 16px 14px 8px;
+}
+
+.task-archive-activity .habit-heatmap-scroll {
+  padding-bottom: 5px;
+  scrollbar-color: var(--muted) transparent;
+  scrollbar-width: thin;
+}
+
+.task-archive-activity .habit-heatmap-months {
+  height: 21px;
+}
+
+.task-archive-activity .habit-heatmap-months span {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-archive-activity .habit-heatmap-weekdays {
+  padding-top: 21px;
+}
+
+.task-archive-activity
+  :is(button, i).habit-heatmap-cell.level-0:not(.is-skipped) {
+  border-color: var(--archive-divider);
+  background: var(--archive-surface);
+}
+
+.task-archive-activity :is(button, i).habit-heatmap-cell.level-1 {
+  background: color-mix(in srgb, var(--good, #58a889) 34%, var(--panel));
+}
+
+.task-archive-activity button.habit-heatmap-cell[aria-current='date'] {
+  border-color: var(--accent);
+}
+
+.task-archive-activity button.habit-heatmap-cell[aria-pressed='true'] {
+  position: relative;
+  z-index: 1;
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.task-archive-activity button.habit-heatmap-cell:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.task-archive-activity-foot {
+  min-height: 32px;
+  padding: 0 14px 10px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-archive-activity-inspector {
+  min-width: 0;
+  padding: 12px 14px;
+  border-inline-start: 1px solid var(--line);
+  background: var(--archive-surface);
+}
+
+.task-archive-activity-inspector h3 {
+  font-size: 12px;
+}
+
+.task-archive-activity-summary {
+  display: grid;
+  gap: 7px;
+  margin: 10px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-archive-activity-summary > div,
+.task-archive-day-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.task-archive-activity-summary dt,
+.task-archive-activity-summary dd span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.task-archive-activity-summary dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.task-archive-activity-summary dd span {
+  font-weight: 400;
+}
+
+.task-archive-activity-day {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+}
+
+.task-archive-day-heading {
+  flex-wrap: wrap;
+}
+
+.task-workspace .task-archive-clear-day {
+  padding: 0;
+  border: 0;
+  color: var(--accent);
+  background: transparent;
+  font-size: inherit;
+  white-space: nowrap;
+}
+
+.task-archive-activity-day p {
+  margin: 3px 0 0;
+  color: var(--muted);
+}
+
+.task-archive-habit-day {
+  max-height: 144px;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-archive-habit-day li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 6px;
+  padding: 4px 0;
+  border-top: 1px solid var(--archive-divider);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.task-archive-habit-day li > :first-child {
+  color: var(--ink);
+}
+
+.task-archive-record-state.is-done {
+  color: var(--good, #58a889);
+}
+
+.task-archive-activity-state {
+  margin: 0;
+  padding: 16px 14px;
+  color: var(--muted);
+}
+
+.task-archive-activity-state button {
+  margin-inline-start: 10px;
+}
+
+@container task-archive (max-width: 880px) {
+  .task-archive-activity-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .task-archive-activity-inspector {
+    border-top: 1px solid var(--line);
+    border-inline-start: 0;
+  }
+
+  .task-archive-activity-summary {
+    grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+    gap: 7px 16px;
+  }
+}

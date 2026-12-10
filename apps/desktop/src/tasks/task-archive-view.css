@@ -1,0 +1,305 @@
+.task-archive-view {
+  --archive-surface: color-mix(in srgb, var(--ink) 2%, var(--panel));
+  --archive-heading: color-mix(in srgb, var(--ink) 5%, var(--panel));
+  --archive-divider: color-mix(in srgb, var(--line) 76%, var(--panel));
+  --archive-gutter: 16px;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 14px;
+  padding: var(--archive-gutter);
+  overflow-y: auto;
+  container: task-archive / inline-size;
+  box-sizing: border-box;
+}
+
+.task-archive-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: 0 0 auto;
+  margin: 0;
+  border: 1px solid var(--line);
+  background: var(--archive-surface);
+}
+
+.task-archive-metrics > div {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 16px;
+}
+
+.task-archive-metrics > div + div {
+  border-inline-start: 1px solid var(--archive-divider);
+}
+
+.task-archive-metrics > div:first-child {
+  position: relative;
+}
+
+.task-archive-metrics > div:first-child::before {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--accent);
+  content: '';
+}
+
+.task-archive-metrics dt,
+.task-archive-metrics dd span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.task-archive-metrics dd {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 26px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.task-archive-records {
+  flex: 0 0 auto;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.task-archive-records-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-height: 48px;
+  padding: 8px 14px;
+}
+
+.task-archive-records-head > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.task-archive-records-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.task-archive-records-head span,
+.task-archive-records-empty {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-archive-records-empty {
+  margin: 0;
+  padding: 20px 14px;
+  border-top: 1px solid var(--archive-divider);
+}
+
+.task-workspace :is(.task-archive-export-btn, .task-archive-unarchive-btn) {
+  min-height: 26px;
+  padding: 3px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.task-workspace .task-archive-export-btn {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  color: var(--accent);
+}
+
+.task-workspace .task-archive-unarchive-btn {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--muted);
+}
+
+.task-workspace
+  :is(.task-archive-export-btn, .task-archive-unarchive-btn):hover:not(
+    :disabled
+  ) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.task-archive-table-scroll {
+  overflow-x: auto;
+  scrollbar-color: var(--muted) transparent;
+  scrollbar-width: thin;
+}
+
+.task-archive-table-scroll:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.task-archive-table {
+  width: 100%;
+  min-width: 510px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+}
+
+.task-archive-col-completed {
+  width: 142px;
+}
+
+.task-archive-col-resources {
+  width: 31%;
+}
+
+.task-archive-col-action {
+  width: 94px;
+}
+
+.task-archive-table :is(th, td) {
+  padding: 8px 14px;
+  border-top: 1px solid var(--archive-divider);
+  vertical-align: top;
+}
+
+.task-archive-table thead th {
+  background: var(--archive-heading);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.task-archive-table :is(th, td):last-child {
+  text-align: end;
+}
+
+.task-archive-table .task-archive-date-row th {
+  padding-block: 6px;
+  background: var(--archive-surface);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+}
+
+.task-archive-date-row th span {
+  margin-inline-start: 8px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.task-archive-table tbody tr:not(.task-archive-date-row):hover {
+  background: var(--archive-surface);
+}
+
+.task-archive-table tbody tr.is-selected,
+.task-archive-table tbody tr.is-selected:hover {
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+
+.task-workspace button.task-archive-task-title {
+  display: block;
+  max-width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.task-archive-task-plan,
+.task-archive-task-note,
+.task-archive-completed,
+.task-archive-no-resource {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.task-archive-task-note {
+  margin: 3px 0 0;
+  white-space: pre-wrap;
+}
+
+.task-archive-completed {
+  font-variant-numeric: tabular-nums;
+}
+
+.task-archive-resource-list {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-workspace button.task-archive-resource-link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  width: max-content;
+  max-width: 100%;
+  min-height: 24px;
+  gap: 6px;
+  padding: 2px 5px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11px;
+  text-align: start;
+}
+
+.task-archive-resource-link span:first-child {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.task-archive-resource-link span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-archive-resource-link span:last-child {
+  color: var(--accent);
+}
+
+.task-workspace button.task-archive-resource-link:hover {
+  border-color: var(--line);
+  background: var(--archive-heading);
+}
+
+@container task-archive (max-width: 640px) {
+  .task-archive-metrics > div {
+    padding-inline: 10px;
+  }
+
+  .task-archive-metrics dd {
+    font-size: 22px;
+  }
+
+  .task-archive-table :is(th, td) {
+    padding-inline: 9px;
+  }
+
+  .task-archive-col-completed {
+    width: 124px;
+  }
+
+  .task-archive-col-action {
+    width: 80px;
+  }
+}

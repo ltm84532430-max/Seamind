@@ -372,7 +372,7 @@ function formatDateOnly(t: number | null | undefined): string {
   return t ? localToday(new Date(taskTimestampMs(t))) : '';
 }
 
-interface ArchiveGroup {
+export interface ArchiveGroup {
   dateKey: string;
   dateLabel: string;
   tasks: LearningTask[];

@@ -8,12 +8,22 @@ import {
 } from './calendar-model';
 import WorkspaceDatePicker from './WorkspaceDatePicker';
 
-export type CalendarMode = 'week' | 'month';
+export type CalendarMode = 'week' | 'month' | 'year';
 
-export default function WorkspaceCalendarNav({
+const labels: Record<
+  CalendarMode,
+  { mode: string; previous: string; next: string }
+> = {
+  week: { mode: '周', previous: '上周', next: '下周' },
+  month: { mode: '月', previous: '上个月', next: '下个月' },
+  year: { mode: '年', previous: '上一年', next: '下一年' },
+};
+
+export default function WorkspaceCalendarNav<Mode extends CalendarMode>({
   date,
   today,
   mode,
+  modes,
   onDateChange,
   onJumpDate,
   onModeChange,
@@ -21,10 +31,11 @@ export default function WorkspaceCalendarNav({
 }: {
   date: string;
   today: string;
-  mode: CalendarMode;
+  mode: Mode;
+  modes: readonly Mode[];
   onDateChange(date: string): void;
   onJumpDate(date: string): void;
-  onModeChange(mode: CalendarMode): void;
+  onModeChange(mode: Mode): void;
   actions?: ReactNode;
 }) {
   const week = mode === 'week' ? weekGrid(date) : [];
@@ -39,7 +50,7 @@ export default function WorkspaceCalendarNav({
     onDateChange(
       mode === 'week'
         ? shiftedDateByDays(date, 7 * delta)
-        : shiftedDateByMonth(date, delta),
+        : shiftedDateByMonth(date, mode === 'year' ? 12 * delta : delta),
     );
 
   return (
@@ -47,11 +58,26 @@ export default function WorkspaceCalendarNav({
       <div className="task-calendar-nav">
         <button
           type="button"
+          className="task-calendar-nav-button task-calendar-today"
+          onClick={() => onJumpDate(today)}
+        >
+          今天
+        </button>
+        <button
+          type="button"
           className="task-calendar-nav-button"
           onClick={() => move(-1)}
-          aria-label={mode === 'week' ? '上周' : '上个月'}
+          aria-label={labels[mode].previous}
         >
           ‹
+        </button>
+        <button
+          type="button"
+          className="task-calendar-nav-button"
+          onClick={() => move(1)}
+          aria-label={labels[mode].next}
+        >
+          ›
         </button>
         <WorkspaceDatePicker
           label="跳转日期"
@@ -63,21 +89,6 @@ export default function WorkspaceCalendarNav({
             if (next) onJumpDate(next);
           }}
         />
-        <button
-          type="button"
-          className="task-calendar-nav-button"
-          onClick={() => move(1)}
-          aria-label={mode === 'week' ? '下周' : '下个月'}
-        >
-          ›
-        </button>
-        <button
-          type="button"
-          className="task-calendar-nav-button task-calendar-today"
-          onClick={() => onJumpDate(today)}
-        >
-          回到今天
-        </button>
       </div>
       <div className="task-calendar-view-actions">
         {actions}
@@ -86,7 +97,7 @@ export default function WorkspaceCalendarNav({
           role="group"
           aria-label="日历范围"
         >
-          {(['week', 'month'] as const).map((option) => (
+          {modes.map((option) => (
             <button
               key={option}
               type="button"
@@ -94,7 +105,7 @@ export default function WorkspaceCalendarNav({
               aria-pressed={mode === option}
               onClick={() => onModeChange(option)}
             >
-              {option === 'week' ? '周' : '月'}
+              {labels[option].mode}
             </button>
           ))}
         </div>

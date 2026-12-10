@@ -103,6 +103,7 @@ export function shiftedDateByMonth(value: string, delta: number): string {
   const parsed = parseDateKey(value);
   if (!parsed) return value;
   const next = shiftedMonth(parsed.year, parsed.month, delta);
+  if (next.year < 1 || next.year > 9999) return value;
   return dateKey(
     next.year,
     next.month,
@@ -146,12 +147,13 @@ export function weekGrid(
 
 /** 工具栏上的月份或周范围。同一月的周不重复月份，跨年时两端都写年份。 */
 export function formatCalendarPeriod(
-  mode: 'month' | 'week',
+  mode: 'month' | 'week' | 'year',
   month: { year: number; month: number },
   weekStart?: string,
   weekEnd?: string,
   includeYear = false,
 ): string {
+  if (mode === 'year') return `${month.year}年`;
   if (mode === 'month') return `${month.year}年${month.month}月`;
   const start = weekStart ? parseDateKey(weekStart) : null;
   const end = weekEnd ? parseDateKey(weekEnd) : null;

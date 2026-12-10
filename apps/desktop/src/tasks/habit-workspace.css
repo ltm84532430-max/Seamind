@@ -581,12 +581,12 @@
 .habit-heatmap-weekdays {
   display: grid;
   flex: 0 0 18px;
-  grid-template-rows: repeat(7, 20px);
+  grid-template-rows: repeat(7, var(--activity-cell-size, 20px));
   gap: 2px;
   padding-top: 20px;
   color: var(--muted);
   font-size: 9px;
-  line-height: 20px;
+  line-height: var(--activity-cell-size, 20px);
   text-align: center;
 }
 
@@ -616,15 +616,15 @@
 }
 
 .habit-heatmap-grid {
-  grid-template-rows: repeat(7, 20px);
+  grid-template-rows: repeat(7, var(--activity-cell-size, 20px));
 }
 
-.habit-stats-view button.habit-heatmap-cell {
+:is(.habit-stats-view, .task-archive-activity) button.habit-heatmap-cell {
   display: block;
-  width: 20px;
-  min-width: 20px;
-  height: 20px;
-  min-height: 20px;
+  width: var(--activity-cell-size, 20px);
+  min-width: var(--activity-cell-size, 20px);
+  height: var(--activity-cell-size, 20px);
+  min-height: var(--activity-cell-size, 20px);
   padding: 0 !important;
   border: 1px solid var(--line);
   border-radius: 0;
@@ -632,7 +632,7 @@
   cursor: pointer;
 }
 
-.habit-stats-view .habit-heatmap-scale i.habit-heatmap-cell {
+:is(.habit-stats-view, .task-archive-activity) i.habit-heatmap-cell {
   display: block;
   flex: 0 0 12px;
   width: 12px;
@@ -641,33 +641,35 @@
   background: color-mix(in srgb, var(--panel) 92%, var(--muted));
 }
 
-.habit-stats-view .habit-heatmap-cell.level-1 {
+:is(.habit-stats-view, .task-archive-activity) .habit-heatmap-cell.level-1 {
   border-color: color-mix(in srgb, var(--good, #58a889) 38%, var(--line));
   background: color-mix(in srgb, var(--good, #58a889) 22%, var(--panel));
 }
 
-.habit-stats-view .habit-heatmap-cell.level-2 {
+:is(.habit-stats-view, .task-archive-activity) .habit-heatmap-cell.level-2 {
   border-color: color-mix(in srgb, var(--good, #58a889) 55%, var(--line));
   background: color-mix(in srgb, var(--good, #58a889) 42%, var(--panel));
 }
 
-.habit-stats-view .habit-heatmap-cell.level-3 {
+:is(.habit-stats-view, .task-archive-activity) .habit-heatmap-cell.level-3 {
   border-color: color-mix(in srgb, var(--good, #58a889) 70%, var(--line));
   background: color-mix(in srgb, var(--good, #58a889) 62%, var(--panel));
 }
 
-.habit-stats-view .habit-heatmap-cell.level-4 {
+:is(.habit-stats-view, .task-archive-activity) .habit-heatmap-cell.level-4 {
   border-color: var(--good, #58a889);
   background: color-mix(in srgb, var(--good, #58a889) 82%, var(--panel));
 }
 
-.habit-stats-view button.habit-heatmap-cell:hover,
-.habit-stats-view button.habit-heatmap-cell:focus-visible {
+:is(.habit-stats-view, .task-archive-activity)
+  button.habit-heatmap-cell:hover:not(:disabled),
+:is(.habit-stats-view, .task-archive-activity)
+  button.habit-heatmap-cell:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
 }
 
-.habit-stats-view .habit-heatmap-cell.is-skipped {
+:is(.habit-stats-view, .task-archive-activity) .habit-heatmap-cell.is-skipped {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 30%, var(--panel));
 }

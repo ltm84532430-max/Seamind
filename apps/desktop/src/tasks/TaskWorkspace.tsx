@@ -20,6 +20,7 @@ import type { WatchState } from '../player/types';
 import { parseYouTubeTarget } from '../player/video-links';
 import { dateStamp, downloadTextFile } from '../player/download';
 import HabitWorkspace from './HabitWorkspace';
+import TaskArchiveView from './TaskArchiveView';
 import TaskCalendar from './TaskCalendar';
 import WorkspaceDatePicker from './WorkspaceDatePicker';
 import TaskRow from './TaskRow';
@@ -60,7 +61,6 @@ import {
   countPlanActiveTasks,
   errorText,
   extractSortedVideoIds,
-  formatTimestamp,
   generateMindmapMarkdown,
   groupArchivedTasks,
   readCollapsedTaskState,
@@ -169,6 +169,7 @@ export default function TaskWorkspace({
   const busyTaskIdsRef = useRef(new Set<string>());
   const previousActiveStatusRef = useRef(new Map<string, TaskStatus>());
   const [planFilter, setPlanFilter] = useState('today');
+  const [archiveDate, setArchiveDate] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [planView, setPlanView] = useState(readTaskView);
   const view = planFilter === 'today' ? 'list' : planView;
@@ -511,6 +512,13 @@ export default function TaskWorkspace({
     quickMatchingTasks,
     term,
   ]);
+  const archiveGroups = useMemo(
+    () => (planFilter === 'archived' ? groupArchivedTasks(filtered) : []),
+    [filtered, planFilter],
+  );
+  const visibleArchiveGroups = archiveDate
+    ? archiveGroups.filter((group) => group.dateKey === archiveDate)
+    : archiveGroups;
   const childrenByTaskId = useMemo(() => {
     const children = new Map<string, LearningTask[]>();
     for (const entry of snapshot.tasks) {
@@ -1342,8 +1350,11 @@ export default function TaskWorkspace({
   };
 
   const exportArchiveMindmap = () => {
-    if (filtered.length === 0) return;
-    const md = generateMindmapMarkdown(filtered, snapshot.plans);
+    const entries = archiveDate
+      ? visibleArchiveGroups.flatMap((group) => group.tasks)
+      : filtered;
+    if (entries.length === 0) return;
+    const md = generateMindmapMarkdown(entries, snapshot.plans);
     const fileName = `复盘归档_${dateStamp()}.md`;
     downloadTextFile(fileName, md, 'text/markdown;charset=utf-8');
     setNotice(`已导出复盘导图「${fileName}」，可在导图工作台中打开`);
@@ -2146,153 +2157,21 @@ export default function TaskWorkspace({
               </button>
             </div>
           ) : planFilter === 'archived' ? (
-            <div className="task-archive-view">
-              <div className="task-archive-summary">
-                <div className="task-archive-summary-left">
-                  <div className="task-archive-title">历史归档审阅</div>
-                  <div className="task-archive-stats">
-                    <span className="task-archive-stat-item">
-                      总归档 <strong>{filtered.length}</strong> 项
-                    </span>
-                    <span className="task-archive-stat-item">
-                      关联电子书{' '}
-                      <strong>
-                        {
-                          filtered.filter((t) =>
-                            t.resources.some((r) => r.kind === 'ebook'),
-                          ).length
-                        }
-                      </strong>{' '}
-                      项
-                    </span>
-                    <span className="task-archive-stat-item">
-                      关联视频{' '}
-                      <strong>
-                        {
-                          filtered.filter((t) =>
-                            t.resources.some((r) => r.kind === 'youtube'),
-                          ).length
-                        }
-                      </strong>{' '}
-                      项
-                    </span>
-                  </div>
-                </div>
-                <div className="task-archive-summary-right">
-                  <button
-                    type="button"
-                    className="task-archive-export-btn"
-                    onClick={exportArchiveMindmap}
-                    disabled={filtered.length === 0}
-                  >
-                    导出复盘导图
-                  </button>
-                </div>
-              </div>
-
-              {filtered.length === 0 ? (
-                <div className="task-empty">
-                  暂无归档任务。在「看板」或「任务详情」中可一键归档已完成的任务。
-                </div>
-              ) : (
-                <div className="task-archive-timeline">
-                  {groupArchivedTasks(filtered).map((group) => (
-                    <section key={group.dateKey} className="task-archive-group">
-                      <div className="task-archive-group-header">
-                        <span className="task-archive-group-date">
-                          {group.dateLabel}
-                        </span>
-                        <span className="task-archive-group-count">
-                          {group.tasks.length} 项
-                        </span>
-                      </div>
-                      <div className="task-archive-group-list">
-                        {group.tasks.map((entry) => (
-                          <article
-                            key={entry.id}
-                            className={`task-archive-card${selectedId === entry.id ? ' is-selected' : ''}`}
-                          >
-                            <div className="task-archive-card-top">
-                              <button
-                                type="button"
-                                className="task-title-link task-archive-card-title"
-                                data-task-open={entry.id}
-                                onClick={(event) =>
-                                  openTaskDetail(entry.id, event.currentTarget)
-                                }
-                              >
-                                {entry.title}
-                              </button>
-                              <div
-                                className="task-archive-card-actions"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <button
-                                  type="button"
-                                  className="task-archive-unarchive-btn"
-                                  onClick={() => void unarchiveTask(entry)}
-                                >
-                                  取消归档
-                                </button>
-                              </div>
-                            </div>
-                            <div className="task-archive-card-meta">
-                              {entry.completedAt && (
-                                <span className="task-archive-meta-time">
-                                  完成时间：{formatTimestamp(entry.completedAt)}
-                                </span>
-                              )}
-                              {entry.planId && (
-                                <span className="task-archive-meta-plan">
-                                  计划：
-                                  {snapshot.plans.find(
-                                    (p) => p.id === entry.planId,
-                                  )?.title || '已删除计划'}
-                                </span>
-                              )}
-                            </div>
-                            {entry.note && (
-                              <div className="task-archive-card-note">
-                                {entry.note}
-                              </div>
-                            )}
-                            {entry.resources.length > 0 && (
-                              <div
-                                className="task-archive-card-resources"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                {entry.resources.map((resource) => (
-                                  <div
-                                    key={`${resource.kind}:${resource.resourceId}`}
-                                    className="task-archive-resource-row"
-                                  >
-                                    <span className="task-archive-resource-name">
-                                      {resource.kind === 'ebook'
-                                        ? '电子书'
-                                        : 'YouTube'}{' '}
-                                      · {resource.title}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      className="task-archive-resource-btn"
-                                      onClick={() =>
-                                        void openResource(entry, resource)
-                                      }
-                                    >
-                                      打开资源
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </article>
-                        ))}
-                      </div>
-                    </section>
-                  ))}
-                </div>
-              )}
-            </div>
+            <TaskArchiveView
+              tasks={filtered}
+              plans={snapshot.plans}
+              groups={archiveGroups}
+              visibleGroups={visibleArchiveGroups}
+              archiveDate={archiveDate}
+              today={todayKey}
+              searching={Boolean(term)}
+              selectedId={selectedId}
+              onArchiveDate={setArchiveDate}
+              onExport={exportArchiveMindmap}
+              onOpenTask={openTaskDetail}
+              onRestore={unarchiveTask}
+              onOpenResource={openResource}
+            />
           ) : planFilter === 'today' ? (
             <div className="task-today-view">
               {todaySections.some((section) => section.tasks.length) ? (
