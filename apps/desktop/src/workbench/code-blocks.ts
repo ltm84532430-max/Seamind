@@ -35,6 +35,7 @@ import {
 import { hydrateMindmapMedia } from './mindmap-media-card';
 import { hydrateMindmapNoteCards } from './mindmap-note-card';
 import { attachMermaidFullscreen } from './mermaid-fullscreen';
+import { applyMermaidMindmapTheme } from './mermaid-mindmap-theme';
 import {
   codeFenceForPreview,
   findMarkdownCodeFences,
@@ -617,6 +618,14 @@ async function renderMermaid(
   if (signal.aborted || !output.isConnected) return;
   const diagram = parseSafeSvgElement(svg, { mermaidScopeId: svgId });
   if (!diagram) throw new Error('Mermaid 输出未通过 SVG 安全检查。');
+  applyMermaidMindmapTheme(
+    diagram,
+    {
+      ...palette,
+      accent: readLiveCssVar('--ui-accent-ink', '#D7AB6F'),
+    },
+    theme !== 'light',
+  );
   diagram.setAttribute('role', 'img');
   diagram.setAttribute('aria-label', 'Mermaid 思维图');
   diagram.classList.add('seamind-diagram-svg');

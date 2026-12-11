@@ -21,7 +21,12 @@ export function LabWorkspace(props: FocusedWorkspaceProps) {
 
 export function AgentWorkspace(props: FocusedWorkspaceProps) {
   return (
-    <TerminalWorkspace {...props} workspaceFocus="agent" initialKind="agent" />
+    <TerminalWorkspace
+      key={props.cwd}
+      {...props}
+      workspaceFocus="agent"
+      initialKind="agent"
+    />
   );
 }
 

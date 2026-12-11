@@ -22,6 +22,15 @@ export type AsciiScenePreset = 'sunset-whale' | 'book-horizon' | 'minimal';
 
 export const ASCII_SCENE_STORAGE_KEY = 'seamind.agent.asciiScenePreset';
 
+export const ASCII_WORLD_LOOP_SECONDS = 12;
+const LOOP_FREQUENCY = (2 * Math.PI) / ASCII_WORLD_LOOP_SECONDS;
+
+function sceneFrequency(frequency: number, loop: boolean): number {
+  return loop
+    ? Math.max(1, Math.round(frequency / LOOP_FREQUENCY)) * LOOP_FREQUENCY
+    : frequency;
+}
+
 export const ASCII_SCENE_OPTIONS: ReadonlyArray<{
   readonly id: AsciiScenePreset;
   readonly label: string;
@@ -40,6 +49,7 @@ export interface RgbColor {
 
 export interface AsciiWorldPalette {
   readonly isDark: boolean;
+  readonly background: RgbColor;
   readonly ink: RgbColor;
   readonly accent: RgbColor;
   readonly beamGlow: RgbColor;
@@ -55,6 +65,7 @@ export interface AsciiWorldPalette {
 
 export const DEFAULT_LIGHT_WORLD_PALETTE: AsciiWorldPalette = {
   isDark: false,
+  background: { r: 247, g: 248, b: 250 },
   ink: { r: 30, g: 45, b: 58 },
   accent: { r: 18, g: 122, b: 118 },
   beamGlow: { r: 18, g: 122, b: 118 },
@@ -70,17 +81,18 @@ export const DEFAULT_LIGHT_WORLD_PALETTE: AsciiWorldPalette = {
 
 export const DEFAULT_DARK_WORLD_PALETTE: AsciiWorldPalette = {
   isDark: true,
+  background: { r: 26, g: 25, b: 26 },
   ink: { r: 234, g: 232, b: 225 },
   accent: { r: 86, g: 214, b: 196 },
   beamGlow: { r: 86, g: 214, b: 196 },
-  sunCore: { r: 255, g: 188, b: 102 },
-  sunCoral: { r: 244, g: 114, b: 84 },
-  duskRose: { r: 216, g: 106, b: 156 },
-  duskViolet: { r: 132, g: 122, b: 232 },
-  whaleBody: { r: 92, g: 192, b: 212 },
-  whaleBelly: { r: 148, g: 224, b: 214 },
-  oceanDeep: { r: 66, g: 136, b: 164 },
-  oceanFoam: { r: 118, g: 220, b: 204 },
+  sunCore: { r: 255, g: 203, b: 133 },
+  sunCoral: { r: 213, g: 105, b: 71 },
+  duskRose: { r: 159, g: 86, b: 108 },
+  duskViolet: { r: 98, g: 107, b: 160 },
+  whaleBody: { r: 75, g: 148, b: 170 },
+  whaleBelly: { r: 169, g: 199, b: 190 },
+  oceanDeep: { r: 44, g: 99, b: 126 },
+  oceanFoam: { r: 112, g: 188, b: 172 },
 };
 
 export const SCENE_LAYER_NONE = 0;
@@ -268,18 +280,19 @@ function whaleTorsoRadius(s: number, scale: number): number {
   if (s <= 0 || s >= 1) return 0;
   if (s < 0.14) {
     // Sleek rounded humpback / blue-whale snout tapering smoothly into head dome
-    return scale * 0.062 * Math.pow(s / 0.14, 0.58);
+    const u = s / 0.14;
+    return scale * 0.071 * Math.sqrt(u * (2 - u));
   }
   if (s < 0.38) {
     const u = (s - 0.14) / 0.24;
-    return scale * (0.062 + 0.01 * Math.sin(u * Math.PI));
+    return scale * (0.071 + 0.012 * Math.sin(u * Math.PI));
   }
   if (s < 0.82) {
     const u = (s - 0.38) / 0.44;
-    return scale * (0.062 * (1 - u * 0.72) + 0.004 * Math.sin(u * Math.PI));
+    return scale * (0.071 * (1 - u * 0.72) + 0.006 * Math.sin(u * Math.PI));
   }
   const u = (s - 0.82) / 0.18;
-  return scale * (0.0175 * (1 - u * 0.4));
+  return scale * (0.01988 * (1 - u * 0.43));
 }
 
 function evalCubic(
@@ -305,7 +318,11 @@ function evalCubic(
  * The whale performs a slow, hypnotic breach & ocean-surge arc sweeping behind
  * the centered frosted glass composer — never leaving the viewport empty.
  */
-export function buildWhalePose(time: number, aspect: number): WhalePose {
+export function buildWhalePose(
+  time: number,
+  aspect: number,
+  loop = false,
+): WhalePose {
   const safeAspect = Math.max(0.28, aspect);
   const isPortrait = safeAspect < 0.95;
   // Scale 1:1 with true viewport width in narrow split panes so the whale never stretches or clips
@@ -315,10 +332,12 @@ export function buildWhalePose(time: number, aspect: number): WhalePose {
   const spineSteps = 20;
 
   // Smooth rhythmic breach cycle: gracefully leaps & undulates behind the centered glass composer
-  const breachOsc = Math.sin(time * 0.45);
-  const tailBeat = Math.sin(time * 1.45);
+  const breachOsc = Math.sin(time * sceneFrequency(0.45, loop));
+  const tailBeat = Math.sin(time * sceneFrequency(1.45, loop));
   const driftX =
-    Math.sin(time * 0.25) * (isPortrait ? 0.025 : 0.048) * safeAspect;
+    Math.sin(time * sceneFrequency(0.25, loop)) *
+    (isPortrait ? 0.025 : 0.048) *
+    safeAspect;
   const cx = safeAspect * (isPortrait ? 0.5 : 0.49) + driftX;
   const cy = (isPortrait ? 0.495 : 0.43) - breachOsc * 0.026 * scale;
   const span = isPortrait
@@ -328,11 +347,11 @@ export function buildWhalePose(time: number, aspect: number): WhalePose {
   // Graceful breaching S/C cubic Bezier: head surging forward-right, back arching cleanly, tail lifting from sea
   const p0 = {
     x: cx + span * 0.36,
-    y: cy - 0.115 * scale - breachOsc * 0.028 * scale,
+    y: cy - 0.164 * scale - breachOsc * 0.028 * scale,
   };
   const p1 = {
     x: cx + span * 0.14,
-    y: cy - 0.245 * scale - breachOsc * 0.022 * scale,
+    y: cy - 0.195 * scale - breachOsc * 0.022 * scale,
   };
   const p2 = {
     x: cx - span * 0.18,
@@ -349,7 +368,9 @@ export function buildWhalePose(time: number, aspect: number): WhalePose {
     const pt = evalCubic(p0, p1, p2, p3, s);
     // Subtle living sinusoidal swimming wave traveling from snout -> tail
     const swimWave =
-      Math.sin(time * 1.55 - s * 4.2) * (0.008 + s * s * 0.024) * scale;
+      Math.sin(time * sceneFrequency(1.55, loop) - s * 4.2) *
+      (0.008 + s * s * 0.024) *
+      scale;
     rawPoints.push({ x: pt.x, y: pt.y + swimWave, s });
   }
 
@@ -397,7 +418,8 @@ export function buildWhalePose(time: number, aspect: number): WhalePose {
 
   // Sweeping humpback pectoral flipper attached at ventral chest (s ≈ 0.30)
   const pecNode = spine[Math.round(spineSteps * 0.3)];
-  const pecSwing = Math.sin(time * 1.15 + 0.4) * 0.02 * scale;
+  const pecSwing =
+    Math.sin(time * sceneFrequency(1.15, loop) + 0.4) * 0.02 * scale;
   const pecBase = {
     x: pecNode.x - pecNode.nx * pecNode.r * 0.58,
     y: pecNode.y - pecNode.ny * pecNode.r * 0.58,
@@ -434,7 +456,7 @@ export function buildWhalePose(time: number, aspect: number): WhalePose {
   // Broad iconic crescent dual-lobed tail flukes lifting cleanly above the sea spray
   const tail = spine[spineSteps];
   const flukeCenter = { x: tail.x, y: tail.y };
-  const flukeFlare = (0.098 + tailBeat * 0.014) * scale;
+  const flukeFlare = (0.115 + tailBeat * 0.015) * scale;
   const flukeSweep = 0.056 * scale;
   // Blend tail normal slightly toward horizontal so both crescent lobes fan gracefully above the horizon
   let fx = tail.nx * 0.78 - 0.36;
@@ -498,11 +520,11 @@ function resolveSceneAnchors(aspect: number, preset: AsciiScenePreset) {
     ? safeAspect * 0.74
     : preset === 'book-horizon'
       ? safeAspect * 0.72
-      : safeAspect * 0.78;
-  const sunY = isPortrait ? 0.14 : 0.235;
+      : safeAspect * 0.83;
+  const sunY = isPortrait ? 0.14 : 0.22;
   const sunR = isPortrait
     ? Math.min(0.095, safeAspect * 0.155)
-    : Math.min(0.125, safeAspect * 0.088);
+    : Math.min(0.108, safeAspect * 0.088);
 
   const bookCenterX =
     preset === 'book-horizon'
@@ -547,6 +569,7 @@ export function buildLighthousePose(
   time: number,
   aspect: number,
   horizonY: number,
+  loop = false,
 ): LighthousePose {
   const safeAspect = Math.max(0.28, aspect);
   const isPortrait = safeAspect < 0.95;
@@ -571,13 +594,13 @@ export function buildLighthousePose(
   const lanternR = 0.012 * scale;
 
   // Delicate, focused Fresnel optical beam: gently sweeps horizon, whale & lake without washing the ceiling
-  const beamAngle = 0.04 + Math.sin(time * 0.48) * 0.24;
+  const beamAngle = 0.04 + Math.sin(time * sceneFrequency(0.48, loop)) * 0.24;
   const beamHalfAngleBase = 0.022;
   const beamSpread = 0.052;
   const beamRange = isPortrait
     ? Math.max(0.42, safeAspect * 0.86)
     : Math.max(0.58, safeAspect * 0.45);
-  const pulse = 0.9 + 0.1 * Math.sin(time * 2.2);
+  const pulse = 0.9 + 0.1 * Math.sin(time * sceneFrequency(2.2, loop));
 
   return {
     islandX,
@@ -613,6 +636,7 @@ export function buildFishermanBoatPose(
   time: number,
   aspect: number,
   horizonY: number,
+  loop = false,
 ): FishermanBoatPose {
   const safeAspect = Math.max(0.28, aspect);
   const isPortrait = safeAspect < 0.95;
@@ -620,19 +644,23 @@ export function buildFishermanBoatPose(
     ? Math.min(0.115, Math.max(0.074, safeAspect * 0.185))
     : Math.min(0.155, Math.max(0.12, safeAspect * 0.088));
 
-  const driftX = Math.sin(time * 0.32) * 0.01 * (isPortrait ? 0.5 : 1);
+  const driftX =
+    Math.sin(time * sceneFrequency(0.32, loop)) * 0.01 * (isPortrait ? 0.5 : 1);
   const x = (isPortrait ? safeAspect * 0.64 : safeAspect * 0.805) + driftX;
   const waterY =
     (isPortrait ? horizonY + 0.11 : horizonY + 0.095) +
-    Math.sin(time * 1.45 + 0.7) * 0.004;
-  const rockAngle = Math.sin(time * 1.25 + 0.4) * 0.045;
+    Math.sin(time * sceneFrequency(1.45, loop) + 0.7) * 0.004;
+  const rockAngle = Math.sin(time * sceneFrequency(1.25, loop) + 0.4) * 0.045;
   const rockCos = Math.cos(rockAngle);
   const rockSin = Math.sin(rockAngle);
-  const rodFlex = Math.sin(time * 2.15) * 0.018;
+  const rodFlex = Math.sin(time * sceneFrequency(2.15, loop)) * 0.018;
 
   // Bobber sits calmly on the lake to the left of the bow below the arched rod tip
   const bobberX = x - 0.68 * scale;
-  const bobberY = waterY + 0.145 * scale + Math.sin(time * 2.8) * 0.0025;
+  const bobberY =
+    waterY +
+    0.145 * scale +
+    Math.sin(time * sceneFrequency(2.8, loop)) * 0.0025;
 
   return {
     x,
@@ -659,6 +687,7 @@ export function buildSceneFrameContext(
   aspect: number,
   preset: AsciiScenePreset,
   palette: AsciiWorldPalette,
+  loop = false,
 ): SceneFrameContext {
   const {
     safeAspect,
@@ -670,6 +699,10 @@ export function buildSceneFrameContext(
     bookCenterY,
     bookScale,
   } = resolveSceneAnchors(aspect, preset);
+  if (loop)
+    time =
+      ((time % ASCII_WORLD_LOOP_SECONDS) + ASCII_WORLD_LOOP_SECONDS) %
+      ASCII_WORLD_LOOP_SECONDS;
 
   return {
     time,
@@ -683,9 +716,10 @@ export function buildSceneFrameContext(
     bookCenterX,
     bookCenterY,
     bookScale,
-    whale: preset === 'sunset-whale' ? buildWhalePose(time, safeAspect) : null,
-    lighthouse: buildLighthousePose(time, safeAspect, horizonY),
-    boat: buildFishermanBoatPose(time, safeAspect, horizonY),
+    whale:
+      preset === 'sunset-whale' ? buildWhalePose(time, safeAspect, loop) : null,
+    lighthouse: buildLighthousePose(time, safeAspect, horizonY, loop),
+    boat: buildFishermanBoatPose(time, safeAspect, horizonY, loop),
   };
 }
 
@@ -1438,18 +1472,18 @@ const LIGHTHOUSE_CENTER_COL = 10;
  * the right-hand twilight lake: upturned bow & stern, hanging warm paper lantern,
  * seated bamboo-hat angler in layered straw rain-cape, graceful leftward-arching
  * bamboo fishing rod, animated vertical silk line & rippling water bobber.
- * Part codes: H=bamboo hat, F=face, C=straw cloak, R=bamboo rod, L=silk line,
+ * The passenger is painted separately. R=bamboo rod, L=silk line,
  *             O=bobber, P=lantern crook, G=glowing stern lantern & shimmer, B=hull, W=wake
  */
 const FISHERMAN_SPRITE_BASE: readonly string[] = [
-  '                       _.-._           ',
-  "  .-''-.             .'  ^  '.         ",
-  " |      '.         .'--=====--'.       ",
-  " |        '.            (o)       .-.  ",
-  " |          '.        ./:::\\.     | '. ",
-  " |            '.     /::;:::\\     |(*) ",
-  " |              '._ /:::;::::\\    |    ",
-  " |                 '\\:::;:::::\\   |    ",
+  '                                       ',
+  "  .-''-.                               ",
+  " |      '.                             ",
+  " |        '.                      .-.  ",
+  " |          '.                    | '. ",
+  " |            '.                  |(*) ",
+  " |              '._               |    ",
+  " |                 '              |    ",
   ' |      _.-----------\\________\\___|_.  ',
   " |      `\\=======================/''   ",
   ' |        \\_____________________/      ',
@@ -1459,14 +1493,14 @@ const FISHERMAN_SPRITE_BASE: readonly string[] = [
 ];
 
 const FISHERMAN_SPRITE_PARTS: readonly string[] = [
-  '                       HHHHH           ',
-  '  RRRRRR             HHHHHHHHH         ',
-  ' L      RR         HHHHHHHHHHHHH       ',
-  ' L        RR            FFF       PPP  ',
-  ' L          RR        CCCCCCC     PPPP ',
-  ' L            RR     CCCCCCCC     PGGG ',
-  ' L              RRR CCCCCCCCCC    P    ',
-  ' L                 RCCCCCCCCCC    P    ',
+  '                                       ',
+  '  RRRRRR                               ',
+  ' L      RR                             ',
+  ' L        RR                      PPP  ',
+  ' L          RR                    PPPP ',
+  ' L            RR                  PGGG ',
+  ' L              RRR               P    ',
+  ' L                 R              P    ',
   ' L      BBBBBBBBBBBBBBBBBBBBBBBBBBBBB  ',
   ' L      BBBBBBBBBBBBBBBBBBBBBBBBBBBB   ',
   ' L        BBBBBBBBBBBBBBBBBBBBBBB      ',
@@ -1477,6 +1511,20 @@ const FISHERMAN_SPRITE_PARTS: readonly string[] = [
 
 const FISHERMAN_ANCHOR_COL = 21;
 const FISHERMAN_ANCHOR_ROW = 9;
+
+export const ASCII_WORLD_LINE_ART = {
+  book: { glyphs: OPEN_BOOK_LARGE_GLYPHS, parts: OPEN_BOOK_LARGE_PARTS },
+  compactBook: {
+    glyphs: OPEN_BOOK_COMPACT_GLYPHS,
+    parts: OPEN_BOOK_COMPACT_PARTS,
+  },
+  boat: {
+    glyphs: FISHERMAN_SPRITE_BASE,
+    parts: FISHERMAN_SPRITE_PARTS,
+    anchorCol: FISHERMAN_ANCHOR_COL,
+    anchorRow: FISHERMAN_ANCHOR_ROW,
+  },
+} as const;
 
 /**
  * Evaluates the etched architectural lighthouse tower + organic rocky coastal islet.
@@ -1681,18 +1729,12 @@ function sampleLighthouseIslandAt(
  * angler + arching fishing rod + swaying line + bobbing float on the right lake.
  * Pure ink-wash ASCII linework (zero chunky tile boxes behind characters).
  */
-function sampleFishermanBoatAt(
-  col: number,
-  row: number,
+export function getBoatGridOrigin(
+  boat: FishermanBoatPose,
+  aspect: number,
   gridCols: number,
   gridRows: number,
-  aspect: number,
-  boat: FishermanBoatPose,
-  time: number,
-  seed: number,
-  palette: AsciiWorldPalette,
-): SceneCellSample | null {
-  const spriteH = FISHERMAN_SPRITE_BASE.length;
+) {
   const spriteW = FISHERMAN_SPRITE_BASE[0].length;
   const rawAnchorCol = Math.round((boat.x / aspect) * gridCols);
   const rightMargin = spriteW - FISHERMAN_ANCHOR_COL + 1;
@@ -1704,9 +1746,28 @@ function sampleFishermanBoatAt(
         )
       : rawAnchorCol;
   const anchorRow = Math.round(boat.waterY * gridRows);
-  const sr = row - (anchorRow - FISHERMAN_ANCHOR_ROW);
-  const sc = col - (anchorCol - FISHERMAN_ANCHOR_COL);
+  return {
+    col: anchorCol - FISHERMAN_ANCHOR_COL,
+    row: anchorRow - FISHERMAN_ANCHOR_ROW,
+  };
+}
 
+function sampleFishermanBoatAt(
+  col: number,
+  row: number,
+  gridCols: number,
+  gridRows: number,
+  aspect: number,
+  boat: FishermanBoatPose,
+  time: number,
+  seed: number,
+  palette: AsciiWorldPalette,
+): SceneCellSample | null {
+  const origin = getBoatGridOrigin(boat, aspect, gridCols, gridRows);
+  const sr = row - origin.row;
+  const sc = col - origin.col;
+  const spriteH = FISHERMAN_SPRITE_BASE.length;
+  const spriteW = FISHERMAN_SPRITE_BASE[0].length;
   if (sr < 0 || sr >= spriteH || sc < 0 || sc >= spriteW) {
     return null;
   }
@@ -1738,41 +1799,6 @@ function sampleFishermanBoatAt(
   const woodDeep = palette.isDark
     ? mixRgb(palette.oceanDeep, palette.sunCoral, 0.34)
     : mixRgb(palette.ink, palette.oceanDeep, 0.28);
-  const strawHatColor = mixRgb(palette.sunCore, palette.ink, 0.2);
-  const cloakColor = palette.isDark
-    ? mixRgb(palette.ink, palette.whaleBelly, 0.36)
-    : mixRgb(palette.ink, palette.oceanDeep, 0.24);
-
-  if (part === 'H') {
-    return {
-      layer: SCENE_LAYER_BOAT,
-      glyph: ch,
-      intensity: 0.92,
-      color: strawHatColor,
-      alpha: 0.96,
-      tileAlpha: 0,
-    };
-  }
-  if (part === 'F') {
-    return {
-      layer: SCENE_LAYER_BOAT,
-      glyph: ch,
-      intensity: 0.88,
-      color: mixRgb(palette.ink, palette.sunCore, 0.28),
-      alpha: 0.94,
-      tileAlpha: 0,
-    };
-  }
-  if (part === 'C') {
-    return {
-      layer: SCENE_LAYER_BOAT,
-      glyph: ch,
-      intensity: 0.84,
-      color: cloakColor,
-      alpha: 0.92,
-      tileAlpha: 0,
-    };
-  }
   if (part === 'R') {
     return {
       layer: SCENE_LAYER_BOAT,

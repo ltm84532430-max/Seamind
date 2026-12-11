@@ -262,54 +262,57 @@
   gap: 6px;
   overflow: hidden;
 }
-.workbench-folder-chip {
-  display: inline-flex;
-  height: 26px;
-  flex: 0 0 auto;
+.workbench-property-picker {
+  position: relative;
+  display: grid;
+  box-sizing: border-box;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  min-height: 32px;
+  min-width: 0;
   align-items: center;
-  gap: 5px;
-  padding: 0 7px;
-  border: 1px solid var(--line);
+  gap: 7px;
+  padding: 5px 8px;
+  border: 1px solid var(--ui-border-default, var(--line));
   border-radius: 4px;
-  color: var(--muted);
-  background: var(--input-bg, color-mix(in srgb, var(--ink) 2%, var(--panel)));
-  font-size: 11.5px;
+  color: var(--ui-ink-primary, var(--ink));
+  background: var(--ui-surface-input, var(--panel));
+  font-size: 12px;
+  overflow-wrap: anywhere;
   cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    color 0.15s ease,
-    background-color 0.15s ease;
 }
-.workbench-folder-chip:hover {
-  border-color: var(
-    --line-strong,
-    color-mix(in srgb, var(--ink) 22%, var(--line))
-  );
-  color: var(--ink);
-  background: var(--hover-bg, color-mix(in srgb, var(--ink) 5%, var(--panel)));
+.workbench-property-picker:hover {
+  border-color: var(--ui-border-strong, var(--line));
 }
-.workbench-folder-chip select {
-  max-width: 140px;
-  padding: 0;
-  border: 0;
-  outline: none;
-  color: inherit;
-  background: transparent;
-  font: inherit;
+
+.workbench-property-picker > span:not(.workbench-status-dot) {
+  color: var(--ui-ink-primary, var(--ink));
+}
+.workbench-property-picker::after {
+  width: 5px;
+  height: 5px;
+  margin: 0 2px 3px;
+  border: solid var(--ui-ink-muted, var(--muted));
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+  content: '';
+}
+.workbench-property-picker > select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
   cursor: pointer;
   color-scheme: inherit;
 }
-.workbench-folder-chip select option {
-  background-color: var(--panel-elevated, var(--panel, #ffffff));
-  color: var(--ink, #20252b);
+.workbench-property-picker select option {
+  background: var(--ui-surface-elevated, var(--panel));
+  color: var(--ui-ink-primary, var(--ink));
 }
 .workbench-folder-static {
-  flex: 0 0 auto;
-  padding: 2px 7px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  color: var(--muted);
-  font-size: 11px;
+  overflow-wrap: anywhere;
+  color: var(--ui-ink-primary, var(--ink));
+  font-size: 12px;
 }
 .workbench-tags-inline {
   display: flex;
@@ -2201,14 +2204,6 @@
   min-width: 90px;
   gap: 4px;
 }
-.document-workbench[data-compact='true'] .workbench-folder-chip,
-.app-shell.is-knowledge-surface
-  .document-workbench[data-compact='true']
-  .workbench-folder-chip {
-  height: 22px;
-  padding: 0 6px;
-  font-size: 11px;
-}
 .document-workbench[data-compact='true'] .workbench-tag-chip,
 .app-shell.is-knowledge-surface
   .document-workbench[data-compact='true']
@@ -2306,35 +2301,16 @@
   font-size: 10px;
 }
 
-.workbench-status-prop {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface-panel);
-  color: var(--ink-secondary);
-  font-size: 11px;
-  font-weight: 600;
+.workbench-status-dot {
+  width: 6px;
+  height: 6px;
+  margin-inline: 3px;
+  border-radius: 50%;
+  background: var(--ui-ink-muted, var(--muted));
 }
 
-.workbench-status-prop.is-set {
-  border-color: rgba(196, 100, 66, 0.38);
-  background: rgba(196, 100, 66, 0.1);
-  color: var(--accent, #c46442);
-}
-
-.workbench-status-prop select {
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  outline: none;
-  cursor: pointer;
+.workbench-status-prop.is-set .workbench-status-dot {
+  background: var(--ui-accent-ink, var(--accent));
 }
 
 .workbench-selection-bar {
@@ -2651,17 +2627,80 @@
   width: min(268px, calc(100vw - 16px));
 }
 
-.workbench-reading-settings,
-.workbench-document-properties {
+.workbench-reading-settings {
   display: grid;
   gap: 10px;
   padding: 10px 8px 4px;
   border-top: 1px solid var(--line);
 }
 
+.workspace-menu-panel.workbench-doc-menu:has(> .workbench-document-properties) {
+  box-sizing: border-box;
+  width: min(304px, calc(100vw - 16px));
+  padding: 0;
+  border-color: var(--ui-border-strong, var(--line));
+  border-radius: 5px;
+  color: var(--ui-ink-primary, var(--ink));
+  background: var(--ui-surface-elevated, var(--panel));
+}
+
+.workbench-doc-menu:has(> .workbench-document-properties)
+  > .workspace-menu-detail-back {
+  min-height: 39px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ui-border-default, var(--line));
+  font-size: 13px;
+}
+
+.workbench-doc-menu:has(> .workbench-document-properties)
+  > .workspace-menu-detail-back:focus-visible {
+  outline: 1px solid var(--ui-accent-ring, var(--accent));
+  outline-offset: -3px;
+}
+
+.workbench-document-properties {
+  display: grid;
+  gap: 11px;
+  min-width: 0;
+  padding: 11px 12px 12px;
+}
+
+.workbench-property-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.workbench-property-label {
+  color: var(--ui-ink-secondary, var(--muted));
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.workbench-document-properties :is(button, input, summary):focus-visible,
+.workbench-property-picker:has(> select:focus-visible) {
+  outline: 1px solid var(--ui-accent-ring, var(--accent));
+  outline-offset: 2px;
+}
+
 .workbench-document-properties .workbench-tags-inline {
   flex-wrap: wrap;
   overflow: visible;
+}
+
+.workbench-document-properties .workbench-tag-chip {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.workbench-document-properties .workbench-tag-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench-document-properties .workbench-tag-chip button {
+  flex: none;
 }
 
 .workbench-reading-row {

@@ -1,3 +1,4 @@
+import type { OpenDocumentVideo } from '../knowledge/document-video';
 import {
   lazy,
   Suspense,
@@ -109,6 +110,7 @@ export interface BookReaderSectionProps {
   onCloseGalaxyView: () => void;
   renderDocumentPreview: (markdown: string) => { html: string; source: string };
   onOpenWikilink: (target: string) => void;
+  onOpenDocumentVideo: OpenDocumentVideo;
   onOpenYouTubeLink: (
     videoId: string,
     startSeconds: number,
@@ -284,6 +286,7 @@ export function BookReaderSplitDocks({
   onCloseGalaxyView,
   renderDocumentPreview,
   onOpenWikilink,
+  onOpenDocumentVideo,
   onOpenYouTubeLink,
   onRunInTerminal,
   onOpenActiveDocAsMindmap,
@@ -402,6 +405,7 @@ export function BookReaderSplitDocks({
               onChangeTags={(tags) => workbenchController.setTags(tags)}
               onOpenWikilink={onOpenWikilink}
               onOpenYouTubeLink={onOpenYouTubeLink}
+              onOpenDocumentVideo={onOpenDocumentVideo}
               onRunInTerminal={onRunInTerminal}
               onOpenAsMindmap={onOpenActiveDocAsMindmap}
               onConvertToMindmap={onConvertActiveDocToMindmap}

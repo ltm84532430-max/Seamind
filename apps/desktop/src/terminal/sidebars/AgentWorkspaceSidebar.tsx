@@ -1,5 +1,7 @@
 import { memo, useState } from 'react';
 import type { ActiveWorkspace } from '../../app/app-storage';
+import type { AgentConversationSummary } from '../../agent/agent-local-store';
+import type { MapDocument } from '../../library/library';
 import {
   BookIcon,
   ChevronDownIcon,
@@ -74,6 +76,11 @@ export interface AgentWorkspaceResources {
 
 export interface AgentWorkspaceSidebarProps {
   agentTabs: TerminalTab[];
+  savedConversations: AgentConversationSummary[];
+  historyError?: boolean;
+  onOpenConversation(conversation: AgentConversationSummary): void;
+  studyPaths: Pick<MapDocument, 'id' | 'title' | 'relativePath'>[];
+  onOpenStudyPath(path: Pick<MapDocument, 'id' | 'title'>): void;
   activeTabId: string;
   workspaceResources?: AgentWorkspaceResources;
   onCreateAgentTab: () => void;
@@ -95,6 +102,11 @@ function toSafeMentionArg(raw: string): string {
 
 export const AgentWorkspaceSidebar = memo(function AgentWorkspaceSidebar({
   agentTabs,
+  savedConversations,
+  historyError,
+  onOpenConversation,
+  studyPaths,
+  onOpenStudyPath,
   activeTabId,
   workspaceResources,
   onCreateAgentTab,
@@ -168,6 +180,65 @@ export const AgentWorkspaceSidebar = memo(function AgentWorkspaceSidebar({
           </button>
         ))}
       </div>
+
+      <details className="ag-rail-history" open>
+        <summary className="terminal-rail-group-label">
+          对话历史 ({savedConversations.length})
+        </summary>
+        {historyError ? (
+          <div className="ag-rail-meta-path" role="status">
+            无法读取历史会话
+          </div>
+        ) : savedConversations.length ? (
+          <div className="terminal-rail-session-list">
+            {savedConversations.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className={`terminal-rail-session-item ag-rail-session${entry.id === activeTabId ? ' is-active' : ''}`}
+                onClick={() => onOpenConversation(entry)}
+                title={entry.title}
+              >
+                <span className="terminal-rail-session-name">
+                  {entry.title}
+                </span>
+                <time
+                  className="ag-rail-session-state"
+                  dateTime={new Date(entry.updatedAt).toISOString()}
+                >
+                  {new Date(entry.updatedAt).toLocaleDateString('zh-CN', {
+                    month: 'numeric',
+                    day: 'numeric',
+                  })}
+                </time>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="ag-rail-meta-path">暂无已保存的对话</div>
+        )}
+      </details>
+
+      {studyPaths.length > 0 && (
+        <details className="ag-rail-history">
+          <summary className="terminal-rail-group-label">
+            系统性学习 ({studyPaths.length})
+          </summary>
+          <div className="terminal-rail-session-list">
+            {studyPaths.map((path) => (
+              <button
+                key={path.id}
+                type="button"
+                className="terminal-rail-session-item ag-rail-session"
+                onClick={() => onOpenStudyPath(path)}
+                title={path.relativePath}
+              >
+                <span className="terminal-rail-session-name">{path.title}</span>
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
 
       {/* ResourceNavigator: Books / Data / Lab / Knowledge */}
       {workspaceResources && (

@@ -1,3 +1,4 @@
+import type { OpenDocumentVideo } from '../knowledge/document-video';
 import type { ActiveDocument } from './active-document';
 import MarkdownDocWorkbench, { type DocViewMode } from './MarkdownDocWorkbench';
 import type { PreviewFootnoteJumpRequest } from './MarkdownPreview';
@@ -24,8 +25,11 @@ export interface DocumentWorkbenchProps {
   onRename(title: string): Promise<boolean>;
   onChangeCategory?(category: string): Promise<boolean>;
   onChangeTags?(tags: string[]): Promise<boolean>;
+  studyWorkspace?: string;
+  onOpenStudyPath?(pathId: string, title: string): void;
   onOpenWikilink?(target: string, options?: { split?: boolean }): void;
   onOpenWhiteboardBacklink?(boardId: string, nodeId: string): void;
+  onOpenDocumentVideo?: OpenDocumentVideo;
   onOpenYouTubeLink?(
     videoId: string,
     startSeconds: number,
@@ -52,8 +56,11 @@ export default function DocumentWorkbench({
   onConvertToMindmap,
   onChangeCategory,
   onChangeTags,
+  studyWorkspace,
+  onOpenStudyPath,
   onOpenWikilink,
   onOpenWhiteboardBacklink,
+  onOpenDocumentVideo,
   onOpenYouTubeLink,
   onRunInTerminal,
   theme,
@@ -85,9 +92,12 @@ export default function DocumentWorkbench({
       renderPreview={renderMarkdownPreview}
       onChangeCategory={onChangeCategory}
       onChangeTags={onChangeTags}
+      studyWorkspace={studyWorkspace}
+      onOpenStudyPath={onOpenStudyPath}
       onOpenWikilink={onOpenWikilink}
       onOpenWhiteboardBacklink={onOpenWhiteboardBacklink}
       onOpenYouTubeLink={onOpenYouTubeLink}
+      onOpenDocumentVideo={onOpenDocumentVideo}
       onRunInTerminal={onRunInTerminal}
       onOpenAsMindmap={onOpenAsMindmap}
       onConvertToMindmap={onConvertToMindmap}

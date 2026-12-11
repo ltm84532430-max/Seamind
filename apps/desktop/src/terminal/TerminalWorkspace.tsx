@@ -63,6 +63,7 @@ import { OFFLINE_ER_CONNECTION_ID } from './db-er-model';
 import {
   CODELAB_AGENT_PUSH_EVENT,
   CODELAB_COLLECTION_EVENT,
+  codeLabFolderParent,
   createCodeLabFolder,
   createCodeLabSavedFile,
   DATALAB_STORAGE_EVENT,
@@ -127,6 +128,12 @@ import {
   visiblePaneCountForMode,
 } from './terminal-window';
 import { AgentWorkspaceSidebar } from './sidebars/AgentWorkspaceSidebar';
+import { DOCUMENT_STUDY_TAG } from '../knowledge/document-study';
+import {
+  AGENT_CONVERSATIONS_CHANGED,
+  listAgentConversations,
+} from '../agent/agent-local-store';
+import type { AgentConversationSummary } from '../agent/agent-local-store';
 import { EditorWorkspaceSidebar } from './sidebars/EditorWorkspaceSidebar';
 import { ShellWorkspaceSidebar } from './sidebars/ShellWorkspaceSidebar';
 import {
@@ -172,6 +179,8 @@ export interface TerminalWorkspaceProps {
     origin?: CodeLabSourceOrigin;
   } | null;
   onExternalCodeLabPushConsumed?: (id: number) => void;
+  studyRequest?: { id: number; pathId: string; title: string } | null;
+  onStudyRequestHandled?: (id: number) => void;
 }
 
 const DEFAULT_SHELLS: TerminalShellOption[] = [
@@ -381,11 +390,19 @@ export function TerminalWorkspace({
   initialLabFileId,
   externalCodeLabPush,
   onExternalCodeLabPushConsumed,
+  studyRequest,
+  onStudyRequestHandled,
 }: TerminalWorkspaceProps) {
   const effectiveKind: TerminalTabKind = workspaceFocus ?? initialKind;
   const initialCleanCwd = normalizeDisplayPath(cwd);
+  const historyWorkspace = initialCleanCwd || 'local';
   const initialTabRef = useRef<TerminalTab>({
-    id: workspaceFocus ? `${workspaceFocus}-tab-1` : 'tab-1',
+    id:
+      effectiveKind === 'agent'
+        ? makeTabId()
+        : workspaceFocus
+          ? `${workspaceFocus}-tab-1`
+          : 'tab-1',
     title:
       effectiveKind === 'agent'
         ? 'Seamind Agent'
@@ -497,6 +514,39 @@ export function TerminalWorkspace({
   const [tabs, setTabs] = useState<TerminalTab[]>(
     initialWorkspaceRef.current.tabs,
   );
+  const [savedConversations, setSavedConversations] = useState<
+    AgentConversationSummary[]
+  >([]);
+  const [conversationHistoryError, setConversationHistoryError] =
+    useState(false);
+  useEffect(() => {
+    if (effectiveKind !== 'agent') return;
+    let live = true;
+    let revision = 0;
+    const reload = () => {
+      const request = ++revision;
+      void listAgentConversations(historyWorkspace)
+        .then((rows) => {
+          if (!live || request !== revision) return;
+          setSavedConversations(rows);
+          setConversationHistoryError(false);
+        })
+        .catch(() => {
+          if (live && request === revision) setConversationHistoryError(true);
+        });
+    };
+    const onChanged = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === historyWorkspace) reload();
+    };
+    reload();
+    window.addEventListener(AGENT_CONVERSATIONS_CHANGED, onChanged);
+    window.addEventListener('focus', reload);
+    return () => {
+      live = false;
+      window.removeEventListener(AGENT_CONVERSATIONS_CHANGED, onChanged);
+      window.removeEventListener('focus', reload);
+    };
+  }, [effectiveKind, historyWorkspace]);
   const [paneTabIds, setPaneTabIds] = useState<string[]>(
     initialWorkspaceRef.current.paneTabIds,
   );
@@ -873,12 +923,12 @@ export function TerminalWorkspace({
     [],
   );
 
-  const showTempNotice = (msg: string) => {
+  const showTempNotice = useCallback((msg: string) => {
     setWindowNotice(msg);
     window.setTimeout(() => {
       setWindowNotice((curr) => (curr === msg ? '' : curr));
     }, 2600);
-  };
+  }, []);
 
   useEffect(() => {
     return onTerminalPreferencesChanged(setPrefs);
@@ -2382,6 +2432,81 @@ export function TerminalWorkspace({
     },
     [activePaneIds, focusTabHandle, safeFocusedPane],
   );
+
+  const openAgentConversation = useCallback(
+    (entry: Pick<AgentConversationSummary, 'id' | 'title' | 'studyPath'>) => {
+      if (!tabsRef.current.some((tab) => tab.id === entry.id)) {
+        if (tabsRef.current.length >= MAX_WORKSPACE_TABS) {
+          showTempNotice('请关闭一个会话标签页后重试');
+          return false;
+        }
+        setTabs((current) =>
+          current.some((tab) => tab.id === entry.id)
+            ? current
+            : [
+                ...current,
+                {
+                  id: entry.id,
+                  title: entry.title,
+                  kind: 'agent',
+                  shell: initialShell,
+                  cwd: initialCleanCwd,
+                  status: 'ready',
+                  createdAt: Date.now(),
+                  studyPathId: entry.studyPath,
+                },
+              ],
+        );
+      }
+      activateOrCreateTabInFocusedPane(entry.id);
+      return true;
+    },
+    [
+      activateOrCreateTabInFocusedPane,
+      initialCleanCwd,
+      initialShell,
+      showTempNotice,
+    ],
+  );
+
+  const [studyPrompt, setStudyPrompt] = useState<{
+    tabId: string;
+    requestId: number;
+  } | null>(null);
+  const openStudySession = useCallback(
+    (pathId: string, title: string, requestId: number) => {
+      const tabId = `study:${pathId}`;
+      if (
+        openAgentConversation({
+          id: tabId,
+          title: `系统性学习 · ${title}`,
+          studyPath: pathId,
+        })
+      ) {
+        setStudyPrompt({ tabId, requestId });
+      }
+    },
+    [openAgentConversation],
+  );
+  const handledStudyRequest = useRef(0);
+  useEffect(() => {
+    if (
+      !active ||
+      effectiveKind !== 'agent' ||
+      !studyRequest ||
+      handledStudyRequest.current === studyRequest.id
+    )
+      return;
+    handledStudyRequest.current = studyRequest.id;
+    openStudySession(studyRequest.pathId, studyRequest.title, studyRequest.id);
+    onStudyRequestHandled?.(studyRequest.id);
+  }, [
+    active,
+    effectiveKind,
+    studyRequest,
+    openStudySession,
+    onStudyRequestHandled,
+  ]);
 
   const handleSelectRailModule = useCallback(
     (nextModule: TerminalTabKind) => {
@@ -4119,18 +4244,28 @@ export function TerminalWorkspace({
                           `已在「${created.file.folder}」新建笔记 ${created.file.title}`,
                         );
                       }}
-                      onCreateFolder={(name) => {
-                        const res = createCodeLabFolder(name);
-                        if (!res.createdName) {
-                          showTempNotice('笔记本名称为空或已存在');
+                      onCreateFolder={(name, parent) => {
+                        const { folders, createdName } = createCodeLabFolder(
+                          name,
+                          parent,
+                        );
+                        if (!createdName) {
+                          showTempNotice('文件夹名称无效或已存在');
                           return false;
                         }
-                        setCodeLabFolders(res.folders);
-                        setCollapsedLabFolders((prev) => ({
-                          ...prev,
-                          [res.createdName!]: false,
-                        }));
-                        showTempNotice(`已新建笔记本「${res.createdName}」`);
+                        setCodeLabFolders(folders);
+                        setCollapsedLabFolders((prev) => {
+                          const next = { ...prev };
+                          for (
+                            let path = createdName;
+                            path;
+                            path = codeLabFolderParent(path)
+                          ) {
+                            next[path] = false;
+                          }
+                          return next;
+                        });
+                        showTempNotice(`已新建文件夹「${createdName}」`);
                         return true;
                       }}
                       onRenameFolder={(oldName, newName) => {
@@ -4230,6 +4365,17 @@ export function TerminalWorkspace({
                   {railModule === 'agent' && (
                     <AgentWorkspaceSidebar
                       agentTabs={agentTabs}
+                      savedConversations={savedConversations}
+                      historyError={conversationHistoryError}
+                      onOpenConversation={openAgentConversation}
+                      studyPaths={(mergedBridge?.documents ?? []).filter(
+                        (doc) =>
+                          doc.kind === 'doc' &&
+                          doc.tags.includes(DOCUMENT_STUDY_TAG),
+                      )}
+                      onOpenStudyPath={(path) =>
+                        openStudySession(path.id, path.title, Date.now())
+                      }
                       activeTabId={activeTabId}
                       workspaceResources={{
                         cwd: activeTab?.cwd || initialCleanCwd,
@@ -4600,12 +4746,18 @@ export function TerminalWorkspace({
             if (tab.kind === 'agent') {
               return (
                 <TerminalAgentView
-                  key={tab.id}
+                  key={`${historyWorkspace}:${tab.id}`}
                   ref={(instance) => {
                     if (instance) agentRefs.current.set(tab.id, instance);
                     else agentRefs.current.delete(tab.id);
                   }}
                   tab={tab}
+                  historyWorkspace={historyWorkspace}
+                  studyPromptId={
+                    studyPrompt?.tabId === tab.id
+                      ? studyPrompt.requestId
+                      : undefined
+                  }
                   theme={theme}
                   isFocused={isFocused}
                   style={paneStyle}

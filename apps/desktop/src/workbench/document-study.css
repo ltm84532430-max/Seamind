@@ -1,0 +1,154 @@
+.workbench-study-property {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding-top: 11px;
+  border-block-start: 1px solid var(--ui-border-default, var(--line));
+}
+
+.workbench-study-property-head,
+.workbench-study-progress-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.workbench-study-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: 32px;
+  height: 18px;
+  padding: 2px;
+  border: 1px solid var(--ui-border-strong, var(--line));
+  border-radius: 10px;
+  background: var(--ui-surface-input, var(--panel));
+  color: var(--ui-ink-muted, var(--muted));
+  cursor: pointer;
+}
+
+.workbench-study-switch::after {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.workbench-study-switch[aria-checked='true'] {
+  justify-content: end;
+  border-color: transparent;
+  background: var(--ui-accent-solid, var(--accent));
+  color: var(--ui-accent-solid-on, var(--panel));
+}
+
+.workbench-study-switch:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.workbench-study-progress {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  color: var(--ui-ink-muted, var(--muted));
+  font-size: 11px;
+}
+
+.workbench-study-progress-summary strong {
+  color: var(--ui-ink-primary, var(--ink));
+  font-variant-numeric: tabular-nums;
+}
+
+.workbench-study-progress progress {
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 2px;
+  background: var(--ui-border-default, var(--line));
+}
+
+.workbench-study-progress progress::-webkit-progress-bar {
+  background: var(--ui-border-default, var(--line));
+}
+
+.workbench-study-progress progress::-webkit-progress-value {
+  background: var(--ui-accent-solid, var(--accent));
+}
+
+.workbench-study-progress progress::-moz-progress-bar {
+  background: var(--ui-accent-solid, var(--accent));
+}
+
+.workbench-study-note {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.workbench-study-progress summary {
+  padding: 3px 0;
+  color: var(--ui-ink-secondary, var(--muted));
+  cursor: pointer;
+}
+
+.workbench-study-progress ul {
+  display: grid;
+  max-height: 145px;
+  margin: 4px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.workbench-study-progress li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 5px 0;
+  border-top: 1px solid var(--ui-border-subtle, var(--line));
+}
+
+.workbench-study-progress li > :first-child {
+  overflow: hidden;
+  color: var(--ui-ink-primary, var(--ink));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench-study-continue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  gap: 8px;
+  padding: 6px 9px;
+  border: 1px solid var(--ui-border-default, var(--line));
+  border-radius: 4px;
+  color: var(--ui-accent-ink, var(--accent));
+  background: var(--ui-accent-soft, transparent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.workbench-study-continue:hover {
+  border-color: var(--ui-accent-ink, var(--accent));
+}
+
+.workbench-study-feedback {
+  color: var(--ui-ink-muted, var(--muted));
+  font-size: 11px;
+}
+
+.workbench-study-feedback.is-error {
+  color: var(--ui-danger, #c96654);
+}

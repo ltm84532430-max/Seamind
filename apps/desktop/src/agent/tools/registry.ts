@@ -7,6 +7,10 @@ import type {
 import type { AgentToolDefinition, AgentToolDescriptor } from '../types';
 import { favoritesHandlers, favoritesToolCatalog } from './favorites';
 import { developmentHandlers, developmentToolCatalog } from './development';
+import {
+  documentStudyHandlers,
+  documentStudyToolCatalog,
+} from './document-study';
 import { feedHandlers, feedToolCatalog } from './feed';
 import { learningPathHandlers, learningPathToolCatalog } from './learning-path';
 import { mindmapHandlers, mindmapToolCatalog } from './mindmap';
@@ -25,6 +29,7 @@ export const agentToolCatalog: AgentToolDescriptor[] = [
   ...favoritesToolCatalog,
   ...developmentToolCatalog,
   ...terminalBridgeToolCatalog,
+  ...documentStudyToolCatalog,
 ];
 
 export const agentTools: AgentToolDefinition[] = agentToolCatalog.map(
@@ -41,6 +46,7 @@ export const agentToolSurfaces = [
   'reader',
   'feed',
   'terminal-agent',
+  'document-study',
   'development',
 ] as const;
 
@@ -53,6 +59,7 @@ const SURFACE_TOOL_NAMES: Record<AgentToolSurface, readonly string[]> = {
   reader: readerToolCatalog.map((tool) => tool.name),
   feed: feedToolCatalog.map((tool) => tool.name),
   'terminal-agent': terminalBridgeToolCatalog.map((tool) => tool.name),
+  'document-study': documentStudyToolCatalog.map((tool) => tool.name),
   development: developmentToolCatalog.map((tool) => tool.name),
 };
 
@@ -139,6 +146,7 @@ for (const group of [
   favoritesHandlers,
   developmentHandlers,
   terminalBridgeHandlers,
+  documentStudyHandlers,
 ]) {
   for (const [name, handler] of Object.entries(group) as Array<
     [string, ToolHandler]

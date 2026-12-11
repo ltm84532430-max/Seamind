@@ -101,6 +101,15 @@ export interface ProposeFavoritesCategorizationInput {
 }
 
 export interface AgentCapabilities {
+  documentStudy?: {
+    status(): Promise<Record<string, unknown>>;
+    read(documentId: string): Promise<OpenedDocument>;
+    record(input: {
+      documentId: string;
+      status: 'studying' | 'review' | 'completed';
+      note: string;
+    }): Promise<Record<string, unknown>>;
+  };
   readDevelopment?: import('../development/development-evidence').DevelopmentEvidence;
   readCurrentFeedArticle?(): Promise<FeedArticle>;
   listFeedSubscriptions?(): Promise<FeedChannel[]>;

@@ -1,3 +1,4 @@
+import type { OpenDocumentVideo } from '../knowledge/document-video';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { PureNode } from 'markmap-lib';
 import type { Markmap as MarkmapInstance } from 'markmap-view';
@@ -253,6 +254,7 @@ export interface MindmapWorkspaceSectionProps {
   onCreateOfKind: (kind: NewFileKind, folder?: string) => void;
   renderDocumentPreview: (markdown: string) => { html: string; source: string };
   onOpenWikilink: (target: string) => void;
+  onOpenDocumentVideo: OpenDocumentVideo;
   onOpenYouTubeLink: (
     videoId: string,
     startSeconds: number,
@@ -416,6 +418,7 @@ export function MindmapWorkspaceSection(props: MindmapWorkspaceSectionProps) {
     onCreateOfKind,
     renderDocumentPreview,
     onOpenWikilink,
+    onOpenDocumentVideo,
     onOpenYouTubeLink,
     onRunInTerminal,
     onOpenActiveDocAsMindmap,
@@ -599,6 +602,7 @@ export function MindmapWorkspaceSection(props: MindmapWorkspaceSectionProps) {
             onChangeTags={(tags) => workbenchController.setTags(tags)}
             onOpenWikilink={onOpenWikilink}
             onOpenYouTubeLink={onOpenYouTubeLink}
+            onOpenDocumentVideo={onOpenDocumentVideo}
             onRunInTerminal={onRunInTerminal}
             onOpenAsMindmap={onOpenActiveDocAsMindmap}
             onConvertToMindmap={onConvertActiveDocToMindmap}

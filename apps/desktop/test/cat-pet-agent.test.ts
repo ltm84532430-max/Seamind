@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { agentToolCatalog } from '../src/agent/capabilities';
+import { agentToolDefinitionsFor } from '../src/agent/tools/registry';
 import {
   createInitialCatPhysicsState,
   setCatAgentStatus,
@@ -122,7 +123,18 @@ describe('cat pet Agent capability integration', () => {
       workspaceContext: kbCtx,
       scopeMode: 'all',
     });
-    expect(allMode.length).toBe(agentToolCatalog.length);
+    const studyTools = new Set(
+      agentToolDefinitionsFor('document-study').map(
+        (tool) => tool.function.name,
+      ),
+    );
+    expect(new Set(allMode.map((tool) => tool.function.name))).toEqual(
+      new Set(
+        agentToolCatalog
+          .map((tool) => tool.name)
+          .filter((name) => !studyTools.has(name)),
+      ),
+    );
   });
 
   it('synchronizes cat physical state with working, approval, and background completion events', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ActiveWorkspace } from '../src/app/app-storage';
 import { agentToolCatalog, executeAgentTool } from '../src/agent/capabilities';
+import { agentToolDefinitionsFor } from '../src/agent/tools/registry';
 import {
   buildWorkspaceContextPrompt,
   createFallbackTerminalCapabilities,
@@ -187,13 +188,21 @@ describe('agent primary-page-first workspace tool routing', () => {
     expect(mentionTools).toContain('datalab_list_sources');
   });
 
-  it('unlocks full catalog for explicit scopeMode=all or standalone fullscreen agent, and lets /commands override focus', () => {
+  it('unlocks cross-workspace tools in all mode or standalone Agent, and lets /commands override focus', () => {
     const ctx = makeKnowledgeDocContext();
+    const studyTools = new Set(
+      agentToolDefinitionsFor('document-study').map(
+        (tool) => tool.function.name,
+      ),
+    );
+    const crossWorkspaceTools = new Set(
+      [...knownTools].filter((name) => !studyTools.has(name)),
+    );
     const allModeTools = selectTerminalAgentToolNames(null, '跨模块分析', {
       workspaceContext: ctx,
       scopeMode: 'all',
     });
-    expect(allModeTools.length).toBe(agentToolCatalog.length);
+    expect(new Set(allModeTools)).toEqual(crossWorkspaceTools);
 
     const standaloneAgentCtx = makeKnowledgeDocContext({
       primaryWorkspace: 'agent',
@@ -208,7 +217,7 @@ describe('agent primary-page-first workspace tool routing', () => {
       workspaceContext: standaloneAgentCtx,
       scopeMode: 'focused',
     });
-    expect(standaloneTools.length).toBe(agentToolCatalog.length);
+    expect(new Set(standaloneTools)).toEqual(crossWorkspaceTools);
 
     const slashOverride = selectTerminalAgentToolNames('/data', '/data 查表', {
       workspaceContext: ctx,

@@ -67,6 +67,7 @@ export interface TerminalTab {
   initialCli?: TerminalCliPreset;
   labLanguage?: TerminalCodeLabLanguage;
   agentEngine?: TerminalAgentEngineMode;
+  studyPathId?: string;
   bellCount?: number;
   status: 'starting' | 'ready' | 'exited' | 'error';
   statusMessage?: string;

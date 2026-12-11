@@ -1,6 +1,11 @@
+import type {
+  OpenDocumentVideo,
+  PlayerVideoRequest,
+} from '../knowledge/document-video';
 import {
   lazy,
   Suspense,
+  useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
@@ -20,6 +25,7 @@ import type {
   MapDocument,
 } from '../library/library';
 import { libraryApi } from '../library/library-api';
+import { normalizeDisplayPath } from '../terminal/terminal-alacritty';
 import type { PlayerExportedDocument } from '../player/PlayerNotePanel';
 import type {
   TranscriptKnowledgeExportPayload,
@@ -117,12 +123,7 @@ export interface WorkspaceStagesSectionProps {
   feedSelectedArticleIdRef: MutableRefObject<string | null>;
   whiteboardFocusRequest: WhiteboardFocusRequest | null;
   playerOpenLearningPathRequest: { id: number; pathId: string } | null;
-  playerOpenTaskVideoRequest: {
-    id: number;
-    videoId: string;
-    title: string;
-    startSeconds: number;
-  } | null;
+  playerOpenTaskVideoRequest: PlayerVideoRequest | null;
   playerOpenFavoritesRequestId: number | null;
   taskCreateRequest: TaskCreateRequest | null;
   taskOpenId: string | null;
@@ -178,6 +179,7 @@ export interface WorkspaceStagesSectionProps {
     ref: WhiteboardEntityRef,
     options?: { split?: boolean },
   ) => void;
+  onOpenDocumentVideo: OpenDocumentVideo;
   onOpenYouTubeLink: (
     videoId: string,
     startSeconds: number,
@@ -252,6 +254,7 @@ export function WorkspaceStagesSection({
   onOpenWikilink,
   onOpenWhiteboardBacklink,
   onOpenWhiteboardEntityRef,
+  onOpenDocumentVideo,
   onOpenYouTubeLink,
   onRunCodeInTerminal,
   onOpenKnowledgeNoteAsMindmap,
@@ -265,6 +268,11 @@ export function WorkspaceStagesSection({
 }: WorkspaceStagesSectionProps) {
   const activeWorkspace = useWorkspaceStore((s) => s.activeWorkspace);
   const setActiveWorkspace = useWorkspaceStore((s) => s.setActiveWorkspace);
+  const [studyRequest, setStudyRequest] = useState<{
+    id: number;
+    pathId: string;
+    title: string;
+  } | null>(null);
   const opened = useWorkspaceStore((s) => s.opened);
   const universalSplitOpen = useWorkspaceStore((s) => s.universalSplitOpen);
   const secondaryWorkspace = useWorkspaceStore((s) => s.secondaryWorkspace);
@@ -471,6 +479,12 @@ export function WorkspaceStagesSection({
               onOpenWikilink,
               onOpenWhiteboardBacklink,
               onOpenYouTubeLink,
+              onOpenDocumentVideo,
+              studyWorkspace: normalizeDisplayPath(librarySnapshot?.rootPath),
+              onOpenStudyPath: (pathId, title) => {
+                setStudyRequest({ id: Date.now(), pathId, title });
+                setActiveWorkspace('agent');
+              },
               onRunInTerminal: onRunCodeInTerminal,
               onOpenAsMindmap: onOpenKnowledgeNoteAsMindmap,
               onConvertToMindmap: onConvertActiveDocumentToMindmap,
@@ -538,6 +552,12 @@ export function WorkspaceStagesSection({
           >
             <AgentWorkspace
               {...commonTerminalProps}
+              studyRequest={studyRequest}
+              onStudyRequestHandled={(id) =>
+                setStudyRequest((current) =>
+                  current?.id === id ? null : current,
+                )
+              }
               active={isVisible('agent')}
               hideSidebar={
                 universalSplitActive && effectiveSecondary === 'agent'

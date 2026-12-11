@@ -18,6 +18,15 @@ import {
 import { listen } from '@tauri-apps/api/event';
 import type { Theme } from '../app/app-storage';
 import { agentApi } from '../agent/agent-api';
+import {
+  loadAgentConversation,
+  saveAgentConversation,
+} from '../agent/agent-local-store';
+import {
+  createDocumentStudyCapabilities,
+  DOCUMENT_STUDY_PROMPT,
+} from '../agent/document-study-session';
+import { libraryApi } from '../library/library-api';
 import { resolveModelContextWindow } from '../agent/model-context';
 import { epubApi } from '../ebook/epub-api';
 import { literatureApi } from '../literature/literature-api';
@@ -154,6 +163,8 @@ interface TerminalAgentViewProps {
   isFocused?: boolean;
   style?: React.CSSProperties;
   bridge?: TerminalWorkspaceBridge;
+  historyWorkspace?: string;
+  studyPromptId?: number;
   paneAccessor?: PaneReaderAccessor;
   onFocusPane?: () => void;
   onOpenCommandPalette?: () => void;
@@ -172,6 +183,8 @@ export const TerminalAgentView = forwardRef<
     isFocused = false,
     style,
     bridge,
+    historyWorkspace,
+    studyPromptId,
     paneAccessor,
     onFocusPane,
     onOpenCommandPalette,
@@ -184,7 +197,7 @@ export const TerminalAgentView = forwardRef<
   const defaultModel = bridge?.provider?.model || 'gpt-4o-mini';
 
   const [engineConfig, setEngineConfig] = useState<LocalEngineConfig>({
-    mode: tab.agentEngine ?? 'hybrid',
+    mode: tab.agentEngine ?? 'api',
     presetId: 'custom',
     baseUrl: defaultBaseUrl,
     model: defaultModel,
@@ -242,6 +255,12 @@ export const TerminalAgentView = forwardRef<
 
   const [turns, setTurns] = useState<AgentTurnRecord[]>([]);
   const [apiHistory, setApiHistory] = useState<AgentChatMessage[]>([]);
+  const [historyState, setHistoryState] = useState<
+    'loading' | 'ready' | 'error'
+  >(historyWorkspace ? 'loading' : 'ready');
+  const [historySaveFailed, setHistorySaveFailed] = useState(false);
+  const pendingHistoryPrompt = useRef<string | null>(null);
+  const savedTurns = useRef<AgentTurnRecord[] | null>(null);
   const [inputText, setInputText] = useState('');
   const [caretPos, setCaretPos] = useState(0);
   const [selectedAutoIdx, setSelectedAutoIdx] = useState(0);
@@ -281,6 +300,114 @@ export const TerminalAgentView = forwardRef<
     abortController?: AbortController;
   } | null>(null);
   const cancelledTurnsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!studyPromptId) return;
+    const prompt =
+      '继续系统性学习。请读取学习路径和同级资料的进度，建议下一步。';
+    setInputText((draft) => draft || prompt);
+  }, [studyPromptId]);
+
+  useEffect(() => {
+    if (!historyWorkspace) return;
+    let active = true;
+    void loadAgentConversation(historyWorkspace, tab.id)
+      .then((conversation) => {
+        if (!active) return;
+        const restoredTurns: AgentTurnRecord[] = (
+          conversation?.turns ?? []
+        ).map((turn) => ({
+          id: turn.id,
+          userText: turn.prompt,
+          reply: turn.reply,
+          engineLabel: turn.engine,
+          engineMode: 'api',
+          status: turn.status === 'interrupted' ? 'cancelled' : turn.status,
+          attachedContexts: [],
+          blocks: [],
+          startedAt: turn.startedAt,
+          finishedAt: turn.finishedAt,
+        }));
+        savedTurns.current = restoredTurns;
+        setTurns(restoredTurns);
+        setSentHistory(
+          restoredTurns
+            .map((turn) => turn.userText)
+            .reverse()
+            .slice(0, 40),
+        );
+        const messages: AgentChatMessage[] = [];
+        for (const turn of restoredTurns) {
+          if (
+            turn.status !== 'completed' ||
+            !turn.reply ||
+            turn.userText.startsWith('/')
+          )
+            continue;
+          messages.push(
+            { role: 'user', content: turn.userText },
+            { role: 'assistant', content: turn.reply },
+          );
+        }
+        setApiHistory(compactHistory(messages));
+        setHistoryState('ready');
+      })
+      .catch(() => {
+        if (active) setHistoryState('error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [historyWorkspace, tab.id]);
+
+  useEffect(() => {
+    if (
+      !historyWorkspace ||
+      historyState !== 'ready' ||
+      savedTurns.current === turns
+    )
+      return;
+    if (turns.some((turn) => turn.status === 'running')) return;
+    const previous = new Map(
+      savedTurns.current?.map((turn) => [turn.id, turn]),
+    );
+    const changed = turns.filter((turn) => previous.get(turn.id) !== turn);
+    if (turns.length && !changed.length) return;
+    const latest = turns.at(-1);
+    void saveAgentConversation({
+      workspace: historyWorkspace,
+      id: tab.id,
+      title: tab.studyPathId
+        ? tab.title
+        : turns[0]?.userText.replace(/\s+/g, ' ').slice(0, 70) || tab.title,
+      updatedAt: latest?.finishedAt ?? latest?.startedAt ?? Date.now(),
+      studyPath: tab.studyPathId,
+      turns: changed.map((turn) => ({
+        id: turn.id,
+        prompt: turn.userText,
+        reply: turn.reply,
+        engine: turn.engineLabel,
+        status:
+          turn.status === 'completed' || turn.status === 'failed'
+            ? turn.status
+            : 'interrupted',
+        startedAt: turn.startedAt,
+        finishedAt: turn.finishedAt,
+      })),
+    })
+      .then(() => {
+        savedTurns.current = turns;
+        setHistorySaveFailed(false);
+      })
+      .catch(() => setHistorySaveFailed(true));
+  }, [
+    historyState,
+    historyWorkspace,
+    tab.id,
+    tab.studyPathId,
+    tab.title,
+    turns,
+  ]);
 
   const activeCliEngine: CliEngineId | null = engineConfig.mode.startsWith(
     'cli:',
@@ -857,6 +984,10 @@ export const TerminalAgentView = forwardRef<
     async (explicitPrompt?: string) => {
       const rawText = (explicitPrompt ?? inputText).trim();
       if (!rawText || isBusy) return;
+      if (historyState === 'loading') {
+        pendingHistoryPrompt.current = rawText;
+        return;
+      }
 
       if (!explicitPrompt) {
         setInputText('');
@@ -991,10 +1122,16 @@ export const TerminalAgentView = forwardRef<
         return;
       }
 
-      const development = isDevelopmentPrompt(
-        bridge?.workspaceContext?.targetWorkspace,
-        rawText,
-      );
+      if (tab.studyPathId && engineConfig.mode.startsWith('cli:')) {
+        appendLocalSystemTurn(
+          rawText,
+          '请切换到 API 或 Hybrid 内核，以读取和保存这条路径的学习进度。',
+        );
+        return;
+      }
+      const development =
+        !tab.studyPathId &&
+        isDevelopmentPrompt(bridge?.workspaceContext?.targetWorkspace, rawText);
       const developmentSnapshot = development ? readDevelopmentContext() : null;
       const localProvider = development
         ? readDevelopmentProvider(engineConfig)
@@ -1179,33 +1316,48 @@ export const TerminalAgentView = forwardRef<
           return;
         }
 
-        const baseTools = engineConfig.noToolsMode
-          ? []
-          : (() => {
-              const includeCliDelegate =
-                engineConfig.mode === 'hybrid' &&
-                cliEngines.some((e) => e.available);
-              const selectedOrder = selectTerminalAgentToolNames(
-                parsed.slashCommand,
-                parsed.raw,
-                {
-                  workspaceContext: bridge?.workspaceContext,
-                  scopeMode: prefs.toolScopeMode,
-                  mentions: parsed.mentions,
-                  includeCliDelegate,
-                },
-              );
-              const byName = new Map(
-                agentTools.map((t) => [t.function.name, t] as const),
-              );
-              return selectedOrder
-                .map((name) => byName.get(name))
-                .filter((t): t is (typeof agentTools)[number] => Boolean(t));
-            })();
+        const study =
+          tab.studyPathId && historyWorkspace
+            ? createDocumentStudyCapabilities({
+                workspace: historyWorkspace,
+                pathId: tab.studyPathId,
+                conversationId: tab.id,
+                documents: bridge?.documents ?? [],
+                readDocument: (relativePath) =>
+                  libraryApi.openDocument({ relativePath }),
+              })
+            : undefined;
+
+        const baseTools = study
+          ? agentToolDefinitionsFor('document-study')
+          : engineConfig.noToolsMode
+            ? []
+            : (() => {
+                const includeCliDelegate =
+                  engineConfig.mode === 'hybrid' &&
+                  cliEngines.some((e) => e.available);
+                const selectedOrder = selectTerminalAgentToolNames(
+                  parsed.slashCommand,
+                  parsed.raw,
+                  {
+                    workspaceContext: bridge?.workspaceContext,
+                    scopeMode: prefs.toolScopeMode,
+                    mentions: parsed.mentions,
+                    includeCliDelegate,
+                  },
+                );
+                const byName = new Map(
+                  agentTools.map((t) => [t.function.name, t] as const),
+                );
+                return selectedOrder
+                  .map((name) => byName.get(name))
+                  .filter((t): t is (typeof agentTools)[number] => Boolean(t));
+              })();
 
         const effectiveCaps: AgentCapabilities = {
           ...(bridge?.capabilities ??
             createFallbackTerminalCapabilities(bridge?.activeMindmapTitle)),
+          documentStudy: study,
           readTerminalPane: async (input?: {
             paneIndex?: number;
             maxLines?: number;
@@ -1251,7 +1403,7 @@ export const TerminalAgentView = forwardRef<
         const systemPromptOverride = [
           agentProfiles['terminal-agent'].systemPrompt,
           workspaceContextPrompt,
-          hybridPromptAddendum,
+          study ? DOCUMENT_STUDY_PROMPT : hybridPromptAddendum,
         ]
           .filter(Boolean)
           .join('\n\n');
@@ -1434,6 +1586,8 @@ export const TerminalAgentView = forwardRef<
       cliEngines,
       cliModelsByEngine,
       engineConfig,
+      historyState,
+      historyWorkspace,
       inputText,
       isBusy,
       onStatusChange,
@@ -1442,8 +1596,17 @@ export const TerminalAgentView = forwardRef<
       resolveMentionEnvelopes,
       setSelectedCliModel,
       tab.cwd,
+      tab.id,
+      tab.studyPathId,
     ],
   );
+
+  useEffect(() => {
+    if (historyState === 'loading' || !pendingHistoryPrompt.current) return;
+    const prompt = pendingHistoryPrompt.current;
+    pendingHistoryPrompt.current = null;
+    void handleSubmit(prompt);
+  }, [handleSubmit, historyState]);
 
   const handleSaveTurnNote = useCallback(
     async (turn: AgentTurnRecord): Promise<boolean> => {
@@ -1908,6 +2071,11 @@ export const TerminalAgentView = forwardRef<
         </div>
 
         <div className="ag-topbar-actions">
+          {(historyState === 'error' || historySaveFailed) && (
+            <span className="ag-topbar-metric" role="status">
+              本地会话历史暂不可用
+            </span>
+          )}
           {isBusy && (
             <button
               type="button"

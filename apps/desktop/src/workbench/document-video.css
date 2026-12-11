@@ -1,0 +1,298 @@
+.markdown-rendered-preview .workbench-video-block {
+  margin-block: 14px 22px;
+  break-inside: avoid;
+}
+
+.markdown-rendered-preview .workbench-video-card {
+  display: inline-grid;
+  width: min(100%, 360px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--ui-border-strong, var(--line));
+  border-radius: 6px;
+  background: var(--ui-surface-elevated, var(--panel));
+  color: var(--ui-ink-primary, var(--ink));
+  text-align: start;
+  font: inherit;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.markdown-rendered-preview .workbench-video-card:hover,
+.markdown-rendered-preview .workbench-video-card:focus-visible {
+  border-color: var(--accent);
+}
+
+.workbench-video-card[data-video-line] {
+  touch-action: none;
+  user-select: none;
+}
+
+.workbench-video-card[data-video-dragging] {
+  opacity: 0.6;
+}
+
+.workbench-video-cover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  background: color-mix(
+    in srgb,
+    var(--ui-surface-elevated, var(--panel)),
+    #000 32%
+  );
+  isolation: isolate;
+  pointer-events: none;
+}
+
+.markdown-rendered-preview .workbench-video-cover > :is(img, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  object-fit: cover;
+}
+
+.workbench-video-card-play {
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding-inline-start: 2px;
+  border: 1px solid rgb(255 255 255 / 48%);
+  border-radius: 50%;
+  background: rgb(16 18 21 / 76%);
+  color: #fff;
+  font-size: 17px;
+}
+
+.workbench-video-caption {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  padding: 9px 12px;
+  line-height: 1.35;
+}
+
+.workbench-video-caption > strong {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench-video-caption > small {
+  color: var(--ui-ink-secondary, var(--muted));
+  font-size: 12px;
+}
+
+.markdown-rendered-preview.is-document-video-dragging,
+.markdown-rendered-preview.is-document-video-dragging * {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.markdown-rendered-preview [data-video-drop] {
+  position: relative;
+}
+
+.markdown-rendered-preview [data-video-drop]::before {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 0;
+  height: 2px;
+  background: var(--accent);
+  content: '';
+  pointer-events: none;
+}
+
+.markdown-rendered-preview [data-video-drop='before']::before {
+  top: -3px;
+}
+
+.markdown-rendered-preview [data-video-drop='after']::before {
+  bottom: -3px;
+}
+
+.workbench-video-dialog {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 28px));
+  max-height: calc(100dvh - 28px);
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--ui-border-strong, var(--line));
+  border-radius: 6px;
+  color: var(--ui-ink-primary, var(--ink));
+  background: var(--ui-surface-elevated, var(--panel));
+  font: inherit;
+}
+
+.workbench-video-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.workbench-video-dialog-head,
+.workbench-video-dialog-actions {
+  display: flex;
+  align-items: center;
+  padding: 12px 16px;
+  gap: 9px;
+}
+
+.workbench-video-dialog-head {
+  border-bottom: 1px solid var(--ui-border-default, var(--line));
+}
+
+.workbench-video-dialog-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--ui-border-default, var(--line));
+  border-radius: 4px;
+  color: var(--ui-accent-ink, var(--accent));
+  background: var(--ui-accent-soft, var(--panel));
+  font-size: 12px;
+}
+
+.workbench-video-dialog h2,
+.workbench-video-dialog p {
+  margin: 0;
+}
+
+.workbench-video-dialog h2 {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.workbench-video-dialog-fields,
+.workbench-video-dialog-fields label {
+  display: grid;
+  gap: 7px;
+}
+
+.workbench-video-dialog-fields {
+  padding: 16px;
+}
+
+.workbench-video-dialog-fields label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.workbench-video-dialog-fields label small {
+  margin-inline-start: 4px;
+  color: var(--ui-ink-muted, var(--muted));
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.workbench-video-dialog input {
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border-default, var(--line));
+  border-radius: 4px;
+  color: inherit;
+  background: var(--ui-surface-input, var(--panel));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.workbench-video-dialog input::placeholder {
+  color: var(--ui-ink-muted, var(--muted));
+}
+
+.workbench-video-dialog input[aria-invalid='true'] {
+  border-color: var(--ui-danger, var(--bad, #cf695b));
+}
+
+.workbench-video-dialog .workbench-video-dialog-hint {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  margin: 0 0 5px;
+  gap: 8px;
+  color: var(--ui-ink-muted, var(--muted));
+  font-size: 11px;
+}
+
+.workbench-video-dialog-hint.is-invalid {
+  color: var(--ui-danger, var(--bad, #cf695b));
+}
+
+.workbench-video-dialog-hint strong {
+  padding: 2px 6px;
+  border: 1px solid var(--ui-border-default, var(--line));
+  border-radius: 3px;
+  color: var(--ui-accent-ink, var(--accent));
+  font-size: 10px;
+}
+
+.workbench-video-dialog-actions {
+  justify-content: end;
+  border-top: 1px solid var(--ui-border-default, var(--line));
+}
+
+.workbench-video-dialog button {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--ui-border-default, var(--line));
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.workbench-video-dialog button:hover:not(:disabled) {
+  background: var(--ui-surface-hover, var(--panel));
+}
+
+.workbench-video-dialog .workbench-video-dialog-dismiss {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-color: transparent;
+  color: var(--ui-ink-muted, var(--muted));
+  font-size: 17px;
+  line-height: 1;
+}
+
+.workbench-video-dialog .workbench-video-dialog-primary {
+  border-color: transparent;
+  color: var(--ui-accent-solid-on, #fff);
+  background: var(--ui-accent-solid, #235b90);
+  font-weight: 600;
+}
+
+.workbench-video-dialog .workbench-video-dialog-primary:hover:not(:disabled) {
+  background: var(--ui-accent-solid-hover, #316ca3);
+}
+
+.workbench-video-dialog button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.workbench-video-dialog :is(input, button):focus-visible {
+  outline: 2px solid var(--ui-accent-ring, var(--accent));
+  outline-offset: 2px;
+}
+
+.workbench-video-player .youtube-player-dialog.is-page {
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  box-shadow: none;
+}

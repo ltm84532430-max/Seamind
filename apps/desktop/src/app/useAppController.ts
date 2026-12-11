@@ -215,6 +215,11 @@ import {
   importDocumentMediaFromFile,
 } from '../knowledge/document-media';
 import { collectMarkdownMediaReferences } from '../knowledge/markdown-media';
+import {
+  renderDocumentVideoBlocks,
+  type DocumentVideo,
+  type PlayerVideoRequest,
+} from '../knowledge/document-video';
 import { clearPdfBookData } from '../ebook/pdf-book-store';
 import { clearPdfBookCover } from '../ebook/pdf-book-cover';
 import type { TaskCreateRequest } from '../tasks/TaskWorkspace';
@@ -820,12 +825,8 @@ export function useAppController() {
   const [taskCreateRequest, setTaskCreateRequest] =
     useState<TaskCreateRequest | null>(null);
   const [taskOpenId, setTaskOpenId] = useState<string | null>(null);
-  const [playerOpenTaskVideoRequest, setPlayerOpenTaskVideoRequest] = useState<{
-    id: number;
-    videoId: string;
-    title: string;
-    startSeconds: number;
-  } | null>(null);
+  const [playerOpenTaskVideoRequest, setPlayerOpenTaskVideoRequest] =
+    useState<PlayerVideoRequest | null>(null);
   const taskRequestIdRef = useRef(0);
   const [playerOpenFavoritesRequestId, setPlayerOpenFavoritesRequestId] =
     useState<number | null>(null);
@@ -1315,20 +1316,26 @@ export function useAppController() {
   const renderDocumentPreview = useMemo(
     () => (markdown: string) => {
       const source = normalizeKatexDelimiters(markdownBody(markdown));
-      const { footnotes, bodyWithoutDefinitions } =
-        parseMarkdownFootnotes(source);
+      const hasMedia = source.includes('![');
+      const { footnotes, bodyWithoutDefinitions } = parseMarkdownFootnotes(
+        source,
+        { preserveBodyLines: hasMedia },
+      );
       if (!bodyWithoutDefinitions.trim() && footnotes.length === 0) {
         return { html: '<p>暂无 Markdown 内容</p>', source };
       }
       const renderedBody = bodyWithoutDefinitions.trim()
-        ? renderMarkdownToHtml(transformer.md, bodyWithoutDefinitions)
+        ? (hasMedia ? renderDocumentVideoBlocks : renderMarkdownToHtml)(
+            transformer.md,
+            bodyWithoutDefinitions,
+          )
         : '';
       const paperBody = /^> 本地 MinerU 结构化解析/m.test(
         bodyWithoutDefinitions,
       )
         ? renderedBody.replace(
-            /<table>/g,
-            '<table class="paper-article-table">',
+            /<table(?=[\s>])/g,
+            '<table class="paper-article-table"',
           )
         : renderedBody;
       const sanitizedBody = sanitizeNode(
@@ -3860,6 +3867,20 @@ export function useAppController() {
     } else {
       setActiveWorkspace('player');
     }
+  };
+
+  const openDocumentVideoInPlayer = (
+    workspace: ActiveWorkspace,
+    video: DocumentVideo,
+    title: string,
+  ) => {
+    taskRequestIdRef.current += 1;
+    setPlayerOpenTaskVideoRequest({
+      id: taskRequestIdRef.current,
+      video,
+      title,
+    });
+    useWorkspaceStore.getState().openSplitPair(workspace, 'player');
   };
 
   const openWhiteboardEntityRef = async (
@@ -7676,6 +7697,8 @@ export function useAppController() {
     onRunInTerminal: handleRunCodeInTerminal,
     onOpenActiveDocAsMindmap: () => void openActiveDocumentAsMindmap(),
     onConvertActiveDocToMindmap: () => void convertActiveDocumentToMindmap(),
+    onOpenDocumentVideo: (video, title) =>
+      openDocumentVideoInPlayer('reader', video, title),
     onReaderKnowledgePointerDown,
     onReaderKnowledgePointerMove,
     onReaderKnowledgePointerUp,
@@ -7873,6 +7896,8 @@ export function useAppController() {
     onOpenActiveDocAsMindmap: () => void openActiveDocumentAsMindmap(),
     onConvertActiveDocToMindmap: () => void convertActiveDocumentToMindmap(),
     onOpenDocumentHistory: () => void openDocumentHistory(),
+    onOpenDocumentVideo: (video, title) =>
+      openDocumentVideoInPlayer('mindmap', video, title),
     onInsertSvgTemplate: insertSvgTemplate,
     onImportHtmlAsset: () => void importHtmlAsset(),
     onMarkdownEditorChange: handleMarkdownEditorChange,
@@ -7968,6 +7993,8 @@ export function useAppController() {
       void openWhiteboardEntityRef(ref, options),
     onOpenYouTubeLink: openYouTubeVideoInPlayer,
     onRunCodeInTerminal: handleRunCodeInTerminal,
+    onOpenDocumentVideo: (video, title) =>
+      openDocumentVideoInPlayer('knowledge', video, title),
     onOpenKnowledgeNoteAsMindmap: (path) =>
       void openKnowledgeNoteAsMindmap(path),
     onConvertActiveDocumentToMindmap: (path) =>

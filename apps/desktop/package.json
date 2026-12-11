@@ -49,6 +49,7 @@
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "shaka-player": "5.3.1",
+    "three": "0.187.0",
     "yaml": "2.8.0",
     "youtubei.js": "18.3.0",
     "zustand": "^5.0.5"
@@ -57,6 +58,7 @@
     "@tauri-apps/cli": "2.12.4",
     "@types/react": "19.1.8",
     "@types/react-dom": "19.1.7",
+    "@types/three": "0.187.0",
     "@vitejs/plugin-react": "4.7.0",
     "typescript": "5.8.3",
     "vite": "6.3.5"

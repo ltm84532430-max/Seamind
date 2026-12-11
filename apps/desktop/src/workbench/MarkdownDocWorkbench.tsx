@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -18,7 +19,14 @@ import {
 import type { CodeBlockHandlers } from './code-blocks';
 import MarkdownEditor from './MarkdownEditor';
 import type { MarkdownEditorHandle, MarkdownSelection } from './MarkdownEditor';
+import {
+  moveDocumentVideo,
+  prependDocumentVideo,
+  type OpenDocumentVideo,
+} from '../knowledge/document-video';
 import MarkdownPreview from './MarkdownPreview';
+import DocumentStudyProperty from './DocumentStudyProperty';
+import DocumentVideoDialog from './DocumentVideoDialog';
 import { MarkdownReadingSettings } from './MarkdownReadingSettings';
 import { WorkspaceMenu } from '../components/WorkspaceMenu';
 import { exportMarkdownPdf } from './markdown-pdf';
@@ -88,6 +96,7 @@ import type {
 } from '../knowledge/knowledge-paste';
 import { importDocumentMedia } from '../knowledge/document-media';
 import { UNFILED_FOLDER } from '../knowledge/knowledge-notes';
+import { DOCUMENT_STUDY_TAG } from '../knowledge/document-study';
 import type { Theme } from '../app/app-storage';
 import { whiteboardApi } from '../whiteboard/whiteboard-api';
 import type { WhiteboardBacklink } from '../whiteboard/whiteboard-types';
@@ -149,8 +158,11 @@ export interface MarkdownDocWorkbenchProps {
   onRename(title: string): Promise<boolean>;
   onChangeCategory?(category: string): Promise<boolean>;
   onChangeTags?(tags: string[]): Promise<boolean>;
+  studyWorkspace?: string;
+  onOpenStudyPath?(pathId: string, title: string): void;
   onOpenWikilink?(target: string, options?: { split?: boolean }): void;
   onOpenWhiteboardBacklink?(boardId: string, nodeId: string): void;
+  onOpenDocumentVideo?: OpenDocumentVideo;
   onOpenYouTubeLink?(
     videoId: string,
     startSeconds: number,
@@ -300,8 +312,11 @@ export default function MarkdownDocWorkbench({
   onRename,
   onChangeCategory,
   onChangeTags,
+  studyWorkspace,
+  onOpenStudyPath,
   onOpenWikilink,
   onOpenWhiteboardBacklink,
+  onOpenDocumentVideo,
   onOpenYouTubeLink,
   onRunInTerminal,
   onOpenAsMindmap,
@@ -309,6 +324,7 @@ export default function MarkdownDocWorkbench({
 }: MarkdownDocWorkbenchProps) {
   const editorRef = useRef<MarkdownEditorHandle | null>(null);
   const previewRef = useRef<MarkdownPreviewHandle | null>(null);
+  const revealVideoAtSourceRef = useRef<string | null>(null);
   const panesRef = useRef<HTMLDivElement>(null);
   const navigationId = useId();
   const sourceRef = useRef(document.source);
@@ -403,6 +419,7 @@ export default function MarkdownDocWorkbench({
     useState<PreviewFootnoteJumpRequest | null>(null);
   const [addingTag, setAddingTag] = useState(false);
   const [tagDraft, setTagDraft] = useState('');
+  const [videoDialogOpen, setVideoDialogOpen] = useState(false);
   const [editorSelection, setEditorSelection] =
     useState<MarkdownSelection | null>(null);
   const [extractingSubnote, setExtractingSubnote] = useState(false);
@@ -825,6 +842,15 @@ export default function MarkdownDocWorkbench({
   const showPreview = viewMode === 'split' || viewMode === 'read';
 
   const previewMarkdown = useDebouncedValue(document.source, 260);
+  useLayoutEffect(() => {
+    if (!showPreview || revealVideoAtSourceRef.current !== previewMarkdown)
+      return;
+    const frame = requestAnimationFrame(() => {
+      revealVideoAtSourceRef.current = null;
+      previewRef.current?.jumpToFraction(0);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [previewMarkdown, showPreview]);
   const basePreview = useMemo(() => {
     if (!showPreview) return { html: '', source: '' };
     return renderPreview(previewMarkdown);
@@ -1179,6 +1205,32 @@ export default function MarkdownDocWorkbench({
     },
     [editorSelection],
   );
+
+  const insertVideo = (markdown: string) => {
+    const editor = showEditor ? editorRef.current : null;
+    const current = editor?.getValue() ?? sourceRef.current;
+    const next = prependDocumentVideo(current, markdown);
+    revealVideoAtSourceRef.current = next;
+    if (editor) editor.applyDocument(next);
+    else onSourceChange(next);
+    if (!showPreview) switchViewMode('read');
+  };
+
+  const relocateVideo = (
+    from: number,
+    to: number,
+    url: string,
+    title: string,
+  ) => {
+    const editor = showEditor ? editorRef.current : null;
+    const current = sourceRef.current;
+    if (current !== previewMarkdown) return;
+    if (editor && editor.getValue() !== current.replace(/\r\n/g, '\n')) return;
+    const next = moveDocumentVideo(current, from, to, url, title);
+    if (next === current) return;
+    if (editor) editor.applyDocument(next);
+    else onSourceChange(next);
+  };
 
   const openCodeComposer = useCallback(() => {
     const current = showEditor
@@ -1726,104 +1778,138 @@ export default function MarkdownDocWorkbench({
     }
   };
 
+  const activeCategory = document.category || UNFILED_FOLDER;
+  const studyProperty =
+    onChangeTags && studyWorkspace && onOpenStudyPath && document.id ? (
+      <DocumentStudyProperty
+        key={document.id}
+        workspace={studyWorkspace}
+        documentId={document.id}
+        title={document.title}
+        tags={document.tags}
+        documents={documents ?? []}
+        onChangeTags={onChangeTags}
+        onOpenStudy={onOpenStudyPath}
+      />
+    ) : null;
+
   const documentProperties = (
     <div className="workbench-document-properties">
-      <span className="workbench-reading-label">所属分类</span>
-      {onChangeCategory ? (
-        <label className="workbench-folder-chip" title="修改笔记所属分类目录">
-          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-            <path
-              d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.88a1.5 1.5 0 0 1 1.06.44l1.12 1.12A1.5 1.5 0 0 0 9.62 5H12.5A1.5 1.5 0 0 1 14 6.5v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5v-8Z"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.35"
-            />
-          </svg>
-          <select
-            value={document.category || UNFILED_FOLDER}
-            aria-label="所属分类目录"
-            onChange={(e) => void onChangeCategory(e.target.value)}
+      <div className="workbench-property-field">
+        <span className="workbench-property-label">所属分类</span>
+        {onChangeCategory ? (
+          <label
+            className="workbench-property-picker workbench-folder-chip"
+            title={activeCategory}
           >
-            {availableCategories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : (
-        <span className="workbench-folder-static">
-          {document.category || UNFILED_FOLDER}
-        </span>
-      )}
-
-      {onChangeTags && (
-        <label
-          className={`workbench-status-prop${activeStatusTag ? ' is-set' : ''}`}
-          title="设置文档研读状态属性"
-        >
-          <select
-            value={activeStatusTag}
-            aria-label="文档状态属性"
-            onChange={(e) => handleStatusTagChange(e.target.value)}
-          >
-            <option value="">状态：未标记</option>
-            <option value="状态:待整理">状态：待整理</option>
-            <option value="状态:精读中">状态：精读中</option>
-            <option value="状态:已内化">状态：已内化</option>
-          </select>
-        </label>
-      )}
-
-      {onChangeTags && (
-        <div className="workbench-tags-inline" aria-label="文档标签">
-          {document.tags
-            .filter((tag) => !(STATUS_TAGS as readonly string[]).includes(tag))
-            .map((tag) => (
-              <span key={tag} className="workbench-tag-chip">
-                <span>#{tag}</span>
-                <button
-                  type="button"
-                  aria-label={`移除标签 ${tag}`}
-                  title={`移除 #${tag}`}
-                  onClick={() => removeTag(tag)}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          {addingTag ? (
-            <input
-              type="text"
-              className="workbench-tag-input"
-              value={tagDraft}
-              placeholder="标签名…"
-              maxLength={32}
-              autoFocus
-              onChange={(e) => setTagDraft(e.target.value)}
-              onBlur={commitNewTag}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  commitNewTag();
-                } else if (e.key === 'Escape') {
-                  setTagDraft('');
-                  setAddingTag(false);
-                }
-              }}
-            />
-          ) : (
-            <button
-              type="button"
-              className="workbench-tag-add"
-              title="添加文档标签"
-              onClick={() => setAddingTag(true)}
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path
+                d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.88a1.5 1.5 0 0 1 1.06.44l1.12 1.12A1.5 1.5 0 0 0 9.62 5H12.5A1.5 1.5 0 0 1 14 6.5v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5v-8Z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.35"
+              />
+            </svg>
+            <span aria-hidden="true">{activeCategory}</span>
+            <select
+              value={activeCategory}
+              aria-label="所属分类目录"
+              onChange={(e) => void onChangeCategory(e.target.value)}
             >
-              + 标签
-            </button>
-          )}
+              {availableCategories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <span className="workbench-folder-static">{activeCategory}</span>
+        )}
+      </div>
+
+      {onChangeTags && (
+        <div className="workbench-property-field">
+          <span className="workbench-property-label">研读状态</span>
+          <label
+            className={`workbench-property-picker workbench-status-prop${activeStatusTag ? ' is-set' : ''}`}
+          >
+            <span className="workbench-status-dot" aria-hidden="true" />
+            <span aria-hidden="true">
+              {activeStatusTag.split(':')[1] || '未标记'}
+            </span>
+            <select
+              value={activeStatusTag}
+              aria-label="文档状态属性"
+              onChange={(e) => handleStatusTagChange(e.target.value)}
+            >
+              <option value="">未标记</option>
+              {STATUS_TAGS.map((tag) => (
+                <option key={tag} value={tag}>
+                  {tag.split(':')[1]}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       )}
+
+      {onChangeTags && (
+        <div className="workbench-property-field">
+          <span className="workbench-property-label">标签</span>
+          <div className="workbench-tags-inline" aria-label="文档标签">
+            {document.tags
+              .filter(
+                (tag) => !(STATUS_TAGS as readonly string[]).includes(tag),
+              )
+              .filter((tag) => !studyProperty || tag !== DOCUMENT_STUDY_TAG)
+              .map((tag) => (
+                <span key={tag} className="workbench-tag-chip">
+                  <span>#{tag}</span>
+                  <button
+                    type="button"
+                    aria-label={`移除标签 ${tag}`}
+                    title={`移除 #${tag}`}
+                    onClick={() => removeTag(tag)}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            {addingTag ? (
+              <input
+                type="text"
+                className="workbench-tag-input"
+                value={tagDraft}
+                placeholder="标签名…"
+                maxLength={32}
+                autoFocus
+                onChange={(e) => setTagDraft(e.target.value)}
+                onBlur={commitNewTag}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitNewTag();
+                  } else if (e.key === 'Escape') {
+                    setTagDraft('');
+                    setAddingTag(false);
+                  }
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                className="workbench-tag-add"
+                title="添加文档标签"
+                onClick={() => setAddingTag(true)}
+              >
+                + 标签
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {studyProperty}
     </div>
   );
 
@@ -1960,6 +2046,13 @@ export default function MarkdownDocWorkbench({
                 <button
                   type="button"
                   role="menuitem"
+                  onClick={() => setVideoDialogOpen(true)}
+                >
+                  插入视频
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   title="Ctrl+Alt+F"
                   onClick={handleInsertFootnote}
                 >
@@ -1979,6 +2072,12 @@ export default function MarkdownDocWorkbench({
               </>
             )}
           </WorkspaceMenu>
+          {videoDialogOpen && (
+            <DocumentVideoDialog
+              onInsert={insertVideo}
+              onClose={() => setVideoDialogOpen(false)}
+            />
+          )}
           {readingFullscreen && (
             <button
               type="button"
@@ -2147,6 +2246,8 @@ export default function MarkdownDocWorkbench({
               documents={documents}
               onOpenWikilink={onOpenWikilink}
               onOpenYouTubeLink={handleOpenYouTubeFromPreview}
+              onOpenDocumentVideo={onOpenDocumentVideo}
+              onRelocateDocumentVideo={relocateVideo}
               onRunInTerminal={onRunInTerminal}
               onEditFootnote={openEditFootnoteComposer}
               onActiveHeadingChange={handlePreviewActiveHeadingChange}

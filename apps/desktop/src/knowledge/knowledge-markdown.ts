@@ -1,5 +1,6 @@
 import type { MapDocument } from '../library/library';
 import { readCodeBlockMeta } from './code-block-meta';
+import { enhanceDocumentVideos } from './document-video';
 
 export interface KnowledgeNoteTemplate {
   id: string;
@@ -700,15 +701,17 @@ export function enhanceKnowledgePreviewHtml(
   const hasCallout = sanitizedHtml.includes('[!');
   const hasWikilink = sanitizedHtml.includes('[[');
   const hasHash = sanitizedHtml.includes('#');
+  const hasImages = sanitizedHtml.includes('<img');
   const hasYouTube =
     sanitizedHtml.includes('youtube.com/') ||
     sanitizedHtml.includes('youtu.be/') ||
     sanitizedHtml.includes('youtube-nocookie.com/');
-  if (!hasCallout && !hasWikilink && !hasHash && !hasYouTube) {
+  if (!hasCallout && !hasWikilink && !hasHash && !hasYouTube && !hasImages) {
     return sanitizedHtml;
   }
 
   const parsed = new DOMParser().parseFromString(sanitizedHtml, 'text/html');
+  if (hasImages) enhanceDocumentVideos(parsed.body, parsed);
   if (hasCallout) upgradeCallouts(parsed.body, parsed);
   if (hasYouTube) upgradeTimestampLinks(parsed.body, parsed);
   if (hasWikilink || hasHash) {

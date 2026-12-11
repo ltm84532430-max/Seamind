@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import type { AgentCapabilities } from '../agent/capabilities';
 import type { AgentProviderSettings } from '../agent/runtime';
 import type { LearningPathProposal } from '../agent/types';
+import type { PlayerVideoRequest } from '../knowledge/document-video';
 import { useGlobalMediaOptional } from '../media/global-media-store';
 import ChannelView from './ChannelView';
 import CollectionView from './CollectionView';
@@ -96,6 +97,49 @@ function viewLabel(view: PlayerView, overview: PlayerOverview | null): string {
 
 const SIDEBAR_COLLAPSED_KEY = 'seamind:player-sidebar-collapsed:v1';
 
+interface DocumentFile {
+  id: number;
+  title: string;
+  src: string;
+}
+
+function DocumentFileWatch({
+  file,
+  active,
+  onBack,
+}: {
+  file: DocumentFile;
+  active: boolean;
+  onBack(): void;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!active) ref.current?.pause();
+  }, [active]);
+
+  return (
+    <section className="player-document-file" aria-label="文档视频">
+      <header>
+        <h2>{file.title}</h2>
+        <button type="button" className="player-button" onClick={onBack}>
+          返回播放器
+        </button>
+      </header>
+      <video
+        ref={ref}
+        src={file.src}
+        controls
+        autoPlay={active}
+        playsInline
+        aria-label={file.title}
+        onError={() => setFailed(true)}
+      />
+      {failed && <p role="alert">无法播放此视频，请检查视频地址和文件格式。</p>}
+    </section>
+  );
+}
+
 /**
  * The player page: the channels the user follows and their new videos, favorites, courses and the
  * history on the left and in the middle, and the player itself once a video is chosen.
@@ -123,12 +167,7 @@ export default function PlayerWorkspace({
   capabilities: AgentCapabilities;
   openLearningPathRequest?: { id: number; pathId: string } | null;
   onOpenLearningPathRequestHandled?(id: number): void;
-  openTaskVideoRequest?: {
-    id: number;
-    videoId: string;
-    title: string;
-    startSeconds: number;
-  } | null;
+  openTaskVideoRequest?: PlayerVideoRequest | null;
   onOpenTaskVideoRequestHandled?(id: number): void;
   onCreateVideoTask(item: VideoItem, startSeconds: number): void;
   onOpenTask(id: string): void;
@@ -155,6 +194,7 @@ export default function PlayerWorkspace({
   const [loadError, setLoadError] = useState('');
   const [view, setView] = useState<PlayerView>({ kind: 'feed' });
   const [watching, setWatching] = useState<Watching | null>(null);
+  const [documentFile, setDocumentFile] = useState<DocumentFile | null>(null);
   const [overlay, setOverlay] = useState<Overlay>({});
   const [dialog, setDialog] = useState<'import' | 'settings' | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -360,6 +400,7 @@ export default function PlayerWorkspace({
     if (next.kind === 'feed' && viewRef.current.kind !== 'feed')
       autoRefreshedRef.current = false;
     setWatching(null);
+    setDocumentFile(null);
     setView(next);
   }, []);
 
@@ -408,6 +449,7 @@ export default function PlayerWorkspace({
         start = startSecondsFor(state);
       }
       tokenRef.current += 1;
+      setDocumentFile(null);
       setWatching({
         item,
         queue,
@@ -431,22 +473,39 @@ export default function PlayerWorkspace({
     const request = openTaskVideoRequest;
     if (!request || handledTaskVideoRef.current === request.id) return;
     handledTaskVideoRef.current = request.id;
+    const video =
+      'video' in request
+        ? request.video
+        : {
+            kind: 'youtube' as const,
+            id: request.videoId,
+            startSeconds: request.startSeconds,
+          };
+    if (video.kind === 'file') {
+      setWatching(null);
+      setDocumentFile({ id: request.id, title: request.title, src: video.src });
+      onOpenTaskVideoRequestHandled?.(request.id);
+      return;
+    }
+    const { id: videoId, startSeconds } = video;
     void (async () => {
       try {
-        let [video] = await playerApi.videoItems([request.videoId]);
+        let [video] = await playerApi.videoItems([videoId]);
         if (!video) {
           [video] = await playerApi.storeVideos([
-            { videoId: request.videoId, title: request.title },
+            { videoId, title: request.title },
           ]);
         }
-        if (!video) throw new Error('无法找到任务关联的视频。');
+        if (handledTaskVideoRef.current !== request.id) return;
+        if (!video) throw new Error('无法找到关联的视频。');
         await openVideo(
           video,
-          { title: '任务', items: [video] },
-          request.startSeconds,
+          { title: 'video' in request ? '文档视频' : '任务', items: [video] },
+          startSeconds,
         );
       } catch (reason) {
-        notify(errorText(reason, '打开任务视频失败'), 'error');
+        if (handledTaskVideoRef.current === request.id)
+          notify(errorText(reason, '打开关联视频失败'), 'error');
       } finally {
         onOpenTaskVideoRequestHandled?.(request.id);
       }
@@ -756,6 +815,7 @@ export default function PlayerWorkspace({
     }
   };
 
+  const isWatching = Boolean(watching || documentFile);
   return (
     <PlayerHostContext.Provider value={host}>
       <div
@@ -778,15 +838,15 @@ export default function PlayerWorkspace({
         />
         <main
           ref={mainRef}
-          className={`player-main${watching ? ' is-watching' : ''}${
-            !watching &&
+          className={`player-main${isWatching ? ' is-watching' : ''}${
+            !isWatching &&
             (view.kind === 'learning-path' ||
               view.kind === 'learning-paths-home')
               ? ' is-canvas'
               : ''
-          }${!watching && view.kind === 'favorites' ? ' is-favorites-board' : ''}`}
+          }${!isWatching && view.kind === 'favorites' ? ' is-favorites-board' : ''}`}
         >
-          {loadError && !overview && (
+          {!documentFile && loadError && !overview && (
             <StateMessage
               kind="error"
               title="无法打开播放器"
@@ -803,12 +863,20 @@ export default function PlayerWorkspace({
               {loadError}
             </StateMessage>
           )}
-          {!loadError && !overview && (
+          {!documentFile && !loadError && !overview && (
             <StateMessage kind="loading" title="正在打开播放器…" />
           )}
-          <div className="player-list-slot" hidden={Boolean(watching)}>
+          <div className="player-list-slot" hidden={isWatching}>
             {listView}
           </div>
+          {documentFile && (
+            <DocumentFileWatch
+              key={documentFile.id}
+              file={documentFile}
+              active={active}
+              onBack={() => setDocumentFile(null)}
+            />
+          )}
           {watching && (
             <WatchView
               key={watching.token}

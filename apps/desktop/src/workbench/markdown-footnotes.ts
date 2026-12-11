@@ -359,6 +359,7 @@ function scanMarkdownFootnoteDocument(
 
 export function parseMarkdownFootnotes(
   markdown: string,
+  options: { preserveBodyLines?: boolean } = {},
 ): ParsedMarkdownFootnotes {
   if (!markdown) {
     return { footnotes: [], bodyWithoutDefinitions: '' };
@@ -392,9 +393,12 @@ export function parseMarkdownFootnotes(
   });
 
   // Trim excess trailing blank lines created when stripping EOF definitions
-  let bodyWithoutDefinitions = scanned.keptLines
-    .join('\n')
-    .replace(/\n{3,}$/g, '\n\n');
+  let bodyWithoutDefinitions = options.preserveBodyLines
+    ? markdown
+        .split(/\r?\n/)
+        .map((line, index) => (scanned.defLineSet.has(index) ? '' : line))
+        .join('\n')
+    : scanned.keptLines.join('\n').replace(/\n{3,}$/g, '\n\n');
   if (
     scanned.keptLines.length > 0 &&
     scanned.keptLines.every((l) => !l.trim())

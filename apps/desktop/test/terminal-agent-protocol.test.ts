@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agentToolCatalog } from '../src/agent/capabilities';
 import { selectTerminalAgentToolNames } from '../src/agent/tools/terminal-bridge';
+import { documentStudyToolCatalog } from '../src/agent/tools/document-study';
 import {
   applyAutocompleteCandidate,
   buildSmartFooterHints,
@@ -75,7 +76,7 @@ describe('terminal agent /## protocol', () => {
     expect(applied.nextCaret).toBe('explain #last-error '.length);
   });
 
-  it('routes slash intents and exposes full tool catalog in default mode within the Rust ceiling', () => {
+  it('routes slash intents and keeps document study tools scoped to study sessions', () => {
     const known = new Set(agentToolCatalog.map((t) => t.name));
     for (const cmd of TERMINAL_SLASH_COMMANDS) {
       const selected = selectTerminalAgentToolNames(cmd.command, 'test');
@@ -85,7 +86,9 @@ describe('terminal agent /## protocol', () => {
       }
     }
     const general = selectTerminalAgentToolNames(null, '帮我填写左侧代码块');
-    expect(general.length).toBe(agentToolCatalog.length);
+    const studyOnly = documentStudyToolCatalog.map((tool) => tool.name);
+    expect(general.length).toBe(agentToolCatalog.length - studyOnly.length);
+    expect(general.filter((name) => studyOnly.includes(name))).toEqual([]);
     expect(general).toContain('datalab_update_cell');
     expect(general).toContain('datalab_run_cell');
     expect(general).toContain('datalab_delete_cell');
@@ -98,7 +101,7 @@ describe('terminal agent /## protocol', () => {
       'YouTube 视频学习路径',
     );
     expect(ytGeneral[0]).toBe('player_search_youtube');
-    expect(ytGeneral.length).toBe(agentToolCatalog.length);
+    expect(ytGeneral.length).toBe(general.length);
   });
 
   it('keeps symmetrical widths on the dot-matrix book splash art', () => {

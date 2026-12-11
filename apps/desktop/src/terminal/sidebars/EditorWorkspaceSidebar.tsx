@@ -22,6 +22,8 @@ import {
 } from '../CodeLabIcons';
 import type { DataBusInfo, PythonEnvInfo, REnvInfo } from '../terminal-api';
 import {
+  codeLabFolderName,
+  codeLabFolderParent,
   UNCATEGORIZED_CODELAB_FOLDER,
   type CodeLabSavedFile,
   type DataLabBaseProfile,
@@ -64,7 +66,7 @@ export interface EditorWorkspaceSidebarProps {
     { fileId: string | null; dirty?: boolean } | undefined
   >;
   onCreateNotebook: (lang: TerminalCodeLabLanguage, folder?: string) => void;
-  onCreateFolder: (name: string) => boolean;
+  onCreateFolder: (name: string, parent?: string) => boolean;
   onRenameFolder: (oldName: string, newName: string) => boolean;
   onDeleteFolder: (name: string) => void;
   onMoveFileToFolder: (fileId: string, targetFolder: string) => void;
@@ -382,6 +384,7 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
   const [searchOpen, setSearchOpen] = useState(false);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const [createFolderParent, setCreateFolderParent] = useState<string>();
   const [newFolderName, setNewFolderName] = useState('');
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -620,8 +623,10 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
     return () => window.removeEventListener('mousedown', onPointerDown);
   }, [folderAddMenu]);
 
-  const openCreateFolderInput = () => {
+  const openCreateFolderInput = (parent?: string) => {
     setNewMenuOpen(false);
+    setFolderAddMenu(null);
+    setCreateFolderParent(parent);
     setCreatingFolder(true);
     setNewFolderName('');
     requestAnimationFrame(() => newFolderInputRef.current?.focus());
@@ -633,7 +638,7 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
       setCreatingFolder(false);
       return;
     }
-    const ok = onCreateFolder(clean);
+    const ok = onCreateFolder(clean, createFolderParent);
     if (ok) {
       setCreatingFolder(false);
       setNewFolderName('');
@@ -642,7 +647,7 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
 
   const startRenameFolder = (folder: string) => {
     setRenamingFolder(folder);
-    setRenameDraft(folder);
+    setRenameDraft(codeLabFolderName(folder));
     setFolderAddMenu(null);
     requestAnimationFrame(() => {
       renameInputRef.current?.focus();
@@ -653,7 +658,7 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
   const commitRenameFolder = () => {
     if (!renamingFolder) return;
     const clean = renameDraft.trim();
-    if (!clean || clean === renamingFolder) {
+    if (!clean || clean === codeLabFolderName(renamingFolder)) {
       setRenamingFolder(null);
       return;
     }
@@ -677,6 +682,25 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
     pythonEnvs,
   );
   const showSearchBar = searchOpen || Boolean(searchQuery.trim());
+  const isSearching = Boolean(searchQuery.trim());
+  const foldersByParent = new Map<string, GroupedNotebookFolder[]>();
+  for (const group of groupedFiles) {
+    const parent = codeLabFolderParent(group.folder);
+    const siblings = foldersByParent.get(parent) ?? [];
+    siblings.push(group);
+    foldersByParent.set(parent, siblings);
+  }
+  const visibleFolders: Array<{ group: GroupedNotebookFolder; depth: number }> =
+    [];
+  const appendVisibleFolders = (parent: string, depth: number) => {
+    for (const group of foldersByParent.get(parent) ?? []) {
+      visibleFolders.push({ group, depth });
+      if (isSearching || !collapsedFolders[group.folder]) {
+        appendVisibleFolders(group.folder, depth + 1);
+      }
+    }
+  };
+  appendVisibleFolders('', 0);
 
   return (
     <div ref={sidebarRootRef} className="obsidian-editor-sidebar">
@@ -701,7 +725,7 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={openCreateFolderInput}
+                      onClick={() => openCreateFolderInput()}
                     >
                       <span className="obsidian-new-folder-glyph">
                         <FolderPlusGlyph />
@@ -732,7 +756,7 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
               <button
                 type="button"
                 className={`obsidian-icon-btn${creatingFolder ? ' is-active' : ''}`}
-                onClick={openCreateFolderInput}
+                onClick={() => openCreateFolderInput()}
                 title="新建笔记本（文件夹）"
                 aria-label="新建笔记本（文件夹）"
               >
@@ -814,8 +838,14 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
                     setNewFolderName('');
                   }
                 }}
-                placeholder="输入笔记本名称，回车创建…"
-                aria-label="新笔记本名称"
+                placeholder={
+                  createFolderParent
+                    ? `在「${codeLabFolderName(createFolderParent)}」下新建子文件夹`
+                    : '输入文件夹名称，回车创建…'
+                }
+                aria-label={
+                  createFolderParent ? '子文件夹名称' : '新文件夹名称'
+                }
               />
               <button
                 type="submit"
@@ -854,8 +884,9 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
           )}
 
           <div className="obsidian-tree-scroll">
-            {groupedFiles.map((group) => {
-              const isCollapsed = Boolean(collapsedFolders[group.folder]);
+            {visibleFolders.map(({ group, depth }) => {
+              const isCollapsed =
+                !isSearching && Boolean(collapsedFolders[group.folder]);
               const isUncategorized =
                 group.folder === UNCATEGORIZED_CODELAB_FOLDER;
               const isRenaming = renamingFolder === group.folder;
@@ -869,6 +900,11 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
                   key={group.folder}
                   data-drop-folder={group.folder}
                   className={`obsidian-folder-group${isDropTarget ? ' is-drop-target' : ''}`}
+                  style={
+                    depth
+                      ? { marginInlineStart: Math.min(depth, 8) * 13 }
+                      : undefined
+                  }
                 >
                   <div
                     className="obsidian-folder-row-wrap"
@@ -926,8 +962,11 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
                               size={15}
                             />
                           </span>
-                          <span className="obsidian-folder-name">
-                            {group.folder}
+                          <span
+                            className="obsidian-folder-name"
+                            title={group.folder}
+                          >
+                            {codeLabFolderName(group.folder)}
                           </span>
                           {isDropTarget ? (
                             <span className="obsidian-folder-drop-pill">
@@ -949,8 +988,8 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
                                 curr === group.folder ? null : group.folder,
                               );
                             }}
-                            title={`在「${group.folder}」中新建笔记`}
-                            aria-label={`在 ${group.folder} 中新建笔记`}
+                            title={`在「${group.folder}」中新建文件夹或笔记`}
+                            aria-label={`在 ${group.folder} 中新建`}
                           >
                             <PlusNoteGlyph size={11} />
                           </button>
@@ -987,6 +1026,18 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
 
                     {isAddMenuOpen && (
                       <div className="obsidian-folder-add-menu" role="menu">
+                        {!isUncategorized && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => openCreateFolderInput(group.folder)}
+                          >
+                            <FolderPlusGlyph />
+                            <span className="obsidian-new-label">
+                              新建子文件夹
+                            </span>
+                          </button>
+                        )}
                         {NOTE_LANGUAGE_OPTIONS.map(([lang, label, tag]) => (
                           <button
                             key={lang}
@@ -1009,119 +1060,121 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
 
                   {!isCollapsed && (
                     <div className="obsidian-folder-children">
-                      {group.items.length === 0 ? (
-                        <div className="obsidian-empty-folder">暂无笔记</div>
-                      ) : (
-                        group.items.map((file) => {
-                          const isCurrent = activeFileId === file.id;
-                          const isDirtyInAnyTab = tabs.some(
-                            (t) =>
-                              t.kind === 'lab' &&
-                              (labInfoByTab[t.id]?.fileId ?? t.labFileId) ===
-                                file.id &&
-                              labInfoByTab[t.id]?.dirty,
-                          );
-                          const isDraggingSource =
-                            dragState?.fileId === file.id;
-                          const isJustMoved = justMovedFileId === file.id;
-                          return (
-                            <div
-                              key={file.id}
-                              className={`obsidian-file-row${isCurrent ? ' is-active' : ''}${isDraggingSource ? ' is-dragging-source' : ''}${isJustMoved ? ' is-just-moved' : ''}`}
-                            >
-                              <button
-                                type="button"
-                                className="obsidian-file-main"
-                                onPointerDown={(e) =>
-                                  handleFilePointerDown(e, file, group.folder)
-                                }
-                                onClick={() => {
-                                  if (suppressClickRef.current) return;
-                                  onOpenFile(file, 'tab');
-                                }}
-                                title={`${file.title} · ${file.language.toUpperCase()} · ${file.cells.length} 格${isDirtyInAnyTab ? ' · 未保存' : ''}（长按拖动可移入其他笔记本）`}
-                              >
-                                <span
-                                  className={`obsidian-file-icon is-${file.language}`}
-                                >
-                                  <CodeLanguageIcon
-                                    language={file.language}
-                                    size={15}
-                                  />
-                                </span>
-                                <span className="obsidian-file-name">
-                                  {file.title}
-                                </span>
-                                {isDirtyInAnyTab && (
-                                  <span
-                                    className="obsidian-dirty-dot"
-                                    title="未保存"
-                                  />
-                                )}
-                                {file.starred && (
-                                  <span className="obsidian-starred-mark">
-                                    <LabStarIcon size={10} filled />
-                                  </span>
-                                )}
-                              </button>
-
-                              <div className="obsidian-file-hover-actions">
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenFile(file, 'right')}
-                                  title={
-                                    isCurrent
-                                      ? `在右侧分屏打开「${file.title}」同步视图`
-                                      : `在右侧分屏打开 ${file.title}`
-                                  }
-                                  aria-label={`分屏打开 ${file.title}`}
-                                >
-                                  <SplitPaneGlyph />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onDuplicateFile(file)}
-                                  title={`复制 ${file.title}`}
-                                  aria-label={`复制 ${file.title}`}
-                                >
-                                  ⧉
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenFile(file, 'window')}
-                                  title={`独立窗口打开 ${file.title}`}
-                                  aria-label={`独立窗口打开 ${file.title}`}
-                                >
-                                  <PopoutGlyph />
-                                </button>
-                                <button
-                                  type="button"
-                                  className={file.starred ? 'is-starred' : ''}
-                                  onClick={() => onToggleStarFile(file.id)}
-                                  title={file.starred ? '取消收藏' : '收藏'}
-                                  aria-label={
-                                    file.starred ? '取消收藏' : '收藏'
-                                  }
-                                >
-                                  <LabStarIcon
-                                    size={11}
-                                    filled={file.starred}
-                                  />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="is-danger"
-                                  onClick={() => onDeleteFile(file.id)}
-                                  title="从目录移除"
-                                  aria-label="从目录移除"
-                                >
-                                  <LabCloseIcon size={10} />
-                                </button>
-                              </div>
+                      {group.items.length === 0
+                        ? !foldersByParent.has(group.folder) && (
+                            <div className="obsidian-empty-folder">
+                              暂无笔记
                             </div>
-                          );
-                        })
-                      )}
+                          )
+                        : group.items.map((file) => {
+                            const isCurrent = activeFileId === file.id;
+                            const isDirtyInAnyTab = tabs.some(
+                              (t) =>
+                                t.kind === 'lab' &&
+                                (labInfoByTab[t.id]?.fileId ?? t.labFileId) ===
+                                  file.id &&
+                                labInfoByTab[t.id]?.dirty,
+                            );
+                            const isDraggingSource =
+                              dragState?.fileId === file.id;
+                            const isJustMoved = justMovedFileId === file.id;
+                            return (
+                              <div
+                                key={file.id}
+                                className={`obsidian-file-row${isCurrent ? ' is-active' : ''}${isDraggingSource ? ' is-dragging-source' : ''}${isJustMoved ? ' is-just-moved' : ''}`}
+                              >
+                                <button
+                                  type="button"
+                                  className="obsidian-file-main"
+                                  onPointerDown={(e) =>
+                                    handleFilePointerDown(e, file, group.folder)
+                                  }
+                                  onClick={() => {
+                                    if (suppressClickRef.current) return;
+                                    onOpenFile(file, 'tab');
+                                  }}
+                                  title={`${file.title} · ${file.language.toUpperCase()} · ${file.cells.length} 格${isDirtyInAnyTab ? ' · 未保存' : ''}（长按拖动可移入其他笔记本）`}
+                                >
+                                  <span
+                                    className={`obsidian-file-icon is-${file.language}`}
+                                  >
+                                    <CodeLanguageIcon
+                                      language={file.language}
+                                      size={15}
+                                    />
+                                  </span>
+                                  <span className="obsidian-file-name">
+                                    {file.title}
+                                  </span>
+                                  {isDirtyInAnyTab && (
+                                    <span
+                                      className="obsidian-dirty-dot"
+                                      title="未保存"
+                                    />
+                                  )}
+                                  {file.starred && (
+                                    <span className="obsidian-starred-mark">
+                                      <LabStarIcon size={10} filled />
+                                    </span>
+                                  )}
+                                </button>
+
+                                <div className="obsidian-file-hover-actions">
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenFile(file, 'right')}
+                                    title={
+                                      isCurrent
+                                        ? `在右侧分屏打开「${file.title}」同步视图`
+                                        : `在右侧分屏打开 ${file.title}`
+                                    }
+                                    aria-label={`分屏打开 ${file.title}`}
+                                  >
+                                    <SplitPaneGlyph />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onDuplicateFile(file)}
+                                    title={`复制 ${file.title}`}
+                                    aria-label={`复制 ${file.title}`}
+                                  >
+                                    ⧉
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenFile(file, 'window')}
+                                    title={`独立窗口打开 ${file.title}`}
+                                    aria-label={`独立窗口打开 ${file.title}`}
+                                  >
+                                    <PopoutGlyph />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={file.starred ? 'is-starred' : ''}
+                                    onClick={() => onToggleStarFile(file.id)}
+                                    title={file.starred ? '取消收藏' : '收藏'}
+                                    aria-label={
+                                      file.starred ? '取消收藏' : '收藏'
+                                    }
+                                  >
+                                    <LabStarIcon
+                                      size={11}
+                                      filled={file.starred}
+                                    />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="is-danger"
+                                    onClick={() => onDeleteFile(file.id)}
+                                    title="从目录移除"
+                                    aria-label="从目录移除"
+                                  >
+                                    <LabCloseIcon size={10} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
                     </div>
                   )}
                 </div>

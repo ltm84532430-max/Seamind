@@ -43,11 +43,20 @@ import { parseYouTubeEmbedInput } from '../player/youtube';
 import { resolveDocumentMedia } from '../knowledge/document-media';
 import { mediaIdFromSource } from '../knowledge/knowledge-paste';
 import {
+  parseDocumentVideo,
+  type OpenDocumentVideo,
+} from '../knowledge/document-video';
+import {
+  useDocumentVideoDrag,
+  type RelocateDocumentVideo,
+} from './use-document-video-drag';
+import {
   isTauriDesktopRuntime,
   resolveExternalImageUrl,
 } from '../browser/browser-api';
 import type { Theme } from '../app/app-storage';
 import type { MapDocument } from '../library/library';
+import './document-video.css';
 
 type ActiveImagePreview = {
   src: string;
@@ -93,6 +102,8 @@ interface MarkdownPreviewProps {
   onOpenPlantUmlEditor?: CodeBlockHandlers['onOpenPlantUmlEditor'];
   onOpenWikilink?: (target: string, options?: { split?: boolean }) => void;
   onOpenYouTubeLink?: (videoId: string, startSeconds: number) => void;
+  onOpenDocumentVideo?: OpenDocumentVideo;
+  onRelocateDocumentVideo?: RelocateDocumentVideo;
   onRunInTerminal?: CodeBlockHandlers['onRunInTerminal'];
   onOpenCodeBlockEditor?: CodeBlockHandlers['onOpenCodeBlockEditor'];
   onAddCodeFootnote?: CodeBlockHandlers['onAddCodeFootnote'];
@@ -122,6 +133,8 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       onOpenPlantUmlEditor,
       onOpenWikilink,
       onOpenYouTubeLink,
+      onOpenDocumentVideo,
+      onRelocateDocumentVideo,
       onRunInTerminal,
       onOpenCodeBlockEditor,
       onAddCodeFootnote,
@@ -1100,9 +1113,26 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       });
     };
 
+    useDocumentVideoDrag(rootRef, markup, isPaginated, onRelocateDocumentVideo);
+
     const handleClick = (event: ReactMouseEvent<HTMLElement>) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
+
+      const videoTrigger = target.closest<HTMLButtonElement>(
+        'button[data-document-video]',
+      );
+      if (videoTrigger) {
+        const video = parseDocumentVideo(
+          videoTrigger.dataset.documentVideo ?? '',
+        );
+        if (video)
+          onOpenDocumentVideo?.(
+            video,
+            videoTrigger.dataset.videoTitle || '文档视频',
+          );
+        return;
+      }
 
       const footnoteRef = target.closest<HTMLElement>(
         'a[data-footnote-id], a[data-footnote-preview]',

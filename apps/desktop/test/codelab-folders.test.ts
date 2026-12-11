@@ -65,6 +65,37 @@ describe('codelab notebook folders & note creation', () => {
     expect(created.files.some((f) => f.id === created.file.id)).toBe(true);
   });
 
+  it('persists nested folders, shows matching ancestors and moves descendants on rename', () => {
+    createCodeLabFolder('数学');
+    expect(createCodeLabFolder('实验', '数学').createdName).toBe('数学/实验');
+    expect(createCodeLabFolder('线性代数', '数学/实验').createdName).toBe(
+      '数学/实验/线性代数',
+    );
+    expect(createCodeLabFolder('无效/名称', '数学').createdName).toBeNull();
+    expect(createCodeLabFolder('实验', '不存在').createdName).toBeNull();
+    const { file } = createCodeLabSavedFile('python', '数学/实验/线性代数');
+    const groups = groupCodeLabFilesByFolder(
+      loadCodeLabCollection(),
+      '线性代数',
+    );
+    expect(groups.map((group) => group.folder)).toEqual([
+      '数学',
+      '数学/实验',
+      '数学/实验/线性代数',
+    ]);
+    expect(renameCodeLabFolder('数学/实验', '练习').renamedTo).toBe(
+      '数学/练习',
+    );
+    expect(
+      loadCodeLabCollection().find((item) => item.id === file.id)?.folder,
+    ).toBe('数学/练习/线性代数');
+    const deleted = deleteCodeLabFolder('数学/练习');
+    expect(deleted.folders).not.toContain('数学/练习/线性代数');
+    expect(deleted.files.find((item) => item.id === file.id)?.folder).toBe(
+      UNCATEGORIZED_CODELAB_FOLDER,
+    );
+  });
+
   it('renames a notebook and migrates its notes', () => {
     createCodeLabFolder('临时实验');
     const created = createCodeLabSavedFile('python', '临时实验');

@@ -1589,6 +1589,28 @@ export function moveCodeLabFileToFolder(
   return { files: next, movedFile: updatedFile, fromFolder };
 }
 
+export function codeLabFolderParent(path: string): string {
+  return path.slice(0, Math.max(0, path.lastIndexOf('/')));
+}
+
+export function codeLabFolderName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1);
+}
+
+function isWithinCodeLabFolder(path: string, folder: string): boolean {
+  return path === folder || path.startsWith(`${folder}/`);
+}
+
+function isCodeLabFolderName(name: string): boolean {
+  return (
+    Boolean(name) &&
+    !/[/\\]/.test(name) &&
+    [...name].every((character) => character.charCodeAt(0) >= 32) &&
+    name !== '.' &&
+    name !== '..'
+  );
+}
+
 function normalizeFolderList(
   folders: readonly string[],
   files: readonly CodeLabSavedFile[] = [],
@@ -1600,6 +1622,7 @@ function normalizeFolderList(
     if (!clean || clean === UNCATEGORIZED_CODELAB_FOLDER || seen.has(clean)) {
       return;
     }
+    push(codeLabFolderParent(clean));
     seen.add(clean);
     ordered.push(clean);
   };
@@ -1668,13 +1691,22 @@ export function saveCodeLabFolders(folders: readonly string[]): string[] {
   return normalized;
 }
 
-export function createCodeLabFolder(name: string): {
+export function createCodeLabFolder(
+  name: string,
+  parent?: string,
+): {
   folders: string[];
   createdName: string | null;
 } {
-  const clean = name.trim();
-  const current = loadCodeLabFolders();
-  if (!clean || current.includes(clean)) {
+  const leaf = name.trim();
+  const clean = parent ? `${parent}/${leaf}` : leaf;
+  const current = loadCodeLabFolders(loadCodeLabCollection());
+  if (
+    !isCodeLabFolderName(leaf) ||
+    current.includes(clean) ||
+    (parent &&
+      (!current.includes(parent) || parent === UNCATEGORIZED_CODELAB_FOLDER))
+  ) {
     return { folders: current, createdName: null };
   }
   const withoutUncat = current.filter(
@@ -1697,24 +1729,30 @@ export function renameCodeLabFolder(
   renamedTo: string | null;
 } {
   const cleanOld = oldName.trim();
-  const cleanNew = newName.trim();
-  const currentFolders = loadCodeLabFolders();
+  const leaf = newName.trim();
+  const parent = codeLabFolderParent(cleanOld);
+  const cleanNew = parent ? `${parent}/${leaf}` : leaf;
   const currentFiles = loadCodeLabCollection();
+  const currentFolders = loadCodeLabFolders(currentFiles);
   if (
     !cleanOld ||
-    !cleanNew ||
+    !isCodeLabFolderName(leaf) ||
+    !currentFolders.includes(cleanOld) ||
     cleanOld === UNCATEGORIZED_CODELAB_FOLDER ||
     cleanOld === cleanNew ||
     currentFolders.includes(cleanNew)
   ) {
     return { folders: currentFolders, files: currentFiles, renamedTo: null };
   }
-  const nextFolders = saveCodeLabFolders(
-    currentFolders.map((f) => (f === cleanOld ? cleanNew : f)),
-  );
-  const nextFiles = currentFiles.map((file) =>
-    file.folder === cleanOld ? { ...file, folder: cleanNew } : file,
-  );
+  const renamePath = (path: string) =>
+    isWithinCodeLabFolder(path, cleanOld)
+      ? `${cleanNew}${path.slice(cleanOld.length)}`
+      : path;
+  const nextFolders = saveCodeLabFolders(currentFolders.map(renamePath));
+  const nextFiles = currentFiles.map((file) => {
+    const folder = renamePath(file.folder);
+    return folder === file.folder ? file : { ...file, folder };
+  });
   saveCodeLabCollection(nextFiles);
   return { folders: nextFolders, files: nextFiles, renamedTo: cleanNew };
 }
@@ -1724,19 +1762,19 @@ export function deleteCodeLabFolder(name: string): {
   files: CodeLabSavedFile[];
 } {
   const clean = name.trim();
-  const currentFolders = loadCodeLabFolders();
   const currentFiles = loadCodeLabCollection();
+  const currentFolders = loadCodeLabFolders(currentFiles);
   if (!clean || clean === UNCATEGORIZED_CODELAB_FOLDER) {
     return { folders: currentFolders, files: currentFiles };
   }
   const nextFiles = currentFiles.map((file) =>
-    file.folder === clean
+    isWithinCodeLabFolder(file.folder, clean)
       ? { ...file, folder: UNCATEGORIZED_CODELAB_FOLDER }
       : file,
   );
   saveCodeLabCollection(nextFiles);
   const nextFolders = saveCodeLabFolders(
-    currentFolders.filter((f) => f !== clean),
+    currentFolders.filter((f) => !isWithinCodeLabFolder(f, clean)),
   );
   return { folders: nextFolders, files: nextFiles };
 }
@@ -1800,9 +1838,7 @@ export function createCodeLabSavedFile(
     starred: false,
   });
   const currentFolders = loadCodeLabFolders(files);
-  const folders = currentFolders.includes(targetFolder)
-    ? saveCodeLabFolders(currentFolders)
-    : createCodeLabFolder(targetFolder).folders;
+  const folders = saveCodeLabFolders(currentFolders);
   const created =
     files.find((item) => item.id === newId) ??
     ({
@@ -1862,9 +1898,18 @@ export function groupCodeLabFilesByFolder(
     folderMap.set(folder, bucket);
   }
 
+  const matchingFolders = new Set<string>();
+  if (cleanQuery) {
+    for (const [folder, items] of folderMap) {
+      if (!items.length && !folder.toLowerCase().includes(cleanQuery)) continue;
+      for (let path = folder; path; path = codeLabFolderParent(path)) {
+        matchingFolders.add(path);
+      }
+    }
+  }
   const groups: Array<{ folder: string; items: CodeLabSavedFile[] }> = [];
   for (const [folder, items] of folderMap.entries()) {
-    if (items.length === 0 && cleanQuery) continue;
+    if (cleanQuery && !matchingFolders.has(folder)) continue;
     items.sort((a, b) => {
       if (a.starred !== b.starred) return a.starred ? -1 : 1;
       return b.updatedAt - a.updatedAt;
