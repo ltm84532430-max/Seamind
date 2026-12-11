@@ -6,12 +6,16 @@ import './workspace-menu.css';
 export function WorkspaceMenu({
   label,
   trigger = '⋯',
+  triggerClassName,
+  align = 'end',
   panelClassName,
   details,
   children,
 }: {
   label: string;
-  trigger?: string;
+  trigger?: ReactNode;
+  triggerClassName?: string;
+  align?: 'start' | 'end';
   panelClassName?: string;
   details?: ReadonlyArray<{ label: string; content: ReactNode }>;
   children: ReactNode;
@@ -37,7 +41,9 @@ export function WorkspaceMenu({
         rect.bottom + menu.offsetHeight + 13 <= height
           ? rect.bottom + 5
           : rect.top - menu.offsetHeight - 5;
-      menu.style.left = `${Math.max(8, Math.min(rect.right - menu.offsetWidth, width - menu.offsetWidth - 8))}px`;
+      const left =
+        align === 'start' ? rect.left : rect.right - menu.offsetWidth;
+      menu.style.left = `${Math.max(8, Math.min(left, width - menu.offsetWidth - 8))}px`;
       menu.style.top = `${Math.max(8, Math.min(top, height - menu.offsetHeight - 8))}px`;
     };
     const stop = () => {
@@ -60,16 +66,20 @@ export function WorkspaceMenu({
       resize.observe(menu);
       window.addEventListener('resize', place);
       window.addEventListener('scroll', place, true);
-      menu
-        .querySelector<HTMLButtonElement>('button:not(:disabled)')
-        ?.focus({ preventScroll: true });
+      const current = menu.querySelector<HTMLButtonElement>(
+        'button[role="menuitemradio"][aria-checked="true"]:not(:disabled)',
+      );
+      (
+        current ??
+        menu.querySelector<HTMLButtonElement>('button:not(:disabled)')
+      )?.focus({ preventScroll: true });
     };
     menu.addEventListener('toggle', onToggle);
     return () => {
       menu.removeEventListener('toggle', onToggle);
       stop();
     };
-  }, []);
+  }, [align]);
 
   useLayoutEffect(() => {
     const menu = panel.current;
@@ -94,7 +104,13 @@ export function WorkspaceMenu({
       <button
         ref={anchor}
         type="button"
-        className={`workspace-menu-trigger${trigger === '⋯' ? ' is-icon' : ''}`}
+        className={[
+          'workspace-menu-trigger',
+          trigger === '⋯' && 'is-icon',
+          triggerClassName,
+        ]
+          .filter(Boolean)
+          .join(' ')}
         aria-haspopup="menu"
         aria-expanded={false}
         aria-controls={id}
@@ -120,7 +136,7 @@ export function WorkspaceMenu({
           if (
             !event.defaultPrevented &&
             event.target instanceof Element &&
-            event.target.closest('[role="menuitem"]')
+            event.target.closest('[role="menuitem"], [role="menuitemradio"]')
           ) {
             close();
           }

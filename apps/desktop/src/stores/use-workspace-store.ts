@@ -90,6 +90,8 @@ export interface WorkspaceStoreState {
   universalSplitRatio: number;
   focusedSplitSlot: 'primary' | 'secondary';
   navRailExpanded: boolean;
+  knowledgeGraphOpen: boolean;
+  setKnowledgeGraphOpen(open: boolean): void;
   examBookFilter: string;
   dueExamCount: number;
   whiteboardFocusRequest: WhiteboardFocusRequest | null;
@@ -175,6 +177,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   universalSplitRatio: readStoredSplitRatio(),
   focusedSplitSlot: 'primary',
   navRailExpanded: readStoredBoolean(NAV_RAIL_EXPANDED_KEY, false),
+  knowledgeGraphOpen: false,
+  setKnowledgeGraphOpen: (open) => set({ knowledgeGraphOpen: open }),
   examBookFilter: '',
   dueExamCount: 0,
   whiteboardFocusRequest: null,

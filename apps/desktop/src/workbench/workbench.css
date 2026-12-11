@@ -1354,17 +1354,15 @@
   flex-direction: column;
   width: min(380px, calc(100% - 20px));
   max-width: calc(100% - 20px);
-  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  border: 1px solid var(--line);
   border-radius: 0;
   background: var(--panel);
   color: var(--ink);
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
   pointer-events: auto;
   overflow: hidden;
 }
 .seamind-fn-hover-card.is-pinned {
   border-color: color-mix(in srgb, var(--accent) 62%, var(--line));
-  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.22);
 }
 .seamind-fn-hover-head {
   display: flex;
@@ -1483,6 +1481,15 @@
 }
 .seamind-fn-hover-scroll .seamind-fn-body a {
   color: var(--accent);
+}
+.seamind-fn-hover-scroll .seamind-fn-body img {
+  max-width: 100%;
+  height: auto;
+}
+.seamind-fn-hover-scroll .seamind-fn-body .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 .seamind-fn-hover-scroll .seamind-fn-backrefs,
 .seamind-fn-hover-scroll .seamind-fn-backref {
@@ -2404,6 +2411,62 @@
   cursor: pointer;
 }
 
+.markdown-rendered-preview .is-document-link-flash {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.workbench-backlink-file {
+  display: grid;
+  gap: 4px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.workbench-backlink-file .workbench-link-main {
+  width: 100%;
+}
+
+.workbench-backlink-path,
+.workbench-backlink-file details {
+  margin-inline: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.workbench-backlink-path {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.workbench-backlink-file summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.workbench-backlink-file details button {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  margin-top: 5px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.workbench-backlink-file details button:hover {
+  border-color: var(--accent);
+}
+
+.workbench-backlink-file details button small {
+  color: var(--muted);
+}
+
 .workbench-link-badge {
   flex-shrink: 0;
   padding: 1px 4px;
@@ -3075,7 +3138,6 @@
   page-break-inside: avoid;
 }
 
-.markdown-rendered-preview.is-paginated .seamind-mermaid-card svg,
 .markdown-rendered-preview.is-paginated .seamind-plantuml-card svg,
 .markdown-rendered-preview.is-paginated .seamind-pele-card svg {
   max-width: 100%;
@@ -3083,25 +3145,124 @@
   height: auto;
 }
 
-/* Tables: column-safe wrapper; tall tables split cleanly at row boundaries */
+/* Rich blocks take part in the same column flow as the surrounding text. */
+.markdown-rendered-preview.is-paginated > .is-kb-page-start {
+  break-before: column;
+}
 
-.markdown-rendered-preview.is-paginated .kb-table-scroll {
+.markdown-rendered-preview.is-paginated
+  > :is(.kb-table-scroll, .seamind-mermaid-panel) {
+  display: flow-root;
   max-width: 100%;
-  overflow-x: auto;
   margin: 12px 0;
+  break-inside: avoid;
 }
 
-.markdown-rendered-preview.is-paginated .kb-table-scroll table {
-  width: 100%;
-  margin: 0;
+.markdown-rendered-preview.is-paginated > .kb-layout-marker {
+  height: 1px;
 }
 
-.markdown-rendered-preview.is-paginated .kb-table-scroll .paper-article-table {
+.markdown-rendered-preview.is-paginated > .is-kb-rich-probe {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: var(--kb-probe-width);
+  height: auto;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.markdown-rendered-preview.is-paginated
+  .seamind-mermaid-panel
+  .seamind-viz-output {
+  display: flow-root;
+  min-height: 0;
+  max-height: calc(var(--kb-page-inner-h, 520px) - 64px);
+  overflow: hidden;
+}
+
+.markdown-rendered-preview.is-paginated
+  .seamind-mermaid-panel
+  .seamind-viz-output
+  > .seamind-diagram-svg {
+  display: block;
+  width: var(--kb-diagram-width, 100%);
+  height: var(--kb-diagram-height, auto);
+  min-width: 0 !important;
+  max-width: 100% !important;
+  margin: 0 auto;
+}
+
+.markdown-rendered-preview.is-paginated
+  .is-kb-diagram-overview
+  .seamind-code-panel-heading
+  strong::after {
+  content: ' · 整图预览';
+  letter-spacing: normal;
+}
+
+.markdown-rendered-preview.is-paginated .kb-table-fragment-scroll {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.markdown-rendered-preview.is-paginated .kb-table-scroll > table,
+.markdown-rendered-preview.is-paginated .kb-table-fragment-scroll > table {
   display: table;
-  width: max-content;
+  table-layout: auto;
+  width: var(--kb-table-width, 100%);
   min-width: 100%;
   max-width: none;
   margin: 0;
+}
+
+.markdown-rendered-preview.is-paginated .kb-table-fragment-scroll > table {
+  table-layout: fixed;
+}
+
+.markdown-rendered-preview.is-paginated .kb-table-scroll :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.markdown-rendered-preview.is-paginated
+  .kb-table-scroll
+  :is(th, td).is-kb-short-cell {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.markdown-rendered-preview.is-paginated
+  .kb-table-scroll.is-kb-compact-table
+  :is(th, td) {
+  padding: 4px 8px;
+}
+
+.markdown-rendered-preview.is-paginated
+  .kb-table-scroll.is-kb-small-table
+  > table,
+.markdown-rendered-preview.is-paginated
+  .kb-table-scroll.is-kb-small-table
+  .kb-table-fragment-scroll
+  > table {
+  font-size: max(12px, calc(var(--kb-read-font-size, 16px) * 0.9));
+}
+
+.kb-table-fragment-toolbar {
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.kb-table-fragment-toolbar > [data-wide-table-control] {
+  margin-left: auto;
+  padding: 3px 8px;
 }
 
 .markdown-rendered-preview .paper-article-table :is(th, td),
@@ -3135,20 +3296,6 @@
 .wide-table-dialog :is(th, td) {
   padding: 5px 8px;
   border: 1px solid var(--line, #dfe4e8);
-}
-
-.markdown-rendered-preview.is-paginated .is-kb-split-table {
-  break-inside: auto;
-  page-break-inside: auto;
-}
-
-.markdown-rendered-preview.is-paginated .is-kb-split-table thead {
-  display: table-header-group;
-}
-
-.markdown-rendered-preview.is-paginated .is-kb-split-table tr {
-  break-inside: avoid;
-  page-break-inside: avoid;
 }
 
 /* Oversized code blocks scroll internally inside the page instead of clipping */

@@ -12,6 +12,7 @@ import {
 import { createPortal } from 'react-dom';
 import type { MapDocument } from '../library/library';
 import type { Theme } from '../app/app-storage';
+import { useWorkspaceStore } from '../stores/use-workspace-store';
 import {
   buildKnowledgeFolderTree,
   isInternalAssetCategory,
@@ -64,6 +65,11 @@ import {
   WorkspaceSidebarRail,
 } from '../components/WorkspaceSidebarRail';
 import KnowledgeHeatmap from './KnowledgeHeatmap';
+import { KnowledgeRelationshipGraph } from './KnowledgeRelationshipGraph';
+import { VaultReadingVisibleContext } from './vault-graph-store';
+import { WorkspaceNavIcon } from '../app/PrimaryNavIcons';
+import type { RelationshipTarget } from './knowledge-relationship-model';
+import { WorkspaceMenu } from '../components/WorkspaceMenu';
 import './knowledge-workspace.css';
 
 export interface KnowledgeWorkspaceProps {
@@ -97,7 +103,7 @@ export interface KnowledgeWorkspaceProps {
     statusText: string;
     theme: Theme;
     renderMarkdownPreview(markdown: string): { html: string; source: string };
-    onOpenWikilink?(target: string, options?: { split?: boolean }): void;
+    onOpenWikilink?(target: string, options?: OpenKnowledgeNoteOptions): void;
     onOpenWhiteboardBacklink?(boardId: string, nodeId: string): void;
     onOpenStudyPath?: DocumentWorkbenchProps['onOpenStudyPath'];
     studyWorkspace?: string;
@@ -637,12 +643,33 @@ export default function KnowledgeWorkspace({
   onCreateCategory,
   onRenameFolder,
   onMoveNoteToFolder,
-  onOpenNote,
+  onOpenNote: openNote,
   onCreateNote,
   onDeleteNote,
   onSidebarLayoutChange,
   workbench,
 }: KnowledgeWorkspaceProps) {
+  const graphOpen =
+    useWorkspaceStore((state) => state.knowledgeGraphOpen) && Boolean(rootPath);
+  const setGraphOpen = useWorkspaceStore(
+    (state) => state.setKnowledgeGraphOpen,
+  );
+  const onOpenNote = useCallback(
+    (note: MapDocument, options?: OpenKnowledgeNoteOptions) => {
+      setGraphOpen(false);
+      openNote(note, options);
+    },
+    [openNote, setGraphOpen],
+  );
+  const openGraphTarget = (target: RelationshipTarget) => {
+    const doc = documents.find((item) => item.relativePath === target.path);
+    if (!doc) return;
+    if (doc.kind === 'mindmap') {
+      workbench.onOpenAsMindmap?.(doc.relativePath);
+      return;
+    }
+    onOpenNote(doc, { location: target.location, focusExistingPane: true });
+  };
   const [query, setQuery] = useState('');
   const [activeSource, setActiveSource] =
     useState<KnowledgeSourcePage>(readSourcePage);
@@ -758,6 +785,12 @@ export default function KnowledgeWorkspace({
     for (const doc of docNotes) counts[knowledgeOrigin(doc)] += 1;
     return counts;
   }, [docNotes]);
+  const sourcePages = KNOWLEDGE_SOURCE_PAGES.filter(
+    ({ id }) => id !== 'unknown' || sourceCounts.unknown > 0,
+  );
+  const activeSourceLabel =
+    KNOWLEDGE_SOURCE_PAGES.find(({ id }) => id === activeSource)?.label ??
+    '我的笔记';
 
   const manualCategories = useMemo(
     () =>
@@ -2095,9 +2128,7 @@ export default function KnowledgeWorkspace({
                 : []),
               {
                 key: 'sources',
-                items: KNOWLEDGE_SOURCE_PAGES.filter(
-                  ({ id }) => id !== 'unknown' || sourceCounts.unknown > 0,
-                ).map(({ id, label }) => ({
+                items: sourcePages.map(({ id, label }) => ({
                   key: `source:${id}`,
                   label: `${label} (${sourceCounts[id]})`,
                   active: activeSource === id,
@@ -2192,27 +2223,46 @@ export default function KnowledgeWorkspace({
           >
             <div
               className="knowledge-sidebar-mode-tabs"
-              role="tablist"
+              role="group"
               aria-label="知识库模式切换"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={true}
-                className="knowledge-sidebar-mode-tab is-active"
+              <WorkspaceMenu
+                label={`文档来源 · ${activeSourceLabel}`}
+                align="start"
+                triggerClassName="knowledge-sidebar-mode-tab knowledge-document-source-trigger is-active"
+                panelClassName="knowledge-document-source-menu"
+                trigger={
+                  <>
+                    <span>文档</span>
+                    <small className="knowledge-count-pill">
+                      {query.trim()
+                        ? `${visibleNoteCount}/${docNotes.length}`
+                        : docNotes.length}
+                    </small>
+                    <ChevronDownIcon />
+                  </>
+                }
               >
-                <span>文档</span>
-                <small className="knowledge-count-pill">
-                  {query.trim()
-                    ? `${visibleNoteCount}/${docNotes.length}`
-                    : docNotes.length}
-                </small>
-              </button>
+                {sourcePages.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={activeSource === id}
+                    className="knowledge-document-source-option"
+                    onClick={() => selectSource(id)}
+                  >
+                    <span aria-hidden="true">
+                      {activeSource === id ? '✓' : ''}
+                    </span>
+                    <span>{label}</span>
+                    <small>{sourceCounts[id]}</small>
+                  </button>
+                ))}
+              </WorkspaceMenu>
               {onSwitchToMindmap && (
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={false}
                   className="knowledge-sidebar-mode-tab"
                   title="切换到思维导图工作台"
                   onClick={onSwitchToMindmap}
@@ -2300,23 +2350,6 @@ export default function KnowledgeWorkspace({
               )}
             </div>
           )}
-
-          <nav className="knowledge-source-nav" aria-label="按笔记来源浏览">
-            {KNOWLEDGE_SOURCE_PAGES.filter(
-              ({ id }) => id !== 'unknown' || sourceCounts.unknown > 0,
-            ).map(({ id, label }) => (
-              <button
-                key={id}
-                type="button"
-                className={`knowledge-source-tab${activeSource === id ? ' is-active' : ''}`}
-                aria-current={activeSource === id ? 'page' : undefined}
-                onClick={() => void selectSource(id)}
-              >
-                <span>{label}</span>
-                <small>{sourceCounts[id]}</small>
-              </button>
-            ))}
-          </nav>
 
           <div
             ref={groupsScrollRef}
@@ -2751,25 +2784,41 @@ export default function KnowledgeWorkspace({
         </aside>
       )}
 
-      <main className="knowledge-main">
-        {rootPath && splitState.tabs.length > 0 && (
+      <main className={`knowledge-main${graphOpen ? ' is-graph-view' : ''}`}>
+        {rootPath && (
           <header
             className="kb-split-topbar"
             aria-label="已打开文档标签与分屏栏"
           >
             <button
               type="button"
-              className={`kb-overview-tab-btn${splitState.showHomeOverview ? ' is-active' : ''}`}
-              aria-pressed={splitState.showHomeOverview}
+              className={`kb-overview-tab-btn${splitState.showHomeOverview && !graphOpen ? ' is-active' : ''}`}
+              aria-pressed={splitState.showHomeOverview && !graphOpen}
               title={
                 splitState.showHomeOverview
                   ? '返回已打开的文档阅读区'
                   : '切回知识库概览（已打开文档保持活跃）'
               }
-              onClick={() => split.showOverview(!splitState.showHomeOverview)}
+              onClick={() => {
+                if (graphOpen) setGraphOpen(false);
+                split.showOverview(graphOpen || !splitState.showHomeOverview);
+              }}
             >
               <HomeOverviewIcon />
               <span>概览</span>
+            </button>
+            <button
+              type="button"
+              className={`kb-overview-tab-btn kb-relationship-tab${graphOpen ? ' is-active' : ''}`}
+              aria-pressed={graphOpen}
+              aria-controls={
+                graphOpen ? 'knowledge-relationship-graph' : undefined
+              }
+              title="打开关系图谱"
+              onClick={() => setGraphOpen(!graphOpen)}
+            >
+              <WorkspaceNavIcon name="relations" />
+              <span>关系图谱</span>
             </button>
 
             <div className="kb-tab-strip" role="tablist" aria-label="文档标签">
@@ -2784,6 +2833,7 @@ export default function KnowledgeWorkspace({
                   [],
                 );
                 const isFocusedTab =
+                  !graphOpen &&
                   !splitState.showHomeOverview &&
                   split.focusedPath === tab.path;
                 const isSplitTab =
@@ -2810,6 +2860,7 @@ export default function KnowledgeWorkspace({
                       type="button"
                       className="kb-doc-tab-main"
                       onClick={(event) => {
+                        setGraphOpen(false);
                         if (event.altKey || event.ctrlKey || event.metaKey) {
                           if (paneSlots.length > 0) {
                             split.focusPane(paneSlots[0]);
@@ -2961,633 +3012,625 @@ export default function KnowledgeWorkspace({
           </header>
         )}
 
-        {hasDocStage ? (
-          <section
-            ref={splitStageRef}
-            className={`kb-split-stage is-${isStageZoomed ? 'single' : splitState.splitMode}${isStageZoomed ? ' is-zoomed' : ''}${showPaneHeaders ? '' : ' is-headerless'}`}
-            aria-label="知识库多文档阅读分屏画布"
-            style={
-              {
-                '--kb-primary-pane-size': `${splitState.splitRatio}fr`,
-                '--kb-secondary-pane-size': `${1 - splitState.splitRatio}fr`,
-              } as CSSProperties
-            }
+        <div className="knowledge-tab-body">
+          {rootPath && graphOpen && (
+            <div
+              className="knowledge-graph-tab"
+              id="knowledge-relationship-graph"
+            >
+              <KnowledgeRelationshipGraph
+                key={rootPath}
+                focusedPath={activeDocument?.relativePath}
+                active={active}
+                onOpen={openGraphTarget}
+              />
+            </div>
+          )}
+
+          <div
+            className="knowledge-reading-tab"
+            inert={graphOpen}
+            aria-hidden={graphOpen ? true : undefined}
           >
-            {showPaneHeaders &&
-              visiblePaneIndices.map((paneIdx) => {
-                const panePath = activePanePaths[paneIdx] ?? null;
-                const paneDoc = panePath
-                  ? (split.documentsByPath[panePath] ?? null)
-                  : null;
-                const isPaneFocused = paneIdx === split.safeFocusedPaneIndex;
-                const paneDirty = paneDoc ? isDirty(paneDoc) : false;
-                const switcherOpen = openSwitcherPane === paneIdx;
-                const activePaneTitle =
-                  paneDoc?.title ??
-                  splitState.tabs.find((t) => t.path === panePath)?.title ??
-                  '选择文档…';
+            <VaultReadingVisibleContext.Provider value={active && !graphOpen}>
+              {hasDocStage ? (
+                <section
+                  ref={splitStageRef}
+                  className={`kb-split-stage is-${isStageZoomed ? 'single' : splitState.splitMode}${isStageZoomed ? ' is-zoomed' : ''}${showPaneHeaders ? '' : ' is-headerless'}`}
+                  aria-label="知识库多文档阅读分屏画布"
+                  style={
+                    {
+                      '--kb-primary-pane-size': `${splitState.splitRatio}fr`,
+                      '--kb-secondary-pane-size': `${1 - splitState.splitRatio}fr`,
+                    } as CSSProperties
+                  }
+                >
+                  {showPaneHeaders &&
+                    visiblePaneIndices.map((paneIdx) => {
+                      const panePath = activePanePaths[paneIdx] ?? null;
+                      const paneDoc = panePath
+                        ? (split.documentsByPath[panePath] ?? null)
+                        : null;
+                      const isPaneFocused =
+                        paneIdx === split.safeFocusedPaneIndex;
+                      const paneDirty = paneDoc ? isDirty(paneDoc) : false;
+                      const switcherOpen = openSwitcherPane === paneIdx;
+                      const activePaneTitle =
+                        paneDoc?.title ??
+                        splitState.tabs.find((t) => t.path === panePath)
+                          ?.title ??
+                        '选择文档…';
 
-                return (
-                  <div
-                    key={`kb-header-${paneIdx}`}
-                    className={`kb-pane-header pane-header-${paneIdx}${isPaneFocused ? ' is-focused' : ''}${switcherOpen ? ' has-open-menu' : ''}`}
-                    style={{ gridArea: `header${paneIdx}` }}
-                    onMouseDown={() => split.focusPane(paneIdx)}
-                  >
-                    <div className="kb-pane-header-left">
-                      <span
-                        className={`kb-pane-status-dot${paneDirty ? ' is-dirty' : paneDoc ? ' is-ready' : ''}`}
-                        aria-hidden="true"
-                      />
-                      <span
-                        className={`kb-pane-badge${isPaneFocused ? ' is-focused' : ''}`}
-                      >
-                        P{paneIdx + 1}
-                      </span>
-                      <div
-                        className="kb-pane-switcher"
-                        ref={switcherOpen ? switcherMenuRef : undefined}
-                      >
-                        <button
-                          type="button"
-                          className={`kb-pane-switcher-trigger${switcherOpen ? ' is-open' : ''}${!panePath ? ' is-placeholder' : ''}`}
-                          aria-haspopup="listbox"
-                          aria-expanded={switcherOpen}
-                          aria-label={`窗格 ${paneIdx + 1} 文档切换`}
-                          title={
-                            paneDoc
-                              ? `${paneDoc.title}\n${paneDoc.relativePath}`
-                              : `为窗格 P${paneIdx + 1} 选择文档`
-                          }
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            split.focusPane(paneIdx);
-                            setOpenSwitcherPane((curr) =>
-                              curr === paneIdx ? null : paneIdx,
-                            );
-                          }}
+                      return (
+                        <div
+                          key={`kb-header-${paneIdx}`}
+                          className={`kb-pane-header pane-header-${paneIdx}${isPaneFocused ? ' is-focused' : ''}${switcherOpen ? ' has-open-menu' : ''}`}
+                          style={{ gridArea: `header${paneIdx}` }}
+                          onMouseDown={() => split.focusPane(paneIdx)}
                         >
-                          <span className="kb-pane-switcher-label">
-                            {activePaneTitle}
-                          </span>
-                          <ChevronDownIcon />
-                        </button>
+                          <div className="kb-pane-header-left">
+                            <span
+                              className={`kb-pane-status-dot${paneDirty ? ' is-dirty' : paneDoc ? ' is-ready' : ''}`}
+                              aria-hidden="true"
+                            />
+                            <span
+                              className={`kb-pane-badge${isPaneFocused ? ' is-focused' : ''}`}
+                            >
+                              P{paneIdx + 1}
+                            </span>
+                            <div
+                              className="kb-pane-switcher"
+                              ref={switcherOpen ? switcherMenuRef : undefined}
+                            >
+                              <button
+                                type="button"
+                                className={`kb-pane-switcher-trigger${switcherOpen ? ' is-open' : ''}${!panePath ? ' is-placeholder' : ''}`}
+                                aria-haspopup="listbox"
+                                aria-expanded={switcherOpen}
+                                aria-label={`窗格 ${paneIdx + 1} 文档切换`}
+                                title={
+                                  paneDoc
+                                    ? `${paneDoc.title}\n${paneDoc.relativePath}`
+                                    : `为窗格 P${paneIdx + 1} 选择文档`
+                                }
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  split.focusPane(paneIdx);
+                                  setOpenSwitcherPane((curr) =>
+                                    curr === paneIdx ? null : paneIdx,
+                                  );
+                                }}
+                              >
+                                <span className="kb-pane-switcher-label">
+                                  {activePaneTitle}
+                                </span>
+                                <ChevronDownIcon />
+                              </button>
 
-                        {switcherOpen && (
-                          <div
-                            className="kb-pane-switcher-menu"
-                            role="listbox"
-                            aria-label={`选择窗格 P${paneIdx + 1} 的已打开文档`}
-                            onMouseDown={(event) => event.stopPropagation()}
-                          >
-                            <div className="kb-pane-switcher-head">
-                              <span>切换窗格 P{paneIdx + 1} 文档</span>
-                              <span>{splitState.tabs.length} 篇已开</span>
-                            </div>
-                            <div className="kb-pane-switcher-list">
-                              {splitState.tabs.map((tab) => {
-                                const doc = split.documentsByPath[tab.path];
-                                const itemDirty = doc ? isDirty(doc) : false;
-                                const isCurrent = panePath === tab.path;
-                                const otherSlots = activePanePaths.reduce<
-                                  number[]
-                                >((acc, p, slotIdx) => {
-                                  if (slotIdx !== paneIdx && p === tab.path) {
-                                    acc.push(slotIdx);
+                              {switcherOpen && (
+                                <div
+                                  className="kb-pane-switcher-menu"
+                                  role="listbox"
+                                  aria-label={`选择窗格 P${paneIdx + 1} 的已打开文档`}
+                                  onMouseDown={(event) =>
+                                    event.stopPropagation()
                                   }
-                                  return acc;
-                                }, []);
-                                return (
-                                  <button
-                                    key={tab.path}
-                                    type="button"
-                                    role="option"
-                                    aria-selected={isCurrent}
-                                    className={`kb-pane-switcher-option${isCurrent ? ' is-selected' : ''}`}
-                                    onClick={() => {
-                                      split.assignTab(paneIdx, tab.path);
-                                      setOpenSwitcherPane(null);
-                                    }}
-                                  >
-                                    <span
-                                      className={`kb-pane-switcher-dot${itemDirty ? ' is-dirty' : isCurrent ? ' is-selected' : ''}`}
-                                      aria-hidden="true"
-                                    />
-                                    <div className="kb-pane-switcher-text">
-                                      <strong>{doc?.title ?? tab.title}</strong>
-                                      <span>{tab.path}</span>
+                                >
+                                  <div className="kb-pane-switcher-head">
+                                    <span>切换窗格 P{paneIdx + 1} 文档</span>
+                                    <span>{splitState.tabs.length} 篇已开</span>
+                                  </div>
+                                  <div className="kb-pane-switcher-list">
+                                    {splitState.tabs.map((tab) => {
+                                      const doc =
+                                        split.documentsByPath[tab.path];
+                                      const itemDirty = doc
+                                        ? isDirty(doc)
+                                        : false;
+                                      const isCurrent = panePath === tab.path;
+                                      const otherSlots = activePanePaths.reduce<
+                                        number[]
+                                      >((acc, p, slotIdx) => {
+                                        if (
+                                          slotIdx !== paneIdx &&
+                                          p === tab.path
+                                        ) {
+                                          acc.push(slotIdx);
+                                        }
+                                        return acc;
+                                      }, []);
+                                      return (
+                                        <button
+                                          key={tab.path}
+                                          type="button"
+                                          role="option"
+                                          aria-selected={isCurrent}
+                                          className={`kb-pane-switcher-option${isCurrent ? ' is-selected' : ''}`}
+                                          onClick={() => {
+                                            split.assignTab(paneIdx, tab.path);
+                                            setOpenSwitcherPane(null);
+                                          }}
+                                        >
+                                          <span
+                                            className={`kb-pane-switcher-dot${itemDirty ? ' is-dirty' : isCurrent ? ' is-selected' : ''}`}
+                                            aria-hidden="true"
+                                          />
+                                          <div className="kb-pane-switcher-text">
+                                            <strong>
+                                              {doc?.title ?? tab.title}
+                                            </strong>
+                                            <span>{tab.path}</span>
+                                          </div>
+                                          <div className="kb-pane-switcher-tags">
+                                            {otherSlots.length > 0 && (
+                                              <span className="kb-pane-switcher-slot-tag">
+                                                {otherSlots
+                                                  .map((s) => `P${s + 1}`)
+                                                  .join('·')}
+                                              </span>
+                                            )}
+                                            {isCurrent && (
+                                              <span className="kb-pane-switcher-current">
+                                                当前
+                                              </span>
+                                            )}
+                                          </div>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  {panePath && (
+                                    <div className="kb-pane-switcher-footer">
+                                      <button
+                                        type="button"
+                                        className="kb-pane-switcher-clear"
+                                        onClick={() => {
+                                          split.assignTab(paneIdx, null);
+                                          setOpenSwitcherPane(null);
+                                        }}
+                                      >
+                                        置空此窗格（重新选文）
+                                      </button>
                                     </div>
-                                    <div className="kb-pane-switcher-tags">
-                                      {otherSlots.length > 0 && (
-                                        <span className="kb-pane-switcher-slot-tag">
-                                          {otherSlots
-                                            .map((s) => `P${s + 1}`)
-                                            .join('·')}
-                                        </span>
-                                      )}
-                                      {isCurrent && (
-                                        <span className="kb-pane-switcher-current">
-                                          当前
-                                        </span>
-                                      )}
-                                    </div>
-                                  </button>
-                                );
-                              })}
+                                  )}
+                                </div>
+                              )}
                             </div>
-                            {panePath && (
-                              <div className="kb-pane-switcher-footer">
+                          </div>
+
+                          <div className="kb-pane-header-actions">
+                            {paneDoc && (
+                              <button
+                                type="button"
+                                className="kb-pane-mini-btn"
+                                title="将同一篇文档拆开对照阅读（左编右读 / 上下比对）"
+                                aria-label="同篇分栏对照"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  split.splitOutPane(paneIdx, 'mirror');
+                                }}
+                              >
+                                <SplitColumnsIcon />
+                                <span>对照</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="kb-pane-mini-btn"
+                              title="放大此窗格 (Ctrl+Shift+M)"
+                              aria-label={`放大窗格 ${paneIdx + 1}`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                split.toggleZoom(paneIdx);
+                              }}
+                            >
+                              <ZoomPaneIcon zoomed={false} />
+                            </button>
+                            <button
+                              type="button"
+                              className="kb-pane-mini-btn is-close"
+                              title="关闭此分屏窗格（文档继续保留在顶部标签栏）"
+                              aria-label={`关闭窗格 ${paneIdx + 1}`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                split.closePaneSlot(paneIdx);
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                  {visiblePaneIndices.map((paneIdx) => {
+                    const panePath = activePanePaths[paneIdx] ?? null;
+                    const paneDoc = panePath
+                      ? (split.documentsByPath[panePath] ?? null)
+                      : null;
+                    const isPaneFocused =
+                      paneIdx === split.safeFocusedPaneIndex;
+                    const controlledViewMode = showPaneHeaders
+                      ? (splitState.paneViewModes[paneIdx] ??
+                        defaultCompactPaneViewMode(paneIdx))
+                      : undefined;
+
+                    return (
+                      <div
+                        key={`kb-pane-${paneIdx}`}
+                        className={`kb-pane-body kb-pane-${paneIdx}${isPaneFocused ? ' is-focused' : ''}`}
+                        style={{
+                          gridArea: isStageZoomed ? 'pane0' : `pane${paneIdx}`,
+                        }}
+                        onMouseDownCapture={() => split.focusPane(paneIdx)}
+                      >
+                        {paneDoc ? (
+                          <DocumentWorkbench
+                            document={paneDoc}
+                            dirty={isDirty(paneDoc)}
+                            statusText={workbench.statusText}
+                            theme={workbench.theme}
+                            documents={documents}
+                            openDocuments={split.documentsByPath}
+                            categories={categories}
+                            locationRequest={
+                              split.locationRequest?.path === panePath &&
+                              split.locationRequest.paneIndex === paneIdx &&
+                              isPaneFocused &&
+                              !graphOpen
+                                ? split.locationRequest
+                                : undefined
+                            }
+                            createLinkedNote={(input) =>
+                              split.createNote({ ...input, background: true })
+                            }
+                            onOpenLinkedNote={async (
+                              note,
+                              sourcePath,
+                              blockId,
+                            ) => {
+                              if (!(await split.saveDoc(sourcePath, false)))
+                                throw new Error('原文保存失败');
+                              const linked = split.getDocument(
+                                note.relativePath,
+                              );
+                              const initial = `[[${sourcePath}|返回原文]]`;
+                              const anchored = `[[${sourcePath}#^${blockId}|返回原文]]`;
+                              if (
+                                !linked ||
+                                (!linked.source.includes(initial) &&
+                                  !linked.source.includes(anchored))
+                              ) {
+                                throw new Error('关联笔记的返回链接已修改');
+                              }
+                              split.editDoc(
+                                note.relativePath,
+                                linked.source.replace(initial, anchored),
+                              );
+                              if (
+                                !(await split.saveDoc(note.relativePath, false))
+                              )
+                                throw new Error('关联笔记保存失败');
+                              if (
+                                !(await split.openNote(note, {
+                                  focusExistingPane: true,
+                                }))
+                              )
+                                throw new Error('关联笔记打开失败');
+                            }}
+                            paneKey={`kb-pane-${paneIdx}`}
+                            compactSplit={showPaneHeaders}
+                            controlledViewMode={controlledViewMode}
+                            onViewModeChange={
+                              showPaneHeaders
+                                ? (mode) => split.setPaneViewMode(paneIdx, mode)
+                                : undefined
+                            }
+                            renderMarkdownPreview={
+                              workbench.renderMarkdownPreview
+                            }
+                            onSourceChange={(source) =>
+                              split.editDoc(paneDoc.relativePath, source)
+                            }
+                            onSave={() =>
+                              void split.saveDoc(paneDoc.relativePath, true)
+                            }
+                            onRename={(title) =>
+                              split.renameDoc(paneDoc.relativePath, title)
+                            }
+                            onChangeCategory={(category) =>
+                              split.setCategoryDoc(
+                                paneDoc.relativePath,
+                                category,
+                              )
+                            }
+                            onChangeTags={(tags) =>
+                              split.setTagsDoc(paneDoc.relativePath, tags)
+                            }
+                            studyWorkspace={workbench.studyWorkspace}
+                            onOpenStudyPath={workbench.onOpenStudyPath}
+                            onOpenWikilink={
+                              workbench.onOpenWikilink
+                                ? (target, options) =>
+                                    workbench.onOpenWikilink?.(target, {
+                                      ...options,
+                                      sourcePath: paneDoc.relativePath,
+                                    })
+                                : undefined
+                            }
+                            onOpenWhiteboardBacklink={
+                              workbench.onOpenWhiteboardBacklink
+                            }
+                            onOpenYouTubeLink={workbench.onOpenYouTubeLink}
+                            onOpenDocumentVideo={workbench.onOpenDocumentVideo}
+                            onRunInTerminal={workbench.onRunInTerminal}
+                            onOpenAsMindmap={() =>
+                              workbench.onOpenAsMindmap?.(paneDoc.relativePath)
+                            }
+                            onConvertToMindmap={() =>
+                              workbench.onConvertToMindmap?.(
+                                paneDoc.relativePath,
+                              )
+                            }
+                          />
+                        ) : (
+                          <div className="kb-pane-empty-slot">
+                            <div className="kb-pane-empty-card">
+                              <span className="knowledge-kicker">
+                                SPLIT PANE {paneIdx + 1}
+                              </span>
+                              <h3>选择要在此窗格阅读的文档</h3>
+                              <p>
+                                可直接点击左侧目录树中的任意笔记（将自动打开到此聚焦窗格），或从下面快速选取：
+                              </p>
+
+                              {splitState.tabs.length > 0 && (
+                                <div className="kb-pane-empty-group">
+                                  <span className="kb-pane-empty-label">
+                                    已打开文档（支持同篇对照）
+                                  </span>
+                                  <div className="kb-pane-empty-chips">
+                                    {splitState.tabs.map((tab) => (
+                                      <button
+                                        key={tab.path}
+                                        type="button"
+                                        className="kb-pane-pick-chip"
+                                        onClick={() =>
+                                          split.assignTab(paneIdx, tab.path)
+                                        }
+                                      >
+                                        <span>{tab.title}</span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {docNotes.length > 0 && (
+                                <div className="kb-pane-empty-group">
+                                  <span className="kb-pane-empty-label">
+                                    最近文档
+                                  </span>
+                                  <div className="kb-pane-empty-list">
+                                    {docNotes.slice(0, 6).map((note) => (
+                                      <button
+                                        key={note.relativePath}
+                                        type="button"
+                                        className="kb-pane-recent-btn"
+                                        onClick={() =>
+                                          onOpenNote(note, {
+                                            split: true,
+                                            targetPaneIndex: paneIdx,
+                                          })
+                                        }
+                                      >
+                                        <strong>{note.title}</strong>
+                                        <span>
+                                          {note.category || UNFILED_FOLDER} ·{' '}
+                                          {formatRelativeDate(note.updatedAt)}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="kb-pane-empty-actions">
                                 <button
                                   type="button"
-                                  className="kb-pane-switcher-clear"
-                                  onClick={() => {
-                                    split.assignTab(paneIdx, null);
-                                    setOpenSwitcherPane(null);
-                                  }}
+                                  className="knowledge-cta-btn"
+                                  onClick={() =>
+                                    onCreateNote(
+                                      effectiveFolder,
+                                      undefined,
+                                      paneIdx,
+                                    )
+                                  }
                                 >
-                                  置空此窗格（重新选文）
+                                  <PlusIcon />
+                                  <span>在此窗格新建笔记</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="knowledge-secondary-btn"
+                                  onClick={() => split.closePaneSlot(paneIdx)}
+                                >
+                                  关闭空窗格
                                 </button>
                               </div>
-                            )}
+                            </div>
                           </div>
                         )}
                       </div>
-                    </div>
+                    );
+                  })}
 
-                    <div className="kb-pane-header-actions">
-                      {paneDoc && (
-                        <button
-                          type="button"
-                          className="kb-pane-mini-btn"
-                          title="将同一篇文档拆开对照阅读（左编右读 / 上下比对）"
-                          aria-label="同篇分栏对照"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            split.splitOutPane(paneIdx, 'mirror');
-                          }}
-                        >
-                          <SplitColumnsIcon />
-                          <span>对照</span>
-                        </button>
-                      )}
+                  {!isStageZoomed &&
+                    (splitState.splitMode === 'vertical' ||
+                      splitState.splitMode === 'horizontal' ||
+                      splitState.splitMode === 'tri') && (
+                      <div
+                        className={`kb-pane-divider${isDraggingSplitRatio ? ' is-dragging' : ''}`}
+                        role="separator"
+                        aria-orientation={
+                          splitState.splitMode === 'horizontal'
+                            ? 'horizontal'
+                            : 'vertical'
+                        }
+                        onPointerDown={(event) => {
+                          const container = event.currentTarget.parentElement;
+                          if (!container) return;
+                          const rect = container.getBoundingClientRect();
+                          const isHorizontal =
+                            splitState.splitMode === 'horizontal';
+                          setIsDraggingSplitRatio(true);
+                          const onPointerMove = (moveEvent: PointerEvent) => {
+                            const ratio = isHorizontal
+                              ? (moveEvent.clientY - rect.top - 26) /
+                                Math.max(1, rect.height - 52)
+                              : (moveEvent.clientX - rect.left) /
+                                Math.max(1, rect.width);
+                            split.setSplitRatio(ratio);
+                          };
+                          const onPointerUp = () => {
+                            setIsDraggingSplitRatio(false);
+                            window.removeEventListener(
+                              'pointermove',
+                              onPointerMove,
+                            );
+                            window.removeEventListener(
+                              'pointerup',
+                              onPointerUp,
+                            );
+                          };
+                          window.addEventListener('pointermove', onPointerMove);
+                          window.addEventListener('pointerup', onPointerUp, {
+                            once: true,
+                          });
+                        }}
+                        onDoubleClick={() => split.setSplitRatio(0.5)}
+                        title="拖拽调整分屏比例，双击还原 50:50 均分"
+                      >
+                        <span className="kb-divider-handle" />
+                        <span className="kb-divider-ratio-badge">
+                          {Math.round(splitState.splitRatio * 100)}∶
+                          {100 - Math.round(splitState.splitRatio * 100)}
+                        </span>
+                      </div>
+                    )}
+                </section>
+              ) : !rootPath ? (
+                <div className="knowledge-setup">
+                  <div className="knowledge-setup-card">
+                    <span className="knowledge-kicker">LIBRARY SETUP</span>
+                    <h2>选择本地文件夹作为知识库</h2>
+                    <p>
+                      知识库中的所有笔记、多级分类与双链引用均以标准 Markdown
+                      文件直接保存在本机目录中，随时可用任意编辑器检视与备份。
+                    </p>
+                    <div className="knowledge-setup-actions">
                       <button
                         type="button"
-                        className="kb-pane-mini-btn"
-                        title="放大此窗格 (Ctrl+Shift+M)"
-                        aria-label={`放大窗格 ${paneIdx + 1}`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          split.toggleZoom(paneIdx);
-                        }}
+                        className="knowledge-cta-btn"
+                        disabled={busy}
+                        onClick={onChooseRoot}
                       >
-                        <ZoomPaneIcon zoomed={false} />
-                      </button>
-                      <button
-                        type="button"
-                        className="kb-pane-mini-btn is-close"
-                        title="关闭此分屏窗格（文档继续保留在顶部标签栏）"
-                        aria-label={`关闭窗格 ${paneIdx + 1}`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          split.closePaneSlot(paneIdx);
-                        }}
-                      >
-                        ×
+                        <FolderIcon />
+                        <span>{busy ? '正在载入…' : '选择文件库目录'}</span>
                       </button>
                     </div>
                   </div>
-                );
-              })}
-
-            {visiblePaneIndices.map((paneIdx) => {
-              const panePath = activePanePaths[paneIdx] ?? null;
-              const paneDoc = panePath
-                ? (split.documentsByPath[panePath] ?? null)
-                : null;
-              const isPaneFocused = paneIdx === split.safeFocusedPaneIndex;
-              const controlledViewMode = showPaneHeaders
-                ? (splitState.paneViewModes[paneIdx] ??
-                  defaultCompactPaneViewMode(paneIdx))
-                : undefined;
-
-              return (
-                <div
-                  key={`kb-pane-${paneIdx}`}
-                  className={`kb-pane-body kb-pane-${paneIdx}${isPaneFocused ? ' is-focused' : ''}`}
-                  style={{
-                    gridArea: isStageZoomed ? 'pane0' : `pane${paneIdx}`,
-                  }}
-                  onMouseDownCapture={() => split.focusPane(paneIdx)}
-                >
-                  {paneDoc ? (
-                    <DocumentWorkbench
-                      document={paneDoc}
-                      dirty={isDirty(paneDoc)}
-                      statusText={workbench.statusText}
-                      theme={workbench.theme}
-                      documents={documents}
-                      categories={categories}
-                      paneKey={`kb-pane-${paneIdx}`}
-                      compactSplit={showPaneHeaders}
-                      controlledViewMode={controlledViewMode}
-                      onViewModeChange={
-                        showPaneHeaders
-                          ? (mode) => split.setPaneViewMode(paneIdx, mode)
-                          : undefined
-                      }
-                      renderMarkdownPreview={workbench.renderMarkdownPreview}
-                      onSourceChange={(source) =>
-                        split.editDoc(paneDoc.relativePath, source)
-                      }
-                      onSave={() =>
-                        void split.saveDoc(paneDoc.relativePath, true)
-                      }
-                      onRename={(title) =>
-                        split.renameDoc(paneDoc.relativePath, title)
-                      }
-                      onChangeCategory={(category) =>
-                        split.setCategoryDoc(paneDoc.relativePath, category)
-                      }
-                      onChangeTags={(tags) =>
-                        split.setTagsDoc(paneDoc.relativePath, tags)
-                      }
-                      studyWorkspace={workbench.studyWorkspace}
-                      onOpenStudyPath={workbench.onOpenStudyPath}
-                      onOpenWikilink={workbench.onOpenWikilink}
-                      onOpenWhiteboardBacklink={
-                        workbench.onOpenWhiteboardBacklink
-                      }
-                      onOpenYouTubeLink={workbench.onOpenYouTubeLink}
-                      onOpenDocumentVideo={workbench.onOpenDocumentVideo}
-                      onRunInTerminal={workbench.onRunInTerminal}
-                      onOpenAsMindmap={() =>
-                        workbench.onOpenAsMindmap?.(paneDoc.relativePath)
-                      }
-                      onConvertToMindmap={() =>
-                        workbench.onConvertToMindmap?.(paneDoc.relativePath)
-                      }
-                    />
-                  ) : (
-                    <div className="kb-pane-empty-slot">
-                      <div className="kb-pane-empty-card">
-                        <span className="knowledge-kicker">
-                          SPLIT PANE {paneIdx + 1}
-                        </span>
-                        <h3>选择要在此窗格阅读的文档</h3>
-                        <p>
-                          可直接点击左侧目录树中的任意笔记（将自动打开到此聚焦窗格），或从下面快速选取：
-                        </p>
-
-                        {splitState.tabs.length > 0 && (
-                          <div className="kb-pane-empty-group">
-                            <span className="kb-pane-empty-label">
-                              已打开文档（支持同篇对照）
-                            </span>
-                            <div className="kb-pane-empty-chips">
-                              {splitState.tabs.map((tab) => (
-                                <button
-                                  key={tab.path}
-                                  type="button"
-                                  className="kb-pane-pick-chip"
-                                  onClick={() =>
-                                    split.assignTab(paneIdx, tab.path)
-                                  }
-                                >
-                                  <span>{tab.title}</span>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {docNotes.length > 0 && (
-                          <div className="kb-pane-empty-group">
-                            <span className="kb-pane-empty-label">
-                              最近文档
-                            </span>
-                            <div className="kb-pane-empty-list">
-                              {docNotes.slice(0, 6).map((note) => (
-                                <button
-                                  key={note.relativePath}
-                                  type="button"
-                                  className="kb-pane-recent-btn"
-                                  onClick={() =>
-                                    onOpenNote(note, {
-                                      split: true,
-                                      targetPaneIndex: paneIdx,
-                                    })
-                                  }
-                                >
-                                  <strong>{note.title}</strong>
-                                  <span>
-                                    {note.category || UNFILED_FOLDER} ·{' '}
-                                    {formatRelativeDate(note.updatedAt)}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="kb-pane-empty-actions">
+                </div>
+              ) : query.trim() ? (
+                <div className="knowledge-source-home">
+                  <header className="knowledge-source-home-head">
+                    <div>
+                      <span className="knowledge-kicker">
+                        SEARCH /{' '}
+                        {globalSearch ? 'ALL' : activeSource.toUpperCase()}
+                      </span>
+                      <h2>
+                        {globalSearch
+                          ? '全库搜索'
+                          : `${KNOWLEDGE_SOURCE_PAGES.find((page) => page.id === activeSource)?.label} · 搜索`}
+                      </h2>
+                      <p>关键词：{query.trim()}</p>
+                    </div>
+                    <span className="knowledge-source-total">
+                      {visibleNoteCount} 篇
+                    </span>
+                  </header>
+                  <div className="knowledge-source-home-list">
+                    {visibleNoteCount === 0 ? (
+                      <div className="knowledge-source-empty">
+                        没有匹配的文档。
+                      </div>
+                    ) : (
+                      groups.flatMap((group) =>
+                        group.notes.map((note) => (
                           <button
                             type="button"
-                            className="knowledge-cta-btn"
-                            onClick={() =>
-                              onCreateNote(effectiveFolder, undefined, paneIdx)
+                            className="knowledge-source-recent"
+                            key={note.relativePath}
+                            onClick={(event) =>
+                              onOpenNote(note, {
+                                split:
+                                  event.altKey ||
+                                  event.ctrlKey ||
+                                  event.metaKey,
+                              })
                             }
                           >
-                            <PlusIcon />
-                            <span>在此窗格新建笔记</span>
+                            <span className="knowledge-source-recent-title">
+                              {note.title}
+                            </span>
+                            <span className="knowledge-source-recent-meta">
+                              {group.name} ·{' '}
+                              {formatRelativeDate(note.updatedAt)}
+                            </span>
                           </button>
-                          <button
-                            type="button"
-                            className="knowledge-secondary-btn"
-                            onClick={() => split.closePaneSlot(paneIdx)}
-                          >
-                            关闭空窗格
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
+                        )),
+                      )
+                    )}
+                  </div>
                 </div>
-              );
-            })}
-
-            {!isStageZoomed &&
-              (splitState.splitMode === 'vertical' ||
-                splitState.splitMode === 'horizontal' ||
-                splitState.splitMode === 'tri') && (
-                <div
-                  className={`kb-pane-divider${isDraggingSplitRatio ? ' is-dragging' : ''}`}
-                  role="separator"
-                  aria-orientation={
-                    splitState.splitMode === 'horizontal'
-                      ? 'horizontal'
-                      : 'vertical'
-                  }
-                  onPointerDown={(event) => {
-                    const container = event.currentTarget.parentElement;
-                    if (!container) return;
-                    const rect = container.getBoundingClientRect();
-                    const isHorizontal = splitState.splitMode === 'horizontal';
-                    setIsDraggingSplitRatio(true);
-                    const onPointerMove = (moveEvent: PointerEvent) => {
-                      const ratio = isHorizontal
-                        ? (moveEvent.clientY - rect.top - 26) /
-                          Math.max(1, rect.height - 52)
-                        : (moveEvent.clientX - rect.left) /
-                          Math.max(1, rect.width);
-                      split.setSplitRatio(ratio);
-                    };
-                    const onPointerUp = () => {
-                      setIsDraggingSplitRatio(false);
-                      window.removeEventListener('pointermove', onPointerMove);
-                      window.removeEventListener('pointerup', onPointerUp);
-                    };
-                    window.addEventListener('pointermove', onPointerMove);
-                    window.addEventListener('pointerup', onPointerUp, {
-                      once: true,
-                    });
-                  }}
-                  onDoubleClick={() => split.setSplitRatio(0.5)}
-                  title="拖拽调整分屏比例，双击还原 50:50 均分"
-                >
-                  <span className="kb-divider-handle" />
-                  <span className="kb-divider-ratio-badge">
-                    {Math.round(splitState.splitRatio * 100)}∶
-                    {100 - Math.round(splitState.splitRatio * 100)}
-                  </span>
-                </div>
-              )}
-          </section>
-        ) : !rootPath ? (
-          <div className="knowledge-setup">
-            <div className="knowledge-setup-card">
-              <span className="knowledge-kicker">LIBRARY SETUP</span>
-              <h2>选择本地文件夹作为知识库</h2>
-              <p>
-                知识库中的所有笔记、多级分类与双链引用均以标准 Markdown
-                文件直接保存在本机目录中，随时可用任意编辑器检视与备份。
-              </p>
-              <div className="knowledge-setup-actions">
-                <button
-                  type="button"
-                  className="knowledge-cta-btn"
-                  disabled={busy}
-                  onClick={onChooseRoot}
-                >
-                  <FolderIcon />
-                  <span>{busy ? '正在载入…' : '选择文件库目录'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : query.trim() ? (
-          <div className="knowledge-source-home">
-            <header className="knowledge-source-home-head">
-              <div>
-                <span className="knowledge-kicker">
-                  SEARCH / {globalSearch ? 'ALL' : activeSource.toUpperCase()}
-                </span>
-                <h2>
-                  {globalSearch
-                    ? '全库搜索'
-                    : `${KNOWLEDGE_SOURCE_PAGES.find((page) => page.id === activeSource)?.label} · 搜索`}
-                </h2>
-                <p>关键词：{query.trim()}</p>
-              </div>
-              <span className="knowledge-source-total">
-                {visibleNoteCount} 篇
-              </span>
-            </header>
-            <div className="knowledge-source-home-list">
-              {visibleNoteCount === 0 ? (
-                <div className="knowledge-source-empty">没有匹配的文档。</div>
-              ) : (
-                groups.flatMap((group) =>
-                  group.notes.map((note) => (
-                    <button
-                      type="button"
-                      className="knowledge-source-recent"
-                      key={note.relativePath}
-                      onClick={(event) =>
-                        onOpenNote(note, {
-                          split: event.altKey || event.ctrlKey || event.metaKey,
-                        })
-                      }
-                    >
-                      <span className="knowledge-source-recent-title">
-                        {note.title}
+              ) : activeSource !== 'manual' ? (
+                <div className="knowledge-source-home">
+                  <header className="knowledge-source-home-head">
+                    <div>
+                      <span className="knowledge-kicker">
+                        SOURCE / {activeSource.toUpperCase()}
                       </span>
-                      <span className="knowledge-source-recent-meta">
-                        {group.name} · {formatRelativeDate(note.updatedAt)}
-                      </span>
-                    </button>
-                  )),
-                )
-              )}
-            </div>
-          </div>
-        ) : activeSource !== 'manual' ? (
-          <div className="knowledge-source-home">
-            <header className="knowledge-source-home-head">
-              <div>
-                <span className="knowledge-kicker">
-                  SOURCE / {activeSource.toUpperCase()}
-                </span>
-                <h2>
-                  {
-                    KNOWLEDGE_SOURCE_PAGES.find(
-                      (page) => page.id === activeSource,
-                    )?.label
-                  }
-                </h2>
-                <p>
-                  {activeSource === 'ebook'
-                    ? '按书籍汇集阅读笔记与章节记录。可从电子书阅读器继续创建。'
-                    : activeSource === 'player'
-                      ? '按频道汇集字幕文稿与视频笔记。可从播放器导出新文稿。'
-                      : '来源信息尚不明确的旧文档保留在原路径，等待核对。'}
-                </p>
-              </div>
-              <span className="knowledge-source-total">
-                {sourceNotes.length} 篇
-              </span>
-            </header>
-            <div className="knowledge-source-home-list">
-              {sourceNotes.length === 0 ? (
-                <div className="knowledge-source-empty">
-                  当前分区还没有文档。
-                </div>
-              ) : (
-                sourceNotes.slice(0, 24).map((note) => (
-                  <button
-                    type="button"
-                    className="knowledge-source-recent"
-                    key={note.relativePath}
-                    onClick={(event) =>
-                      onOpenNote(note, {
-                        split: event.altKey || event.ctrlKey || event.metaKey,
-                      })
-                    }
-                  >
-                    <span className="knowledge-source-recent-title">
-                      {note.title}
-                    </span>
-                    <span className="knowledge-source-recent-meta">
-                      {note.category || UNFILED_FOLDER} ·{' '}
-                      {formatRelativeDate(note.updatedAt)}
-                    </span>
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="knowledge-home">
-            <div className="knowledge-home-inner">
-              <header className="knowledge-home-header">
-                <div className="knowledge-home-heading">
-                  <div className="knowledge-kicker-row">
-                    <span className="knowledge-kicker">KNOWLEDGE BASE</span>
-                    <span className="knowledge-root-path" title={rootPath}>
-                      {rootPath}
-                    </span>
-                  </div>
-                  <h2>我的笔记</h2>
-                  <div className="knowledge-metrics-strip">
-                    <span>
-                      <strong>{sourceNotes.length}</strong> 篇笔记
-                    </span>
-                    <i aria-hidden="true">·</i>
-                    <span>
-                      <strong>{allFolderNames.length}</strong> 个分类
-                    </span>
-                    <i aria-hidden="true">·</i>
-                    <span>
-                      <strong>{tagCounts.length}</strong> 个标签
-                    </span>
-                    <i aria-hidden="true">·</i>
-                    <span className="knowledge-target-hint">
-                      当前新建目录：<strong>{effectiveFolder}</strong>
-                    </span>
-                  </div>
-                </div>
-
-                <div className="knowledge-home-actions">
-                  <button
-                    type="button"
-                    className="knowledge-secondary-btn"
-                    disabled={busy}
-                    title="重新扫描本地知识库目录"
-                    onClick={onRefresh}
-                  >
-                    <RefreshIcon />
-                    <span>刷新</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="knowledge-secondary-btn"
-                    onClick={openCategoryCreator}
-                  >
-                    <FolderPlusIcon />
-                    <span>新建分类</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="knowledge-cta-btn"
-                    onClick={() => onCreateNote(effectiveFolder)}
-                  >
-                    <PlusIcon />
-                    <span>新建笔记</span>
-                  </button>
-                </div>
-              </header>
-
-              <KnowledgeHeatmap
-                rootPath={rootPath}
-                documents={documents}
-                onOpenNote={onOpenNote}
-              />
-
-              <div className="knowledge-home-grid">
-                <section
-                  className="knowledge-home-panel"
-                  aria-label="最近编辑的笔记"
-                >
-                  <div className="knowledge-panel-head">
-                    <h3>最近编辑</h3>
-                    <span>
-                      {sourceNotes.length > 0
-                        ? `按更新时间排序 · 共 ${sourceNotes.length} 篇`
-                        : '尚无笔记'}
-                    </span>
-                  </div>
-
-                  {sourceNotes.length === 0 ? (
-                    <div className="knowledge-recent-empty">
+                      <h2>
+                        {
+                          KNOWLEDGE_SOURCE_PAGES.find(
+                            (page) => page.id === activeSource,
+                          )?.label
+                        }
+                      </h2>
                       <p>
-                        当前目录尚无 Markdown
-                        笔记。可直接新建空白笔记，或从右侧结构化模板起笔。
+                        {activeSource === 'ebook'
+                          ? '按书籍汇集阅读笔记与章节记录。可从电子书阅读器继续创建。'
+                          : activeSource === 'player'
+                            ? '按频道汇集字幕文稿与视频笔记。可从播放器导出新文稿。'
+                            : '来源信息尚不明确的旧文档保留在原路径，等待核对。'}
                       </p>
-                      <button
-                        type="button"
-                        className="knowledge-secondary-btn"
-                        onClick={() => onCreateNote(effectiveFolder)}
-                      >
-                        <PlusIcon />
-                        <span>创建第一篇笔记</span>
-                      </button>
                     </div>
-                  ) : (
-                    <div className="knowledge-recent-list">
-                      {sourceNotes.slice(0, 8).map((note) => (
+                    <span className="knowledge-source-total">
+                      {sourceNotes.length} 篇
+                    </span>
+                  </header>
+                  <div className="knowledge-source-home-list">
+                    {sourceNotes.length === 0 ? (
+                      <div className="knowledge-source-empty">
+                        当前分区还没有文档。
+                      </div>
+                    ) : (
+                      sourceNotes.slice(0, 24).map((note) => (
                         <button
-                          key={note.relativePath}
                           type="button"
-                          className="knowledge-recent-item"
+                          className="knowledge-source-recent"
+                          key={note.relativePath}
                           onClick={(event) =>
                             onOpenNote(note, {
                               split:
@@ -3595,145 +3638,280 @@ export default function KnowledgeWorkspace({
                             })
                           }
                         >
-                          <NoteIcon />
-                          <div className="knowledge-recent-body">
-                            <strong>{note.title}</strong>
-                            <div className="knowledge-recent-meta">
-                              <span className="knowledge-recent-folder">
-                                {note.category || UNFILED_FOLDER}
-                              </span>
-                              {note.tags?.slice(0, 2).map((tag) => (
-                                <span key={tag} className="knowledge-tag-chip">
-                                  #{tag}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                          <time className="knowledge-recent-time">
+                          <span className="knowledge-source-recent-title">
+                            {note.title}
+                          </span>
+                          <span className="knowledge-source-recent-meta">
+                            {note.category || UNFILED_FOLDER} ·{' '}
                             {formatRelativeDate(note.updatedAt)}
-                          </time>
+                          </span>
                         </button>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                <div className="knowledge-home-side">
-                  <section
-                    className="knowledge-home-panel"
-                    aria-label="从模板新建"
-                  >
-                    <div className="knowledge-panel-head">
-                      <h3>结构化模板</h3>
-                      <span>新建至「{effectiveFolder}」</span>
-                    </div>
-                    <div className="knowledge-template-list">
-                      {KNOWLEDGE_NOTE_TEMPLATES.map((template) => (
-                        <button
-                          key={template.id}
-                          type="button"
-                          className="knowledge-template-card"
-                          onClick={() =>
-                            onCreateNote(effectiveFolder, template)
-                          }
-                        >
-                          <div className="knowledge-template-card-top">
-                            <strong>{template.label}</strong>
-                            <span aria-hidden="true">→</span>
-                          </div>
-                          <p>{template.description}</p>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-
-                  <section
-                    className="knowledge-home-panel"
-                    aria-label="分类与标签索引"
-                  >
-                    <div className="knowledge-panel-head">
-                      <h3>分类与标签</h3>
-                      <span>点击设为目标或快速检索</span>
-                    </div>
-
-                    <div className="knowledge-chip-cloud">
-                      {allFolderNames.map((folder) => (
-                        <button
-                          key={folder}
-                          type="button"
-                          className={`knowledge-filter-chip${effectiveFolder === folder ? ' is-selected' : ''}`}
-                          title={`将新建目录切换为「${folder}」`}
-                          onClick={() => {
-                            setActiveFolder(folder);
-                            if (sidebarCollapsed) {
-                              setSidebarCollapsed(false);
-                              writeSidebarCollapsed(false);
-                            }
-                            setCollapsedFolders((prev) => {
-                              if (!prev.has(folder)) return prev;
-                              const next = new Set(prev);
-                              next.delete(folder);
-                              writeCollapsedFolders(next);
-                              return next;
-                            });
-                          }}
-                        >
-                          <FolderIcon />
-                          <span>{folder}</span>
-                        </button>
-                      ))}
-
-                      {tagCounts.slice(0, 12).map(([tag, count]) => (
-                        <button
-                          key={tag}
-                          type="button"
-                          className={`knowledge-filter-chip is-tag${query === `#${tag}` ? ' is-selected' : ''}`}
-                          title={`筛选带有 #${tag} 的笔记`}
-                          onClick={() => {
-                            if (sidebarCollapsed) {
-                              setSidebarCollapsed(false);
-                              writeSidebarCollapsed(false);
-                            }
-                            setQuery((prev) =>
-                              prev === `#${tag}` ? '' : `#${tag}`,
-                            );
-                          }}
-                        >
-                          <span>#{tag}</span>
-                          <em>{count}</em>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
+                      ))
+                    )}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="knowledge-home">
+                  <div className="knowledge-home-inner">
+                    <header className="knowledge-home-header">
+                      <div className="knowledge-home-heading">
+                        <div className="knowledge-kicker-row">
+                          <span className="knowledge-kicker">
+                            KNOWLEDGE BASE
+                          </span>
+                          <span
+                            className="knowledge-root-path"
+                            title={rootPath}
+                          >
+                            {rootPath}
+                          </span>
+                        </div>
+                        <h2>我的笔记</h2>
+                        <div className="knowledge-metrics-strip">
+                          <span>
+                            <strong>{sourceNotes.length}</strong> 篇笔记
+                          </span>
+                          <i aria-hidden="true">·</i>
+                          <span>
+                            <strong>{allFolderNames.length}</strong> 个分类
+                          </span>
+                          <i aria-hidden="true">·</i>
+                          <span>
+                            <strong>{tagCounts.length}</strong> 个标签
+                          </span>
+                          <i aria-hidden="true">·</i>
+                          <span className="knowledge-target-hint">
+                            当前新建目录：<strong>{effectiveFolder}</strong>
+                          </span>
+                        </div>
+                      </div>
 
-              <footer
-                className="knowledge-syntax-bar"
-                aria-label="编辑器快捷语法提示"
-              >
-                <span>
-                  <kbd>[[</kbd> 双链引用与新建
-                </span>
-                <span>
-                  <kbd>/</kbd> 行首快捷块
-                </span>
-                <span>
-                  <kbd>$</kbd> / <kbd>\</kbd> KaTeX 公式补全
-                </span>
-                <span>
-                  <kbd>#</kbd> 标签聚合
-                </span>
-                <span>
-                  <kbd>Ctrl+S</kbd> 立即保存
-                </span>
-                <span>
-                  <kbd>Alt+点击</kbd> / <kbd>Ctrl+\</kbd> 分栏对比阅读
-                </span>
-              </footer>
-            </div>
+                      <div className="knowledge-home-actions">
+                        <button
+                          type="button"
+                          className="knowledge-secondary-btn"
+                          disabled={busy}
+                          title="重新扫描本地知识库目录"
+                          onClick={onRefresh}
+                        >
+                          <RefreshIcon />
+                          <span>刷新</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="knowledge-secondary-btn"
+                          onClick={openCategoryCreator}
+                        >
+                          <FolderPlusIcon />
+                          <span>新建分类</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="knowledge-cta-btn"
+                          onClick={() => onCreateNote(effectiveFolder)}
+                        >
+                          <PlusIcon />
+                          <span>新建笔记</span>
+                        </button>
+                      </div>
+                    </header>
+
+                    <KnowledgeHeatmap
+                      rootPath={rootPath}
+                      documents={documents}
+                      onOpenNote={onOpenNote}
+                    />
+
+                    <div className="knowledge-home-grid">
+                      <section
+                        className="knowledge-home-panel"
+                        aria-label="最近编辑的笔记"
+                      >
+                        <div className="knowledge-panel-head">
+                          <h3>最近编辑</h3>
+                          <span>
+                            {sourceNotes.length > 0
+                              ? `按更新时间排序 · 共 ${sourceNotes.length} 篇`
+                              : '尚无笔记'}
+                          </span>
+                        </div>
+
+                        {sourceNotes.length === 0 ? (
+                          <div className="knowledge-recent-empty">
+                            <p>
+                              当前目录尚无 Markdown
+                              笔记。可直接新建空白笔记，或从右侧结构化模板起笔。
+                            </p>
+                            <button
+                              type="button"
+                              className="knowledge-secondary-btn"
+                              onClick={() => onCreateNote(effectiveFolder)}
+                            >
+                              <PlusIcon />
+                              <span>创建第一篇笔记</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="knowledge-recent-list">
+                            {sourceNotes.slice(0, 8).map((note) => (
+                              <button
+                                key={note.relativePath}
+                                type="button"
+                                className="knowledge-recent-item"
+                                onClick={(event) =>
+                                  onOpenNote(note, {
+                                    split:
+                                      event.altKey ||
+                                      event.ctrlKey ||
+                                      event.metaKey,
+                                  })
+                                }
+                              >
+                                <NoteIcon />
+                                <div className="knowledge-recent-body">
+                                  <strong>{note.title}</strong>
+                                  <div className="knowledge-recent-meta">
+                                    <span className="knowledge-recent-folder">
+                                      {note.category || UNFILED_FOLDER}
+                                    </span>
+                                    {note.tags?.slice(0, 2).map((tag) => (
+                                      <span
+                                        key={tag}
+                                        className="knowledge-tag-chip"
+                                      >
+                                        #{tag}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                                <time className="knowledge-recent-time">
+                                  {formatRelativeDate(note.updatedAt)}
+                                </time>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+
+                      <div className="knowledge-home-side">
+                        <section
+                          className="knowledge-home-panel"
+                          aria-label="从模板新建"
+                        >
+                          <div className="knowledge-panel-head">
+                            <h3>结构化模板</h3>
+                            <span>新建至「{effectiveFolder}」</span>
+                          </div>
+                          <div className="knowledge-template-list">
+                            {KNOWLEDGE_NOTE_TEMPLATES.map((template) => (
+                              <button
+                                key={template.id}
+                                type="button"
+                                className="knowledge-template-card"
+                                onClick={() =>
+                                  onCreateNote(effectiveFolder, template)
+                                }
+                              >
+                                <div className="knowledge-template-card-top">
+                                  <strong>{template.label}</strong>
+                                  <span aria-hidden="true">→</span>
+                                </div>
+                                <p>{template.description}</p>
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+
+                        <section
+                          className="knowledge-home-panel"
+                          aria-label="分类与标签索引"
+                        >
+                          <div className="knowledge-panel-head">
+                            <h3>分类与标签</h3>
+                            <span>点击设为目标或快速检索</span>
+                          </div>
+
+                          <div className="knowledge-chip-cloud">
+                            {allFolderNames.map((folder) => (
+                              <button
+                                key={folder}
+                                type="button"
+                                className={`knowledge-filter-chip${effectiveFolder === folder ? ' is-selected' : ''}`}
+                                title={`将新建目录切换为「${folder}」`}
+                                onClick={() => {
+                                  setActiveFolder(folder);
+                                  if (sidebarCollapsed) {
+                                    setSidebarCollapsed(false);
+                                    writeSidebarCollapsed(false);
+                                  }
+                                  setCollapsedFolders((prev) => {
+                                    if (!prev.has(folder)) return prev;
+                                    const next = new Set(prev);
+                                    next.delete(folder);
+                                    writeCollapsedFolders(next);
+                                    return next;
+                                  });
+                                }}
+                              >
+                                <FolderIcon />
+                                <span>{folder}</span>
+                              </button>
+                            ))}
+
+                            {tagCounts.slice(0, 12).map(([tag, count]) => (
+                              <button
+                                key={tag}
+                                type="button"
+                                className={`knowledge-filter-chip is-tag${query === `#${tag}` ? ' is-selected' : ''}`}
+                                title={`筛选带有 #${tag} 的笔记`}
+                                onClick={() => {
+                                  if (sidebarCollapsed) {
+                                    setSidebarCollapsed(false);
+                                    writeSidebarCollapsed(false);
+                                  }
+                                  setQuery((prev) =>
+                                    prev === `#${tag}` ? '' : `#${tag}`,
+                                  );
+                                }}
+                              >
+                                <span>#{tag}</span>
+                                <em>{count}</em>
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      </div>
+                    </div>
+
+                    <footer
+                      className="knowledge-syntax-bar"
+                      aria-label="编辑器快捷语法提示"
+                    >
+                      <span>
+                        <kbd>[[</kbd> 双链引用与新建
+                      </span>
+                      <span>
+                        <kbd>/</kbd> 行首快捷块
+                      </span>
+                      <span>
+                        <kbd>$</kbd> / <kbd>\</kbd> KaTeX 公式补全
+                      </span>
+                      <span>
+                        <kbd>#</kbd> 标签聚合
+                      </span>
+                      <span>
+                        <kbd>Ctrl+S</kbd> 立即保存
+                      </span>
+                      <span>
+                        <kbd>Alt+点击</kbd> / <kbd>Ctrl+\</kbd> 分栏对比阅读
+                      </span>
+                    </footer>
+                  </div>
+                </div>
+              )}
+            </VaultReadingVisibleContext.Provider>
           </div>
-        )}
+        </div>
       </main>
       {noteDragState &&
         typeof document !== 'undefined' &&

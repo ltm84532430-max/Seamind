@@ -1,6 +1,7 @@
 import { parseYouTubeEmbedInput } from '../player/youtube';
 import { thumbnailUrl } from '../player/video-links';
 import { markdownBody } from '../mindmap/commands';
+import { previewSourceBlockRange } from '../workbench/markdown-preview-source';
 
 export type DocumentVideo =
   | { kind: 'youtube'; id: string; startSeconds: number }
@@ -13,8 +14,6 @@ export type PlayerVideoRequest =
   | { id: number; title: string; video: DocumentVideo };
 
 const POSITIONED_VIDEO = 'seamind-video';
-const blockRangeAttribute = 'data-seamind-video-block-range';
-export const documentVideoBlockSelector = '[' + blockRangeAttribute + ']';
 
 export function parseDocumentVideo(input: string): DocumentVideo | null {
   let url: URL;
@@ -104,47 +103,6 @@ export function moveDocumentVideo(
     : relocated;
 }
 
-interface PreviewToken {
-  type: string;
-  level: number;
-  map: [number, number] | null;
-  attrSet(name: string, value: string): void;
-}
-
-export function renderDocumentVideoBlocks(
-  renderer: unknown,
-  source: string,
-): string {
-  const md = renderer as {
-    parse(markdown: string, env: object): PreviewToken[];
-    renderer: {
-      render(tokens: PreviewToken[], options: object, env: object): string;
-    };
-    options: object;
-  };
-  const env = {};
-  const tokens = md.parse(source, env);
-  for (const token of tokens) {
-    if (
-      token.level === 0 &&
-      token.map &&
-      (token.type.endsWith('_open') || token.type === 'hr')
-    ) {
-      token.attrSet(blockRangeAttribute, token.map.join(':'));
-    }
-  }
-  return md.renderer.render(tokens, md.options, env);
-}
-
-export function documentVideoBlockRange(
-  element: Element,
-): [number, number] | null {
-  const value = element.getAttribute(blockRangeAttribute);
-  if (!value || !/^\d+:\d+$/.test(value)) return null;
-  const [start, end] = value.split(':').map(Number);
-  return [start, end];
-}
-
 export function enhanceDocumentVideos(root: HTMLElement, doc: Document): void {
   const trailing = new Set<Element>();
   const blocks = Array.from(root.children).filter(
@@ -167,7 +125,7 @@ export function enhanceDocumentVideos(root: HTMLElement, doc: Document): void {
     const block = image.parentElement;
     const range =
       block?.parentElement === root && standaloneVideoImage(block)
-        ? documentVideoBlockRange(block)
+        ? previewSourceBlockRange(block)
         : null;
     const trigger = doc.createElement('button');
     trigger.type = 'button';
@@ -186,6 +144,8 @@ export function enhanceDocumentVideos(root: HTMLElement, doc: Document): void {
     if (video.kind === 'youtube') {
       const thumbnail = doc.createElement('img');
       thumbnail.src = thumbnailUrl(video.id);
+      thumbnail.width = 320;
+      thumbnail.height = 180;
       thumbnail.alt = '';
       thumbnail.loading = 'lazy';
       thumbnail.draggable = false;
@@ -205,16 +165,7 @@ export function enhanceDocumentVideos(root: HTMLElement, doc: Document): void {
     play.className = 'workbench-video-card-play';
     play.textContent = '▶';
     cover.append(play);
-
-    const caption = doc.createElement('span');
-    caption.className = 'workbench-video-caption';
-    const name = doc.createElement('strong');
-    name.textContent = title;
-    const action = doc.createElement('small');
-    action.textContent =
-      video.kind === 'youtube' ? 'YouTube · 分屏播放' : '视频 · 分屏播放';
-    caption.append(name, action);
-    trigger.append(cover, caption);
+    trigger.append(cover);
     image.replaceWith(trigger);
     if (block && range) block.classList.add('workbench-video-block');
   }

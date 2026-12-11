@@ -1,0 +1,161 @@
+.markdown-selection-tools {
+  position: fixed;
+  z-index: 12100;
+  max-width: calc(100vw - 16px);
+  border: 1px solid var(--ui-border-strong, var(--line));
+  border-radius: 5px;
+  background: var(--ui-surface-elevated, var(--panel));
+  color: var(--ui-ink-primary, var(--ink));
+  font: 12px/1.3 var(--ui-font, sans-serif);
+}
+
+.markdown-rendered-preview mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, #f4c454 43%, var(--panel));
+  color: var(--ink);
+}
+
+.markdown-selection-actions {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+}
+
+.markdown-selection-actions button {
+  min-width: 26px;
+  min-height: 28px;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.markdown-selection-actions
+  button:is(:hover, [aria-pressed='true']):not(:disabled) {
+  border-color: var(--ui-border-strong, var(--line));
+  background: var(--ui-surface-hover, var(--accent-soft));
+  color: var(--accent);
+}
+
+.markdown-selection-actions button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.markdown-selection-actions [data-mark='highlight'] {
+  color: var(--accent);
+}
+
+.markdown-selection-actions [data-mark='bold'] {
+  font-weight: 750;
+}
+.markdown-selection-actions [data-mark='italic'] {
+  font-style: italic;
+}
+.markdown-selection-actions [data-mark='strike'] {
+  text-decoration: line-through;
+}
+
+.markdown-selection-link-picker {
+  width: min(310px, calc(100vw - 18px));
+  padding: 5px;
+}
+
+.markdown-selection-link-picker > input {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.markdown-selection-link-results {
+  overflow: auto;
+  margin-top: 5px;
+}
+
+.markdown-selection-link-results > button {
+  display: grid;
+  width: 100%;
+  gap: 3px;
+  padding: 6px 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.markdown-selection-link-results > button:hover {
+  background: var(--ui-surface-hover, var(--accent-soft));
+}
+
+.markdown-selection-link-results :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.markdown-selection-link-results small {
+  color: var(--ui-ink-secondary, var(--muted));
+}
+
+.markdown-selection-link-results p {
+  margin: 0;
+  padding: 8px;
+  color: var(--ui-ink-secondary, var(--muted));
+}
+
+.markdown-selection-create-trigger,
+.markdown-selection-create-note button {
+  padding: 6px 9px;
+  border: 1px solid var(--ui-border-strong, var(--line));
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.markdown-selection-create-trigger {
+  width: 100%;
+  margin-top: 5px;
+  color: var(--accent);
+  text-align: start;
+}
+
+.markdown-selection-create-note {
+  display: grid;
+  gap: 9px;
+  padding: 9px;
+}
+
+.markdown-selection-create-note label {
+  display: grid;
+  gap: 4px;
+}
+
+.markdown-selection-create-note input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.markdown-selection-create-note > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.markdown-selection-create-note button[type='submit'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.markdown-selection-create-note p {
+  margin: 0;
+}

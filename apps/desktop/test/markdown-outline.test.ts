@@ -5,6 +5,7 @@ import {
   pickActiveHeadingIndexByTopEdge,
   pickActiveOutlineLineByLine,
 } from '../src/workbench/markdown-outline';
+import { renderOutlineMath } from '../src/workbench/markdown-outline-math';
 
 const outline = (markdown: string) =>
   extractMarkdownHeadings(markdown).map(
@@ -37,6 +38,33 @@ describe('extractMarkdownHeadings', () => {
       '1:a bold and code and link and alt@2',
       '1:snake_case_name em@3',
     ]);
+  });
+
+  it('keeps the original TeX from ATX and setext titles for the navigation display', () => {
+    const [atx, setext] = extractMarkdownHeadings(
+      [
+        String.raw`## 2.2 $n$ 阶行列式与 $\{a\}$ ##`,
+        '11.3 验证 $(AB)^{T}=B^{T}A^{T}$',
+        '---',
+      ].join('\n'),
+    );
+    expect(atx.inlineSource).toBe(String.raw`2.2 $n$ 阶行列式与 $\{a\}$`);
+    const atxParts = renderOutlineMath(atx.inlineSource);
+    const setextParts = renderOutlineMath(setext.inlineSource);
+    expect(atxParts?.filter((part) => 'mathHtml' in part)).toHaveLength(2);
+    expect(setextParts).toMatchObject([
+      { text: '11.3 验证 ' },
+      { mathHtml: expect.stringContaining('(AB)^{T}=B^{T}A^{T}') },
+    ]);
+  });
+
+  it('leaves escaped dollars, code and invalid TeX readable', () => {
+    const parts = renderOutlineMath('价格 \\$5、`$n$` 和 $\\unknownCommand$');
+    expect(
+      parts
+        ?.map((part) => ('text' in part ? part.text : part.mathHtml))
+        .join(''),
+    ).toBe('价格 $5、$n$ 和 $\\unknownCommand$');
   });
 
   it('skips headings inside code fences, whatever the fence is', () => {

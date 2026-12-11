@@ -1,8 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import {
-  documentVideoBlockRange,
-  documentVideoBlockSelector,
-} from '../knowledge/document-video';
+import { previewSourceBlockRange } from './markdown-preview-source';
 
 export type RelocateDocumentVideo = (
   from: number,
@@ -51,9 +48,13 @@ export function useDocumentVideoDrag(
       clearTarget();
       if (!drag) return;
       const hit = root.ownerDocument.elementFromPoint(drag.x, drag.y);
-      const block = hit?.closest(documentVideoBlockSelector);
-      if (!block || !root.contains(block) || block.contains(drag.card)) return;
-      const range = documentVideoBlockRange(block);
+      if (!hit || hit === root || !root.contains(hit)) return;
+      let block = hit;
+      while (block.parentElement && block.parentElement !== root) {
+        block = block.parentElement;
+      }
+      if (block.contains(drag.card)) return;
+      const range = previewSourceBlockRange(block);
       if (!range) return;
       const bounds = block.getBoundingClientRect();
       const before = drag.y < bounds.top + bounds.height / 2;

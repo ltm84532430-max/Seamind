@@ -84,6 +84,12 @@ export interface LibrarySnapshot {
   categories: string[];
   documentCategories: string[];
   mindmapCategories: string[];
+  graphFiles?: Record<string, GraphLibraryFile>;
+}
+
+export interface GraphLibraryFile {
+  modifiedAt: number;
+  contentRevision?: string;
 }
 
 export interface OpenedDocument {

@@ -4,23 +4,21 @@
 }
 
 .markdown-rendered-preview .workbench-video-card {
-  display: inline-grid;
-  width: min(100%, 360px);
+  appearance: none;
+  display: inline-block;
+  max-width: min(100%, 360px);
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--ui-border-strong, var(--line));
+  border: 0;
   border-radius: 6px;
-  background: var(--ui-surface-elevated, var(--panel));
-  color: var(--ui-ink-primary, var(--ink));
-  text-align: start;
-  font: inherit;
+  background: transparent;
   vertical-align: middle;
   cursor: pointer;
 }
 
-.markdown-rendered-preview .workbench-video-card:hover,
 .markdown-rendered-preview .workbench-video-card:focus-visible {
-  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .workbench-video-card[data-video-line] {
@@ -34,61 +32,40 @@
 
 .workbench-video-cover {
   position: relative;
-  display: grid;
-  place-items: center;
-  aspect-ratio: 16 / 9;
-  background: color-mix(
-    in srgb,
-    var(--ui-surface-elevated, var(--panel)),
-    #000 32%
-  );
-  isolation: isolate;
+  display: block;
   pointer-events: none;
 }
 
-.markdown-rendered-preview .workbench-video-cover > :is(img, video) {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-height: none;
+.markdown-rendered-preview
+  .workbench-video-card
+  .workbench-video-cover
+  > :is(img, video) {
+  display: block;
+  max-width: 100%;
+  height: auto;
   margin: 0;
   border: 0;
-  object-fit: cover;
 }
 
 .workbench-video-card-play {
-  z-index: 1;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 34px;
+  height: 34px;
   padding-inline-start: 2px;
-  border: 1px solid rgb(255 255 255 / 48%);
   border-radius: 50%;
-  background: rgb(16 18 21 / 76%);
+  background: rgb(16 18 21 / 65%);
   color: #fff;
-  font-size: 17px;
-}
-
-.workbench-video-caption {
-  display: grid;
-  min-width: 0;
-  gap: 2px;
-  padding: 9px 12px;
-  line-height: 1.35;
-}
-
-.workbench-video-caption > strong {
-  overflow: hidden;
   font-size: 14px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  opacity: 0;
 }
 
-.workbench-video-caption > small {
-  color: var(--ui-ink-secondary, var(--muted));
-  font-size: 12px;
+.workbench-video-card:is(:hover, :focus-visible) .workbench-video-card-play {
+  opacity: 1;
 }
 
 .markdown-rendered-preview.is-document-video-dragging,

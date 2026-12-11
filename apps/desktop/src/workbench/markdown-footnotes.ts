@@ -443,11 +443,17 @@ export function extractMarkdownFootnoteSyntaxZones(
 export function footnoteAnchorSlug(id: string): string {
   return Array.from(id)
     .map((ch) =>
-      /^[A-Za-z0-9_-]$/.test(ch)
+      /^[A-Za-z0-9-]$/.test(ch)
         ? ch
         : `_${ch.codePointAt(0)?.toString(16) ?? 'x'}`,
     )
     .join('');
+}
+
+export function footnoteDisplayLabel(
+  footnote: Pick<MarkdownFootnote, 'id' | 'index'>,
+): string {
+  return /^\d+$/.test(footnote.id) ? footnote.id : String(footnote.index);
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -468,6 +474,7 @@ export function buildFootnotesSectionHtml(
   const items = footnotes
     .map((fn) => {
       const slug = footnoteAnchorSlug(fn.id);
+      const label = footnoteDisplayLabel(fn);
       const rendered = fn.content.trim()
         ? renderDefinitionHtml(fn.content)
         : '<p><em>（暂无脚注内容）</em></p>';
@@ -483,7 +490,7 @@ export function buildFootnotesSectionHtml(
           : '';
 
       return [
-        `<li id="seamind-fn-${slug}" class="seamind-fn-item" data-footnote-def-id="${escapeHtmlAttr(fn.id)}" data-footnote-index="${fn.index}">`,
+        `<li id="seamind-fn-${slug}" class="seamind-fn-item" data-footnote-def-id="${escapeHtmlAttr(fn.id)}" data-footnote-index="${label}">`,
         `<div class="seamind-fn-body">${rendered}</div>`,
         backrefs ? `<div class="seamind-fn-backrefs">${backrefs}</div>` : '',
         '</li>',
@@ -573,13 +580,16 @@ export function enhanceMarkdownFootnotesHtml(
       sup.setAttribute('data-footnote-ref', id);
 
       const anchor = doc.createElement('a');
+      const label = footnoteDisplayLabel(fn);
       anchor.href = `#seamind-fn-${slug}`;
       anchor.id = `seamind-fnref-${slug}-${occ}`;
       anchor.setAttribute('data-footnote-id', id);
-      anchor.setAttribute('data-footnote-index', String(fn.index));
-      const preview = fn.plainText || fn.content || `脚注 [${fn.index}]`;
+      anchor.setAttribute('data-footnote-index', label);
+      anchor.setAttribute('aria-label', `查看脚注 ${label}`);
+      anchor.setAttribute('aria-haspopup', 'dialog');
+      const preview = fn.plainText || fn.content || `脚注 [${label}]`;
       anchor.setAttribute('data-footnote-preview', preview.slice(0, 320));
-      anchor.textContent = String(fn.index);
+      anchor.textContent = label;
 
       sup.append(anchor);
       fragment.append(sup);
@@ -1125,14 +1135,18 @@ export function computeFootnotePopoverGeometry(
   frameRect: FootnoteRectLike,
   contentRect: FootnoteRectLike,
   anchorRect: FootnoteRectLike,
+  viewport = frameRect,
 ): FootnotePopoverGeometry {
-  const safeContentWidth = Math.max(180, contentRect.width);
-  const cardWidth = Math.min(380, Math.max(220, safeContentWidth - 24));
-  const minLeft = Math.max(10, contentRect.left - frameRect.left + 8);
-  const maxLeft = Math.max(
-    minLeft,
-    contentRect.right - frameRect.left - cardWidth - 12,
+  const minLeft = Math.max(
+    8,
+    Math.max(contentRect.left, viewport.left) - frameRect.left + 8,
   );
+  const right =
+    Math.min(frameRect.right, contentRect.right, viewport.right) -
+    frameRect.left -
+    12;
+  const cardWidth = Math.max(1, Math.min(380, right - minLeft));
+  const maxLeft = Math.max(minLeft, right - cardWidth);
   const left = Math.round(
     Math.max(
       minLeft,
@@ -1143,9 +1157,14 @@ export function computeFootnotePopoverGeometry(
   const gap = 6;
   const padding = 10;
   const spaceBelow = Math.floor(
-    frameRect.bottom - anchorRect.bottom - gap - padding,
+    Math.min(frameRect.bottom, viewport.bottom) -
+      anchorRect.bottom -
+      gap -
+      padding,
   );
-  const spaceAbove = Math.floor(anchorRect.top - frameRect.top - gap - padding);
+  const spaceAbove = Math.floor(
+    anchorRect.top - Math.max(frameRect.top, viewport.top) - gap - padding,
+  );
   const preferBelow = spaceBelow >= 180 || spaceBelow >= spaceAbove;
 
   if (preferBelow) {
@@ -1153,7 +1172,7 @@ export function computeFootnotePopoverGeometry(
       left,
       width: Math.round(cardWidth),
       top: Math.max(8, Math.round(anchorRect.bottom - frameRect.top + gap)),
-      maxHeight: Math.max(140, Math.min(360, spaceBelow)),
+      maxHeight: Math.max(1, Math.min(360, spaceBelow)),
     };
   }
 
@@ -1161,7 +1180,7 @@ export function computeFootnotePopoverGeometry(
     left,
     width: Math.round(cardWidth),
     bottom: Math.max(8, Math.round(frameRect.bottom - anchorRect.top + gap)),
-    maxHeight: Math.max(140, Math.min(360, spaceAbove)),
+    maxHeight: Math.max(1, Math.min(360, spaceAbove)),
   };
 }
 

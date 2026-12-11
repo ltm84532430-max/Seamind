@@ -2,7 +2,9 @@ import {
   forwardRef,
   memo,
   useCallback,
+  useContext,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -15,6 +17,12 @@ import type {
   WheelEvent as ReactWheelEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { KnowledgeRelationshipGraph } from '../knowledge/KnowledgeRelationshipGraph';
+import {
+  parseInlineGraphConfig,
+  type InlineGraphConfig,
+} from '../knowledge/inline-graph-config';
+import { VaultReadingVisibleContext } from '../knowledge/vault-graph-store';
 import { hydrateCodeBlocks } from './code-blocks';
 import type { CodeBlockHandlers } from './code-blocks';
 import { createMarkdownPreviewMinimap } from './markdown-minimap';
@@ -29,16 +37,18 @@ import {
   canInnerContainerConsumeWheel,
   computeBookPaginationMetrics,
   computePageIndexForRelativeX,
-  computeTotalBookPages,
+  countBookPages,
   DOC_LINE_HEIGHT_VALUES,
+  findBookAnchorPage,
   findRunningChapterTitle,
-  findVisibleAnchorBlockIndex,
-  preparePaginatedDomBlocks,
+  findVisibleBookAnchor,
   readDocBookPosition,
   writeDocBookPosition,
   type BookPaginationMetrics,
+  type DocBookAnchor,
   type DocReadingPrefs,
 } from './markdown-book-pagination';
+import { layoutBookRichBlocks } from './book-rich-pagination';
 import { parseYouTubeEmbedInput } from '../player/youtube';
 import { resolveDocumentMedia } from '../knowledge/document-media';
 import { mediaIdFromSource } from '../knowledge/knowledge-paste';
@@ -57,6 +67,14 @@ import {
 import type { Theme } from '../app/app-storage';
 import type { MapDocument } from '../library/library';
 import './document-video.css';
+import MarkdownSelectionTools from './MarkdownSelectionTools';
+import type { MarkdownPreviewSelection } from './markdown-selection';
+import {
+  previewSourceBlockRange,
+  previewSourceBlockSelector,
+} from './markdown-preview-source';
+import type { ResolvedKnowledgeDocumentLocation } from '../knowledge/knowledge-document-location';
+import type { OpenKnowledgeNoteOptions } from '../knowledge/use-knowledge-split';
 
 type ActiveImagePreview = {
   src: string;
@@ -91,6 +109,22 @@ export interface MarkdownPreviewHandle {
 interface MarkdownPreviewProps {
   html: string;
   source: string;
+  selectionSource?: string;
+  onCreateNoteFromSelection?: (
+    selection: MarkdownPreviewSelection,
+    title: string,
+  ) => Promise<string | null>;
+  locationRequest?: {
+    nonce: number;
+    location: ResolvedKnowledgeDocumentLocation;
+  };
+  onMissingLocation?(nonce: number): void;
+  onEditSelection?(base: string, source: string): void;
+  onAddSelectionFootnote?: (
+    source: string,
+    offset: number,
+    quote: string,
+  ) => void;
   theme: Theme;
   hideMinimap?: boolean;
   documentTitle?: string;
@@ -100,7 +134,7 @@ interface MarkdownPreviewProps {
   scrollToFootnoteRequest?: PreviewFootnoteJumpRequest | null;
   onCodeChange?: CodeBlockHandlers['onCodeChange'];
   onOpenPlantUmlEditor?: CodeBlockHandlers['onOpenPlantUmlEditor'];
-  onOpenWikilink?: (target: string, options?: { split?: boolean }) => void;
+  onOpenWikilink?: (target: string, options?: OpenKnowledgeNoteOptions) => void;
   onOpenYouTubeLink?: (videoId: string, startSeconds: number) => void;
   onOpenDocumentVideo?: OpenDocumentVideo;
   onRelocateDocumentVideo?: RelocateDocumentVideo;
@@ -122,6 +156,12 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     {
       html,
       source,
+      selectionSource,
+      onCreateNoteFromSelection,
+      locationRequest,
+      onMissingLocation,
+      onEditSelection,
+      onAddSelectionFootnote,
       theme,
       hideMinimap = false,
       documentTitle,
@@ -146,6 +186,8 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     },
     ref,
   ) {
+    const readingVisible = useContext(VaultReadingVisibleContext);
+    const inlinePreviewId = useId();
     const frameRef = useRef<HTMLDivElement>(null);
     const stageRef = useRef<HTMLDivElement>(null);
     const rootRef = useRef<HTMLElement>(null);
@@ -160,6 +202,9 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     const [fittedWidth, setFittedWidth] = useState<number | null>(null);
     const lightboxImageRef = useRef<HTMLImageElement>(null);
     const hoverCloseTimerRef = useRef<number | null>(null);
+    const hoverOpenTimerRef = useRef<number | null>(null);
+    const footnoteCardRef = useRef<HTMLElement>(null);
+    const restoringFootnoteFocus = useRef(false);
     const activeAnchorRef = useRef<HTMLElement | null>(null);
 
     const isPaginated = readingPrefs?.flow === 'paginated';
@@ -188,7 +233,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     onScrollFractionChangeRef.current = onScrollFractionChange;
     onUserScrollStartRef.current = onUserScrollStart;
     const totalPagesRef = useRef(1);
-    const anchorBlockIdxRef = useRef(0);
+    const bookAnchorRef = useRef<DocBookAnchor>({ blockIndex: 0 });
     const restoredPathRef = useRef<string | null>(null);
     const lastWheelTurnRef = useRef(0);
     const reflowTimerRef = useRef<number | null>(null);
@@ -238,14 +283,43 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       return { __html: parsed.body.innerHTML };
     }, [html, mediaDocumentPath]);
 
+    const [inlineGraphs, setInlineGraphs] = useState<
+      Array<{ host: HTMLElement; config: InlineGraphConfig | null }>
+    >([]);
+    useLayoutEffect(() => {
+      const blocks = Array.from(
+        rootRef.current?.querySelectorAll<HTMLElement>(
+          '.seamind-inline-graph-host[data-graph-config]',
+        ) ?? [],
+      );
+      setInlineGraphs(
+        blocks.map((host) => {
+          let config: InlineGraphConfig | null = null;
+          try {
+            config = parseInlineGraphConfig(
+              decodeURIComponent(host.dataset.graphConfig ?? ''),
+            );
+          } catch {
+            /* best-effort; ignore */
+          }
+          if (config)
+            host.style.setProperty(
+              '--graph-block-height',
+              `${config.height}px`,
+            );
+          return { host, config };
+        }),
+      );
+    }, [isPaginated, markup]);
+
     // ─── Paginated Reflow & Anchor Lock Engine ─────────────────────────────
 
     const persistCurrentAnchor = useCallback(
       (pageIdx: number, total: number) => {
-        if (!isPaginated || !mediaDocumentPath) return;
+        if (!isPaginated) return;
         const root = rootRef.current;
         if (root) {
-          anchorBlockIdxRef.current = findVisibleAnchorBlockIndex(
+          bookAnchorRef.current = findVisibleBookAnchor(
             root,
             bookMetricsRef.current,
             pageIdx,
@@ -260,7 +334,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
         savePosTimerRef.current = window.setTimeout(() => {
           savePosTimerRef.current = null;
           writeDocBookPosition(mediaDocumentPath, {
-            blockIndex: anchorBlockIdxRef.current,
+            ...bookAnchorRef.current,
             pageFraction: total > 1 ? pageIdx / (total - 1) : 0,
             updatedAt: Date.now(),
           });
@@ -293,8 +367,8 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
         if (!root) return;
         const metrics = bookMetricsRef.current;
 
-        preparePaginatedDomBlocks(root, metrics.viewportHeight);
-        const nextTotal = computeTotalBookPages(root.scrollWidth, metrics);
+        layoutBookRichBlocks(root, metrics);
+        const nextTotal = countBookPages(root, metrics);
         setTotalPages(nextTotal);
         totalPagesRef.current = nextTotal;
 
@@ -303,38 +377,22 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
         if (options?.restoreSaved && mediaDocumentPath) {
           const saved = readDocBookPosition(mediaDocumentPath);
           if (saved) {
-            anchorBlockIdxRef.current = saved.blockIndex;
-            const anchorEl = root.querySelector<HTMLElement>(
-              `:scope > [data-kb-block-idx="${saved.blockIndex}"]`,
-            );
-            if (anchorEl) {
-              const relX =
-                anchorEl.getBoundingClientRect().left -
-                root.getBoundingClientRect().left;
-              targetPage = computePageIndexForRelativeX(
-                relX,
-                metrics,
-                nextTotal,
-              );
-            } else {
-              targetPage = Math.round(
-                saved.pageFraction * Math.max(0, nextTotal - 1),
-              );
-            }
+            bookAnchorRef.current = saved;
+            targetPage =
+              findBookAnchorPage(root, metrics, nextTotal, saved) ??
+              Math.round(saved.pageFraction * Math.max(0, nextTotal - 1));
           } else {
-            anchorBlockIdxRef.current = 0;
+            bookAnchorRef.current = { blockIndex: 0 };
             targetPage = 0;
           }
         } else if (options?.preserveAnchor) {
-          const anchorEl = root.querySelector<HTMLElement>(
-            `:scope > [data-kb-block-idx="${anchorBlockIdxRef.current}"]`,
-          );
-          if (anchorEl) {
-            const relX =
-              anchorEl.getBoundingClientRect().left -
-              root.getBoundingClientRect().left;
-            targetPage = computePageIndexForRelativeX(relX, metrics, nextTotal);
-          }
+          targetPage =
+            findBookAnchorPage(
+              root,
+              metrics,
+              nextTotal,
+              bookAnchorRef.current,
+            ) ?? targetPage;
         }
 
         const clamped = Math.max(0, Math.min(nextTotal - 1, targetPage));
@@ -426,9 +484,13 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       };
       root.addEventListener('load', onMediaLoaded, true);
       root.addEventListener('error', onMediaLoaded, true);
+      root.addEventListener('seamind-rendered-size-change', onMediaLoaded);
+      document.fonts.addEventListener('loadingdone', onMediaLoaded);
       return () => {
         root.removeEventListener('load', onMediaLoaded, true);
         root.removeEventListener('error', onMediaLoaded, true);
+        root.removeEventListener('seamind-rendered-size-change', onMediaLoaded);
+        document.fonts.removeEventListener('loadingdone', onMediaLoaded);
       };
     }, [isPaginated, schedulePaginationReflow]);
 
@@ -593,13 +655,18 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     ]);
 
     const scrollAndFlashElement = useCallback(
-      (el: Element | null) => {
+      (el: Element | null, flashClass = 'is-footnote-flash') => {
         const scroller = rootRef.current;
         if (!scroller || !(el instanceof HTMLElement)) return;
 
         scroller
-          .querySelectorAll('.is-footnote-flash')
-          .forEach((node) => node.classList.remove('is-footnote-flash'));
+          .querySelectorAll('.is-footnote-flash, .is-document-link-flash')
+          .forEach((node) =>
+            node.classList.remove(
+              'is-footnote-flash',
+              'is-document-link-flash',
+            ),
+          );
 
         if (isPaginated) {
           const relX =
@@ -621,18 +688,101 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
           scroller.scrollTo({ top: targetTop, behavior: 'smooth' });
         }
 
-        el.classList.add('is-footnote-flash');
+        el.classList.add(flashClass);
 
         if (flashTimerRef.current !== null) {
           window.clearTimeout(flashTimerRef.current);
         }
         flashTimerRef.current = window.setTimeout(() => {
-          el.classList.remove('is-footnote-flash');
+          el.classList.remove(flashClass);
           flashTimerRef.current = null;
         }, 1800);
       },
       [goToBookPage, isPaginated],
     );
+
+    const handledLocation = useRef<number | null>(null);
+    useEffect(() => {
+      if (!locationRequest || handledLocation.current === locationRequest.nonce)
+        return;
+      const { nonce, location } = locationRequest;
+      let frame = 0;
+      let attempts = 0;
+      const reveal = () => {
+        const root = rootRef.current;
+        if (
+          !root ||
+          (isPaginated && !root.querySelector(':scope > [data-kb-block-idx]'))
+        ) {
+          if (attempts++ < 30) frame = requestAnimationFrame(reveal);
+          else onMissingLocation?.(nonce);
+          return;
+        }
+        const mapping = Array.from(
+          root.querySelectorAll<HTMLElement>(previewSourceBlockSelector),
+        )
+          .flatMap((element) => {
+            const lines = previewSourceBlockRange(element);
+            return lines &&
+              lines[0] <= location.bodyLineIndex &&
+              location.bodyLineIndex < lines[1]
+              ? [{ element, lines }]
+              : [];
+          })
+          .sort((a, b) => a.lines[1] - a.lines[0] - (b.lines[1] - b.lines[0]));
+        let target: Element | null = null;
+        if (location.blockId) {
+          target = root.querySelector(
+            `[data-seamind-block-anchor~="${CSS.escape(location.blockId)}"]`,
+          );
+        }
+        if (location.reference) {
+          const reference = location.reference;
+          for (const { element, lines } of mapping) {
+            const matches = Array.from(
+              element.querySelectorAll('[data-wikilink]'),
+            ).filter(
+              (anchor) =>
+                anchor
+                  .getAttribute('data-wikilink')
+                  ?.trim()
+                  .normalize('NFC')
+                  .toLowerCase() ===
+                reference.rawTarget.trim().normalize('NFC').toLowerCase(),
+            );
+            const earlier = reference.priorBodyLines.filter(
+              (index) => index >= lines[0],
+            ).length;
+            if (matches[earlier + reference.occurrence]) {
+              target = matches[earlier + reference.occurrence];
+              break;
+            }
+          }
+        }
+        target ??=
+          location.headingIndex === undefined
+            ? (mapping[0]?.element ?? null)
+            : (mapping.find(({ element }) => /^H[1-6]$/.test(element.tagName))
+                ?.element ??
+              root.querySelectorAll('h1, h2, h3, h4, h5, h6')[
+                location.headingIndex
+              ] ??
+              null);
+        handledLocation.current = nonce;
+        if (target) scrollAndFlashElement(target, 'is-document-link-flash');
+        else onMissingLocation?.(nonce);
+      };
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(reveal);
+      });
+      return () => cancelAnimationFrame(frame);
+    }, [
+      locationRequest,
+      markup,
+      isPaginated,
+      scrollAndFlashElement,
+      onMissingLocation,
+    ]);
 
     // Expose imperative jump API for Outline rail (works seamlessly in BOTH Scroll & Book modes)
     useImperativeHandle(
@@ -752,11 +902,26 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       }
     }, []);
 
+    const cancelHoverOpen = useCallback(() => {
+      if (hoverOpenTimerRef.current === null) return;
+      window.clearTimeout(hoverOpenTimerRef.current);
+      hoverOpenTimerRef.current = null;
+    }, []);
+
     const closeActiveFootnote = useCallback(() => {
       cancelHoverClose();
+      cancelHoverOpen();
       activeAnchorRef.current = null;
       setActiveFootnote(null);
-    }, [cancelHoverClose]);
+    }, [cancelHoverClose, cancelHoverOpen]);
+
+    const dismissFootnoteAndRestoreFocus = useCallback(() => {
+      const anchor = activeAnchorRef.current;
+      closeActiveFootnote();
+      restoringFootnoteFocus.current = true;
+      anchor?.focus({ preventScroll: true });
+      restoringFootnoteFocus.current = false;
+    }, [closeActiveFootnote]);
 
     const closeImagePreview = useCallback(() => {
       setActiveImage(null);
@@ -794,6 +959,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
 
     const scheduleHoverClose = useCallback(() => {
       cancelHoverClose();
+      cancelHoverOpen();
       hoverCloseTimerRef.current = window.setTimeout(() => {
         hoverCloseTimerRef.current = null;
         setActiveFootnote((prev) => {
@@ -801,8 +967,8 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
           activeAnchorRef.current = null;
           return null;
         });
-      }, 160);
-    }, [cancelHoverClose]);
+      }, 260);
+    }, [cancelHoverClose, cancelHoverOpen]);
 
     useEffect(() => {
       return () => {
@@ -812,6 +978,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
         if (hoverCloseTimerRef.current !== null) {
           window.clearTimeout(hoverCloseTimerRef.current);
         }
+        cancelHoverOpen();
         if (reflowTimerRef.current !== null) {
           window.clearTimeout(reflowTimerRef.current);
         }
@@ -819,7 +986,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
           window.clearTimeout(savePosTimerRef.current);
         }
       };
-    }, []);
+    }, [cancelHoverOpen]);
 
     useEffect(() => {
       closeActiveFootnote();
@@ -989,7 +1156,11 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       if (!activeFootnote?.pinned) return;
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Escape') {
-          closeActiveFootnote();
+          if (footnoteCardRef.current?.contains(document.activeElement)) {
+            dismissFootnoteAndRestoreFocus();
+          } else {
+            closeActiveFootnote();
+          }
         }
       };
       const handlePointerDown = (event: PointerEvent) => {
@@ -1010,7 +1181,20 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
         window.removeEventListener('keydown', handleKeyDown);
         window.removeEventListener('pointerdown', handlePointerDown);
       };
-    }, [activeFootnote?.pinned, closeActiveFootnote]);
+    }, [
+      activeFootnote?.pinned,
+      closeActiveFootnote,
+      dismissFootnoteAndRestoreFocus,
+    ]);
+
+    useEffect(() => {
+      if (
+        activeFootnote?.pinned &&
+        activeAnchorRef.current?.matches(':focus-visible')
+      ) {
+        footnoteCardRef.current?.focus({ preventScroll: true });
+      }
+    }, [activeFootnote?.id, activeFootnote?.pinned]);
 
     useEffect(() => {
       const anchor = activeAnchorRef.current;
@@ -1057,6 +1241,11 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
         const bodyHtml = defBody?.innerHTML?.trim() || '';
         if (!bodyHtml && !fallbackText) return null;
 
+        const viewport = window.visualViewport;
+        const viewLeft = viewport?.offsetLeft ?? 0;
+        const viewTop = viewport?.offsetTop ?? 0;
+        const viewWidth = viewport?.width ?? window.innerWidth;
+        const viewHeight = viewport?.height ?? window.innerHeight;
         const geometry = computeFootnotePopoverGeometry(
           frame.getBoundingClientRect(),
           (isPaginated && stageRef.current
@@ -1064,6 +1253,14 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
             : root
           ).getBoundingClientRect(),
           refLink.getBoundingClientRect(),
+          {
+            left: viewLeft,
+            top: viewTop,
+            right: viewLeft + viewWidth,
+            bottom: viewTop + viewHeight,
+            width: viewWidth,
+            height: viewHeight,
+          },
         );
 
         return {
@@ -1078,6 +1275,28 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       [isPaginated],
     );
 
+    useEffect(() => {
+      const frame = frameRef.current;
+      if (!frame || typeof ResizeObserver === 'undefined') return;
+      const update = () => {
+        const anchor = activeAnchorRef.current;
+        if (anchor?.isConnected)
+          setActiveFootnote((current) =>
+            current ? resolveFootnoteCardPayload(anchor, current.pinned) : null,
+          );
+      };
+      const observer = new ResizeObserver(update);
+      const viewport = window.visualViewport;
+      observer.observe(frame);
+      viewport?.addEventListener('resize', update);
+      viewport?.addEventListener('scroll', update);
+      return () => {
+        observer.disconnect();
+        viewport?.removeEventListener('resize', update);
+        viewport?.removeEventListener('scroll', update);
+      };
+    }, [resolveFootnoteCardPayload]);
+
     const handleMouseOver = (event: ReactMouseEvent<HTMLElement>) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
@@ -1087,30 +1306,45 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
         'a[data-footnote-id], a[data-footnote-preview]',
       );
       if (!refLink) {
-        if (activeFootnote && !target.closest('.seamind-fn-hover-card')) {
-          scheduleHoverClose();
-        }
+        if (!target.closest('.seamind-fn-hover-card')) scheduleHoverClose();
         return;
       }
-
+      if (
+        event.relatedTarget instanceof Node &&
+        refLink.contains(event.relatedTarget)
+      )
+        return;
       cancelHoverClose();
-      const payload = resolveFootnoteCardPayload(refLink, false);
-      if (!payload) return;
+      cancelHoverOpen();
+      if (activeAnchorRef.current === refLink) return;
+      hoverOpenTimerRef.current = window.setTimeout(() => {
+        hoverOpenTimerRef.current = null;
+        if (!refLink.isConnected) return;
+        const payload = resolveFootnoteCardPayload(refLink, false);
+        if (!payload) return;
+        activeAnchorRef.current = refLink;
+        setActiveFootnote((prev) => (prev?.pinned ? prev : payload));
+      }, 160);
+    };
 
-      activeAnchorRef.current = refLink;
-      setActiveFootnote((prev) => {
-        if (prev?.pinned) return prev;
-        if (
-          prev &&
-          prev.id === payload.id &&
-          prev.top === payload.top &&
-          prev.bottom === payload.bottom &&
-          prev.left === payload.left
-        ) {
-          return prev;
-        }
-        return payload;
-      });
+    const handleFootnoteFocus = (event: React.FocusEvent<HTMLElement>) => {
+      if (
+        restoringFootnoteFocus.current ||
+        activeFootnote?.pinned ||
+        !(event.target instanceof HTMLElement)
+      )
+        return;
+      if (
+        !event.target.matches('a[data-footnote-id], a[data-footnote-preview]')
+      )
+        return;
+      if (!event.target.matches(':focus-visible')) return;
+      cancelHoverClose();
+      cancelHoverOpen();
+      const payload = resolveFootnoteCardPayload(event.target, false);
+      if (!payload) return;
+      activeAnchorRef.current = event.target;
+      setActiveFootnote(payload);
     };
 
     useDocumentVideoDrag(rootRef, markup, isPaginated, onRelocateDocumentVideo);
@@ -1140,6 +1374,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       if (footnoteRef && rootRef.current) {
         event.preventDefault();
         cancelHoverClose();
+        cancelHoverOpen();
         const id = footnoteRef.getAttribute('data-footnote-id')?.trim() || '';
         if (
           activeFootnote?.pinned &&
@@ -1191,6 +1426,8 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
           if (noteTarget) {
             onOpenWikilink(noteTarget, {
               split: event.ctrlKey || event.metaKey || event.altKey,
+              sourcePath: mediaDocumentPath,
+              allowCreate: false,
             });
           }
           return;
@@ -1473,6 +1710,8 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
                     aria-label="Markdown 书籍翻页视图"
                     style={paginatedArticleStyle}
                     onMouseOver={handleMouseOver}
+                    onFocus={handleFootnoteFocus}
+                    onBlur={scheduleHoverClose}
                     onClick={handleClick}
                     dangerouslySetInnerHTML={markup}
                   />
@@ -1498,13 +1737,54 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
             aria-label="Markdown 渲染视图"
             style={readingTypographyStyle}
             onMouseOver={handleMouseOver}
+            onFocus={handleFootnoteFocus}
+            onBlur={scheduleHoverClose}
             onClick={handleClick}
             dangerouslySetInnerHTML={markup}
           />
         )}
 
+        {selectionSource !== undefined && onEditSelection && (
+          <MarkdownSelectionTools
+            rootRef={rootRef}
+            source={selectionSource}
+            markup={markup}
+            paginated={isPaginated}
+            documentPath={mediaDocumentPath}
+            documents={documents}
+            onChange={onEditSelection}
+            onAddFootnote={onAddSelectionFootnote}
+            onCreateNoteFromSelection={onCreateNoteFromSelection}
+          />
+        )}
+
+        {inlineGraphs.map(({ host, config }, index) =>
+          createPortal(
+            config ? (
+              <KnowledgeRelationshipGraph
+                inline={config}
+                inlineInstance={`${inlinePreviewId}:${index}`}
+                active={readingVisible}
+                focusedPath={mediaDocumentPath}
+                onOpen={({ path, location }) =>
+                  onOpenWikilink?.(path, {
+                    sourcePath: mediaDocumentPath,
+                    location,
+                    allowCreate: false,
+                  })
+                }
+              />
+            ) : (
+              <p role="status">关系图谱的 YAML 配置有误。</p>
+            ),
+            host,
+            index,
+          ),
+        )}
+
         {activeFootnote && (
           <aside
+            ref={footnoteCardRef}
             className={`seamind-fn-hover-card${activeFootnote.pinned ? ' is-pinned' : ''}`}
             style={{
               left: activeFootnote.left,
@@ -1515,6 +1795,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
               maxHeight: activeFootnote.maxHeight,
             }}
             role="dialog"
+            tabIndex={-1}
             aria-label={`脚注 ${activeFootnote.index || '?'}`}
             onMouseEnter={cancelHoverClose}
             onMouseLeave={() => {
@@ -1561,7 +1842,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
                 <button
                   type="button"
                   className="seamind-fn-hover-close"
-                  onClick={closeActiveFootnote}
+                  onClick={dismissFootnoteAndRestoreFocus}
                   aria-label="关闭脚注"
                   title="关闭"
                 >

@@ -14,6 +14,10 @@ import type { AgentCapabilities } from '../agent/capabilities';
 import ExamCenterWorkspace from '../exams/ExamCenterWorkspace';
 import type { FeedArticle } from '../feed/types';
 import KnowledgeWorkspace from '../knowledge/KnowledgeWorkspace';
+import {
+  useVaultGraphStore,
+  VaultGraphContext,
+} from '../knowledge/vault-graph-store';
 import type { KnowledgeNoteTemplate } from '../knowledge/knowledge-markdown';
 import type {
   OpenKnowledgeNoteOptions,
@@ -266,6 +270,10 @@ export function WorkspaceStagesSection({
   onUniversalSplitKeyDown,
   onResetUniversalSplitRatio,
 }: WorkspaceStagesSectionProps) {
+  const vaultGraph = useVaultGraphStore(
+    librarySnapshot,
+    knowledgeSplit.documentsByPath,
+  );
   const activeWorkspace = useWorkspaceStore((s) => s.activeWorkspace);
   const setActiveWorkspace = useWorkspaceStore((s) => s.setActiveWorkspace);
   const [studyRequest, setStudyRequest] = useState<{
@@ -340,7 +348,7 @@ export function WorkspaceStagesSection({
   };
 
   return (
-    <>
+    <VaultGraphContext.Provider value={vaultGraph}>
       <section
         className={`exam-workspace-stage${slotClass('exams')}${!isVisible('exams') ? ' is-workspace-hidden' : ''}`}
         aria-label="试卷工作区"
@@ -849,6 +857,6 @@ export function WorkspaceStagesSection({
           onDoubleClick={onResetUniversalSplitRatio}
         />
       )}
-    </>
+    </VaultGraphContext.Provider>
   );
 }

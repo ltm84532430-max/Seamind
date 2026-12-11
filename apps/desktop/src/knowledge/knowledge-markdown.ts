@@ -114,7 +114,12 @@ const CALLOUT_LABELS: Record<string, { label: string; kind: string }> = {
 };
 
 function normalizeLookupKey(raw: string): string {
-  return raw.trim().replace(/\.md$/i, '').toLowerCase();
+  return raw
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/\.md$/i, '')
+    .toLowerCase();
 }
 
 export function parseWikilinkTarget(raw: string): {
@@ -142,21 +147,26 @@ export function findWikilinkTarget(
   const clean = normalizeLookupKey(noteTarget);
   if (!clean) return undefined;
 
-  const exactDoc = documents.find(
-    (doc) => doc.kind === 'doc' && doc.title.trim().toLowerCase() === clean,
-  );
-  if (exactDoc) return exactDoc;
+  if (/[/\\]/.test(noteTarget) || /\.md$/i.test(noteTarget)) {
+    const exactPath = documents.find(
+      (doc) => normalizeLookupKey(doc.relativePath) === clean,
+    );
+    if (exactPath || /[/\\]/.test(noteTarget)) return exactPath;
+  }
 
-  const exactAny = documents.find(
+  const titles = documents.filter(
     (doc) => doc.title.trim().toLowerCase() === clean,
   );
-  if (exactAny) return exactAny;
-
-  return documents.find((doc) => {
+  const noteTitles = titles.filter((doc) => doc.kind === 'doc');
+  if (noteTitles.length > 0)
+    return noteTitles.length === 1 ? noteTitles[0] : undefined;
+  if (titles.length > 0) return titles.length === 1 ? titles[0] : undefined;
+  const stems = documents.filter((doc) => {
     const normalizedPath = normalizeLookupKey(doc.relativePath);
     const stem = normalizedPath.split('/').pop() ?? '';
     return normalizedPath === clean || stem === clean;
   });
+  return stems.length === 1 ? stems[0] : undefined;
 }
 
 export interface OutgoingKnowledgeLink {
@@ -166,6 +176,8 @@ export interface OutgoingKnowledgeLink {
   displayLabel: string;
   isEmbed: boolean;
   lineIndex: number;
+  context?: string;
+  occurrence?: number;
   resolved: MapDocument | null;
 }
 
@@ -181,6 +193,96 @@ export interface RelatedKnowledgeNote {
   sharedTags: string[];
 }
 
+export function collectKnowledgeWikilinks(
+  source: string,
+): Omit<OutgoingKnowledgeLink, 'resolved'>[] {
+  const links: Omit<OutgoingKnowledgeLink, 'resolved'>[] = [];
+  const lines = source.split(/\r?\n/);
+  const frontmatterEnd =
+    lines[0]?.trim() === '---'
+      ? lines.findIndex(
+          (line, index) => index > 0 && /^(---|\.\.\.)$/.test(line.trim()),
+        )
+      : -1;
+  let fence: string | null = null;
+  let inComment = false;
+  const wikiRegex = /(!?)\[\[([^\]\n|\uffff]+?)(?:\|([^\]\n\uffff]+?))?\]\]/g;
+
+  for (let lineIdx = frontmatterEnd + 1; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx];
+    const context = line.trim();
+    const occurrences = new Map<string, number>();
+    const nextOccurrence = (target: string) => {
+      const index = occurrences.get(target) ?? 0;
+      occurrences.set(target, index + 1);
+      return index;
+    };
+    const codeFence = inComment ? null : /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (codeFence && codeFence[1].startsWith(fence) && !codeFence[2].trim())
+        fence = null;
+      continue;
+    }
+    if (codeFence) {
+      for (const rawTarget of readCodeBlockMeta(codeFence[2]).links) {
+        const { noteTarget, headingTarget } = parseWikilinkTarget(rawTarget);
+        if (!noteTarget) continue;
+        links.push({
+          rawTarget,
+          noteTarget,
+          headingTarget,
+          displayLabel: headingTarget
+            ? `${noteTarget} § ${headingTarget}`
+            : noteTarget,
+          isEmbed: false,
+          lineIndex: lineIdx,
+          context,
+          occurrence: nextOccurrence(rawTarget),
+        });
+      }
+      fence = codeFence[1];
+      continue;
+    }
+    let visible = line;
+    if (inComment) {
+      const end = visible.indexOf('-->');
+      if (end < 0) continue;
+      visible = visible.slice(end + 3);
+      inComment = false;
+    }
+    wikiRegex.lastIndex = 0;
+    const inline = visible
+      .replace(/(\x60+).*?\1/g, '\uffff')
+      .replace(/<!--.*?(?:-->|$)/g, (comment) => {
+        inComment = !comment.endsWith('-->');
+        return '\uffff';
+      });
+    let match = wikiRegex.exec(inline);
+    while (match) {
+      const isEmbed = match[1] === '!';
+      const rawTarget = match[2].trim();
+      const alias = match[3]?.trim();
+      const { noteTarget, headingTarget } = parseWikilinkTarget(rawTarget);
+      if (noteTarget) {
+        links.push({
+          rawTarget,
+          noteTarget,
+          headingTarget,
+          displayLabel:
+            alias ||
+            (headingTarget ? `${noteTarget} § ${headingTarget}` : noteTarget),
+          isEmbed,
+          lineIndex: lineIdx,
+          context,
+          occurrence: nextOccurrence(rawTarget),
+        });
+      }
+      match = wikiRegex.exec(inline);
+    }
+  }
+  return links;
+}
+
 export function computeDocumentKnowledgeLinks(args: {
   currentPath: string;
   currentTitle: string;
@@ -194,64 +296,13 @@ export function computeDocumentKnowledgeLinks(args: {
   relatedNotes: RelatedKnowledgeNote[];
 } {
   const { currentPath, currentTitle, source, tags, category, documents } = args;
-  const outgoingLinks: OutgoingKnowledgeLink[] = [];
   const linkedDocPaths = new Set<string>([currentPath]);
+  const outgoingLinks = collectKnowledgeWikilinks(source).map((link) => {
+    const resolved = findWikilinkTarget(link.rawTarget, documents) ?? null;
+    if (resolved) linkedDocPaths.add(resolved.relativePath);
+    return { ...link, resolved };
+  });
   const lines = source.split(/\r?\n/);
-  let inFence = false;
-  const wikiRegex = /(!?)\[\[([^\]\n|]+?)(?:\|([^\]\n]+?))?\]\]/g;
-
-  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
-    const line = lines[lineIdx];
-    const codeFence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (codeFence) {
-      if (!inFence) {
-        for (const rawTarget of readCodeBlockMeta(codeFence[2]).links) {
-          const { noteTarget, headingTarget } = parseWikilinkTarget(rawTarget);
-          if (!noteTarget) continue;
-          const resolved = findWikilinkTarget(rawTarget, documents) ?? null;
-          if (resolved) linkedDocPaths.add(resolved.relativePath);
-          outgoingLinks.push({
-            rawTarget,
-            noteTarget,
-            headingTarget,
-            displayLabel: headingTarget
-              ? `${noteTarget} § ${headingTarget}`
-              : noteTarget,
-            isEmbed: false,
-            lineIndex: lineIdx,
-            resolved,
-          });
-        }
-      }
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
-    wikiRegex.lastIndex = 0;
-    let match = wikiRegex.exec(line);
-    while (match) {
-      const isEmbed = match[1] === '!';
-      const rawTarget = match[2].trim();
-      const alias = match[3]?.trim();
-      const { noteTarget, headingTarget } = parseWikilinkTarget(rawTarget);
-      if (noteTarget) {
-        const resolved = findWikilinkTarget(rawTarget, documents) ?? null;
-        if (resolved) linkedDocPaths.add(resolved.relativePath);
-        outgoingLinks.push({
-          rawTarget,
-          noteTarget,
-          headingTarget,
-          displayLabel:
-            alias ||
-            (headingTarget ? `${noteTarget} § ${headingTarget}` : noteTarget),
-          isEmbed,
-          lineIndex: lineIdx,
-          resolved,
-        });
-      }
-      match = wikiRegex.exec(line);
-    }
-  }
 
   const candidateDocs = documents.filter(
     (doc) =>
@@ -446,7 +497,7 @@ function enhanceTextNodes(
           }
           link.title = resolved
             ? `嵌入笔记：${resolved.title}${headingTarget ? ` #${headingTarget}` : ''} (${resolved.relativePath}) · 点击打开，Alt+点击分栏对照`
-            : `尚未创建「${noteTarget}」，点击立即新建`;
+            : `未找到「${noteTarget}」，可在双链面板中处理`;
           link.textContent = displayLabel;
           card.append(badge, link);
           if (resolved?.category) {
@@ -466,7 +517,7 @@ function enhanceTextNodes(
           }
           link.title = resolved
             ? `打开笔记：${resolved.title}${headingTarget ? ` #${headingTarget}` : ''} (${resolved.relativePath})`
-            : `尚未创建「${noteTarget}」，点击立即新建`;
+            : `未找到「${noteTarget}」，可在双链面板中处理`;
           link.textContent = displayLabel;
           fragment.appendChild(link);
         }

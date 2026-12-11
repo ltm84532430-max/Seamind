@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     io::{Read, Seek, SeekFrom, Write},
     net::IpAddr,
@@ -151,6 +151,15 @@ pub struct LibrarySnapshot {
     pub categories: Vec<String>,
     pub document_categories: Vec<String>,
     pub mindmap_categories: Vec<String>,
+    pub graph_files: BTreeMap<String, GraphLibraryFile>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphLibraryFile {
+    modified_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content_revision: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -440,6 +449,96 @@ pub fn search_library(
         )
         .map_err(db_error)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+}
+
+#[tauri::command]
+pub async fn read_graph_markdown(
+    app: AppHandle,
+    root_path: String,
+    relative_paths: Vec<String>,
+) -> Result<BTreeMap<String, String>, String> {
+    if relative_paths.len() > 12 {
+        return Err("单次最多读取 12 个图谱文件。".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        if require_root(&app)? != Path::new(&root_path) {
+            return Err("知识库位置已变更。".into());
+        }
+        let contents = read_graph_sources(&open_database(&app)?, relative_paths)?;
+        if require_root(&app)? != Path::new(&root_path) {
+            return Err("知识库位置已变更。".into());
+        }
+        Ok(contents)
+    })
+    .await
+    .map_err(|error| format!("无法读取图谱文件：{error}"))?
+}
+
+fn read_graph_sources(
+    connection: &Connection,
+    relative_paths: Vec<String>,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut statement = connection
+        .prepare("SELECT content FROM maps WHERE relative_path = ?1")
+        .map_err(db_error)?;
+    let mut contents = BTreeMap::new();
+    for relative_path in relative_paths {
+        let path = path_to_relative_string(&validate_markdown_path(&relative_path)?);
+        let source = statement
+            .query_row([path], |row| row.get::<_, String>(0))
+            .optional()
+            .map_err(db_error)?;
+        if let Some(source) = source {
+            contents.insert(relative_path, source);
+        }
+    }
+    Ok(contents)
+}
+
+#[tauri::command]
+pub fn open_graph_file(app: AppHandle, relative_path: String, reveal: bool) -> Result<(), String> {
+    let root = require_root(&app)?;
+    let relative = Path::new(&relative_path);
+    if relative.as_os_str().is_empty() || !relative.components().all(|part| matches!(part, Component::Normal(_))) {
+        return Err("图谱文件路径无效。".into());
+    }
+    let path = ensure_existing_inside_root(&root, &root.join(relative))?;
+    if !path.is_file() {
+        return Err("图谱文件不存在。".into());
+    }
+    let safe_media = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        matches!(ext.to_ascii_lowercase().as_str(), "pdf" | "epub" | "png" | "jpg" | "jpeg" | "webp" | "gif" | "mp4" | "mp3" | "wav" | "txt")
+    });
+    let reveal = reveal || !safe_media;
+
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let target = path.to_string_lossy();
+        let target = target.strip_prefix(r"\\?\").unwrap_or(&target);
+        if reveal {
+            let mut command = std::process::Command::new("explorer");
+            command.arg(format!("/select,{target}"));
+            command
+        } else {
+            let mut command = std::process::Command::new("rundll32");
+            command.args(["url.dll,FileProtocolHandler", target]);
+            command
+        }
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        if reveal { command.arg("-R"); }
+        command.arg(&path);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(if reveal { path.parent().unwrap_or(&path) } else { &path });
+        command
+    };
+    command.spawn().map(|_| ()).map_err(|error| format!("无法打开图谱文件：{error}"))
 }
 
 #[tauri::command]
@@ -2469,7 +2568,9 @@ fn start_library_watcher(app: &AppHandle, root: &Path) -> Result<(), String> {
                 continue;
             }
             if let Ok(snapshot) = snapshot_for(&app, Some(root.clone())) {
-                let _ = app.emit("library-changed", snapshot);
+                if configured_root(&app).ok().flatten().as_deref() == Some(root.as_path()) {
+                    let _ = app.emit("library-changed", snapshot);
+                }
             }
         }
     });
@@ -2488,10 +2589,11 @@ fn snapshot_for(app: &AppHandle, root: Option<PathBuf>) -> Result<LibrarySnapsho
             categories: Vec::new(),
             document_categories: Vec::new(),
             mindmap_categories: Vec::new(),
+            graph_files: BTreeMap::new(),
         });
     };
     fs::create_dir_all(&root).map_err(|error| format!("无法访问文件库目录：{error}"))?;
-    let (documents, books, pdf_books, plantuml_files, text_documents, categories) =
+    let (documents, books, pdf_books, plantuml_files, text_documents, categories, graph_files) =
         scan_library(&root)?;
     let scopes = read_category_scopes(&root)?;
     let (document_categories, mindmap_categories) = scoped_categories(
@@ -2513,6 +2615,7 @@ fn snapshot_for(app: &AppHandle, root: Option<PathBuf>) -> Result<LibrarySnapsho
         categories,
         document_categories,
         mindmap_categories,
+        graph_files,
     })
 }
 
@@ -3056,6 +3159,7 @@ type ScannedLibrary = (
     Vec<PlantUmlDocument>,
     Vec<TextDocument>,
     Vec<String>,
+    BTreeMap<String, GraphLibraryFile>,
 );
 
 fn scan_library(root: &Path) -> Result<ScannedLibrary, String> {
@@ -3065,6 +3169,7 @@ fn scan_library(root: &Path) -> Result<ScannedLibrary, String> {
     let mut plantuml_files = Vec::new();
     let mut text_documents = Vec::new();
     let mut categories = Vec::new();
+    let mut graph_files = BTreeMap::new();
     scan_directory(
         root,
         root,
@@ -3074,6 +3179,7 @@ fn scan_library(root: &Path) -> Result<ScannedLibrary, String> {
         &mut plantuml_files,
         &mut text_documents,
         &mut categories,
+        &mut graph_files,
     )?;
     let mut ids = HashSet::new();
     for document in &mut documents {
@@ -3096,7 +3202,7 @@ fn scan_library(root: &Path) -> Result<ScannedLibrary, String> {
     text_documents.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
     categories.sort_by_key(|category| category.to_lowercase());
     categories.dedup();
-    Ok((documents, books, pdf_books, plantuml_files, text_documents, categories))
+    Ok((documents, books, pdf_books, plantuml_files, text_documents, categories, graph_files))
 }
 
 fn scan_directory(
@@ -3108,6 +3214,7 @@ fn scan_directory(
     plantuml_files: &mut Vec<PlantUmlDocument>,
     text_documents: &mut Vec<TextDocument>,
     categories: &mut Vec<String>,
+    graph_files: &mut BTreeMap<String, GraphLibraryFile>,
 ) -> Result<(), String> {
     let entries = fs::read_dir(directory).map_err(|error| format!("无法读取文件库：{error}"))?;
     for entry in entries {
@@ -3120,6 +3227,16 @@ fn scan_directory(
             continue;
         }
         let path = entry.path();
+        if file_type.is_file()
+            && !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+        {
+            if let Ok(relative) = path.strip_prefix(root) {
+                graph_files.insert(path_to_relative_string(relative), GraphLibraryFile {
+                    modified_at: modified_timestamp(&path),
+                    content_revision: None,
+                });
+            }
+        }
         if file_type.is_dir() {
             let relative = path
                 .strip_prefix(root)
@@ -3135,6 +3252,7 @@ fn scan_directory(
                 plantuml_files,
                 text_documents,
                 categories,
+                graph_files,
             )?;
         } else if file_type.is_file()
             && path
@@ -3165,6 +3283,10 @@ fn scan_directory(
                 .unwrap_or("未命名思维导图")
                 .to_string();
             let modified = modified_timestamp(&path);
+            graph_files.insert(relative_path.clone(), GraphLibraryFile {
+                modified_at: modified,
+                content_revision: Some(format!("{:x}", Sha256::digest(content.as_bytes()))),
+            });
             let fallback_map_type = default_map_type(&category);
             let tags = metadata
                 .as_ref()
@@ -4311,7 +4433,7 @@ mod tests {
             mindmap_categories: Vec::new(),
         };
         write_category_scopes(&scratch.0, &scopes).unwrap();
-        let (documents, _books, _pdf_books, plantuml, text, categories) =
+        let (documents, _books, _pdf_books, plantuml, text, categories, _) =
             scan_library(&scratch.0).unwrap();
         let loaded = read_category_scopes(&scratch.0).unwrap();
         let (doc, map) = scoped_categories(
@@ -4593,6 +4715,7 @@ mod tests {
             categories: Vec::new(),
             document_categories: Vec::new(),
             mindmap_categories: Vec::new(),
+            graph_files: BTreeMap::new(),
         })
         .unwrap();
         for key in [
@@ -4687,7 +4810,7 @@ mod tests {
         scratch.write("books/手册.pdf", "%PDF-1.4\n");
         scratch.write("文档/附件.pdf", "%PDF-1.4\n");
 
-        let (documents, books, pdf_books, plantuml_files, text_documents, categories) =
+        let (documents, books, pdf_books, plantuml_files, text_documents, categories, graph_files) =
             scan_library(&scratch.0).unwrap();
         let kind_of = |title: &str| {
             documents
@@ -4696,10 +4819,30 @@ mod tests {
                 .map(|document| document.kind.clone())
         };
         assert_eq!(documents.len(), 3);
+        let connection = Connection::open_in_memory().unwrap();
+        prepare_database(&connection).unwrap();
+        for document in &documents {
+            let raw = fs::read_to_string(scratch.0.join(&document.relative_path)).unwrap();
+            upsert_with_connection(&connection, document, strip_metadata(&raw)).unwrap();
+        }
+        let indexed = read_graph_sources(
+            &connection,
+            vec!["文档/说明.md".into(), "导图/地图.md".into(), "missing.md".into()],
+        )
+        .unwrap();
+        assert_eq!(indexed.len(), 2);
+        assert_eq!(indexed["文档/说明.md"], "# 说明\n");
+        assert_eq!(indexed["导图/地图.md"], "# 地图\n");
+        assert!(read_graph_sources(&connection, vec!["../other.md".into()]).is_err());
         assert_eq!(kind_of("地图").as_deref(), Some("mindmap"));
         assert_eq!(kind_of("说明").as_deref(), Some("doc"));
         assert_eq!(kind_of("无头").as_deref(), Some("doc"));
         assert_eq!(books.len(), 1);
+        assert_eq!(graph_files["文档/说明.md"].content_revision.as_ref().unwrap().len(), 64);
+        assert!(graph_files["文档/附件.pdf"].content_revision.is_none());
+        scratch.write("文档/说明.md", "# 说明\n\n[[无头]]\n");
+        let (_, _, _, _, _, _, updated_graph_files) = scan_library(&scratch.0).unwrap();
+        assert_ne!(graph_files["文档/说明.md"].content_revision, updated_graph_files["文档/说明.md"].content_revision);
         assert_eq!(pdf_books.len(), 1);
         assert_eq!(pdf_books[0].title, "手册");
         assert_eq!(plantuml_files.len(), 1);

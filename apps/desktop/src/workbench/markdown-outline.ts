@@ -3,6 +3,8 @@ export interface MarkdownHeading {
   depth: number;
   /** The heading as plain text. */
   text: string;
+  /** Original inline Markdown, retained where the display may contain math. */
+  inlineSource?: string;
   /** Zero-based line of the heading in the source. For a setext heading, its first line. */
   lineIndex: number;
 }
@@ -16,7 +18,6 @@ const blockStart =
 /** Drops the inline markup a heading shows as formatting, so the outline reads as plain text. */
 function plainHeadingText(raw: string): string {
   return raw
-    .replace(/[ \t]+#+[ \t]*$/, '')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/<\/?[A-Za-z][^>\n]*>/g, '')
@@ -27,6 +28,19 @@ function plainHeadingText(raw: string): string {
     .replace(/\\([\\`*_{}[\]()#+\-.!~])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function createHeading(
+  raw: string,
+  depth: number,
+  lineIndex: number,
+): MarkdownHeading | null {
+  const inlineSource = raw.replace(/[ \t]+#+[ \t]*$/, '').trim();
+  const text = plainHeadingText(inlineSource);
+  if (!text) return null;
+  return inlineSource.includes('$')
+    ? { depth, text, lineIndex, inlineSource }
+    : { depth, text, lineIndex };
 }
 
 /**
@@ -93,8 +107,8 @@ export function extractMarkdownHeadings(markdown: string): MarkdownHeading[] {
 
     const atx = line.match(atxHeading);
     if (atx) {
-      const text = plainHeadingText(atx[2] ?? '');
-      if (text) headings.push({ depth: atx[1].length, text, lineIndex: index });
+      const heading = createHeading(atx[2] ?? '', atx[1].length, index);
+      if (heading) headings.push(heading);
       inParagraph = false;
       continue;
     }
@@ -113,13 +127,12 @@ export function extractMarkdownHeadings(markdown: string): MarkdownHeading[] {
       last += 1;
     const underline = lines[last + 1]?.match(setextUnderline);
     if (underline) {
-      const text = plainHeadingText(lines.slice(index, last + 1).join(' '));
-      if (text)
-        headings.push({
-          depth: underline[1][0] === '=' ? 1 : 2,
-          text,
-          lineIndex: index,
-        });
+      const heading = createHeading(
+        lines.slice(index, last + 1).join(' '),
+        underline[1][0] === '=' ? 1 : 2,
+        index,
+      );
+      if (heading) headings.push(heading);
       index = last + 1;
       inParagraph = false;
     } else {

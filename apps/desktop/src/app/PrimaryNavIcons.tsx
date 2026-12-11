@@ -79,6 +79,16 @@ export function WorkspaceNavIcon({ name, size = 17 }: NavIconProps) {
           <path d="M9 12.4h2.5" />
         </svg>
       );
+    case 'relations':
+      return (
+        <svg {...svgBase(size)}>
+          <circle cx="8.6" cy="9" r="2.15" />
+          <circle cx="3.65" cy="4" r="1.5" />
+          <circle cx="14.1" cy="3.65" r="1.5" />
+          <circle cx="13.3" cy="14.4" r="1.5" />
+          <path d="m4.75 5.1 2.35 2.4m3.05-.05 2.9-2.75m-3 5.95 2.2 2.65" />
+        </svg>
+      );
     case 'whiteboard':
       return (
         <svg {...svgBase(size)}>

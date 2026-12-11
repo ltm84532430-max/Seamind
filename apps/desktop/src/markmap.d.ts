@@ -3,6 +3,8 @@ declare module 'markmap-lib' {
     type: string;
     info: string;
     content: string;
+    markup: string;
+    meta: unknown;
     map: [number, number] | null;
     children: MarkdownItToken[] | null;
     attrGet(name: string): string | null;
@@ -28,6 +30,31 @@ declare module 'markmap-lib' {
     set(options: { html?: boolean }): void;
     use(plugin: unknown, options?: unknown): MarkdownItLike;
     parse(source: string, env: object): MarkdownItToken[];
+    parseInline(source: string, env: object): MarkdownItToken[];
+    block: {
+      ruler: {
+        before<State>(
+          before: string,
+          name: string,
+          rule: (
+            state: State,
+            start: number,
+            end: number,
+            silent: boolean,
+          ) => boolean,
+          options?: { alt: string[] },
+        ): void;
+      };
+    };
+    inline: {
+      ruler: {
+        before<State>(
+          before: string,
+          name: string,
+          rule: (state: State, silent: boolean) => boolean,
+        ): void;
+      };
+    };
     renderer: { rules: { fence?: MarkdownFenceRenderer } };
   }
 

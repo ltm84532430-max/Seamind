@@ -1,11 +1,16 @@
 import type { OpenDocumentVideo } from '../knowledge/document-video';
 import type { ActiveDocument } from './active-document';
-import MarkdownDocWorkbench, { type DocViewMode } from './MarkdownDocWorkbench';
+import MarkdownDocWorkbench, {
+  type DocViewMode,
+  type MarkdownDocWorkbenchProps,
+} from './MarkdownDocWorkbench';
 import type { PreviewFootnoteJumpRequest } from './MarkdownPreview';
 import MermaidWorkbench from './MermaidWorkbench';
 import type { MapDocument } from '../library/library';
 import type { CodeBlockHandlers } from './code-blocks';
 import type { Theme } from '../app/app-storage';
+import type { KnowledgeLocationRequest } from '../knowledge/knowledge-document-location';
+import type { OpenKnowledgeNoteOptions } from '../knowledge/use-knowledge-split';
 
 export interface DocumentWorkbenchProps {
   document: ActiveDocument;
@@ -13,8 +18,12 @@ export interface DocumentWorkbenchProps {
   statusText: string;
   theme: Theme;
   documents?: readonly MapDocument[];
+  openDocuments?: MarkdownDocWorkbenchProps['openDocuments'];
   categories?: readonly string[];
   scrollToFootnoteRequest?: PreviewFootnoteJumpRequest | null;
+  chapterRequest?: { headingIndex: number; nonce: number };
+  locationRequest?: KnowledgeLocationRequest;
+  onReadingHeadingChange?(headingIndex: number): void;
   paneKey?: string;
   compactSplit?: boolean;
   controlledViewMode?: DocViewMode;
@@ -27,7 +36,9 @@ export interface DocumentWorkbenchProps {
   onChangeTags?(tags: string[]): Promise<boolean>;
   studyWorkspace?: string;
   onOpenStudyPath?(pathId: string, title: string): void;
-  onOpenWikilink?(target: string, options?: { split?: boolean }): void;
+  onOpenWikilink?(target: string, options?: OpenKnowledgeNoteOptions): void;
+  createLinkedNote?: MarkdownDocWorkbenchProps['createLinkedNote'];
+  onOpenLinkedNote?: MarkdownDocWorkbenchProps['onOpenLinkedNote'];
   onOpenWhiteboardBacklink?(boardId: string, nodeId: string): void;
   onOpenDocumentVideo?: OpenDocumentVideo;
   onOpenYouTubeLink?(
@@ -48,6 +59,11 @@ export default function DocumentWorkbench({
   document,
   renderMarkdownPreview,
   scrollToFootnoteRequest,
+  chapterRequest,
+  locationRequest,
+  createLinkedNote,
+  onOpenLinkedNote,
+  onReadingHeadingChange,
   paneKey,
   compactSplit,
   controlledViewMode,
@@ -65,6 +81,7 @@ export default function DocumentWorkbench({
   onRunInTerminal,
   theme,
   documents,
+  openDocuments,
   categories,
   ...shared
 }: DocumentWorkbenchProps) {
@@ -82,9 +99,15 @@ export default function DocumentWorkbench({
       key={paneKey ? `${paneKey}-${document.session}` : document.session}
       document={document}
       documents={documents}
+      openDocuments={openDocuments}
       categories={categories}
       theme={theme}
       scrollToFootnoteRequest={scrollToFootnoteRequest}
+      chapterRequest={chapterRequest}
+      locationRequest={locationRequest}
+      createLinkedNote={createLinkedNote}
+      onOpenLinkedNote={onOpenLinkedNote}
+      onReadingHeadingChange={onReadingHeadingChange}
       paneKey={paneKey}
       compactSplit={compactSplit}
       controlledViewMode={controlledViewMode}

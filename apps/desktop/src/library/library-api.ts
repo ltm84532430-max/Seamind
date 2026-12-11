@@ -37,6 +37,10 @@ export const libraryApi = {
     invoke<MapDocument[]>('search_library', args),
   openDocument: (args: { relativePath: string }) =>
     invoke<OpenedDocument>('open_document', args),
+  openGraphFile: (args: { relativePath: string; reveal: boolean }) =>
+    invoke<void>('open_graph_file', args),
+  readGraphMarkdown: (args: { rootPath: string; relativePaths: string[] }) =>
+    invoke<Record<string, string>>('read_graph_markdown', args),
   saveDocument: (args: { input: SaveDocumentInput }) =>
     invoke<MapDocument>('save_document', args),
   printMarkdownPdf: (args: { path: string; landscape: boolean }) =>

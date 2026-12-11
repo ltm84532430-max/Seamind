@@ -112,10 +112,12 @@ function copyCellContent(node: Node, parent: Node, doc: Document) {
 export function addWideTableControl(
   container: HTMLElement,
   table: HTMLTableElement,
+  fullTable?: HTMLTableElement,
 ) {
   if (
     container.querySelector(':scope > [data-wide-table-control]') ||
-    (table.scrollWidth <= container.clientWidth &&
+    (!fullTable &&
+      table.scrollWidth <= container.clientWidth &&
       !Array.from(table.rows).some((row) => row.cells.length >= 7))
   )
     return;
@@ -129,7 +131,7 @@ export function addWideTableControl(
     dialog.className = 'wide-table-dialog';
     dialog.setAttribute(
       'aria-label',
-      table.caption?.textContent?.trim() || '表格',
+      (fullTable ?? table).caption?.textContent?.trim() || '表格',
     );
     const close = document.createElement('button');
     close.type = 'button';
@@ -146,10 +148,13 @@ export function addWideTableControl(
     const scroll = document.createElement('div');
     scroll.className = 'wide-table-dialog-scroll';
     scroll.tabIndex = 0;
-    copyCellContent(table, scroll, document);
+    copyCellContent(fullTable ?? table, scroll, document);
     dialog.append(close, scroll);
     document.body.append(dialog);
     dialog.showModal();
   });
-  container.insertBefore(trigger, table);
+  container.insertBefore(
+    trigger,
+    table.parentElement === container ? table : null,
+  );
 }

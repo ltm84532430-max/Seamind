@@ -100,6 +100,9 @@ export function attachMermaidFullscreen(
     else diagram.setAttribute('style', originalDiagramStyle);
     if (originalOutputStyle === null) output.removeAttribute('style');
     else output.setAttribute('style', originalOutputStyle);
+    output.dispatchEvent(
+      new Event('seamind-rendered-size-change', { bubbles: true }),
+    );
     pointer = null;
     frame.classList.remove('is-dragging');
     if (openButton.isConnected) openButton.focus({ preventScroll: true });

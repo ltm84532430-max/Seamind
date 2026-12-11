@@ -18,6 +18,10 @@ import type {
 } from '../workbench/active-document';
 import { isDirty } from '../workbench/active-document';
 import { MultiDocumentPool } from '../workbench/multi-document-pool';
+import type {
+  KnowledgeDocumentLocation,
+  KnowledgeLocationRequest,
+} from './knowledge-document-location';
 import {
   assignTabToPane,
   clampKnowledgeSplitRatio,
@@ -44,6 +48,9 @@ export interface OpenKnowledgeNoteOptions {
   split?: boolean;
   targetPaneIndex?: number;
   focusExistingPane?: boolean;
+  location?: KnowledgeDocumentLocation;
+  sourcePath?: string;
+  allowCreate?: boolean;
 }
 
 export interface CreateKnowledgeNoteOptions {
@@ -55,6 +62,7 @@ export interface CreateKnowledgeNoteOptions {
   sourceRef?: DocumentSourceRef | null;
   split?: boolean;
   targetPaneIndex?: number;
+  background?: boolean;
 }
 
 export function useKnowledgeSplitWorkspace(environment: WorkbenchEnvironment) {
@@ -66,6 +74,9 @@ export function useKnowledgeSplitWorkspace(environment: WorkbenchEnvironment) {
   );
   const splitStateRef = useRef(splitState);
   splitStateRef.current = splitState;
+  const [locationRequest, setLocationRequest] =
+    useState<KnowledgeLocationRequest>();
+  const navigationNonce = useRef(0);
 
   const commitSplitState = useCallback(
     (
@@ -79,6 +90,14 @@ export function useKnowledgeSplitWorkspace(environment: WorkbenchEnvironment) {
           : updater;
       splitStateRef.current = next;
       setSplitState(next);
+      setLocationRequest((request) =>
+        request &&
+        !next.showHomeOverview &&
+        request.paneIndex < visibleKnowledgePaneCount(next.splitMode) &&
+        next.panePaths[request.paneIndex] === request.path
+          ? request
+          : undefined,
+      );
       return next;
     },
     [],
@@ -142,11 +161,8 @@ export function useKnowledgeSplitWorkspace(environment: WorkbenchEnvironment) {
   const integrateDocument = useCallback(
     (
       doc: ActiveDocument,
-      options: {
-        split?: boolean;
-        targetPaneIndex?: number;
-        focusExistingPane?: boolean;
-      } = {},
+      options: OpenKnowledgeNoteOptions = {},
+      nonce = ++navigationNonce.current,
     ): boolean => {
       const tabPayload: KnowledgeTab = {
         path: doc.relativePath,
@@ -176,6 +192,15 @@ export function useKnowledgeSplitWorkspace(environment: WorkbenchEnvironment) {
       }
 
       commitSplitState(transition.state);
+      if (nonce === navigationNonce.current) {
+        const path = normalizeKnowledgePath(doc.relativePath);
+        const paneIndex = transition.state.focusedPaneIndex;
+        setLocationRequest(
+          options.location && transition.state.panePaths[paneIndex] === path
+            ? { path, paneIndex, nonce, location: options.location }
+            : undefined,
+        );
+      }
       if (transition.evictedPath) {
         pool.discard(transition.evictedPath);
       }
@@ -189,9 +214,16 @@ export function useKnowledgeSplitWorkspace(environment: WorkbenchEnvironment) {
       note: Pick<MapDocument, 'relativePath'> & Partial<MapDocument>,
       options: OpenKnowledgeNoteOptions = {},
     ): Promise<boolean> => {
+      const root = latestEnvRef.current.getSnapshot()?.rootPath;
+      const nonce = ++navigationNonce.current;
       const opened = await pool.open({ relativePath: note.relativePath });
-      if (!opened) return false;
-      return integrateDocument(opened, options);
+      if (
+        !opened ||
+        latestEnvRef.current.getSnapshot()?.rootPath !== root ||
+        (options.location && nonce !== navigationNonce.current)
+      )
+        return false;
+      return integrateDocument(opened, options, nonce);
     },
     [integrateDocument, pool],
   );
@@ -200,6 +232,7 @@ export function useKnowledgeSplitWorkspace(environment: WorkbenchEnvironment) {
     async (
       options: CreateKnowledgeNoteOptions,
     ): Promise<ActiveDocument | null> => {
+      const root = latestEnvRef.current.getSnapshot()?.rootPath;
       const created =
         options.title !== undefined || options.source !== undefined
           ? await pool.createCustomDocument({
@@ -213,11 +246,14 @@ export function useKnowledgeSplitWorkspace(environment: WorkbenchEnvironment) {
             })
           : await pool.createDocument('doc', options.category);
 
-      if (!created) return null;
-      integrateDocument(created, {
-        split: options.split,
-        targetPaneIndex: options.targetPaneIndex,
-      });
+      if (!created || latestEnvRef.current.getSnapshot()?.rootPath !== root)
+        return null;
+      if (!options.background) {
+        integrateDocument(created, {
+          split: options.split,
+          targetPaneIndex: options.targetPaneIndex,
+        });
+      }
       return created;
     },
     [integrateDocument, pool],
@@ -320,6 +356,10 @@ export function useKnowledgeSplitWorkspace(environment: WorkbenchEnvironment) {
 
   const editDoc = useCallback(
     (path: string, source: string) => pool.edit(path, source),
+    [pool],
+  );
+  const getDocument = useCallback(
+    (path: string) => pool.getDocument(path),
     [pool],
   );
 
@@ -474,7 +514,9 @@ export function useKnowledgeSplitWorkspace(environment: WorkbenchEnvironment) {
 
   return {
     splitState,
+    locationRequest,
     documentsByPath,
+    getDocument,
     focusedDocument,
     focusedPath,
     safeFocusedPaneIndex,

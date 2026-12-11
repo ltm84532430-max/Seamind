@@ -9,6 +9,7 @@ export type WorkspaceNavIconId =
   | 'player'
   | 'browser'
   | 'knowledge'
+  | 'relations'
   | 'whiteboard'
   | 'exams'
   | 'tasks'
@@ -26,6 +27,7 @@ export interface WorkspaceNavEntry {
   group: WorkspaceNavGroup;
   icon: WorkspaceNavIconId;
   keepAlive: boolean;
+  knowledgePage?: 'relations';
 }
 
 export const WORKSPACE_NAV_GROUPS: ReadonlyArray<{
@@ -91,6 +93,16 @@ export const WORKSPACE_NAV_ENTRIES: readonly WorkspaceNavEntry[] = [
     group: 'knowledge',
     icon: 'knowledge',
     keepAlive: true,
+  },
+  {
+    id: 'knowledge',
+    matches: ['knowledge'],
+    label: '关系图谱',
+    shortLabel: '图谱',
+    group: 'knowledge',
+    icon: 'relations',
+    keepAlive: true,
+    knowledgePage: 'relations',
   },
   {
     id: 'whiteboard',

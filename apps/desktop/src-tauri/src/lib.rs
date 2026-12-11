@@ -197,6 +197,8 @@ pub fn run() {
             library::set_library_root,
             library::search_library,
             library::open_document,
+            library::open_graph_file,
+            library::read_graph_markdown,
             library::open_epub_book,
             library::open_pdf_book,
             library::open_plantuml_document,

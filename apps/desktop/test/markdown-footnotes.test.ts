@@ -231,6 +231,29 @@ describe('markdown-footnotes', () => {
     expect(nearBottom.maxHeight).toBe(360);
   });
 
+  it('fits the footnote within the visual viewport when a reading pane is wider', () => {
+    const frame = {
+      left: 0,
+      top: 0,
+      right: 540,
+      bottom: 700,
+      width: 540,
+      height: 700,
+    };
+    const viewport = { ...frame, right: 390, width: 390 };
+    const anchor = {
+      left: 310,
+      top: 115,
+      right: 327,
+      bottom: 132,
+      width: 17,
+      height: 17,
+    };
+    const card = computeFootnotePopoverGeometry(frame, frame, anchor, viewport);
+    expect(card.left + card.width).toBeLessThanOrEqual(viewport.right - 12);
+    expect(card.top).toBeGreaterThan(anchor.bottom);
+  });
+
   it('serializes multi-paragraph and fenced footnotes cleanly via formatFootnoteDefinitionBlock and upsertFootnoteInMarkdown', () => {
     const pastedBody = [
       '动态内存分配（Dynamic Memory Allocation）在实际工程中非常重要：',

@@ -38,6 +38,10 @@ export function PrimaryNavRail({
 }: PrimaryNavRailProps) {
   const activeWorkspace = useWorkspaceStore((s) => s.activeWorkspace);
   const lastKnowledgePage = useWorkspaceStore((s) => s.lastKnowledgePage);
+  const knowledgeGraphOpen = useWorkspaceStore((s) => s.knowledgeGraphOpen);
+  const setKnowledgeGraphOpen = useWorkspaceStore(
+    (s) => s.setKnowledgeGraphOpen,
+  );
   const universalSplitOpen = useWorkspaceStore((s) => s.universalSplitOpen);
   const secondaryWorkspace = useWorkspaceStore((s) => s.secondaryWorkspace);
   const navRailExpanded = useWorkspaceStore((s) => s.navRailExpanded);
@@ -81,13 +85,24 @@ export function PrimaryNavRail({
   const universalSplitActive = Boolean(effectiveSecondary);
 
   const resolveEntryTarget = (entry: WorkspaceNavEntry) =>
-    entry.id === 'knowledge' ? lastKnowledgePage : entry.id;
+    entry.id === 'knowledge' && !entry.knowledgePage
+      ? lastKnowledgePage
+      : entry.id;
 
-  const isPrimaryMatch = (entry: WorkspaceNavEntry) =>
-    entry.matches.includes(activeWorkspace);
+  const matches = (
+    entry: WorkspaceNavEntry,
+    workspace: typeof activeWorkspace,
+  ) =>
+    entry.matches.includes(workspace) &&
+    (workspace !== 'knowledge' ||
+      Boolean(entry.knowledgePage) === knowledgeGraphOpen);
 
-  const isSecondaryMatch = (entry: WorkspaceNavEntry) =>
-    Boolean(effectiveSecondary && entry.matches.includes(effectiveSecondary));
+  const activateEntry = (entry: WorkspaceNavEntry, split: boolean) => {
+    if (entry.id === 'exams') setExamBookFilter('');
+    if (entry.id === 'knowledge')
+      setKnowledgeGraphOpen(Boolean(entry.knowledgePage));
+    selectWorkspace(resolveEntryTarget(entry), split);
+  };
 
   const getBadge = (
     entry: WorkspaceNavEntry,
@@ -150,8 +165,10 @@ export function PrimaryNavRail({
                 <div className="primary-nav-group-label">{group.label}</div>
               )}
               {items.map((entry) => {
-                const isPrimary = isPrimaryMatch(entry);
-                const isSecondary = isSecondaryMatch(entry);
+                const isPrimary = matches(entry, activeWorkspace);
+                const isSecondary = Boolean(
+                  effectiveSecondary && matches(entry, effectiveSecondary),
+                );
                 const badge = getBadge(entry);
                 const tooltipText = badge
                   ? `${entry.label} · ${badge.ariaLabel}（右键/Ctrl+点击右侧分屏）`
@@ -159,7 +176,7 @@ export function PrimaryNavRail({
 
                 return (
                   <button
-                    key={entry.id}
+                    key={entry.knowledgePage ?? entry.id}
                     type="button"
                     className={`primary-nav-item${isPrimary ? ' is-active' : ''}${isSecondary ? ' is-split-secondary' : ''}`}
                     aria-pressed={isPrimary || isSecondary}
@@ -167,9 +184,8 @@ export function PrimaryNavRail({
                     data-tooltip={entry.label}
                     title={tooltipText}
                     onClick={(event) => {
-                      if (entry.id === 'exams') setExamBookFilter('');
-                      selectWorkspace(
-                        resolveEntryTarget(entry),
+                      activateEntry(
+                        entry,
                         event.ctrlKey ||
                           event.metaKey ||
                           event.altKey ||
@@ -178,8 +194,7 @@ export function PrimaryNavRail({
                     }}
                     onContextMenu={(event) => {
                       event.preventDefault();
-                      if (entry.id === 'exams') setExamBookFilter('');
-                      selectWorkspace(resolveEntryTarget(entry), true);
+                      activateEntry(entry, true);
                     }}
                   >
                     <span className="primary-nav-icon">

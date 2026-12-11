@@ -25,6 +25,19 @@ import {
   type OpenDocumentVideo,
 } from '../knowledge/document-video';
 import MarkdownPreview from './MarkdownPreview';
+import {
+  linkSelectionWithSourceAnchor,
+  type MarkdownPreviewSelection,
+} from './markdown-selection';
+import {
+  resolveKnowledgeDocumentLocation,
+  type KnowledgeLocationRequest,
+} from '../knowledge/knowledge-document-location';
+import type { OpenKnowledgeNoteOptions } from '../knowledge/use-knowledge-split';
+import {
+  useDocumentBacklinks,
+  type OpenKnowledgeDocuments,
+} from '../knowledge/document-backlinks';
 import DocumentStudyProperty from './DocumentStudyProperty';
 import DocumentVideoDialog from './DocumentVideoDialog';
 import { MarkdownReadingSettings } from './MarkdownReadingSettings';
@@ -43,6 +56,7 @@ import {
 import type { ActiveDocument } from './active-document';
 import {
   extractFootnoteAnchorContext,
+  footnoteDisplayLabel,
   formatFootnoteDefinitionBlock,
   formatTextForFootnotePaste,
   nextAvailableFootnoteId,
@@ -68,6 +82,7 @@ import type {
   MapDocument,
 } from '../library/library';
 import { libraryApi } from '../library/library-api';
+import { defaultInlineGraphMarkdown } from '../knowledge/inline-graph-config';
 import { buildMarkdownDiffHunks } from '../agent/session';
 import { createKnowledgeEditorExtensions } from '../knowledge/knowledge-completions';
 import { createPasteTransaction } from './markdown-editor-paste';
@@ -139,14 +154,20 @@ function writeStoredViewMode(mode: DocViewMode): void {
   }
 }
 
+type LinkedNoteFile = Pick<MapDocument, 'relativePath' | 'title'>;
+
 export interface MarkdownDocWorkbenchProps {
   document: ActiveDocument;
   dirty: boolean;
   statusText: string;
   theme: Theme;
   documents?: readonly MapDocument[];
+  openDocuments?: OpenKnowledgeDocuments;
   categories?: readonly string[];
   scrollToFootnoteRequest?: PreviewFootnoteJumpRequest | null;
+  chapterRequest?: { headingIndex: number; nonce: number };
+  locationRequest?: KnowledgeLocationRequest;
+  onReadingHeadingChange?(headingIndex: number): void;
   paneKey?: string;
   compactSplit?: boolean;
   controlledViewMode?: DocViewMode;
@@ -160,7 +181,17 @@ export interface MarkdownDocWorkbenchProps {
   onChangeTags?(tags: string[]): Promise<boolean>;
   studyWorkspace?: string;
   onOpenStudyPath?(pathId: string, title: string): void;
-  onOpenWikilink?(target: string, options?: { split?: boolean }): void;
+  onOpenWikilink?(target: string, options?: OpenKnowledgeNoteOptions): void;
+  createLinkedNote?(input: {
+    category: string;
+    title: string;
+    source: string;
+  }): Promise<LinkedNoteFile | null>;
+  onOpenLinkedNote?(
+    note: LinkedNoteFile,
+    sourcePath: string,
+    blockId: string,
+  ): Promise<void>;
   onOpenWhiteboardBacklink?(boardId: string, nodeId: string): void;
   onOpenDocumentVideo?: OpenDocumentVideo;
   onOpenYouTubeLink?(
@@ -300,8 +331,12 @@ export default function MarkdownDocWorkbench({
   statusText,
   theme,
   documents,
+  openDocuments,
   categories,
   scrollToFootnoteRequest,
+  chapterRequest,
+  locationRequest,
+  onReadingHeadingChange,
   paneKey,
   compactSplit,
   controlledViewMode,
@@ -315,6 +350,8 @@ export default function MarkdownDocWorkbench({
   studyWorkspace,
   onOpenStudyPath,
   onOpenWikilink,
+  createLinkedNote,
+  onOpenLinkedNote,
   onOpenWhiteboardBacklink,
   onOpenDocumentVideo,
   onOpenYouTubeLink,
@@ -409,8 +446,8 @@ export default function MarkdownDocWorkbench({
   const [railTab, setRailTab] = useState<'outline' | 'footnotes' | 'links'>(
     'outline',
   );
-  const [outlineFilter, setOutlineFilter] = useState('');
   const latestOutlineLineRef = useRef<number>(-1);
+  const completedChapterRequest = useRef<number | null>(null);
   const outlineListHandleRef = useRef<DocumentOutlineListHandle>(null);
   const outlineListRef = useRef<HTMLDivElement>(null);
   const isHoveringOutlineRef = useRef(false);
@@ -842,6 +879,51 @@ export default function MarkdownDocWorkbench({
   const showPreview = viewMode === 'split' || viewMode === 'read';
 
   const previewMarkdown = useDebouncedValue(document.source, 260);
+  const resolvedLocation = useMemo(
+    () =>
+      locationRequest
+        ? resolveKnowledgeDocumentLocation(
+            document.source,
+            locationRequest.location,
+            documents,
+          )
+        : null,
+    [document.source, documents, locationRequest],
+  );
+  const handledEditorLocation = useRef<number | null>(null);
+  const [missedLocation, setMissedLocation] = useState<number | null>(null);
+  const previewLocationRequest = useMemo(
+    () =>
+      locationRequest && previewMarkdown === document.source && resolvedLocation
+        ? { nonce: locationRequest.nonce, location: resolvedLocation }
+        : undefined,
+    [locationRequest, previewMarkdown, document.source, resolvedLocation],
+  );
+  const handleMissingPreviewLocation = useCallback((nonce: number) => {
+    setMissedLocation(nonce);
+  }, []);
+  const locationMissing = Boolean(
+    locationRequest &&
+    (!resolvedLocation || missedLocation === locationRequest.nonce),
+  );
+  useEffect(() => {
+    if (
+      !showEditor ||
+      !locationRequest ||
+      !resolvedLocation ||
+      handledEditorLocation.current === locationRequest.nonce
+    )
+      return;
+    const frame = requestAnimationFrame(() => {
+      if (!editorRef.current) return;
+      editorRef.current.selectLine(
+        resolvedLocation.lineIndex,
+        viewMode === 'edit',
+      );
+      handledEditorLocation.current = locationRequest.nonce;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [locationRequest, resolvedLocation, showEditor, viewMode]);
   useLayoutEffect(() => {
     if (!showPreview || revealVideoAtSourceRef.current !== previewMarkdown)
       return;
@@ -938,6 +1020,7 @@ export default function MarkdownDocWorkbench({
           fallback.push({
             depth,
             text,
+            inlineSource: listMatch[3],
             lineIndex: index,
             isHeading: false,
             headingIndex: -1,
@@ -952,6 +1035,7 @@ export default function MarkdownDocWorkbench({
           fallback.push({
             depth: 2,
             text,
+            inlineSource: text,
             lineIndex: index,
             isHeading: false,
             headingIndex: -1,
@@ -961,14 +1045,6 @@ export default function MarkdownDocWorkbench({
     }
     return fallback;
   }, [document.source, headings]);
-
-  const filteredOutlineItems = useMemo(() => {
-    const q = outlineFilter.trim().toLowerCase();
-    if (!q) return outlineFrameworkItems;
-    return outlineFrameworkItems.filter((item) =>
-      item.text.toLowerCase().includes(q),
-    );
-  }, [outlineFilter, outlineFrameworkItems]);
 
   const updatePassiveOutlineLine = useCallback((nextLine: number) => {
     latestOutlineLineRef.current = nextLine;
@@ -988,12 +1064,13 @@ export default function MarkdownDocWorkbench({
     (headingIndex: number) => {
       if (Date.now() < outlineJumpLockUntilRef.current) return;
       if (headingIndex < 0 || headingIndex >= headings.length) return;
+      onReadingHeadingChange?.(headingIndex);
       const nextLine = headings[headingIndex].lineIndex;
       if (latestOutlineLineRef.current !== nextLine) {
         updatePassiveOutlineLine(nextLine);
       }
     },
-    [headings, updatePassiveOutlineLine],
+    [headings, onReadingHeadingChange, updatePassiveOutlineLine],
   );
 
   const handlePreviewScrollFractionChange = useCallback(
@@ -1080,6 +1157,13 @@ export default function MarkdownDocWorkbench({
     ],
   );
 
+  const documentBacklinks = useDocumentBacklinks(
+    outlineOpen && railTab === 'links',
+    document.relativePath,
+    documents,
+    openDocuments,
+  );
+
   const [whiteboardBacklinks, setWhiteboardBacklinks] = useState<
     WhiteboardBacklink[]
   >([]);
@@ -1107,6 +1191,7 @@ export default function MarkdownDocWorkbench({
   }, [document.relativePath, document.title, railTab]);
 
   const totalKnowledgeLinksCount =
+    documentBacklinks.backlinks.length +
     knowledgeLinks.outgoingLinks.length +
     knowledgeLinks.unlinkedMentions.length +
     knowledgeLinks.relatedNotes.length +
@@ -1214,6 +1299,102 @@ export default function MarkdownDocWorkbench({
     if (editor) editor.applyDocument(next);
     else onSourceChange(next);
     if (!showPreview) switchViewMode('read');
+  };
+
+  const editPreviewSelection = (base: string, next: string) => {
+    if (sourceRef.current !== base) return false;
+    const editor = showEditor ? editorRef.current : null;
+    if (editor) {
+      if (editor.getValue() !== base.replace(/\r\n/g, '\n')) return false;
+      editor.applyDocument(next);
+    } else {
+      onSourceChange(next);
+    }
+    return true;
+  };
+
+  const noteLinkMounted = useRef(false);
+  const noteLinkPath = useRef(document.relativePath);
+  noteLinkPath.current = document.relativePath;
+  useEffect(() => {
+    noteLinkMounted.current = true;
+    return () => {
+      noteLinkMounted.current = false;
+    };
+  }, []);
+  const [linkedNoteNotice, setLinkedNoteNotice] = useState('');
+  const createdLinkNotes = useRef(new Map<string, LinkedNoteFile>());
+  const createNoteFromSelection = async (
+    selection: MarkdownPreviewSelection,
+    proposedTitle: string,
+  ): Promise<string | null> => {
+    const title = proposedTitle.trim().replace(/\.md$/i, '').trim();
+    const parentPath = document.relativePath;
+    const category = document.category || UNFILED_FOLDER;
+    if (!createLinkedNote || !onOpenLinkedNote)
+      return '当前文档无法新建关联笔记。';
+    if (
+      !title ||
+      // eslint-disable-next-line no-control-regex -- reject control chars in file names
+      /[<>:"/\\|?*#[\]\u0000-\u001F]/.test(title) ||
+      /[. ]$/.test(title)
+    )
+      return '请输入可用的笔记名称。';
+    if (/[|#[\]\r\n]/.test(parentPath))
+      return '当前文件路径包含双链保留字符，请调整文件名后重试。';
+    if (sourceRef.current !== selection.source)
+      return '正文已变化，请重新选择要链接的文字。';
+    const blockId = 'seamind-' + crypto.randomUUID().slice(0, 12);
+    const filename = title + '.md';
+    if (!linkSelectionWithSourceAnchor(selection, filename, blockId))
+      return '无法定位选中文字，请重新选择正文。';
+    const retryKey = JSON.stringify([parentPath, title.toLowerCase()]);
+    setLinkedNoteNotice('');
+    let created = createdLinkNotes.current.get(retryKey);
+    if (!created) {
+      if (
+        documents?.some(
+          (item) =>
+            item.kind === 'doc' &&
+            (item.category || UNFILED_FOLDER) === category &&
+            item.title.trim().toLowerCase() === title.toLowerCase(),
+        )
+      ) {
+        return '同目录已存在同名笔记，请从已有文件中选择。';
+      }
+      const result = await createLinkedNote({
+        category,
+        title,
+        source: `# ${title}\n\n[[${parentPath}|返回原文]]\n`,
+      });
+      if (!result) return '创建笔记失败，请重试。';
+      created = result;
+      createdLinkNotes.current.set(retryKey, result);
+    }
+    const linked = linkSelectionWithSourceAnchor(
+      selection,
+      created.relativePath,
+      blockId,
+    );
+    if (
+      !noteLinkMounted.current ||
+      noteLinkPath.current !== parentPath ||
+      !linked ||
+      !editPreviewSelection(selection.source, linked.source)
+    ) {
+      const message = `已创建「${created.title}」。请重新选择原文位置，再沿用该笔记。`;
+      if (noteLinkMounted.current) setLinkedNoteNotice(message);
+      return message;
+    }
+    try {
+      await onOpenLinkedNote(created, parentPath, linked.blockId);
+      createdLinkNotes.current.delete(retryKey);
+      return null;
+    } catch {
+      const message = `「${created.title}」已创建，请保存关联并从文档标签打开。`;
+      if (noteLinkMounted.current) setLinkedNoteNotice(message);
+      return message;
+    }
   };
 
   const relocateVideo = (
@@ -1456,25 +1637,33 @@ export default function MarkdownDocWorkbench({
     }
   }, [scrollToFootnoteRequest, footnotes, showEditor, viewMode]);
 
+  const openSelectionFootnoteComposer = useCallback(
+    (current: string, offset: number, quote?: string) => {
+      if (current !== sourceRef.current) return;
+      const nextId = nextAvailableFootnoteId(current);
+      setFootnoteComposerError('');
+      setFootnoteComposer({
+        session: document.session,
+        mode: 'create',
+        footnoteId: nextId,
+        indexLabel: nextId,
+        baseSource: current,
+        selectionFrom: offset,
+        selectionTo: offset,
+        anchorContext:
+          quote?.trim().slice(0, 200) ||
+          extractFootnoteAnchorContext(current, offset),
+        draft: '',
+      });
+    },
+    [document.session],
+  );
+
   const handleInsertFootnote = useCallback(() => {
     const current = sourceRef.current;
     const selection = showEditor ? editorRef.current?.getSelection() : null;
-    const range = selection
-      ? { from: selection.from, to: selection.to }
-      : { from: current.length, to: current.length };
-    const nextId = nextAvailableFootnoteId(current);
-    setFootnoteComposerError('');
-    setFootnoteComposer({
-      session: document.session,
-      mode: 'create',
-      footnoteId: nextId,
-      indexLabel: nextId,
-      selectionFrom: range.from,
-      selectionTo: range.to,
-      anchorContext: extractFootnoteAnchorContext(current, range.to),
-      draft: '',
-    });
-  }, [document.session, showEditor]);
+    openSelectionFootnoteComposer(current, selection?.to ?? current.length);
+  }, [openSelectionFootnoteComposer, showEditor]);
 
   const openEditFootnoteComposer = useCallback(
     (footnoteId: string) => {
@@ -1598,6 +1787,13 @@ export default function MarkdownDocWorkbench({
       setFootnoteComposer(null);
       return;
     }
+    if (
+      composer.mode === 'create' &&
+      composer.baseSource !== sourceRef.current
+    ) {
+      setFootnoteComposerError('文档已变化，请重新选择脚注位置');
+      return;
+    }
     const result = upsertFootnoteInMarkdown(sourceRef.current, {
       mode: composer.mode,
       id: composer.footnoteId,
@@ -1685,6 +1881,7 @@ export default function MarkdownDocWorkbench({
     (item: OutlineFrameworkItem) => {
       outlineJumpLockUntilRef.current = Date.now() + 650;
       updatePassiveOutlineLine(item.lineIndex);
+      if (item.headingIndex >= 0) onReadingHeadingChange?.(item.headingIndex);
       if (showEditor) {
         editorRef.current?.selectLine(item.lineIndex, viewMode === 'edit');
       }
@@ -1718,8 +1915,31 @@ export default function MarkdownDocWorkbench({
         });
       }
     },
-    [showEditor, showPreview, updatePassiveOutlineLine, viewMode],
+    [
+      onReadingHeadingChange,
+      showEditor,
+      showPreview,
+      updatePassiveOutlineLine,
+      viewMode,
+    ],
   );
+
+  useEffect(() => {
+    if (
+      !chapterRequest ||
+      chapterRequest.nonce === completedChapterRequest.current
+    )
+      return;
+    const heading = outlineFrameworkItems.find(
+      (item) => item.headingIndex === chapterRequest.headingIndex,
+    );
+    if (!heading) return;
+    const frame = requestAnimationFrame(() => {
+      completedChapterRequest.current = chapterRequest.nonce;
+      goToOutlineItem(heading);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [chapterRequest, goToOutlineItem, outlineFrameworkItems]);
 
   const commitNewTag = () => {
     const clean = tagDraft.trim().replace(/^#+/, '').slice(0, 32);
@@ -1921,11 +2141,14 @@ export default function MarkdownDocWorkbench({
       path={document.relativePath}
       dirty={dirty}
       statusText={
-        pdfExporting
-          ? '正在准备 PDF…'
-          : pdfResult?.session === document.session
-            ? pdfResult.message
-            : statusText
+        linkedNoteNotice ||
+        (locationMissing
+          ? '已打开文件，原定位已变动或不存在'
+          : pdfExporting
+            ? '正在准备 PDF…'
+            : pdfResult?.session === document.session
+              ? pdfResult.message
+              : statusText)
       }
       summary={`${lineCount} 行 · ${document.source.length} 字`}
       layout="source-preview-outline"
@@ -1936,6 +2159,10 @@ export default function MarkdownDocWorkbench({
       meta={null}
       actions={
         <>
+          <span className="sr-only" role="status">
+            {linkedNoteNotice ||
+              (locationMissing ? '已打开文件，原定位已变动或不存在' : '')}
+          </span>
           {!readingFullscreen && (
             <div
               className="workbench-view-segmented"
@@ -2049,6 +2276,21 @@ export default function MarkdownDocWorkbench({
                   onClick={() => setVideoDialogOpen(true)}
                 >
                   插入视频
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const editor = showEditor ? editorRef.current : null;
+                    const next =
+                      (editor?.getValue() ?? sourceRef.current) +
+                      defaultInlineGraphMarkdown;
+                    if (editor) editor.applyDocument(next);
+                    else onSourceChange(next);
+                    if (!showPreview) switchViewMode('read');
+                  }}
+                >
+                  在文末插入关系图
                 </button>
                 <button
                   type="button"
@@ -2231,6 +2473,14 @@ export default function MarkdownDocWorkbench({
               ref={previewRef}
               html={preview.html}
               source={preview.source}
+              selectionSource={previewMarkdown}
+              onEditSelection={editPreviewSelection}
+              onAddSelectionFootnote={openSelectionFootnoteComposer}
+              onCreateNoteFromSelection={
+                createLinkedNote && onOpenLinkedNote
+                  ? createNoteFromSelection
+                  : undefined
+              }
               theme={theme}
               documentTitle={document.title}
               readingPrefs={viewMode === 'read' ? readingPrefs : undefined}
@@ -2240,6 +2490,8 @@ export default function MarkdownDocWorkbench({
               mediaDocumentPath={document.relativePath}
               hideMinimap
               scrollToFootnoteRequest={activeFootnoteJump}
+              locationRequest={previewLocationRequest}
+              onMissingLocation={handleMissingPreviewLocation}
               onCodeChange={handleCodeChange}
               onOpenCodeBlockEditor={openCodeComposerFromPreview}
               onAddCodeFootnote={openCodeFootnoteComposer}
@@ -2315,19 +2567,6 @@ export default function MarkdownDocWorkbench({
                 双链 <span>{totalKnowledgeLinksCount}</span>
               </button>
             </div>
-            {railTab === 'outline' &&
-              (outlineFrameworkItems.length >= 4 ||
-                Boolean(outlineFilter.trim())) && (
-                <div className="workbench-outline-filter">
-                  <input
-                    type="search"
-                    value={outlineFilter}
-                    onChange={(e) => setOutlineFilter(e.target.value)}
-                    placeholder="筛选章节大纲…"
-                    aria-label="筛选文档章节大纲"
-                  />
-                </div>
-              )}
             <div
               ref={outlineListRef}
               className="workbench-outline-list"
@@ -2340,6 +2579,99 @@ export default function MarkdownDocWorkbench({
             >
               {railTab === 'links' ? (
                 <div className="workbench-links-panel">
+                  <section className="workbench-links-section">
+                    <header className="workbench-links-head">
+                      <span>文档反向链接</span>
+                      <small>{documentBacklinks.backlinks.length}</small>
+                    </header>
+                    {documentBacklinks.loading && (
+                      <p className="workbench-outline-empty" role="status">
+                        正在查找反向链接…
+                      </p>
+                    )}
+                    {!documentBacklinks.loading &&
+                      documentBacklinks.failed === 0 &&
+                      !documentBacklinks.backlinks.length && (
+                        <p className="workbench-outline-empty">
+                          暂无其他文档引用当前文件。
+                        </p>
+                      )}
+                    {documentBacklinks.failed > 0 && (
+                      <button
+                        type="button"
+                        className="workbench-link-split-btn"
+                        onClick={documentBacklinks.onRetry}
+                      >
+                        {documentBacklinks.failed} 个文件读取失败 · 重试
+                      </button>
+                    )}
+                    {documentBacklinks.backlinks.map(
+                      ({ document: linkedDoc, count, occurrences }) => (
+                        <div
+                          className="workbench-backlink-file"
+                          key={linkedDoc.relativePath}
+                        >
+                          <button
+                            type="button"
+                            className="workbench-link-main"
+                            title={linkedDoc.relativePath}
+                            onClick={(event) =>
+                              onOpenWikilink?.(linkedDoc.relativePath, {
+                                location: occurrences[0],
+                                split:
+                                  event.altKey ||
+                                  event.ctrlKey ||
+                                  event.metaKey,
+                              })
+                            }
+                          >
+                            <span className="workbench-link-title">
+                              {linkedDoc.title}
+                            </span>
+                            <span className="workbench-link-line">
+                              {count} 处
+                            </span>
+                          </button>
+                          <div
+                            className="workbench-backlink-path"
+                            title={linkedDoc.relativePath}
+                          >
+                            {linkedDoc.relativePath}
+                          </div>
+                          <details>
+                            <summary>查看引用</summary>
+                            {occurrences.map((reference, ordinal) => (
+                              <button
+                                key={JSON.stringify([
+                                  reference.lineIndex,
+                                  ordinal,
+                                ])}
+                                type="button"
+                                title={reference.context}
+                                onClick={(event) =>
+                                  onOpenWikilink?.(linkedDoc.relativePath, {
+                                    split:
+                                      event.altKey ||
+                                      event.ctrlKey ||
+                                      event.metaKey,
+                                    location: reference,
+                                  })
+                                }
+                              >
+                                <small>第 {reference.lineIndex + 1} 行</small>
+                                <span>
+                                  {reference.context ||
+                                    (reference.kind === 'reference'
+                                      ? reference.rawTarget
+                                      : '打开引用')}
+                                </span>
+                              </button>
+                            ))}
+                          </details>
+                        </div>
+                      ),
+                    )}
+                  </section>
                   <section className="workbench-links-section">
                     <header className="workbench-links-head">
                       <span>出链与嵌入</span>
@@ -2359,22 +2691,16 @@ export default function MarkdownDocWorkbench({
                           <button
                             type="button"
                             className="workbench-link-main"
-                            title={`第 ${link.lineIndex + 1} 行 · 点击打开「${link.rawTarget}」`}
-                            onClick={(e) => {
-                              if (e.altKey || e.ctrlKey || e.metaKey) {
-                                onOpenWikilink?.(link.rawTarget, {
-                                  split: true,
-                                });
-                              } else if (showEditor && editorRef.current) {
-                                editorRef.current.selectLine(
-                                  link.lineIndex,
-                                  false,
-                                );
-                                onOpenWikilink?.(link.rawTarget);
-                              } else {
-                                onOpenWikilink?.(link.rawTarget);
-                              }
-                            }}
+                            title={`第 ${link.lineIndex + 1} 行 · ${link.resolved ? '打开' : '新建'}「${link.rawTarget}」`}
+                            onClick={(event) =>
+                              onOpenWikilink?.(link.rawTarget, {
+                                split:
+                                  event.altKey ||
+                                  event.ctrlKey ||
+                                  event.metaKey,
+                                allowCreate: !link.resolved,
+                              })
+                            }
                           >
                             <span
                               className={`workbench-link-badge${link.isEmbed ? ' is-embed' : ''}${link.resolved ? '' : ' is-missing'}`}
@@ -2383,7 +2709,7 @@ export default function MarkdownDocWorkbench({
                                 ? 'EMBED'
                                 : link.resolved
                                   ? 'LINK'
-                                  : 'NEW'}
+                                  : '新建'}
                             </span>
                             <span className="workbench-link-title">
                               {link.displayLabel}
@@ -2396,8 +2722,12 @@ export default function MarkdownDocWorkbench({
                             type="button"
                             className="workbench-link-split-btn"
                             title="在右侧分屏窗格中并排打开"
+                            disabled={!link.resolved}
                             onClick={() =>
-                              onOpenWikilink?.(link.rawTarget, { split: true })
+                              onOpenWikilink?.(link.rawTarget, {
+                                split: true,
+                                allowCreate: false,
+                              })
                             }
                           >
                             分栏
@@ -2564,7 +2894,8 @@ export default function MarkdownDocWorkbench({
                         onClick={() => goToFootnote(footnote)}
                       >
                         <span className="workbench-outline-fn-badge">
-                          [{footnote.index}] {footnote.id}
+                          [{footnoteDisplayLabel(footnote)}]
+                          {/^\d+$/.test(footnote.id) ? '' : ' ' + footnote.id}
                         </span>
                         <span className="workbench-outline-fn-text">
                           {footnote.plainText || '（空白脚注，点击补全内容）'}
@@ -2597,8 +2928,7 @@ export default function MarkdownDocWorkbench({
                 <DocumentOutlineList
                   ref={outlineListHandleRef}
                   items={outlineFrameworkItems}
-                  filteredItems={filteredOutlineItems}
-                  filterText={outlineFilter}
+                  path={document.relativePath}
                   initialActiveLine={latestOutlineLineRef.current}
                   scrollContainerRef={outlineListRef}
                   isHoveringRef={isHoveringOutlineRef}
@@ -3157,6 +3487,7 @@ export default function MarkdownDocWorkbench({
           </section>
         </div>
       )}
+
       {historyOpen && (
         <div
           className="workbench-paste-overlay"

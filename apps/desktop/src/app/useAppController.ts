@@ -103,6 +103,7 @@ import {
 import { isDirty as isActiveDocDirty } from '../workbench/active-document';
 import {
   findWikilinkTarget,
+  parseWikilinkTarget,
   type KnowledgeNoteTemplate,
 } from '../knowledge/knowledge-markdown';
 import {
@@ -215,11 +216,11 @@ import {
   importDocumentMediaFromFile,
 } from '../knowledge/document-media';
 import { collectMarkdownMediaReferences } from '../knowledge/markdown-media';
-import {
-  renderDocumentVideoBlocks,
-  type DocumentVideo,
-  type PlayerVideoRequest,
+import type {
+  DocumentVideo,
+  PlayerVideoRequest,
 } from '../knowledge/document-video';
+import { renderMappedMarkdown } from '../workbench/markdown-preview-source';
 import { clearPdfBookData } from '../ebook/pdf-book-store';
 import { clearPdfBookCover } from '../ebook/pdf-book-cover';
 import type { TaskCreateRequest } from '../tasks/TaskWorkspace';
@@ -1316,19 +1317,15 @@ export function useAppController() {
   const renderDocumentPreview = useMemo(
     () => (markdown: string) => {
       const source = normalizeKatexDelimiters(markdownBody(markdown));
-      const hasMedia = source.includes('![');
       const { footnotes, bodyWithoutDefinitions } = parseMarkdownFootnotes(
         source,
-        { preserveBodyLines: hasMedia },
+        { preserveBodyLines: true },
       );
       if (!bodyWithoutDefinitions.trim() && footnotes.length === 0) {
         return { html: '<p>暂无 Markdown 内容</p>', source };
       }
       const renderedBody = bodyWithoutDefinitions.trim()
-        ? (hasMedia ? renderDocumentVideoBlocks : renderMarkdownToHtml)(
-            transformer.md,
-            bodyWithoutDefinitions,
-          )
+        ? renderMappedMarkdown(transformer.md, bodyWithoutDefinitions)
         : '';
       const paperBody = /^> 本地 MinerU 结构化解析/m.test(
         bodyWithoutDefinitions,
@@ -4481,13 +4478,32 @@ export function useAppController() {
   ) => {
     const cleanTarget = rawTarget.trim();
     if (!cleanTarget) return;
+    const { noteTarget, headingTarget } = parseWikilinkTarget(cleanTarget);
+    const documents = librarySnapshotRef.current?.documents ?? [];
     const found = findWikilinkTarget(
-      cleanTarget,
-      librarySnapshotRef.current?.documents ?? [],
+      noteTarget || options?.sourcePath || '',
+      documents,
     );
+    const location =
+      options?.location ??
+      (headingTarget
+        ? { kind: 'anchor' as const, anchor: headingTarget }
+        : undefined);
+    const inKnowledge =
+      activeWorkspace === 'knowledge' ||
+      Boolean(
+        options?.sourcePath &&
+        knowledgeSplit.documentsByPath[
+          normalizeKnowledgePath(options.sourcePath)
+        ],
+      );
     if (found?.kind === 'doc') {
-      if (activeWorkspace === 'knowledge') {
-        await openKnowledgeWorkspaceNote(found, options);
+      if (inKnowledge) {
+        await openKnowledgeWorkspaceNote(found, {
+          ...options,
+          location,
+          focusExistingPane: true,
+        });
       } else {
         await openMap(found);
       }
@@ -4498,19 +4514,44 @@ export function useAppController() {
       setActiveWorkspace('mindmap');
       return;
     }
+    if (!noteTarget || options?.allowCreate === false) {
+      setLibraryError(
+        noteTarget
+          ? `未找到「${noteTarget}」，可在双链面板选择新建或修改目标路径。`
+          : '请先打开锚点所属文档。',
+      );
+      return;
+    }
+    const newTitle = noteTarget.replace(/\.md$/i, '');
+    const normalizedTitle = newTitle.trim().toLowerCase();
+    if (
+      /[<>:"/\\|?*#[\]]/.test(newTitle) ||
+      documents.some(
+        (doc) =>
+          doc.title.trim().toLowerCase() === normalizedTitle ||
+          doc.relativePath
+            .split(/[/\\]/)
+            .at(-1)
+            ?.replace(/\.md$/i, '')
+            .toLowerCase() === normalizedTitle,
+      )
+    ) {
+      setLibraryError('请用文件完整路径指定已有笔记，或从正文选区新建笔记。');
+      return;
+    }
     if (!librarySnapshotRef.current?.rootPath) {
       setLibraryError('请先选择文件库目录，再创建双链笔记。');
       return;
     }
     if (!leavePlantUmlSession()) return;
     if (draftRef.current.dirty && !(await saveDraft())) return;
-    if (activeWorkspace === 'knowledge') {
+    if (inKnowledge) {
       const currentCategory =
         knowledgeSplit.focusedDocument?.category || categoryFilter || '未分类';
       await knowledgeSplit.createNote({
         category: currentCategory,
-        title: cleanTarget,
-        source: `# ${cleanTarget}\n\n`,
+        title: newTitle,
+        source: `# ${newTitle}\n\n`,
         split: options?.split,
       });
       return;
@@ -4520,8 +4561,8 @@ export function useAppController() {
     await workbench.controller.createCustomDocument({
       kind: 'doc',
       category: currentCategory,
-      title: cleanTarget,
-      source: `# ${cleanTarget}\n\n`,
+      title: newTitle,
+      source: `# ${newTitle}\n\n`,
     });
   };
 

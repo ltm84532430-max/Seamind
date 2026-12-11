@@ -1,4 +1,4 @@
-import { addWideTableControl } from './wide-table';
+import { previewSourceBlockRange } from './markdown-preview-source';
 
 export type DocReadingFlow = 'scroll' | 'paginated';
 export type DocBookPageLayout = 'single' | 'spread';
@@ -14,8 +14,14 @@ export interface DocReadingPrefs {
   wheelTurn: boolean;
 }
 
-export interface DocBookPosition {
+export interface DocBookAnchor {
   blockIndex: number;
+  rowIndex?: number;
+  sourceLine?: number;
+  columnOffset?: number;
+}
+
+export interface DocBookPosition extends DocBookAnchor {
   pageFraction: number;
   updatedAt: number;
 }
@@ -116,6 +122,13 @@ export function readDocBookPosition(docPath?: string): DocBookPosition | null {
     ) {
       return {
         blockIndex: Math.floor(parsed.blockIndex),
+        ...Object.fromEntries(
+          (['rowIndex', 'sourceLine', 'columnOffset'] as const)
+            .filter(
+              (key) => Number.isSafeInteger(parsed[key]) && parsed[key]! >= 0,
+            )
+            .map((key) => [key, parsed[key]]),
+        ),
         pageFraction:
           typeof parsed.pageFraction === 'number' &&
           Number.isFinite(parsed.pageFraction)
@@ -255,7 +268,7 @@ export function classifyBlockPaginationBehavior(input: {
  * - Stamps deterministic `data-kb-block-idx` anchors for jump-free reflows
  * - Wraps bare tables in `.kb-table-scroll` so wide tables stay inside column bounds
  * - Marks image-only paragraphs so images never tear across pages
- * - Classifies tall tables/code blocks/quotes so nothing clips or overflows
+ * - Classifies code blocks/quotes before rich blocks are laid out
  */
 export function preparePaginatedDomBlocks(
   root: HTMLElement,
@@ -297,30 +310,10 @@ export function preparePaginatedDomBlocks(
       continue;
     }
 
-    const innerTable = el.classList.contains('kb-table-scroll')
-      ? el.querySelector<HTMLTableElement>(':scope > table')
-      : el.tagName === 'TABLE'
-        ? (el as HTMLTableElement)
-        : null;
-
-    if (innerTable) {
-      addWideTableControl(el, innerTable);
-      const mode = classifyBlockPaginationBehavior({
-        tagName: 'TABLE',
-        isCodeCard: false,
-        isDiagramCard: false,
-        isCallout: false,
-        blockHeight: innerTable.offsetHeight,
-        pageHeight: pageInnerHeight,
-      });
-      el.classList.add(
-        mode === 'split-table' ? 'is-kb-split-table' : 'is-kb-keep-whole',
-      );
-      continue;
-    }
+    if (el.classList.contains('kb-table-scroll')) continue;
 
     const isDiagramCard =
-      el.classList.contains('seamind-mermaid-card') ||
+      el.classList.contains('seamind-mermaid-panel') ||
       el.classList.contains('seamind-plantuml-card') ||
       el.classList.contains('seamind-pele-card') ||
       el.querySelector('.mermaid, .seamind-diagram-svg, .katex-display') !==
@@ -364,28 +357,101 @@ export function findVisibleAnchorBlockIndex(
   metrics: BookPaginationMetrics,
   currentPage: number,
 ): number {
-  const rootRect = root.getBoundingClientRect();
+  return findVisibleBookAnchor(root, metrics, currentPage).blockIndex;
+}
+
+export function countBookPages(
+  root: HTMLElement,
+  metrics: BookPaginationMetrics,
+): number {
+  const left = root.getBoundingClientRect().left;
+  let lastPage = 0;
+  for (const block of root.children) {
+    for (const rect of block.getClientRects()) {
+      if (rect.height > 0 && rect.width > 0) {
+        lastPage = Math.max(
+          lastPage,
+          Math.floor((rect.left - left + 4) / metrics.pageStride),
+        );
+      }
+    }
+  }
+  return lastPage + 1;
+}
+
+export function findVisibleBookAnchor(
+  root: HTMLElement,
+  metrics: BookPaginationMetrics,
+  currentPage: number,
+): DocBookAnchor {
+  const left = root.getBoundingClientRect().left;
   const pageStartX = currentPage * metrics.pageStride;
   const pageEndX = pageStartX + metrics.viewportWidth;
   const blocks = root.querySelectorAll<HTMLElement>(
     ':scope > [data-kb-block-idx]',
   );
-  let fallbackIdx = 0;
+  let fallback: DocBookAnchor = { blockIndex: 0 };
 
   for (const el of blocks) {
-    const idx = Number(el.dataset.kbBlockIdx ?? '0');
-    const rect = el.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) continue;
-    const relLeft = rect.left - rootRect.left;
-    const relRight = rect.right - rootRect.left;
-    if (relRight > pageStartX + 4 && relLeft < pageEndX - 4) {
-      return idx;
-    }
-    if (relLeft <= pageStartX + 4) {
-      fallbackIdx = idx;
+    const rects = Array.from(el.getClientRects()).filter(
+      (rect) => rect.height > 0,
+    );
+    const index = rects.findIndex((rect) => {
+      const x = rect.left - left;
+      return x >= pageStartX - 4 && x < pageEndX - 4;
+    });
+    const anchor = {
+      blockIndex: Number(el.dataset.kbBlockIdx),
+      rowIndex:
+        el.dataset.kbRowStart === undefined
+          ? undefined
+          : Number(el.dataset.kbRowStart),
+      sourceLine: previewSourceBlockRange(el)?.[0],
+      columnOffset: Math.max(0, index),
+    };
+    if (index >= 0) return anchor;
+    if (rects[0] && rects[0].left - left < pageStartX + 4) {
+      fallback = anchor;
     }
   }
-  return fallbackIdx;
+  return fallback;
+}
+
+export function findBookAnchorPage(
+  root: HTMLElement,
+  metrics: BookPaginationMetrics,
+  totalPages: number,
+  anchor: DocBookAnchor,
+): number | undefined {
+  const blocks = Array.from(root.children).filter(
+    (block): block is HTMLElement => block instanceof HTMLElement,
+  );
+  const matchesSource = (block: HTMLElement) =>
+    anchor.sourceLine !== undefined &&
+    previewSourceBlockRange(block)?.[0] === anchor.sourceLine;
+  const candidates = blocks.filter(matchesSource);
+  const matching = candidates.length
+    ? candidates
+    : blocks.filter(
+        (block) => Number(block.dataset.kbBlockIdx) === anchor.blockIndex,
+      );
+  const row = anchor.rowIndex ?? -1;
+  const block =
+    matching.find(
+      (candidate) =>
+        row >= Number(candidate.dataset.kbRowStart) &&
+        row < Number(candidate.dataset.kbRowEnd),
+    ) ?? matching[0];
+  if (!block) return undefined;
+  const rects = block.getClientRects();
+  const rect = rects[Math.min(anchor.columnOffset ?? 0, rects.length - 1)];
+  return rect
+    ? computePageIndexForRelativeX(
+        rect.left - root.getBoundingClientRect().left,
+        metrics,
+        totalPages,
+      )
+    : undefined;
 }
 
 /**
@@ -424,7 +490,7 @@ export function canInnerContainerConsumeWheel(
   deltaY: number,
   deltaX: number,
 ): boolean {
-  let node = target instanceof HTMLElement ? target : null;
+  let node = target instanceof Element ? target : null;
   const dominantHorizontal = Math.abs(deltaX) > Math.abs(deltaY) * 1.15;
 
   while (node && node !== boundary) {
