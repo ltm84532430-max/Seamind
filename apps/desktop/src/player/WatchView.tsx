@@ -766,6 +766,11 @@ export default function WatchView({
     >
       <div className="player-watch-main">
         <YouTubePlayerPanel
+          key={watching.token}
+          onDiagnostics={() => {
+            setQueueCollapsed(false);
+            switchTab('settings');
+          }}
           selection={selection}
           variant="page"
           active={active}

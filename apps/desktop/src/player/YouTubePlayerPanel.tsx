@@ -1,3 +1,18 @@
+import { Channel } from '@tauri-apps/api/core';
+import type { ExternalPlayerEvent } from './player-api';
+import LibmpvPlayer from './LibmpvPlayer';
+import {
+  classifyFailure,
+  safeFailure,
+  retryPlan,
+  localStreams,
+  nativeStreams,
+  validateStreams,
+  type Stage,
+  type Route,
+  type Problem,
+} from './playback-pipeline';
+import './playback-pipeline.css';
 import { playerApi } from './player-api';
 import { browserApi, isTauriDesktopRuntime } from '../browser/browser-api';
 import {
@@ -14,7 +29,6 @@ import YouTubeDiagnostics from './YouTubeDiagnostics';
 import { buildYouTubeEmbedUrl } from './youtube';
 import type { NativePlayback } from './youtube-native';
 import { resolveNativePlayback } from './youtube-native';
-import { NativePlaybackError } from './youtube-native-errors';
 import type {
   YouTubeIframePlayer,
   YouTubePlaybackState,
@@ -82,6 +96,7 @@ export interface YouTubePlayerPanelProps {
   onHandle?: (handle: YouTubePlayerHandle | null) => void;
   /** Optional page sidebar target for playback actions and diagnostics. */
   controlsTarget?: HTMLElement | null;
+  onDiagnostics?: () => void;
   children?: React.ReactNode;
 }
 
@@ -90,21 +105,14 @@ type PlayerMode = 'embed' | 'native' | 'local';
 type NativeState =
   | { phase: 'idle' }
   | { phase: 'resolving' }
-  | { phase: 'ready'; playback: NativePlayback }
-  | { phase: 'failed'; error: NativePlaybackError };
+  | { phase: 'ready'; playback: NativePlayback };
 
 const EMBED_TIMEOUT_MS = 15_000;
 /** How long the page waits for an embedded video to start by itself before it says what to try. */
 const AUTOPLAY_HINT_MS = 12_000;
 const PLAYER_TIMEOUT_MS = 30_000;
-const EXPIRED_RELOAD_INTERVAL_MS = 120_000;
 const iframePermissions =
   'accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; web-share';
-
-function messageOf(error: unknown, fallback: string): string {
-  if (typeof error === 'string' && error) return error;
-  return error instanceof Error && error.message ? error.message : fallback;
-}
 
 function newRequestId(): string {
   return `yt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -124,31 +132,24 @@ export default function YouTubePlayerPanel({
   onMutedChange,
   onHandle,
   controlsTarget,
+  onDiagnostics,
   children,
 }: YouTubePlayerPanelProps) {
   const isDialog = variant === 'dialog';
   const [preloaded] = useState(selection.playback ?? null);
-  const [initialPreferNative] = useState(
-    () => !preloaded && readPreferNative(),
-  );
+  const [preferResolution] = useState(readPreferNative);
   const [mode, setMode] = useState<PlayerMode>(
-    preloaded || initialPreferNative ? 'native' : 'embed',
+    preloaded ? 'native' : preferResolution ? 'local' : 'embed',
   );
   const [status, setStatus] = useState<YouTubePlaybackState>(
-    initialPreferNative ? 'resolving' : 'loading',
+    preferResolution || preloaded ? 'resolving' : 'loading',
   );
   const [embedSession, setEmbedSession] = useState(0);
   const [iframeError, setIframeError] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
   const [message, setMessage] = useState('');
   const [failure, setFailure] = useState<string | null>(null);
-  const [native, setNative] = useState<NativeState>(
-    preloaded
-      ? { phase: 'ready', playback: preloaded }
-      : initialPreferNative
-        ? { phase: 'resolving' }
-        : { phase: 'idle' },
-  );
+  const [native, setNative] = useState<NativeState>({ phase: 'idle' });
   const [localSource, setLocalSource] = useState('');
   const [localBusy, setLocalBusy] = useState(false);
   const [mpvBusy, setMpvBusy] = useState(false);
@@ -170,8 +171,6 @@ export default function YouTubePlayerPanel({
   const requestIdRef = useRef(newRequestId());
   const autoFallbackTriedRef = useRef(false);
   const embedPlayedRef = useRef(false);
-  const hadPlaybackRef = useRef(preloaded !== null);
-  const lastReloadRef = useRef(0);
   const latest = useRef({ mode, status });
   const suppressAutoPlayRef = useRef(false);
   const lastStopTokenRef = useRef(stopToken);
@@ -197,7 +196,12 @@ export default function YouTubePlayerPanel({
 
   /** Remembers where the playing video was and pauses it before another player takes over. */
   const captureResume = () => {
-    stageRef.current?.querySelector('video')?.pause();
+    const video = stageRef.current?.querySelector('video');
+    const position = libRef.current?.getCurrentTime() ?? video?.currentTime;
+    if (position && Number.isFinite(position))
+      resumeRef.current = Math.floor(position);
+    libRef.current?.pause();
+    video?.pause();
     const player = embedPlayerRef.current;
     if (!player) return;
     try {
@@ -237,189 +241,285 @@ export default function YouTubePlayerPanel({
     window.open(url, '_blank', 'noopener,noreferrer');
   }, []);
 
-  /** The latest call wins: starting again aborts a resolution that is still running. */
-  const startNative = async (auto: boolean) => {
-    if (!auto) suppressAutoPlayRef.current = false;
-    setFallbackBannerDismissed(false);
-    captureResume();
-    nativeAbortRef.current?.abort();
-    const controller = new AbortController();
-    nativeAbortRef.current = controller;
-    const previousStatus = latest.current.status;
-    setNative({ phase: 'resolving' });
-    setStatus('resolving');
-    setNotice('');
-    setMessage(auto ? '内嵌播放器不可用，正在改用内置播放器…' : '');
-    try {
-      const playback = await resolveNativePlayback(selection.id, {
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
-      hadPlaybackRef.current = true;
-      setNative({ phase: 'ready', playback });
-      setMode('native');
-      setStatus('loading');
-      setFailure(null);
-      setMessage(
-        `内置播放器 · ${playback.client} 客户端${auto ? '（内嵌播放器不可用，已自动切换）' : ''}`,
-      );
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      const reason =
-        error instanceof NativePlaybackError
-          ? error
-          : new NativePlaybackError('unknown', messageOf(error, ''));
-      setNative({ phase: 'failed', error: reason });
-      // NativePlaybackError.message already includes its detail.
-      setFailure(reason.message);
-      setMessage(reason.message);
-      if (latest.current.mode === 'native' && !hadPlaybackRef.current) {
-        // Native was the first choice and never produced a picture: fall back to YouTube's player.
-        autoFallbackTriedRef.current = true;
-        setMode('embed');
-        setEmbedSession((session) => session + 1);
-      } else {
-        setStatus(previousStatus === 'resolving' ? 'ready' : previousStatus);
-      }
-    }
-  };
-
-  useEffect(() => {
-    startNativeRef.current = startNative;
-  });
-
-  useEffect(() => {
-    if (initialPreferNative) void startNativeRef.current(false);
-  }, [initialPreferNative]);
-
-  useEffect(
-    () => () => {
-      nativeAbortRef.current?.abort();
-      void playerApi
-        .cancelYouTubeRequest({ requestId: requestIdRef.current })
-        .catch(() => undefined);
-    },
-    [],
+  type Browser = 'firefox' | 'edge' | 'chrome';
+  const [stage, setStage] = useState<Stage>('metadata');
+  const [backend, setBackend] = useState(
+    preloaded ? 'Shaka' : preferResolution ? '本地解析' : 'YouTube',
   );
-
-  const launchWithMpv = async () => {
-    captureResume();
-    setMpvBusy(true);
-    setNotice('');
-    try {
-      await playerApi.openYouTubeWithMpv({
-        videoId: selection.id,
-        startSeconds: resumeRef.current,
-        requestId: requestIdRef.current,
-      });
-      setMpvLaunched(true);
-      setMessage('mpv 已启动，正在外部窗口加载视频。');
-    } catch (error) {
-      setMpvLaunched(false);
-      const text = messageOf(error, '无法启动外部播放器。');
-      setMessage(text);
-      setFailure(text);
-    } finally {
-      setMpvBusy(false);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [verified, setVerified] = useState('');
+  const [previous, setPrevious] = useState('');
+  const [libSession, setLibSession] = useState('');
+  const libRef = useRef<YouTubePlayerHandle | null>(null);
+  const routeRef = useRef<Route>('auto');
+  const refreshedRef = useRef(false);
+  const frameRef = useRef(false);
+  const [firstFrame, setFirstFrame] = useState(false);
+  const [externalName, setExternalName] = useState('');
+  const advance = (step: Stage) => setStage(step);
+  const showFrame = () => {
+    if (!frameRef.current) {
+      frameRef.current = true;
+      setFirstFrame(true);
+      advance('frame');
     }
   };
+  const playbackState = (value: YouTubePlaybackState) => {
+    if (value === 'playing') {
+      showFrame();
+      advance('play');
+    }
+    setStatus(value);
+  };
 
-  const resolveLocally = async (browser?: 'firefox' | 'edge' | 'chrome') => {
-    if (localBusy) return;
-    suppressAutoPlayRef.current = false;
+  function fallbackFromHtml5() {
     captureResume();
-    setLocalBusy(true);
-    setNotice('');
-    setMessage('');
+    setPrevious('HTML5 未能加载视频，尝试内嵌 libmpv');
+    setLocalSource('');
+    routeRef.current = 'embedded';
+    setBackend('libmpv');
+    setStatus('loading');
+    frameRef.current = false;
+    setFirstFrame(false);
+    advance('decode');
+    setLibSession(requestIdRef.current);
+  }
+  function fail(error: unknown, step: Stage) {
+    if (nativeAbortRef.current?.signal.aborted) return;
+    const text = safeFailure(error);
+    const issue = classifyFailure(text, step);
+    const next =
+      issue === 'decoder' &&
+      routeRef.current === 'embedded' &&
+      !refreshedRef.current &&
+      /无法读取或解码/.test(text)
+        ? 'embedded'
+        : retryPlan(routeRef.current, issue, refreshedRef.current);
+    if (next) {
+      const refresh = routeRef.current === next;
+      setPrevious(text);
+      void run(next, {
+        refresh,
+        automatic: true,
+        preferSplit: refresh && step !== 'resolve',
+      });
+      return;
+    }
+    if (frameRef.current) captureResume();
+    setProblem(issue);
+    setNotice(text);
+    setFailure(text);
+    setStatus('error');
+    setLocalSource('');
+    setLibSession('');
+    setNative({ phase: 'idle' });
     setMpvLaunched(false);
-    const previousStatus = latest.current.status;
+    setMpvBusy(false);
+    setLocalBusy(false);
+    setMessage('');
+    frameRef.current = false;
+    advance(step);
+  }
+
+  async function run(
+    route: Route = 'auto',
+    opts: {
+      browser?: Browser;
+      refresh?: boolean;
+      preferSplit?: boolean;
+      automatic?: boolean;
+      prepared?: NativePlayback;
+    } = {},
+  ) {
+    if (!opts.automatic) {
+      setPrevious('');
+      if (active) suppressAutoPlayRef.current = false;
+    }
+    captureResume();
+    cancelBackgroundWork();
+    const controller = new AbortController();
+    const { signal } = controller;
+    nativeAbortRef.current = controller;
+    const requestId = newRequestId();
+    requestIdRef.current = requestId;
+    routeRef.current = route;
+    refreshedRef.current = !!opts.browser || !!(opts.refresh && opts.automatic);
+    autoFallbackTriedRef.current = true;
+    frameRef.current = false;
+    setFirstFrame(false);
+    setProblem(null);
+    setVerified('');
+    setExternalName('');
+    setFailure(null);
+    setNotice('');
+    setMessage(
+      opts.automatic
+        ? opts.refresh
+          ? '重新获取播放地址…'
+          : '切换到内置 Shaka 播放…'
+        : '',
+    );
+    setLocalSource('');
+    setLibSession('');
+    setMpvLaunched(false);
+    setMpvBusy(route === 'external');
+    setLocalBusy(route !== 'native');
+    setMode(route === 'native' ? 'native' : 'local');
+    setNative(route === 'native' ? { phase: 'resolving' } : { phase: 'idle' });
     setStatus('resolving');
+    setBackend(route === 'native' ? 'Shaka' : '本地解析');
+    let step: Stage = 'resolve';
+    advance(step);
     try {
-      const resolution = browser
+      if (route === 'native') {
+        const playback =
+          opts.prepared ??
+          (await resolveNativePlayback(selection.id, { signal }));
+        if (signal.aborted) return;
+        step = 'probe';
+        advance(step);
+        const media = await validateStreams(nativeStreams(playback), signal);
+        if (signal.aborted) return;
+        setVerified(media);
+        setBackend('Shaka · ' + playback.source.kind.toUpperCase());
+        setNative({ phase: 'ready', playback });
+        setMessage('');
+        setStatus('loading');
+        advance('decode');
+        return;
+      }
+      const args = { videoId: selection.id, requestId };
+      const resolution = opts.browser
         ? await playerApi.resolveYouTubePlaybackWithBrowser({
-            videoId: selection.id,
-            browser,
-            requestId: requestIdRef.current,
+            ...args,
+            browser: opts.browser,
           })
         : await playerApi.resolveYouTubePlayback({
-            videoId: selection.id,
-            requestId: requestIdRef.current,
+            ...args,
+            refresh: opts.refresh,
+            preferSplit: opts.preferSplit,
           });
-      if (resolution.backend === 'html5') {
-        setLocalSource(resolution.url);
-        setMode('local');
-        setStatus('loading');
-        setMessage('本地解析 · 已取得兼容的 MP4 流，使用 HTML5 播放。');
-      } else {
-        setStatus('ready');
+      if (signal.aborted) return;
+      step = 'probe';
+      advance(step);
+      setBackend(resolution.provider);
+      const media = await validateStreams(localStreams(resolution), signal);
+      if (signal.aborted) return;
+      setVerified(media);
+      setLocalBusy(false);
+      setMessage('');
+      step = 'decode';
+      advance(step);
+      setStatus('loading');
+      if (route === 'external') {
+        setBackend('外部播放器');
+        const events = new Channel<ExternalPlayerEvent>();
+        events.onmessage = (event) => {
+          if (signal.aborted) return;
+          setExternalName(event.backend);
+          setBackend(event.backend);
+          setMpvBusy(event.phase === 'starting');
+          setMpvLaunched(event.phase === 'playing');
+          if (event.phase === 'playing') {
+            advance('play');
+            setStatus('external');
+            setMessage(event.backend + ' 已报告开始播放');
+          } else if (event.phase === 'closed') {
+            setStatus('paused');
+            setMessage('外部窗口已关闭');
+          } else if (event.phase === 'timeout' || event.phase === 'failed') {
+            fail(
+              event.backend +
+                (event.phase === 'timeout'
+                  ? ' 启动超时'
+                  : ' 未能正常播放或异常退出'),
+              'decode',
+            );
+          }
+        };
         await playerApi.openYouTubeWithMpv({
-          videoId: selection.id,
-          startSeconds: resumeRef.current,
-          requestId: requestIdRef.current,
+          ...args,
+          startSeconds: Math.floor(resumeRef.current),
+          events,
         });
-        setMpvLaunched(true);
-        setMessage(`${resolution.reason} 已交由 mpv 外部播放。`);
+        return;
+      }
+      if (route !== 'embedded' && resolution.backend === 'html5') {
+        setBackend('HTML5');
+        setLocalSource(resolution.url);
+      } else {
+        setBackend('libmpv');
+        setLibSession(requestId);
       }
     } catch (error) {
-      const text = messageOf(error, '无法解析或启动兼容的播放方式。');
-      setMessage(text);
-      setFailure(text);
-      setStatus(previousStatus === 'resolving' ? 'ready' : previousStatus);
-    } finally {
-      setLocalBusy(false);
+      if (signal.aborted) return;
+      fail(error, step);
     }
-  };
+  }
+
+  const startNative = async (auto: boolean) =>
+    run('native', { automatic: auto });
+  const resolveLocally = (browser?: Browser) => run('auto', { browser });
+  const launchWithMpv = () => run('external');
+  const initialRun = useRef(run);
+  useEffect(() => {
+    startNativeRef.current = startNative;
+    initialRun.current = run;
+  });
+  useEffect(() => {
+    if (preloaded)
+      void initialRun.current('native', {
+        prepared: preloaded,
+        automatic: true,
+      });
+    else if (preferResolution)
+      void initialRun.current('auto', { automatic: true });
+    return () => {
+      cancelBackgroundWork();
+    };
+  }, [preferResolution, preloaded, selection.id]);
 
   const returnToEmbed = () => {
+    captureResume();
+    cancelBackgroundWork();
     suppressAutoPlayRef.current = false;
-    nativeAbortRef.current?.abort();
+    autoFallbackTriedRef.current = true;
+    setNative({ phase: 'idle' });
+    setProblem(null);
+    setFailure(null);
+    setVerified('');
+    setPrevious('');
+    frameRef.current = false;
+    setFirstFrame(false);
+    setBackend('YouTube');
+    setMpvBusy(false);
+    setLocalBusy(false);
+    setExternalName('');
+    setLibSession('');
     setLocalSource('');
     setNotice('');
     setMessage('');
     setMpvLaunched(false);
     setIframeError(null);
     setStatus('loading');
+    advance('decode');
     setMode('embed');
     setEmbedSession((session) => session + 1);
   };
 
-  const handleNativeFailure = (playerFailure: NativePlayerFailure) => {
-    if (
-      playerFailure.kind === 'expired' &&
-      Date.now() - lastReloadRef.current > EXPIRED_RELOAD_INTERVAL_MS
-    ) {
-      lastReloadRef.current = Date.now();
-      setMessage('播放地址已过期，正在重新解析…');
-      void startNativeRef.current(false);
-      return;
-    }
-    setNotice(playerFailure.message);
-    setFailure(playerFailure.message);
-    if (!autoFallbackTriedRef.current) {
-      autoFallbackTriedRef.current = true;
-      setNotice('');
-      setMessage('内置播放器启动失败，正在切回 YouTube 内嵌播放器…');
-      setStatus('loading');
-      setMode('embed');
-      setEmbedSession((session) => session + 1);
-      return;
-    }
-    setStatus('error');
+  const handleNativeFailure = (failure: NativePlayerFailure) => {
+    fail(
+      failure.kind === 'expired' ? '播放地址已过期' : failure.message,
+      'decode',
+    );
   };
-
   const handleNativePlaybackFallback = (
-    fallbackPlayback: NativePlayback,
+    playback: NativePlayback,
     resumeAt: number,
   ) => {
-    if (Number.isFinite(resumeAt) && resumeAt > 1)
-      resumeRef.current = Math.floor(resumeAt);
-    setNotice('');
-    setFailure(null);
-    setMessage('正在切换到 WEB 客户端和 PO Token 重试…');
-    setStatus('loading');
-    setNative({ phase: 'ready', playback: fallbackPlayback });
+    if (resumeAt > 1) resumeRef.current = Math.floor(resumeAt);
+    void run('native', { prepared: playback, automatic: true, refresh: true });
   };
-
   // The YouTube IFrame player lives in an element this component creates, so the API can remove it
   // on destroy without React ever holding a node that no longer exists.
   useEffect(() => {
@@ -469,7 +569,7 @@ export default function YouTubePlayerPanel({
                 case api.PlayerState.PLAYING:
                   embedPlayedRef.current = true;
                   setAutoplayStalled(false);
-                  setStatus('playing');
+                  playbackState('playing');
                   break;
                 case api.PlayerState.PAUSED:
                   setStatus('paused');
@@ -523,10 +623,13 @@ export default function YouTubePlayerPanel({
 
   useEffect(() => {
     if (
-      (status !== 'loading' && status !== 'buffering') ||
+      (status !== 'loading' &&
+        status !== 'buffering' &&
+        !(mode !== 'embed' && !firstFrame && status === 'ready')) ||
       (mode === 'native' && native.phase !== 'ready')
     )
       return;
+    if (mpvBusy) return;
     const waiting = status;
     const timeout = window.setTimeout(
       () =>
@@ -537,7 +640,21 @@ export default function YouTubePlayerPanel({
       mode === 'embed' ? EMBED_TIMEOUT_MS : PLAYER_TIMEOUT_MS,
     );
     return () => window.clearTimeout(timeout);
-  }, [mode, status, native.phase]);
+  }, [mode, status, native.phase, mpvBusy, firstFrame]);
+
+  useEffect(() => {
+    if (
+      mode === 'local' &&
+      localSource &&
+      (status === 'timeout' || status === 'stalled')
+    ) {
+      fallbackFromHtml5();
+      return;
+    }
+    if (mode !== 'embed' && (status === 'stalled' || status === 'timeout')) {
+      fail('等待视频画面超时', 'decode');
+    }
+  }, [mode, status]);
 
   // A ready iframe can still be showing YouTube's sign-in or bot check, which the API cannot read.
   const [autoplayStalled, setAutoplayStalled] = useState(false);
@@ -620,6 +737,7 @@ export default function YouTubePlayerPanel({
       typeof value === 'number' && Number.isFinite(value) ? value : null;
     return {
       getCurrentTime() {
+        if (libRef.current) return libRef.current.getCurrentTime();
         const element = video();
         if (element) return finite(element.currentTime);
         try {
@@ -629,6 +747,7 @@ export default function YouTubePlayerPanel({
         }
       },
       getDuration() {
+        if (libRef.current) return libRef.current.getDuration();
         const element = video();
         if (element) return finite(element.duration);
         try {
@@ -639,6 +758,7 @@ export default function YouTubePlayerPanel({
         }
       },
       seekTo(seconds) {
+        if (libRef.current) return libRef.current.seekTo(seconds);
         const element = video();
         if (element) {
           element.currentTime = Math.max(0, seconds);
@@ -651,6 +771,7 @@ export default function YouTubePlayerPanel({
         }
       },
       setPlaybackRate(rate) {
+        if (libRef.current) return libRef.current.setPlaybackRate(rate);
         const element = video();
         if (element) {
           element.playbackRate = rate;
@@ -663,6 +784,7 @@ export default function YouTubePlayerPanel({
         }
       },
       getPlaybackRate() {
+        if (libRef.current) return libRef.current.getPlaybackRate();
         const element = video();
         if (element) return element.playbackRate;
         try {
@@ -672,6 +794,7 @@ export default function YouTubePlayerPanel({
         }
       },
       getVolume() {
+        if (libRef.current) return libRef.current.getVolume();
         const element = video();
         if (element) return Math.round(element.volume * 100);
         try {
@@ -682,6 +805,7 @@ export default function YouTubePlayerPanel({
         }
       },
       setVolume(volume) {
+        if (libRef.current) return libRef.current.setVolume(volume);
         const next = Math.max(0, Math.min(100, Math.round(volume)));
         const element = video();
         if (element) {
@@ -702,6 +826,7 @@ export default function YouTubePlayerPanel({
         }
       },
       isMuted() {
+        if (libRef.current) return libRef.current.isMuted();
         const element = video();
         if (element) return element.muted;
         try {
@@ -711,6 +836,7 @@ export default function YouTubePlayerPanel({
         }
       },
       toggleMute() {
+        if (libRef.current) return libRef.current.toggleMute();
         const element = video();
         if (element) {
           element.muted = !element.muted;
@@ -733,6 +859,7 @@ export default function YouTubePlayerPanel({
         }
       },
       play() {
+        if (libRef.current) return libRef.current.play();
         suppressAutoPlayRef.current = false;
         const element = video();
         if (element) {
@@ -751,6 +878,7 @@ export default function YouTubePlayerPanel({
         }
       },
       pause() {
+        if (libRef.current) return libRef.current.pause();
         const element = video();
         if (element) element.pause();
         else
@@ -852,6 +980,7 @@ export default function YouTubePlayerPanel({
 
   useEffect(() => {
     const report = () => {
+      if (!frameRef.current) return;
       const seconds = handle.getCurrentTime();
       if (seconds === null) return;
       callbacks.current.onProgress?.({
@@ -876,18 +1005,29 @@ export default function YouTubePlayerPanel({
       (mode === 'embed'
         ? status === 'timeout'
           ? 'YouTube 播放器连接超时。'
-          : `${youtubePlayerErrorMessage(iframeError)}${native.phase === 'failed' ? ` 内置播放器：${native.error.message}` : ''}`
+          : youtubePlayerErrorMessage(iframeError)
         : '播放失败。');
-  const loadingText = localBusy
-    ? '正在用 yt-dlp 解析播放格式（最长 60 秒）…'
-    : resolvingNative
-      ? '正在解析播放地址…'
-      : mode === 'embed'
-        ? '正在连接 YouTube 播放器…'
-        : '正在载入视频…';
-  const watchUrl = `https://www.youtube.com/watch?v=${selection.id}${
-    resumeRef.current > 0 ? `&t=${resumeRef.current}s` : ''
-  }`;
+  const loadingText =
+    stage === 'probe'
+      ? '正在验证媒体数据…'
+      : mpvBusy
+        ? '正在等待外部播放器响应…'
+        : localBusy
+          ? '正在用 yt-dlp 解析播放格式（最长 60 秒）…'
+          : resolvingNative
+            ? '正在解析播放地址…'
+            : mode === 'embed'
+              ? '正在连接 YouTube 播放器…'
+              : '正在载入视频…';
+  const openOfficial = () => {
+    captureResume();
+    const at = Math.max(0, Math.floor(resumeRef.current));
+    openInSystemBrowser(
+      'https://www.youtube.com/watch?v=' +
+        selection.id +
+        (at ? '&t=' + at + 's' : ''),
+    );
+  };
   const showEmbedFallbackBar =
     mode === 'embed' &&
     !fallbackBannerDismissed &&
@@ -895,7 +1035,7 @@ export default function YouTubePlayerPanel({
     status !== 'loading' &&
     status !== 'resolving' &&
     !stageNotice &&
-    (native.phase === 'failed' || autoplayStalled);
+    autoplayStalled;
 
   const controls = (
     <>
@@ -924,41 +1064,115 @@ export default function YouTubePlayerPanel({
         <button
           type="button"
           className="youtube-player-action"
-          onClick={() => void startNative(false)}
-          disabled={resolvingNative}
+          disabled={localBusy}
+          onClick={() => void run('auto', { refresh: true })}
         >
-          {resolvingNative
-            ? '正在解析…'
-            : mode === 'native'
-              ? '重新解析'
-              : '内置播放器'}
+          {localBusy ? '解析中…' : '重新解析'}
         </button>
-        {mode !== 'local' && (
-          <button
-            type="button"
-            className="youtube-player-action"
-            onClick={() => void resolveLocally()}
-            disabled={localBusy}
-          >
-            {localBusy ? '正在解析…' : '本地解析（yt-dlp）'}
-          </button>
-        )}
         <button
           type="button"
           className="youtube-player-action"
-          onClick={() => void launchWithMpv()}
-          disabled={mpvBusy || localBusy}
+          onClick={openOfficial}
         >
-          {mpvBusy ? '正在启动 mpv…' : '用 mpv 外部播放'}
+          {problem === 'auth' ? '到 YouTube 验证' : '官网打开'}
         </button>
-        {mode !== 'embed' && (
-          <button
-            type="button"
-            className="youtube-player-action"
-            onClick={returnToEmbed}
+        <label className="yt-route">
+          切换播放方式
+          <select
+            aria-label="切换播放方式"
+            value=""
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value === 'embed') returnToEmbed();
+              else if (value === 'external') void launchWithMpv();
+              else if (value === 'native') void startNative(false);
+              else if (value === 'embedded') void run('embedded');
+              else if (value === 'auto') void run();
+            }}
           >
-            返回 YouTube 内嵌播放
-          </button>
+            <option value="" disabled>
+              选择方式
+            </option>
+            <option value="auto">自动解析</option>
+            <option value="embedded">内嵌 libmpv</option>
+            <option value="native">内置 Shaka</option>
+            <option value="embed">YouTube 嵌入页</option>
+            <option value="external">外部 MPV / ffplay</option>
+          </select>
+        </label>
+      </div>
+      <div className="yt-pipeline" aria-label="播放流程">
+        <div>
+          <strong>{backend}</strong>
+          <span>
+            {mode === 'native'
+              ? '可选 · 本地解析'
+              : mode === 'embed'
+                ? '可选 · 自动解析'
+                : '备用 · Shaka'}
+          </span>
+        </div>
+        {mode !== 'embed' && (
+          <ol>
+            {(
+              [
+                'metadata',
+                'resolve',
+                'probe',
+                'decode',
+                'frame',
+                'play',
+              ] as const
+            ).map((item, i, items) => {
+              const current = items.indexOf(stage);
+              const state =
+                i < current
+                  ? 'done'
+                  : i === current
+                    ? failed
+                      ? 'failed'
+                      : item === 'play' || (firstFrame && item === 'frame')
+                        ? 'done'
+                        : 'pending'
+                    : 'idle';
+              const text = [
+                '视频信息',
+                '解析地址',
+                '媒体验证',
+                '解码器',
+                '首帧',
+                '播放',
+              ][i];
+              const hidden =
+                (item === 'frame' && externalName) ||
+                (item === 'probe' && i < current && !verified);
+              return (
+                <li
+                  key={item}
+                  data-state={hidden ? 'idle' : state}
+                  title={item === 'probe' ? verified : undefined}
+                >
+                  {hidden
+                    ? '–'
+                    : state === 'done'
+                      ? '✓'
+                      : state === 'failed'
+                        ? '×'
+                        : state === 'pending'
+                          ? '…'
+                          : '○'}{' '}
+                  {text}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        {verified && <small>{verified}验证通过</small>}
+        {previous && <small>上次尝试 · {previous}</small>}
+        {problem === 'auth' && (
+          <p>
+            请在官方页面完成验证。普通重试不会读取登录信息，需要登录时可在诊断中手动选择浏览器会话。
+          </p>
         )}
       </div>
       <YouTubeDiagnostics
@@ -970,30 +1184,15 @@ export default function YouTubePlayerPanel({
       <div className="youtube-player-meta">
         <span
           className="youtube-player-state"
-          data-state={mpvLaunched ? 'ready' : status}
+          data-state={status}
           aria-live="polite"
         >
           <span className="youtube-player-state-dot" aria-hidden="true" />
-          {mpvLaunched ? 'mpv 已启动' : youtubePlaybackStateLabels[status]}
+          {mpvLaunched
+            ? externalName + ' 播放中'
+            : youtubePlaybackStateLabels[status]}
         </span>
-        <span>
-          {mode === 'native'
-            ? '内置播放器（经本地代理）'
-            : mode === 'local'
-              ? '本地 HTML5 媒体播放'
-              : '视频由 YouTube 提供'}
-        </span>
-        <a
-          href={watchUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(event) => {
-            event.preventDefault();
-            openInSystemBrowser(watchUrl);
-          }}
-        >
-          在系统浏览器打开
-        </a>
+        <span>{backend}</span>
       </div>
     </>
   );
@@ -1065,7 +1264,8 @@ export default function YouTubePlayerPanel({
                 playback={playback}
                 startSeconds={resumeRef.current}
                 autoPlay={!suppressAutoPlayRef.current}
-                onState={setStatus}
+                onState={playbackState}
+                onFrame={showFrame}
                 onFailure={handleNativeFailure}
                 onPlaybackFallback={handleNativePlaybackFallback}
                 onVolumeChange={(isNowMuted) => {
@@ -1073,10 +1273,30 @@ export default function YouTubePlayerPanel({
                   callbacks.current.onMutedChange?.(isNowMuted);
                 }}
                 onTime={(seconds) => {
-                  resumeRef.current = Math.floor(seconds);
+                  if (frameRef.current) resumeRef.current = Math.floor(seconds);
                 }}
               />
             </Suspense>
+          )}
+          {mode === 'local' && libSession && (
+            <LibmpvPlayer
+              key={libSession}
+              sessionId={libSession}
+              videoId={selection.id}
+              handle={libRef}
+              paused={isDialog || suppressAutoPlayRef.current}
+              startSeconds={resumeRef.current}
+              onFrame={showFrame}
+              onState={playbackState}
+              onError={(error) => fail(error, 'decode')}
+              onTime={(seconds) => {
+                resumeRef.current = Math.floor(seconds);
+              }}
+              onMute={(value) => {
+                setMuted(value);
+                callbacks.current.onMutedChange?.(value);
+              }}
+            />
           )}
           {mode === 'local' && localSource && (
             <video
@@ -1085,7 +1305,7 @@ export default function YouTubePlayerPanel({
               controls
               playsInline
               autoPlay={!isDialog && !suppressAutoPlayRef.current}
-              preload="metadata"
+              preload="auto"
               onLoadedMetadata={(event) => {
                 const video = event.currentTarget;
                 if (
@@ -1101,7 +1321,12 @@ export default function YouTubePlayerPanel({
                   setStatus('ready');
                 }
               }}
-              onPlay={() => setStatus('playing')}
+              onLoadedData={showFrame}
+              onTimeUpdate={(e) => {
+                if (frameRef.current)
+                  resumeRef.current = Math.floor(e.currentTarget.currentTime);
+              }}
+              onPlaying={() => playbackState('playing')}
               onPause={() => setStatus('paused')}
               onWaiting={() => setStatus('buffering')}
               onEnded={() => setStatus('ended')}
@@ -1111,10 +1336,7 @@ export default function YouTubePlayerPanel({
                 setMuted(isNowMuted);
                 callbacks.current.onMutedChange?.(isNowMuted);
               }}
-              onError={() => {
-                setNotice('浏览器无法播放该媒体流，或者播放地址已过期。');
-                setStatus('error');
-              }}
+              onError={fallbackFromHtml5}
             />
           )}
           {(status === 'loading' || status === 'resolving') && (
@@ -1122,17 +1344,58 @@ export default function YouTubePlayerPanel({
               {loadingText}
             </div>
           )}
+          {externalName && !failed && !mpvBusy && (
+            <div className="youtube-player-notice" role="status">
+              <section className="yt-notice-body">
+                <strong>{message}</strong>
+                <div className="yt-auth-buttons">
+                  <button type="button" onClick={() => void run()}>
+                    返回内嵌播放
+                  </button>
+                </div>
+              </section>
+            </div>
+          )}
           {stageNotice && (
             <div className="youtube-player-notice" role="alert">
-              {stageNotice}
+              <section className="yt-notice-body">
+                <strong>
+                  {problem === 'auth'
+                    ? 'YouTube 需要验证'
+                    : problem === 'network'
+                      ? '网络连接异常'
+                      : problem === 'expired'
+                        ? '媒体链接已失效'
+                        : problem === 'decoder'
+                          ? '视频解码失败'
+                          : problem === 'media'
+                            ? '媒体检查失败'
+                            : '暂时无法播放'}
+                </strong>
+                <p>{stageNotice}</p>
+                <div className="yt-auth-buttons">
+                  <button type="button" onClick={openOfficial}>
+                    {problem === 'auth' ? '在 YouTube 验证' : '官网打开'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void run('auto', { refresh: true })}
+                  >
+                    {problem === 'auth' ? '验证后重试' : '重新解析'}
+                  </button>
+                  {onDiagnostics && (
+                    <button type="button" onClick={onDiagnostics}>
+                      查看诊断
+                    </button>
+                  )}
+                </div>
+              </section>
             </div>
           )}
           {showEmbedFallbackBar && (
             <div className="youtube-player-fallback-bar" role="status">
               <div className="youtube-player-fallback-text">
-                {native.phase === 'failed'
-                  ? `内置解析失败（${native.error.message}）。内嵌页的“登录”弹窗会被桌面容器拦截，可换节点后重试、用 yt-dlp 本地解析或在系统浏览器打开。`
-                  : '视频未自动开始，可能触发了 YouTube 人机验证；内嵌页的“登录”无法直接弹窗，可重试内置解析、本地解析或在系统浏览器打开。'}
+                视频未自动开始。可切换到解析播放，或在官方页面检查登录状态。
               </div>
               <div className="youtube-player-fallback-actions">
                 <button
@@ -1154,7 +1417,7 @@ export default function YouTubePlayerPanel({
                 <button
                   type="button"
                   className="youtube-player-fallback-btn is-primary"
-                  onClick={() => openInSystemBrowser(watchUrl)}
+                  onClick={openOfficial}
                 >
                   在浏览器打开
                 </button>

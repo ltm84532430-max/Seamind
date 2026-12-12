@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, type Channel } from '@tauri-apps/api/core';
 import type {
   YouTubePlaybackCapabilities,
   YouTubePlaybackResolution,
@@ -30,6 +30,10 @@ import type {
 } from './types';
 
 /** The commands of `player.rs`, typed. */
+export interface ExternalPlayerEvent {
+  backend: 'mpv' | 'ffplay' | 'ffmpeg + ffplay';
+  phase: 'starting' | 'playing' | 'closed' | 'timeout' | 'failed';
+}
 export const playerApi = {
   overview: () => invoke<PlayerOverview>('player_overview'),
   saveSettings: (settings: PlayerSettings) =>
@@ -156,13 +160,30 @@ export const playerApi = {
     invoke<VideoBasics>('player_fetch_video_info', { videoId }),
   cancelYouTubeRequest: (args: { requestId: string }) =>
     invoke<void>('youtube_cancel', args),
+  startEmbedded: (args: {
+    sessionId: string;
+    videoId: string;
+    startSeconds: number;
+    paused: boolean;
+  }) => invoke<void>('youtube_libmpv_start', args),
+  embeddedFrame: (sessionId: string) =>
+    invoke<ArrayBuffer>('youtube_libmpv_frame', { sessionId }),
+  embeddedControl: (sessionId: string, property: string, value: number) =>
+    invoke<void>('youtube_libmpv_control', { sessionId, property, value }),
+  stopEmbedded: (sessionId: string) =>
+    invoke<void>('youtube_libmpv_stop', { sessionId }),
   openYouTubeWithMpv: (args: {
+    events: Channel<ExternalPlayerEvent>;
     videoId: string;
     startSeconds: number;
     requestId: string;
-  }) => invoke<void>('youtube_open_with_mpv', args),
-  resolveYouTubePlayback: (args: { videoId: string; requestId: string }) =>
-    invoke<YouTubePlaybackResolution>('youtube_resolve_playback', args),
+  }) => invoke<void>('youtube_play_external', args),
+  resolveYouTubePlayback: (args: {
+    videoId: string;
+    requestId: string;
+    refresh?: boolean;
+    preferSplit?: boolean;
+  }) => invoke<YouTubePlaybackResolution>('youtube_resolve_playback', args),
   resolveYouTubePlaybackWithBrowser: (args: {
     videoId: string;
     browser: 'firefox' | 'edge' | 'chrome';

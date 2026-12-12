@@ -39,6 +39,7 @@ export interface YouTubePlaybackCapabilities {
   newpipeBridgeConfigured: boolean;
   nodeAvailable: boolean;
   mpvAvailable: boolean;
+  libmpvAvailable?: boolean;
   ffplayAvailable: boolean;
   ffmpegAvailable: boolean;
   proxyUrl: string | null;
@@ -133,7 +134,7 @@ export function youtubePlayerErrorMessage(code: number | null): string {
   }
 }
 
-const preferNativeKey = 'seamind.youtube.preferNative';
+const preferNativeKey = 'seamind.youtube.preferResolution';
 
 export function readPreferNative(): boolean {
   try {

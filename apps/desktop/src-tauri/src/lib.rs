@@ -82,6 +82,8 @@ mod player_store;
 mod transcript_refiner;
 #[path = "player/youtube.rs"]
 mod youtube;
+#[path = "player/embedded_mpv.rs"]
+mod embedded_mpv;
 #[path = "player/youtube_botguard.rs"]
 mod youtube_botguard;
 #[path = "player/youtube_embed_transcript.rs"]
@@ -135,6 +137,7 @@ pub fn run() {
         .manage(cli_agent::CliAgentState::default())
         .manage(AgentCompletionState::default())
         .manage(youtube::YouTubeJobs::default())
+        .manage(embedded_mpv::Sessions::default())
         .manage(youtube_botguard::YouTubeBotGuardState::default())
         .manage(youtube_embed_transcript::YouTubeEmbedTranscriptState::default())
         .manage(youtube_net::YouTubeNet::default())
@@ -317,11 +320,16 @@ pub fn run() {
             cli_agent::cli_agent_list_models,
             cli_agent::cli_agent_run,
             cli_agent::cli_agent_cancel,
+            embedded_mpv::youtube_libmpv_start,
+            embedded_mpv::youtube_libmpv_frame,
+            embedded_mpv::youtube_libmpv_control,
+            embedded_mpv::youtube_libmpv_stop,
             youtube::youtube_playback_capabilities,
             youtube::youtube_resolve_playback,
             youtube::youtube_resolve_playback_with_browser,
             youtube::youtube_cancel,
             youtube::youtube_open_with_mpv,
+            youtube::youtube_play_external,
             youtube::youtube_open_media_with_mpv,
             youtube_botguard::youtube_botguard_snapshot,
             youtube_botguard::youtube_botguard_mint,

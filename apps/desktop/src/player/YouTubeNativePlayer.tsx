@@ -38,6 +38,7 @@ interface YouTubeNativePlayerProps {
   startSeconds: number;
   autoPlay?: boolean;
   onState: (state: YouTubePlaybackState) => void;
+  onFrame?: () => void;
   onFailure: (failure: NativePlayerFailure) => void;
   onPlaybackFallback: (playback: NativePlayback, resumeAt: number) => void;
   onTime?: (seconds: number) => void;
@@ -127,6 +128,7 @@ export default function YouTubeNativePlayer({
   startSeconds,
   autoPlay = true,
   onState,
+  onFrame,
   onFailure,
   onPlaybackFallback,
   onTime,
@@ -136,6 +138,7 @@ export default function YouTubeNativePlayer({
   const playerRef = useRef<ShakaPlayer | null>(null);
   const callbacks = useRef({
     onState,
+    onFrame,
     onFailure,
     onPlaybackFallback,
     onTime,
@@ -149,6 +152,7 @@ export default function YouTubeNativePlayer({
   useEffect(() => {
     callbacks.current = {
       onState,
+      onFrame,
       onFailure,
       onPlaybackFallback,
       onTime,
@@ -186,7 +190,19 @@ export default function YouTubeNativePlayer({
     };
 
     const videoEvents: [string, () => void][] = [
-      ['playing', () => callbacks.current.onState('playing')],
+      [
+        'loadeddata',
+        () => {
+          if (!cancelled) callbacks.current.onFrame?.();
+        },
+      ],
+      [
+        'playing',
+        () => {
+          if (!cancelled && video.readyState >= 2)
+            callbacks.current.onState('playing');
+        },
+      ],
       [
         'pause',
         () => {
@@ -401,7 +417,6 @@ export default function YouTubeNativePlayer({
         const buffering = (event as unknown as { buffering: boolean })
           .buffering;
         if (buffering) callbacks.current.onState('buffering');
-        else if (!video.paused) callbacks.current.onState('playing');
       });
       for (const name of [
         'trackschanged',
@@ -432,7 +447,7 @@ export default function YouTubeNativePlayer({
         mimeType,
       );
       if (cancelled) return;
-      callbacks.current.onState('ready');
+      if (video.paused) callbacks.current.onState('ready');
       refreshChoices();
       if (autoPlayRef.current) {
         void video.play().catch(() => {

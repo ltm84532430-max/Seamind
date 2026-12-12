@@ -78,7 +78,7 @@ impl Drop for JobGuard {
     }
 }
 
-fn is_valid_request_id(request_id: &str) -> bool {
+pub(crate) fn is_valid_request_id(request_id: &str) -> bool {
     !request_id.is_empty()
         && request_id.len() <= 64
         && request_id
@@ -86,7 +86,28 @@ fn is_valid_request_id(request_id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
+fn mpv_program() -> std::ffi::OsString {
+    std::env::var_os("SEAMIND_MPV_PATH")
+        .or_else(|| {
+            seamind_data_dir()
+                .map(|dir| dir.join("tools/mpv/mpv.exe"))
+                .filter(|path| path.is_file())
+                .map(|p| p.into_os_string())
+        })
+        .unwrap_or_else(|| "mpv".into())
+}
+
 impl YouTubeJobs {
+    pub(crate) fn playable_media(
+        &self,
+        video_id: &str,
+    ) -> Result<crate::embedded_mpv::Media, String> {
+        let resolution = self
+            .cached_resolution(video_id)
+            .ok_or("播放地址已过期，请重新解析")?;
+        validated_media(resolution)
+    }
+
     fn begin(&self, request_id: Option<String>) -> Result<JobGuard, String> {
         if request_id
             .as_deref()
@@ -301,6 +322,7 @@ pub struct YouTubePlaybackCapabilities {
     newpipe_bridge_configured: bool,
     node_available: bool,
     mpv_available: bool,
+    libmpv_available: bool,
     ffplay_available: bool,
     ffmpeg_available: bool,
     proxy_url: Option<String>,
@@ -315,12 +337,7 @@ pub async fn youtube_playback_capabilities(
         thread::scope(|scope| {
             let extractor = scope.spawn(extractor_summary);
             let node = scope.spawn(|| executable_available("node", "--version"));
-            let mpv = scope.spawn(|| {
-                std::env::var_os("SEAMIND_MPV_PATH")
-                    .as_deref()
-                    .map(|path| executable_available(path, "--version"))
-                    .unwrap_or_else(|| executable_available("mpv", "--version"))
-            });
+            let mpv = scope.spawn(|| executable_available(&mpv_program(), "--version"));
             let ffplay = scope.spawn(|| executable_available("ffplay", "-version"));
             let ffmpeg = scope.spawn(|| executable_available("ffmpeg", "-version"));
             let extractor = extractor.join().unwrap_or_default();
@@ -331,6 +348,7 @@ pub async fn youtube_playback_capabilities(
                 ejs_available: extractor.ejs_available,
                 newpipe_bridge_configured: newpipe_bridge_program().is_some(),
                 node_available: node.join().unwrap_or(false),
+                libmpv_available: crate::embedded_mpv::available(),
                 mpv_available: mpv.join().unwrap_or(false),
                 ffplay_available: ffplay.join().unwrap_or(false),
                 ffmpeg_available: ffmpeg.join().unwrap_or(false),
@@ -455,6 +473,8 @@ pub async fn youtube_resolve_playback(
     net: State<'_, YouTubeNet>,
     video_id: String,
     request_id: Option<String>,
+    refresh: Option<bool>,
+    prefer_split: Option<bool>,
 ) -> Result<PlaybackResolution, String> {
     if !is_valid_video_id(&video_id) {
         return Err("无效的 YouTube 视频编号。".to_string());
@@ -463,16 +483,27 @@ pub async fn youtube_resolve_playback(
     let jobs = jobs.inner().clone();
     let proxy = net.proxy_url();
     tokio::task::spawn_blocking(move || {
-        if let Some(cached) = jobs.cached_resolution(&video_id) {
+        if refresh.unwrap_or(false) {
+            if let Ok(mut cache) = jobs.0.resolutions.lock() {
+                cache.remove(&video_id);
+            }
+        } else if let Some(cached) = jobs.cached_resolution(&video_id) {
             return Ok(cached);
         }
         let guard = jobs.begin(request_id)?;
         let request = MediaResolveRequest::youtube(video_id.clone());
-        let resolution = YtDlpMediaResolver {
-            control: guard.control.clone(),
-            proxy,
+        let resolution = if prefer_split.unwrap_or(false) {
+            resolve_youtube_format(&video_id, None, &guard.control, proxy.as_deref(), true)?
+        } else {
+            YtDlpMediaResolver {
+                control: guard.control.clone(),
+                proxy,
+            }
+            .resolve(&request)?
+        };
+        if guard.control.is_cancelled() {
+            return Err(CANCELLED_MESSAGE.into());
         }
-        .resolve(&request)?;
         jobs.store_resolution(&video_id, &resolution);
         Ok(resolution)
     })
@@ -504,6 +535,9 @@ pub async fn youtube_resolve_playback_with_browser(
             &guard.control,
             proxy.as_deref(),
         )?;
+        if guard.control.is_cancelled() {
+            return Err(CANCELLED_MESSAGE.into());
+        }
         jobs.store_resolution(&video_id, &resolution);
         Ok(resolution)
     })
@@ -526,6 +560,34 @@ impl MediaResolver for YtDlpMediaResolver {
 }
 
 #[tauri::command]
+pub async fn youtube_play_external(
+    jobs: State<'_, YouTubeJobs>,
+    net: State<'_, YouTubeNet>,
+    video_id: String,
+    start_seconds: u64,
+    request_id: String,
+    events: tauri::ipc::Channel<ExternalEvent>,
+) -> Result<(), String> {
+    let guard = jobs.begin(Some(request_id))?;
+    let media = jobs.playable_media(&video_id)?;
+    let proxy = net.proxy_url();
+    tokio::task::spawn_blocking(move || {
+        launch_mpv_media(
+            &media.video,
+            media.audio.as_deref(),
+            media.agent.as_deref(),
+            media.referer.as_deref(),
+            start_seconds,
+            proxy.as_deref(),
+        )?
+        .supervise(Some(events), Some(guard));
+        Ok(())
+    })
+    .await
+    .map_err(|_| "外部播放启动失败")?
+}
+
+#[tauri::command]
 pub async fn youtube_open_with_mpv(
     jobs: State<'_, YouTubeJobs>,
     net: State<'_, YouTubeNet>,
@@ -540,17 +602,19 @@ pub async fn youtube_open_with_mpv(
     let jobs = jobs.inner().clone();
     let proxy = net.proxy_url();
     tokio::task::spawn_blocking(move || {
+        let guard = jobs.begin(request_id)?;
         let resolution = match jobs.cached_resolution(&video_id) {
             Some(cached) => cached,
             None => {
-                let guard = jobs.begin(request_id)?;
                 let resolution =
                     resolve_youtube_playback(&video_id, &guard.control, proxy.as_deref())?;
                 jobs.store_resolution(&video_id, &resolution);
                 resolution
             }
         };
-        launch_resolved_media_with_mpv(resolution, start_seconds, proxy.as_deref())
+        launch_resolved_media_with_mpv(resolution, start_seconds, proxy.as_deref())?
+            .supervise(None, Some(guard));
+        Ok(())
     })
     .await
     .map_err(|error| format!("外部播放器启动任务失败：{error}"))?
@@ -583,7 +647,9 @@ pub async fn youtube_open_media_with_mpv(
             referer.as_deref(),
             start_seconds,
             proxy.as_deref(),
-        )
+        )?
+        .supervise(None, None);
+        Ok(())
     })
     .await
     .map_err(|error| format!("外部播放器启动任务失败：{error}"))?
@@ -600,7 +666,19 @@ fn launch_resolved_media_with_mpv(
     resolution: PlaybackResolution,
     start_seconds: u64,
     proxy: Option<&str>,
-) -> Result<(), String> {
+) -> Result<ExternalPlayer, String> {
+    let m = validated_media(resolution)?;
+    launch_mpv_media(
+        &m.video,
+        m.audio.as_deref(),
+        m.agent.as_deref(),
+        m.referer.as_deref(),
+        start_seconds,
+        proxy,
+    )
+}
+
+fn validated_media(resolution: PlaybackResolution) -> Result<crate::embedded_mpv::Media, String> {
     let (media_url, audio_url, user_agent, referer) = match resolution {
         PlaybackResolution::Html5 { url, .. } => (url, None, None, None),
         PlaybackResolution::Mpv {
@@ -629,14 +707,13 @@ fn launch_resolved_media_with_mpv(
         return Err("解析器返回的媒体地址不在允许的 YouTube 视频域名内。".to_string());
     }
 
-    launch_mpv_media(
-        &media_url,
-        audio_url.as_deref(),
-        user_agent.as_deref(),
-        referer.as_deref(),
-        start_seconds,
-        proxy,
-    )
+    validate_playback_headers(user_agent.as_deref(), referer.as_deref())?;
+    Ok(crate::embedded_mpv::Media {
+        video: media_url,
+        audio: audio_url,
+        agent: user_agent,
+        referer,
+    })
 }
 
 /// mpv and FFmpeg read their HTTP proxy from the environment, and neither can use a SOCKS proxy.
@@ -648,6 +725,106 @@ fn apply_player_proxy_env(command: &mut Command, proxy: Option<&str>) {
     }
 }
 
+#[derive(Clone, serde::Serialize)]
+pub struct ExternalEvent {
+    backend: &'static str,
+    phase: &'static str,
+}
+struct ExternalPlayer {
+    backend: &'static str,
+    child: std::process::Child,
+    muxer: Option<std::process::Child>,
+}
+fn playing_marker(backend: &str, line: &str) -> bool {
+    if backend == "mpv" {
+        return line.trim() == "SEAMIND_PLAYING";
+    }
+    let mut fields = line.split_whitespace();
+    fields
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .is_some_and(f64::is_finite)
+        && matches!(fields.next(), Some("A-V:" | "M-V:" | "M-A:"))
+}
+
+impl ExternalPlayer {
+    fn supervise(
+        mut self,
+        events: Option<tauri::ipc::Channel<ExternalEvent>>,
+        guard: Option<JobGuard>,
+    ) {
+        let backend = self.backend;
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let stream: Option<Box<dyn Read + Send>> = if backend == "mpv" {
+            self.child.stdout.take().map(|s| Box::new(s) as _)
+        } else {
+            self.child.stderr.take().map(|s| Box::new(s) as _)
+        };
+        if let Some(stream) = stream {
+            // Drain status privately. Neither URLs nor raw process output go to the WebView.
+            thread::spawn(move || {
+                let mut line = Vec::new();
+                let mut announced = false;
+                for byte in std::io::BufReader::new(stream)
+                    .bytes()
+                    .map_while(Result::ok)
+                {
+                    if byte == b'\r' || byte == b'\n' {
+                        if !announced && playing_marker(backend, &String::from_utf8_lossy(&line)) {
+                            announced = true;
+                            let _ = tx.send(());
+                        }
+                        line.clear();
+                    } else if line.len() < 4096 {
+                        line.push(byte)
+                    }
+                }
+            });
+        }
+        thread::spawn(move || {
+            let emit = |phase| {
+                if let Some(e) = &events {
+                    let _ = e.send(ExternalEvent { backend, phase });
+                }
+            };
+            emit("starting");
+            let start = Instant::now();
+            let mut playing = false;
+            let result = loop {
+                if !playing && rx.try_recv().is_ok() {
+                    playing = true;
+                    emit("playing");
+                }
+                if guard.as_ref().is_some_and(|g| g.control.is_cancelled()) {
+                    break "closed";
+                }
+                match self.child.try_wait() {
+                    Ok(Some(status)) => {
+                        break if playing && status.success() {
+                            "closed"
+                        } else {
+                            "failed"
+                        }
+                    }
+                    Err(_) => break "failed",
+                    Ok(None) => {}
+                }
+                if !playing && start.elapsed() > Duration::from_secs(30) {
+                    break "timeout";
+                }
+                thread::sleep(Duration::from_millis(120));
+            };
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            if let Some(mut muxer) = self.muxer {
+                let _ = muxer.kill();
+                let _ = muxer.wait();
+            }
+            emit(result);
+        });
+    }
+}
+
 fn launch_mpv_media(
     media_url: &str,
     audio_url: Option<&str>,
@@ -655,9 +832,9 @@ fn launch_mpv_media(
     referer: Option<&str>,
     start_seconds: u64,
     proxy: Option<&str>,
-) -> Result<(), String> {
+) -> Result<ExternalPlayer, String> {
     validate_playback_headers(user_agent, referer)?;
-    let player = std::env::var_os("SEAMIND_MPV_PATH").unwrap_or_else(|| "mpv".into());
+    let player = mpv_program();
     match spawn_mpv_media(
         &player,
         media_url,
@@ -667,7 +844,7 @@ fn launch_mpv_media(
         start_seconds,
         proxy,
     ) {
-        Ok(()) => Ok(()),
+        Ok(player) => Ok(player),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && audio_url.is_none() => {
             launch_ffplay_media(media_url, user_agent, referer, start_seconds, proxy).map_err(
                 |ffplay_error| {
@@ -709,13 +886,19 @@ fn spawn_mpv_media(
     referer: Option<&str>,
     start_seconds: u64,
     proxy: Option<&str>,
-) -> std::io::Result<()> {
+) -> std::io::Result<ExternalPlayer> {
     let mut command = Command::new(player);
     apply_player_proxy_env(&mut command, proxy);
     command
         .arg("--force-window=immediate")
         .arg("--ytdl=no")
-        .arg("--no-terminal");
+        .args([
+            "--no-config",
+            "--terminal=yes",
+            "--input-terminal=no",
+            "--term-playing-msg=SEAMIND_PLAYING",
+            "--term-status-msg=",
+        ]);
     if let Some(user_agent) = user_agent {
         command.arg(format!("--user-agent={user_agent}"));
     }
@@ -732,7 +915,7 @@ fn spawn_mpv_media(
         .arg("--")
         .arg(media_url)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null());
 
     #[cfg(windows)]
@@ -741,7 +924,11 @@ fn spawn_mpv_media(
         command.creation_flags(0x0800_0000);
     }
 
-    command.spawn().map(|_| ())
+    command.spawn().map(|child| ExternalPlayer {
+        backend: "mpv",
+        child,
+        muxer: None,
+    })
 }
 
 fn launch_ffplay_media(
@@ -750,10 +937,10 @@ fn launch_ffplay_media(
     referer: Option<&str>,
     start_seconds: u64,
     proxy: Option<&str>,
-) -> std::io::Result<()> {
+) -> std::io::Result<ExternalPlayer> {
     let mut command = Command::new("ffplay");
     apply_player_proxy_env(&mut command, proxy);
-    command.arg("-hide_banner").arg("-loglevel").arg("error");
+    command.arg("-hide_banner").arg("-loglevel").arg("info");
     if let Some(user_agent) = user_agent {
         command.arg("-user_agent").arg(user_agent);
     }
@@ -769,7 +956,16 @@ fn launch_ffplay_media(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    command.spawn().map(|_| ())
+    command
+        .args(["-stats", "-autoexit"])
+        .stderr(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .map(|child| ExternalPlayer {
+            backend: "ffplay",
+            child,
+            muxer: None,
+        })
 }
 
 fn launch_split_media_with_ffmpeg(
@@ -779,7 +975,7 @@ fn launch_split_media_with_ffmpeg(
     referer: Option<&str>,
     start_seconds: u64,
     proxy: Option<&str>,
-) -> std::io::Result<()> {
+) -> std::io::Result<ExternalPlayer> {
     let mut ffmpeg = Command::new("ffmpeg");
     apply_player_proxy_env(&mut ffmpeg, proxy);
     ffmpeg.arg("-hide_banner").arg("-loglevel").arg("error");
@@ -815,20 +1011,27 @@ fn launch_split_media_with_ffmpeg(
         .args([
             "-hide_banner",
             "-loglevel",
-            "error",
+            "info",
+            "-stats",
             "-autoexit",
             "-i",
             "pipe:0",
         ])
         .stdin(Stdio::from(stream))
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if let Err(error) = ffplay.spawn() {
-        let _ = ffmpeg_child.kill();
-        let _ = ffmpeg_child.wait();
-        return Err(error);
+        .stderr(Stdio::piped());
+    match ffplay.spawn() {
+        Ok(child) => Ok(ExternalPlayer {
+            backend: "ffmpeg + ffplay",
+            child,
+            muxer: Some(ffmpeg_child),
+        }),
+        Err(error) => {
+            let _ = ffmpeg_child.kill();
+            let _ = ffmpeg_child.wait();
+            Err(error)
+        }
     }
-    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -1123,6 +1326,21 @@ fn resolve_youtube_playback_with_yt_dlp(
     control: &JobControl,
     proxy: Option<&str>,
 ) -> Result<PlaybackResolution, String> {
+    resolve_youtube_format(video_id, browser, control, proxy, false)
+}
+
+fn resolve_youtube_format(
+    video_id: &str,
+    browser: Option<&str>,
+    control: &JobControl,
+    proxy: Option<&str>,
+    prefer_split: bool,
+) -> Result<PlaybackResolution, String> {
+    let format = if prefer_split {
+        "bestvideo[height<=1080][ext=mp4][vcodec^=avc1][protocol=https]+bestaudio[ext=m4a][protocol=https]/bestvideo[height<=1080][protocol=https]+bestaudio[protocol=https]/best"
+    } else {
+        "best[ext=mp4][vcodec^=avc1][acodec^=mp4a][protocol=https]/bestvideo[height<=1080][ext=mp4][vcodec^=avc1][protocol=https]+bestaudio[ext=m4a][acodec^=mp4a][protocol=https]/bestvideo*+bestaudio/best"
+    };
     let video_url = format!("https://www.youtube.com/watch?v={video_id}");
     let allow_js_runtime = has_node_in_path();
     let candidates = extractor_candidates();
@@ -1145,12 +1363,7 @@ fn resolve_youtube_playback_with_yt_dlp(
             if use_js_runtime {
                 command.args(["--js-runtimes", "node"]);
             }
-            command.args([
-                "--format",
-                "best[ext=mp4][vcodec^=avc1][acodec^=mp4a][protocol=https]/bestvideo[ext=mp4][vcodec^=avc1][protocol=https]+bestaudio[ext=m4a][acodec^=mp4a][protocol=https]/bestvideo*+bestaudio/best",
-                "--dump-single-json",
-                "--skip-download",
-            ]);
+            command.args(["--format", format, "--dump-single-json", "--skip-download"]);
             if let Some(proxy) = proxy {
                 command.arg("--proxy").arg(proxy);
             }
@@ -2443,10 +2656,7 @@ mod tests {
     fn spawn_sleeping_grandchild(pid_file: &std::path::Path) -> Command {
         let current_exe = std::env::current_exe().expect("current test executable");
         let mut command = Command::new(current_exe);
-        command.args([
-            "--exact",
-            "youtube::tests::sleeping_grandchild_test_helper",
-        ]);
+        command.args(["--exact", "youtube::tests::sleeping_grandchild_test_helper"]);
         command.env("SEAMIND_TEST_PROCESS_TREE_PID_FILE", pid_file);
         super::hide_command_window(&mut command);
         command
@@ -2565,5 +2775,93 @@ mod tests {
             "a helper outlived its parent"
         );
         let _ = std::fs::remove_file(&pid_file);
+    }
+}
+
+#[cfg(test)]
+mod playback_checks {
+    use super::*;
+    #[test]
+    fn external_status_requires_a_real_playback_signal() {
+        assert!(!playing_marker("mpv", "opening"));
+        assert!(playing_marker("mpv", "SEAMIND_PLAYING"));
+        assert!(!playing_marker("ffplay", " nan A-V: nan"));
+        assert!(playing_marker("ffplay", " 0.01 A-V: 0.002"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Requires Windows runtime and an explicitly supplied public YouTube video ID"]
+    fn public_youtube_to_libmpv() {
+        let video_id = std::env::var("SEAMIND_TEST_PUBLIC_ID").unwrap();
+        assert!(is_valid_video_id(&video_id));
+        let proxy = YouTubeNet::default().proxy_url();
+        let result = resolve_youtube_format(
+            &video_id,
+            None,
+            &JobControl::default(),
+            proxy.as_deref(),
+            std::env::var_os("SEAMIND_TEST_SPLIT").is_some(),
+        );
+        let resolution = match result {
+            Ok(r) => r,
+            Err(e) if e.contains("真人验证") || e.contains("登录") => {
+                panic!("AUTH_REQUIRED before decoder");
+            }
+            Err(_) => panic!("anonymous resolution failed"),
+        };
+        let media = validated_media(resolution).unwrap();
+        println!("RESOLVED split={}", media.audio.is_some());
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let client = crate::youtube_net::build_client(
+                proxy.as_deref(),
+                crate::youtube_net::RedirectScope::YouTube,
+            )
+            .unwrap();
+            for url in std::iter::once(&media.video).chain(media.audio.iter()) {
+                let mut req = client
+                    .get(url)
+                    .header("range", "bytes=0-4095")
+                    .header("referer", "https://www.youtube.com/")
+                    .header("origin", "https://www.youtube.com");
+                if let Some(agent) = media.agent.as_ref() {
+                    req = req.header("user-agent", agent);
+                }
+                let mut response = req
+                    .send()
+                    .await
+                    .unwrap_or_else(|_| panic!("network error before decoder"));
+                println!("MEDIA {}", response.status());
+                assert!(
+                    response.status().is_success(),
+                    "media unavailable before decoder"
+                );
+                assert!(response
+                    .chunk()
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|chunk| !chunk.is_empty()));
+            }
+        });
+        let mut d =
+            crate::embedded_mpv::platform::Decoder::open(&media, proxy.as_deref(), 0, false)
+                .unwrap();
+        let start = Instant::now();
+        let mut frames = 0;
+        while start.elapsed().as_secs() < 30 {
+            let frame = d.frame().unwrap();
+            if frame.len() > 32 {
+                frames += 1;
+                let pos = f64::from_le_bytes(frame[..8].try_into().unwrap());
+                if frames >= 3 && pos > 0.3 {
+                    let hz = d.number(c"audio-params/samplerate").expect("no audio");
+                    println!("DECODED frames={frames} time={pos:.2} audio={hz}Hz");
+                    return;
+                }
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        panic!("no moving frames");
     }
 }

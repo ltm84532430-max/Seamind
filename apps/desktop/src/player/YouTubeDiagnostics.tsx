@@ -63,6 +63,12 @@ function capabilityChips(
       ok: capabilities.nodeAvailable,
     },
     {
+      label: capabilities.libmpvAvailable
+        ? '内嵌 libmpv 可用'
+        : '内嵌 libmpv 不可用',
+      ok: !!capabilities.libmpvAvailable,
+    },
+    {
       label: capabilities.mpvAvailable ? 'mpv 可用' : '未找到 mpv',
       ok: capabilities.mpvAvailable,
     },
@@ -319,7 +325,7 @@ export default function YouTubeDiagnostics({
                 writePreferNative(event.target.checked);
               }}
             />
-            打开视频时优先使用内置播放器（失败时自动回到 YouTube 内嵌播放器）
+            默认解析播放（关闭后使用 YouTube 官方嵌入页）
           </label>
         </div>
       )}

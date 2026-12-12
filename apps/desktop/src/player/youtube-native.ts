@@ -795,13 +795,9 @@ export async function resolveNativePlayback(
   const clients = options.clients ?? defaultNativeClients;
   let visitorData: string | undefined;
   const sharedAttestation: SharedAttestationSlot = { loaded: false };
-  let webAttempted = false;
-  let webEmbeddedAttempted = false;
   let sabrCandidate: NativePlayback | null = null;
   for (const client of clients) {
     signal.throwIfAborted();
-    if (client === 'WEB') webAttempted = true;
-    if (client === 'WEB_EMBEDDED') webEmbeddedAttempted = true;
     try {
       const playback = await resolveWithClient(
         library,
@@ -825,60 +821,19 @@ export async function resolveNativePlayback(
     } catch (error) {
       if (options.signal?.aborted) throw error;
       const failure = normalizeError(error);
+      // A server challenge is final for this attempt. A local token provider
+      // error is not a server challenge and can still use the existing fallback.
+      if (
+        failure.code === 'loginRequired' ||
+        failure.code === 'ageRestricted' ||
+        (failure.code === 'botCheck' &&
+          !failure.detail?.startsWith('BotGuard could not mint'))
+      )
+        throw failure;
       failures.push(failure);
       clientFailures.push(clientFailureDetail(client, failure));
       if (isDefinitiveFailure(failure.code)) break;
       if (timeout.aborted) break;
-    }
-  }
-  if (
-    failures.some((failure) => failure.code === 'ageRestricted') &&
-    !webEmbeddedAttempted &&
-    !signal.aborted
-  ) {
-    webEmbeddedAttempted = true;
-    try {
-      return await resolveWithClient(
-        library,
-        'WEB_EMBEDDED',
-        videoId,
-        signal,
-        visitorData,
-        (value) => {
-          visitorData ??= value;
-        },
-      );
-    } catch (error) {
-      if (options.signal?.aborted) throw error;
-      const failure = normalizeError(error);
-      failures.push(failure);
-      clientFailures.push(clientFailureDetail('WEB_EMBEDDED', failure));
-    }
-  }
-  if (
-    failures.some((failure) => failure.code === 'ageRestricted') &&
-    !webAttempted &&
-    (!options.clients || options.clients.includes('WEB')) &&
-    !signal.aborted
-  ) {
-    try {
-      const playback = await resolveWithClient(
-        library,
-        'WEB',
-        videoId,
-        signal,
-        visitorData,
-        (value) => {
-          visitorData ??= value;
-        },
-      );
-      if (playback.source.kind !== 'sabr') return playback;
-      sabrCandidate = playback;
-    } catch (error) {
-      if (options.signal?.aborted) throw error;
-      const failure = normalizeError(error);
-      failures.push(failure);
-      clientFailures.push(clientFailureDetail('WEB', failure));
     }
   }
   if (sabrCandidate) return sabrCandidate;
