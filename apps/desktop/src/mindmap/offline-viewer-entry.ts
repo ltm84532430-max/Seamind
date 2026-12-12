@@ -1,11 +1,8 @@
 import type { PureNode } from 'markmap-lib';
 import { Markmap } from 'markmap-view';
 import type { Theme } from '../app/app-storage';
-import {
-  mapNodeColor,
-  mapNodeLineWidth,
-  mapNodeLinkAnchor,
-} from './map-style-colors';
+import { mindmapBranchOptions } from './map-style-colors';
+import { openMindmapViewport } from './mindmap-viewport';
 import {
   offlineDiagramSnapshotKey,
   type MindmapOfflineExportSnapshot,
@@ -358,6 +355,7 @@ function mountOfflineViewer(): void {
       activeTheme = THEME_SEQUENCE[(idx + 1) % THEME_SEQUENCE.length];
       themeBtn.textContent = `主题·${THEME_LABELS[activeTheme]}`;
       syncShellAttributes();
+      mm.setOptions(mindmapBranchOptions(snapshot.style, activeTheme));
       persistSessionState();
       void mm.setData(undefined).then(scheduleHydration);
     },
@@ -373,6 +371,7 @@ function mountOfflineViewer(): void {
     activeTheme = snapshot.theme ?? 'light';
     themeBtn.textContent = `主题·${THEME_LABELS[activeTheme]}`;
     syncShellAttributes();
+    mm.setOptions(mindmapBranchOptions(snapshot.style, activeTheme));
 
     collapsedCodeCards.clear();
     snapshot.cardStates.collapsedCodeCards?.forEach((k) =>
@@ -399,7 +398,7 @@ function mountOfflineViewer(): void {
       }
       window.requestAnimationFrame(() => {
         if (snapshot.transform) restoreCreatorTransform(true);
-        else void fitWithToolbarPadding();
+        else openReadingView();
         syncZoomPill();
       });
     });
@@ -499,24 +498,13 @@ function mountOfflineViewer(): void {
     autoFit: false,
     duration: 220,
     direction: snapshot.direction || 'both',
-    linkShape: 'orthogonal',
-    linkRadius: 0,
+    ...mindmapBranchOptions(snapshot.style, activeTheme),
     spacingHorizontal: snapshot.spacing?.horizontal ?? 56,
     spacingVertical: snapshot.spacing?.vertical ?? 14,
     maxWidth: 380,
     fitRatio: 0.9,
     pan: true,
     zoom: true,
-    linkAnchor: (node: any) =>
-      mapNodeLinkAnchor(snapshot.style, node.state?.depth ?? 0),
-    lineWidth: (node: any) => mapNodeLineWidth(node.state?.depth ?? 0),
-    color: (node: any) =>
-      mapNodeColor(
-        snapshot.style,
-        node.state?.depth ?? 0,
-        node.state?.path || '',
-        activeTheme,
-      ),
   });
 
   const syncZoomPill = () => {
@@ -529,6 +517,13 @@ function mountOfflineViewer(): void {
       // ignore before zoom initialization
     }
   };
+
+  const openReadingView = () =>
+    openMindmapViewport(
+      mm,
+      svg,
+      bar.classList.contains('is-hidden') ? 0 : bar.offsetHeight + 16,
+    );
 
   const fitWithToolbarPadding = async (): Promise<void> => {
     const svgRect = svg.getBoundingClientRect();
@@ -1033,18 +1028,27 @@ function mountOfflineViewer(): void {
       if (!savedSession && snapshot.transform) {
         restoreCreatorTransform(true);
       } else {
-        void fitWithToolbarPadding();
+        openReadingView();
       }
       syncZoomPill();
     });
   });
 
-  svg.addEventListener('click', (event) => {
+  // Fold controls stop propagation so the canvas doesn't also select a node.
+  const saveFold = (event: Event) => {
     const target = event.target as Element | null;
-    if (target?.closest('g.markmap-node > circle')) {
+    if (target?.closest('g.markmap-node > .markmap-node-fold-toggle')) {
       window.setTimeout(persistSessionState, 60);
     }
-  });
+  };
+  svg.addEventListener('click', saveFold, true);
+  svg.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key === 'Enter' || event.key === ' ') saveFold(event);
+    },
+    true,
+  );
 
   // Node Search + Auto-Unfold
   let matchedPaths: string[] = [];

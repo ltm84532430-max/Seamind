@@ -1,0 +1,370 @@
+/* Keep media, tables and editable code panels on their own measured surfaces. */
+.app-shell[data-map-style] .mindmap-canvas {
+  --branch-paper: #fbfaf6;
+  --branch-ink: #292b30;
+  --markmap-circle-open-bg: var(--branch-paper);
+  background: var(--branch-paper);
+}
+.app-shell[data-map-style]:is(
+    [data-theme='dark'],
+    [data-theme='navy'],
+    [data-theme='purple']
+  )
+  .mindmap-canvas {
+  --branch-paper: #141617;
+  --branch-ink: #e9e8e1;
+  background: var(--branch-paper);
+}
+.app-shell[data-map-style] .mindmap-canvas .markmap-node {
+  --label-size: 14px;
+  --label-weight: 400;
+  --label-pad: 4px 5px;
+}
+.app-shell[data-map-style='cards'] .mindmap-canvas .markmap-node {
+  --label-pad: 2px 4px;
+}
+.app-shell[data-map-style] .mindmap-canvas .markmap-node[data-depth='2'] {
+  --label-weight: 650;
+  --label-size: 15px;
+}
+.app-shell[data-map-style] .mindmap-canvas .markmap-node[data-depth='1'] {
+  --label-weight: 700;
+  --label-size: 17px;
+}
+.app-shell[data-map-style][data-theme]
+  .mindmap-canvas
+  .markmap-node[data-depth]
+  > foreignObject
+  > div
+  > div:not(
+    :has(
+      .seamind-html-card-node,
+      .seamind-html-canvas-node,
+      .seamind-code-panel,
+      .seamind-node-note,
+      .seamind-mm-table-card,
+      .seamind-mm-media-card,
+      .seamind-youtube-card,
+      pre,
+      table,
+      img,
+      video,
+      iframe,
+      canvas,
+      svg:not(.katex svg)
+    )
+  ):not([contenteditable='true']) {
+  display: block;
+  width: max-content;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--label-pad);
+  color: var(--branch-ink) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  outline: none;
+  border-radius: 0;
+  text-align: start;
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  line-height: 1.4;
+}
+.app-shell[data-map-style] .mindmap-canvas .markmap-node[data-active='true'] {
+  --branch-ink: var(--ui-accent-ink, var(--accent));
+  --label-weight: 700;
+}
+.app-shell[data-map-style]
+  .mindmap-canvas
+  .markmap-node
+  > .markmap-node-fold-hit {
+  pointer-events: all;
+  cursor: pointer;
+}
+.mindmap-canvas .markmap-node[data-active='true'] > line {
+  stroke-width: 2.5;
+}
+.app-shell[data-map-style] .mindmap-canvas .markmap-node > line {
+  display: inline;
+  opacity: 1;
+}
+.app-shell[data-map-style]
+  .mindmap-canvas
+  .markmap-node
+  > circle.markmap-node-fold-toggle {
+  opacity: 1;
+  r: 4px;
+  filter: none;
+}
+.app-shell[data-map-style]
+  .mindmap-canvas
+  .markmap-node:not(.markmap-fold)
+  > circle {
+  fill: var(--branch-paper);
+}
+
+.workspace
+  > .preview-pane
+  > .pane-heading.preview-heading:has(.map-command-bar) {
+  position: relative;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  height: auto;
+  min-height: 44px;
+  gap: 8px;
+  padding: 5px 12px;
+  overflow: visible;
+  z-index: 5;
+}
+.map-command-bar,
+.map-add-split,
+.map-spacing-header,
+.map-spacing-footer {
+  display: flex;
+  align-items: center;
+}
+.map-command-bar {
+  --panel: var(--ui-surface-elevated);
+  --ink: var(--ui-ink-primary);
+  --line: var(--ui-border-strong);
+  --muted: var(--ui-ink-secondary);
+  --accent: var(--ui-accent-ink);
+  font-size: 13px;
+  min-width: 0;
+  gap: 3px;
+  margin-inline-start: auto;
+}
+.map-command-bar button,
+.map-command-bar summary {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.map-command-bar > button,
+.map-command-group > button,
+.map-add-primary {
+  height: 30px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.map-command-bar button:hover:not(:disabled, .map-spacing-pad),
+.map-command-bar summary:hover,
+.map-command-bar button:is([aria-expanded='true'], [aria-pressed='true']) {
+  background: var(--ui-surface-hover, var(--panel));
+  color: var(--accent);
+}
+.map-command-bar button:focus-visible,
+.map-command-bar summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.map-command-bar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.map-history-action {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+}
+.map-command-bar .map-delete-node,
+.canvas-node-context-menu .map-delete-node {
+  border-top: 1px solid var(--ui-border-default);
+  color: var(--ui-danger);
+}
+.canvas-node-context-menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.app-shell[data-map-style]
+  .mindmap-canvas
+  .markmap-node
+  foreignObject
+  :not(pre)
+  > code:not(.seamind-code-panel *) {
+  color: var(--ui-prose-code-ink, inherit);
+  background: var(--ui-prose-code-bg, transparent);
+}
+.map-add-split {
+  border: 1px solid var(--line);
+}
+.map-add-split .map-command-group > button {
+  border-inline-start-color: var(--line);
+}
+.map-tool-divider {
+  height: 16px;
+  margin: 0 4px;
+  border-left: 1px solid var(--line);
+}
+.map-command-group {
+  position: relative;
+}
+.map-command-popover {
+  display: grid;
+  position: absolute;
+  z-index: 6;
+  right: 0;
+  top: calc(100% + 6px);
+  width: max-content;
+  min-width: 144px;
+  max-width: min(322px, 90cqw);
+  max-height: min(60vh, 490px);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+}
+.map-command-popover > button,
+.map-command-popover summary {
+  text-align: start;
+  padding: 7px 10px;
+  width: 100%;
+  min-height: 30px;
+}
+.map-command-popover:has(.map-spacing) {
+  width: min(304px, 90cqw);
+  padding: 12px;
+}
+.map-style-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.map-style-grid button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px;
+  font-size: 12px;
+}
+.map-style-grid button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.map-style-grid svg {
+  width: 44px;
+  height: 27px;
+  flex-shrink: 0;
+}
+.map-spacing {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding: 12px 4px 0;
+}
+.map-spacing-header,
+.map-spacing-footer {
+  justify-content: space-between;
+  font-size: 12px;
+}
+.map-spacing-header output,
+.map-spacing-footer {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.map-command-bar button.map-spacing-pad {
+  position: relative;
+  display: block;
+  margin: 12px 0;
+  width: 100%;
+  height: 100px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  touch-action: none;
+  cursor: crosshair;
+  background-color: var(--ui-surface-input);
+  background-image: radial-gradient(var(--line) 1px, transparent 1px);
+  background-size: 12px 12px;
+}
+.map-spacing-guide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-right: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  pointer-events: none;
+}
+.map-spacing-cursor {
+  position: absolute;
+  top: 100%;
+  left: 100%;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  background: var(--accent);
+  border: 2px solid var(--panel);
+  border-radius: 50% !important;
+  outline: 1px solid var(--accent);
+  pointer-events: none;
+}
+.map-media-settings {
+  width: min(290px, 80cqw);
+  padding: 6px;
+}
+.map-toolbar-help {
+  max-width: 265px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+@container canvas-pane (max-width: 620px) {
+  .preview-heading:has(.map-command-bar) .preview-title,
+  .map-html-label {
+    display: none;
+  }
+  .map-command-bar {
+    flex: 1;
+    gap: 1px;
+  }
+  .map-command-group {
+    position: static;
+  }
+  .map-command-popover {
+    right: 4px;
+  }
+  .map-add-split .map-command-popover,
+  .map-command-group:has(> [aria-label='插入']) .map-command-popover {
+    left: 4px;
+    right: auto;
+  }
+  .map-tool-divider {
+    margin-left: auto;
+  }
+}
+@container canvas-pane (max-width: 490px) {
+  .workspace
+    > .preview-pane
+    > .pane-heading.preview-heading:has(.map-command-bar) {
+    padding-inline: 3px;
+  }
+  .map-command-bar > button,
+  .map-command-group > button,
+  .map-add-primary {
+    padding-inline: 3px;
+    font-size: 12px;
+  }
+}
+
+.map-command-group > button > svg {
+  vertical-align: middle;
+}
+@container canvas-pane (max-width: 349px) {
+  .map-add-symbol {
+    display: none;
+  }
+  .map-command-bar > button,
+  .map-command-group > button,
+  .map-add-primary {
+    padding-inline: 2px;
+  }
+  .map-style-grid svg {
+    width: 30px;
+  }
+}
+@container canvas-pane (max-width: 290px) {
+  .map-command-bar {
+    flex-wrap: wrap;
+  }
+}

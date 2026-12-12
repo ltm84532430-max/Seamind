@@ -81,6 +81,8 @@ declare module 'markmap-view' {
 
   export interface IMarkmapOptions {
     autoFit?: boolean;
+    fitRatio?: number;
+    maxInitialScale?: number;
     duration?: number;
     spacingHorizontal?: number;
     spacingVertical?: number;

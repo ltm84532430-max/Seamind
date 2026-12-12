@@ -22,7 +22,10 @@ export function mapNodeColor(
     return theme === 'dark' ? '#cbd5e1' : '#0f172a';
   }
 
-  const branchId = Number(path.split('.')[1] || 1);
+  // Warm maps fan out across the palette at each fork. Engineering
+  // maps keep a consistent hue throughout each top-level branch.
+  const parts = path.split('.');
+  const branchId = Number(style === 'warm' ? parts.at(-1) : parts[1]) || 1;
   const palette =
     theme === 'navy'
       ? ['#2abfd8', '#7fd4f5', '#8fb4d4', '#5ba7a0', '#e0a960', '#b49cff']
@@ -42,23 +45,24 @@ export function mapNodeColor(
                 '#3b5c77',
                 '#6c4b4b',
               ];
-  return palette[(branchId - 1) % palette.length];
+  return palette[Math.abs(branchId - 1) % palette.length];
 }
 
-export function mapNodeLinkAnchor(
-  style: MindmapStyle,
-  depth: number,
-): 'bottom' | 'center' {
-  const usesCard =
-    style === 'cards' ||
-    style === 'gray' ||
-    style === 'roots' ||
-    (style === 'warm' && depth === 0);
-  return usesCard ? 'center' : 'bottom';
+export function mapNodeLinkAnchor(): 'bottom' {
+  return 'bottom';
 }
 
 export function mapNodeLineWidth(depth: number): number {
-  if (depth === 0) return 2.4;
-  if (depth === 1) return 1.9;
-  return 1.5;
+  return depth === 0 ? 1.75 : depth === 1 ? 1.4 : 1.1;
+}
+
+export function mindmapBranchOptions(style: MindmapStyle, theme: Theme) {
+  return {
+    linkShape: 'curve' as const,
+    linkAnchor: mapNodeLinkAnchor,
+    color: (node: { state: { depth: number; path?: string } }) =>
+      mapNodeColor(style, node.state.depth - 1, node.state.path ?? '', theme),
+    lineWidth: (node: { state: { depth: number } }) =>
+      mapNodeLineWidth(node.state.depth - 1),
+  };
 }

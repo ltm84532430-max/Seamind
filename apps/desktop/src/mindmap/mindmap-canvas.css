@@ -1207,9 +1207,7 @@
   --markmap-circle-open-bg: #ffffff;
 }
 .markmap-node > line {
-  display: none !important;
-  stroke: transparent !important;
-  stroke-width: 0 !important;
+  pointer-events: none;
 }
 .markmap-link {
   fill: none;

@@ -1,3 +1,9 @@
+import { mindmapBranchOptions } from '../mindmap/map-style-colors';
+import {
+  observeMindmapViewport,
+  openMindmapViewport,
+  previewMindmapSpacing,
+} from '../mindmap/mindmap-viewport';
 import {
   publicDevelopmentContext,
   readDevelopmentContext,
@@ -254,7 +260,6 @@ import type {
 import {
   LAST_READER_BOOK_KEY,
   RECOVERABLE_DRAFT_KEY,
-  defaultNodeSpacing,
   DEFAULT_READER_SPLIT_LAYOUT,
   mindmapStyles,
   readerSplitLayoutKey,
@@ -305,9 +310,6 @@ import {
   addMarkdownNodeNoteCards,
   escapeHtmlText,
   htmlCardParserOptions,
-  mapNodeColor,
-  mapNodeLinkAnchor,
-  mapNodeLineWidth,
   parseHtmlCardDefinition,
   prepareHtmlCardNodes,
   renderMarkdownToHtml,
@@ -338,30 +340,6 @@ import type { SlimUtilityBarProps } from './SlimUtilityBar';
 import type { TerminalDockHostProps } from '../system/TerminalDockHost';
 import type { AppStatusBarProps } from './AppStatusBar';
 
-interface MapColorNode {
-  state: { depth: number; path?: string };
-}
-type StylableMarkmap = Omit<MarkmapInstance, 'setData'> & {
-  options: {
-    color: (node: MapColorNode) => string;
-    lineWidth: (node: MapColorNode) => number;
-    linkAnchor: (node: MapColorNode) => 'bottom' | 'center';
-    direction?: 'right' | 'both' | 'down';
-    linkShape?: 'curve' | 'orthogonal' | 'rounded-orthogonal';
-    linkRadius?: number;
-  };
-  setData(
-    data?: PureNode | null,
-    options?: {
-      color: (node: MapColorNode) => string;
-      lineWidth: (node: MapColorNode) => number;
-      linkAnchor: (node: MapColorNode) => 'bottom' | 'center';
-      direction?: 'right' | 'both' | 'down';
-      linkShape?: 'curve' | 'orthogonal' | 'rounded-orthogonal';
-      linkRadius?: number;
-    },
-  ): Promise<void>;
-};
 type CenterableMarkmap = MarkmapInstance & {
   centerNode(node: unknown): Promise<void>;
 };
@@ -460,12 +438,10 @@ export function useAppController() {
     nodeSpacing && typeof nodeSpacing === 'object'
       ? nodeSpacing
       : readNodeSpacing();
-  const [mindmapStyleMenuOpen, setMindmapStyleMenuOpen] = useState(false);
   const mindmapMediaBounds = usePreferencesStore((s) => s.mindmapMediaBounds);
   const setMindmapMediaBounds = usePreferencesStore(
     (s) => s.setMindmapMediaBounds,
   );
-  const [mediaBoundsMenuOpen, setMediaBoundsMenuOpen] = useState(false);
   const [sourceCollapsed, setSourceCollapsed] = useState(false);
   const [markdownPaneMode, setMarkdownPaneMode] = useState<'edit' | 'preview'>(
     'edit',
@@ -867,8 +843,6 @@ export function useAppController() {
   const pendingMarkdownTitleRef = useRef<string | null>(null);
   const codeBlocksAbortRef = useRef<AbortController | null>(null);
   const codeBlocksCleanupRef = useRef<(() => void) | null>(null);
-  const mindmapStylePickerRef = useRef<HTMLDivElement>(null);
-  const mediaBoundsPickerRef = useRef<HTMLDivElement>(null);
   const modelPickerRef = useRef<HTMLDivElement>(null);
   const markmapRef = useRef<MarkmapInstance | null>(null);
   // Fit only after a new document is rendered; ordinary edits keep the viewport.
@@ -1165,13 +1139,6 @@ export function useAppController() {
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       window.dispatchEvent(new Event('resize'));
-      if (
-        !plantUmlSession &&
-        !activeDocument &&
-        (isWorkspaceVisible('mindmap') || readerSplitActive)
-      ) {
-        void markmapRef.current?.fit();
-      }
     });
     return () => window.cancelAnimationFrame(frame);
   }, [
@@ -1524,6 +1491,7 @@ export function useAppController() {
       );
       if (command.markdown === markdown) return;
       setLibraryError('');
+      setCanvasNodeContextMenu(null);
       if (operation === 'delete') setActiveMapPath(null);
       applyMarkdownFromCanvas(command.markdown, {
         lineIndex: command.lineIndex,
@@ -5923,48 +5891,6 @@ export function useAppController() {
   }, [modelPickerOpen]);
 
   useEffect(() => {
-    if (!mediaBoundsMenuOpen) return;
-    const closeOnPointerDown = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !mediaBoundsPickerRef.current?.contains(event.target)
-      ) {
-        setMediaBoundsMenuOpen(false);
-      }
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMediaBoundsMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', closeOnPointerDown);
-    document.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.removeEventListener('pointerdown', closeOnPointerDown);
-      document.removeEventListener('keydown', closeOnEscape);
-    };
-  }, [mediaBoundsMenuOpen]);
-
-  useEffect(() => {
-    if (!mindmapStyleMenuOpen) return;
-    const closeOnPointerDown = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !mindmapStylePickerRef.current?.contains(event.target)
-      ) {
-        setMindmapStyleMenuOpen(false);
-      }
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMindmapStyleMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', closeOnPointerDown);
-    document.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.removeEventListener('pointerdown', closeOnPointerDown);
-      document.removeEventListener('keydown', closeOnEscape);
-    };
-  }, [mindmapStyleMenuOpen]);
-
-  useEffect(() => {
     void agentApi
       .hasApiKey()
       .then(setApiKeySaved)
@@ -6085,26 +6011,16 @@ export function useAppController() {
       duration: 220,
       direction:
         mindmapStyles.find((s) => s.id === mindmapStyle)?.direction || 'both',
-      linkShape: 'orthogonal',
-      linkRadius: 0,
-      linkAnchor: (node: MapColorNode) =>
-        mapNodeLinkAnchor(mindmapStyle, node.state.depth),
-      lineWidth: (node: MapColorNode) => mapNodeLineWidth(node.state.depth),
-      color: (node: MapColorNode) =>
-        mapNodeColor(
-          mindmapStyle,
-          node.state.depth,
-          node.state.path || '',
-          theme,
-        ),
+      ...mindmapBranchOptions(mindmapStyle, theme),
       maxWidth: 380,
-      spacingHorizontal: defaultNodeSpacing.horizontal,
-      spacingVertical: defaultNodeSpacing.vertical,
+      spacingHorizontal: activeNodeSpacing.horizontal,
+      spacingVertical: activeNodeSpacing.vertical,
       fitRatio: 0.9,
       pan: true,
       zoom: true,
     });
     markmapRef.current = map;
+    const stopObservingViewport = observeMindmapViewport(map, svg);
 
     const handleCanvasDoubleClick = (event: MouseEvent) => {
       const target = event.target;
@@ -6473,7 +6389,7 @@ export function useAppController() {
       event.preventDefault();
       setActiveMapPath(path);
       const menuWidth = 228;
-      const menuHeight = 112;
+      const menuHeight = 234;
       setCanvasNodeContextMenu({
         path,
         left: Math.min(event.clientX, window.innerWidth - menuWidth - 8),
@@ -6534,29 +6450,20 @@ export function useAppController() {
       svg.removeEventListener('click', handleYouTubeCardClick, true);
       svg.removeEventListener('error', handleYouTubeThumbnailError, true);
       svg.removeEventListener('dblclick', handleCanvasDoubleClick, true);
+      stopObservingViewport();
       map.destroy();
       markmapRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    const map = markmapRef.current as StylableMarkmap | null;
+    const map = markmapRef.current;
     if (!map) return;
     void map
       .setData(undefined, {
         direction:
           mindmapStyles.find((s) => s.id === mindmapStyle)?.direction || 'both',
-        linkShape: 'orthogonal',
-        linkRadius: 0,
-        color: (node) =>
-          mapNodeColor(
-            mindmapStyle,
-            node.state.depth,
-            node.state.path || '',
-            theme,
-          ),
-        lineWidth: (node) => mapNodeLineWidth(node.state.depth),
-        linkAnchor: (node) => mapNodeLinkAnchor(mindmapStyle, node.state.depth),
+        ...mindmapBranchOptions(mindmapStyle, theme),
       })
       .then(() => setSourceMapVersion((version) => version + 1));
   }, [mindmapStyle, theme]);
@@ -6848,7 +6755,7 @@ export function useAppController() {
           // The previous render may have measured the canvas before the
           // reader split made it visible.
           await map.setData(undefined, undefined, {});
-          if (!codeBlocksAbort.signal.aborted) await map.fit();
+          if (!codeBlocksAbort.signal.aborted) openMindmapViewport(map, svg);
         }
       }
       visibilityRecoveryTimer = window.setTimeout(() => {
@@ -6870,7 +6777,7 @@ export function useAppController() {
         if (!nodes.length) {
           void map.setData();
         } else if (!hasVisibleNode && !previous) {
-          void map.fit();
+          openMindmapViewport(map, svg);
         }
       }, 260);
     }, 180);
@@ -6898,39 +6805,10 @@ export function useAppController() {
     const map = markmapRef.current;
     if (!map) return;
 
-    const spacingHorizontal = activeNodeSpacing.horizontal;
-    const spacingVertical = activeNodeSpacing.vertical;
-    if (
-      map.options.spacingHorizontal === spacingHorizontal &&
-      map.options.spacingVertical === spacingVertical
-    )
-      return;
-
-    const timer = window.setTimeout(() => {
-      if (markmapRef.current !== map) return;
-      const previousAutoFit = map.options.autoFit;
-      const previousDuration = map.options.duration;
-      void map
-        .setData(undefined, {
-          autoFit: false,
-          duration: 0,
-          spacingHorizontal,
-          spacingVertical,
-        })
-        .catch((error) => {
-          console.error('Failed to update mindmap spacing', error);
-        })
-        .finally(() => {
-          if (markmapRef.current === map)
-            map.setOptions({
-              autoFit: previousAutoFit,
-              duration: previousDuration,
-            });
-        });
-    }, 80);
-
-    return () => window.clearTimeout(timer);
-  }, [nodeSpacing]);
+    void previewMindmapSpacing(map, activeNodeSpacing).catch((error) => {
+      console.error('Failed to update mindmap spacing', error);
+    });
+  }, [activeNodeSpacing]);
 
   const handleZoom = (factor: number) => {
     void markmapRef.current?.rescale(factor);
@@ -7867,14 +7745,8 @@ export function useAppController() {
     setNodeSpacing,
     mindmapStyle,
     setMindmapStyle,
-    mindmapStylePickerRef,
-    mindmapStyleMenuOpen,
-    setMindmapStyleMenuOpen,
     mindmapMediaBounds,
     setMindmapMediaBounds,
-    mediaBoundsPickerRef,
-    mediaBoundsMenuOpen,
-    setMediaBoundsMenuOpen,
     activeBookMindmapTargetRelativePath:
       activeBookMindmapTarget?.relativePath ?? null,
     bookMindmapBusy,

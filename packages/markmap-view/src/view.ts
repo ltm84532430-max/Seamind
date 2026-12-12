@@ -300,17 +300,18 @@ export class Markmap {
     const screenTransform = svgNode?.getScreenCTM();
     if (!svgNode || !screenTransform) return undefined;
 
-    const nodeElement = this.g
+    const selected = this.g
       .selectAll<SVGGElement, INode>(childSelector<SVGGElement>(SELECTOR_NODE))
-      .filter((node) => node.state.path === path)
-      .node();
-    if (!nodeElement) return undefined;
+      .filter((node) => node.state.path === path);
+    const nodeMatrix = selected.node()?.getScreenCTM();
+    if (!nodeMatrix) return undefined;
 
-    const rect = nodeElement.getBoundingClientRect();
-    const point = new DOMPoint(
-      rect.left + rect.width / 2,
-      rect.top + rect.height / 2,
-    ).matrixTransform(screenTransform.inverse());
+    // Match the layout rectangle used after relayout. The bounding box of the
+    // group also includes asymmetric controls, which accumulate drift on drag.
+    const { width, height } = selected.datum().state.rect;
+    const point = new DOMPoint(width / 2, height / 2)
+      .matrixTransform(nodeMatrix)
+      .matrixTransform(screenTransform.inverse());
     if (!Number.isFinite(point.x) || !Number.isFinite(point.y))
       return undefined;
     return { x: point.x, y: point.y };
@@ -739,6 +740,7 @@ export class Markmap {
         (d) => (d.children?.length ? [d] : []),
         (d) => d.state.key,
       );
+    mmCircle.exit().remove();
     const mmCircleEnter = mmCircle
       .enter()
       .append('circle')
@@ -768,6 +770,25 @@ export class Markmap {
           ? color(d)
           : 'var(--markmap-circle-open-bg)',
       );
+
+    // A larger pointer target can be enabled independently of circle styling.
+    const foldHit = mmGMerge
+      .selectAll<SVGRectElement, INode>(
+        childSelector<SVGRectElement>('rect.markmap-node-fold-hit'),
+      )
+      .data((d) => (d.children?.length ? [d] : []))
+      .join((enter) => enter.insert<SVGRectElement>('rect', 'circle'))
+      .attr('class', 'markmap-node-fold-toggle markmap-node-fold-hit')
+      .attr('width', 18)
+      .attr('height', 18)
+      .attr('fill', 'transparent')
+      .attr('pointer-events', 'none')
+      .attr('aria-hidden', 'true')
+      .on('mousedown', stopPropagation)
+      .on('click', (event, d) => {
+        event.stopPropagation();
+        this.handleClick(event, d);
+      });
 
     const observer = this._observer;
     const mmFo = mmGMerge
@@ -1026,19 +1047,17 @@ export class Markmap {
       childSelector<SVGCircleElement>('circle'),
     );
     this.transition(mmCircleExit).attr('r', 0).attr('stroke-width', 0);
-    mmCircleMerge
-      .attr('cx', (d) => {
-        if (isVertical) return d.state.rect.width / 2;
-        const isLeft =
-          rootNode && d !== rootNode && d.state.rect.x < rootNode.state.rect.x;
-        return isLeft ? 0 : d.state.rect.width;
-      })
-      .attr('cy', (d) => {
-        if (isVertical) return d.state.rect.height;
-        return (
-          getNodeLinkY(d, d.state.rect, lineWidth, linkAnchor) - d.state.rect.y
-        );
-      });
+    const foldX = (d: INode) => {
+      if (isVertical) return d.state.rect.width / 2;
+      const isLeft = d !== rootNode && d.state.rect.x < rootNode.state.rect.x;
+      return isLeft ? 0 : d.state.rect.width;
+    };
+    const foldY = (d: INode) =>
+      isVertical
+        ? d.state.rect.height
+        : getNodeLinkY(d, d.state.rect, lineWidth, linkAnchor) - d.state.rect.y;
+    mmCircleMerge.attr('cx', foldX).attr('cy', foldY);
+    foldHit.attr('x', (d) => foldX(d) - 9).attr('y', (d) => foldY(d) - 9);
     this.transition(mmCircleMerge).attr('r', 5).attr('stroke-width', '1.5');
 
     mmAddSiblingMerge

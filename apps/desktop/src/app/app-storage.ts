@@ -38,6 +38,11 @@ export interface NodeSpacing {
   vertical: number;
 }
 
+export const nodeSpacingLimits = {
+  horizontal: { min: 28, max: 112, step: 4 },
+  vertical: { min: 7, max: 28, step: 1 },
+} as const;
+
 export const defaultNodeSpacing: NodeSpacing = { horizontal: 56, vertical: 14 };
 
 export interface MindmapMediaBounds {
@@ -138,7 +143,7 @@ export const mindmapStyles: MindmapStyleDefinition[] = [
     id: 'cards',
     label: '工程卡片',
     badge: '模块工整',
-    summary: '板岩蓝卡片容器 · 高信息密度 · 清晰分组边界',
+    summary: '板岩色曲线 · 紧凑排版 · 清晰分组',
     bestFor: '系统组件全景、API 接口规范、需求清单、模块归属',
     direction: 'both',
   },
@@ -448,9 +453,7 @@ export function normalizeNodeSpacingValue(
   if (typeof value !== 'number' || !Number.isFinite(value))
     return defaultNodeSpacing[axis];
 
-  const min = axis === 'horizontal' ? 28 : 7;
-  const max = axis === 'horizontal' ? 112 : 28;
-  const step = axis === 'horizontal' ? 4 : 1;
+  const { min, max, step } = nodeSpacingLimits[axis];
   const clamped = Math.min(max, Math.max(min, value));
   return Math.min(max, min + Math.round((clamped - min) / step) * step);
 }
