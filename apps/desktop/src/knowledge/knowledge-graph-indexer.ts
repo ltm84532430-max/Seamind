@@ -118,7 +118,7 @@ export class KnowledgeGraphIndexer {
     for (let offset = 0; offset < documents.length; offset += 12) {
       const batch = documents.slice(offset, offset + 12);
       const requested: string[] = [];
-      const sources = Promise.resolve().then(() =>
+      const sources = Promise.resolve().then<Record<string, string>>(() =>
         requested.length ? this.readMarkdown(requested) : {},
       );
       const parsed = await Promise.allSettled(
