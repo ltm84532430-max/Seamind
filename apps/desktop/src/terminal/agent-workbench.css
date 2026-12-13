@@ -3505,6 +3505,11 @@
   height: 100%;
 }
 
+.ag-dither-world-canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
 .ag-stream-column.is-empty-stage {
   justify-content: center;
 }
@@ -3633,9 +3638,43 @@
 
 .ag-more-scene-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 5px;
   padding: 2px 2px 1px;
+}
+
+.ag-more-dither-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--agent-border);
+}
+
+.ag-more-dither-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ag-more-dither-label {
+  flex: 0 0 34px;
+  font-size: 11px;
+  color: var(--agent-ink-muted);
+}
+
+.ag-more-dither-pills {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 4px;
+}
+
+.ag-more-dither-pills .ag-more-scene-pill {
+  flex: 1 1 0;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
 }
 
 .ag-more-scene-pill {

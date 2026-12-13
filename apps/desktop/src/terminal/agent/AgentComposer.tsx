@@ -47,6 +47,8 @@ import {
   ASCII_SCENE_OPTIONS,
   type AsciiScenePreset,
 } from './seamind-ascii-scene';
+import { readCustomDitherFileAsDataUrl } from './seamind-dither-assets';
+import type { DitherSceneConfig } from './seamind-dither-engine';
 
 export interface AgentComposerProps {
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -93,6 +95,8 @@ export interface AgentComposerProps {
   onOpenCommandPalette?: () => void;
   asciiScenePreset?: AsciiScenePreset;
   onSelectAsciiScenePreset?: (preset: AsciiScenePreset) => void;
+  ditherConfig?: DitherSceneConfig;
+  onUpdateDitherConfig?: (patch: Partial<DitherSceneConfig>) => void;
 }
 
 export const AGENT_QUICK_COMMANDS: ReadonlyArray<{
@@ -224,7 +228,10 @@ export const AgentComposer = memo(function AgentComposer({
   onOpenCommandPalette,
   asciiScenePreset,
   onSelectAsciiScenePreset,
+  ditherConfig,
+  onUpdateDitherConfig,
 }: AgentComposerProps) {
+  const ditherFileInputRef = useRef<HTMLInputElement>(null);
   const modelPopoverRef = useRef<HTMLDivElement>(null);
   const contextPickerRef = useRef<HTMLDivElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -878,6 +885,156 @@ export const AgentComposer = memo(function AgentComposer({
                           );
                         })}
                       </div>
+                      {asciiScenePreset === 'dither-etching' &&
+                        ditherConfig &&
+                        onUpdateDitherConfig && (
+                          <div className="ag-more-dither-controls">
+                            <div className="ag-more-dither-row">
+                              <span className="ag-more-dither-label">图例</span>
+                              <div className="ag-more-dither-pills">
+                                <button
+                                  type="button"
+                                  className={`ag-more-scene-pill${!ditherConfig.customImageDataUrl && ditherConfig.artwork === 'rio' ? ' is-active' : ''}`}
+                                  onClick={() =>
+                                    onUpdateDitherConfig({
+                                      artwork: 'rio',
+                                      customImageDataUrl: undefined,
+                                      colorMode:
+                                        ditherConfig.colorMode === 'theme'
+                                          ? 'theme'
+                                          : 'emerald',
+                                    })
+                                  }
+                                >
+                                  里约
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`ag-more-scene-pill${!ditherConfig.customImageDataUrl && ditherConfig.artwork === 'fuji' ? ' is-active' : ''}`}
+                                  onClick={() =>
+                                    onUpdateDitherConfig({
+                                      artwork: 'fuji',
+                                      customImageDataUrl: undefined,
+                                      colorMode:
+                                        ditherConfig.colorMode === 'theme'
+                                          ? 'theme'
+                                          : 'cobalt',
+                                    })
+                                  }
+                                >
+                                  富士
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`ag-more-scene-pill${ditherConfig.customImageDataUrl ? ' is-active' : ''}`}
+                                  onClick={() =>
+                                    ditherFileInputRef.current?.click()
+                                  }
+                                >
+                                  换图…
+                                </button>
+                              </div>
+                            </div>
+                            <div className="ag-more-dither-row">
+                              <span className="ag-more-dither-label">颗粒</span>
+                              <div className="ag-more-dither-pills">
+                                {([1, 2, 3] as const).map((g) => (
+                                  <button
+                                    key={g}
+                                    type="button"
+                                    className={`ag-more-scene-pill${ditherConfig.grainSize === g ? ' is-active' : ''}`}
+                                    onClick={() =>
+                                      onUpdateDitherConfig({ grainSize: g })
+                                    }
+                                  >
+                                    {g === 1 ? '细' : g === 2 ? '中' : '粗'}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="ag-more-dither-row">
+                              <span className="ag-more-dither-label">配色</span>
+                              <div className="ag-more-dither-pills">
+                                <button
+                                  type="button"
+                                  className={`ag-more-scene-pill${ditherConfig.colorMode === 'emerald' ? ' is-active' : ''}`}
+                                  onClick={() =>
+                                    onUpdateDitherConfig({
+                                      colorMode: 'emerald',
+                                    })
+                                  }
+                                >
+                                  版画绿
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`ag-more-scene-pill${ditherConfig.colorMode === 'cobalt' ? ' is-active' : ''}`}
+                                  onClick={() =>
+                                    onUpdateDitherConfig({
+                                      colorMode: 'cobalt',
+                                    })
+                                  }
+                                >
+                                  青蓝
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`ag-more-scene-pill${ditherConfig.colorMode === 'theme' ? ' is-active' : ''}`}
+                                  onClick={() =>
+                                    onUpdateDitherConfig({ colorMode: 'theme' })
+                                  }
+                                >
+                                  主题
+                                </button>
+                              </div>
+                            </div>
+                            <div className="ag-more-dither-row">
+                              <span className="ag-more-dither-label">抖动</span>
+                              <div className="ag-more-dither-pills">
+                                <button
+                                  type="button"
+                                  className={`ag-more-scene-pill${ditherConfig.animated ? ' is-active' : ''}`}
+                                  onClick={() =>
+                                    onUpdateDitherConfig({
+                                      animated: true,
+                                    })
+                                  }
+                                >
+                                  微动开
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`ag-more-scene-pill${!ditherConfig.animated ? ' is-active' : ''}`}
+                                  onClick={() =>
+                                    onUpdateDitherConfig({
+                                      animated: false,
+                                    })
+                                  }
+                                >
+                                  静止
+                                </button>
+                              </div>
+                            </div>
+                            <input
+                              ref={ditherFileInputRef}
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              hidden
+                              onChange={(event) => {
+                                const file = event.currentTarget.files?.[0];
+                                event.currentTarget.value = '';
+                                if (!file) return;
+                                void readCustomDitherFileAsDataUrl(file).then(
+                                  (dataUrl) => {
+                                    onUpdateDitherConfig({
+                                      customImageDataUrl: dataUrl,
+                                    });
+                                  },
+                                );
+                              }}
+                            />
+                          </div>
+                        )}
                     </div>
                   )}
 

@@ -18,9 +18,10 @@ import {
   pickAsciiGlyph,
 } from './seamind-ascii-book-model';
 
-export type AsciiScenePreset = 'sunset-whale' | 'book-horizon' | 'minimal';
+export type AsciiScenePreset =
+  'dither-etching' | 'sunset-whale' | 'book-horizon' | 'minimal';
 
-export const ASCII_SCENE_STORAGE_KEY = 'seamind.agent.asciiScenePreset';
+export const ASCII_SCENE_STORAGE_KEY = 'seamind.agent.asciiScenePreset.v2';
 
 export const ASCII_WORLD_LOOP_SECONDS = 12;
 const LOOP_FREQUENCY = (2 * Math.PI) / ASCII_WORLD_LOOP_SECONDS;
@@ -36,9 +37,14 @@ export const ASCII_SCENE_OPTIONS: ReadonlyArray<{
   readonly label: string;
   readonly hint: string;
 }> = [
+  {
+    id: 'dither-etching',
+    label: '点阵版画',
+    hint: '高颗粒 1-bit 山海版画 · 满铺抖动',
+  },
   { id: 'sunset-whale', label: '落日跃鲸', hint: '全屏落日 · 跃鲸 · 书海' },
   { id: 'book-horizon', label: '书海星光', hint: '翻开书本 · 落日海面' },
-  { id: 'minimal', label: '静谧纯底', hint: '关闭动态 ASCII 背景' },
+  { id: 'minimal', label: '静谧纯底', hint: '关闭动态背景' },
 ];
 
 export interface RgbColor {
@@ -2349,13 +2355,18 @@ export function sampleAsciiWorldCell(
 export function readStoredAsciiScenePreset(): AsciiScenePreset {
   try {
     const raw = window.localStorage.getItem(ASCII_SCENE_STORAGE_KEY);
-    if (raw === 'sunset-whale' || raw === 'book-horizon' || raw === 'minimal') {
+    if (
+      raw === 'dither-etching' ||
+      raw === 'sunset-whale' ||
+      raw === 'book-horizon' ||
+      raw === 'minimal'
+    ) {
       return raw;
     }
   } catch {
     // ignore storage access errors
   }
-  return 'sunset-whale';
+  return 'dither-etching';
 }
 
 export function writeStoredAsciiScenePreset(preset: AsciiScenePreset): void {

@@ -11,10 +11,16 @@ import {
   type RgbColor,
 } from './seamind-ascii-scene';
 import { drawStaticAsciiWorld } from './seamind-ascii-static';
+import {
+  DEFAULT_DITHER_CONFIG,
+  type DitherSceneConfig,
+} from './seamind-dither-engine';
+import { SeamindDitherWorld } from './SeamindDitherWorld';
 
 export interface SeamindAsciiWorldProps {
   preset: AsciiScenePreset;
   active: boolean;
+  ditherConfig?: DitherSceneConfig;
   className?: string;
 }
 
@@ -114,6 +120,7 @@ const INTERACTIVE = [
 export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
   preset,
   active,
+  ditherConfig,
   className = '',
 }: SeamindAsciiWorldProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -124,7 +131,14 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
     const host = hostRef.current;
     const canvas = gpuRef.current;
     const fallback = fallbackRef.current;
-    if (!active || preset === 'minimal' || !host || !canvas || !fallback)
+    if (
+      !active ||
+      preset === 'minimal' ||
+      preset === 'dither-etching' ||
+      !host ||
+      !canvas ||
+      !fallback
+    )
       return;
 
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -419,6 +433,16 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
   }, [preset, active]);
 
   if (preset === 'minimal') return null;
+  if (preset === 'dither-etching') {
+    return (
+      <SeamindDitherWorld
+        active={active}
+        config={ditherConfig ?? DEFAULT_DITHER_CONFIG}
+        readPalette={readWorldPalette}
+        className={className}
+      />
+    );
+  }
   return (
     <div
       ref={hostRef}

@@ -89,6 +89,11 @@ import {
   type AsciiScenePreset,
 } from './agent/seamind-ascii-scene';
 import {
+  readStoredDitherConfig,
+  writeStoredDitherConfig,
+  type DitherSceneConfig,
+} from './agent/seamind-dither-engine';
+import {
   applyApiEventSafe,
   applyCliStreamEventSafe,
   deriveSessionPhase,
@@ -279,11 +284,25 @@ export const TerminalAgentView = forwardRef<
   const [asciiScenePreset, setAsciiScenePreset] = useState<AsciiScenePreset>(
     () => readStoredAsciiScenePreset(),
   );
+  const [ditherConfig, setDitherConfig] = useState<DitherSceneConfig>(() =>
+    readStoredDitherConfig(),
+  );
 
   const handleSelectAsciiScenePreset = useCallback((next: AsciiScenePreset) => {
     setAsciiScenePreset(next);
     writeStoredAsciiScenePreset(next);
   }, []);
+
+  const handleUpdateDitherConfig = useCallback(
+    (patch: Partial<DitherSceneConfig>) => {
+      setDitherConfig((prev) => {
+        const next = { ...prev, ...patch };
+        writeStoredDitherConfig(next);
+        return next;
+      });
+    },
+    [],
+  );
 
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -2150,6 +2169,7 @@ export const TerminalAgentView = forwardRef<
             <SeamindAsciiWorld
               preset={asciiScenePreset}
               active={turns.length === 0}
+              ditherConfig={ditherConfig}
             />
           )}
 
@@ -2325,6 +2345,8 @@ export const TerminalAgentView = forwardRef<
             onOpenCommandPalette={onOpenCommandPalette}
             asciiScenePreset={asciiScenePreset}
             onSelectAsciiScenePreset={handleSelectAsciiScenePreset}
+            ditherConfig={ditherConfig}
+            onUpdateDitherConfig={handleUpdateDitherConfig}
           />
         </div>
 
