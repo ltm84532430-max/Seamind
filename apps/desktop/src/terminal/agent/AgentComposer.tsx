@@ -885,58 +885,67 @@ export const AgentComposer = memo(function AgentComposer({
                           );
                         })}
                       </div>
-                      {asciiScenePreset === 'dither-etching' &&
+                      {(asciiScenePreset === 'dither-etching' ||
+                        asciiScenePreset === 'dither-rio-3d') &&
                         ditherConfig &&
                         onUpdateDitherConfig && (
                           <div className="ag-more-dither-controls">
-                            <div className="ag-more-dither-row">
-                              <span className="ag-more-dither-label">图例</span>
-                              <div className="ag-more-dither-pills">
-                                <button
-                                  type="button"
-                                  className={`ag-more-scene-pill${!ditherConfig.customImageDataUrl && ditherConfig.artwork === 'rio' ? ' is-active' : ''}`}
-                                  onClick={() =>
-                                    onUpdateDitherConfig({
-                                      artwork: 'rio',
-                                      customImageDataUrl: undefined,
-                                      colorMode:
-                                        ditherConfig.colorMode === 'theme'
-                                          ? 'theme'
-                                          : 'emerald',
-                                    })
-                                  }
-                                >
-                                  里约
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`ag-more-scene-pill${!ditherConfig.customImageDataUrl && ditherConfig.artwork === 'fuji' ? ' is-active' : ''}`}
-                                  onClick={() =>
-                                    onUpdateDitherConfig({
-                                      artwork: 'fuji',
-                                      customImageDataUrl: undefined,
-                                      colorMode:
-                                        ditherConfig.colorMode === 'theme'
-                                          ? 'theme'
-                                          : 'cobalt',
-                                    })
-                                  }
-                                >
-                                  富士
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`ag-more-scene-pill${ditherConfig.customImageDataUrl ? ' is-active' : ''}`}
-                                  onClick={() =>
-                                    ditherFileInputRef.current?.click()
-                                  }
-                                >
-                                  换图…
-                                </button>
+                            {asciiScenePreset === 'dither-etching' && (
+                              <div className="ag-more-dither-row">
+                                <span className="ag-more-dither-label">
+                                  图例
+                                </span>
+                                <div className="ag-more-dither-pills">
+                                  <button
+                                    type="button"
+                                    className={`ag-more-scene-pill${!ditherConfig.customImageDataUrl && ditherConfig.artwork === 'rio' ? ' is-active' : ''}`}
+                                    onClick={() =>
+                                      onUpdateDitherConfig({
+                                        artwork: 'rio',
+                                        customImageDataUrl: undefined,
+                                        colorMode:
+                                          ditherConfig.colorMode === 'theme'
+                                            ? 'theme'
+                                            : 'emerald',
+                                      })
+                                    }
+                                  >
+                                    里约
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`ag-more-scene-pill${!ditherConfig.customImageDataUrl && ditherConfig.artwork === 'fuji' ? ' is-active' : ''}`}
+                                    onClick={() =>
+                                      onUpdateDitherConfig({
+                                        artwork: 'fuji',
+                                        customImageDataUrl: undefined,
+                                        colorMode:
+                                          ditherConfig.colorMode === 'theme'
+                                            ? 'theme'
+                                            : 'cobalt',
+                                      })
+                                    }
+                                  >
+                                    富士
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`ag-more-scene-pill${ditherConfig.customImageDataUrl ? ' is-active' : ''}`}
+                                    onClick={() =>
+                                      ditherFileInputRef.current?.click()
+                                    }
+                                  >
+                                    换图…
+                                  </button>
+                                </div>
                               </div>
-                            </div>
+                            )}
                             <div className="ag-more-dither-row">
-                              <span className="ag-more-dither-label">颗粒</span>
+                              <span className="ag-more-dither-label">
+                                {asciiScenePreset === 'dither-rio-3d'
+                                  ? '画质'
+                                  : '颗粒'}
+                              </span>
                               <div className="ag-more-dither-pills">
                                 {([1, 2, 3] as const).map((g) => (
                                   <button
@@ -947,13 +956,27 @@ export const AgentComposer = memo(function AgentComposer({
                                       onUpdateDitherConfig({ grainSize: g })
                                     }
                                   >
-                                    {g === 1 ? '细' : g === 2 ? '中' : '粗'}
+                                    {asciiScenePreset === 'dither-rio-3d'
+                                      ? g === 1
+                                        ? '高'
+                                        : g === 2
+                                          ? '中'
+                                          : '省电'
+                                      : g === 1
+                                        ? '细'
+                                        : g === 2
+                                          ? '中'
+                                          : '粗'}
                                   </button>
                                 ))}
                               </div>
                             </div>
                             <div className="ag-more-dither-row">
-                              <span className="ag-more-dither-label">配色</span>
+                              <span className="ag-more-dither-label">
+                                {asciiScenePreset === 'dither-rio-3d'
+                                  ? '光影'
+                                  : '配色'}
+                              </span>
                               <div className="ag-more-dither-pills">
                                 <button
                                   type="button"
@@ -964,7 +987,9 @@ export const AgentComposer = memo(function AgentComposer({
                                     })
                                   }
                                 >
-                                  版画绿
+                                  {asciiScenePreset === 'dither-rio-3d'
+                                    ? '晨曦'
+                                    : '版画绿'}
                                 </button>
                                 <button
                                   type="button"
@@ -975,7 +1000,9 @@ export const AgentComposer = memo(function AgentComposer({
                                     })
                                   }
                                 >
-                                  青蓝
+                                  {asciiScenePreset === 'dither-rio-3d'
+                                    ? '暮光'
+                                    : '青蓝'}
                                 </button>
                                 <button
                                   type="button"
@@ -984,12 +1011,18 @@ export const AgentComposer = memo(function AgentComposer({
                                     onUpdateDitherConfig({ colorMode: 'theme' })
                                   }
                                 >
-                                  主题
+                                  {asciiScenePreset === 'dither-rio-3d'
+                                    ? '随主题'
+                                    : '主题'}
                                 </button>
                               </div>
                             </div>
                             <div className="ag-more-dither-row">
-                              <span className="ag-more-dither-label">抖动</span>
+                              <span className="ag-more-dither-label">
+                                {asciiScenePreset === 'dither-rio-3d'
+                                  ? '光动'
+                                  : '抖动'}
+                              </span>
                               <div className="ag-more-dither-pills">
                                 <button
                                   type="button"

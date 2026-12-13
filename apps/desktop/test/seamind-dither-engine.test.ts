@@ -15,8 +15,8 @@ import {
 } from '../src/terminal/agent/seamind-dither-engine';
 
 describe('seamind-dither-engine 1-bit monochrome etching pipeline', () => {
-  it('defaults Agent scene preset to dither-etching', () => {
-    expect(readStoredAsciiScenePreset()).toBe('dither-etching');
+  it('defaults Agent scene preset to dither-rio-3d', () => {
+    expect(readStoredAsciiScenePreset()).toBe('dither-rio-3d');
   });
 
   it('produces strictly binary 0/1 masks with balanced mid-tone density across Atkinson, Floyd-Steinberg, and Bayer 8x8', () => {

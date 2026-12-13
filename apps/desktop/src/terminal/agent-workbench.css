@@ -3510,6 +3510,51 @@
   image-rendering: crisp-edges;
 }
 
+.ag-rio-hud {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 5px;
+  border: 1px solid var(--agent-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  backdrop-filter: blur(8px);
+  font-size: 11px;
+  color: var(--agent-ink-muted);
+}
+
+.ag-rio-hud-stat {
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ag-rio-hud-btn {
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--agent-ink-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ag-rio-hud-btn:hover {
+  color: var(--agent-ink);
+  background: color-mix(in srgb, var(--agent-ink) 7%, transparent);
+}
+
+.ag-rio-hud-btn.is-active {
+  color: var(--agent-accent);
+  border-color: color-mix(in srgb, var(--agent-accent) 42%, transparent);
+  background: color-mix(in srgb, var(--agent-accent) 11%, transparent);
+}
+
 .ag-stream-column.is-empty-stage {
   justify-content: center;
 }

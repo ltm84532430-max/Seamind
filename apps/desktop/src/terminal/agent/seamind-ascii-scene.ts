@@ -19,9 +19,13 @@ import {
 } from './seamind-ascii-book-model';
 
 export type AsciiScenePreset =
-  'dither-etching' | 'sunset-whale' | 'book-horizon' | 'minimal';
+  | 'dither-rio-3d'
+  | 'dither-etching'
+  | 'sunset-whale'
+  | 'book-horizon'
+  | 'minimal';
 
-export const ASCII_SCENE_STORAGE_KEY = 'seamind.agent.asciiScenePreset.v2';
+export const ASCII_SCENE_STORAGE_KEY = 'seamind.agent.asciiScenePreset.v3';
 
 export const ASCII_WORLD_LOOP_SECONDS = 12;
 const LOOP_FREQUENCY = (2 * Math.PI) / ASCII_WORLD_LOOP_SECONDS;
@@ -37,6 +41,11 @@ export const ASCII_SCENE_OPTIONS: ReadonlyArray<{
   readonly label: string;
   readonly hint: string;
 }> = [
+  {
+    id: 'dither-rio-3d',
+    label: '里约 3D',
+    hint: '可缩放 3D 里约山海 · 大气晨昏光影与高精度 LOD 建模',
+  },
   {
     id: 'dither-etching',
     label: '点阵版画',
@@ -2356,6 +2365,7 @@ export function readStoredAsciiScenePreset(): AsciiScenePreset {
   try {
     const raw = window.localStorage.getItem(ASCII_SCENE_STORAGE_KEY);
     if (
+      raw === 'dither-rio-3d' ||
       raw === 'dither-etching' ||
       raw === 'sunset-whale' ||
       raw === 'book-horizon' ||
@@ -2366,7 +2376,7 @@ export function readStoredAsciiScenePreset(): AsciiScenePreset {
   } catch {
     // ignore storage access errors
   }
-  return 'dither-etching';
+  return 'dither-rio-3d';
 }
 
 export function writeStoredAsciiScenePreset(preset: AsciiScenePreset): void {
