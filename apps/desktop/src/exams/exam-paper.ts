@@ -47,7 +47,7 @@ const SECTION_TITLE: Record<EpubExamQuestionType, string> = {
   shortAnswer: '简答题',
   comprehensive: '综合题',
   engineering: '工程应用题',
-  cProgramming: 'C 语言编程题',
+  cProgramming: 'C 编程题',
 };
 
 const ORDINALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
@@ -120,6 +120,7 @@ export function composeExamPaper(
     bucket.push(question);
     grouped.set(question.type, bucket);
   }
+  let nextNumber = 1;
   const sections = SECTION_ORDER.flatMap((type) => {
     const bucket = grouped.get(type);
     if (!bucket?.length) return [];
@@ -129,7 +130,7 @@ export function composeExamPaper(
       const options = choiceTexts(question);
       return {
         question,
-        number: index + 1,
+        number: nextNumber++,
         points: pointList[index],
         showPoints: !uniform,
         choiceKeys: choiceKeysFor(type, options.length),

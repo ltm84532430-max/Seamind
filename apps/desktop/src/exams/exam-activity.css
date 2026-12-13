@@ -1,0 +1,304 @@
+.exam-activity {
+  max-width: 1140px;
+  margin: 0 auto;
+  padding: clamp(24px, 3.4cqw, 48px) clamp(16px, 4cqw, 44px);
+  font-variant-numeric: tabular-nums;
+}
+.exam-activity :is(h2, h3, p) {
+  margin: 0;
+}
+.exam-activity h2 {
+  font-size: 23px;
+  font-weight: 650;
+}
+.exam-activity h3 {
+  font-size: 16px;
+  font-weight: 650;
+  margin-bottom: 14px;
+}
+.exam-activity h3 small {
+  color: var(--exam-muted);
+  font-weight: 400;
+  margin-left: 8px;
+}
+.exam-activity p {
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--exam-muted);
+  margin-top: 8px;
+}
+.exam-activity p b {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--exam-ink);
+  padding: 0 2px;
+}
+.exam-activity-heading,
+.exam-activity-year,
+.exam-activity-foot,
+.exam-heat-legend,
+.exam-heat-legend span,
+.exam-activity-paper,
+.exam-curve-meta,
+.exam-curve-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.exam-activity-heading,
+.exam-activity-foot {
+  flex-wrap: wrap;
+}
+.exam-activity-year {
+  gap: 6px;
+}
+.exam-activity-year strong {
+  min-width: 64px;
+  text-align: center;
+  font-weight: 600;
+}
+.exam-home .exam-activity button {
+  border: 0;
+  background: transparent;
+  color: var(--exam-ink);
+  font: inherit;
+  padding: 0;
+}
+.exam-home .exam-activity-year button {
+  min-width: 30px;
+  height: 30px;
+  font-size: 22px;
+  line-height: 1;
+  border-radius: 4px;
+}
+.exam-home .exam-activity-year button:first-child {
+  border: 1px solid var(--exam-border);
+  padding: 0 12px;
+  margin-right: 6px;
+  font-size: 13px;
+}
+.exam-home .exam-activity-year button:hover:not(:disabled) {
+  color: var(--desk-tone);
+  background: var(--exam-subtle);
+}
+.exam-home .exam-activity-year button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.exam-heat {
+  container-type: inline-size;
+  margin: 24px 0 8px;
+}
+.exam-heat .habit-heatmap-layout {
+  --activity-cell-size: max(12px, calc((100cqw - 190px) / 54));
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0;
+  overflow: hidden;
+}
+.exam-heat .habit-heatmap-weekdays,
+.exam-heat .habit-heatmap-grid,
+.exam-heat .habit-heatmap-months {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--exam-muted);
+}
+.exam-heat .habit-heatmap-grid,
+.exam-heat .habit-heatmap-weekdays {
+  grid-template-rows: repeat(7, var(--activity-cell-size));
+}
+.exam-heat .habit-heatmap-weekdays {
+  padding-top: 24px;
+  line-height: var(--activity-cell-size);
+  text-align: center;
+  flex: 0 0 18px;
+}
+.exam-heat .habit-heatmap-scroll {
+  padding: 0 2px 3px;
+  min-width: 0;
+  overflow-x: auto;
+}
+.exam-heat .habit-heatmap-months {
+  height: 24px;
+}
+.exam-heat .habit-heatmap-months span {
+  white-space: nowrap;
+  font: inherit;
+  color: inherit;
+  overflow: visible;
+}
+.exam-activity .level-0 {
+  --heat-color: color-mix(in srgb, var(--exam-muted) 12%, var(--exam-surface));
+}
+.exam-activity .level-1 {
+  --heat-color: color-mix(in srgb, var(--desk-tone) 28%, var(--exam-surface));
+}
+.exam-activity .level-2 {
+  --heat-color: color-mix(in srgb, var(--desk-tone) 52%, var(--exam-surface));
+}
+.exam-activity .level-3 {
+  --heat-color: color-mix(in srgb, var(--desk-tone) 76%, var(--exam-surface));
+}
+.exam-activity .level-4 {
+  --heat-color: var(--desk-tone);
+}
+.exam-home .exam-activity button.habit-heatmap-cell,
+.exam-heat-legend i {
+  width: var(--activity-cell-size, 11px);
+  height: var(--activity-cell-size, 11px);
+  min-width: 0;
+  min-height: 0;
+  display: block;
+  background: var(--heat-color);
+  border-radius: 2px;
+}
+.exam-home .exam-activity button.habit-heatmap-cell:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.exam-home .exam-activity button.habit-heatmap-cell[aria-current] {
+  border: 1px solid var(--desk-tone);
+}
+.exam-home
+  .exam-activity
+  button.habit-heatmap-cell:is(
+    [aria-pressed='true'],
+    :hover:not(:disabled),
+    :focus-visible
+  ) {
+  outline: 1px solid var(--exam-ink);
+  outline-offset: 1px;
+}
+.exam-activity-foot,
+.exam-activity p.exam-activity-note,
+.exam-activity p.exam-curve-caption {
+  color: var(--exam-muted);
+  font-size: 12px;
+}
+.exam-heat-legend span {
+  gap: 4px;
+}
+.exam-activity-columns {
+  border-top: 1px solid var(--exam-border-subtle);
+  margin-top: 22px;
+  padding-top: 22px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(20px, 3.5cqw, 52px);
+}
+.exam-activity-columns section {
+  min-width: 0;
+}
+.exam-activity-columns section + section {
+  border-left: 1px solid var(--exam-border-subtle);
+  padding-left: clamp(20px, 3.5cqw, 52px);
+}
+.exam-activity-paper {
+  border-bottom: 1px solid var(--exam-border-subtle);
+  padding: 4px 0;
+}
+.exam-home .exam-activity-paper button:first-child {
+  text-align: left;
+  min-width: 0;
+  flex: 1;
+  padding: 10px 12px;
+  border-left: 2px solid transparent;
+}
+.exam-home .exam-activity-paper button:first-child[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--desk-tone) 7%, transparent);
+  border-color: var(--desk-tone);
+}
+.exam-home .exam-activity-paper button:first-child:hover {
+  color: var(--desk-tone);
+}
+.exam-activity-paper button strong,
+.exam-activity-paper button span {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.exam-activity-paper button span {
+  font-size: 12px;
+  color: var(--exam-muted);
+  margin-top: 3px;
+}
+.exam-home .exam-activity-paper button:last-child {
+  font-size: 13px;
+  color: var(--desk-tone);
+  white-space: nowrap;
+  padding: 8px;
+}
+.exam-home .exam-activity-paper button:last-child:hover {
+  text-decoration: underline;
+}
+.exam-activity select {
+  display: block;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--exam-border);
+  background: var(--exam-surface);
+  color: var(--exam-ink);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.exam-curve-meta {
+  margin: 14px 0 20px;
+  font-size: 13px;
+  color: var(--exam-muted);
+}
+.exam-curve-meta strong {
+  color: var(--desk-tone);
+  font-size: 18px;
+}
+.exam-curve-meta .is-overdue {
+  color: var(--exam-danger);
+}
+.exam-curve-plot {
+  position: relative;
+  height: 132px;
+  border-bottom: 1px solid var(--exam-border-subtle);
+  margin: 0 8px 36px 42px;
+  font-size: 11px;
+  color: var(--exam-muted);
+}
+.exam-curve-plot svg:not(.exam-curve-point) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--desk-tone);
+  overflow: visible;
+}
+.exam-curve-tick {
+  position: absolute;
+  right: calc(100% + 9px);
+  transform: translateY(-50%);
+}
+.exam-curve-point {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+}
+.exam-curve-axis {
+  position: absolute;
+  top: calc(100% + 8px);
+  width: 100%;
+}
+@container examhome (max-width: 760px) {
+  .exam-activity-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .exam-activity-columns section + section {
+    border: 0;
+    border-top: 1px solid var(--exam-border-subtle);
+    padding: 20px 0 0;
+  }
+  .exam-heat {
+    margin-top: 16px;
+  }
+}

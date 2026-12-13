@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isAnswerFilled } from './exam-flow';
 import { epubApi } from '../ebook/epub-api';
 import type {
   EpubExam,
@@ -32,13 +33,7 @@ export function normalizeExam(raw?: EpubExam | null): EpubExam | null {
   };
 }
 
-export function isAnswerFilled(value: EpubExamAnswer | undefined): boolean {
-  return (
-    value !== undefined &&
-    value !== '' &&
-    (!Array.isArray(value) || value.length > 0)
-  );
-}
+export { isAnswerFilled } from './exam-flow';
 
 export function getDifficultyLabel(difficulty?: string): string {
   if (difficulty === 'easy') return '简单';
@@ -97,10 +92,17 @@ export function useExamSession({
   const [loading, setLoading] = useState(!initialExam);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>(
-    'idle',
-  );
+  const [saveState, setSaveState] = useState<
+    'idle' | 'saving' | 'saved' | 'failed'
+  >('idle');
 
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [saveAttempt, setSaveAttempt] = useState(0);
+  const [gradingError, setGradingError] = useState('');
+  const [codeError, setCodeError] = useState('');
+  const [updatingGrade, setUpdatingGrade] = useState(false);
+  const navigationBusy =
+    busy || gradingBusy || Boolean(codeBusyId) || updatingGrade || loading;
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const saveTimerRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
@@ -124,7 +126,10 @@ export function useExamSession({
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setSaveState('idle');
     setError('');
+    setGradingError('');
+    setCodeError('');
     void epubApi
       .getExam({ bookKey, examId: activeExamId })
       .then((loaded) => {
@@ -141,6 +146,7 @@ export function useExamSession({
       })
       .catch((cause) => {
         if (active) {
+          setExam(null);
           setError(cause instanceof Error ? cause.message : String(cause));
         }
       })
@@ -153,7 +159,7 @@ export function useExamSession({
         window.clearTimeout(saveTimerRef.current);
       }
     };
-  }, [bookKey, activeExamId]);
+  }, [bookKey, activeExamId, loadAttempt]);
 
   const enqueueSave = useCallback(
     (
@@ -172,7 +178,10 @@ export function useExamSession({
             submitted,
           }),
         );
-      saveQueueRef.current = operation.then(() => undefined);
+      saveQueueRef.current = operation.then(
+        () => undefined,
+        () => undefined,
+      );
       return operation;
     },
     [bookKey, activeExamId],
@@ -188,14 +197,16 @@ export function useExamSession({
       setSaveState('saving');
       void enqueueSave(answers, selfReviews, exam.status === 'submitted')
         .then(() => {
-          if (revisionRef.current === revision) dirtyRef.current = false;
+          if (revisionRef.current !== revision) return;
+          dirtyRef.current = false;
           setSaveState('saved');
           setError('');
           void refreshBookExams();
         })
         .catch((cause) => {
+          if (revisionRef.current !== revision) return;
           setError(cause instanceof Error ? cause.message : String(cause));
-          setSaveState('idle');
+          setSaveState('failed');
         });
     }, 500);
     return () => {
@@ -203,7 +214,15 @@ export function useExamSession({
         window.clearTimeout(saveTimerRef.current);
       }
     };
-  }, [answers, enqueueSave, exam, loading, refreshBookExams, selfReviews]);
+  }, [
+    answers,
+    enqueueSave,
+    exam,
+    loading,
+    refreshBookExams,
+    selfReviews,
+    saveAttempt,
+  ]);
 
   const editAnswer = useCallback(
     (questionId: string, value: EpubExamAnswer) => {
@@ -239,6 +258,7 @@ export function useExamSession({
             ? ''
             : (question.codeSpec?.starterCode ?? '');
       setCodeBusyId(questionId);
+      if (!submittedOverride) setCodeError('');
       try {
         const result = await epubApi.runExamCode({
           bookKey,
@@ -251,7 +271,10 @@ export function useExamSession({
           setGrades((current) => ({ ...current, [questionId]: result.grade }));
         }
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        setCodeError(
+          '代码运行失败，可在该题重试。' +
+            (cause instanceof Error ? cause.message : String(cause)),
+        );
       } finally {
         setCodeBusyId('');
       }
@@ -259,12 +282,20 @@ export function useExamSession({
     [activeExamId, answers, bookKey, codeBusyId, exam],
   );
 
+  const pendingAI =
+    exam?.questions.some(
+      (q) =>
+        ['shortAnswer', 'comprehensive', 'engineering'].includes(q.type) &&
+        !grades[q.id],
+    ) ?? false;
   const gradeSubjective = useCallback(async () => {
-    if (!exam || !provider?.model || !provider.baseUrl) {
-      setError('请先在模型设置中配置 AI 服务，再评阅主观题。');
+    if (gradingBusy || !pendingAI) return;
+    if (!provider?.model || !provider.baseUrl) {
+      setGradingError('请先在模型设置中配置 AI 服务，再评阅主观题。');
       return;
     }
     setGradingBusy(true);
+    setGradingError('');
     try {
       const result = await epubApi.gradeSubjective({
         bookKey,
@@ -273,19 +304,27 @@ export function useExamSession({
         model: provider.model,
       });
       setGrades((current) => ({ ...current, ...result }));
-      setError('');
+      void refreshBookExams();
     } catch (cause) {
-      setError(
+      setGradingError(
         `AI 评阅暂未完成：${cause instanceof Error ? cause.message : String(cause)}。已交卷答案保存在本机，可重试。`,
       );
     } finally {
       setGradingBusy(false);
     }
-  }, [activeExamId, bookKey, exam, provider]);
+  }, [
+    activeExamId,
+    bookKey,
+    pendingAI,
+    provider,
+    gradingBusy,
+    refreshBookExams,
+  ]);
 
   const overrideGrade = useCallback(
     async (questionId: string, earned: number) => {
-      if (!Number.isFinite(earned)) return;
+      if (!Number.isFinite(earned) || navigationBusy) return;
+      setUpdatingGrade(true);
       try {
         const grade = await epubApi.overrideGrade({
           bookKey,
@@ -293,21 +332,26 @@ export function useExamSession({
           questionId,
           earned,
         });
+        setError('');
         setGrades((current) => ({ ...current, [questionId]: grade }));
+        void refreshBookExams();
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setUpdatingGrade(false);
       }
     },
-    [activeExamId, bookKey],
+    [activeExamId, bookKey, navigationBusy, refreshBookExams],
   );
 
   const submitExam = useCallback(async () => {
-    if (!exam || exam.status === 'submitted' || busy) return;
+    if (!exam || exam.status === 'submitted' || navigationBusy) return;
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
     setBusy(true);
+    setSaveState('saving');
     setError('');
     revisionRef.current += 1;
     dirtyRef.current = true;
@@ -318,23 +362,30 @@ export function useExamSession({
       setExam(normalizeExam(submittedExam));
       setGrades(submittedExam.grades ?? {});
       void refreshBookExams();
+      setCodeError('');
       for (const question of exam.questions) {
         if (
           question.type === 'cProgramming' &&
-          typeof answers[question.id] === 'string'
+          typeof answers[question.id] === 'string' &&
+          isAnswerFilled(answers[question.id])
         ) {
           await runCode(question.id, true);
         }
       }
       await gradeSubjective();
+      void refreshBookExams();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setSaveState('failed');
+      setError(
+        '交卷失败，请检查后重新交卷。' +
+          (cause instanceof Error ? cause.message : String(cause)),
+      );
     } finally {
       setBusy(false);
     }
   }, [
     answers,
-    busy,
+    navigationBusy,
     enqueueSave,
     exam,
     gradeSubjective,
@@ -344,8 +395,8 @@ export function useExamSession({
   ]);
 
   const restartExam = useCallback(async () => {
-    if (!exam || exam.status !== 'submitted' || busy) return;
-    const nextAttempt = (exam.attempts?.length ?? 0) + 1;
+    if (!exam || exam.status !== 'submitted' || navigationBusy) return;
+    const nextAttempt = (exam.attempts?.length ?? 0) + 2;
     const accepted = window.confirm(
       `开始第 ${nextAttempt} 次作答？本轮答案会清空，上次答案和自评会保存在历史记录中。`,
     );
@@ -367,6 +418,8 @@ export function useExamSession({
         examId: activeExamId,
       });
       const normalized = normalizeExam(restarted);
+      setGradingError('');
+      setCodeError('');
       revisionRef.current += 1;
       dirtyRef.current = false;
       setExam(normalized);
@@ -379,7 +432,7 @@ export function useExamSession({
       void refreshBookExams();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
-      setSaveState('idle');
+      setSaveState(dirtyRef.current ? 'failed' : 'idle');
     } finally {
       setBusy(false);
     }
@@ -387,7 +440,7 @@ export function useExamSession({
     activeExamId,
     answers,
     bookKey,
-    busy,
+    navigationBusy,
     enqueueSave,
     exam,
     refreshBookExams,
@@ -395,7 +448,7 @@ export function useExamSession({
   ]);
 
   const deleteExam = useCallback(async () => {
-    if (!exam || busy) return;
+    if (!exam || navigationBusy) return;
     const accepted = window.confirm(
       '删除这份试卷及其作答和自评？此操作无法撤销。',
     );
@@ -413,6 +466,7 @@ export function useExamSession({
       if (remaining.length > 0) {
         setBookExams(remaining);
         setActiveExamId(remaining[0].id);
+        setBusy(false);
       } else {
         onBack();
       }
@@ -420,51 +474,51 @@ export function useExamSession({
       setError(cause instanceof Error ? cause.message : String(cause));
       setBusy(false);
     }
-  }, [activeExamId, bookExams, bookKey, busy, exam, onBack]);
+  }, [activeExamId, bookExams, bookKey, navigationBusy, exam, onBack]);
 
-  const switchExam = useCallback(
-    async (targetExamId: string) => {
-      if (targetExamId === activeExamId || busy) return;
-      if (saveTimerRef.current !== null) {
+  // Wait for pending writes before leaving. Never drop edits on a failed switch.
+  const leave = useCallback(
+    async (target?: string | (() => void)) => {
+      if (target === activeExamId || navigationBusy) return;
+      if (saveTimerRef.current !== null)
         window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      if (exam && dirtyRef.current) {
-        setSaveState('saving');
-        try {
+      revisionRef.current++;
+      setBusy(true);
+      setError('');
+      try {
+        await saveQueueRef.current;
+        if (exam && dirtyRef.current) {
+          setSaveState('saving');
           await enqueueSave(answers, selfReviews, exam.status === 'submitted');
           dirtyRef.current = false;
           setSaveState('saved');
-        } catch {
-          // preserve flow
         }
+        if (typeof target === 'function') target();
+        else if (target) {
+          setActiveExamId(target);
+          void refreshBookExams();
+        } else onBack();
+      } catch (cause) {
+        setSaveState('failed');
+        setError(
+          '保存失败，已保留当前作答。' +
+            (cause instanceof Error ? cause.message : String(cause)),
+        );
+      } finally {
+        setBusy(false);
       }
-      setActiveExamId(targetExamId);
     },
-    [activeExamId, answers, busy, enqueueSave, exam, selfReviews],
+    [
+      activeExamId,
+      answers,
+      navigationBusy,
+      enqueueSave,
+      exam,
+      onBack,
+      selfReviews,
+      refreshBookExams,
+    ],
   );
-
-  const goBack = useCallback(async () => {
-    if (busy) return;
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      await saveQueueRef.current.catch(() => undefined);
-      if (exam && dirtyRef.current) {
-        await enqueueSave(answers, selfReviews, exam.status === 'submitted');
-        dirtyRef.current = false;
-      }
-      onBack();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
-  }, [answers, busy, enqueueSave, exam, onBack, selfReviews]);
 
   const sortedBookExams = useMemo(() => {
     return [...bookExams].sort((a, b) => {
@@ -493,18 +547,18 @@ export function useExamSession({
           totalMastered += revs.filter((r) => r === 'mastered').length;
           totalPartial += revs.filter((r) => r === 'partial').length;
           totalReview += revs.filter((r) => r === 'review').length;
-          answeredQuestions += itemQCount;
+          answeredQuestions += item.answeredCount ?? itemQCount;
         } else {
           totalMastered += item.masteredCount ?? 0;
           totalPartial += item.partialCount ?? 0;
           totalReview += item.reviewCount ?? 0;
-          answeredQuestions += itemQCount;
+          answeredQuestions += item.answeredCount ?? itemQCount;
         }
       } else if (item.id === activeExamId && exam) {
         answeredQuestions += Object.values(answers).filter((a) =>
           isAnswerFilled(a),
         ).length;
-      }
+      } else answeredQuestions += item.answeredCount ?? 0;
     }
 
     const reviewedQuestions = totalMastered + totalPartial + totalReview;
@@ -549,7 +603,15 @@ export function useExamSession({
     submitExam,
     restartExam,
     deleteExam,
-    switchExam,
-    goBack,
+    switchExam: (id: string) => leave(id),
+    goBack: () => leave(),
+    openSource: (open: () => void) => leave(open),
+    navigationBusy,
+    gradingError: pendingAI ? gradingError : '',
+    pendingAI,
+    codeError,
+    updatingGrade,
+    retrySave: () => setSaveAttempt((i) => i + 1),
+    retryLoad: () => setLoadAttempt((i) => i + 1),
   };
 }

@@ -80,6 +80,14 @@ export function originWorkspaceOf(kind: MediaSourceKind): ActiveWorkspace {
   return kind === 'video' ? 'player' : 'feed';
 }
 
+function canDock(meta: ActiveMediaMeta | null): boolean {
+  return (
+    !!meta &&
+    !(meta.kind === 'video' && meta.externalOnly) &&
+    isLivePlaybackStatus(meta.status)
+  );
+}
+
 function shallowEqualMeta(
   a: ActiveMediaMeta | null,
   b: ActiveMediaMeta | null,
@@ -110,6 +118,7 @@ function shallowEqualMeta(
 
 export class GlobalMediaStore {
   private activeWorkspace: ActiveWorkspace;
+  private secondaryWorkspace: ActiveWorkspace | null = null;
   private activeSource: MediaSourceKind | null = null;
   private docked = false;
   private focusEpoch = 0;
@@ -152,16 +161,19 @@ export class GlobalMediaStore {
     };
   };
 
+  private isSourceVisible(kind: MediaSourceKind) {
+    const origin = originWorkspaceOf(kind);
+    return (
+      origin === this.activeWorkspace || origin === this.secondaryWorkspace
+    );
+  }
+
   private recomputeCachedSnapshots() {
     const source = this.activeSource;
     this.cachedActiveSource = source;
 
     let nextVisible: MiniPlayerViewState | null = null;
-    if (
-      source &&
-      this.docked &&
-      this.activeWorkspace !== originWorkspaceOf(source)
-    ) {
+    if (source && this.docked && !this.isSourceVisible(source)) {
       const meta = this.metaByKind[source];
       if (meta && !(meta.kind === 'video' && meta.externalOnly)) {
         nextVisible = { meta, docked: true };
@@ -178,7 +190,7 @@ export class GlobalMediaStore {
 
     const videoMeta = this.metaByKind.video;
     const isDockedVideoBackground = Boolean(
-      this.activeWorkspace !== 'player' &&
+      !this.isSourceVisible('video') &&
       source === 'video' &&
       this.docked &&
       videoMeta?.kind === 'video' &&
@@ -243,30 +255,24 @@ export class GlobalMediaStore {
     return this.docked;
   }
 
-  setWorkspace(next: ActiveWorkspace) {
-    const prev = this.activeWorkspace;
-    if (prev === next) return;
+  setWorkspace(
+    next: ActiveWorkspace,
+    secondary: ActiveWorkspace | null = null,
+  ) {
+    if (this.activeWorkspace === next && this.secondaryWorkspace === secondary)
+      return;
+    const source = this.activeSource;
+    const wasVisible = source && this.isSourceVisible(source);
     this.activeWorkspace = next;
+    this.secondaryWorkspace = secondary;
 
-    if (this.activeSource) {
-      const origin = originWorkspaceOf(this.activeSource);
-      if (next === origin) {
-        // Inside origin workspace: topbar mini-player hides and resets docking for next exit.
-        this.docked = false;
-      } else if (prev === origin) {
-        // Leaving origin workspace: keep playing & dock only if currently playing/buffering/loading.
-        const meta = this.metaByKind[this.activeSource];
-        const canDock =
-          Boolean(meta) &&
-          !(meta?.kind === 'video' && meta.externalOnly) &&
-          isLivePlaybackStatus(meta!.status);
-        this.docked = canDock;
-        if (!canDock) {
-          this.activeSource = null;
-        }
-      }
+    if (source && this.isSourceVisible(source)) {
+      this.docked = false;
+    } else if (source && wasVisible) {
+      // A pause from the island stays docked when navigating between other pages.
+      this.docked = canDock(this.metaByKind[source]);
+      if (!this.docked) this.activeSource = null;
     }
-
     this.emitMeta();
   }
 
@@ -284,11 +290,14 @@ export class GlobalMediaStore {
       if (otherMeta && isLivePlaybackStatus(otherMeta.status)) {
         this.metaByKind[other] = { ...otherMeta, status: 'paused' };
       }
-      this.docked = false;
-    } else if (this.activeSource !== meta.kind) {
-      this.docked = false;
     }
 
+    // A source can start loading before navigation and claim focus afterwards.
+    const previous = this.metaByKind[meta.kind];
+    if (previous && previous.id !== meta.id) {
+      this.progressByKind[meta.kind] = EMPTY_PROGRESS;
+    }
+    this.docked = !this.isSourceVisible(meta.kind) && canDock(meta);
     this.activeSource = meta.kind;
     this.metaByKind[meta.kind] = meta;
     this.emitMeta();

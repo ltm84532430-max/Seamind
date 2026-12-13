@@ -378,6 +378,7 @@ export function WorkspaceStagesSection({
         }`}
         aria-label="播放器工作区"
         aria-hidden={!isVisible('player')}
+        inert={!isVisible('player')}
         onPointerDownCapture={() => focusSlot('player')}
       >
         {opened.player && (

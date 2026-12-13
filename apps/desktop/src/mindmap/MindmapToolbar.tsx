@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, useId, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  useId,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import {
   defaultMindmapMediaBounds,
   mindmapMediaPresets,
@@ -47,6 +54,97 @@ type ToolbarProps = Pick<
 > & { showStructure: boolean; onToggleStructure: () => void };
 
 type Menu = '新增选项' | '插入' | '布局' | '视图' | '更多';
+
+const mediaDimensions = [
+  { field: 'minWidth', label: '最小宽度', min: 80, max: 480 },
+  { field: 'maxWidth', label: '最大宽度', min: 160, max: 1200 },
+  { field: 'maxHeight', label: '最大高度', min: 120, max: 900 },
+] as const;
+
+function MediaDimension({
+  label,
+  min,
+  max,
+  value,
+  onChange,
+}: {
+  label: string;
+  min: number;
+  max: number;
+  value: number;
+  onChange: (next: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <div className="canvas-media-row">
+      <span>{label}</span>
+      <input
+        type="range"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={10}
+        value={value}
+        style={
+          {
+            '--fill': `${((value - min) / (max - min)) * 100}%`,
+          } as CSSProperties
+        }
+        onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
+      />
+      <label className="canvas-media-value">
+        <input
+          type="number"
+          min={min}
+          max={max}
+          step={10}
+          aria-label={label + '像素'}
+          value={draft ?? value}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => {
+            const input = event.currentTarget;
+            const next = input.valueAsNumber;
+            // Preserve partial numbers while typing, and commit valid values
+            // before an outside pointerdown can dismiss the popover.
+            setDraft(input.value);
+            if (next >= min && next <= max) onChange(next);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
+          }}
+          onBlur={(event) => {
+            const next = event.currentTarget.valueAsNumber;
+            if (draft !== null && next !== value && Number.isFinite(next))
+              onChange(next);
+            setDraft(null);
+          }}
+        />
+        px
+      </label>
+    </div>
+  );
+}
+
+function ToolIcon({ path }: { path: string }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={path} />
+    </svg>
+  );
+}
 
 export function MindmapToolbar(props: ToolbarProps) {
   const {
@@ -132,7 +230,12 @@ export function MindmapToolbar(props: ToolbarProps) {
       )}
     </div>
   );
-  const command = (label: string, run: () => void, disabled = false) => (
+  const command = (
+    label: string,
+    run: () => void,
+    disabled = false,
+    icon?: ReactNode,
+  ) => (
     <button
       type="button"
       disabled={disabled}
@@ -141,6 +244,7 @@ export function MindmapToolbar(props: ToolbarProps) {
         run();
       }}
     >
+      {icon}
       {label}
     </button>
   );
@@ -177,7 +281,7 @@ export function MindmapToolbar(props: ToolbarProps) {
           }}
         >
           <span aria-hidden="true" className="map-add-symbol">
-            ＋{' '}
+            <ToolIcon path="M8 3v10M3 8h10" />
           </span>
           新增节点
         </button>
@@ -382,22 +486,18 @@ export function MindmapToolbar(props: ToolbarProps) {
           ))}
         </svg>,
         <>
-          {command('导出 HTML', onOpenHtmlExportDialog)}
+          {command(
+            '导出 HTML',
+            onOpenHtmlExportDialog,
+            false,
+            <ToolIcon path="M8 2v8m-3-3 3 3 3-3M2 10v3h12v-3" />,
+          )}
           <details>
-            <summary>图片大小</summary>
+            <summary>
+              <ToolIcon path="M2 2.5h12v11H2zM2 11l3.5-3.5L9 11l2-2 3 3M10 5.5h.5v.5H10z" />
+              图片大小
+            </summary>
             <div className="map-media-settings">
-              <div className="canvas-media-popover-head">
-                <strong>图片尺寸范围</strong>
-                <button
-                  type="button"
-                  className="canvas-media-reset-btn"
-                  onClick={() =>
-                    setMindmapMediaBounds(defaultMindmapMediaBounds)
-                  }
-                >
-                  恢复默认
-                </button>
-              </div>
               <div
                 className="canvas-media-presets"
                 role="group"
@@ -412,7 +512,7 @@ export function MindmapToolbar(props: ToolbarProps) {
                     <button
                       key={preset.id}
                       type="button"
-                      className={`canvas-media-preset-btn${active ? ' is-active' : ''}`}
+                      aria-pressed={active}
                       onClick={() =>
                         setMindmapMediaBounds((curr) => ({
                           ...curr,
@@ -427,147 +527,63 @@ export function MindmapToolbar(props: ToolbarProps) {
                   );
                 })}
               </div>
-              <label className="canvas-media-row">
-                <span>最小宽度</span>
-                <input
-                  type="range"
-                  min={80}
-                  max={480}
-                  step={10}
-                  value={mindmapMediaBounds.minWidth}
-                  onChange={(event) => {
-                    const nextMin = Number(event.target.value);
-                    setMindmapMediaBounds((curr) =>
+              {mediaDimensions.map(({ field, ...dimension }) => (
+                <MediaDimension
+                  key={field}
+                  {...dimension}
+                  value={mindmapMediaBounds[field]}
+                  onChange={(next) =>
+                    setMindmapMediaBounds((current) =>
                       normalizeMindmapMediaBounds({
-                        ...curr,
-                        minWidth: nextMin,
-                        maxWidth: Math.max(curr.maxWidth, nextMin),
+                        ...current,
+                        ...(field === 'maxWidth' && {
+                          minWidth: Math.min(current.minWidth, next),
+                        }),
+                        [field]: next,
                       }),
-                    );
-                  }}
-                />
-                <input
-                  type="number"
-                  min={80}
-                  max={480}
-                  step={10}
-                  aria-label="最小宽度像素"
-                  value={mindmapMediaBounds.minWidth}
-                  onChange={(event) => {
-                    const nextMin = Number(event.target.value);
-                    if (!Number.isFinite(nextMin)) return;
-                    setMindmapMediaBounds((curr) =>
-                      normalizeMindmapMediaBounds({
-                        ...curr,
-                        minWidth: nextMin,
-                        maxWidth: Math.max(curr.maxWidth, nextMin),
-                      }),
-                    );
-                  }}
-                />
-                <em>px</em>
-              </label>
-              <label className="canvas-media-row">
-                <span>最大宽度</span>
-                <input
-                  type="range"
-                  min={160}
-                  max={1200}
-                  step={10}
-                  value={mindmapMediaBounds.maxWidth}
-                  onChange={(event) => {
-                    const nextMax = Number(event.target.value);
-                    setMindmapMediaBounds((curr) =>
-                      normalizeMindmapMediaBounds({
-                        ...curr,
-                        minWidth: Math.min(curr.minWidth, nextMax),
-                        maxWidth: nextMax,
-                      }),
-                    );
-                  }}
-                />
-                <input
-                  type="number"
-                  min={160}
-                  max={1200}
-                  step={10}
-                  aria-label="最大宽度像素"
-                  value={mindmapMediaBounds.maxWidth}
-                  onChange={(event) => {
-                    const nextMax = Number(event.target.value);
-                    if (!Number.isFinite(nextMax)) return;
-                    setMindmapMediaBounds((curr) =>
-                      normalizeMindmapMediaBounds({
-                        ...curr,
-                        minWidth: Math.min(curr.minWidth, nextMax),
-                        maxWidth: nextMax,
-                      }),
-                    );
-                  }}
-                />
-                <em>px</em>
-              </label>
-              <label className="canvas-media-row">
-                <span>最大高度</span>
-                <input
-                  type="range"
-                  min={120}
-                  max={900}
-                  step={10}
-                  value={mindmapMediaBounds.maxHeight}
-                  onChange={(event) => {
-                    const nextHeight = Number(event.target.value);
-                    setMindmapMediaBounds((curr) =>
-                      normalizeMindmapMediaBounds({
-                        ...curr,
-                        maxHeight: nextHeight,
-                      }),
-                    );
-                  }}
-                />
-                <input
-                  type="number"
-                  min={120}
-                  max={900}
-                  step={10}
-                  aria-label="最大高度像素"
-                  value={mindmapMediaBounds.maxHeight}
-                  onChange={(event) => {
-                    const nextHeight = Number(event.target.value);
-                    if (!Number.isFinite(nextHeight)) return;
-                    setMindmapMediaBounds((curr) =>
-                      normalizeMindmapMediaBounds({
-                        ...curr,
-                        maxHeight: nextHeight,
-                      }),
-                    );
-                  }}
-                />
-                <em>px</em>
-              </label>
-              <label className="canvas-media-sync-row">
-                <input
-                  type="checkbox"
-                  checked={mindmapMediaBounds.syncToPreview}
-                  onChange={(event) =>
-                    setMindmapMediaBounds((curr) => ({
-                      ...curr,
-                      syncToPreview: event.target.checked,
-                    }))
+                    )
                   }
                 />
-                <span>同步约束 Markdown 预览区图片</span>
-              </label>
-              <p className="canvas-media-hint">
-                鼠标悬停导图内单张图片并拖动右下角，可单独微调尺寸；点击右上角「重置」恢复遵循范围。
-              </p>
+              ))}
+              <div className="canvas-media-footer">
+                <label className="canvas-media-sync-row">
+                  <input
+                    type="checkbox"
+                    checked={mindmapMediaBounds.syncToPreview}
+                    onChange={(event) => {
+                      const syncToPreview = event.currentTarget.checked;
+                      setMindmapMediaBounds((curr) => ({
+                        ...curr,
+                        syncToPreview,
+                      }));
+                    }}
+                  />
+                  同步到 Markdown 预览
+                </label>
+                <button
+                  type="button"
+                  className="canvas-media-reset-btn"
+                  onClick={() =>
+                    setMindmapMediaBounds(defaultMindmapMediaBounds)
+                  }
+                >
+                  恢复默认
+                </button>
+              </div>
             </div>
           </details>
           <details>
-            <summary>操作帮助</summary>
+            <summary>
+              <ToolIcon path="M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0M6.25 6a1.8 1.8 0 1 1 2.6 1.6Q8 8 8 9M8 11v.15" />
+              操作帮助
+            </summary>
             <div className="map-toolbar-help">
               <p>
                 <strong>画布</strong>拖动平移 · 滚轮缩放 · 实时预览
+              </p>
+              <p>
+                <strong>图片</strong>
+                拖动图片右下角调整单张尺寸，点右上角「重置」恢复默认范围。
               </p>
               <p>
                 <strong>节点</strong>
@@ -597,6 +613,7 @@ export function MindmapToolbar(props: ToolbarProps) {
               onApplySelectedNodeOperation('delete');
             }}
           >
+            <ToolIcon path="M2 4h12M6 4V2h4v2M3.5 4l.75 10h7.5l.75-10M6.5 7v4M9.5 7v4" />
             删除节点
           </button>
         </>,

@@ -128,12 +128,12 @@
 .map-command-bar {
   --panel: var(--ui-surface-elevated);
   --ink: var(--ui-ink-primary);
-  --line: var(--ui-border-strong);
+  --line: var(--ui-border-subtle);
   --muted: var(--ui-ink-secondary);
   --accent: var(--ui-accent-ink);
-  font-size: 13px;
+  font-size: 12px;
   min-width: 0;
-  gap: 3px;
+  gap: 2px;
   margin-inline-start: auto;
 }
 .map-command-bar button,
@@ -141,14 +141,19 @@
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink);
+  border-radius: 4px;
   font: inherit;
   cursor: pointer;
 }
 .map-command-bar > button,
 .map-command-group > button,
 .map-add-primary {
-  height: 30px;
-  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 7px;
+  color: var(--muted);
   white-space: nowrap;
 }
 .map-command-bar button:hover:not(:disabled, .map-spacing-pad),
@@ -159,17 +164,21 @@
 }
 .map-command-bar button:focus-visible,
 .map-command-bar summary:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 1px solid var(--accent);
   outline-offset: -2px;
 }
 .map-command-bar button:disabled {
-  opacity: 0.45;
+  opacity: 0.55;
   cursor: default;
 }
-.map-history-action {
-  display: inline-grid;
-  place-items: center;
-  min-width: 28px;
+.map-command-bar .map-history-action,
+.map-command-group > button[aria-label='更多'] {
+  width: 28px;
+  padding: 0;
+}
+.map-history-action svg {
+  width: 15px;
+  height: 15px;
 }
 .map-command-bar .map-delete-node,
 .canvas-node-context-menu .map-delete-node {
@@ -190,14 +199,30 @@
   background: var(--ui-prose-code-bg, transparent);
 }
 .map-add-split {
-  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--ui-surface-hover);
+}
+.map-command-bar .map-add-primary {
+  gap: 3px;
+  color: var(--ink);
+}
+.map-add-symbol {
+  display: flex;
 }
 .map-add-split .map-command-group > button {
-  border-inline-start-color: var(--line);
+  width: 22px;
+  padding: 0;
+}
+.map-add-split .map-command-group > button::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  height: 12px;
+  border-left: 1px solid var(--ui-border-default);
 }
 .map-tool-divider {
-  height: 16px;
-  margin: 0 4px;
+  height: 14px;
+  margin: 0 6px;
   border-left: 1px solid var(--line);
 }
 .map-command-group {
@@ -214,17 +239,56 @@
   max-width: min(322px, 90cqw);
   max-height: min(60vh, 490px);
   overflow: auto;
-  padding: 6px;
-  border: 1px solid var(--line);
+  padding: 5px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 6px;
   background: var(--panel);
   color: var(--ink);
 }
 .map-command-popover > button,
 .map-command-popover summary {
   text-align: start;
-  padding: 7px 10px;
+  padding: 6px 9px;
   width: 100%;
   min-height: 30px;
+}
+.map-command-group:has(> button[aria-label='更多']) .map-command-popover {
+  width: min(304px, 94cqw);
+  max-width: 94cqw;
+}
+.map-command-popover > button,
+.map-command-popover summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+}
+.map-command-popover summary::-webkit-details-marker {
+  display: none;
+}
+.map-command-popover summary::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin: 0 4px 0 auto;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(-45deg);
+  color: var(--muted);
+}
+.map-command-popover details[open] > summary::after {
+  transform: rotate(45deg);
+}
+.map-command-popover details[open] > summary {
+  color: var(--accent);
+}
+.map-command-popover > button > svg,
+.map-command-popover summary > svg {
+  opacity: 0.8;
+}
+.map-command-bar .map-delete-node {
+  border-radius: 0;
+  margin-top: 3px;
 }
 .map-command-popover:has(.map-spacing) {
   width: min(304px, 90cqw);
@@ -300,9 +364,139 @@
   outline: 1px solid var(--accent);
   pointer-events: none;
 }
+/* Keep the control hit targets large while drawing a light, narrow track. */
 .map-media-settings {
-  width: min(290px, 80cqw);
-  padding: 6px;
+  padding: 6px 9px 10px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 3px;
+  --media-tint: color-mix(in srgb, var(--accent) 65%, var(--panel));
+}
+.canvas-media-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 2px;
+  margin-bottom: 8px;
+  background: var(--ui-surface-hover);
+  border-radius: 5px;
+}
+.canvas-media-presets button {
+  height: 24px;
+  padding: 0;
+  color: var(--muted);
+}
+.map-command-bar .canvas-media-presets button[aria-pressed='true'] {
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--accent);
+  font-weight: 600;
+}
+.canvas-media-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: max-content minmax(0, 1fr) 62px;
+  gap: 10px;
+  min-height: 33px;
+  color: var(--muted);
+}
+.canvas-media-row input[type='range'] {
+  appearance: none;
+  width: 100%;
+  height: 24px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  min-width: 0;
+}
+.canvas-media-row input[type='range']::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--media-tint) var(--fill),
+    color-mix(in srgb, var(--ink) 17%, var(--panel)) var(--fill)
+  );
+}
+.canvas-media-row input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4px;
+  background: var(--panel);
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+}
+.canvas-media-row
+  input[type='range']:is(
+    :hover,
+    :active,
+    :focus-visible
+  )::-webkit-slider-thumb {
+  background: var(--accent);
+}
+.canvas-media-row input[type='range']:focus-visible {
+  outline: 1px solid var(--media-tint);
+  outline-offset: 1px;
+}
+.canvas-media-value {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 6px;
+  height: 24px;
+  background: var(--ui-surface-hover);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-size: 10px;
+}
+.canvas-media-value:focus-within {
+  background: var(--panel);
+  border-color: var(--media-tint);
+}
+.canvas-media-value input[type='number'] {
+  appearance: textfield;
+  width: 100%;
+  min-width: 0;
+  border: none;
+  padding: 0;
+  outline: none;
+  text-align: right;
+  background: transparent;
+  color: var(--ink);
+  font: 500 12px/1.4 var(--mono, monospace);
+  font-variant-numeric: tabular-nums;
+}
+.canvas-media-value input::-webkit-inner-spin-button,
+.canvas-media-value input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.canvas-media-footer,
+.canvas-media-sync-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.canvas-media-footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.canvas-media-sync-row {
+  cursor: pointer;
+}
+.canvas-media-sync-row input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.map-command-bar .canvas-media-reset-btn {
+  color: var(--muted);
+  padding: 2px 4px;
 }
 .map-toolbar-help {
   max-width: 265px;
@@ -317,6 +511,9 @@
   .map-command-bar {
     flex: 1;
     gap: 1px;
+  }
+  .map-add-split .map-command-group > button {
+    position: relative;
   }
   .map-command-group {
     position: static;

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -134,6 +134,8 @@ pub struct EpubExamQuestion {
 pub struct EpubExamAttempt {
     pub completed_at: u64,
     pub answers: HashMap<String, EpubExamAnswer>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub answered_at: HashMap<String, u64>,
     pub self_reviews: HashMap<String, EpubExamSelfReview>,
     #[serde(default)]
     pub grades: HashMap<String, ExamGrade>,
@@ -159,6 +161,8 @@ pub struct EpubExam {
     pub submitted_at: Option<u64>,
     pub questions: Vec<EpubExamQuestion>,
     pub answers: HashMap<String, EpubExamAnswer>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub answered_at: HashMap<String, u64>,
     pub self_reviews: HashMap<String, EpubExamSelfReview>,
     #[serde(default)]
     pub grades: HashMap<String, ExamGrade>,
@@ -168,7 +172,19 @@ pub struct EpubExam {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct EpubExamActivity {
+    pub at: Option<u64>,
+    pub count: usize,
+    pub estimated: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EpubExamSummary {
+    #[serde(default)]
+    pub activity: Vec<EpubExamActivity>,
+    #[serde(default)]
+    pub answered_count: usize,
     pub id: String,
     pub book_key: String,
     pub book_title: String,
@@ -341,6 +357,7 @@ pub async fn generate_epub_exam(
         submitted_at: None,
         questions,
         answers: HashMap::new(),
+        answered_at: HashMap::new(),
         self_reviews: HashMap::new(),
         grades: HashMap::new(),
         attempts: Vec::new(),
@@ -433,7 +450,7 @@ pub fn save_epub_exam_progress(
     if exam.status == EpubExamStatus::Submitted && exam.answers != answers {
         return Err("试卷已交卷，作答内容已锁定。".to_string());
     }
-    exam.answers = answers;
+    record_answers(exam, answers, now_millis());
     exam.self_reviews = self_reviews;
     if submitted {
         exam.status = EpubExamStatus::Submitted;
@@ -511,13 +528,13 @@ pub fn restart_epub_exam(
 
     exam.attempts.push(EpubExamAttempt {
         completed_at: exam.submitted_at.unwrap_or_else(now_millis),
-        answers: exam.answers.clone(),
+        answers: std::mem::take(&mut exam.answers),
+        answered_at: std::mem::take(&mut exam.answered_at),
         self_reviews: exam.self_reviews.clone(),
         grades: exam.grades.clone(),
     });
     exam.status = EpubExamStatus::InProgress;
     exam.submitted_at = None;
-    exam.answers.clear();
     exam.self_reviews.clear();
     exam.grades.clear();
 
@@ -545,6 +562,60 @@ pub fn delete_epub_exam(app: AppHandle, book_key: String, exam_id: String) -> Re
 pub(crate) fn delete_epub_exams_for_book(app: &AppHandle, book_key: &str) -> Result<(), String> {
     let _guard = store_lock()?;
     remove_book_store(app, book_key)
+}
+
+fn has_answer(answer: &EpubExamAnswer) -> bool {
+    match answer {
+        EpubExamAnswer::Text(text) => !text.trim().is_empty(),
+        EpubExamAnswer::Choices(values) => !values.is_empty(),
+    }
+}
+
+fn record_answers(exam: &mut EpubExam, answers: HashMap<String, EpubExamAnswer>, now: u64) {
+    exam.answered_at
+        .retain(|id, _| answers.get(id).is_some_and(has_answer));
+    for (id, answer) in &answers {
+        // A legacy draft already containing an answer has no reliable start time.
+        if has_answer(answer) && !exam.answers.get(id).is_some_and(has_answer) {
+            exam.answered_at.insert(id.clone(), now);
+        }
+    }
+    exam.answers = answers;
+}
+
+// Keep timestamps in milliseconds. The UI groups by the reader's local calendar.
+fn exam_activity(exam: &EpubExam) -> Vec<EpubExamActivity> {
+    let mut buckets = BTreeMap::new();
+    let mut collect = |answers: &HashMap<String, EpubExamAnswer>,
+                       times: &HashMap<String, u64>,
+                       completed_at: Option<u64>| {
+        for (id, answer) in answers {
+            if !has_answer(answer) {
+                continue;
+            }
+            let recorded = times.get(id).copied().filter(|&time| time > 0);
+            let at = recorded.or(completed_at.filter(|&time| time > 0));
+            *buckets
+                .entry((at, recorded.is_none() && at.is_some()))
+                .or_insert(0) += 1;
+        }
+    };
+    for attempt in &exam.attempts {
+        collect(
+            &attempt.answers,
+            &attempt.answered_at,
+            Some(attempt.completed_at),
+        );
+    }
+    collect(&exam.answers, &exam.answered_at, exam.submitted_at);
+    buckets
+        .into_iter()
+        .map(|((at, estimated), count)| EpubExamActivity {
+            at,
+            count,
+            estimated,
+        })
+        .collect()
 }
 
 impl From<&EpubExam> for EpubExamSummary {
@@ -598,6 +669,12 @@ impl From<&EpubExam> for EpubExamSummary {
             source_section_label: exam.source_section_label.clone(),
             created_at: exam.created_at,
             question_count: exam.question_count,
+            activity: exam_activity(exam),
+            answered_count: exam
+                .answers
+                .values()
+                .filter(|answer| has_answer(answer))
+                .count(),
             status: exam.status.clone(),
             source_section_index: exam.source_section_index,
             difficulty: Some(exam.difficulty.clone()),
@@ -1163,6 +1240,8 @@ mod tests {
     #[test]
     fn persisted_exam_serializes_as_versioned_camel_case_json() {
         let value = serde_json::to_value(EpubExamSummary {
+            answered_count: 3,
+            activity: Vec::new(),
             id: "id".into(),
             book_key: "books/a.epub".into(),
             book_title: "Book".into(),
@@ -1181,6 +1260,7 @@ mod tests {
             last_review_quality: None,
         })
         .unwrap();
+        assert_eq!(value["answeredCount"], 3);
         assert_eq!(value["bookKey"], "books/a.epub");
         assert_eq!(value["status"], "inProgress");
     }
@@ -1211,7 +1291,37 @@ mod tests {
     }
 
     #[test]
-    fn reads_v1_exam_without_losing_answers_or_attempts() {
+    fn activity_preserves_first_save_per_round_and_excludes_blanks() {
+        let mut exam = legacy_exam();
+        exam.status = EpubExamStatus::InProgress;
+        exam.submitted_at = None;
+        let mut answers = exam.answers.clone();
+        answers.insert("q1".into(), EpubExamAnswer::Text("text".into()));
+        answers.insert("q2".into(), EpubExamAnswer::Choices(vec![]));
+        record_answers(&mut exam, answers.clone(), 100);
+        answers.insert("q1".into(), EpubExamAnswer::Text("edit".into()));
+        answers.insert("q2".into(), EpubExamAnswer::Choices(vec!["A".into()]));
+        record_answers(&mut exam, answers.clone(), 200);
+        let activity = exam_activity(&exam);
+        assert_eq!(
+            activity.iter().map(|row| row.at).collect::<Vec<_>>(),
+            vec![None, Some(2), Some(100), Some(200)]
+        );
+        assert!(!activity[2].estimated);
+        answers.insert("q1".into(), EpubExamAnswer::Text(" ".into()));
+        record_answers(&mut exam, answers, 300);
+        assert_eq!(exam.answered_at.len(), 1);
+        exam.submitted_at = Some(400);
+        let saved: EpubExam = serde_json::from_value(serde_json::to_value(&exam).unwrap()).unwrap();
+        let activity = exam_activity(&saved);
+        assert_eq!(
+            activity.iter().map(|row| row.at).collect::<Vec<_>>(),
+            vec![Some(2), Some(200), Some(400)]
+        );
+        assert!(activity[2].estimated);
+    }
+
+    fn legacy_exam() -> EpubExam {
         let json = serde_json::json!({
             "schemaVersion": 1, "id": "old", "bookKey": "book.epub", "bookTitle": "Book",
             "sourceFileFingerprint": "fp", "sourceSectionIndex": 0, "sourceSectionHref": "a.html",
@@ -1221,7 +1331,12 @@ mod tests {
             "answers": {"q0":"乙"}, "selfReviews": {"q0":"review"},
             "attempts": [{"completedAt":2,"answers":{"q0":"甲"},"selfReviews":{"q0":"mastered"}}]
         });
-        let exam: EpubExam = serde_json::from_value(json).unwrap();
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn reads_v1_exam_without_losing_answers_or_attempts() {
+        let exam = legacy_exam();
         validate_exam(&exam).unwrap();
         assert_eq!(
             exam.answers.get("q0"),
@@ -1230,6 +1345,11 @@ mod tests {
         assert_eq!(exam.attempts.len(), 1);
         assert!(exam.grades.is_empty());
         let submitted = EpubExamSummary::from(&exam);
+        assert_eq!(submitted.answered_count, 1);
+        assert_eq!(submitted.activity.len(), 1);
+        assert_eq!(submitted.activity[0].at, Some(2));
+        assert_eq!(submitted.activity[0].count, 2);
+        assert!(submitted.activity[0].estimated);
         assert_eq!(submitted.last_completed_at, Some(2));
         assert_eq!(submitted.last_review_quality, Some(0.0));
         assert_eq!(submitted.review_streak, 0);

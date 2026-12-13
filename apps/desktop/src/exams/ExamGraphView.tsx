@@ -23,6 +23,8 @@ import {
 import type { EpubExamSummary } from './epub-exams';
 import {
   buildExamGalaxyGraph,
+  examNodeRadius,
+  placeExamLabels,
   EXAM_ROOT_ID,
   truncateLabel,
   type ExamGalaxyMode,
@@ -51,7 +53,7 @@ interface Props {
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2.8;
-const INITIAL_ZOOM = 0.86;
+const INITIAL_ZOOM = 1;
 
 function urgencyText(schedule: ExamReviewSchedule): string {
   if (schedule.urgency === 'overdue') {
@@ -90,7 +92,8 @@ export function ExamGraphView({
   const [dimensions, setDimensions] = useState({ width: 960, height: 640 });
   const [scale, setScale] = useState(INITIAL_ZOOM);
   const [pan, setPan] = useState({ x: 480, y: 320 });
-  const hasCenteredRef = useRef(false);
+  const previousSize = useRef({ width: 960, height: 640 });
+  const initialSize = useRef(true);
 
   const [controlsOpen, setControlsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -118,6 +121,7 @@ export function ExamGraphView({
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
   const [isPanning, setIsPanning] = useState(false);
 
+  const landscape = dimensions.width > dimensions.height;
   const graph = useMemo(
     () =>
       buildExamGalaxyGraph(items, {
@@ -125,8 +129,9 @@ export function ExamGraphView({
         bookKey,
         bookTitle,
         selectedId,
+        landscape,
       }),
-    [bookKey, bookTitle, items, mode, selectedId],
+    [bookKey, bookTitle, items, mode, selectedId, landscape],
   );
 
   const nodeById = useMemo(
@@ -302,10 +307,20 @@ export function ExamGraphView({
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         setDimensions({ width: rect.width, height: rect.height });
-        if (!hasCenteredRef.current) {
-          hasCenteredRef.current = true;
-          setPan({ x: rect.width / 2, y: rect.height / 2 });
+        if (initialSize.current) {
+          setScale(
+            Math.min(
+              INITIAL_ZOOM,
+              Math.max(0.45, rect.width / 840),
+              Math.max(0.45, rect.height / 620),
+            ),
+          );
+          initialSize.current = false;
         }
+        const dx = (rect.width - previousSize.current.width) / 2;
+        const dy = (rect.height - previousSize.current.height) / 2;
+        setPan((p) => ({ x: p.x + dx, y: p.y + dy }));
+        previousSize.current = { width: rect.width, height: rect.height };
       }
     };
     update();
@@ -427,7 +442,7 @@ export function ExamGraphView({
       body.vx = 0;
       body.vy = 0;
     }
-    canvasRef.current?.setPointerCapture(event.pointerId);
+    event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const handleCanvasPointerMove = (
@@ -484,7 +499,7 @@ export function ExamGraphView({
       }
     }
 
-    if (action.kind === 'node' && !action.moved) {
+    if (event.type === 'pointerup' && action.kind === 'node' && !action.moved) {
       const node = nodeById.get(action.nodeId);
       if (!node) return;
       if (node.kind === 'planet' && node.exam) {
@@ -553,14 +568,14 @@ export function ExamGraphView({
   }, [graph.nodes, physicsConfig.linkDistanceScale]);
 
   const sunRadius = Math.round(34 * nodeSizeScale);
-  const clusterFontSize = Math.max(
-    9.5,
-    Math.min(13.5, 11.2 / Math.pow(scale, 0.28)),
-  );
-  const planetFontSize = Math.max(
-    8.5,
-    Math.min(11.5, 9.8 / Math.pow(scale, 0.28)),
-  );
+  const labels = placeExamLabels(graph.nodes, livePositions, visibleNodeIds, {
+    scale,
+    size: nodeSizeScale,
+    hovered: activeHoveredId,
+    fade: labelFadeThreshold,
+    spotlight: spotlightIds,
+    matches: filteredNodeIds,
+  });
   const dueCount = items.filter(({ schedule }) =>
     ['overdue', 'today'].includes(schedule.urgency),
   ).length;
@@ -802,8 +817,7 @@ export function ExamGraphView({
               if (node.kind !== 'cluster') return null;
               const clipId = clusterCoverClipIds.get(node.id);
               if (!clipId) return null;
-              const r =
-                Math.min(20, 11.5 + node.examCount * 0.75) * nodeSizeScale;
+              const r = examNodeRadius(node, nodeSizeScale);
               return (
                 <clipPath key={`clip-def-${clipId}`} id={clipId}>
                   <circle cx="0" cy="0" r={r} />
@@ -908,31 +922,12 @@ export function ExamGraphView({
                 (Boolean(filteredNodeIds) && !isMatch);
               const isFocus = isPlanet && node.isFocus;
               const isEmphasized = isFocus || (isPlanet && node.isHighlighted);
-              const displayRadius = isSun
-                ? sunRadius
-                : isCluster
-                  ? Math.min(20, 11.5 + node.examCount * 0.75) * nodeSizeScale
-                  : (node.isFocus ? 9.2 : node.isHighlighted ? 7.8 : 6.4) *
-                    nodeSizeScale;
+              const displayRadius = examNodeRadius(node, nodeSizeScale);
               const clusterCover = isCluster
                 ? clusterCovers.get(node.id)
                 : undefined;
 
-              const t1 = labelFadeThreshold * 0.55;
-              const t2 = labelFadeThreshold;
-              const forceShowLabel =
-                isHoveredSelf ||
-                isSpotlightNeighbor ||
-                isFocus ||
-                node.isHighlighted ||
-                (Boolean(filteredNodeIds) && isMatch);
-              let planetLabelOpacity = 0;
-              if (forceShowLabel) planetLabelOpacity = 1;
-              else if (scale >= t2) planetLabelOpacity = 0.88;
-              else if (scale > t1) {
-                planetLabelOpacity = ((scale - t1) / (t2 - t1)) * 0.85;
-              }
-
+              const label = labels.get(node.id);
               return (
                 <g
                   key={node.id}
@@ -1064,37 +1059,25 @@ export function ExamGraphView({
                     />
                   )}
 
-                  {isSun ? (
+                  {label && (
                     <text
-                      y={displayRadius + 16}
+                      x={label.x}
+                      y={label.y}
                       textAnchor="middle"
-                      className="galaxy-sun-title"
+                      className={
+                        isSun
+                          ? 'galaxy-sun-title'
+                          : isCluster
+                            ? 'galaxy-node-label is-cluster-label'
+                            : 'galaxy-node-label is-planet-label'
+                      }
+                      style={{
+                        fontSize: label.size + 'px',
+                        opacity: label.opacity,
+                      }}
                     >
-                      {truncateLabel(node.label, 18)}
+                      {label.text}
                     </text>
-                  ) : isCluster ? (
-                    <text
-                      y={displayRadius + clusterFontSize + 4}
-                      textAnchor="middle"
-                      className="galaxy-node-label is-cluster-label"
-                      style={{ fontSize: `${clusterFontSize}px` }}
-                    >
-                      {truncateLabel(node.label, 14)} ({node.examCount})
-                    </text>
-                  ) : (
-                    planetLabelOpacity > 0 && (
-                      <text
-                        y={displayRadius + planetFontSize + 3}
-                        textAnchor="middle"
-                        className="galaxy-node-label is-planet-label"
-                        style={{
-                          fontSize: `${planetFontSize}px`,
-                          opacity: planetLabelOpacity,
-                        }}
-                      >
-                        {truncateLabel(node.label, scale >= 0.88 ? 20 : 12)}
-                      </text>
-                    )
                   )}
                 </g>
               );

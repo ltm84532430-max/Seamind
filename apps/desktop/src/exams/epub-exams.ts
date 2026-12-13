@@ -41,6 +41,7 @@ export interface EpubExamGrade {
 export interface EpubExamAttempt {
   completedAt: number;
   answers: Record<string, EpubExamAnswer>;
+  answeredAt?: Record<string, number>;
   selfReviews: Record<string, EpubExamSelfReview>;
   grades?: Record<string, EpubExamGrade>;
 }
@@ -62,6 +63,7 @@ export interface EpubExam {
   submittedAt: number | null;
   questions: EpubExamQuestion[];
   answers: Record<string, EpubExamAnswer>;
+  answeredAt?: Record<string, number>;
   selfReviews: Record<string, EpubExamSelfReview>;
   grades?: Record<string, EpubExamGrade>;
   attempts: EpubExamAttempt[];
@@ -77,6 +79,8 @@ export interface EpubExamSummary {
   status: EpubExamStatus;
   sourceSectionIndex?: number;
   difficulty?: EpubExamDifficulty;
+  answeredCount?: number;
+  activity?: { at: number | null; count: number; estimated: boolean }[];
   attemptsCount?: number;
   masteredCount?: number;
   partialCount?: number;

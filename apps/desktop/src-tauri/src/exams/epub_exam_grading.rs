@@ -99,7 +99,7 @@ pub async fn grade_epub_exam_subjective(
     base_url: String,
     model: String,
 ) -> Result<HashMap<String, ExamGrade>, String> {
-    let targets = {
+    let (targets, submitted_at) = {
         let _guard = store_lock()?;
         let store = read_book_store(&app, &book_key)?;
         let exam = store
@@ -110,9 +110,10 @@ pub async fn grade_epub_exam_subjective(
         if exam.status != EpubExamStatus::Submitted {
             return Err("请先交卷。".into());
         }
-        exam.questions.iter().filter(|question| matches!(question.question_type, EpubExamQuestionType::Comprehensive | EpubExamQuestionType::Engineering | EpubExamQuestionType::ShortAnswer))
+        let targets = exam.questions.iter().filter(|question| !exam.grades.contains_key(&question.id) && matches!(question.question_type, EpubExamQuestionType::Comprehensive | EpubExamQuestionType::Engineering | EpubExamQuestionType::ShortAnswer))
             .map(|question| serde_json::json!({"id":question.id,"prompt":question.prompt,"rubric":question.rubric,"reference":question.answer,"maximum":question.points.max(8),"response":exam.answers.get(&question.id)}))
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        (targets, exam.submitted_at)
     };
     if targets.is_empty() {
         return Ok(HashMap::new());
@@ -160,9 +161,10 @@ pub async fn grade_epub_exam_subjective(
         .iter_mut()
         .find(|exam| exam.id == exam_id)
         .ok_or("找不到试卷。")?;
-    if exam.status != EpubExamStatus::Submitted {
+    if exam.status != EpubExamStatus::Submitted || exam.submitted_at != submitted_at {
         return Err("试卷状态已变化。".into());
     }
+    grades.retain(|id, _| !exam.grades.contains_key(id));
     for (id, grade) in &grades {
         exam.grades.insert(id.clone(), grade.clone());
     }

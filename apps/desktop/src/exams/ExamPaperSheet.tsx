@@ -6,19 +6,11 @@ import type {
   EpubExamQuestionType,
   EpubExamSelfReview,
 } from './epub-exams';
-import {
-  choiceTexts,
-  composeExamPaper,
-  type ExamPaper,
-  type ExamPaperItem,
-} from './exam-paper';
-import EpubExamQuestion, {
-  type ExamCodeResult,
-  isOptionExpected,
-} from './EpubExamQuestion';
-import { isAnswerFilled } from './useExamSession';
+import { composeExamPaper, type ExamPaper } from './exam-paper';
+import EpubExamQuestion, { type ExamCodeResult } from './EpubExamQuestion';
+import { isAnswerFilled, isQuestionFlagged } from './exam-flow';
 
-type PaperFilterMode = 'all' | 'unanswered' | 'flagged';
+export type PaperFilterMode = 'all' | 'unanswered' | 'flagged';
 
 const SHORT_SECTION_LABEL: Record<EpubExamQuestionType, string> = {
   singleChoice: '单选',
@@ -30,49 +22,8 @@ const SHORT_SECTION_LABEL: Record<EpubExamQuestionType, string> = {
   cProgramming: '编程',
 };
 
-function isObjectiveWrong(
-  item: ExamPaperItem,
-  answer: EpubExamAnswer | undefined,
-): boolean {
-  const { question, choiceKeys } = item;
-  if (
-    question.type !== 'singleChoice' &&
-    question.type !== 'multipleChoice' &&
-    question.type !== 'trueFalse'
-  ) {
-    return false;
-  }
-  const options = choiceTexts(question);
-  if (options.length === 0) return false;
-  const expectedSet = new Set(
-    options.filter((opt, idx) =>
-      isOptionExpected(opt, choiceKeys[idx] ?? null, question.answer),
-    ),
-  );
-  if (expectedSet.size === 0) return false;
-  if (question.type === 'multipleChoice') {
-    const selected = Array.isArray(answer) ? answer : [];
-    return (
-      selected.length !== expectedSet.size ||
-      selected.some((val) => !expectedSet.has(val))
-    );
-  }
-  return typeof answer !== 'string' || !expectedSet.has(answer);
-}
-
-function isQuestionFlagged(
-  item: ExamPaperItem,
-  answer: EpubExamAnswer | undefined,
-  review: EpubExamSelfReview | undefined,
-  grade: EpubExamGrade | undefined,
-): boolean {
-  if (review === 'review' || review === 'partial') return true;
-  if (grade && grade.maximum > 0 && grade.earned < grade.maximum) return true;
-  if (review !== 'mastered' && isObjectiveWrong(item, answer)) return true;
-  return false;
-}
-
 interface Props {
+  intro?: import('react').ReactNode;
   exam: EpubExam;
   paper?: ExamPaper;
   answers: Record<string, EpubExamAnswer>;
@@ -91,11 +42,15 @@ interface Props {
   wideWidth?: boolean;
   whiteSurface?: boolean;
   scrollLockNonce?: number;
+  filter?: PaperFilterMode;
+  onFilter?: (mode: PaperFilterMode) => void;
+  onZoomQuestion?: (id: string) => void;
 }
 
 export function ExamPaperSheet({
   exam,
   paper: providedPaper,
+  intro,
   answers,
   submitted,
   busy,
@@ -112,8 +67,13 @@ export function ExamPaperSheet({
   wideWidth = false,
   whiteSurface = false,
   scrollLockNonce = 0,
+  filter,
+  onFilter,
+  onZoomQuestion,
 }: Props) {
-  const [filterMode, setFilterMode] = useState<PaperFilterMode>('all');
+  const [localFilter, setLocalFilter] = useState<PaperFilterMode>('all');
+  const filterMode = filter ?? localFilter;
+  const setFilterMode = onFilter ?? setLocalFilter;
   const [reviewExpandSignal, setReviewExpandSignal] = useState({
     open: false,
     version: 0,
@@ -126,7 +86,7 @@ export function ExamPaperSheet({
   onFocusRef.current = onFocus;
 
   useEffect(() => {
-    setFilterMode('all');
+    setLocalFilter('all');
     setReviewExpandSignal({ open: false, version: 0 });
   }, [exam.id]);
 
@@ -134,7 +94,7 @@ export function ExamPaperSheet({
     if (!submitted && filterMode === 'flagged') {
       setFilterMode('all');
     }
-  }, [filterMode, submitted]);
+  }, [filterMode, submitted, setFilterMode]);
 
   useEffect(() => {
     if (scrollLockNonce > 0) {
@@ -150,12 +110,6 @@ export function ExamPaperSheet({
         scopeLabel: exam.scope?.label || exam.sourceSectionLabel,
       }),
     [exam, providedPaper],
-  );
-
-  const indexById = useMemo(
-    () =>
-      new Map(exam.questions.map((question, index) => [question.id, index])),
-    [exam.questions],
   );
 
   const activeSectionType = useMemo(() => {
@@ -207,6 +161,8 @@ export function ExamPaperSheet({
         items: section.items.filter((item) => {
           const qId = item.question.id;
           if (filterMode === 'unanswered') {
+            // Keep the question being edited mounted until the user leaves it.
+            if (qId === focusId && !submitted) return true;
             return !isAnswerFilled(answers[qId]);
           }
           return isQuestionFlagged(
@@ -218,7 +174,15 @@ export function ExamPaperSheet({
         }),
       }))
       .filter((section) => section.items.length > 0);
-  }, [answers, filterMode, grades, paper.sections, reviews]);
+  }, [
+    answers,
+    filterMode,
+    grades,
+    paper.sections,
+    reviews,
+    focusId,
+    submitted,
+  ]);
 
   useEffect(() => {
     const root = scrollContainerRef.current;
@@ -236,6 +200,13 @@ export function ExamPaperSheet({
       rafId = 0;
       if (Date.now() < scrollLockUntilRef.current) return;
       if (visibleIds.size === 0) return;
+      if (
+        root.contains(document.activeElement) &&
+        document.activeElement?.matches(
+          'textarea:focus, input[type=number]:focus',
+        )
+      )
+        return;
       const rootRect = root.getBoundingClientRect();
       const anchorY = rootRect.top + 88;
       let bestId = '';
@@ -306,8 +277,8 @@ export function ExamPaperSheet({
     const firstId = section.items[0]?.question.id;
     if (firstId) onFocus?.(firstId);
     requestAnimationFrame(() => {
-      document
-        .getElementById(`exam-section-${sectionType}`)
+      scrollContainerRef.current
+        ?.querySelector(`#exam-section-${sectionType}`)
         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   };
@@ -317,6 +288,7 @@ export function ExamPaperSheet({
       ref={scrollContainerRef}
       className={`exam-paper-scroll${whiteSurface ? ' is-white-paper' : ''}`}
     >
+      {intro}
       {paper.sections.length > 0 && (
         <nav className="exam-paper-sticky-bar" aria-label="试卷导览与筛选">
           <div className="exam-paper-section-nav">
@@ -356,6 +328,7 @@ export function ExamPaperSheet({
             </button>
             <button
               type="button"
+              disabled={!unansweredCount && filterMode !== 'unanswered'}
               className={`exam-paper-filter-pill${filterMode === 'unanswered' ? ' is-active' : ''}`}
               onClick={() => setFilterMode('unanswered')}
             >
@@ -407,9 +380,8 @@ export function ExamPaperSheet({
               <td>
                 <header className="exam-paper-masthead">
                   <div className="exam-paper-masthead-main">
-                    <p>试卷</p>
-                    <h1>《{paper.bookTitle}》</h1>
-                    <p>{paper.scopeLabel || '未命名范围'}</p>
+                    <p>{paper.bookTitle}</p>
+                    <h1>{paper.scopeLabel || '未命名范围'}</h1>
                   </div>
                   <p className="exam-paper-masthead-meta">
                     <span>满分 {paper.totalPoints} 分</span>
@@ -452,11 +424,9 @@ export function ExamPaperSheet({
                             <EpubExamQuestion
                               variant="paper"
                               question={item.question}
-                              index={
-                                indexById.get(item.question.id) ??
-                                item.number - 1
-                              }
+                              index={item.number - 1}
                               sectionNumber={item.number}
+                              onZoomQuestion={onZoomQuestion}
                               showItemPoints={item.showPoints}
                               choiceLayout={item.choiceLayout}
                               choiceKeys={item.choiceKeys}
@@ -470,7 +440,9 @@ export function ExamPaperSheet({
                               review={reviews[item.question.id]}
                               grade={grades[item.question.id]}
                               codeResult={codeResults[item.question.id]}
-                              codeBusy={codeBusyId === item.question.id}
+                              codeBusy={
+                                !!codeBusyId && codeBusyId === item.question.id
+                              }
                               showPrompt
                               showAnswer
                               onAnswer={(value) =>

@@ -623,6 +623,21 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
     closePlayer,
   ]);
 
+  // A "waiting" event can be followed by "playing" without another "play".
+  // Neither event should reclaim focus from a different source.
+  const syncBufferingStatus = (status: 'playing' | 'buffering') => {
+    const current = articleRef.current;
+    if (
+      current &&
+      audioRef.current &&
+      !audioRef.current.paused &&
+      media.getActiveSource() === 'podcast' &&
+      media.getMetaOf('podcast')?.id === current.id
+    ) {
+      media.updateMeta('podcast', { status });
+    }
+  };
+
   const handleTimeUpdate = () => {
     const el = audioRef.current;
     if (!el) return;
@@ -760,11 +775,8 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
             media.updateMeta('podcast', { status: 'playing' });
           }
         }}
-        onWaiting={() => {
-          if (articleRef.current && media.getActiveSource() === 'podcast') {
-            media.updateMeta('podcast', { status: 'buffering' });
-          }
-        }}
+        onPlaying={() => syncBufferingStatus('playing')}
+        onWaiting={() => syncBufferingStatus('buffering')}
         onError={() => {
           setIsPlaying(false);
           if (

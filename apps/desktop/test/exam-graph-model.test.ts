@@ -3,6 +3,7 @@ import {
   buildExamGalaxyGraph,
   EXAM_ROOT_ID,
   layoutExamGraph,
+  placeExamLabels,
 } from '../src/exams/exam-graph-model';
 import type { EpubExamSummary } from '../src/exams/epub-exams';
 import type { ExamReviewSchedule } from '../src/exams/review-schedule';
@@ -39,8 +40,7 @@ function makeSchedule(
     daysUntil: urgency === 'overdue' ? -2 : urgency === 'today' ? 0 : 4,
     intervalDays: 3,
     completedRounds: 1,
-    accuracy: 0.7,
-    needReviewCount: urgency === 'overdue' ? 2 : 0,
+    quality: 0.7,
   };
 }
 
@@ -136,4 +136,42 @@ describe('buildExamGalaxyGraph', () => {
     expect(focused).toHaveLength(1);
     expect(focused[0]?.id).toBe('e1');
   });
+});
+
+it('keeps the angle of each orbit and places visible labels without overlap', () => {
+  const items = Array.from({ length: 8 }, (_, i) => ({
+    exam: makeSummary('e' + i, i ? 'book' : 'other', 'C Primer Plus', i),
+    schedule: makeSchedule('overdue'),
+  }));
+  const { nodes } = buildExamGalaxyGraph(items, {
+    mode: 'library',
+    landscape: true,
+    selectedId: 'e2',
+  });
+  const planets = nodes.filter(
+    (n) => n.kind === 'planet' && n.bookKey === 'book',
+  );
+  expect(new Set(planets.map((n) => n.orbitAngle)).size).toBe(7);
+  const visible = new Set(nodes.map((n) => n.id));
+  const config = {
+    scale: 0.86,
+    size: 1,
+    fade: 0.55,
+    hovered: null,
+    spotlight: null,
+    matches: null,
+  };
+  const labels = placeExamLabels(nodes, {}, visible, config);
+  expect(labels.has('e2')).toBe(true);
+  expect(labels.size).toBeGreaterThan(6);
+  const positions = Object.fromEntries(
+    planets.map((n) => [n.id, { x: 190, y: 140 }]),
+  );
+  const crowded = placeExamLabels(nodes, positions, visible, config);
+  expect(crowded.has('e2')).toBe(true);
+  expect(crowded.size).toBeLessThan(labels.size);
+  visible.delete('e2');
+  expect(placeExamLabels(nodes, positions, visible, config).has('e2')).toBe(
+    false,
+  );
 });

@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import type {
   EpubExamAnswer,
   EpubExamGrade,
@@ -10,6 +10,9 @@ import {
   choiceTexts,
   type ExamChoiceLayout,
 } from './exam-paper';
+import { pointsOf } from './exam-paper';
+import { isOptionExpected } from './exam-flow';
+export { isOptionExpected } from './exam-flow';
 import { ExamRichText } from './ExamRichText';
 
 export interface ExamCodeResult {
@@ -52,6 +55,7 @@ interface Props {
   choiceKeys?: Array<string | null>;
   answerLines?: number;
   focused?: boolean;
+  onZoomQuestion?: (id: string) => void;
   onFocus?: (id: string) => void;
   reviewExpandSignal?: { open: boolean; version: number };
 }
@@ -66,24 +70,6 @@ function typeLabel(type: EpubExamQuestion['type']) {
     engineering: '工程应用题',
     cProgramming: 'C 编程题',
   }[type];
-}
-
-export function isOptionExpected(
-  option: string,
-  choiceKey: string | null,
-  expected: EpubExamAnswer | undefined,
-): boolean {
-  if (expected === undefined) return false;
-  const targets = (Array.isArray(expected) ? expected : [expected])
-    .map((item) => String(item).trim())
-    .filter(Boolean);
-  const optNorm = option.trim();
-  const keyUpper = choiceKey?.toUpperCase() ?? '';
-  return targets.some((target) => {
-    if (target === optNorm) return true;
-    if (keyUpper && target.toUpperCase() === keyUpper) return true;
-    return false;
-  });
 }
 
 function applyCodeEditorKeyDown(
@@ -162,8 +148,10 @@ function applyCodeEditorKeyDown(
 export default function EpubExamQuestion(props: Props) {
   const leafRef = useRef<HTMLElement>(null);
   const { question, answer, submitted, busy, grade } = props;
+  const fieldId = useId();
   const isPaper = props.variant === 'paper';
   const [paperReviewOpen, setPaperReviewOpen] = useState(false);
+  const [scoreError, setScoreError] = useState('');
   const lastExpandVersionRef = useRef(-1);
 
   useEffect(() => {
@@ -192,7 +180,9 @@ export default function EpubExamQuestion(props: Props) {
     typeof answer === 'string'
       ? answer
       : question.type === 'cProgramming'
-        ? (question.codeSpec?.starterCode ?? '')
+        ? submitted
+          ? ''
+          : (question.codeSpec?.starterCode ?? '')
         : '';
 
   const renderReviewContent = () => (
@@ -238,24 +228,41 @@ export default function EpubExamQuestion(props: Props) {
             {grade.maximum}
           </strong>
           <p>{grade.feedback}</p>
-          {['shortAnswer', 'comprehensive', 'engineering'].includes(
-            question.type,
-          ) && (
-            <label>
-              人工调整{' '}
-              <input
-                type="number"
-                min="0"
-                max={grade.maximum}
-                step="0.5"
-                value={grade.earned}
-                onChange={(event) =>
-                  props.onOverride(Number(event.target.value))
-                }
-              />
-            </label>
-          )}
         </div>
+      )}
+      {!grade && isSubjective && <p>待评阅</p>}
+      {isSubjective && question.type !== 'cProgramming' && (
+        <label className="exam-override">
+          {grade ? '人工调整' : '人工评分'}
+          <input
+            type="number"
+            key={grade?.earned ?? 'empty'}
+            disabled={busy}
+            min="0"
+            max={grade?.maximum ?? pointsOf(question)}
+            step="0.5"
+            defaultValue={grade?.earned ?? ''}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur();
+            }}
+            onBlur={(event) => {
+              const field = event.currentTarget;
+              const value = field.valueAsNumber;
+              const ceiling = grade?.maximum ?? pointsOf(question);
+              const edited = field.value !== field.defaultValue;
+              field.value = field.defaultValue;
+              if (!edited) return;
+              if (!Number.isFinite(value) || value < 0 || value > ceiling) {
+                setScoreError(`请输入 0 到 ${ceiling} 之间的分数`);
+                return;
+              }
+              setScoreError('');
+              if (value !== grade?.earned) props.onOverride(value);
+            }}
+          />{' '}
+          / {grade?.maximum ?? pointsOf(question)} 分{' '}
+          {scoreError && <span role="alert">{scoreError}</span>}
+        </label>
       )}
       <div className="epub-exam-review-segmented">
         <span className="epub-exam-review-label">掌握度：</span>
@@ -270,6 +277,7 @@ export default function EpubExamQuestion(props: Props) {
             key={value}
             type="button"
             className={`epub-exam-seg-btn is-${value}${props.review === value ? ' is-active' : ''}`}
+            aria-pressed={props.review === value}
             onClick={() => props.onReview(value)}
             disabled={busy}
           >
@@ -284,21 +292,40 @@ export default function EpubExamQuestion(props: Props) {
     <article
       ref={leafRef}
       className={`${isPaper ? 'exam-paper-item' : 'epub-exam-leaf'}${isPaper && props.focused ? ' is-focused' : ''}`}
-      id={`exam-question-${question.id}`}
+      id={props.showPrompt ? `exam-question-${fieldId}` : undefined}
       data-question-id={question.id}
-      onClick={
-        isPaper && props.onFocus
-          ? () => props.onFocus?.(question.id)
-          : undefined
-      }
+      onClick={props.onFocus ? () => props.onFocus?.(question.id) : undefined}
       onFocusCapture={
-        isPaper && props.onFocus
-          ? () => props.onFocus?.(question.id)
-          : undefined
+        props.onFocus ? () => props.onFocus?.(question.id) : undefined
       }
     >
       {props.showPrompt && (
         <>
+          {props.onZoomQuestion && (
+            <button
+              type="button"
+              className="exam-zoom-one"
+              aria-label={`聚焦第 ${props.index + 1} 题`}
+              title="聚焦此题 · F"
+              onClick={(event) => {
+                event.stopPropagation();
+                props.onZoomQuestion?.(question.id);
+              }}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                width="15"
+                height="15"
+                stroke="currentColor"
+                fill="none"
+                strokeWidth="1.4"
+                aria-hidden="true"
+              >
+                <path d="M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4" />
+                <circle cx="8" cy="8" r="2" />
+              </svg>
+            </button>
+          )}
           {isPaper ? (
             <h3 className="exam-paper-prompt">
               <span className="exam-paper-number">
@@ -306,7 +333,7 @@ export default function EpubExamQuestion(props: Props) {
               </span>
               {props.showItemPoints && (
                 <span className="exam-paper-points">
-                  （{question.points || 2}分）
+                  （{pointsOf(question)}分）
                 </span>
               )}
               <ExamRichText text={question.prompt} />
@@ -323,7 +350,7 @@ export default function EpubExamQuestion(props: Props) {
                   </span>
                 </div>
                 <span className="epub-exam-q-points">
-                  {question.points || 2} 分
+                  {pointsOf(question)} 分
                 </span>
               </header>
               <h2 className="epub-exam-leaf-prompt">
@@ -331,7 +358,7 @@ export default function EpubExamQuestion(props: Props) {
               </h2>
             </>
           )}
-          {!!question.sourceRefs?.length && !isPaper && (
+          {!!question.sourceRefs?.length && (!isPaper || submitted) && (
             <div className="epub-exam-leaf-sources">
               来源：{question.sourceRefs.map((ref) => ref.label).join(' · ')}
             </div>
@@ -367,7 +394,7 @@ export default function EpubExamQuestion(props: Props) {
                 </span>
               </div>
               <span className="epub-exam-q-points">
-                {question.points || 2} 分
+                {pointsOf(question)} 分
               </span>
             </header>
           )}
@@ -375,19 +402,19 @@ export default function EpubExamQuestion(props: Props) {
             <>
               <label
                 className="epub-exam-answer-label"
-                htmlFor={`exam-answer-${question.id}`}
+                htmlFor={`exam-answer-${fieldId}`}
               >
                 <span>
                   {question.type === 'cProgramming' ? 'C11 源代码' : '你的作答'}
                 </span>
-                {isUntouchedStarter && (
+                {isUntouchedStarter && !submitted && (
                   <span className="epub-exam-code-untouched-hint">
                     当前为起始模板（修改后计为已作答）
                   </span>
                 )}
               </label>
               <textarea
-                id={`exam-answer-${question.id}`}
+                id={`exam-answer-${fieldId}`}
                 className={
                   question.type === 'cProgramming'
                     ? 'epub-exam-code-editor'
@@ -397,7 +424,9 @@ export default function EpubExamQuestion(props: Props) {
                 }
                 style={
                   isPaper && question.type !== 'cProgramming'
-                    ? { minHeight: (props.answerLines || 4) * 28 }
+                    ? {
+                        minHeight: Math.max(160, (props.answerLines || 4) * 30),
+                      }
                     : undefined
                 }
                 spellCheck={question.type !== 'cProgramming'}
@@ -430,13 +459,7 @@ export default function EpubExamQuestion(props: Props) {
                     type="button"
                     className="epub-exam-code-run"
                     onClick={props.onRunCode}
-                    disabled={
-                      props.codeBusy ||
-                      busy ||
-                      !String(
-                        answer ?? question.codeSpec?.starterCode ?? '',
-                      ).trim()
-                    }
+                    disabled={props.codeBusy || busy || !codeValue.trim()}
                   >
                     {props.codeBusy
                       ? '正在编译与测试…'
@@ -510,7 +533,7 @@ export default function EpubExamQuestion(props: Props) {
                           ? 'checkbox'
                           : 'radio'
                       }
-                      name={`exam-${question.id}`}
+                      name={`exam-${fieldId}`}
                       checked={selected}
                       disabled={submitted || busy}
                       onChange={() => {
@@ -545,6 +568,11 @@ export default function EpubExamQuestion(props: Props) {
                 );
               })}
             </div>
+          )}
+          {question.type === 'multipleChoice' && (
+            <small className="exam-chosen-count" aria-live="polite">
+              多选 · 已选 {Array.isArray(answer) ? answer.length : 0} 项
+            </small>
           )}
           {submitted && !isPaper && renderReviewContent()}
           {submitted && isPaper && (

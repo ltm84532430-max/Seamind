@@ -96,6 +96,7 @@ export interface BuildExamGalaxyOptions {
   bookKey?: string;
   bookTitle?: string;
   selectedId?: string | null;
+  landscape?: boolean;
 }
 
 export const EXAM_ROOT_ID = 'sun-root';
@@ -143,11 +144,11 @@ function placeInFan(
   baseRadius: number,
   radialStep: number,
 ): { x: number; y: number } {
-  const perRing = Math.max(6, Math.min(12, Math.ceil(count / 2)));
+  const perRing = Math.max(8, Math.min(12, Math.ceil(count / 2)));
   const ring = Math.floor(idx / perRing);
   const slot = idx % perRing;
   const inRing = Math.min(perRing, count - ring * perRing);
-  const span = Math.min(Math.PI * 1.15, Math.max(0.45, inRing * 0.34));
+  const span = Math.min(Math.PI * 1.12, Math.max(0.65, inRing * 0.46));
   const offsetAngle = inRing <= 1 ? 0 : (slot / (inRing - 1) - 0.5) * span;
   const angle = baseAngle + offsetAngle;
   const radius = baseRadius + ring * radialStep;
@@ -304,7 +305,8 @@ export function buildExamGalaxyGraph(
     const orbit = clusterOrbitRadius(cIdx, totalClusters);
     clusterOrbits.add(orbit);
     const angle =
-      -Math.PI / 2 + (cIdx / Math.max(1, totalClusters)) * Math.PI * 2;
+      (options.landscape && totalClusters <= 2 ? Math.PI : -Math.PI / 2) +
+      (cIdx / Math.max(1, totalClusters)) * Math.PI * 2;
     const cx = Math.cos(angle) * orbit;
     const cy = Math.sin(angle) * orbit;
 
@@ -350,7 +352,15 @@ export function buildExamGalaxyGraph(
     );
 
     sortedExams.forEach((item, eIdx) => {
-      const pos = placeInFan(cx, cy, angle, eIdx, sortedExams.length, 86, 40);
+      const pos = placeInFan(
+        cx,
+        cy,
+        angle,
+        eIdx,
+        sortedExams.length,
+        Math.min(140, 94 + sortedExams.length * 6),
+        58,
+      );
       const color = URGENCY_COLOR[item.schedule.urgency];
       const title =
         item.exam.sourceSectionLabel || item.exam.bookTitle || '未命名试卷';
@@ -364,8 +374,8 @@ export function buildExamGalaxyGraph(
         parentId: group.id,
         x: pos.x,
         y: pos.y,
-        orbitRadius: 86,
-        orbitAngle: angle,
+        orbitRadius: Math.hypot(pos.x - cx, pos.y - cy),
+        orbitAngle: Math.atan2(pos.y - cy, pos.x - cx),
         radius: planetRadiusOf(item.exam),
         label: title,
         shortCode: `第${(item.exam.sourceSectionIndex ?? eIdx) + 1}章 · ${item.exam.questionCount}题`,
@@ -415,3 +425,112 @@ export function buildExamGalaxyGraph(
 }
 
 export { truncateLabel };
+
+// Reserve both nodes and labels. Coordinates are relative to the transformed SVG group.
+export function placeExamLabels(
+  nodes: readonly ExamGalaxyStarNode[],
+  positions: Record<string, { x: number; y: number }>,
+  visible: Set<string>,
+  options: {
+    scale: number;
+    size: number;
+    hovered: string | null;
+    fade: number;
+    spotlight: Set<string> | null;
+    matches: Set<string> | null;
+  },
+) {
+  const { scale, size, hovered, fade, spotlight, matches } = options;
+  const entries = nodes
+    .filter((n) => visible.has(n.id))
+    .map((node) => {
+      const { x, y } = positions[node.id] ?? node;
+      const planet = node.kind === 'planet',
+        sun = node.kind === 'sun';
+      const radius = examNodeRadius(node, size);
+      const priority =
+        node.id === hovered
+          ? 6
+          : node.isFocus
+            ? 5
+            : sun
+              ? 4
+              : !planet
+                ? 3
+                : spotlight?.has(node.id) || matches?.has(node.id)
+                  ? 2
+                  : node.isHighlighted
+                    ? 1
+                    : 0;
+      return { node, x, y, priority, radius };
+    });
+  const labels = new Map<
+    string,
+    { x: number; y: number; text: string; size: number; opacity: number }
+  >();
+  const boxes = entries.map(({ x, y, radius }) => ({
+    x,
+    y,
+    w: radius + 2,
+    h: radius + 2,
+  }));
+  for (const { node, x, y, priority, radius } of entries.sort(
+    (a, b) => b.priority - a.priority,
+  )) {
+    const planet = node.kind === 'planet';
+    const opacity =
+      priority > 0
+        ? 1
+        : Math.min(0.92, (scale - fade * 0.6) / Math.max(0.01, fade * 0.4));
+    if (opacity <= 0) continue;
+    const font = planet
+      ? Math.min(16, Math.max(10, 12 / scale))
+      : Math.min(18, Math.max(12, 14 / scale));
+    const text = planet
+      ? truncateLabel(node.label, scale >= 1 ? 20 : 13)
+      : node.kind === 'sun'
+        ? truncateLabel(node.label, 18)
+        : truncateLabel(node.label, 14) + ' (' + node.examCount + ')';
+    const w =
+      4 +
+      Array.from(text).reduce(
+        (v, c) => v + ((c.charCodeAt(0) > 255 ? 1.06 : 0.64) * font) / 2,
+        0,
+      );
+    const h = font * 0.65 + 2;
+    const dy = radius + h + 5,
+      dx = radius + w + 5;
+    const offsets = [
+      [0, dy],
+      [0, -dy],
+      [dx, 0],
+      [-dx, 0],
+    ];
+    const offset = offsets.find(
+      ([ox, oy]) =>
+        !boxes.some(
+          (b) =>
+            Math.abs(b.x - x - ox) < b.w + w &&
+            Math.abs(b.y - y - oy) < b.h + h,
+        ),
+    );
+    if (!offset) continue;
+    const [ox, oy] = offset;
+    boxes.push({ x: x + ox, y: y + oy, w, h });
+    labels.set(node.id, {
+      x: ox,
+      y: oy + font * 0.34,
+      text,
+      size: font,
+      opacity,
+    });
+  }
+  return labels;
+}
+
+export function examNodeRadius(node: ExamGalaxyStarNode, scale: number) {
+  if (node.kind === 'sun') return Math.round(34 * scale);
+  if (node.kind === 'cluster')
+    return Math.min(20, 11.5 + node.examCount * 0.75) * scale;
+  return (node.isFocus ? 9.2 : node.isHighlighted ? 7.8 : 6.4) * scale;
+}

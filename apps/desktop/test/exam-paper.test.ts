@@ -19,7 +19,7 @@ function question(
 }
 
 describe('exam paper composition', () => {
-  it('groups questions into standard sections and restarts numbering', () => {
+  it('groups questions into standard sections with continuous numbering', () => {
     const paper = composeExamPaper(
       [
         question({
@@ -61,7 +61,11 @@ describe('exam paper composition', () => {
       '二',
       '三',
     ]);
-    expect(paper.sections[0].items.map((item) => item.number)).toEqual([1, 2]);
+    expect(
+      paper.sections.flatMap((section) =>
+        section.items.map((item) => item.number),
+      ),
+    ).toEqual([1, 2, 3, 4]);
     expect(paper.sections[0].instruction).toBe(
       '本大题共 2 小题，每小题 2 分，共 4 分。',
     );

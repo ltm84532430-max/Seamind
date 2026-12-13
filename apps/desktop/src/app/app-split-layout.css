@@ -1,22 +1,26 @@
 /* Legacy square-corner lock for workspaces pending tactile redesign.
-   Excludes `.app-shell` itself and redesigned tactile/institutional surfaces (`.ebook-workspace-stage`, `.agent-workspace-stage`, `.lab-workspace-stage`). */
+   Excludes the app shell, media toolbar and redesigned workspaces. */
 .app-shell
   > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
-    .lab-workspace-stage
+    .lab-workspace-stage,
+    .slim-utility-bar
   ),
 .app-shell
   > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
-    .lab-workspace-stage
+    .lab-workspace-stage,
+    .slim-utility-bar
   )
   *,
 .app-shell
   > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
-    .lab-workspace-stage
+    .lab-workspace-stage,
+    .slim-utility-bar
   )
   *::before,
 .app-shell
   > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
-    .lab-workspace-stage
+    .lab-workspace-stage,
+    .slim-utility-bar
   )
   *::after {
   border-radius: 0 !important;

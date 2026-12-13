@@ -1393,9 +1393,9 @@
 /* 订阅工作区统一使用细滚动条：静置时隐去滑块，悬停或键盘聚焦时淡入。 */
 .feed-workspace-stage,
 .feed-dialog-overlay {
-  --feed-scrollbar-rest: color-mix(in srgb, var(--muted) 18%, transparent);
-  --feed-scrollbar-hover: color-mix(in srgb, var(--muted) 46%, transparent);
-  --feed-scrollbar-active: color-mix(in srgb, var(--muted) 64%, transparent);
+  --feed-scrollbar-rest: var(--scrollbar-slider);
+  --feed-scrollbar-hover: var(--scrollbar-slider-hover);
+  --feed-scrollbar-active: var(--scrollbar-slider-active);
   --feed-scrollbar-thumb: transparent;
 }
 
@@ -1434,8 +1434,9 @@
 .feed-workspace-stage *::-webkit-scrollbar,
 .feed-dialog-overlay::-webkit-scrollbar,
 .feed-dialog-overlay *::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 10px;
+  height: 10px;
+  background: transparent;
 }
 
 .feed-workspace-stage::-webkit-scrollbar-track,
@@ -1464,8 +1465,8 @@
 .feed-dialog-overlay *::-webkit-scrollbar-thumb {
   min-width: 28px;
   min-height: 28px;
-  border: 1px solid transparent;
-  background-clip: padding-box;
+  border: 0;
+  border-radius: 0;
   background: var(--feed-scrollbar-thumb, transparent);
   transition: background-color 180ms ease;
 }

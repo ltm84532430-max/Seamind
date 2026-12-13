@@ -24,6 +24,7 @@ import {
   extractMarkdownCodeFences,
   findSourcePathForLine,
   markdownForMindmap,
+  markdownForMindmapPreview,
 } from '../src/mindmap/commands';
 import {
   computeCodeBlockResultKey,
@@ -82,6 +83,38 @@ function findSourceByLabel(
 ) {
   return [...sources.entries()].find(([, src]) => src.label === label);
 }
+
+describe('mindmap Markdown preview', () => {
+  it('hides node metadata in headings, list items and standalone lines without shifting code', () => {
+    const body = [
+      '',
+      '# 数据获取 <!-- seamind:id=e7a8b27a-c047-48ae-a5da-3d2c2eaf83eb -->',
+      '## 天勤量化 <!-- seamind:epub-href=ch1.xhtml --> <!-- seamind:id=chapter -->',
+      '- 数据 <!-- seamind:id=item -->',
+      '<!-- seamind:id=code -->',
+      '```md',
+      '# 示例 <!-- seamind:id=literal -->',
+      '```',
+    ].join('\r\n');
+    const source = '---\r\ntitle: 测试\r\n---' + body;
+    const preview = markdownForMindmapPreview(source);
+    expect(preview.indexOf('```md')).toBe(body.indexOf('```md'));
+    expect(preview.split('\r\n').map((line) => line.trimEnd())).toEqual([
+      '',
+      '# 数据获取',
+      '## 天勤量化',
+      '- 数据',
+      '',
+      '```md',
+      '# 示例 <!-- seamind:id=literal -->',
+      '```',
+    ]);
+    const html = transformer.md.render(preview);
+    expect(html).toContain('数据获取</h1>');
+    expect(html).not.toContain('e7a8b27a');
+    expect(html).toContain('seamind:id=literal');
+  });
+});
 
 describe('mindmap view state after insertion', () => {
   const markdown = [

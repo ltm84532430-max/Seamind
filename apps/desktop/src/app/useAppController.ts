@@ -12,6 +12,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -200,6 +201,7 @@ import {
   getMarkdownNodeNote,
   markdownBody,
   markdownForMindmap,
+  markdownForMindmapPreview,
   normalizeMindmapText,
   type MarkdownNodeSource,
 } from '../mindmap/commands';
@@ -1017,13 +1019,11 @@ export function useAppController() {
     galaxyChapterMarkdownByPath,
   ]);
 
+  useLayoutEffect(() => {
+    media.setWorkspace(activeWorkspace, effectiveSecondaryWorkspace);
+  }, [media, activeWorkspace, effectiveSecondaryWorkspace]);
+
   useEffect(() => {
-    const mediaWorkspace: ActiveWorkspace = isWorkspaceVisible('player')
-      ? 'player'
-      : isWorkspaceVisible('feed')
-        ? 'feed'
-        : activeWorkspace;
-    media.setWorkspace(mediaWorkspace);
     if (isWorkspaceVisible('player')) markOpened('player');
     if (isWorkspaceVisible('feed')) markOpened('feed');
     if (isWorkspaceVisible('browser')) markOpened('browser');
@@ -1035,13 +1035,7 @@ export function useAppController() {
     if (isWorkspaceVisible('terminal')) markOpened('terminal');
     if (isWorkspaceVisible('tasks')) markOpened('tasks');
     if (isWorkspaceVisible('literature')) markOpened('literature');
-  }, [
-    media,
-    activeWorkspace,
-    effectiveSecondaryWorkspace,
-    isWorkspaceVisible,
-    markOpened,
-  ]);
+  }, [isWorkspaceVisible, markOpened]);
 
   useEffect(() => {
     if (
@@ -1269,7 +1263,8 @@ export function useAppController() {
     return sanitizeNode({ content: rendered, children: [] }).content;
   }, [nodeNoteDialog?.markdown, transformer]);
   const markdownPreviewSource = useMemo(
-    () => normalizeKatexDelimiters(markdownBody(editorDraft.markdown)),
+    () =>
+      normalizeKatexDelimiters(markdownForMindmapPreview(editorDraft.markdown)),
     [editorDraft.markdown],
   );
   const markdownPreviewHtml = useMemo(() => {
@@ -1330,7 +1325,9 @@ export function useAppController() {
       return '<p>此版本没有 Markdown 内容。</p>';
     const rendered = renderMarkdownToHtml(
       transformer.md,
-      normalizeKatexDelimiters(markdownBody(historyPreview.markdown)),
+      normalizeKatexDelimiters(
+        markdownForMindmapPreview(historyPreview.markdown),
+      ),
     );
     return sanitizeNode(
       { content: rendered, children: [] },
@@ -7664,9 +7661,10 @@ export function useAppController() {
   const slimBarProps: SlimUtilityBarProps = {
     hasActiveMedia: hasActiveMiniMedia,
     onJumpToMediaSource: (kind) => {
+      const { selectWorkspace } = useWorkspaceStore.getState();
       if (kind === 'video') {
         setPlayerOpened(true);
-        setActiveWorkspace('player');
+        selectWorkspace('player');
         return;
       }
       setFeedOpened(true);
@@ -7677,7 +7675,7 @@ export function useAppController() {
           article: activePodcastArticle,
         });
       }
-      setActiveWorkspace('feed');
+      selectWorkspace('feed');
     },
   };
 

@@ -1,6 +1,6 @@
 import {
   Component,
-  useCallback,
+  useLayoutEffect,
   useEffect,
   useMemo,
   useRef,
@@ -9,7 +9,6 @@ import {
 import type { ErrorInfo, ReactNode } from 'react';
 import type {
   EpubExam,
-  EpubExamAttempt,
   EpubExamAnswer,
   EpubExamSelfReview,
 } from './epub-exams';
@@ -21,11 +20,14 @@ import { ExamBookNavSidebar } from './ExamBookNavSidebar';
 import { ExamAnalyticsSidebar } from './ExamAnalyticsSidebar';
 import {
   getDifficultyLabel,
-  isAnswerFilled,
   normalizeExam,
   useExamSession,
 } from './useExamSession';
+import type { PaperFilterMode } from './ExamPaperSheet';
+import { examReport, isAnswerFilled, resumeId } from './exam-flow';
+import { ExamResult } from './ExamResult';
 import './epub-exam-v2.css';
+import './exam-desk.css';
 
 export { normalizeExam };
 
@@ -35,6 +37,9 @@ export interface EpubExamWorkspaceProps {
   bookKey: string;
   onBack: () => void;
   initialExam?: EpubExam;
+  active?: boolean;
+  onOpenSource?: () => void;
+  onExamChange?: (examId: string) => void;
 }
 
 interface ExamErrorBoundaryProps {
@@ -135,626 +140,598 @@ function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
   const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  return (
+    (tag === 'INPUT' &&
+      !['radio', 'checkbox'].includes((target as HTMLInputElement).type)) ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT'
+  );
 }
 
-function EpubExamWorkspaceInner({
-  provider,
-  examId,
-  bookKey,
-  onBack,
-  initialExam,
-}: EpubExamWorkspaceProps) {
-  const [displayMode, setDisplayMode] = useState<
-    'spread' | 'workspace' | 'paper'
-  >('spread');
-  const [paperFocusId, setPaperFocusId] = useState(
-    () => initialExam?.questions?.[0]?.id ?? '',
-  );
-  const [pageIndex, setPageIndex] = useState(0);
-  const [compactPages, setCompactPages] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [analyticsCollapsed, setAnalyticsCollapsed] = useState(false);
-  const [paperWideWidth, setPaperWideWidth] = useState(false);
-  const [paperWhiteSurface, setPaperWhiteSurface] = useState(false);
-  const [scrollLockNonce, setScrollLockNonce] = useState(0);
+type View = 'paper' | 'spread' | 'workspace';
+type Popup = 'check' | 'history' | 'books' | 'card' | 'help' | null;
+type Session = ReturnType<typeof useExamSession>;
 
-  const stageRef = useRef<HTMLElement>(null);
-  const preZenStateRef = useRef<{
-    sidebar: boolean;
-    analytics: boolean;
-  } | null>(null);
-  const isZenMode = sidebarCollapsed && analyticsCollapsed;
-
-  const toggleZenMode = useCallback(() => {
-    if (sidebarCollapsed && analyticsCollapsed) {
-      const prev = preZenStateRef.current;
-      if (prev && (!prev.sidebar || !prev.analytics)) {
-        setSidebarCollapsed(prev.sidebar);
-        setAnalyticsCollapsed(prev.analytics);
-      } else {
-        setSidebarCollapsed(false);
-        setAnalyticsCollapsed(false);
-      }
-      preZenStateRef.current = null;
-      return;
-    }
-    preZenStateRef.current = {
-      sidebar: sidebarCollapsed,
-      analytics: analyticsCollapsed,
-    };
-    setSidebarCollapsed(true);
-    setAnalyticsCollapsed(true);
-  }, [analyticsCollapsed, sidebarCollapsed]);
-
+function ExamDialog({
+  children,
+  close,
+  title,
+  side,
+}: {
+  children: ReactNode;
+  close: () => void;
+  title: string;
+  side?: 'start' | 'end';
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const el = stageRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const update = () => {
-      const width = el.clientWidth;
-      if (width > 0) setCompactPages(width < 980);
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
+    const el = dialog.current;
+    el?.showModal();
+    return () => el?.close();
   }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className={`exam-dialog ${side ? 'is-' + side : ''}`}
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
+      <div className="exam-dialog-content">{children}</div>
+    </dialog>
+  );
+}
 
-  const handleExamReset = useCallback((nextExam: EpubExam | null) => {
-    setPageIndex(0);
-    setPaperFocusId(nextExam?.questions?.[0]?.id ?? '');
-  }, []);
+function EpubExamWorkspaceInner(props: EpubExamWorkspaceProps) {
+  const session = useExamSession(props);
+  const { exam, loading, error, retryLoad, goBack } = session;
+  useEffect(() => {
+    if (exam && !loading) props.onExamChange?.(exam.id);
+  }, [exam, loading, props.onExamChange]);
+  if (loading || !exam || !exam.questions.length)
+    return (
+      <div className="epub-exam-workspace-shell exam-desk">
+        <div className="exam-fallback" role="status">
+          {loading ? (
+            '正在载入试卷…'
+          ) : (
+            <>
+              <p>{error || '这份试卷暂时没有题目。'}</p>
+              <button onClick={() => void goBack()}>返回试卷</button>
+              <button onClick={retryLoad}>重新载入</button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  return (
+    <ExamDesk
+      key={`${exam.id}-${exam.attempts.length}-${exam.status}`}
+      exam={exam}
+      session={session}
+      active={props.active ?? true}
+      onOpenSource={props.onOpenSource}
+    />
+  );
+}
 
-  const session = useExamSession({
-    provider,
-    examId,
-    bookKey,
-    initialExam,
-    onBack,
-    onExamReset: handleExamReset,
-  });
-
+function ExamDesk({
+  exam,
+  session,
+  active,
+  onOpenSource,
+}: {
+  exam: EpubExam;
+  session: Session;
+  active: boolean;
+  onOpenSource?: () => void;
+}) {
   const {
-    activeExamId,
-    exam,
+    answers,
+    grades,
+    selfReviews,
     sortedBookExams,
     bookStats,
-    answers,
-    selfReviews,
-    grades,
-    codeResults,
-    codeBusyId,
-    gradingBusy,
-    loading,
-    busy,
-    error,
     saveState,
+    busy,
+    codeBusyId,
+    codeResults,
+    navigationBusy,
+    gradingBusy,
+    gradingError,
+    codeError,
+    error,
     editAnswer,
     editReview,
     runCode,
-    gradeSubjective,
     overrideGrade,
+    gradeSubjective,
     submitExam,
     restartExam,
     deleteExam,
     switchExam,
     goBack,
+    retrySave,
   } = session;
-
-  const pageStep = displayMode === 'spread' && !compactPages ? 2 : 1;
-
-  const handleSetDisplayMode = useCallback(
-    (nextMode: 'spread' | 'workspace' | 'paper') => {
-      setDisplayMode(nextMode);
-      if (
-        nextMode === 'paper' &&
-        typeof window !== 'undefined' &&
-        window.innerWidth < 1380
-      ) {
-        setSidebarCollapsed(true);
-      }
-      if (nextMode === 'spread' && !compactPages) {
-        setPageIndex((prev) => Math.floor(prev / 2) * 2);
-      }
-    },
-    [compactPages],
-  );
-
-  const displayModeRef = useRef(displayMode);
-  displayModeRef.current = displayMode;
-  useEffect(() => {
-    const markExamPrint = () => {
-      if (displayModeRef.current === 'paper') {
-        document.documentElement.dataset.printExam = 'paper';
-      }
-    };
-    const clearExamPrint = () => {
-      delete document.documentElement.dataset.printExam;
-    };
-    window.addEventListener('beforeprint', markExamPrint);
-    window.addEventListener('afterprint', clearExamPrint);
-    return () => {
-      window.removeEventListener('beforeprint', markExamPrint);
-      window.removeEventListener('afterprint', clearExamPrint);
-      delete document.documentElement.dataset.printExam;
-    };
-  }, []);
-
-  const printPaper = () => {
-    document.documentElement.dataset.printExam = 'paper';
-    try {
-      window.print();
-    } catch {
-      delete document.documentElement.dataset.printExam;
-    }
-  };
-
+  const submitted = exam.status === 'submitted';
+  const attempt = exam.attempts.length + 1;
   const paper = useMemo(
     () =>
-      exam
-        ? composeExamPaper(exam.questions, {
-            bookTitle: exam.bookTitle,
-            scopeLabel: exam.scope?.label || exam.sourceSectionLabel,
-          })
-        : null,
+      composeExamPaper(exam.questions, {
+        bookTitle: exam.bookTitle,
+        scopeLabel: exam.sourceSectionLabel || exam.scope?.label || '',
+      }),
     [exam],
   );
-
-  const resetLeafScrolls = useCallback(() => {
-    const reset = () => {
-      stageRef.current
-        ?.querySelectorAll<HTMLElement>('.epub-exam-leaf')
-        .forEach((leaf) => {
-          leaf.scrollTop = 0;
-        });
-    };
-    reset();
-    requestAnimationFrame(reset);
-  }, []);
-
-  const focusPaperQuestion = useCallback(
-    (questionId: string) => {
-      const index =
-        exam?.questions.findIndex((item) => item.id === questionId) ?? -1;
-      if (index < 0) return;
-      setPaperFocusId(questionId);
-      setPageIndex(pageStep === 2 ? Math.floor(index / 2) * 2 : index);
-    },
-    [exam?.questions, pageStep],
+  const items = useMemo(() => paper.sections.flatMap((s) => s.items), [paper]);
+  const ids = useMemo(() => items.map((item) => item.question.id), [items]);
+  const positionKey = `seamind.exam.position:${exam.bookKey}:${exam.id}:${attempt}`;
+  const [current, setCurrent] = useState(() =>
+    submitted
+      ? ids[0]
+      : resumeId(
+          items,
+          answers,
+          typeof window === 'undefined'
+            ? null
+            : window.localStorage.getItem(positionKey),
+        ),
   );
-
-  const orderedPaperIds = useMemo(
-    () =>
-      paper
-        ? paper.sections.flatMap((sec) =>
-            sec.items.map((item) => item.question.id),
-          )
-        : (exam?.questions.map((item) => item.id) ?? []),
-    [exam?.questions, paper],
+  const [view, setView] = useState<View>('paper');
+  const [filter, setFilter] = useState<PaperFilterMode>('all');
+  const [wide, setWide] = useState(false);
+  const [white, setWhite] = useState(false);
+  const [popup, setPopup] = useState<Popup>(null);
+  const [hiddenCard, setHiddenCard] = useState(false);
+  const [width, setWidth] = useState(1200);
+  const [focus, setFocus] = useState<{
+    id: string;
+    scroll: number;
+    queue?: string[];
+  } | null>(null);
+  const [jump, setJump] = useState(() =>
+    !submitted && current !== ids[0] ? 1 : 0,
   );
-
-  const scrollToQuestion = useCallback(
-    (questionId: string) => {
-      const index =
-        exam?.questions.findIndex((item) => item.id === questionId) ?? -1;
-      if (index < 0) return;
-      focusPaperQuestion(questionId);
-      if (displayMode === 'paper') {
-        setScrollLockNonce((n) => n + 1);
-        document.getElementById(`exam-question-${questionId}`)?.scrollIntoView({
-          behavior: 'smooth',
-          block: 'center',
-        });
-        return;
-      }
-      resetLeafScrolls();
-    },
-    [displayMode, exam?.questions, focusPaperQuestion, resetLeafScrolls],
+  const desk = useRef<HTMLDivElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const toolbar = useRef<HTMLElement>(null);
+  const restoring = useRef<number | null>(null);
+  const cardOpen = !focus && width >= 900 && !hiddenCard;
+  const pageSize =
+    view === 'spread' && !focus && width - (cardOpen ? 244 : 0) >= 980 ? 2 : 1;
+  const index = Math.max(0, ids.indexOf(current));
+  const first = index - (index % pageSize);
+  const remaining = ids.filter((id) => !isAnswerFilled(answers[id]));
+  const report = useMemo(
+    () => examReport(items, answers, grades, selfReviews),
+    [items, answers, grades, selfReviews],
   );
-
-  const jumpNextUnanswered = useCallback(() => {
-    if (!exam) return;
-    const orderedQuestions =
-      displayMode === 'paper' && paper
-        ? paper.sections.flatMap((sec) =>
-            sec.items.map((item) => item.question),
-          )
-        : exam.questions;
-    if (orderedQuestions.length === 0) return;
-    const currentId =
-      displayMode === 'paper'
-        ? paperFocusId
-        : (exam.questions[pageIndex]?.id ?? '');
-    const startIdx = Math.max(
-      0,
-      orderedQuestions.findIndex((q) => q.id === currentId),
+  const navigation = focus?.queue ?? ids;
+  const position = navigation.indexOf(current);
+  const close = () => setPopup(null);
+  const paperScroller = () =>
+    main.current?.querySelector<HTMLElement>(
+      '.exam-paper-host:not([hidden]) .exam-paper-scroll',
     );
-    for (let offset = 1; offset <= orderedQuestions.length; offset += 1) {
-      const candidate =
-        orderedQuestions[(startIdx + offset) % orderedQuestions.length];
-      if (!isAnswerFilled(answers[candidate.id])) {
-        scrollToQuestion(candidate.id);
-        return;
-      }
-    }
-  }, [
-    answers,
-    displayMode,
-    exam,
-    pageIndex,
-    paper,
-    paperFocusId,
-    scrollToQuestion,
-  ]);
-
-  // Keyboard shortcuts outside inputs: ArrowLeft / ArrowRight & 1-4 / A-D
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!exam || loading || busy) return;
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (isEditableTarget(event.target)) return;
-
-      const questions = exam.questions;
-      if (questions.length === 0) return;
-
-      if (event.key === 'f' || event.key === 'F') {
-        event.preventDefault();
-        toggleZenMode();
-        return;
-      }
-
-      if (
-        displayMode === 'paper' &&
-        (event.key === 'j' ||
-          event.key === 'J' ||
-          event.key === 'k' ||
-          event.key === 'K')
-      ) {
-        if (orderedPaperIds.length === 0) return;
-        event.preventDefault();
-        const delta = event.key === 'j' || event.key === 'J' ? 1 : -1;
-        const currentIdx = orderedPaperIds.indexOf(paperFocusId);
-        const baseIdx = currentIdx === -1 ? 0 : currentIdx;
-        const nextIdx = Math.max(
-          0,
-          Math.min(orderedPaperIds.length - 1, baseIdx + delta),
-        );
-        const nextId = orderedPaperIds[nextIdx];
-        if (nextId) {
-          focusPaperQuestion(nextId);
-          setScrollLockNonce((n) => n + 1);
-          document.getElementById(`exam-question-${nextId}`)?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'nearest',
-          });
-        }
-        return;
-      }
-
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        if (displayMode === 'paper') return;
-        event.preventDefault();
-        const delta = event.key === 'ArrowRight' ? pageStep : -pageStep;
-        setPageIndex((prev) =>
-          Math.max(0, Math.min(questions.length - 1, prev + delta)),
-        );
-        resetLeafScrolls();
-        return;
-      }
-
-      if (exam.status === 'submitted') return;
-
-      let optionIdx = -1;
-      if (['1', '2', '3', '4'].includes(event.key)) {
-        optionIdx = Number(event.key) - 1;
-      } else {
-        const upper = event.key.toUpperCase();
-        if (['A', 'B', 'C', 'D'].includes(upper)) {
-          optionIdx = upper.charCodeAt(0) - 65;
-        }
-      }
-      if (optionIdx < 0) return;
-
-      const targetQuestion =
-        displayMode === 'paper'
-          ? questions.find((q) => q.id === paperFocusId)
-          : questions[pageIndex];
-      if (!targetQuestion) return;
-      if (
-        !['singleChoice', 'multipleChoice', 'trueFalse'].includes(
-          targetQuestion.type,
-        )
-      ) {
-        return;
-      }
-      const choices = choiceTexts(targetQuestion);
-      const option = choices[optionIdx];
-      if (!option) return;
-
-      event.preventDefault();
-      if (targetQuestion.type === 'multipleChoice') {
-        const current = Array.isArray(answers[targetQuestion.id])
-          ? (answers[targetQuestion.id] as string[])
-          : [];
-        editAnswer(
-          targetQuestion.id,
-          current.includes(option)
-            ? current.filter((v) => v !== option)
-            : [...current, option],
-        );
-      } else {
-        editAnswer(targetQuestion.id, option);
-      }
+  const closeMenus = () =>
+    toolbar.current
+      ?.querySelectorAll('details[open]')
+      .forEach((menu) => menu.removeAttribute('open'));
+  const jumpTo = (id: string) => {
+    if (!id) return;
+    close();
+    if (focus?.queue && !focus.queue.includes(id))
+      setFocus({ ...focus, queue: undefined });
+    if (!focus && filter !== 'all') setFilter('all');
+    setCurrent(id);
+    setJump((n) => n + 1);
+  };
+  const advance = (direction: number) =>
+    jumpTo(navigation[position + direction]);
+  const nextEmpty = () => {
+    const pending = submitted ? report.unreviewed : remaining;
+    const target = pending.find((id) => ids.indexOf(id) > index) ?? pending[0];
+    if (target) jumpTo(target);
+  };
+  const zoom = (id: string, queue?: string[]) => {
+    setFocus({
+      id: current,
+      scroll:
+        paperScroller()?.scrollTop ??
+        main.current?.querySelector('.epub-exam-leaf')?.scrollTop ??
+        0,
+      queue,
+    });
+    setCurrent(id);
+    setJump((n) => n + 1);
+  };
+  const unzoom = () => {
+    if (!focus) return;
+    restoring.current = focus.scroll;
+    setCurrent(focus.id);
+    setFocus(null);
+    setJump((n) => n + 1);
+  };
+  const chooseView = (mode: View) => {
+    setView(mode);
+    setFilter('all');
+    closeMenus();
+    setJump((n) => n + 1);
+  };
+  const showResults = () => {
+    closeMenus();
+    setFocus(null);
+    setView('paper');
+    setFilter('all');
+    restoring.current = 0;
+    setCurrent(ids[0]);
+    setJump((n) => n + 1);
+  };
+  useLayoutEffect(() => {
+    const el = desk.current;
+    if (!el) return;
+    const measure = () => {
+      if (el.clientWidth) setWidth(el.clientWidth);
     };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    answers,
-    busy,
-    displayMode,
-    editAnswer,
-    exam,
-    focusPaperQuestion,
-    loading,
-    orderedPaperIds,
-    pageIndex,
-    pageStep,
-    paperFocusId,
-    resetLeafScrolls,
-    toggleZenMode,
-  ]);
-
-  const attemptsList = exam?.attempts ?? [];
-  const attemptsCount = attemptsList.length;
-  const questionsList = exam?.questions ?? [];
-  const answeredCount = questionsList.filter((q) =>
-    isAnswerFilled(answers[q.id]),
-  ).length;
-  const examSubmitted = exam?.status === 'submitted';
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!submitted) window.localStorage.setItem(positionKey, current);
+  }, [submitted, positionKey, current]);
+  const lastJump = useRef(0);
+  useLayoutEffect(() => {
+    const el = main.current;
+    const scroller = paperScroller();
+    const navigating = lastJump.current !== jump;
+    lastJump.current = jump;
+    // On resize keep the same question in view, but leave an overview at the top alone.
+    if (!navigating && !scroller?.scrollTop) return;
+    if (desk.current?.clientWidth && desk.current.clientWidth !== width) {
+      lastJump.current = -1;
+      return;
+    }
+    const offset = restoring.current;
+    restoring.current = null;
+    if (scroller) {
+      if (offset !== null) {
+        scroller.scrollTop = offset;
+        return;
+      }
+      const target = Array.from(
+        scroller.querySelectorAll<HTMLElement>('.exam-paper-item'),
+      ).find((el) => el.dataset.questionId === current);
+      if (!target) return;
+      const top = scroller.getBoundingClientRect().top;
+      const sticky =
+        scroller
+          .querySelector('.exam-paper-sticky-bar')
+          ?.getBoundingClientRect().height ?? 0;
+      scroller.scrollTop +=
+        target.getBoundingClientRect().top - top - sticky - 22;
+    } else {
+      el?.querySelectorAll<HTMLElement>('.epub-exam-leaf').forEach((leaf) => {
+        leaf.scrollTop = offset ?? 0;
+      });
+    }
+    // A change to current alone is also produced by manual scrolling.
+  }, [jump, width, hiddenCard, wide]);
+  useEffect(() => {
+    if (!active) return;
+    const outside = (event: Event) => {
+      if (
+        event.target instanceof Node &&
+        !toolbar.current?.contains(event.target)
+      )
+        closeMenus();
+    };
+    const key = (event: KeyboardEvent) => {
+      if (
+        popup ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        desk.current?.offsetWidth === 0
+      )
+        return;
+      if (event.key === 'Escape') {
+        if (toolbar.current?.querySelector('details[open]')) closeMenus();
+        else if (focus) {
+          event.preventDefault();
+          unzoom();
+        }
+        return;
+      }
+      if (
+        isEditableTarget(event.target) ||
+        toolbar.current?.querySelector('details[open]')
+      )
+        return;
+      const pressed = event.key.toLowerCase();
+      if (pressed === 'f') {
+        event.preventDefault();
+        if (focus) unzoom();
+        else zoom(current);
+        return;
+      }
+      if (pressed === 'j' || pressed === 'k') {
+        event.preventDefault();
+        advance(pressed === 'j' ? 1 : -1);
+        return;
+      }
+      if (['arrowleft', 'arrowright'].includes(pressed)) {
+        event.preventDefault();
+        if (pageSize === 2)
+          jumpTo(ids[first + (pressed === 'arrowright' ? 2 : -2)]);
+        else advance(pressed === 'arrowright' ? 1 : -1);
+        return;
+      }
+      if (submitted || busy || event.repeat || !/^([1-4]|[a-d])$/.test(pressed))
+        return;
+      const question = items[index].question;
+      const option =
+        choiceTexts(question)[
+          'abcd'.includes(pressed)
+            ? 'abcd'.indexOf(pressed)
+            : Number(pressed) - 1
+        ];
+      if (!option) return;
+      event.preventDefault();
+      const value = answers[current];
+      if (question.type === 'multipleChoice') {
+        const list = Array.isArray(value) ? value : [];
+        editAnswer(
+          current,
+          list.includes(option)
+            ? list.filter((v) => v !== option)
+            : [...list, option],
+        );
+      } else editAnswer(current, option);
+    };
+    const before = () => {
+      if (view === 'paper' && !focus)
+        document.documentElement.dataset.printExam = 'paper';
+    };
+    const after = () => {
+      delete document.documentElement.dataset.printExam;
+    };
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    document.addEventListener('pointerdown', outside);
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('beforeprint', before);
+      window.removeEventListener('afterprint', after);
+      document.removeEventListener('pointerdown', outside);
+      window.removeEventListener('keydown', key);
+      after();
+    };
+  });
+  const nav = (
+    <ExamAnalyticsSidebar
+      paper={paper}
+      activeId={current}
+      answers={answers}
+      submitted={submitted}
+      reviews={selfReviews}
+      grades={grades}
+      onPick={jumpTo}
+      onNext={nextEmpty}
+      onClose={() => (popup ? close() : setHiddenCard(true))}
+    />
+  );
+  const toggleCard = () => {
+    if (focus || width < 900) setPopup('card');
+    else setHiddenCard(!hiddenCard);
+  };
+  const renderQuestion = (slot: number, answerOnly = false) => {
+    const item = items[slot];
+    if (!item) return null;
+    const q = item.question;
+    return (
+      <EpubExamQuestion
+        key={q.id + String(answerOnly)}
+        index={slot}
+        question={q}
+        answer={answers[q.id]}
+        review={selfReviews[q.id]}
+        grade={grades[q.id]}
+        busy={busy || session.updatingGrade}
+        submitted={submitted}
+        codeBusy={Boolean(codeBusyId)}
+        codeResult={codeResults[q.id]}
+        showAnswer={!!focus || view === 'spread' || answerOnly}
+        showPrompt={!answerOnly}
+        focused={q.id === current}
+        onFocus={setCurrent}
+        onAnswer={(value) => editAnswer(q.id, value)}
+        onReview={(value) => editReview(q.id, value)}
+        onRunCode={() => void runCode(q.id)}
+        onOverride={(value) => void overrideGrade(q.id, value)}
+      />
+    );
+  };
+  const remainingLabel = remaining.length
+    ? `剩余 ${remaining.length} 题未答`
+    : '全部已答';
+  const toggleMenu = (event: React.SyntheticEvent<HTMLDetailsElement>) => {
+    const el = event.currentTarget;
+    if (el.open)
+      toolbar.current?.querySelectorAll('details[open]').forEach((menu) => {
+        if (menu !== el) menu.removeAttribute('open');
+      });
+  };
 
   return (
     <div
-      className={`epub-exam-workspace-shell${displayMode === 'paper' ? ' is-paper-mode' : ''}${sidebarCollapsed ? ' is-sidebar-collapsed' : ''}${analyticsCollapsed ? ' is-analytics-collapsed' : ''}`}
+      ref={desk}
+      className={`epub-exam-workspace-shell exam-desk${focus ? ' is-zoomed' : ''}${cardOpen ? ' has-card' : ''}`}
     >
-      <ExamBookNavSidebar
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
-        bookTitle={exam?.bookTitle || '当前书籍'}
-        sortedBookExams={sortedBookExams}
-        submittedCount={bookStats.submittedExams}
-        activeExamId={activeExamId}
-        activeExam={exam}
-        selfReviews={selfReviews}
-        busy={busy}
-        onSwitchExam={(id) => void switchExam(id)}
-      />
-
-      <main className="epub-exam-stage" ref={stageRef}>
-        {loading ? (
-          <div className="epub-exam-page-loading">
-            <div className="epub-exam-spinner" />
-            <p role="status">正在加载试卷与自评数据…</p>
-          </div>
-        ) : !exam ? (
-          <div className="epub-exam-page-error">
-            <button
-              type="button"
-              className="epub-exam-back-btn"
-              onClick={onBack}
-            >
-              ← 返回试卷列表
-            </button>
-            <p role="alert">{error || '找不到这份试卷。'}</p>
-          </div>
-        ) : (
-          <div className="epub-exam-stage-inner">
-            <header className="epub-exam-page-header is-office">
-              <button
-                type="button"
-                className="epub-exam-back-btn"
-                onClick={() => void goBack()}
-                disabled={busy}
-                title="保存并返回试卷列表"
-              >
-                ← 返回
-              </button>
-
-              <div className="epub-exam-header-main">
-                <h1>{exam.sourceSectionLabel || '当前试卷'}</h1>
-                <p className="epub-exam-office-line">
-                  {examSubmitted ? '已交卷' : '未交卷'} · {questionsList.length}{' '}
-                  题 · 已答 {answeredCount} · 第 {attemptsCount + 1} 次 ·{' '}
-                  {getDifficultyLabel(exam.difficulty)}
-                </p>
-              </div>
-
-              <div className="epub-exam-header-actions">
-                {exam.status === 'submitted' && (
-                  <button
-                    type="button"
-                    className="epub-exam-action-btn is-primary"
-                    onClick={() => void restartExam()}
-                    disabled={busy}
-                  >
-                    重新作答
+      <header className="exam-tools" ref={toolbar}>
+        <button
+          type="button"
+          onClick={focus ? unzoom : () => void goBack()}
+          disabled={!focus && navigationBusy}
+          className="exam-back"
+        >
+          {focus ? '← 卷面' : '← 试卷'}
+        </button>
+        <div className="exam-breadcrumb">
+          <span>{exam.bookTitle}</span>
+          <strong title={paper.scopeLabel}>
+            {paper.scopeLabel || '当前试卷'}
+          </strong>
+        </div>
+        <small className="exam-round">
+          第 {attempt} 次 · {submitted ? '已交卷' : '未交卷'}
+        </small>
+        <span role="status" className={`exam-save is-${saveState}`}>
+          {saveState === 'saving'
+            ? '保存中…'
+            : saveState === 'failed'
+              ? '保存失败'
+              : saveState === 'saved'
+                ? '已保存'
+                : submitted
+                  ? '已交卷'
+                  : '自动保存'}
+        </span>
+        {submitted && !focus && <button onClick={showResults}>成绩</button>}
+        <button
+          onClick={toggleCard}
+          aria-expanded={cardOpen || popup === 'card'}
+        >
+          答题卡
+        </button>
+        <button
+          type="button"
+          className="exam-focus-toggle"
+          title="聚焦当前题 · F"
+          onClick={focus ? unzoom : () => zoom(current)}
+        >
+          {focus ? '退出聚焦' : '聚焦'}
+        </button>
+        {!focus && (
+          <details onToggle={toggleMenu}>
+            <summary>视图</summary>
+            <div className="exam-menu">
+              {(
+                [
+                  ['paper', '整卷'],
+                  ['spread', '左右翻页'],
+                  ['workspace', '分栏'],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  aria-pressed={view === mode}
+                  onClick={() => chooseView(mode)}
+                >
+                  {label}
+                </button>
+              ))}
+              {view === 'paper' && (
+                <>
+                  <hr />
+                  <button aria-pressed={wide} onClick={() => setWide(!wide)}>
+                    宽幅卷面
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="epub-exam-action-btn is-danger"
-                  onClick={() => void deleteExam()}
-                  disabled={busy}
-                  title="删除本试卷"
-                >
-                  删除试卷
-                </button>
-              </div>
-            </header>
-
-            {error && (
-              <p className="epub-exam-error-banner" role="alert">
-                {error}
-              </p>
-            )}
-
-            <div className="epub-exam-view-toolbar">
-              <div
-                className="epub-exam-view-modes"
-                role="group"
-                aria-label="试卷布局"
-              >
-                <button
-                  type="button"
-                  className={displayMode === 'paper' ? 'is-active' : ''}
-                  onClick={() => handleSetDisplayMode('paper')}
-                >
-                  整卷
-                </button>
-                <button
-                  type="button"
-                  className={displayMode === 'spread' ? 'is-active' : ''}
-                  onClick={() => handleSetDisplayMode('spread')}
-                >
-                  左右翻页
-                </button>
-                <button
-                  type="button"
-                  className={displayMode === 'workspace' ? 'is-active' : ''}
-                  onClick={() => handleSetDisplayMode('workspace')}
-                >
-                  分栏
-                </button>
-              </div>
-              {displayMode === 'paper' ? (
-                <div className="epub-exam-paper-tools">
-                  <button
-                    type="button"
-                    className={paperWideWidth ? 'is-active' : ''}
-                    onClick={() => setPaperWideWidth((v) => !v)}
-                    title="切换标准 (800px) / 宽幅 (1020px) 试卷宽度"
-                  >
-                    {paperWideWidth ? '宽幅纸面' : '标准纸宽'}
-                  </button>
-                  <button
-                    type="button"
-                    className={paperWhiteSurface ? 'is-active' : ''}
-                    onClick={() => setPaperWhiteSurface((v) => !v)}
-                    title="在深色主题下切换真实白纸底色"
-                  >
+                  <button aria-pressed={white} onClick={() => setWhite(!white)}>
                     仿真白纸
                   </button>
                   <button
-                    type="button"
-                    className={isZenMode ? 'is-active' : ''}
-                    onClick={toggleZenMode}
-                    title="专注做卷（快捷键 F，一键收起/恢复两侧栏）"
-                  >
-                    {isZenMode ? '退出专注' : '专注做卷'}
-                  </button>
-                  <button
-                    type="button"
-                    className="epub-exam-action-btn"
-                    onClick={printPaper}
+                    onClick={() => {
+                      closeMenus();
+                      window.print();
+                    }}
                   >
                     打印 / 导出 PDF
                   </button>
-                </div>
-              ) : (
-                <div className="epub-exam-paper-tools">
-                  <button
-                    type="button"
-                    className={isZenMode ? 'is-active' : ''}
-                    onClick={toggleZenMode}
-                    title="专注做卷（快捷键 F，一键收起/恢复两侧栏）"
-                  >
-                    {isZenMode ? '退出专注' : '专注做卷'}
-                  </button>
-                  <nav className="epub-exam-page-nav" aria-label="试卷翻页">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPageIndex((index) => Math.max(0, index - pageStep));
-                        resetLeafScrolls();
-                      }}
-                      disabled={pageIndex === 0}
-                    >
-                      上一页
-                    </button>
-                    <span>
-                      {Math.min(pageIndex + 1, questionsList.length)}
-                      {pageStep === 2 && pageIndex + 1 < questionsList.length
-                        ? `–${pageIndex + 2}`
-                        : ''}{' '}
-                      / {questionsList.length}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPageIndex((index) =>
-                          Math.min(questionsList.length - 1, index + pageStep),
-                        );
-                        resetLeafScrolls();
-                      }}
-                      disabled={pageIndex + pageStep >= questionsList.length}
-                    >
-                      下一页
-                    </button>
-                  </nav>
-                </div>
+                </>
               )}
             </div>
-
-            {examSubmitted && attemptsCount > 0 && (
-              <details className="epub-exam-attempt-accordion">
-                <summary>
-                  <span>历史作答 ({attemptsCount} 次)</span>
-                  <span className="epub-exam-accordion-arrow">▼</span>
-                </summary>
-                <div className="epub-exam-attempt-list">
-                  {attemptsList.map((attempt: EpubExamAttempt, attIdx) => (
-                    <section
-                      className="epub-exam-attempt-card"
-                      key={`${attempt.completedAt}-${attIdx}`}
-                    >
-                      <h3>
-                        第 {attIdx + 1} 次 ·{' '}
-                        {formatEpubExamDate(attempt.completedAt)}
-                      </h3>
-                      <ol>
-                        {questionsList.map((question, qIdx) => (
-                          <li key={question.id}>
-                            <strong>
-                              {qIdx + 1}. {question.prompt}
-                            </strong>
-                            <p>
-                              我的答案：
-                              {formatExamAnswer(
-                                attempt?.answers?.[question.id],
-                              )}
-                            </p>
-                            <p>
-                              自评：
-                              {formatSelfReview(
-                                attempt?.selfReviews?.[question.id],
-                              )}
-                            </p>
-                          </li>
-                        ))}
-                      </ol>
-                    </section>
-                  ))}
-                </div>
-              </details>
+          </details>
+        )}
+        <details onToggle={toggleMenu}>
+          <summary aria-label="更多操作">···</summary>
+          <div className="exam-menu" onClick={closeMenus}>
+            <button onClick={() => setPopup('books')}>本书试卷</button>
+            {onOpenSource && (
+              <button
+                disabled={navigationBusy}
+                onClick={() => void session.openSource(onOpenSource)}
+              >
+                对照原文
+              </button>
             )}
-
-            {displayMode === 'paper' ? (
+            <button
+              onClick={() => setPopup('history')}
+              disabled={attempt === 1}
+            >
+              历史作答 ({attempt - 1})
+            </button>
+            <button onClick={() => setPopup('help')}>快捷键与帮助</button>
+            {submitted && (
+              <button
+                disabled={navigationBusy}
+                onClick={() => void restartExam()}
+              >
+                重新作答
+              </button>
+            )}
+            <hr />
+            <button
+              className="exam-remove"
+              disabled={navigationBusy}
+              onClick={() => void deleteExam()}
+            >
+              删除试卷
+            </button>
+          </div>
+        </details>
+      </header>
+      <div className="exam-desk-notices">
+        {error && (
+          <div role="alert">
+            {error}{' '}
+            {saveState === 'failed' && (
+              <button onClick={retrySave}>重试保存</button>
+            )}
+          </div>
+        )}
+        {codeError && <div role="alert">{codeError}</div>}
+        {gradingError && (
+          <div role="alert">
+            {gradingError}{' '}
+            <button
+              disabled={navigationBusy}
+              onClick={() => void gradeSubjective()}
+            >
+              重试评阅
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="exam-reading">
+        <main ref={main} className="exam-writing">
+          {view === 'paper' && (
+            <div className="exam-paper-host" hidden={!!focus}>
               <ExamPaperSheet
                 exam={exam}
-                paper={paper ?? undefined}
+                paper={paper}
                 answers={answers}
-                submitted={examSubmitted}
-                busy={busy}
+                submitted={submitted}
+                busy={busy || session.updatingGrade}
                 reviews={selfReviews}
                 grades={grades}
                 codeResults={codeResults}
@@ -762,156 +739,264 @@ function EpubExamWorkspaceInner({
                 onAnswer={editAnswer}
                 onReview={editReview}
                 onRunCode={(id) => void runCode(id)}
-                onOverride={(id, earned) => void overrideGrade(id, earned)}
-                focusId={paperFocusId}
-                onFocus={focusPaperQuestion}
-                wideWidth={paperWideWidth}
-                whiteSurface={paperWhiteSurface}
-                scrollLockNonce={scrollLockNonce}
+                onOverride={(id, value) => void overrideGrade(id, value)}
+                focusId={current}
+                onFocus={setCurrent}
+                onZoomQuestion={zoom}
+                wideWidth={wide}
+                whiteSurface={white}
+                scrollLockNonce={jump}
+                filter={filter}
+                onFilter={(mode) => {
+                  setFilter(mode);
+                  if (mode === 'all') {
+                    setJump((j) => j + 1);
+                    return;
+                  }
+                  const target =
+                    mode === 'unanswered'
+                      ? remaining[0]
+                      : ids.find(
+                          (id) =>
+                            report.weak.includes(id) ||
+                            report.mistakes.includes(id),
+                        );
+                  if (target) {
+                    setCurrent(target);
+                    setJump((j) => j + 1);
+                  }
+                }}
+                intro={
+                  submitted ? (
+                    <ExamResult
+                      paper={paper}
+                      answers={answers}
+                      reviews={selfReviews}
+                      grades={grades}
+                      report={report}
+                      bookStats={bookStats}
+                      onReview={(queue) => zoom(queue[0], queue)}
+                      onPaper={() => jumpTo(ids[0])}
+                      onHistory={() => setPopup('history')}
+                      attempt={attempt}
+                      grading={busy || gradingBusy}
+                      canRetry={
+                        session.pendingAI && !gradingError && !navigationBusy
+                      }
+                      onRetry={() => void gradeSubjective()}
+                    />
+                  ) : null
+                }
               />
+            </div>
+          )}
+          {(focus || view !== 'paper') && (
+            <div
+              className={`exam-leaves ${!focus && view === 'workspace' ? 'is-split' : pageSize === 2 ? 'is-double' : 'is-solo'}`}
+            >
+              {renderQuestion(first)}
+              {pageSize === 2 && renderQuestion(first + 1)}
+              {!focus && view === 'workspace' && renderQuestion(index, true)}
+            </div>
+          )}
+        </main>
+        {cardOpen && nav}
+      </div>
+      <footer className="exam-controls">
+        <div>
+          <button
+            type="button"
+            disabled={position <= 0}
+            onClick={() => advance(-1)}
+            title="上一题 · K"
+          >
+            ← 上一题
+          </button>
+          <span aria-live="polite">
+            {position + 1} / {navigation.length}
+          </span>
+          <button
+            type="button"
+            disabled={position >= navigation.length - 1}
+            onClick={() => advance(1)}
+            title="下一题 · J"
+          >
+            下一题 →
+          </button>
+        </div>
+        {!submitted ? (
+          <>
+            <button
+              className="exam-remaining"
+              disabled={!remaining.length}
+              onClick={nextEmpty}
+            >
+              {remainingLabel}
+            </button>
+            <button
+              type="button"
+              className="exam-main"
+              onClick={() => setPopup('check')}
+              disabled={navigationBusy}
+            >
+              {busy ? '处理中…' : '检查并交卷'}
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              className="exam-remaining"
+              disabled={!report.mistakes.length}
+              onClick={() => {
+                if (focus) {
+                  setFocus({ ...focus, queue: report.mistakes });
+                  setCurrent(report.mistakes[0]);
+                  setJump((n) => n + 1);
+                } else zoom(report.mistakes[0], report.mistakes);
+              }}
+            >
+              错题 {report.mistakes.length}
+            </button>
+            {focus ? (
+              <button className="exam-main" onClick={showResults}>
+                成绩概览
+              </button>
             ) : (
-              <div
-                className={`epub-exam-book-spread is-${displayMode}${
-                  displayMode === 'spread' &&
-                  (pageStep === 2
-                    ? [pageIndex, pageIndex + 1]
-                    : [pageIndex]
-                  ).filter((idx) => Boolean(questionsList[idx])).length === 1
-                    ? ' is-single-leaf'
-                    : ''
-                }`}
+              <button
+                className="exam-main"
+                disabled={navigationBusy}
+                onClick={() => void restartExam()}
               >
-                {(pageStep === 2 ? [pageIndex, pageIndex + 1] : [pageIndex])
-                  .filter((index) => Boolean(questionsList[index]))
-                  .map((index) => {
-                    const question = questionsList[index];
-                    if (!question) return null;
-                    return (
-                      <EpubExamQuestion
-                        key={question.id}
-                        question={question}
-                        index={index}
-                        answer={answers[question.id]}
-                        submitted={examSubmitted}
-                        busy={busy}
-                        review={selfReviews[question.id]}
-                        grade={grades[question.id]}
-                        codeResult={codeResults[question.id]}
-                        codeBusy={codeBusyId === question.id}
-                        showPrompt
-                        showAnswer={displayMode === 'spread'}
-                        onAnswer={(value) => editAnswer(question.id, value)}
-                        onReview={(value) => editReview(question.id, value)}
-                        onRunCode={() => void runCode(question.id)}
-                        onOverride={(earned) =>
-                          void overrideGrade(question.id, earned)
-                        }
-                      />
-                    );
-                  })}
-                {displayMode === 'workspace' && questionsList[pageIndex] && (
-                  <EpubExamQuestion
-                    key={`work-${questionsList[pageIndex].id}`}
-                    question={questionsList[pageIndex]}
-                    index={pageIndex}
-                    answer={answers[questionsList[pageIndex].id]}
-                    submitted={examSubmitted}
-                    busy={busy}
-                    review={selfReviews[questionsList[pageIndex].id]}
-                    grade={grades[questionsList[pageIndex].id]}
-                    codeResult={codeResults[questionsList[pageIndex].id]}
-                    codeBusy={codeBusyId === questionsList[pageIndex].id}
-                    showPrompt={false}
-                    showAnswer
-                    onAnswer={(value) =>
-                      editAnswer(questionsList[pageIndex].id, value)
-                    }
-                    onReview={(value) =>
-                      editReview(questionsList[pageIndex].id, value)
-                    }
-                    onRunCode={() => void runCode(questionsList[pageIndex].id)}
-                    onOverride={(earned) =>
-                      void overrideGrade(questionsList[pageIndex].id, earned)
-                    }
-                  />
-                )}
-              </div>
+                重新作答
+              </button>
             )}
-
-            {examSubmitted &&
-              questionsList.some(
-                (question) =>
-                  ['comprehensive', 'engineering', 'shortAnswer'].includes(
-                    question.type,
-                  ) && !grades[question.id],
-              ) && (
-                <button
-                  type="button"
-                  className="epub-exam-grade-retry"
-                  onClick={() => void gradeSubjective()}
-                  disabled={gradingBusy}
-                >
-                  {gradingBusy ? '正在 AI 评阅…' : '评阅待完成的主观题'}
-                </button>
-              )}
-
-            <footer className="epub-exam-page-footer">
-              <div className="epub-exam-save-status">
-                <span className={`epub-exam-save-indicator is-${saveState}`} />
-                <span>
-                  {saveState === 'saving'
-                    ? '正在自动保存草稿…'
-                    : saveState === 'saved'
-                      ? '已自动保存到本机'
-                      : '本地自动同步'}
-                </span>
-              </div>
-
-              {exam.status === 'inProgress' && (
-                <button
-                  type="button"
-                  className="epub-exam-submit-btn is-primary"
-                  onClick={() => void submitExam()}
-                  disabled={busy}
-                >
-                  {busy
-                    ? '正在提交…'
-                    : attemptsCount > 0
-                      ? `提交第 ${attemptsCount + 1} 次并查看 AI 答案`
-                      : '提交并查看 AI 答案与解析'}
-                </button>
-              )}
-            </footer>
-          </div>
+          </>
         )}
-      </main>
-
-      <ExamAnalyticsSidebar
-        collapsed={analyticsCollapsed}
-        onToggleCollapse={() => setAnalyticsCollapsed((v) => !v)}
-        displayMode={displayMode}
-        pageIndex={pageIndex}
-        pageStep={pageStep}
-        paperFocusId={paperFocusId}
-        exam={exam}
-        paper={paper}
-        activeExamId={activeExamId}
-        sortedBookExams={sortedBookExams}
-        bookStats={bookStats}
-        answers={answers}
-        selfReviews={selfReviews}
-        grades={grades}
-        busy={busy}
-        onScrollToQuestion={scrollToQuestion}
-        onJumpNextUnanswered={jumpNextUnanswered}
-        onSwitchExam={(id) => void switchExam(id)}
-        onEditReview={editReview}
-        onOverrideGrade={(id, earned) => void overrideGrade(id, earned)}
-      />
+      </footer>
+      {popup && (
+        <ExamDialog
+          close={close}
+          title={
+            {
+              books: '本书试卷',
+              card: '答题卡',
+              check: '交卷检查',
+              history: '历史作答',
+              help: '快捷键与帮助',
+            }[popup]
+          }
+          side={
+            popup === 'books' ? 'start' : popup === 'card' ? 'end' : undefined
+          }
+        >
+          {popup === 'card' && nav}
+          {popup === 'books' && (
+            <ExamBookNavSidebar
+              collapsed={false}
+              onToggleCollapse={close}
+              bookTitle={exam.bookTitle}
+              sortedBookExams={sortedBookExams}
+              submittedCount={bookStats.submittedExams}
+              activeExamId={exam.id}
+              activeExam={exam}
+              selfReviews={selfReviews}
+              busy={navigationBusy}
+              onSwitchExam={(id) => {
+                close();
+                void switchExam(id);
+              }}
+            />
+          )}
+          {popup === 'check' && (
+            <section className="exam-check">
+              <h2>交卷检查</h2>
+              <p>
+                共 {items.length} 题 · 已答 {items.length - remaining.length} 题
+                · {remainingLabel}
+              </p>
+              <div className="exam-missing">
+                {remaining.map((id) => (
+                  <button key={id} onClick={() => jumpTo(id)}>
+                    <b>第 {ids.indexOf(id) + 1} 题</b>
+                    <span>{items[ids.indexOf(id)].question.prompt}</span>
+                    前往作答 →
+                  </button>
+                ))}
+              </div>
+              <p>
+                第 {attempt} 次作答。交卷后将锁定本轮答案。
+                {remaining.length > 0
+                  ? '还有未作答的题目，确认仍要交卷吗？'
+                  : ''}
+              </p>
+              <footer>
+                <button onClick={close}>返回检查</button>
+                <button
+                  className="exam-main"
+                  disabled={navigationBusy}
+                  onClick={() => {
+                    close();
+                    void submitExam();
+                  }}
+                >
+                  确认交卷
+                </button>
+              </footer>
+            </section>
+          )}
+          {popup === 'history' && (
+            <section className="exam-check">
+              <h2>历史作答</h2>
+              {exam.attempts.map((past, idx) => (
+                <details key={idx}>
+                  <summary>
+                    第 {idx + 1} 次 · {formatEpubExamDate(past.completedAt)}
+                  </summary>
+                  {items.map(({ question: q, number }) => (
+                    <div key={q.id}>
+                      <b>
+                        {number}. {q.prompt}
+                      </b>
+                      <p>我的答案 · {formatExamAnswer(past.answers?.[q.id])}</p>
+                      <p>
+                        {formatSelfReview(past.selfReviews?.[q.id])}{' '}
+                        {past.grades?.[q.id] &&
+                          ` · ${past.grades[q.id].earned} / ${past.grades[q.id].maximum} 分`}
+                      </p>
+                    </div>
+                  ))}
+                </details>
+              ))}
+              <footer>
+                <button onClick={close}>关闭</button>
+              </footer>
+            </section>
+          )}
+          {popup === 'help' && (
+            <section className="exam-check">
+              <h2>快捷键与帮助</h2>
+              <p>A–D 或 1–4 选择当前题选项</p>
+              <p>J / K 下一题 / 上一题</p>
+              <p>← / → 翻页</p>
+              <p>F 切换聚焦 Esc 返回卷面</p>
+              <p>
+                主观题支持 $...$ 与 $$...$$ 公式预览。编程题可用 Tab
+                缩进并运行公开样例。
+              </p>
+              <p>
+                {getDifficultyLabel(exam.difficulty)}难度 · {paper.totalPoints}{' '}
+                分
+              </p>
+              <footer>
+                <button onClick={close}>关闭</button>
+              </footer>
+            </section>
+          )}
+        </ExamDialog>
+      )}
     </div>
   );
 }
-
 export function EpubExamWorkspace(props: EpubExamWorkspaceProps) {
   return (
     <ExamErrorBoundary onBack={props.onBack}>

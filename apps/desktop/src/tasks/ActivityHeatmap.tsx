@@ -15,6 +15,7 @@ export default function ActivityHeatmap({
   days,
   label,
   describe,
+  levelForCount = (count) => Math.min(4, count),
   selectedDate,
   today,
   onSelectDate,
@@ -23,6 +24,7 @@ export default function ActivityHeatmap({
   days: readonly DailyHabitStats[];
   label: string;
   describe(day: DailyHabitStats): string;
+  levelForCount?(count: number): number;
   selectedDate?: string | null;
   today?: string;
   onSelectDate(date: string): void;
@@ -92,7 +94,7 @@ export default function ActivityHeatmap({
             return (
               <button
                 type="button"
-                className={`habit-heatmap-cell level-${Math.min(4, day.done)}${day.done === 0 && day.skipped > 0 ? ' is-skipped' : ''}`}
+                className={`habit-heatmap-cell level-${levelForCount(day.done)}${day.done === 0 && day.skipped > 0 ? ' is-skipped' : ''}`}
                 key={day.date}
                 style={{
                   gridColumn: Math.floor(position / 7) + 1,

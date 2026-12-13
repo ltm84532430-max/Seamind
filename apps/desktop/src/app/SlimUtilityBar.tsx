@@ -140,11 +140,14 @@ export function SlimUtilityBar({
         )}
       </div>
 
-      <div className="topbar-media-slot">
+      <div
+        className="topbar-media-slot"
+        data-browser-visible={
+          activeWorkspace === 'browser' || effectiveSecondary === 'browser'
+        }
+      >
         <TopbarMiniPlayer onJumpToSource={onJumpToMediaSource} />
       </div>
-
-      <div className="slim-utility-right" />
     </header>
   );
 }

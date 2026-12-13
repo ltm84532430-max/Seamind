@@ -606,20 +606,45 @@
 .topbar.slim-utility-bar {
   height: 32px;
   min-height: 32px;
-  padding: 0 12px;
-  display: flex;
+  padding: 0 10px;
+  display: grid;
+  container: slim-bar / inline-size;
+  min-width: 0;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 516px) minmax(
+      0,
+      1fr
+    );
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  column-gap: 8px;
+  position: relative;
+  z-index: 50;
+  overflow: visible;
   background: var(--ui-surface-sidebar);
   border-bottom: 1px solid var(--ui-border-subtle);
   color: var(--ui-ink-primary);
 }
 
-.slim-utility-left,
-.slim-utility-right {
+.slim-utility-left {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
+  min-width: max-content;
+}
+
+/* The desktop body has a 780px minimum. Keep controls inside the visible portion. */
+@media (max-width: 779px) {
+  .topbar.slim-utility-bar {
+    margin-right: calc(780px - 100vw);
+  }
+}
+
+@container slim-bar (max-width: 620px) {
+  .topbar-split-select {
+    max-width: 74px;
+  }
+}
+
+@container slim-bar (max-width: 480px) {
+  .topbar-split-select {
+    max-width: 58px;
+  }
 }

@@ -61,6 +61,11 @@ export function markdownForMindmap(markdown: string): string {
   return `${markdown.slice(0, endIndex)}${maskNodeIdMarkers(markdown.slice(endIndex))}`;
 }
 
+// Keep source positions aligned for the preview minimap and code-block edits.
+export function markdownForMindmapPreview(markdown: string): string {
+  return maskNodeIdMarkers(markdownBody(markdown));
+}
+
 function maskNodeIdMarkers(markdown: string): string {
   const newline = markdown.includes('\r\n') ? '\r\n' : '\n';
   const lines = markdown.split(/\r?\n/);

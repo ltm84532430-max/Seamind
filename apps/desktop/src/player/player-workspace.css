@@ -51,8 +51,8 @@
 
 /* Unified subtle scrollbars across the player workspace (no arrow buttons or track) */
 .player-workspace-stage *::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 10px;
+  height: 10px;
   background: transparent;
 }
 
@@ -70,17 +70,13 @@
 .player-workspace-stage *::-webkit-scrollbar-thumb {
   min-width: 24px;
   min-height: 24px;
-  border-radius: 999px;
-  border: 1.5px solid transparent;
-  background-clip: content-box;
-  background-color: color-mix(
-    in srgb,
-    var(--player-scrollbar-slider) 62%,
-    transparent
-  );
+  border-radius: 0;
+  border: 0;
+  background-color: transparent;
 }
 
-.player-workspace-stage *:hover::-webkit-scrollbar-thumb {
+.player-workspace-stage *:hover::-webkit-scrollbar-thumb,
+.player-workspace-stage *:focus-within::-webkit-scrollbar-thumb {
   background-color: var(--player-scrollbar-slider);
 }
 

@@ -215,4 +215,54 @@ describe('GlobalMediaStore', () => {
     store.togglePlayActive();
     expect(adapter.play).toHaveBeenCalledTimes(1);
   });
+
+  it('tracks both split panes when switching the video and podcast workspaces', () => {
+    const store = new GlobalMediaStore('player');
+    store.setWorkspace('player', 'feed');
+    store.claimFocus(podcastMeta('episode'));
+    expect(store.getVisibleMiniPlayer()).toBeNull();
+    store.setWorkspace('feed', 'player');
+    expect(store.getVisibleMiniPlayer()).toBeNull();
+    store.setWorkspace('player', 'knowledge');
+    expect(store.getVisibleMiniPlayer()?.meta.id).toBe('episode');
+    store.setWorkspace('tasks', 'feed');
+    expect(store.getVisibleMiniPlayer()).toBeNull();
+    store.setWorkspace('feed', 'player');
+    store.claimFocus(videoMeta('clip'));
+    expect(store.getIsVideoStageOffscreen()).toBe(false);
+    store.setWorkspace('feed', 'tasks');
+    expect(store.getIsVideoStageOffscreen()).toBe(true);
+    store.updateMeta('video', { status: 'paused' });
+    store.setWorkspace('tasks', 'reader');
+    expect(store.getVisibleMiniPlayer()?.meta.status).toBe('paused');
+    store.setWorkspace('tasks', 'player');
+    expect(store.getIsVideoStageOffscreen()).toBe(false);
+    expect(store.getVisibleMiniPlayer()).toBeNull();
+  });
+
+  it('handles delayed playback and does not show stale progress for a new episode', () => {
+    const store = new GlobalMediaStore('feed');
+    store.setWorkspace('reader');
+    store.setProgress('podcast', {
+      currentTime: 42,
+      duration: 100,
+      bufferedPercent: 60,
+    });
+    store.claimFocus(podcastMeta('one'));
+    expect(store.getActiveProgress().currentTime).toBe(42);
+    expect(store.getVisibleMiniPlayer()?.meta.id).toBe('one');
+    store.setProgress('podcast', {
+      currentTime: 81,
+      duration: 100,
+      bufferedPercent: 99,
+    });
+    store.claimFocus(podcastMeta('one'));
+    expect(store.getActiveProgress().currentTime).toBe(81);
+    store.claimFocus(podcastMeta('two', { status: 'loading' }));
+    expect(store.getVisibleMiniPlayer()?.meta.id).toBe('two');
+    expect(store.getActiveProgress().currentTime).toBe(0);
+    store.claimFocus(videoMeta('external', { externalOnly: true }));
+    expect(store.getVisibleMiniPlayer()).toBeNull();
+    expect(store.getIsVideoStageOffscreen()).toBe(false);
+  });
 });
