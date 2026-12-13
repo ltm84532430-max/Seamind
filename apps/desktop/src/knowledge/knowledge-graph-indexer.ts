@@ -28,6 +28,7 @@ export interface GraphIndexInput {
 interface IndexedDocument {
   id: string;
   revision: string;
+  source: string;
   parsed: ParsedGraphDocument;
 }
 
@@ -38,6 +39,7 @@ export interface GraphIdentityHistory {
 
 export interface IndexUpdate {
   index: GraphIndex;
+  sources: ReadonlyMap<string, string>;
   failedPaths: string[];
 }
 
@@ -150,6 +152,7 @@ export class KnowledgeGraphIndexer {
             return {
               id,
               revision: draftRevision,
+              source: draft.source,
               parsed: parseGraphDocument(draft.source),
             };
           }
@@ -164,10 +167,12 @@ export class KnowledgeGraphIndexer {
             .then((sourcesByPath) => {
               if (!Object.hasOwn(sourcesByPath, path))
                 throw new Error(`缺少索引文件 ${path}`);
+              const rawSource = sourcesByPath[path];
               return {
                 id,
                 revision,
-                parsed: parseGraphDocument(sourcesByPath[path]),
+                source: rawSource,
+                parsed: parseGraphDocument(rawSource),
               };
             })
             .finally(() => this.pending.delete(jobKey));
@@ -204,6 +209,9 @@ export class KnowledgeGraphIndexer {
         new Map([...updatedCatalog].map(([path, item]) => [path, item.parsed])),
         attachments,
         this.historicalPaths,
+      ),
+      sources: new Map(
+        [...updatedCatalog].map(([path, item]) => [path, item.source]),
       ),
       failedPaths: failures,
     };

@@ -11,7 +11,7 @@ export interface DocumentNode {
   path: string;
   title: string;
   folder: string;
-  type: 'doc' | 'mindmap' | 'attachment';
+  type: 'doc' | 'mindmap' | 'attachment' | 'unresolved' | 'tag';
   aliases: string[];
   tags: string[];
   modifiedAt: number;
@@ -48,6 +48,12 @@ export interface GraphIndex {
   incomingIndex: ReadonlyMap<string, readonly DocumentEdge[]>;
   outgoingIndex: ReadonlyMap<string, readonly DocumentEdge[]>;
   unresolvedLinks: readonly UnresolvedLink[];
+  /** Virtual ghost nodes for missing wikilinks (Obsidian "Existing files only" off) */
+  unresolvedNodes: ReadonlyMap<string, DocumentNode>;
+  unresolvedEdges: readonly DocumentEdge[];
+  /** Virtual tag nodes for #tags (Obsidian "Tags" toggle) */
+  tagNodes: ReadonlyMap<string, DocumentNode>;
+  tagEdges: readonly DocumentEdge[];
 }
 
 export interface GraphFilters {
@@ -58,6 +64,12 @@ export interface GraphFilters {
   type?: DocumentNode['type'];
   orphans?: 'include' | 'only' | 'hide';
   attachments?: boolean;
+  /** Include unresolved ghost nodes (default false for backwards-compatible queries) */
+  includeUnresolved?: boolean;
+  /** Include #tag nodes and tag membership edges */
+  includeTags?: boolean;
+  /** In local graph, include links between neighbors (default true) */
+  neighborLinks?: boolean;
 }
 
 export interface GraphView {
@@ -268,6 +280,88 @@ export function buildGraphIndex(
     incomingIndex.get(edge.targetId)!.push(edge);
     outgoingIndex.get(edge.sourceId)!.push(edge);
   }
+
+  // Build virtual ghost nodes for missing links (Obsidian-style unresolved nodes)
+  const unresolvedNodes = new Map<string, DocumentNode>();
+  const unresolvedEdgesMap = new Map<string, DocumentEdge>();
+  for (const link of unresolvedLinks) {
+    if (link.reason !== 'missing') continue;
+    const cleanTarget = link.targetPath.replace(/\.md$/i, '').trim();
+    if (!cleanTarget) continue;
+    const ghostKey = key(cleanTarget);
+    const ghostId = `unresolved:${ghostKey}`;
+    let ghost = unresolvedNodes.get(ghostId);
+    if (!ghost) {
+      ghost = {
+        id: ghostId,
+        path: cleanTarget,
+        title: fileName(cleanTarget) || cleanTarget,
+        folder: folderOf(cleanTarget),
+        type: 'unresolved',
+        aliases: [],
+        tags: [],
+        modifiedAt: nodes.get(link.sourceId)?.modifiedAt ?? 0,
+        inDegree: 0,
+        outDegree: 0,
+        isOrphan: false,
+      };
+      unresolvedNodes.set(ghostId, ghost);
+    }
+    const edgeId = JSON.stringify([link.sourceId, ghostId]);
+    const existing = unresolvedEdgesMap.get(edgeId);
+    if (existing) {
+      existing.weight += 1;
+      existing.occurrences.push(link);
+    } else {
+      ghost.inDegree += 1;
+      unresolvedEdgesMap.set(edgeId, {
+        id: edgeId,
+        sourceId: link.sourceId,
+        targetId: ghostId,
+        type: link.type,
+        weight: 1,
+        occurrences: [link],
+      });
+    }
+  }
+
+  // Build virtual tag nodes & edges (Obsidian "Tags" filter toggle)
+  const tagNodes = new Map<string, DocumentNode>();
+  const tagEdges: DocumentEdge[] = [];
+  for (const node of nodes.values()) {
+    for (const rawTag of node.tags) {
+      const cleanTag = rawTag.replace(/^#+/, '').trim();
+      if (!cleanTag) continue;
+      const tagId = `tag:${key(cleanTag)}`;
+      let tagNode = tagNodes.get(tagId);
+      if (!tagNode) {
+        tagNode = {
+          id: tagId,
+          path: `#${cleanTag}`,
+          title: `#${cleanTag}`,
+          folder: '',
+          type: 'tag',
+          aliases: [],
+          tags: [cleanTag],
+          modifiedAt: node.modifiedAt,
+          inDegree: 0,
+          outDegree: 0,
+          isOrphan: false,
+        };
+        tagNodes.set(tagId, tagNode);
+      }
+      tagNode.inDegree += 1;
+      tagEdges.push({
+        id: JSON.stringify([node.id, tagId]),
+        sourceId: node.id,
+        targetId: tagId,
+        type: 'wikilink',
+        weight: 1,
+        occurrences: [],
+      });
+    }
+  }
+
   return {
     nodes,
     byPath,
@@ -275,7 +369,68 @@ export function buildGraphIndex(
     incomingIndex,
     outgoingIndex,
     unresolvedLinks,
+    unresolvedNodes,
+    unresolvedEdges: [...unresolvedEdgesMap.values()],
+    tagNodes,
+    tagEdges,
   };
+}
+
+/**
+ * Evaluates an Obsidian-compatible graph search/group query against a node.
+ * Supports: path:..., tag:#..., file:..., -negated tokens, and plain keywords.
+ */
+export function matchesGraphQuery(
+  node: DocumentNode,
+  rawQuery: string,
+): boolean {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return true;
+  const tokens = trimmed.match(/-?(?:path|tag|file):"[^"]*"|-?\S+/gi) ?? [];
+  for (const rawToken of tokens) {
+    const negated = rawToken.startsWith('-');
+    const token = negated ? rawToken.slice(1) : rawToken;
+    if (!token) continue;
+    let matched = false;
+    const colon = token.indexOf(':');
+    if (colon > 0) {
+      const op = token.slice(0, colon).toLowerCase();
+      const val = key(token.slice(colon + 1).replace(/^"|"$/g, ''));
+      if (op === 'path') {
+        matched =
+          key(node.path).includes(val) || key(node.folder).includes(val);
+      } else if (op === 'tag') {
+        const cleanVal = val.replace(/^#+/, '');
+        matched =
+          (node.type === 'tag' &&
+            key(node.title.replace(/^#+/, '')).includes(cleanVal)) ||
+          node.tags.some((t) => key(t.replace(/^#+/, '')).includes(cleanVal));
+      } else if (op === 'file') {
+        matched =
+          key(node.title).includes(val) ||
+          key(fileName(node.path)).includes(val) ||
+          node.aliases.some((alias) => key(alias).includes(val));
+      } else {
+        const full = key(token);
+        matched = [node.title, node.path, ...node.aliases, ...node.tags].some(
+          (value) => key(value).includes(full),
+        );
+      }
+    } else if (token.startsWith('#') && token.length > 1) {
+      const cleanVal = key(token.slice(1));
+      matched =
+        (node.type === 'tag' &&
+          key(node.title.replace(/^#+/, '')).includes(cleanVal)) ||
+        node.tags.some((t) => key(t.replace(/^#+/, '')).includes(cleanVal));
+    } else {
+      const q = key(token);
+      matched = [node.title, node.path, ...node.aliases, ...node.tags].some(
+        (value) => key(value).includes(q),
+      );
+    }
+    if (negated ? matched : !matched) return false;
+  }
+  return true;
 }
 
 export function queryGraph(
@@ -284,8 +439,41 @@ export function queryGraph(
   centerId?: string,
   depth?: number,
 ): GraphView {
-  let candidates = [...index.nodes.values()];
-  let candidateEdges = index.edges;
+  const allNodes = new Map<string, DocumentNode>(index.nodes);
+  const allEdges: DocumentEdge[] = [...index.edges];
+  const incoming = new Map<string, DocumentEdge[]>();
+  const outgoing = new Map<string, DocumentEdge[]>();
+  for (const [id, list] of index.incomingIndex) incoming.set(id, [...list]);
+  for (const [id, list] of index.outgoingIndex) outgoing.set(id, [...list]);
+
+  const appendVirtualEdge = (edge: DocumentEdge) => {
+    allEdges.push(edge);
+    if (!incoming.has(edge.targetId)) incoming.set(edge.targetId, []);
+    if (!outgoing.has(edge.sourceId)) outgoing.set(edge.sourceId, []);
+    incoming.get(edge.targetId)!.push(edge);
+    outgoing.get(edge.sourceId)!.push(edge);
+  };
+
+  if (filters.includeUnresolved) {
+    for (const [id, node] of index.unresolvedNodes) allNodes.set(id, node);
+    for (const edge of index.unresolvedEdges) appendVirtualEdge(edge);
+  }
+  if (filters.includeTags) {
+    for (const [id, node] of index.tagNodes) allNodes.set(id, node);
+    for (const edge of index.tagEdges) appendVirtualEdge(edge);
+  }
+
+  // Recompute dynamic orphan status when virtual edges are active
+  const connectedIds = new Set<string>();
+  if (filters.includeUnresolved || filters.includeTags) {
+    for (const edge of allEdges) {
+      connectedIds.add(edge.sourceId);
+      connectedIds.add(edge.targetId);
+    }
+  }
+
+  let candidates = [...allNodes.values()];
+  let candidateEdges: readonly DocumentEdge[] = allEdges;
   if (centerId && (depth !== undefined || filters.direction !== 'all')) {
     const seen = new Set([centerId]);
     const traversed = new Map<string, DocumentEdge>();
@@ -294,12 +482,8 @@ export function queryGraph(
       const next: string[] = [];
       for (const id of frontier) {
         const incident = [
-          ...(filters.direction !== 'outgoing'
-            ? (index.incomingIndex.get(id) ?? [])
-            : []),
-          ...(filters.direction !== 'incoming'
-            ? (index.outgoingIndex.get(id) ?? [])
-            : []),
+          ...(filters.direction !== 'outgoing' ? (incoming.get(id) ?? []) : []),
+          ...(filters.direction !== 'incoming' ? (outgoing.get(id) ?? []) : []),
         ];
         for (const edge of incident) {
           traversed.set(edge.id, edge);
@@ -312,29 +496,31 @@ export function queryGraph(
       frontier = next;
     }
     candidates = [...seen]
-      .map((id) => index.nodes.get(id))
+      .map((id) => allNodes.get(id))
       .filter((node): node is DocumentNode => Boolean(node));
+    const includeNeighborLinks = filters.neighborLinks !== false;
     candidateEdges =
-      filters.direction === 'all'
-        ? candidates.flatMap((node) => index.outgoingIndex.get(node.id) ?? [])
+      filters.direction === 'all' && includeNeighborLinks
+        ? candidates.flatMap((node) => outgoing.get(node.id) ?? [])
         : [...traversed.values()];
   }
-  const search = key(filters.search?.trim() ?? '');
+  const searchRaw = filters.search?.trim() ?? '';
   const nodes = candidates.filter((node) => {
     if (node.type === 'attachment' && !filters.attachments) return false;
     if (node.id === centerId && depth !== undefined) return true;
+    const isOrphan =
+      filters.includeUnresolved || filters.includeTags
+        ? !connectedIds.has(node.id)
+        : node.isOrphan;
     return (
-      (!search ||
-        [node.title, node.path, ...node.aliases, ...node.tags].some((value) =>
-          key(value).includes(search),
-        )) &&
+      matchesGraphQuery(node, searchRaw) &&
       (filters.folder === undefined ||
         node.folder === filters.folder ||
         node.folder.startsWith(`${filters.folder}/`)) &&
       (!filters.tag || node.tags.includes(filters.tag)) &&
       (!filters.type || node.type === filters.type) &&
-      (filters.orphans !== 'only' || node.isOrphan) &&
-      (filters.orphans !== 'hide' || !node.isOrphan)
+      (filters.orphans !== 'only' || isOrphan) &&
+      (filters.orphans !== 'hide' || !isOrphan)
     );
   });
   const visible = new Set(nodes.map(({ id }) => id));

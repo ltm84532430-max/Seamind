@@ -28,6 +28,7 @@ import {
 import type { FeedArticle, FeedOverview } from './types';
 import './feed-workspace.css';
 import './feed-phase-three.css';
+import './feed-audio.css';
 
 const feedShortcuts = [
   ['J / ↓', '下一篇'],
@@ -104,7 +105,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   focusArticleRequest = null,
   onFocusArticleRequestHandled,
 }) => {
-  const { article: playingArticle, playArticle } = useFeedAudio();
+  const { article: playingArticle, playArticle, togglePlay } = useFeedAudio();
   const [view, setView] = useState<'home' | 'list'>('home');
   const [homeRange, setHomeRange] = useState<FeedHomeWindow>('today');
   const [homeRules, setHomeRules] = useState(readFeedHomeRules);
@@ -517,15 +518,21 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
       if (!nextArticle.content) {
         void hydrateSelectedArticle(nextArticle);
       }
-      playArticle(nextArticle);
+      if (
+        playingArticle?.id === nextArticle.id &&
+        playingArticle.audioUrl === nextArticle.audioUrl
+      )
+        togglePlay();
+      else playArticle(nextArticle);
     },
-    [playArticle, hydrateSelectedArticle],
+    [playingArticle, togglePlay, playArticle, hydrateSelectedArticle],
   );
 
   useEffect(() => {
     const request = focusArticleRequest;
     if (!request || handledFocusRequestRef.current === request.id) return;
     handledFocusRequestRef.current = request.id;
+    setIsGalaxyOpen(false);
     directArticleId.current = request.article.id;
     setView('list');
     setSelectedArticle(request.article);
@@ -1306,7 +1313,6 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           translatedIds={translatedIds}
         />
 
-        {/* 播放器打开时与阅读区按相同权重上下分屏。 */}
         <div className="feed-reader-stack">
           <FeedReaderView
             article={selectedArticle}
@@ -1364,8 +1370,13 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
             isRestoring={loadingArticles}
           />
 
-          {playingArticle && (
-            <FeedAudioPlayerBar onGenerateMindmap={handleGenerateMindmap} />
+          {playingArticle && view === 'list' && (
+            <FeedAudioPlayerBar
+              key={playingArticle.id}
+              active={active && !isGalaxyOpen}
+              selectedId={selectedArticle?.id}
+              onGenerateMindmap={handleGenerateMindmap}
+            />
           )}
         </div>
 
@@ -1479,6 +1490,15 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           </dialog>
         )}
       </div>
+      {playingArticle && view === 'home' && (
+        <div className="feed-home-listener">
+          <FeedAudioPlayerBar
+            key={playingArticle.id}
+            active={active && !isGalaxyOpen}
+            onGenerateMindmap={handleGenerateMindmap}
+          />
+        </div>
+      )}
     </div>
   );
 };

@@ -7,7 +7,10 @@ import {
 } from '../src/knowledge/knowledge-markdown';
 import { collectKnowledgeBlockAnchors } from '../src/knowledge/knowledge-block-anchors';
 import { resolveKnowledgeDocumentLocation } from '../src/knowledge/knowledge-document-location';
-import { resolveDocumentBacklink } from '../src/knowledge/document-backlinks';
+import {
+  resolveDocumentBacklink,
+  stripDeletedNoteWikilinks,
+} from '../src/knowledge/document-backlinks';
 import { buildKnowledgeRelationships } from '../src/knowledge/knowledge-relationship-model';
 import { renderMappedMarkdown } from '../src/workbench/markdown-preview-source';
 import {
@@ -273,5 +276,25 @@ describe('knowledge relationships', () => {
       next.links.find((edge) => edge.direction === 'planned')?.planTitles,
     ).toEqual(['预习']);
     expect(next.nodes.map((node) => node.title)).not.toContain('运算');
+  });
+
+  it('restores wikilinks and orphan seamind anchors to plain text when a linked note is deleted', () => {
+    const deleted = note('m', '高频交易项目/成熟度矩阵.md', '成熟度矩阵');
+    const kept = note('k', '高频交易项目/其他.md', '其他');
+    const source = [
+      '## 一、总评与 [[高频交易项目/成熟度矩阵.md|成熟度矩阵]] ^seamind-a1b2c3d4e5f6',
+      '',
+      '正文中也提到 [[成熟度矩阵]]，但不影响 [[高频交易项目/其他.md|其他]] 与 `[[成熟度矩阵]]`。',
+    ].join('\n');
+
+    const result = stripDeletedNoteWikilinks(source, deleted, [deleted, kept]);
+    expect(result.changed).toBe(true);
+    expect(result.source).toBe(
+      [
+        '## 一、总评与 成熟度矩阵',
+        '',
+        '正文中也提到 成熟度矩阵，但不影响 [[高频交易项目/其他.md|其他]] 与 `[[成熟度矩阵]]`。',
+      ].join('\n'),
+    );
   });
 });

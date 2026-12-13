@@ -418,29 +418,6 @@
   border-color: #1e4a7d;
 }
 
-.app-shell[data-theme='navy'] .feed-audio-player-dock {
-  background: rgba(11, 23, 42, 0.94);
-  border-top-color: #1e3a64;
-  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.5);
-}
-
-.app-shell[data-theme='navy'] .feed-audio-badge-icon {
-  background: rgba(42, 191, 216, 0.15);
-  color: #2abfd8;
-}
-
-.app-shell[data-theme='navy'] .feed-audio-track-scrub {
-  background: #142845;
-}
-
-.app-shell[data-theme='navy'] .feed-audio-buffered-bar {
-  background: #1e3d68;
-}
-
-.app-shell[data-theme='navy'] .feed-audio-progress-bar {
-  background: #2abfd8;
-}
-
 /* --------------------------------------------------------------------------
    2. Theme: PURPLE (Lilac Haze — inherits dynamic tokens from theme-engine.ts)
    -------------------------------------------------------------------------- */
@@ -857,29 +834,6 @@
   background: #2b154a;
   color: #b49cff;
   border-color: #5c2a96;
-}
-
-.app-shell[data-theme='purple'] .feed-audio-player-dock {
-  background: rgba(20, 13, 36, 0.94);
-  border-top-color: #3b2259;
-  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.5);
-}
-
-.app-shell[data-theme='purple'] .feed-audio-badge-icon {
-  background: rgba(180, 156, 255, 0.15);
-  color: #b49cff;
-}
-
-.app-shell[data-theme='purple'] .feed-audio-track-scrub {
-  background: #2a1643;
-}
-
-.app-shell[data-theme='purple'] .feed-audio-buffered-bar {
-  background: #3e2261;
-}
-
-.app-shell[data-theme='purple'] .feed-audio-progress-bar {
-  background: #b49cff;
 }
 
 /* --------------------------------------------------------------------------

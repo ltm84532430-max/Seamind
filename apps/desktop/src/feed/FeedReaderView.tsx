@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { RailStarIcon } from '../components/WorkspaceSidebarRail';
 import { parseYouTubeEmbedInput } from '../player/youtube';
 import { createMarkdownPreviewMinimap } from '../workbench/markdown-minimap';
+import { FeedAudioEntry } from './FeedAudioEntry';
 import { FeedTranslationControls } from './FeedTranslationControls';
 import { FeedVideoBlock, openFeedWebLink } from './FeedVideoBlock';
 import type { FeedReadingPreferences } from './feed-reading-preferences';
@@ -538,29 +540,17 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
               </label>
             </div>
           </details>
-          <button
-            type="button"
-            className={`feed-action-btn ${article.starred ? 'is-starred-active' : ''}`}
-            onClick={() => onToggleStar(article.id, article.starred)}
-            title={article.starred ? '取消星标收藏' : '添加星标收藏'}
-          >
-            <svg
-              viewBox="0 0 16 16"
-              width="12"
-              height="12"
-              aria-hidden="true"
-              className="feed-btn-icon"
+          {!article.audioUrl && (
+            <button
+              type="button"
+              className={`feed-action-btn ${article.starred ? 'is-starred-active' : ''}`}
+              onClick={() => onToggleStar(article.id, article.starred)}
+              title={article.starred ? '取消星标收藏' : '添加星标收藏'}
             >
-              <path
-                d="M8 1.5l1.9 4.3 4.6.4-3.4 3.1 1 4.6L8 11.5l-4.1 2.4 1-4.6-3.4-3.1 4.6-.4L8 1.5z"
-                fill={article.starred ? 'currentColor' : 'none'}
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span>{article.starred ? '已收藏' : '收藏'}</span>
-          </button>
+              <RailStarIcon filled={article.starred} />
+              <span>{article.starred ? '已收藏' : '收藏'}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -663,7 +653,10 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
           <article ref={contentWrapRef} className="feed-reader-content-wrap">
             <h1 className="feed-article-headline">{article.title}</h1>
 
-            <div className="feed-article-byline">
+            <div
+              className="feed-article-byline"
+              data-audio={!!article.audioUrl}
+            >
               <span className="feed-byline-item">
                 来源：<b>{article.channelTitle}</b>
               </span>
@@ -678,6 +671,14 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
               </span>
             </div>
 
+            {article.audioUrl && (
+              <FeedAudioEntry
+                article={article}
+                onPlay={onPlayAudio}
+                onStar={onToggleStar}
+              />
+            )}
+
             {linkError?.id === article.id && (
               <p role="alert" className="feed-phase-error">
                 {linkError.message}
@@ -690,49 +691,6 @@ export const FeedReaderView: React.FC<FeedReaderViewProps> = ({
                 startSeconds={video.startSeconds}
                 title={article.title}
               />
-            )}
-
-            {article.audioUrl && (
-              <div className="feed-article-audio-hero">
-                <div className="feed-audio-hero-visual" aria-hidden="true">
-                  <svg
-                    viewBox="0 0 24 24"
-                    width="26"
-                    height="26"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                  >
-                    <path d="M3 10v4M7 6v12M11 3v18M15 7v10M19 10v4M22 12v0" />
-                  </svg>
-                </div>
-                <div className="feed-audio-hero-info">
-                  <div className="feed-audio-hero-tag">播客节目</div>
-                  <div className="feed-audio-hero-meta">
-                    {article.audioDuration
-                      ? `时长约 ${Math.ceil(article.audioDuration / 60)} 分钟`
-                      : '可在线播放'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="feed-audio-hero-play-btn"
-                  onClick={() => onPlayAudio?.(article)}
-                  title="在底部播放器中收听"
-                >
-                  <svg
-                    viewBox="0 0 16 16"
-                    width="14"
-                    height="14"
-                    fill="currentColor"
-                    aria-hidden="true"
-                  >
-                    <path d="M4 3.5l9 4.5-9 4.5V3.5z" />
-                  </svg>
-                  <span>播放</span>
-                </button>
-              </div>
             )}
 
             {loadingContent && !articleHtml ? (

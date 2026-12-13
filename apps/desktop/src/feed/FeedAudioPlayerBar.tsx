@@ -1,94 +1,163 @@
-import React, { useEffect, useState } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from 'react';
 import {
   FEED_AUDIO_SPEED_OPTIONS,
   useFeedAudio,
   useFeedAudioProgress,
 } from './FeedAudioEngine';
+import { PlaySymbol } from './FeedAudioEntry';
+import { FeedAudioCaptions } from './FeedAudioCaptions';
+import { formatAudioTime } from './feed-audio-model';
 
 interface FeedAudioPlayerBarProps {
   onGenerateMindmap?: (articleId: string, title: string) => void;
+  active?: boolean;
+  selectedId?: string;
 }
 
-function formatAudioTime(seconds: number): string {
-  if (!seconds || isNaN(seconds) || seconds < 0) return '00:00';
-  const total = Math.floor(seconds);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  if (h > 0) {
-    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  }
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-const FeedAudioScrubBar: React.FC<{
-  fallbackDuration: number;
-  onSeek: (seconds: number) => void;
-}> = ({ fallbackDuration, onSeek }) => {
-  const progress = useFeedAudioProgress();
-  const [scrubTime, setScrubTime] = useState<number | null>(null);
-  const effectiveDuration =
-    progress.duration > 0 ? progress.duration : fallbackDuration;
-  const shownTime = scrubTime !== null ? scrubTime : progress.currentTime;
-  const progressPercent =
-    effectiveDuration > 0
-      ? Math.min(100, (shownTime / effectiveDuration) * 100)
-      : 0;
-
+function SkipButton({
+  seconds,
+  skip,
+}: {
+  seconds: number;
+  skip: (seconds: number) => void;
+}) {
+  const label = seconds > 0 ? '快进 15 秒' : '后退 15 秒';
   return (
-    <div
-      className="feed-audio-track-scrub"
-      role="progressbar"
-      aria-valuenow={Math.round(shownTime)}
-      aria-valuemax={Math.round(effectiveDuration)}
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={() => skip(seconds)}
     >
-      <div
-        className="feed-audio-buffered-bar"
-        style={{ width: `${progress.bufferedPercent}%` }}
-      />
-      <div
-        className="feed-audio-progress-bar"
-        style={{ width: `${progressPercent}%` }}
-      />
-      <input
-        type="range"
-        className="feed-audio-range-slider"
-        min={0}
-        max={effectiveDuration || 100}
-        step={0.5}
-        value={shownTime}
-        onPointerDown={() => setScrubTime(progress.currentTime)}
-        onChange={(e) => {
-          const target = parseFloat(e.target.value);
-          setScrubTime(target);
-          onSeek(target);
-        }}
-        onPointerUp={() => setScrubTime(null)}
-        onPointerCancel={() => setScrubTime(null)}
-        aria-label="拖动跳转音频进度"
-      />
-    </div>
+      <svg viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">
+        <path
+          d="M6 5.5A9 9 0 1 1 3.4 10M6 1.8v4.5H1.6"
+          transform={seconds > 0 ? 'translate(24 0) scale(-1 1)' : undefined}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <text
+          x="12"
+          y="15.9"
+          textAnchor="middle"
+          fontSize="10"
+          fontWeight="650"
+          fill="currentColor"
+        >
+          15
+        </text>
+      </svg>
+    </button>
   );
-};
+}
 
-const FeedAudioTimeDisplay: React.FC<{ fallbackDuration: number }> = ({
-  fallbackDuration,
-}) => {
+function Timeline({
+  fallback,
+  seek,
+}: {
+  fallback: number;
+  seek: (value: number) => void;
+}) {
   const progress = useFeedAudioProgress();
-  const effectiveDuration =
-    progress.duration > 0 ? progress.duration : fallbackDuration;
+  const duration = progress.duration || fallback;
+  const [preview, setPreview] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const current = dragging && preview !== null ? preview : progress.currentTime;
+  const percent = duration > 0 ? Math.min(100, (100 * current) / duration) : 0;
+  const timeAt = (e: PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return Math.max(
+      0,
+      Math.min(duration, (duration * (e.clientX - rect.left)) / rect.width),
+    );
+  };
   return (
-    <div className="feed-audio-time">
-      <span>{formatAudioTime(progress.currentTime)}</span>
-      <span style={{ opacity: 0.4 }}>/</span>
-      <span>{formatAudioTime(effectiveDuration)}</span>
-    </div>
+    <>
+      <div
+        className="podcast-scrub"
+        style={{ '--played': percent + '%' } as CSSProperties}
+        onPointerMove={(e) => setPreview(timeAt(e))}
+        onPointerLeave={() => {
+          if (!dragging) setPreview(null);
+        }}
+        onPointerDown={(e) => {
+          if (duration > 0) {
+            setDragging(true);
+            setPreview(timeAt(e));
+          }
+        }}
+        onLostPointerCapture={() => {
+          setDragging(false);
+          setPreview(null);
+        }}
+      >
+        <div className="podcast-track">
+          <span style={{ width: progress.bufferedPercent + '%' }} />
+          <span />
+        </div>
+        {preview !== null && duration > 0 && (
+          <output
+            aria-hidden="true"
+            style={{
+              left: `clamp(39px, ${(preview / duration) * 100}%, 100% - 39px)`,
+            }}
+          >
+            {formatAudioTime(preview)}
+          </output>
+        )}
+        <input
+          type="range"
+          aria-label="拖动跳转音频进度"
+          disabled={!duration}
+          aria-valuetext={
+            formatAudioTime(current) + ' / ' + formatAudioTime(duration)
+          }
+          min={0}
+          max={duration || 1}
+          step={0.1}
+          value={Math.min(current, duration || 0)}
+          onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+          onChange={(e) => {
+            const time = e.currentTarget.valueAsNumber;
+            if (dragging) setPreview(time);
+            else seek(time);
+          }}
+          onPointerUp={(e) => {
+            if (dragging) seek(e.currentTarget.valueAsNumber);
+            setDragging(false);
+            setPreview(null);
+          }}
+          onPointerCancel={() => {
+            setDragging(false);
+            setPreview(null);
+          }}
+        />
+      </div>
+      <div className="podcast-clock">
+        <time>{formatAudioTime(current)}</time>
+        <span>/</span>
+        <time>{duration ? formatAudioTime(duration) : '--:--'}</time>
+      </div>
+    </>
   );
-};
+}
 
-export const FeedAudioPlayerBar: React.FC<FeedAudioPlayerBarProps> = ({
+type Popup = 'speed' | 'volume' | 'more';
+
+export function FeedAudioPlayerBar({
   onGenerateMindmap,
-}) => {
+  active = true,
+  selectedId,
+}: FeedAudioPlayerBarProps) {
   const {
     article,
     isPlaying,
@@ -98,354 +167,379 @@ export const FeedAudioPlayerBar: React.FC<FeedAudioPlayerBarProps> = ({
     isMuted,
     captionEnabled,
     captionBusy,
-    captionStatus,
-    captionError,
-    captionDownload,
-    captionCues,
-    partialCaption,
     captionMode,
+    captionStatus,
     closePlayer,
     togglePlay,
     skip,
     seekTo,
-    cycleSpeed,
+    selectSpeed,
     setVolumeLevel,
     toggleMute,
     toggleCaptions,
     selectCaptionMode,
   } = useFeedAudio();
-
+  const [expanded, setExpanded] = useState(false);
+  const [showCaptions, setShowCaptions] = useState(captionEnabled);
+  const [popup, setPopup] = useState<Popup | null>(null);
   const [imageFailed, setImageFailed] = useState(false);
-
+  const controls = useRef<HTMLDivElement>(null);
+  const expandButton = useRef<HTMLButtonElement>(null);
+  const volumeTimer = useRef<number | undefined>(undefined);
+  const muted = isMuted || volume === 0;
+  const captionReady =
+    captionMode === 'podcast'
+      ? captionStatus?.modelInstalled
+      : captionStatus?.streamingModelInstalled;
+  const captionVisible = showCaptions || captionEnabled || captionBusy;
+  const togglePanel = () => {
+    if (captionBusy) return;
+    setPopup(null);
+    setShowCaptions(!captionVisible);
+    if (captionEnabled || (!captionVisible && captionReady))
+      void toggleCaptions();
+  };
   useEffect(() => {
-    setImageFailed(false);
-  }, [article?.id, article?.imageUrl]);
+    setExpanded(false);
+    setPopup(null);
+  }, [active, selectedId]);
+  useEffect(() => () => window.clearTimeout(volumeTimer.current), []);
+  useEffect(() => {
+    if (!active || (!popup && !expanded)) return;
+    const outside = (event: Event) => {
+      if (!controls.current?.contains(event.target as Node)) setPopup(null);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (popup) {
+        controls.current
+          ?.querySelector<HTMLButtonElement>('[data-popup="' + popup + '"]')
+          ?.focus();
+        setPopup(null);
+      } else if (expanded) {
+        setExpanded(false);
+        expandButton.current?.focus();
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside, true);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [popup, expanded, active]);
+  if (!article?.audioUrl) return null;
 
-  const audioUrl = article?.audioUrl ?? '';
-  if (!article || !audioUrl) {
-    return null;
-  }
-
-  const currentSpeed = FEED_AUDIO_SPEED_OPTIONS[speedIndex];
-  const fallbackDuration = duration || article.audioDuration || 0;
-
+  const playLabel = isPlaying ? '暂停' : '播放';
+  const expandLabel = expanded ? '返回阅读' : '沉浸收听';
+  const volumeLabel = muted ? '取消静音' : '静音';
+  const togglePopup = (next: Popup) =>
+    setPopup((current) => (current === next ? null : next));
+  const cover = (
+    <span className="podcast-art">
+      {article.imageUrl && !imageFailed ? (
+        <img
+          src={article.imageUrl}
+          alt=""
+          referrerPolicy="no-referrer"
+          onError={() => setImageFailed(true)}
+        />
+      ) : (
+        <svg
+          viewBox="0 0 40 40"
+          width="65%"
+          height="65%"
+          aria-hidden="true"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.8"
+          strokeLinecap="round"
+        >
+          <path d="M5 17v6m6-12v18m6-24v30m6-24v18m6-15v12m6-9v6" />
+        </svg>
+      )}
+    </span>
+  );
   return (
     <aside
-      className="feed-audio-player-panel feed-audio-player-inline"
+      className="podcast-player"
       aria-label="播客播放面板"
+      data-expanded={expanded}
     >
-      {(captionEnabled ||
-        captionBusy ||
-        captionCues.length > 0 ||
-        captionError) && (
-        <section
-          className="feed-audio-live-captions"
-          aria-label="播客实时字幕"
-          aria-live="polite"
-        >
-          <div className="feed-audio-live-captions-head">
-            <span>实时字幕</span>
-            <span className="feed-audio-live-captions-local">本机识别</span>
-            {captionBusy && (
-              <span className="feed-audio-live-captions-progress">
-                {captionDownload.label || '正在准备本地模型…'}
-                {captionDownload.totalBytes > 0
-                  ? ` ${Math.round(
-                      (captionDownload.downloadedBytes /
-                        captionDownload.totalBytes) *
-                        100,
-                    )}%`
-                  : ''}
-              </span>
-            )}
+      {expanded && (
+        <div className="podcast-stage">
+          <div className="podcast-hero">
+            {cover}
+            <div>
+              <strong>{article.title}</strong>
+              <span>{article.channelTitle}</span>
+            </div>
           </div>
-          {captionError ? (
-            <p className="feed-audio-live-captions-error">{captionError}</p>
-          ) : (
-            <div className="feed-audio-live-captions-lines">
-              {captionCues.slice(-4).map((cue) => (
+        </div>
+      )}
+      {captionVisible && (
+        <FeedAudioCaptions onClose={togglePanel} expanded={expanded} />
+      )}
+      <div className="podcast-dock">
+        <Timeline
+          fallback={duration || article.audioDuration || 0}
+          seek={seekTo}
+        />
+        {!expanded && (
+          <button
+            type="button"
+            className="podcast-identity"
+            onClick={() => {
+              setExpanded(true);
+              expandButton.current?.focus({ preventScroll: true });
+            }}
+            title={'沉浸收听 · ' + article.title}
+          >
+            {cover}
+            <span>
+              <strong>{article.title}</strong>
+              <small>{article.channelTitle}</small>
+            </span>
+          </button>
+        )}
+        <div className="podcast-transport">
+          <SkipButton seconds={-15} skip={skip} />
+          <button
+            type="button"
+            className="podcast-disc"
+            aria-label={playLabel}
+            title={playLabel}
+            onClick={togglePlay}
+          >
+            <PlaySymbol playing={isPlaying} />
+          </button>
+          <SkipButton seconds={15} skip={skip} />
+        </div>
+        <div className="podcast-tools" ref={controls}>
+          <button
+            type="button"
+            title="播放倍速"
+            aria-label="播放倍速"
+            data-popup="speed"
+            aria-expanded={popup === 'speed'}
+            onClick={() => togglePopup('speed')}
+          >
+            {FEED_AUDIO_SPEED_OPTIONS[speedIndex]}×
+          </button>
+          {popup === 'speed' && (
+            <div
+              className="podcast-pop podcast-rates"
+              role="group"
+              aria-label="选择播放倍速"
+            >
+              {FEED_AUDIO_SPEED_OPTIONS.map((rate, i) => (
                 <button
                   type="button"
-                  key={`${cue.start.toFixed(2)}-${cue.text}`}
-                  onClick={() => seekTo(cue.start)}
+                  aria-pressed={speedIndex === i}
+                  key={rate}
+                  onClick={() => {
+                    selectSpeed(i);
+                    setPopup(null);
+                  }}
                 >
-                  <time>{formatAudioTime(cue.start)}</time>
-                  <span>{cue.text}</span>
+                  {rate}×
                 </button>
               ))}
-              {partialCaption ? (
-                <div className="feed-audio-live-caption-partial">
-                  <time>{formatAudioTime(partialCaption.start)}</time>
-                  <span>{partialCaption.text}</span>
-                </div>
-              ) : captionEnabled ? (
-                <p className="feed-audio-live-captions-waiting">
-                  {isPlaying
-                    ? captionMode === 'podcast'
-                      ? '正在听，说完一句就显示（大约 1–3 秒）'
-                      : '正在识别播放中的音频…'
-                    : '播放后开始识别'}
-                </p>
-              ) : captionBusy ? (
-                <p className="feed-audio-live-captions-waiting">
-                  {captionMode === 'podcast'
-                    ? '正在下载播客字幕模型（SenseVoice，约 160MB）和语音切分模型，完成后会自动开始。'
-                    : '正在下载低延迟流式模型，完成后会自动开始。'}
-                </p>
-              ) : null}
             </div>
           )}
-        </section>
-      )}
-
-      {/* 顶部微薄进度指示线 */}
-      <FeedAudioScrubBar fallbackDuration={fallbackDuration} onSeek={seekTo} />
-
-      <div className="feed-audio-player-content">
-        {/* 左侧：节目信息 */}
-        <div className="feed-audio-info">
-          <div className="feed-audio-badge-icon" aria-hidden="true">
-            {article.imageUrl && !imageFailed ? (
-              <img
-                className="feed-audio-cover-image"
-                src={article.imageUrl}
-                alt=""
-                loading="lazy"
-                onError={() => setImageFailed(true)}
-              />
-            ) : (
-              <svg
-                viewBox="0 0 16 16"
-                width="28"
-                height="28"
-                fill="currentColor"
-              >
-                <path d="M8 2a4 4 0 00-4 4v3.5a1.5 1.5 0 001.5 1.5h.5V7H5a3 3 0 016 0h-1v4h.5a1.5 1.5 0 001.5-1.5V6a4 4 0 00-4-4z" />
-                <path d="M3 13.5A1.5 1.5 0 004.5 15h7a1.5 1.5 0 001.5-1.5v-.5H3v.5z" />
-              </svg>
-            )}
-          </div>
-          <div className="feed-audio-meta">
-            <span className="feed-audio-title" title={article.title}>
-              {article.title}
-            </span>
-            <span className="feed-audio-channel">
-              {article.channelTitle} · 播客录音
-            </span>
-          </div>
-        </div>
-
-        {/* 中间：播放传输主控 */}
-        <div className="feed-audio-controls">
           <button
             type="button"
-            className="feed-audio-btn is-skip"
-            onClick={() => skip(-15)}
-            title="快退 15 秒"
-            aria-label="快退 15 秒"
+            className="podcast-cc"
+            title={captionVisible ? '收起字幕' : '实时字幕'}
+            aria-label="实时字幕"
+            disabled={captionBusy}
+            aria-expanded={captionVisible}
+            onClick={togglePanel}
           >
             <svg
-              viewBox="0 0 16 16"
-              width="13"
-              height="13"
+              width="19"
+              height="19"
+              viewBox="0 0 20 20"
               fill="none"
               stroke="currentColor"
-              strokeWidth="1.6"
+              strokeWidth="1.55"
+              strokeLinecap="round"
+              aria-hidden="true"
             >
-              <path
-                d="M2.5 7.5A5.5 5.5 0 118 13.5a5.5 5.5 0 01-4.2-2"
-                strokeLinecap="round"
-              />
-              <path
-                d="M2.5 4v3.5H6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+              <rect x="1.8" y="3.5" width="16.4" height="13" rx="2.6" />
+              <path d="M5 9h2m3 0h5M5 12.5h6m3 0h1" />
             </svg>
-            <span className="feed-audio-skip-text">15</span>
           </button>
-
-          <button
-            type="button"
-            className="feed-audio-btn is-play-main"
-            onClick={togglePlay}
-            title={isPlaying ? '暂停' : '播放'}
-            aria-label={isPlaying ? '暂停' : '播放'}
+          <div
+            className="podcast-volume"
+            onPointerEnter={(e) => {
+              window.clearTimeout(volumeTimer.current);
+              if (e.pointerType === 'mouse' && !popup) setPopup('volume');
+            }}
+            onPointerLeave={() => {
+              volumeTimer.current = window.setTimeout(() => {
+                if (
+                  !controls.current?.querySelector(
+                    '.podcast-volume :focus-visible, .podcast-volume input:active',
+                  )
+                )
+                  setPopup((value) => (value === 'volume' ? null : value));
+              }, 240);
+            }}
           >
-            {isPlaying ? (
-              <svg
-                viewBox="0 0 16 16"
-                width="14"
-                height="14"
-                fill="currentColor"
-              >
-                <rect x="3.5" y="3" width="3.2" height="10" rx="1" />
-                <rect x="9.3" y="3" width="3.2" height="10" rx="1" />
-              </svg>
-            ) : (
-              <svg
-                viewBox="0 0 16 16"
-                width="14"
-                height="14"
-                fill="currentColor"
-              >
-                <path d="M4.5 3.3a.8.8 0 00-1.2.7v8a.8.8 0 001.2.7l7.5-4a.8.8 0 000-1.4l-7.5-4z" />
-              </svg>
-            )}
-          </button>
-
-          <button
-            type="button"
-            className="feed-audio-btn is-skip"
-            onClick={() => skip(15)}
-            title="快进 15 秒"
-            aria-label="快进 15 秒"
-          >
-            <svg
-              viewBox="0 0 16 16"
-              width="13"
-              height="13"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-            >
-              <path
-                d="M13.5 7.5A5.5 5.5 0 108 13.5a5.5 5.5 0 004.2-2"
-                strokeLinecap="round"
-              />
-              <path
-                d="M13.5 4v3.5H10"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span className="feed-audio-skip-text">15</span>
-          </button>
-
-          <FeedAudioTimeDisplay fallbackDuration={fallbackDuration} />
-        </div>
-
-        {/* 右侧：倍速、音量、导图与关闭 */}
-        <div className="feed-audio-extra">
-          <button
-            type="button"
-            className={`feed-audio-caption-toggle${captionEnabled ? ' is-active' : ''}`}
-            onClick={() => void toggleCaptions()}
-            disabled={captionBusy}
-            title={
-              captionMode === 'podcast'
-                ? '播客模式：按语句切分后在本机识别，首次会下载约 160MB 模型'
-                : '低延迟模式：边播边出字。首次会下载流式模型，播客效果弱于播客模式'
-            }
-            aria-pressed={captionEnabled}
-          >
-            {captionBusy
-              ? '准备字幕中'
-              : captionEnabled
-                ? '字幕开'
-                : captionStatus &&
-                    (captionMode === 'streaming'
-                      ? !captionStatus.streamingModelInstalled
-                      : !captionStatus.modelInstalled)
-                  ? '安装字幕模型'
-                  : '实时字幕'}
-          </button>
-          <button
-            type="button"
-            className={`feed-audio-caption-toggle${captionMode === 'podcast' ? ' is-active' : ''}`}
-            onClick={() =>
-              void selectCaptionMode(
-                captionMode === 'podcast' ? 'streaming' : 'podcast',
-              )
-            }
-            disabled={captionBusy}
-            title="播客模式按句识别，低延迟模式边播边出字"
-          >
-            {captionMode === 'podcast' ? '播客句读' : '低延迟'}
-          </button>
-          <button
-            type="button"
-            className="feed-audio-speed-btn"
-            onClick={cycleSpeed}
-            title="切换播放倍速"
-          >
-            {currentSpeed}x
-          </button>
-
-          <div className="feed-audio-volume-wrap">
             <button
               type="button"
-              className="feed-audio-btn is-vol"
-              onClick={toggleMute}
-              title={isMuted ? '取消静音' : '静音'}
+              aria-label={volumeLabel}
+              title={volumeLabel}
+              data-popup="volume"
+              aria-expanded={popup === 'volume'}
+              onClick={() => {
+                toggleMute();
+                setPopup('volume');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setPopup('volume');
+                  setVolumeLevel(
+                    Math.max(
+                      0,
+                      Math.min(
+                        1,
+                        volume + (e.key === 'ArrowUp' ? 0.05 : -0.05),
+                      ),
+                    ),
+                  );
+                }
+              }}
             >
-              {isMuted || volume === 0 ? (
-                <svg
-                  viewBox="0 0 16 16"
-                  width="13"
-                  height="13"
-                  fill="currentColor"
+              <svg
+                viewBox="0 0 20 20"
+                width="18"
+                height="18"
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M2 7h3l5-4v14l-5-4H2z" />
+                <path
+                  d={muted ? 'M13 8l5 5m0-5-5 5' : 'M13 7q3 3 0 6m2-9q6 6 0 12'}
+                />
+              </svg>
+            </button>
+            {popup === 'volume' && (
+              <div className="podcast-pop podcast-volume-pop">
+                <input
+                  type="range"
+                  aria-label="调节音量"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={muted ? 0 : volume}
+                  onChange={(e) =>
+                    setVolumeLevel(e.currentTarget.valueAsNumber)
+                  }
+                />
+                <output>{Math.round((muted ? 0 : volume) * 100)}%</output>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            title="更多操作"
+            aria-label="更多操作"
+            data-popup="more"
+            aria-expanded={popup === 'more'}
+            onClick={() => togglePopup('more')}
+          >
+            <svg
+              width="19"
+              height="19"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <circle cx="4" cy="10" r="1.6" />
+              <circle cx="10" cy="10" r="1.6" />
+              <circle cx="16" cy="10" r="1.6" />
+            </svg>
+          </button>
+          {popup === 'more' && (
+            <div
+              className="podcast-pop podcast-more"
+              role="group"
+              aria-label="播客操作"
+            >
+              {onGenerateMindmap && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPopup(null);
+                    onGenerateMindmap(article.id, article.title);
+                  }}
                 >
-                  <path d="M2.5 6H4l3-3v10l-3-3H2.5A.5.5 0 012 9.5v-3a.5.5 0 01.5-.5z" />
-                  <path
-                    d="M11 5l4 6M15 5l-4 6"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              ) : (
-                <svg
-                  viewBox="0 0 16 16"
-                  width="13"
-                  height="13"
-                  fill="currentColor"
-                >
-                  <path d="M2.5 6H4l3-3v10l-3-3H2.5A.5.5 0 012 9.5v-3a.5.5 0 01.5-.5z" />
-                  <path
-                    d="M10 5a4 4 0 010 6M11.5 3a6.5 6.5 0 010 10"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                  转为思维导图
+                </button>
               )}
-            </button>
-            <input
-              type="range"
-              className="feed-audio-vol-slider"
-              min={0}
-              max={1}
-              step={0.05}
-              value={isMuted ? 0 : volume}
-              onChange={(e) => setVolumeLevel(parseFloat(e.target.value))}
-              aria-label="调节音量"
-            />
-          </div>
-
-          {onGenerateMindmap && (
-            <button
-              type="button"
-              className="feed-audio-btn is-mindmap"
-              onClick={() => onGenerateMindmap(article.id, article.title)}
-              title="一键将本期播客内容转为思维导图"
-            >
-              转导图
-            </button>
+              <span>字幕识别模式</span>
+              {(['podcast', 'streaming'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  disabled={captionBusy}
+                  aria-pressed={mode === captionMode}
+                  onClick={() => {
+                    selectCaptionMode(mode);
+                    setPopup(null);
+                  }}
+                >
+                  {mode === 'podcast' ? '播客句读' : '低延迟'}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="podcast-stop"
+                onClick={closePlayer}
+              >
+                停止播放并关闭
+              </button>
+            </div>
           )}
-
           <button
             type="button"
-            className="feed-audio-btn is-close"
-            onClick={closePlayer}
-            title="关闭播放栏"
-            aria-label="关闭播放栏"
+            className="podcast-expand"
+            ref={expandButton}
+            aria-label={expandLabel}
+            title={expandLabel}
+            aria-expanded={expanded}
+            onClick={() => {
+              setExpanded(!expanded);
+              setPopup(null);
+            }}
           >
-            ×
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d={expanded ? 'M3 6l5 5 5-5' : 'M3 10l5-5 5 5'} />
+            </svg>
           </button>
         </div>
       </div>
     </aside>
   );
-};
+}

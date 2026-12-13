@@ -1,3 +1,4 @@
+import { stripDeletedNoteWikilinks } from '../knowledge/document-backlinks';
 import { mindmapBranchOptions } from '../mindmap/map-style-colors';
 import {
   observeMindmapViewport,
@@ -4487,18 +4488,27 @@ export function useAppController() {
       );
       return;
     }
-    const newTitle = noteTarget.replace(/\.md$/i, '');
-    const normalizedTitle = newTitle.trim().toLowerCase();
+    const normalizedTargetPath = noteTarget.replaceAll('\\', '/').trim();
+    const targetSegments = normalizedTargetPath.split('/').filter(Boolean);
+    const rawTargetLeaf = targetSegments.at(-1) ?? normalizedTargetPath;
+    const targetFolder =
+      targetSegments.length > 1 ? targetSegments.slice(0, -1).join('/') : '';
+    const newTitle = rawTargetLeaf.replace(/\.md$/i, '').trim();
+    const normalizedTitle = newTitle.toLowerCase();
     if (
+      !newTitle ||
       /[<>:"/\\|?*#[\]]/.test(newTitle) ||
       documents.some(
         (doc) =>
-          doc.title.trim().toLowerCase() === normalizedTitle ||
-          doc.relativePath
-            .split(/[/\\]/)
-            .at(-1)
-            ?.replace(/\.md$/i, '')
-            .toLowerCase() === normalizedTitle,
+          (!targetFolder ||
+            (doc.category || '').trim().toLowerCase() ===
+              targetFolder.toLowerCase()) &&
+          (doc.title.trim().toLowerCase() === normalizedTitle ||
+            doc.relativePath
+              .split(/[/\\]/)
+              .at(-1)
+              ?.replace(/\.md$/i, '')
+              .toLowerCase() === normalizedTitle),
       )
     ) {
       setLibraryError('请用文件完整路径指定已有笔记，或从正文选区新建笔记。');
@@ -4512,7 +4522,10 @@ export function useAppController() {
     if (draftRef.current.dirty && !(await saveDraft())) return;
     if (inKnowledge) {
       const currentCategory =
-        knowledgeSplit.focusedDocument?.category || categoryFilter || '未分类';
+        targetFolder ||
+        knowledgeSplit.focusedDocument?.category ||
+        categoryFilter ||
+        '未分类';
       await knowledgeSplit.createNote({
         category: currentCategory,
         title: newTitle,
@@ -4522,7 +4535,10 @@ export function useAppController() {
       return;
     }
     const currentCategory =
-      workbench.controller.getState()?.category || categoryFilter || '未分类';
+      targetFolder ||
+      workbench.controller.getState()?.category ||
+      categoryFilter ||
+      '未分类';
     await workbench.controller.createCustomDocument({
       kind: 'doc',
       category: currentCategory,
@@ -5723,12 +5739,88 @@ export function useAppController() {
       if (!(await saveDraft())) return;
     }
     try {
+      const allDocsBeforeDelete = librarySnapshotRef.current?.documents ?? [];
+      const rootPathBeforeDelete = librarySnapshotRef.current?.rootPath ?? '';
       if (
         workbench.controller.getState()?.relativePath === document.relativePath
       )
         await workbench.controller.discard();
       knowledgeSplit.discardDoc(document.relativePath);
       await libraryApi.deleteDocument({ relativePath: document.relativePath });
+
+      // Restore wikilinks pointing to the deleted document back to plain text
+      // across both open knowledge tabs and closed files on disk.
+      const handledPaths = new Set<string>([document.relativePath]);
+      for (const [openPath, openDoc] of Object.entries(
+        knowledgeSplit.documentsByPath,
+      )) {
+        if (handledPaths.has(openPath) || !openDoc) continue;
+        const restored = stripDeletedNoteWikilinks(
+          openDoc.source,
+          document,
+          allDocsBeforeDelete,
+        );
+        handledPaths.add(openPath);
+        if (restored.changed) {
+          knowledgeSplit.editDoc(openPath, restored.source);
+          await knowledgeSplit.saveDoc(openPath, false);
+        }
+      }
+      const wbDoc = workbench.controller.getState();
+      if (
+        wbDoc?.relativePath &&
+        !handledPaths.has(wbDoc.relativePath) &&
+        wbDoc.kind === 'doc'
+      ) {
+        const restored = stripDeletedNoteWikilinks(
+          wbDoc.source,
+          document,
+          allDocsBeforeDelete,
+        );
+        handledPaths.add(wbDoc.relativePath);
+        if (restored.changed) {
+          workbench.controller.edit(restored.source);
+          await workbench.controller.save({ manual: false });
+        }
+      }
+      if (rootPathBeforeDelete) {
+        const closedCandidates = allDocsBeforeDelete.filter(
+          (item) => item.kind === 'doc' && !handledPaths.has(item.relativePath),
+        );
+        if (closedCandidates.length > 0) {
+          try {
+            const diskSources = await libraryApi.readGraphMarkdown({
+              rootPath: rootPathBeforeDelete,
+              relativePaths: closedCandidates.map((item) => item.relativePath),
+            });
+            for (const candidate of closedCandidates) {
+              const raw = diskSources[candidate.relativePath];
+              if (!raw || !raw.includes('[[')) continue;
+              const restored = stripDeletedNoteWikilinks(
+                raw,
+                document,
+                allDocsBeforeDelete,
+              );
+              if (!restored.changed) continue;
+              await libraryApi.saveDocument({
+                input: {
+                  id: candidate.id || null,
+                  relativePath: candidate.relativePath,
+                  title: candidate.title,
+                  category: candidate.category,
+                  mapType: candidate.mapType,
+                  tags: candidate.tags,
+                  markdown: restored.source,
+                  kind: candidate.kind,
+                  historySource: 'autosave',
+                },
+              });
+            }
+          } catch {
+            /* best-effort cleanup of closed documents */
+          }
+        }
+      }
       if (draftRef.current.relativePath === document.relativePath) {
         installDraft(
           createDraft({

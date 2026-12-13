@@ -22,6 +22,12 @@ import {
   type FeedAsrStatus,
 } from './feed-asr-api';
 import type { FeedArticle } from './types';
+import {
+  readEpisodeHistory,
+  recordEpisode,
+  writeEpisodeHistory,
+  type EpisodeHistory,
+} from './feed-audio-model';
 
 export const FEED_AUDIO_SPEED_OPTIONS = [0.8, 1.0, 1.25, 1.5, 2.0] as const;
 
@@ -50,10 +56,25 @@ export interface FeedAudioContextValue {
   skip(seconds: number): void;
   seekTo(seconds: number): void;
   cycleSpeed(): void;
+  selectSpeed(index: number): void;
   setVolumeLevel(volume: number): void;
   toggleMute(): void;
   toggleCaptions(): Promise<void>;
-  selectCaptionMode(mode: FeedAsrMode): Promise<void>;
+  selectCaptionMode(mode: FeedAsrMode): void;
+}
+
+// Keep frequently updated recognition and time data out of the article list.
+const EpisodeContext = createContext<{
+  currentId: string | undefined;
+  playing: boolean;
+  history: EpisodeHistory;
+}>({ currentId: undefined, playing: false, history: new Map() });
+
+export function useEpisodeState(id: string) {
+  const { currentId, playing, history } = useContext(EpisodeContext);
+  const current = currentId === id;
+  const record = history.get(id);
+  return { current, playing: current && playing, record };
 }
 
 const FeedAudioContext = createContext<FeedAudioContextValue | null>(null);
@@ -125,7 +146,22 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
   captionEnabledRef.current = captionEnabled;
 
   const loadGenRef = useRef(0);
-  const resumeMapRef = useRef(new Map<string, number>());
+  const [history, setHistory] = useState(readEpisodeHistory);
+  const historyRef = useRef(history);
+  const remember = useCallback(
+    (id: string, measured: number, position?: number) => {
+      const next = recordEpisode(historyRef.current, id, measured, position);
+      if (next === historyRef.current) return;
+      historyRef.current = next;
+      setHistory(next);
+      writeEpisodeHistory(next);
+    },
+    [],
+  );
+  const episodeState = useMemo(
+    () => ({ currentId: article?.id, playing: isPlaying, history }),
+    [article?.id, isPlaying, history],
+  );
   const pendingSeekRef = useRef<number>(0);
 
   const captionSessionRef = useRef<string | null>(null);
@@ -288,8 +324,8 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
         captionQueueRef.current = captionQueueRef.current.filter(
           (caption) => caption.sessionId !== id,
         );
-        queued.forEach((caption) => applyCaptionRef.current(caption));
         setCaptionError('');
+        queued.forEach((caption) => applyCaptionRef.current(caption));
       } catch (error) {
         if (cancelled) return;
         setCaptionEnabled(false);
@@ -324,11 +360,13 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!el || !playbackSrc || !currentArticle) return;
 
     const resumeAt = pendingSeekRef.current;
-    const initialDuration = currentArticle.audioDuration || 0;
+    const initialDuration =
+      historyRef.current.get(currentArticle.id)?.duration ||
+      currentArticle.audioDuration ||
+      0;
     setDuration(initialDuration);
     el.playbackRate = FEED_AUDIO_SPEED_OPTIONS[speedIndexRef.current];
     el.volume = isMutedRef.current ? 0 : volumeRef.current;
-    el.currentTime = resumeAt;
     media.setProgress('podcast', {
       currentTime: resumeAt,
       duration: initialDuration,
@@ -379,16 +417,15 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
   const saveCurrentResumePosition = useCallback(() => {
     const current = articleRef.current;
     const el = audioRef.current;
-    if (!current || !el) return;
-    const t = el.currentTime;
-    const dur =
-      Number.isFinite(el.duration) && el.duration > 0
-        ? el.duration
-        : durationRef.current;
-    if (Number.isFinite(t) && t > 5 && (!dur || t < dur - 5)) {
-      resumeMapRef.current.set(current.id, t);
-    }
-  }, []);
+    if (!current || !el || !el.src || el.readyState === 0) return;
+    remember(current.id, el.duration, el.ended ? 0 : el.currentTime);
+  }, [remember]);
+
+  useEffect(() => {
+    window.addEventListener('pagehide', saveCurrentResumePosition);
+    return () =>
+      window.removeEventListener('pagehide', saveCurrentResumePosition);
+  }, [saveCurrentResumePosition]);
 
   const playArticle = useCallback(
     (next: FeedArticle) => {
@@ -396,7 +433,12 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
       const current = articleRef.current;
       const el = audioRef.current;
 
-      if (current?.id === next.id && el && playbackSrc) {
+      if (
+        current?.id === next.id &&
+        current.audioUrl === next.audioUrl &&
+        el &&
+        playbackSrc
+      ) {
         media.claimFocus(
           buildPodcastMeta(next, el.paused ? 'loading' : 'playing'),
         );
@@ -410,12 +452,14 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       saveCurrentResumePosition();
-      const resumePos = resumeMapRef.current.get(next.id) ?? 0;
-      pendingSeekRef.current = resumePos;
+      const saved = historyRef.current.get(next.id);
+      const initialDuration = saved?.duration || next.audioDuration || 0;
+      pendingSeekRef.current = saved?.position ?? 0;
+      setDuration(initialDuration);
+      setIsPlaying(false);
+      setPlaybackSrc('');
       setArticle(next);
-      media.claimFocus(
-        buildPodcastMeta(next, 'loading', next.audioDuration || 0),
-      );
+      media.claimFocus(buildPodcastMeta(next, 'loading', initialDuration));
     },
     [buildPodcastMeta, media, playbackSrc, saveCurrentResumePosition],
   );
@@ -468,6 +512,9 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
         maxDuration > 0 ? Math.min(maxDuration, seconds) : seconds,
       );
       el.currentTime = target;
+      if (el.paused && articleRef.current && el.readyState > 0) {
+        remember(articleRef.current.id, el.duration, target);
+      }
       media.setProgress('podcast', {
         currentTime: target,
         duration: maxDuration,
@@ -481,7 +528,7 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
       });
       setSeekRevision((revision) => revision + 1);
     },
-    [media],
+    [media, remember],
   );
 
   const skip = useCallback(
@@ -497,46 +544,33 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
     setSpeedIndex((prev) => (prev + 1) % FEED_AUDIO_SPEED_OPTIONS.length);
   }, []);
 
+  const selectSpeed = useCallback((index: number) => {
+    if (FEED_AUDIO_SPEED_OPTIONS[index] !== undefined) setSpeedIndex(index);
+  }, []);
+
   const toggleMute = useCallback(() => {
+    if (volumeRef.current === 0) {
+      setVolume(0.6);
+      setIsMuted(false);
+      return;
+    }
     setIsMuted((prev) => !prev);
   }, []);
 
   const selectCaptionMode = useCallback(
-    async (mode: FeedAsrMode) => {
+    (mode: FeedAsrMode) => {
       if (mode === captionMode || captionBusy) return;
-      if (!captionEnabled) {
-        setCaptionMode(mode);
-        return;
-      }
-      setCaptionBusy(true);
+      const ready =
+        mode === 'streaming'
+          ? captionStatus?.streamingModelInstalled
+          : captionStatus?.modelInstalled;
+      // A mode switch alone must not silently start a model download.
+      if (!ready) setCaptionEnabled(false);
+      setPartialCaption(null);
       setCaptionError('');
-      try {
-        let status = await feedAsrApi.getStatus();
-        const ready =
-          mode === 'streaming'
-            ? status.streamingModelInstalled
-            : status.modelInstalled;
-        if (!ready) {
-          setCaptionDownload({ downloadedBytes: 0, totalBytes: 0, label: '' });
-          status = await feedAsrApi.installModel((progress) => {
-            setCaptionDownload({
-              downloadedBytes: progress.downloadedBytes,
-              totalBytes: progress.totalBytes ?? 0,
-              label: progress.label ?? '',
-            });
-          }, mode);
-          setCaptionStatus(status);
-        }
-        setCaptionMode(mode);
-      } catch (error) {
-        setCaptionError(
-          error instanceof Error ? error.message : '切换字幕模式失败',
-        );
-      } finally {
-        setCaptionBusy(false);
-      }
+      setCaptionMode(mode);
     },
-    [captionMode, captionBusy, captionEnabled],
+    [captionMode, captionBusy, captionStatus],
   );
 
   const toggleCaptions = useCallback(async () => {
@@ -546,10 +580,13 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
     if (captionBusy) return;
+    const request = loadGenRef.current;
     setCaptionBusy(true);
+    setCaptionDownload({ downloadedBytes: 0, totalBytes: 0, label: '' });
     setCaptionError('');
     try {
       let status = await feedAsrApi.getStatus();
+      if (loadGenRef.current !== request) return;
       setCaptionStatus(status);
       if (!status.ffmpegAvailable) {
         setCaptionError(
@@ -572,8 +609,9 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
         }, captionMode);
         setCaptionStatus(status);
       }
-      setCaptionEnabled(true);
+      if (loadGenRef.current === request) setCaptionEnabled(true);
     } catch (error) {
+      if (loadGenRef.current !== request) return;
       setCaptionError(
         error instanceof Error ? error.message : '本地字幕模型安装失败',
       );
@@ -657,15 +695,29 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   };
 
+  const syncDuration = () => {
+    const el = audioRef.current;
+    const current = articleRef.current;
+    if (
+      !el ||
+      !current ||
+      !playbackSrc ||
+      !Number.isFinite(el.duration) ||
+      el.duration <= 0
+    )
+      return;
+    durationRef.current = el.duration;
+    setDuration(el.duration);
+    remember(current.id, el.duration);
+    media.updateMeta('podcast', { duration: el.duration });
+    handleTimeUpdate();
+  };
+
   const handleLoadedMetadata = () => {
     const el = audioRef.current;
-    if (!el) return;
-    const nextDuration =
-      el.duration && Number.isFinite(el.duration) ? el.duration : 0;
-    if (nextDuration > 0) {
-      setDuration(nextDuration);
-      media.updateMeta('podcast', { duration: nextDuration });
-    }
+    if (!el || !playbackSrc) return;
+    syncDuration();
+    const nextDuration = Number.isFinite(el.duration) ? el.duration : 0;
     if (
       pendingSeekRef.current > 0 &&
       (nextDuration === 0 || pendingSeekRef.current < nextDuration)
@@ -702,6 +754,7 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
       skip,
       seekTo,
       cycleSpeed,
+      selectSpeed,
       setVolumeLevel: (next) => {
         setVolume(next);
         if (isMutedRef.current) setIsMuted(false);
@@ -731,6 +784,7 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
       skip,
       seekTo,
       cycleSpeed,
+      selectSpeed,
       toggleMute,
       toggleCaptions,
       selectCaptionMode,
@@ -746,10 +800,11 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
         hidden
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
+        onDurationChange={syncDuration}
         onEnded={() => {
           const current = articleRef.current;
           if (current) {
-            resumeMapRef.current.delete(current.id);
+            remember(current.id, audioRef.current?.duration ?? 0, 0);
             void feedApi
               .markEngaged(current.id)
               .catch((error) => console.error('记录播客完播失败：', error));
@@ -787,7 +842,9 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
           }
         }}
       />
-      {children}
+      <EpisodeContext.Provider value={episodeState}>
+        {children}
+      </EpisodeContext.Provider>
     </FeedAudioContext.Provider>
   );
 };

@@ -11,6 +11,7 @@ export interface ParsedGraphLink {
   displayText?: string;
   line: number;
   context: string;
+  surroundingContext?: string;
 }
 
 interface WikiInlineState {
@@ -149,6 +150,18 @@ export function parseGraphDocument(markdown: string) {
     return isScalar(value) ? value.value : undefined;
   };
   const links: ParsedGraphLink[] = [];
+  const inlineTags = new Set<string>();
+  const inlineTagRe =
+    /(?:^|[\s(（[【,;，；])#([\w\u4e00-\u9fa5][\w\u4e00-\u9fa5\-_/]{0,38})/g;
+  const surrounding = (lineIndex: number) => {
+    const startIdx = Math.max(firstLine, lineIndex - 1);
+    const endIdx = Math.min(lines.length - 1, lineIndex + 1);
+    return lines
+      .slice(startIdx, endIdx + 1)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .join('\n');
+  };
   const body = lines.slice(firstLine).join('\n');
 
   for (const block of parser().parse(body, {})) {
@@ -168,6 +181,7 @@ export function parseGraphDocument(markdown: string) {
           displayText: meta.displayText,
           line,
           context: lines[line]?.trim() ?? '',
+          surroundingContext: surrounding(line),
         });
       } else if (token.type === 'link_open' || token.type === 'image') {
         const target = token.attrGet(token.type === 'image' ? 'src' : 'href');
@@ -186,7 +200,18 @@ export function parseGraphDocument(markdown: string) {
           displayText: text,
           line,
           context: lines[line]?.trim() ?? '',
+          surroundingContext: surrounding(line),
         });
+      } else if (token.type === 'text') {
+        inlineTagRe.lastIndex = 0;
+        let tagMatch = inlineTagRe.exec(token.content);
+        while (tagMatch) {
+          const tagValue = tagMatch[1]?.trim();
+          if (tagValue && !/^\d+$/.test(tagValue)) {
+            inlineTags.add(tagValue);
+          }
+          tagMatch = inlineTagRe.exec(token.content);
+        }
       } else if (token.type === 'softbreak' || token.type === 'hardbreak') {
         line += 1;
       } else if (
@@ -197,9 +222,12 @@ export function parseGraphDocument(markdown: string) {
       }
     }
   }
+  const yamlTags = listOfStrings(metadataValue('tags')).map((tag) =>
+    tag.replace(/^#+/, ''),
+  );
   return {
     aliases: listOfStrings(metadataValue('aliases') ?? metadataValue('alias')),
-    tags: listOfStrings(metadataValue('tags')),
+    tags: [...new Set([...yamlTags, ...inlineTags])].filter(Boolean),
     links,
   };
 }

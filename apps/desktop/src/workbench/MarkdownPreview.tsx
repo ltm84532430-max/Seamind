@@ -14,10 +14,12 @@ import {
 import type {
   CSSProperties,
   MouseEvent as ReactMouseEvent,
+  ReactNode,
   WheelEvent as ReactWheelEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { KnowledgeRelationshipGraph } from '../knowledge/KnowledgeRelationshipGraph';
+import { WikilinkHoverPreview } from '../knowledge/WikilinkHoverPreview';
 import {
   parseInlineGraphConfig,
   type InlineGraphConfig,
@@ -146,6 +148,7 @@ interface MarkdownPreviewProps {
   onScrollFractionChange?: (fraction: number) => void;
   onUserScrollStart?: () => void;
   documents?: readonly MapDocument[];
+  footerSlot?: ReactNode;
 }
 
 const HEADING_SELECTOR = 'h1, h2, h3, h4, h5, h6';
@@ -183,6 +186,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       onScrollFractionChange,
       onUserScrollStart,
       documents,
+      footerSlot,
     },
     ref,
   ) {
@@ -1427,7 +1431,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
             onOpenWikilink(noteTarget, {
               split: event.ctrlKey || event.metaKey || event.altKey,
               sourcePath: mediaDocumentPath,
-              allowCreate: false,
+              allowCreate: wikilink.classList.contains('is-missing'),
             });
           }
           return;
@@ -1740,8 +1744,13 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
             onFocus={handleFootnoteFocus}
             onBlur={scheduleHoverClose}
             onClick={handleClick}
-            dangerouslySetInnerHTML={markup}
-          />
+          >
+            <div
+              className="markdown-rendered-prose"
+              dangerouslySetInnerHTML={markup}
+            />
+            {footerSlot}
+          </article>
         )}
 
         {selectionSource !== undefined && onEditSelection && (
@@ -1757,6 +1766,13 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
             onCreateNoteFromSelection={onCreateNoteFromSelection}
           />
         )}
+
+        <WikilinkHoverPreview
+          rootRef={rootRef}
+          documents={documents}
+          sourcePath={mediaDocumentPath}
+          onOpenWikilink={onOpenWikilink}
+        />
 
         {inlineGraphs.map(({ host, config }, index) =>
           createPortal(

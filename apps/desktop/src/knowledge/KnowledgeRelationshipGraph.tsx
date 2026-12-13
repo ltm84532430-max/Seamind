@@ -1,4 +1,4 @@
-﻿import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { libraryApi } from '../library/library-api';
 import type { KnowledgeDocumentLocation } from './knowledge-document-location';
 import {
@@ -11,13 +11,94 @@ import {
   relationshipFileId,
   type RelationshipTarget,
 } from './knowledge-relationship-model';
-import { VaultGraphCanvas, type VisualGraphEdge } from './VaultGraphCanvas';
+import {
+  VaultGraphCanvas,
+  type GraphColorGroup,
+  type VisualGraphEdge,
+} from './VaultGraphCanvas';
+import {
+  DEFAULT_GRAPH_FORCES,
+  type GraphForceConfig,
+} from './vault-graph-layout.worker';
 import { useVaultGraph } from './vault-graph-store';
 import type { InlineGraphConfig } from './inline-graph-config';
 import './knowledge-relationship-graph.css';
 
+const GRAPH_PREFS_KEY = 'seamind.vault-graph.obsidian-prefs.v1';
+
+const GROUP_PALETTE = [
+  '#3b82f6',
+  '#10b981',
+  '#f59e0b',
+  '#8b5cf6',
+  '#ef4444',
+  '#06b6d4',
+  '#ec4899',
+];
+
+interface PersistedGraphPrefs {
+  includeTags: boolean;
+  existingFilesOnly: boolean;
+  showOrphans: boolean;
+  showArrows: boolean;
+  textFadeThreshold: number;
+  nodeSize: number;
+  linkThickness: number;
+  forces: GraphForceConfig;
+  colorGroups: GraphColorGroup[];
+}
+
+const DEFAULT_PREFS: PersistedGraphPrefs = {
+  includeTags: false,
+  existingFilesOnly: false,
+  showOrphans: true,
+  showArrows: false,
+  textFadeThreshold: 0,
+  nodeSize: 1,
+  linkThickness: 1,
+  forces: { ...DEFAULT_GRAPH_FORCES },
+  colorGroups: [],
+};
+
+function readGraphPrefs(): PersistedGraphPrefs {
+  try {
+    const raw = localStorage.getItem(GRAPH_PREFS_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw) as Partial<PersistedGraphPrefs>;
+    return {
+      includeTags: Boolean(parsed.includeTags),
+      existingFilesOnly: Boolean(parsed.existingFilesOnly),
+      showOrphans: parsed.showOrphans !== false,
+      showArrows: Boolean(parsed.showArrows),
+      textFadeThreshold:
+        typeof parsed.textFadeThreshold === 'number'
+          ? parsed.textFadeThreshold
+          : 0,
+      nodeSize: typeof parsed.nodeSize === 'number' ? parsed.nodeSize : 1,
+      linkThickness:
+        typeof parsed.linkThickness === 'number' ? parsed.linkThickness : 1,
+      forces: {
+        ...DEFAULT_GRAPH_FORCES,
+        ...(parsed.forces ?? {}),
+      },
+      colorGroups: Array.isArray(parsed.colorGroups)
+        ? parsed.colorGroups.filter(
+            (g): g is GraphColorGroup =>
+              Boolean(g) &&
+              typeof g.id === 'string' &&
+              typeof g.query === 'string' &&
+              typeof g.color === 'string',
+          )
+        : [],
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
 interface GraphProps {
   active?: boolean;
+  variant?: 'full' | 'sidebar';
   focusedPath?: string;
   onOpen(target: RelationshipTarget): void;
   inline?: InlineGraphConfig;
@@ -26,53 +107,95 @@ interface GraphProps {
 
 export function KnowledgeRelationshipGraph({
   active = true,
+  variant = 'full',
   focusedPath,
   onOpen,
   inline,
   inlineInstance,
 }: GraphProps) {
+  const isSidebar = variant === 'sidebar';
   const {
     index,
+    sources,
     loading,
     failedPaths,
-    exclusions,
     plans,
     showAttachments,
     store,
   } = useVaultGraph();
+
+  const [prefs, setPrefs] = useState<PersistedGraphPrefs>(() =>
+    readGraphPrefs(),
+  );
   const [scope, setScope] = useState<'global' | 'local'>(
-    inline?.scope ?? 'global',
+    inline?.scope ?? (isSidebar ? 'local' : 'global'),
   );
   const [depth, setDepth] = useState(inline?.depth ?? 1);
-  const [direction, setDirection] = useState<GraphFilters['direction']>(
-    inline && inline.showIncoming !== inline.showOutgoing
-      ? inline.showIncoming
-        ? 'incoming'
-        : 'outgoing'
-      : 'all',
+  const [showIncoming, setShowIncoming] = useState(
+    inline ? inline.showIncoming : true,
   );
+  const [showOutgoing, setShowOutgoing] = useState(
+    inline ? inline.showOutgoing : true,
+  );
+  const [neighborLinks, setNeighborLinks] = useState(true);
   const [search, setSearch] = useState('');
-  const [folder, setFolder] = useState<string>();
-  const [tag, setTag] = useState('');
-  const [nodeType, setNodeType] = useState<GraphFilters['type']>();
-  const [orphans, setOrphans] = useState<GraphFilters['orphans']>(
-    inline?.showOrphans === false ? 'hide' : 'include',
-  );
   const [showPlans, setShowPlans] = useState(false);
-  const [planning, setPlanning] = useState(false);
-  const [showEdges, setShowEdges] = useState(true);
-  const [showArrows, setShowArrows] = useState(true);
-  const [nodeSize, setNodeSize] = useState(1);
-  const [groupBy, setGroupBy] = useState<'folder' | 'tag' | 'type'>('folder');
   const [paused, setPaused] = useState(false);
   const [relayout, setRelayout] = useState(0);
   const [recenter, setRecenter] = useState(0);
+  const [fitNonce, setFitNonce] = useState(0);
   const [centerPath, setCenterPath] = useState<string>();
   const [selectedId, setSelectedId] = useState<string>();
   const [edgeId, setEdgeId] = useState<string>();
-  const [detail, setDetail] = useState<'file' | 'edge' | 'unresolved'>();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [openSections, setOpenSections] = useState({
+    filters: true,
+    groups: false,
+    display: true,
+    forces: false,
+  });
+  const [contextMenu, setContextMenu] = useState<{
+    node: DocumentNode;
+    x: number;
+    y: number;
+  } | null>(null);
   const [notice, setNotice] = useState('');
-  const [settings, setSettings] = useState(false);
+
+  // Timelapse animation state
+  const [timelapseActive, setTimelapseActive] = useState(false);
+  const [timelapseCutoff, setTimelapseCutoff] = useState<number | null>(null);
+  const timelapseRaf = useRef(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GRAPH_PREFS_KEY, JSON.stringify(prefs));
+    } catch {
+      /* best-effort persistence */
+    }
+  }, [prefs]);
+
+  // In sidebar mode, always follow the currently focused document
+  useEffect(() => {
+    if (isSidebar) {
+      setScope('local');
+      setCenterPath(undefined);
+    }
+  }, [isSidebar, focusedPath]);
+
+  // Dismiss right-click menu on outside click / Escape
+  useEffect(() => {
+    if (!contextMenu) return;
+    const dismiss = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    window.addEventListener('pointerdown', dismiss);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu]);
 
   const activePath = focusedPath ? normalizeGraphPath(focusedPath) : undefined;
   const activeId = activePath ? index.byPath.get(activePath)?.id : undefined;
@@ -84,32 +207,33 @@ export function KnowledgeRelationshipGraph({
     centerPath ?? configuredPath ?? activePath ?? '',
   );
   const nodes = useMemo(() => [...index.nodes.values()], [index.nodes]);
-  const groups = useMemo(
-    () => ({
-      folders: [...new Set(nodes.map((node) => node.folder))].sort((a, b) =>
-        a.localeCompare(b),
-      ),
-      tags: [...new Set(nodes.flatMap((node) => node.tags))].sort((a, b) =>
-        a.localeCompare(b),
-      ),
-    }),
-    [nodes],
-  );
+
+  const direction: GraphFilters['direction'] =
+    showIncoming && showOutgoing
+      ? 'all'
+      : showIncoming
+        ? 'incoming'
+        : 'outgoing';
+
   const view = useMemo(() => {
     if (scope === 'local' && !center) return { nodes: [], edges: [] };
-    if (inline && !inline.showIncoming && !inline.showOutgoing) {
+    if (scope === 'local' && !showIncoming && !showOutgoing) {
       return { nodes: center ? [center] : [], edges: [] };
     }
+    const showOrphans =
+      inline?.showOrphans !== undefined
+        ? inline.showOrphans
+        : prefs.showOrphans;
     return queryGraph(
       index,
       {
-        direction,
+        direction: scope === 'local' ? direction : 'all',
         search,
-        folder,
-        tag,
-        type: nodeType,
-        orphans,
+        orphans: showOrphans ? 'include' : 'hide',
         attachments: showAttachments,
+        includeUnresolved: !prefs.existingFilesOnly,
+        includeTags: prefs.includeTags,
+        neighborLinks,
       },
       scope === 'local' ? center?.id : activeId,
       scope === 'local' ? depth : undefined,
@@ -118,31 +242,40 @@ export function KnowledgeRelationshipGraph({
     index,
     scope,
     center,
-    activeId,
-    depth,
+    showIncoming,
+    showOutgoing,
+    inline?.showOrphans,
+    prefs.showOrphans,
+    prefs.existingFilesOnly,
+    prefs.includeTags,
     direction,
     search,
-    folder,
-    tag,
-    nodeType,
-    orphans,
     showAttachments,
-    inline,
+    neighborLinks,
+    activeId,
+    depth,
   ]);
+
+  const cacheKey = inline
+    ? `inline:${inlineInstance}`
+    : isSidebar
+      ? `sidebar:${center?.id ?? 'none'}`
+      : scope === 'local'
+        ? `local:${center?.id ?? 'none'}`
+        : 'global';
+
   const cache = useMemo(
-    () =>
-      store?.layout(inline ? 'inline:' + inlineInstance : scope) ?? {
-        points: new Map(),
-      },
-    [store, inline, inlineInstance, scope],
+    () => store?.layout(cacheKey) ?? { points: new Map() },
+    [store, cacheKey],
   );
-  const selected = selectedId ? index.nodes.get(selectedId) : undefined;
+
   const visibleIds = useMemo(
     () => new Set(view.nodes.map(({ id }) => id)),
     [view.nodes],
   );
+
   const visualView = useMemo(() => {
-    if (!showPlans) return view;
+    if (!showPlans || !plans.length) return view;
     const byOwner = new Map(
       nodes.map((node) => [relationshipFileId(node.path), node.id]),
     );
@@ -176,13 +309,43 @@ export function KnowledgeRelationshipGraph({
     });
     return { nodes: view.nodes, edges: [...view.edges, ...edges] };
   }, [index, nodes, plans, showPlans, view, visibleIds]);
-  const edge: VisualGraphEdge | undefined = edgeId
+
+  // Timelapse animation loop
+  useEffect(() => {
+    if (!timelapseActive) {
+      cancelAnimationFrame(timelapseRaf.current);
+      setTimelapseCutoff(null);
+      return;
+    }
+    const timestamps = visualView.nodes
+      .filter((n) => n.type !== 'tag' && n.modifiedAt > 0)
+      .map((n) => n.modifiedAt)
+      .sort((a, b) => a - b);
+    if (timestamps.length < 2) {
+      setTimelapseActive(false);
+      return;
+    }
+    const minTs = timestamps[0];
+    const maxTs = timestamps[timestamps.length - 1];
+    const durationMs = 5200;
+    const startTime = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      setTimelapseCutoff(minTs + (maxTs - minTs) * t);
+      if (t < 1) {
+        timelapseRaf.current = requestAnimationFrame(tick);
+      } else {
+        setTimelapseActive(false);
+      }
+    };
+    timelapseRaf.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(timelapseRaf.current);
+  }, [timelapseActive, visualView.nodes]);
+
+  const activeEdge: VisualGraphEdge | undefined = edgeId
     ? (visualView.edges.find((item) => item.id === edgeId) ??
       index.edges.find((item) => item.id === edgeId))
     : undefined;
-  const unresolved = index.unresolvedLinks.filter((item) =>
-    visibleIds.has(item.sourceId),
-  );
 
   async function openSystemFile(node: DocumentNode, reveal: boolean) {
     try {
@@ -193,13 +356,21 @@ export function KnowledgeRelationshipGraph({
     }
   }
 
-  function openFile(node: DocumentNode, location?: KnowledgeDocumentLocation) {
-    setSelectedId(node.id);
-    if (node.type === 'attachment') void openSystemFile(node, false);
-    else onOpen({ path: node.path, location });
-  }
-
   function openNode(node: DocumentNode) {
+    setSelectedId(node.id);
+    if (node.type === 'tag') {
+      setSearch(`tag:${node.title}`);
+      setSettingsOpen(true);
+      return;
+    }
+    if (node.type === 'attachment') {
+      void openSystemFile(node, false);
+      return;
+    }
+    if (node.type === 'unresolved') {
+      onOpen({ path: node.path });
+      return;
+    }
     if (scope === 'local' && center && node.id !== center.id) {
       const outgoing = index.outgoingIndex
         .get(center.id)
@@ -208,9 +379,12 @@ export function KnowledgeRelationshipGraph({
         (item) => item.heading || item.blockId,
       );
       if (anchor) {
-        openFile(node, {
-          kind: 'anchor',
-          anchor: anchor.blockId ? '^' + anchor.blockId : anchor.heading!,
+        onOpen({
+          path: node.path,
+          location: {
+            kind: 'anchor',
+            anchor: anchor.blockId ? `^${anchor.blockId}` : anchor.heading!,
+          },
         });
         return;
       }
@@ -218,590 +392,764 @@ export function KnowledgeRelationshipGraph({
         .get(center.id)
         ?.find((item) => item.sourceId === node.id)?.occurrences[0];
       if (citation) {
-        openFile(node, {
-          kind: 'line',
-          lineIndex: citation.line,
-          context: citation.context,
+        onOpen({
+          path: node.path,
+          location: {
+            kind: 'line',
+            lineIndex: citation.line,
+            context: citation.context,
+          },
         });
         return;
       }
     }
-    openFile(node);
+    onOpen({ path: node.path });
   }
 
-  function inspectFile(node: DocumentNode) {
+  function openFile(node: DocumentNode, location?: KnowledgeDocumentLocation) {
     setSelectedId(node.id);
-    setNotice('');
-    setDetail('file');
+    if (node.type === 'attachment') void openSystemFile(node, false);
+    else onOpen({ path: node.path, location });
   }
 
-  function inspectEdge(item: VisualGraphEdge) {
-    setEdgeId(item.id);
-    setDetail('edge');
-  }
+  const toggleSection = (key: keyof typeof openSections) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
+  const addColorGroup = () => {
+    const color =
+      GROUP_PALETTE[prefs.colorGroups.length % GROUP_PALETTE.length];
+    setPrefs((prev) => ({
+      ...prev,
+      colorGroups: [
+        ...prev.colorGroups,
+        {
+          id: `grp-${Date.now().toString(36)}`,
+          query: '',
+          color,
+        },
+      ],
+    }));
+  };
+
+  const updateColorGroup = (
+    id: string,
+    patch: Partial<Pick<GraphColorGroup, 'query' | 'color'>>,
+  ) => {
+    setPrefs((prev) => ({
+      ...prev,
+      colorGroups: prev.colorGroups.map((g) =>
+        g.id === id ? { ...g, ...patch } : g,
+      ),
+    }));
+  };
+
+  const removeColorGroup = (id: string) => {
+    setPrefs((prev) => ({
+      ...prev,
+      colorGroups: prev.colorGroups.filter((g) => g.id !== id),
+    }));
+  };
+
+  const unresolvedCount = index.unresolvedNodes.size;
   const readScope = inline
     ? '正文关系图'
-    : scope === 'global'
-      ? '全局图谱'
-      : '局部图谱';
+    : scope === 'local'
+      ? '局部图谱'
+      : '全局图谱';
+
   return (
     <section
-      className={'vault-graph' + (inline ? ' is-inline' : '')}
+      className={`vault-graph${inline ? ' is-inline' : ''}${isSidebar ? ' is-sidebar' : ''}`}
       aria-label={readScope}
     >
-      <header className="vault-graph-toolbar">
-        {inline ? (
-          <strong>关系图谱</strong>
-        ) : (
-          <div className="vault-graph-tabs" role="group" aria-label="图谱范围">
+      <div className="vault-graph-workspace">
+        <VaultGraphCanvas
+          view={visualView}
+          cache={cache}
+          current={scope === 'local' ? center?.id : activeId}
+          selected={selectedId}
+          recenter={recenter}
+          fitNonce={fitNonce}
+          relayout={relayout}
+          active={active}
+          inline={Boolean(inline)}
+          paused={paused}
+          showEdges={true}
+          showArrows={prefs.showArrows}
+          nodeSize={prefs.nodeSize}
+          linkThickness={prefs.linkThickness}
+          textFadeThreshold={prefs.textFadeThreshold}
+          forces={prefs.forces}
+          colorGroups={prefs.colorGroups}
+          timelapseCutoff={timelapseCutoff}
+          sources={sources}
+          onOpen={(node) => openNode(node)}
+          onNodeMenu={(node, pos) => setContextMenu({ node, ...pos })}
+          onEdge={(edge) => setEdgeId(edge.id)}
+        />
+
+        {/* Top-Left Minimal Floating HUD */}
+        <div className="vault-graph-hud-left">
+          {!inline && !isSidebar && (
+            <div
+              className="vault-graph-scope-pill"
+              role="group"
+              aria-label="图谱范围"
+            >
+              <button
+                type="button"
+                className={scope === 'global' ? 'is-active' : ''}
+                onClick={() => {
+                  setScope('global');
+                  setEdgeId(undefined);
+                }}
+              >
+                全局
+              </button>
+              <button
+                type="button"
+                className={scope === 'local' ? 'is-active' : ''}
+                onClick={() => {
+                  setScope('local');
+                  setEdgeId(undefined);
+                }}
+              >
+                局部
+              </button>
+            </div>
+          )}
+          <span className="vault-graph-stat-pill">
+            {loading
+              ? '索引中…'
+              : `${visualView.nodes.length} 节点 · ${visualView.edges.length} 关系`}
+            {scope === 'local' && center ? ` · ${center.title}` : ''}
+          </span>
+          {!inline &&
+            !isSidebar &&
+            unresolvedCount > 0 &&
+            prefs.existingFilesOnly && (
+              <button
+                type="button"
+                className="vault-graph-ghost-hint"
+                title="显示未创建的幽灵节点"
+                onClick={() =>
+                  setPrefs((p) => ({ ...p, existingFilesOnly: false }))
+                }
+              >
+                +{unresolvedCount} 未创建
+              </button>
+            )}
+          {failedPaths.length > 0 && (
             <button
               type="button"
-              aria-pressed={scope === 'global'}
+              className="vault-graph-ghost-hint"
+              title={failedPaths.join('\n')}
+              onClick={() => store?.retry()}
+            >
+              {failedPaths.length} 个读取失败 · 重试
+            </button>
+          )}
+        </div>
+
+        {/* Top-Right Compact Floating Icon Actions */}
+        {!inline && (
+          <div className="vault-graph-hud-right">
+            {!isSidebar && (
+              <button
+                type="button"
+                className={`vault-graph-icon-btn${timelapseActive ? ' is-active' : ''}`}
+                title={timelapseActive ? '停止演化动画' : '播放知识演化动画'}
+                aria-label="演化动画"
+                onClick={() => setTimelapseActive((v) => !v)}
+              >
+                {timelapseActive ? '⏹' : '▶'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="vault-graph-icon-btn"
+              title="定位当前文档"
+              aria-label="定位当前文档"
+              disabled={!activeId}
               onClick={() => {
-                setScope('global');
-                setDetail(undefined);
+                setCenterPath(undefined);
+                setSelectedId(activeId);
+                setRecenter((n) => n + 1);
               }}
             >
-              全局
+              ◎
             </button>
             <button
               type="button"
-              aria-pressed={scope === 'local'}
+              className="vault-graph-icon-btn"
+              title="重新舒展布局"
+              aria-label="重新布局"
               onClick={() => {
-                setScope('local');
-                setDetail(undefined);
+                setPaused(false);
+                setRelayout((n) => n + 1);
               }}
             >
-              局部
+              ↺
+            </button>
+            <button
+              type="button"
+              className={`vault-graph-icon-btn${settingsOpen ? ' is-active' : ''}`}
+              title="图谱设置"
+              aria-label="图谱设置"
+              aria-expanded={settingsOpen}
+              onClick={() => setSettingsOpen((v) => !v)}
+            >
+              ⚙
             </button>
           </div>
         )}
-        {scope === 'local' && (
-          <label>
-            深度{' '}
-            <select
-              aria-label="关联深度"
-              value={depth}
-              onChange={(e) => setDepth(Number(e.target.value))}
-            >
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </select>
-          </label>
-        )}
-        <select
-          aria-label="链接方向"
-          value={direction}
-          disabled={scope === 'global' && !activeId}
-          onChange={(e) =>
-            setDirection(e.target.value as GraphFilters['direction'])
-          }
-        >
-          <option value="all">全部链接</option>
-          <option value="incoming">入链</option>
-          <option value="outgoing">出链</option>
-        </select>
-        {!inline && (
-          <input
-            type="search"
-            aria-label="搜索图谱文件"
-            placeholder="搜索文件、路径或标签"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        )}
-        {!inline && (
-          <button
-            type="button"
-            aria-expanded={settings}
-            onClick={() => setSettings(!settings)}
+
+        {/* Obsidian Floating 4-Section Settings Popover */}
+        {settingsOpen && !inline && (
+          <aside
+            className="vault-graph-settings-panel"
+            aria-label="图谱设置面板"
+            onPointerDown={(e) => e.stopPropagation()}
           >
-            筛选与设置
-          </button>
-        )}
-        <button
-          type="button"
-          disabled={!activeId}
-          onClick={() => {
-            setCenterPath(undefined);
-            setSelectedId(activeId);
-            setRecenter((n) => n + 1);
-          }}
-        >
-          定位当前文件
-        </button>
-        <button
-          type="button"
-          aria-pressed={paused}
-          onClick={() => setPaused(!paused)}
-        >
-          {paused ? '继续布局' : '暂停布局'}
-        </button>
-        {!inline && (
-          <button
-            type="button"
-            onClick={() => {
-              setPaused(false);
-              setRelayout((n) => n + 1);
-            }}
-          >
-            重新布局
-          </button>
-        )}
-      </header>
-      {settings && !inline && (
-        <div className="vault-graph-filters" aria-label="图谱设置">
-          <label>
-            文件夹{' '}
-            <select
-              aria-label="文件夹筛选"
-              value={folder ?? '*'}
-              onChange={(e) =>
-                setFolder(e.target.value === '*' ? undefined : e.target.value)
-              }
-            >
-              <option value="*">全部</option>
-              {groups.folders.map((name) => (
-                <option key={name} value={name}>
-                  {name || '根目录'}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            标签{' '}
-            <select
-              aria-label="标签筛选"
-              value={tag}
-              onChange={(e) => setTag(e.target.value)}
-            >
-              <option value="">全部</option>
-              {groups.tags.map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            文件类型{' '}
-            <select
-              aria-label="文件类型"
-              value={nodeType ?? ''}
-              onChange={(e) =>
-                setNodeType(
-                  (e.target.value as GraphFilters['type']) || undefined,
-                )
-              }
-            >
-              <option value="">全部</option>
-              <option value="doc">文档</option>
-              <option value="mindmap">导图</option>
-              <option value="attachment">附件</option>
-            </select>
-          </label>
-          <label>
-            孤立文件{' '}
-            <select
-              aria-label="孤立文件"
-              value={orphans}
-              onChange={(e) =>
-                setOrphans(e.target.value as GraphFilters['orphans'])
-              }
-            >
-              <option value="include">显示</option>
-              <option value="only">只显示孤立文件</option>
-              <option value="hide">隐藏</option>
-            </select>
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={showAttachments}
-              onChange={(e) => store?.setAttachments(e.target.checked)}
-            />
-            附件
-          </label>
-          {plans.length > 0 && (
-            <label>
-              <input
-                type="checkbox"
-                checked={showPlans}
-                onChange={(e) => setShowPlans(e.target.checked)}
-              />
-              规划关系
-            </label>
-          )}
-          <button
-            type="button"
-            disabled={!activeId || nodes.length < 2}
-            aria-expanded={planning}
-            onClick={() => setPlanning(!planning)}
-          >
-            添加规划关系
-          </button>
-          <label>
-            <input
-              type="checkbox"
-              checked={showEdges}
-              onChange={(e) => setShowEdges(e.target.checked)}
-            />
-            关系线
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={showArrows}
-              onChange={(e) => setShowArrows(e.target.checked)}
-            />
-            方向箭头
-          </label>
-          <label>
-            节点大小{' '}
-            <input
-              type="range"
-              aria-label="节点大小"
-              min="0.6"
-              max="2"
-              step="0.1"
-              value={nodeSize}
-              onChange={(e) => setNodeSize(e.target.valueAsNumber)}
-            />
-          </label>
-          <label>
-            节点着色{' '}
-            <select
-              aria-label="节点着色"
-              value={groupBy}
-              onChange={(e) => setGroupBy(e.target.value as typeof groupBy)}
-            >
-              <option value="folder">文件夹</option>
-              <option value="tag">标签</option>
-              <option value="type">类型</option>
-            </select>
-          </label>
-          <form
-            key={JSON.stringify(exclusions)}
-            className="vault-graph-exclusions"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const data = new FormData(event.currentTarget);
-              const paths = (field: string) =>
-                String(data.get(field) ?? '')
-                  .split(/\r?\n/)
-                  .map((part) => part.trim())
-                  .filter(Boolean);
-              store?.setExclusions({
-                folders: paths('folders'),
-                files: paths('files'),
-              });
-            }}
-          >
-            <label>
-              排除目录{' '}
-              <textarea
-                name="folders"
-                aria-label="排除目录"
-                defaultValue={exclusions.folders.join('\n')}
-                rows={2}
-                placeholder="相对路径，每行一项"
-              />
-            </label>
-            <label>
-              排除文件{' '}
-              <textarea
-                name="files"
-                aria-label="排除文件"
-                defaultValue={exclusions.files.join('\n')}
-                rows={2}
-                placeholder="相对路径，每行一项"
-              />
-            </label>
-            <button type="submit">应用排除</button>
-          </form>
-        </div>
-      )}
-      {settings && planning && activePath && (
-        <form
-          className="vault-graph-filters"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const data = new FormData(event.currentTarget);
-            const title = String(data.get('title') ?? '').trim();
-            const path = String(data.get('path') ?? '');
-            if (!title || path === activePath || !index.byPath.has(path))
-              return;
-            store?.addPlan({
-              id: 'plan:' + crypto.randomUUID(),
-              title,
-              parentId: relationshipFileId(activePath),
-              target: { path },
-            });
-            setPlanning(false);
-            setShowPlans(true);
-          }}
-        >
-          <label>
-            规划名称 <input name="title" required />
-          </label>
-          <label>
-            目标文件{' '}
-            <select name="path" required>
-              {nodes
-                .filter(
-                  (node) =>
-                    node.path !== activePath && node.type !== 'attachment',
-                )
-                .map((node) => (
-                  <option key={node.id} value={node.path}>
-                    {node.title} · {node.path}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <button type="submit">保存规划</button>
-        </form>
-      )}
-      <div className="vault-graph-workspace">
-        <VaultGraphCanvas
-          key={inline ? 'inline' : scope}
-          view={visualView}
-          cache={cache}
-          current={activeId}
-          selected={selectedId}
-          active={active}
-          paused={paused}
-          recenter={recenter}
-          relayout={relayout}
-          showEdges={showEdges}
-          showArrows={showArrows}
-          nodeSize={nodeSize}
-          groupBy={groupBy}
-          onOpen={openNode}
-          onNodeMenu={inspectFile}
-          onEdge={inspectEdge}
-        />
-        {!view.nodes.length && (
-          <p className="vault-graph-empty" role="status">
-            {loading
-              ? '正在建立文件索引…'
-              : scope === 'local' && !center
-                ? '请打开中心文件。'
-                : '没有符合筛选条件的文件。'}
-          </p>
-        )}
-        {detail && (
-          <aside className="vault-graph-details" aria-label="图谱详情">
-            <header>
-              <strong>
-                {detail === 'unresolved'
-                  ? '未解析链接'
-                  : detail === 'edge'
-                    ? '引用位置'
-                    : '文件关系'}
-              </strong>
+            <header className="vault-graph-settings-head">
+              <strong>{scope === 'local' ? '局部图谱设置' : '图谱设置'}</strong>
               <button
                 type="button"
-                aria-label="关闭图谱详情"
-                onClick={() => setDetail(undefined)}
+                className="vault-graph-close-btn"
+                aria-label="关闭设置"
+                onClick={() => setSettingsOpen(false)}
               >
                 ×
               </button>
             </header>
-            {detail === 'file' && selected && (
-              <>
-                <h3>{selected.title}</h3>
-                <p>{selected.path}</p>
-                <div className="vault-graph-actions">
-                  <button type="button" onClick={() => openFile(selected)}>
-                    打开文件
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(selected.path).then(
-                        () => setNotice('已复制文件路径'),
-                        (error) => setNotice(String(error)),
-                      );
-                    }}
-                  >
-                    复制文件路径
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void openSystemFile(selected, true)}
-                  >
-                    打开所在目录
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCenterPath(selected.path);
-                      setScope('local');
-                      setDetail(undefined);
-                    }}
-                  >
-                    以此文件为中心
-                  </button>
-                </div>
-                {(
-                  [
-                    ['入链', index.incomingIndex.get(selected.id), 'sourceId'],
-                    ['出链', index.outgoingIndex.get(selected.id), 'targetId'],
-                  ] as const
-                ).map(([label, edges, endpoint]) => (
-                  <details key={label} open>
-                    <summary>
-                      {label} {edges?.length ?? 0}
-                    </summary>
-                    {edges?.map((item) => (
-                      <button
-                        type="button"
-                        key={item.id}
-                        onClick={() => inspectEdge(item)}
-                      >
-                        {index.nodes.get(item[endpoint])?.title} · {item.weight}{' '}
-                        处
-                      </button>
-                    ))}
-                  </details>
-                ))}
-              </>
-            )}
-            {detail === 'edge' &&
-              edge &&
-              (() => {
-                const source = index.nodes.get(edge.sourceId);
-                const target = index.nodes.get(edge.targetId);
-                if (!source || !target) return null;
-                return (
-                  <>
-                    <h3>
-                      {source.title} → {target.title}
-                    </h3>
-                    {edge.planTitle ? (
-                      <p>规划关系 · {edge.planTitle}</p>
-                    ) : (
-                      <p>{edge.weight} 处引用</p>
+
+            <div className="vault-graph-settings-scroll">
+              {/* 1. Filters */}
+              <section className="vault-graph-accordion">
+                <button
+                  type="button"
+                  className="vault-graph-accordion-head"
+                  aria-expanded={openSections.filters}
+                  onClick={() => toggleSection('filters')}
+                >
+                  <span>{openSections.filters ? '▾' : '▸'} 筛选</span>
+                </button>
+                {openSections.filters && (
+                  <div className="vault-graph-accordion-body">
+                    <input
+                      type="search"
+                      className="vault-graph-query-input"
+                      aria-label="图谱搜索"
+                      placeholder="搜索或 path: / tag: / file: / -排除"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                    {scope === 'local' && (
+                      <>
+                        <label className="vault-graph-slider-row">
+                          <span>深度</span>
+                          <input
+                            type="range"
+                            min={1}
+                            max={5}
+                            step={1}
+                            value={depth}
+                            onChange={(e) => setDepth(e.target.valueAsNumber)}
+                          />
+                          <small>{depth}</small>
+                        </label>
+                        <label className="vault-graph-toggle-row">
+                          <span>入链（反向链接）</span>
+                          <input
+                            type="checkbox"
+                            checked={showIncoming}
+                            onChange={(e) => setShowIncoming(e.target.checked)}
+                          />
+                        </label>
+                        <label className="vault-graph-toggle-row">
+                          <span>出链</span>
+                          <input
+                            type="checkbox"
+                            checked={showOutgoing}
+                            onChange={(e) => setShowOutgoing(e.target.checked)}
+                          />
+                        </label>
+                        <label className="vault-graph-toggle-row">
+                          <span>邻居间连线</span>
+                          <input
+                            type="checkbox"
+                            checked={neighborLinks}
+                            onChange={(e) => setNeighborLinks(e.target.checked)}
+                          />
+                        </label>
+                      </>
                     )}
-                    {edge.occurrences.map((item, ordinal) => (
-                      <div className="vault-graph-occurrence" key={ordinal}>
-                        <small>
-                          {item.type} · 第 {item.line + 1} 行
-                        </small>
-                        <p>{item.context}</p>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openFile(source, {
-                              kind: 'line',
-                              lineIndex: item.line,
-                              context: item.context,
+                    <label className="vault-graph-toggle-row">
+                      <span>标签（#Tag 节点）</span>
+                      <input
+                        type="checkbox"
+                        checked={prefs.includeTags}
+                        onChange={(e) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            includeTags: e.target.checked,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="vault-graph-toggle-row">
+                      <span>附件</span>
+                      <input
+                        type="checkbox"
+                        checked={showAttachments}
+                        onChange={(e) =>
+                          store?.setAttachments(e.target.checked)
+                        }
+                      />
+                    </label>
+                    <label className="vault-graph-toggle-row">
+                      <span>仅已有文件（隐藏幽灵节点）</span>
+                      <input
+                        type="checkbox"
+                        checked={prefs.existingFilesOnly}
+                        onChange={(e) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            existingFilesOnly: e.target.checked,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="vault-graph-toggle-row">
+                      <span>孤立文件</span>
+                      <input
+                        type="checkbox"
+                        checked={prefs.showOrphans}
+                        onChange={(e) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            showOrphans: e.target.checked,
+                          }))
+                        }
+                      />
+                    </label>
+                    {plans.length > 0 && (
+                      <label className="vault-graph-toggle-row">
+                        <span>规划关系</span>
+                        <input
+                          type="checkbox"
+                          checked={showPlans}
+                          onChange={(e) => setShowPlans(e.target.checked)}
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+              </section>
+
+              {/* 2. Groups */}
+              <section className="vault-graph-accordion">
+                <button
+                  type="button"
+                  className="vault-graph-accordion-head"
+                  aria-expanded={openSections.groups}
+                  onClick={() => toggleSection('groups')}
+                >
+                  <span>
+                    {openSections.groups ? '▾' : '▸'} 分组着色
+                    {prefs.colorGroups.length > 0
+                      ? ` (${prefs.colorGroups.length})`
+                      : ''}
+                  </span>
+                </button>
+                {openSections.groups && (
+                  <div className="vault-graph-accordion-body">
+                    {prefs.colorGroups.map((group) => (
+                      <div className="vault-graph-group-row" key={group.id}>
+                        <input
+                          type="text"
+                          className="vault-graph-group-query"
+                          placeholder="path:目录 或 tag:#标签"
+                          value={group.query}
+                          onChange={(e) =>
+                            updateColorGroup(group.id, {
+                              query: e.target.value,
                             })
                           }
+                        />
+                        <input
+                          type="color"
+                          className="vault-graph-group-color"
+                          aria-label="分组颜色"
+                          value={group.color}
+                          onChange={(e) =>
+                            updateColorGroup(group.id, {
+                              color: e.target.value,
+                            })
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="vault-graph-group-remove"
+                          title="删除分组"
+                          onClick={() => removeColorGroup(group.id)}
                         >
-                          打开引用位置
+                          ×
                         </button>
-                        {(item.heading || item.blockId) && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openFile(target, {
-                                kind: 'anchor',
-                                anchor: item.blockId
-                                  ? '^' + item.blockId
-                                  : item.heading!,
-                              })
-                            }
-                          >
-                            打开目标锚点
-                          </button>
-                        )}
                       </div>
                     ))}
-                  </>
-                );
-              })()}
-            {detail === 'unresolved' &&
-              unresolved.map((item, ordinal) => (
-                <div className="vault-graph-occurrence" key={ordinal}>
-                  <strong>{item.targetPath || item.target}</strong>
-                  <p>
-                    {item.reason === 'ambiguous'
-                      ? '有多个同名目标'
-                      : item.reason === 'outside-root'
-                        ? '目标超出知识库'
-                        : '目标尚不存在'}
+                    <button
+                      type="button"
+                      className="vault-graph-panel-btn"
+                      onClick={addColorGroup}
+                    >
+                      + 新建分组
+                    </button>
+                  </div>
+                )}
+              </section>
+
+              {/* 3. Display */}
+              <section className="vault-graph-accordion">
+                <button
+                  type="button"
+                  className="vault-graph-accordion-head"
+                  aria-expanded={openSections.display}
+                  onClick={() => toggleSection('display')}
+                >
+                  <span>{openSections.display ? '▾' : '▸'} 显示</span>
+                </button>
+                {openSections.display && (
+                  <div className="vault-graph-accordion-body">
+                    <label className="vault-graph-toggle-row">
+                      <span>箭头</span>
+                      <input
+                        type="checkbox"
+                        checked={prefs.showArrows}
+                        onChange={(e) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            showArrows: e.target.checked,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="vault-graph-slider-row">
+                      <span>文字淡出阈值</span>
+                      <input
+                        type="range"
+                        min={-3}
+                        max={3}
+                        step={0.2}
+                        value={prefs.textFadeThreshold}
+                        onChange={(e) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            textFadeThreshold: e.target.valueAsNumber,
+                          }))
+                        }
+                      />
+                      <small>{prefs.textFadeThreshold.toFixed(1)}</small>
+                    </label>
+                    <label className="vault-graph-slider-row">
+                      <span>节点大小</span>
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={2.4}
+                        step={0.1}
+                        value={prefs.nodeSize}
+                        onChange={(e) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            nodeSize: e.target.valueAsNumber,
+                          }))
+                        }
+                      />
+                      <small>{prefs.nodeSize.toFixed(1)}</small>
+                    </label>
+                    <label className="vault-graph-slider-row">
+                      <span>连线粗细</span>
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={4}
+                        step={0.1}
+                        value={prefs.linkThickness}
+                        onChange={(e) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            linkThickness: e.target.valueAsNumber,
+                          }))
+                        }
+                      />
+                      <small>{prefs.linkThickness.toFixed(1)}</small>
+                    </label>
+                    <div className="vault-graph-panel-actions">
+                      <button
+                        type="button"
+                        className="vault-graph-panel-btn"
+                        onClick={() => setTimelapseActive((v) => !v)}
+                      >
+                        {timelapseActive ? '⏹ 停止动画' : '▶ 演化动画'}
+                      </button>
+                      <button
+                        type="button"
+                        className="vault-graph-panel-btn"
+                        onClick={() => setFitNonce((n) => n + 1)}
+                      >
+                        适配全图
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* 4. Forces */}
+              <section className="vault-graph-accordion">
+                <button
+                  type="button"
+                  className="vault-graph-accordion-head"
+                  aria-expanded={openSections.forces}
+                  onClick={() => toggleSection('forces')}
+                >
+                  <span>{openSections.forces ? '▾' : '▸'} 力学</span>
+                </button>
+                {openSections.forces && (
+                  <div className="vault-graph-accordion-body">
+                    <label className="vault-graph-slider-row">
+                      <span>向心力</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.04}
+                        value={prefs.forces.centerForce}
+                        onChange={(e) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            forces: {
+                              ...p.forces,
+                              centerForce: e.target.valueAsNumber,
+                            },
+                          }))
+                        }
+                      />
+                      <small>{prefs.forces.centerForce.toFixed(2)}</small>
+                    </label>
+                    <label className="vault-graph-slider-row">
+                      <span>排斥力</span>
+                      <input
+                        type="range"
+                        min={1}
+                        max={20}
+                        step={0.5}
+                        value={prefs.forces.repelForce}
+                        onChange={(e) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            forces: {
+                              ...p.forces,
+                              repelForce: e.target.valueAsNumber,
+                            },
+                          }))
+                        }
+                      />
+                      <small>{prefs.forces.repelForce.toFixed(1)}</small>
+                    </label>
+                    <label className="vault-graph-slider-row">
+                      <span>连线拉力</span>
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={1}
+                        step={0.05}
+                        value={prefs.forces.linkForce}
+                        onChange={(e) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            forces: {
+                              ...p.forces,
+                              linkForce: e.target.valueAsNumber,
+                            },
+                          }))
+                        }
+                      />
+                      <small>{prefs.forces.linkForce.toFixed(2)}</small>
+                    </label>
+                    <label className="vault-graph-slider-row">
+                      <span>连线距离</span>
+                      <input
+                        type="range"
+                        min={40}
+                        max={320}
+                        step={10}
+                        value={prefs.forces.linkDistance}
+                        onChange={(e) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            forces: {
+                              ...p.forces,
+                              linkDistance: e.target.valueAsNumber,
+                            },
+                          }))
+                        }
+                      />
+                      <small>{prefs.forces.linkDistance}</small>
+                    </label>
+                    <div className="vault-graph-panel-actions">
+                      <button
+                        type="button"
+                        className="vault-graph-panel-btn"
+                        onClick={() => setPaused((v) => !v)}
+                      >
+                        {paused ? '继续物理' : '暂停物理'}
+                      </button>
+                      <button
+                        type="button"
+                        className="vault-graph-panel-btn"
+                        onClick={() =>
+                          setPrefs((p) => ({
+                            ...p,
+                            forces: { ...DEFAULT_GRAPH_FORCES },
+                          }))
+                        }
+                      >
+                        恢复默认
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            </div>
+          </aside>
+        )}
+
+        {/* Click-on-Edge Citation Inspector */}
+        {activeEdge && (
+          <aside className="vault-graph-edge-drawer" aria-label="关系引用详情">
+            <header className="vault-graph-settings-head">
+              <strong>引用详情</strong>
+              <button
+                type="button"
+                className="vault-graph-close-btn"
+                onClick={() => setEdgeId(undefined)}
+              >
+                ×
+              </button>
+            </header>
+            {(() => {
+              const source =
+                index.nodes.get(activeEdge.sourceId) ??
+                index.unresolvedNodes.get(activeEdge.sourceId);
+              const target =
+                index.nodes.get(activeEdge.targetId) ??
+                index.unresolvedNodes.get(activeEdge.targetId) ??
+                index.tagNodes.get(activeEdge.targetId);
+              if (!source || !target) return null;
+              return (
+                <div className="vault-graph-edge-body">
+                  <p className="vault-graph-edge-title">
+                    {source.title} → {target.title}
                   </p>
-                  <button
-                    type="button"
-                    title={item.raw}
-                    onClick={() =>
-                      onOpen({
-                        path: item.sourcePath,
-                        location: {
+                  {activeEdge.occurrences.map((item, ordinal) => (
+                    <button
+                      key={ordinal}
+                      type="button"
+                      className="vault-graph-edge-occ"
+                      onClick={() =>
+                        openFile(source, {
                           kind: 'line',
                           lineIndex: item.line,
                           context: item.context,
-                        },
-                      })
-                    }
-                  >
-                    {item.sourcePath} · 第 {item.line + 1} 行
-                  </button>
+                        })
+                      }
+                    >
+                      <small>第 {item.line + 1} 行</small>
+                      <span>{item.context || item.raw}</span>
+                    </button>
+                  ))}
                 </div>
-              ))}
-            {notice && <p role="status">{notice}</p>}
+              );
+            })()}
           </aside>
         )}
-      </div>
-      <footer className="vault-graph-footer">
-        <span>
-          {view.nodes.length} 个文件 · {view.edges.length} 条关系
-        </span>
-        {scope === 'local' && center && (
-          <span title={center.path}>{center.title}</span>
+
+        {/* Empty State */}
+        {!loading && visualView.nodes.length === 0 && (
+          <div className="vault-graph-empty">
+            {scope === 'local' && !center
+              ? '请先打开一篇文档以查看局部图谱。'
+              : '当前筛选条件下没有可显示的节点。'}
+          </div>
         )}
-        {!inline && (
-          <label>
-            查看文件{' '}
-            <select
-              aria-label="查看图谱文件"
-              value={visibleIds.has(selectedId ?? '') ? selectedId : ''}
-              onChange={(event) => {
-                const node = index.nodes.get(event.target.value);
-                if (node) inspectFile(node);
+
+        {notice && (
+          <div className="vault-graph-notice" role="status">
+            {notice}
+          </div>
+        )}
+
+        {/* Right-Click Node Context Menu */}
+        {contextMenu && (
+          <div
+            className="vault-graph-context-menu"
+            role="menu"
+            style={{
+              left: Math.min(contextMenu.x, window.innerWidth - 188),
+              top: Math.min(contextMenu.y, window.innerHeight - 170),
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const node = contextMenu.node;
+                setContextMenu(null);
+                openNode(node);
               }}
             >
-              <option value="">选择文件</option>
-              {view.nodes.map((node) => (
-                <option key={node.id} value={node.id}>
-                  {node.title} · {node.path}
-                </option>
-              ))}
-            </select>
-          </label>
+              {contextMenu.node.type === 'unresolved'
+                ? '创建并打开笔记'
+                : contextMenu.node.type === 'tag'
+                  ? `按标签 ${contextMenu.node.title} 筛选`
+                  : '打开笔记'}
+            </button>
+            {contextMenu.node.type !== 'tag' &&
+              contextMenu.node.type !== 'unresolved' && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const node = contextMenu.node;
+                    setContextMenu(null);
+                    setScope('local');
+                    setCenterPath(node.path);
+                    setSelectedId(node.id);
+                  }}
+                >
+                  设为局部图谱中心
+                </button>
+              )}
+            {contextMenu.node.type !== 'tag' &&
+              contextMenu.node.type !== 'unresolved' && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const node = contextMenu.node;
+                    setContextMenu(null);
+                    void openSystemFile(node, true);
+                  }}
+                >
+                  在系统文件夹中显示
+                </button>
+              )}
+          </div>
         )}
-        {unresolved.length > 0 && (
-          <button
-            type="button"
-            onClick={() =>
-              setDetail(detail === 'unresolved' ? undefined : 'unresolved')
-            }
-          >
-            未解析 {unresolved.length}
-          </button>
-        )}
-        {failedPaths.length > 0 && (
-          <button
-            type="button"
-            title={failedPaths.join('\n')}
-            onClick={() => store?.retry()}
-          >
-            {failedPaths.length} 个文件读取失败 · 重试
-          </button>
-        )}
-      </footer>
+      </div>
     </section>
   );
 }

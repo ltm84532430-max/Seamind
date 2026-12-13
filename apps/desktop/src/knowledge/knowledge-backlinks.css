@@ -1,0 +1,518 @@
+/* Obsidian-aligned Backlinks, Outgoing Links & Page Preview Popover (100% flat CSS) */
+
+.kb-bl-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 8px 14px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.kb-bl-subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ink) 3%, var(--panel));
+}
+
+.kb-bl-subtab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.kb-bl-subtab:hover {
+  color: var(--ink);
+}
+
+.kb-bl-subtab.is-active {
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.kb-bl-subtab span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.kb-bl-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kb-bl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.kb-bl-tool-btn {
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.kb-bl-tool-btn:hover {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 24%, var(--line));
+}
+
+.kb-bl-tool-btn.is-active {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+
+.kb-bl-sort {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.kb-bl-search-wrap {
+  display: flex;
+}
+
+.kb-bl-search-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  outline: none;
+}
+
+.kb-bl-search-input:focus {
+  border-color: var(--accent);
+}
+
+.kb-bl-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kb-bl-section-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kb-bl-section-head.is-static {
+  cursor: default;
+}
+
+.kb-bl-section-head:hover:not(.is-static) {
+  color: var(--ink);
+}
+
+.kb-bl-section-title {
+  flex: 1 1 auto;
+}
+
+.kb-bl-chevron {
+  display: inline-block;
+  width: 12px;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.kb-bl-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.kb-bl-section-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-bl-empty {
+  margin: 2px 0 4px 14px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.kb-bl-retry {
+  align-self: flex-start;
+  margin-left: 14px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.kb-bl-file-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.kb-bl-file-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kb-bl-file-toggle {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kb-bl-file-toggle:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.kb-bl-file-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-bl-file-count {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.kb-bl-open-btn,
+.kb-bl-link-btn {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.kb-bl-open-btn:hover {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 25%, var(--line));
+}
+
+.kb-bl-link-btn {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+}
+
+.kb-bl-link-btn:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+}
+
+.kb-bl-matches {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 14px;
+}
+
+.kb-bl-snippet {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ink) 3.5%, var(--panel));
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.kb-bl-snippet:hover {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+}
+
+.kb-bl-snippet-text {
+  display: block;
+}
+
+.kb-bl-match {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.kb-bl-other-link {
+  color: var(--accent);
+}
+
+.kb-bl-unlinked-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.kb-bl-unlinked-row .kb-bl-snippet {
+  flex: 1 1 auto;
+}
+
+.kb-bl-wb-item strong {
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.kb-bl-outgoing-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kb-bl-outgoing-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kb-bl-outgoing-main:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.kb-bl-outgoing-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.kb-bl-outgoing-dot.is-missing {
+  background: transparent;
+  border: 1.5px solid var(--muted);
+}
+
+.kb-bl-outgoing-label {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-bl-outgoing-meta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* In-document bottom Backlinks section (Obsidian "Backlinks in document") */
+
+.markdown-rendered-prose {
+  width: 100%;
+}
+
+.kb-doc-backlinks {
+  width: 100%;
+  margin-top: 48px;
+  padding: 12px 0 8px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.kb-doc-backlinks-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 0 10px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kb-doc-backlinks-toggle:hover {
+  color: var(--ink);
+}
+
+.kb-doc-backlinks-title {
+  color: var(--ink);
+}
+
+.kb-doc-backlinks-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* Obsidian-style Page Preview Popover */
+
+.kb-page-preview-popover {
+  position: fixed;
+  z-index: 2200;
+  display: flex;
+  flex-direction: column;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  max-height: 280px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+.kb-page-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 3%, var(--panel));
+}
+
+.kb-page-preview-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.kb-page-preview-titles strong {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-page-preview-titles span {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-page-preview-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.kb-page-preview-actions button {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.kb-page-preview-actions button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.kb-page-preview-body {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.kb-page-preview-loading {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.kb-page-preview-excerpt {
+  margin: 0;
+  font: 12px/1.6 var(--font-sans, system-ui, sans-serif);
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

@@ -35,9 +35,13 @@ import {
 } from '../knowledge/knowledge-document-location';
 import type { OpenKnowledgeNoteOptions } from '../knowledge/use-knowledge-split';
 import {
+  linkIncomingMentionInMarkdown,
   useDocumentBacklinks,
+  type IncomingUnlinkedOccurrence,
   type OpenKnowledgeDocuments,
 } from '../knowledge/document-backlinks';
+import { KnowledgeBacklinksPanel } from '../knowledge/KnowledgeBacklinksPanel';
+import { KnowledgeRelationshipGraph } from '../knowledge/KnowledgeRelationshipGraph';
 import DocumentStudyProperty from './DocumentStudyProperty';
 import DocumentVideoDialog from './DocumentVideoDialog';
 import { MarkdownReadingSettings } from './MarkdownReadingSettings';
@@ -443,9 +447,9 @@ export default function MarkdownDocWorkbench({
     availableWidth: number;
     latestRatio: number;
   } | null>(null);
-  const [railTab, setRailTab] = useState<'outline' | 'footnotes' | 'links'>(
-    'outline',
-  );
+  const [railTab, setRailTab] = useState<
+    'outline' | 'footnotes' | 'links' | 'graph'
+  >('outline');
   const latestOutlineLineRef = useRef<number>(-1);
   const completedChapterRequest = useRef<number | null>(null);
   const outlineListHandleRef = useRef<DocumentOutlineListHandle>(null);
@@ -1158,10 +1162,46 @@ export default function MarkdownDocWorkbench({
   );
 
   const documentBacklinks = useDocumentBacklinks(
-    outlineOpen && railTab === 'links',
+    true,
     document.relativePath,
     documents,
     openDocuments,
+  );
+
+  const handleLinkIncomingMention = useCallback(
+    async (sourceDoc: MapDocument, occurrence: IncomingUnlinkedOccurrence) => {
+      const opened = await libraryApi.openDocument({
+        relativePath: sourceDoc.relativePath,
+      });
+      const updated = linkIncomingMentionInMarkdown(
+        opened.markdown,
+        occurrence,
+        document.title,
+        document.relativePath,
+        !documents?.some(
+          (item) =>
+            item.relativePath !== document.relativePath &&
+            item.title.trim().toLowerCase() ===
+              document.title.trim().toLowerCase(),
+        ),
+      );
+      if (!updated || updated === opened.markdown) return;
+      await libraryApi.saveDocument({
+        input: {
+          id: sourceDoc.id || null,
+          relativePath: sourceDoc.relativePath,
+          title: sourceDoc.title,
+          category: sourceDoc.category,
+          mapType: sourceDoc.mapType,
+          tags: sourceDoc.tags,
+          markdown: updated,
+          kind: sourceDoc.kind,
+          historySource: 'manual',
+        },
+      });
+      documentBacklinks.onRetry();
+    },
+    [document.relativePath, document.title, documentBacklinks, documents],
   );
 
   const [whiteboardBacklinks, setWhiteboardBacklinks] = useState<
@@ -1365,7 +1405,7 @@ export default function MarkdownDocWorkbench({
       const result = await createLinkedNote({
         category,
         title,
-        source: `# ${title}\n\n[[${parentPath}|返回原文]]\n`,
+        source: `# ${title}\n\n`,
       });
       if (!result) return '创建笔记失败，请重试。';
       created = result;
@@ -1602,19 +1642,6 @@ export default function MarkdownDocWorkbench({
         });
       } else {
         onSourceChange(next);
-      }
-    },
-    [onSourceChange, showEditor],
-  );
-
-  const insertWikilinkReference = useCallback(
-    (targetTitle: string) => {
-      const sel = showEditor ? editorRef.current?.getSelection() : null;
-      if (showEditor && editorRef.current && sel) {
-        editorRef.current.replaceRange(sel.from, sel.to, `[[${targetTitle}]]`);
-      } else {
-        const suffix = sourceRef.current.endsWith('\n') ? '' : '\n';
-        onSourceChange(`${sourceRef.current}${suffix}- [[${targetTitle}]]\n`);
       }
     },
     [onSourceChange, showEditor],
@@ -2505,6 +2532,25 @@ export default function MarkdownDocWorkbench({
               onActiveHeadingChange={handlePreviewActiveHeadingChange}
               onScrollFractionChange={handlePreviewScrollFractionChange}
               onUserScrollStart={handleUserScrollStart}
+              footerSlot={
+                outlineOpen && railTab === 'links' ? undefined : (
+                  <KnowledgeBacklinksPanel
+                    variant="document"
+                    documentTitle={document.title}
+                    backlinks={documentBacklinks.backlinks}
+                    incomingUnlinkedMentions={
+                      documentBacklinks.incomingUnlinkedMentions
+                    }
+                    whiteboardBacklinks={whiteboardBacklinks}
+                    loading={documentBacklinks.loading}
+                    failed={documentBacklinks.failed}
+                    onRetry={documentBacklinks.onRetry}
+                    onOpenWikilink={onOpenWikilink}
+                    onOpenWhiteboardBacklink={onOpenWhiteboardBacklink}
+                    onLinkIncomingMention={handleLinkIncomingMention}
+                  />
+                )
+              }
             />
           </section>
         )}
@@ -2518,7 +2564,9 @@ export default function MarkdownDocWorkbench({
                 ? '脚注列表'
                 : railTab === 'links'
                   ? '双向链接与关联网络'
-                  : '文档目录'
+                  : railTab === 'graph'
+                    ? '局部关系图谱'
+                    : '文档目录'
             }
           >
             <div
@@ -2566,10 +2614,18 @@ export default function MarkdownDocWorkbench({
               >
                 双链 <span>{totalKnowledgeLinksCount}</span>
               </button>
+              <button
+                type="button"
+                aria-pressed={railTab === 'graph'}
+                className={`workbench-rail-tab${railTab === 'graph' ? ' is-active' : ''}`}
+                onClick={() => setRailTab('graph')}
+              >
+                图谱
+              </button>
             </div>
             <div
               ref={outlineListRef}
-              className="workbench-outline-list"
+              className={`workbench-outline-list${railTab === 'graph' ? ' is-graph-pane' : ''}`}
               onPointerEnter={() => {
                 isHoveringOutlineRef.current = true;
               }}
@@ -2577,304 +2633,43 @@ export default function MarkdownDocWorkbench({
                 isHoveringOutlineRef.current = false;
               }}
             >
-              {railTab === 'links' ? (
-                <div className="workbench-links-panel">
-                  <section className="workbench-links-section">
-                    <header className="workbench-links-head">
-                      <span>文档反向链接</span>
-                      <small>{documentBacklinks.backlinks.length}</small>
-                    </header>
-                    {documentBacklinks.loading && (
-                      <p className="workbench-outline-empty" role="status">
-                        正在查找反向链接…
-                      </p>
-                    )}
-                    {!documentBacklinks.loading &&
-                      documentBacklinks.failed === 0 &&
-                      !documentBacklinks.backlinks.length && (
-                        <p className="workbench-outline-empty">
-                          暂无其他文档引用当前文件。
-                        </p>
-                      )}
-                    {documentBacklinks.failed > 0 && (
-                      <button
-                        type="button"
-                        className="workbench-link-split-btn"
-                        onClick={documentBacklinks.onRetry}
-                      >
-                        {documentBacklinks.failed} 个文件读取失败 · 重试
-                      </button>
-                    )}
-                    {documentBacklinks.backlinks.map(
-                      ({ document: linkedDoc, count, occurrences }) => (
-                        <div
-                          className="workbench-backlink-file"
-                          key={linkedDoc.relativePath}
-                        >
-                          <button
-                            type="button"
-                            className="workbench-link-main"
-                            title={linkedDoc.relativePath}
-                            onClick={(event) =>
-                              onOpenWikilink?.(linkedDoc.relativePath, {
-                                location: occurrences[0],
-                                split:
-                                  event.altKey ||
-                                  event.ctrlKey ||
-                                  event.metaKey,
-                              })
-                            }
-                          >
-                            <span className="workbench-link-title">
-                              {linkedDoc.title}
-                            </span>
-                            <span className="workbench-link-line">
-                              {count} 处
-                            </span>
-                          </button>
-                          <div
-                            className="workbench-backlink-path"
-                            title={linkedDoc.relativePath}
-                          >
-                            {linkedDoc.relativePath}
-                          </div>
-                          <details>
-                            <summary>查看引用</summary>
-                            {occurrences.map((reference, ordinal) => (
-                              <button
-                                key={JSON.stringify([
-                                  reference.lineIndex,
-                                  ordinal,
-                                ])}
-                                type="button"
-                                title={reference.context}
-                                onClick={(event) =>
-                                  onOpenWikilink?.(linkedDoc.relativePath, {
-                                    split:
-                                      event.altKey ||
-                                      event.ctrlKey ||
-                                      event.metaKey,
-                                    location: reference,
-                                  })
-                                }
-                              >
-                                <small>第 {reference.lineIndex + 1} 行</small>
-                                <span>
-                                  {reference.context ||
-                                    (reference.kind === 'reference'
-                                      ? reference.rawTarget
-                                      : '打开引用')}
-                                </span>
-                              </button>
-                            ))}
-                          </details>
-                        </div>
-                      ),
-                    )}
-                  </section>
-                  <section className="workbench-links-section">
-                    <header className="workbench-links-head">
-                      <span>出链与嵌入</span>
-                      <small>{knowledgeLinks.outgoingLinks.length}</small>
-                    </header>
-                    {knowledgeLinks.outgoingLinks.length === 0 ? (
-                      <p className="workbench-outline-empty">
-                        使用 [[笔记名]]、[[笔记名#章节]] 或 ![[嵌入笔记]]
-                        建立知识连接。
-                      </p>
-                    ) : (
-                      knowledgeLinks.outgoingLinks.map((link, idx) => (
-                        <div
-                          key={`${link.rawTarget}-${link.lineIndex}-${idx}`}
-                          className="workbench-link-row"
-                        >
-                          <button
-                            type="button"
-                            className="workbench-link-main"
-                            title={`第 ${link.lineIndex + 1} 行 · ${link.resolved ? '打开' : '新建'}「${link.rawTarget}」`}
-                            onClick={(event) =>
-                              onOpenWikilink?.(link.rawTarget, {
-                                split:
-                                  event.altKey ||
-                                  event.ctrlKey ||
-                                  event.metaKey,
-                                allowCreate: !link.resolved,
-                              })
-                            }
-                          >
-                            <span
-                              className={`workbench-link-badge${link.isEmbed ? ' is-embed' : ''}${link.resolved ? '' : ' is-missing'}`}
-                            >
-                              {link.isEmbed
-                                ? 'EMBED'
-                                : link.resolved
-                                  ? 'LINK'
-                                  : '新建'}
-                            </span>
-                            <span className="workbench-link-title">
-                              {link.displayLabel}
-                            </span>
-                            <span className="workbench-link-line">
-                              L{link.lineIndex + 1}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            className="workbench-link-split-btn"
-                            title="在右侧分屏窗格中并排打开"
-                            disabled={!link.resolved}
-                            onClick={() =>
-                              onOpenWikilink?.(link.rawTarget, {
-                                split: true,
-                                allowCreate: false,
-                              })
-                            }
-                          >
-                            分栏
-                          </button>
-                        </div>
-                      ))
-                    )}
-                  </section>
-
-                  {knowledgeLinks.unlinkedMentions.length > 0 && (
-                    <section className="workbench-links-section">
-                      <header className="workbench-links-head">
-                        <span>未链接提及（可一键转双链）</span>
-                        <small>{knowledgeLinks.unlinkedMentions.length}</small>
-                      </header>
-                      {knowledgeLinks.unlinkedMentions.map((mention) => (
-                        <div
-                          key={`unlinked-${mention.document.relativePath}`}
-                          className="workbench-link-row is-unlinked"
-                        >
-                          <button
-                            type="button"
-                            className="workbench-link-main"
-                            title={mention.lineText}
-                            onClick={() => {
-                              if (showEditor && editorRef.current) {
-                                editorRef.current.selectLine(
-                                  mention.lineIndex,
-                                  true,
-                                );
-                              }
-                            }}
-                          >
-                            <span className="workbench-link-badge">提及</span>
-                            <span className="workbench-link-title">
-                              {mention.document.title}
-                            </span>
-                            <span className="workbench-link-line">
-                              L{mention.lineIndex + 1}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            className="workbench-link-split-btn is-convert"
-                            title={`将第 ${mention.lineIndex + 1} 行的「${mention.document.title}」转为 [[双链]]`}
-                            onClick={() => convertUnlinkedMention(mention)}
-                          >
-                            + 双链
-                          </button>
-                        </div>
-                      ))}
-                    </section>
-                  )}
-
-                  <section className="workbench-links-section">
-                    <header className="workbench-links-head">
-                      <span>白板反向链接</span>
-                      <small>{whiteboardBacklinks.length}</small>
-                    </header>
-                    {whiteboardBacklinks.length === 0 ? (
-                      <p className="workbench-outline-empty">
-                        在白板中拖入该笔记或在字段中输入 [[{document.title}]]
-                        即可自动建立双向反链。
-                      </p>
-                    ) : (
-                      whiteboardBacklinks.map((item) => (
-                        <div
-                          key={`wb-bl-${item.id}`}
-                          className="workbench-link-row"
-                        >
-                          <button
-                            type="button"
-                            className="workbench-link-main"
-                            title={`白板「${item.boardTitle}」· 卡片「${item.nodeTitle}」(${item.fieldKey})\n点击分屏跳转定位`}
-                            onClick={() =>
-                              onOpenWhiteboardBacklink?.(
-                                item.boardId,
-                                item.nodeId,
-                              )
-                            }
-                          >
-                            <span className="workbench-link-badge">白板</span>
-                            <span className="workbench-link-title">
-                              {item.boardTitle} · {item.nodeTitle}
-                            </span>
-                            <span className="workbench-link-line">
-                              {item.fieldKey}
-                            </span>
-                          </button>
-                        </div>
-                      ))
-                    )}
-                  </section>
-
-                  <section className="workbench-links-section">
-                    <header className="workbench-links-head">
-                      <span>同源与标签关联笔记</span>
-                      <small>{knowledgeLinks.relatedNotes.length}</small>
-                    </header>
-                    {knowledgeLinks.relatedNotes.length === 0 ? (
-                      <p className="workbench-outline-empty">
-                        添加相同 #标签 或同分类下的相关笔记会自动聚合在此。
-                      </p>
-                    ) : (
-                      knowledgeLinks.relatedNotes.map(
-                        ({ document: rel, reason }) => (
-                          <div
-                            key={`rel-${rel.relativePath}`}
-                            className="workbench-link-row"
-                          >
-                            <button
-                              type="button"
-                              className="workbench-link-main"
-                              title={`${rel.title}\n${reason}`}
-                              onClick={() => onOpenWikilink?.(rel.title)}
-                            >
-                              <span className="workbench-link-title">
-                                {rel.title}
-                              </span>
-                              <span className="workbench-link-line">
-                                {reason}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              className="workbench-link-split-btn"
-                              title="在当前文档中插入 [[双链]] 引用"
-                              onClick={() => insertWikilinkReference(rel.title)}
-                            >
-                              + 引用
-                            </button>
-                            <button
-                              type="button"
-                              className="workbench-link-split-btn"
-                              title="在分屏副窗格中打开对照"
-                              onClick={() =>
-                                onOpenWikilink?.(rel.title, { split: true })
-                              }
-                            >
-                              分栏
-                            </button>
-                          </div>
-                        ),
-                      )
-                    )}
-                  </section>
-                </div>
+              {railTab === 'graph' ? (
+                <KnowledgeRelationshipGraph
+                  variant="sidebar"
+                  active={outlineOpen && railTab === 'graph'}
+                  focusedPath={document.relativePath}
+                  onOpen={({ path, location }) =>
+                    onOpenWikilink?.(path, {
+                      sourcePath: document.relativePath,
+                      location,
+                      allowCreate: true,
+                    })
+                  }
+                />
+              ) : railTab === 'links' ? (
+                <KnowledgeBacklinksPanel
+                  variant="sidebar"
+                  documentTitle={document.title}
+                  backlinks={documentBacklinks.backlinks}
+                  incomingUnlinkedMentions={
+                    documentBacklinks.incomingUnlinkedMentions
+                  }
+                  outgoingLinks={knowledgeLinks.outgoingLinks}
+                  outgoingUnlinkedMentions={knowledgeLinks.unlinkedMentions}
+                  whiteboardBacklinks={whiteboardBacklinks}
+                  loading={documentBacklinks.loading}
+                  failed={documentBacklinks.failed}
+                  onRetry={documentBacklinks.onRetry}
+                  onOpenWikilink={onOpenWikilink}
+                  onOpenWhiteboardBacklink={onOpenWhiteboardBacklink}
+                  onLinkIncomingMention={handleLinkIncomingMention}
+                  onConvertOutgoingMention={convertUnlinkedMention}
+                  onJumpOutgoingLine={(lineIndex) => {
+                    if (showEditor && editorRef.current) {
+                      editorRef.current.selectLine(lineIndex, true);
+                    }
+                  }}
+                />
               ) : railTab === 'footnotes' ? (
                 footnotes.length === 0 ? (
                   <p className="workbench-outline-empty">

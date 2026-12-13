@@ -13,7 +13,14 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Transformer } from 'markmap-lib';
 import { parseGraphDocument } from '../src/knowledge/graph-link-parser';
-import { queryGraph } from '../src/knowledge/knowledge-graph-index';
+import {
+  matchesGraphQuery,
+  queryGraph,
+} from '../src/knowledge/knowledge-graph-index';
+import {
+  findIncomingUnlinkedMentions,
+  linkIncomingMentionInMarkdown,
+} from '../src/knowledge/document-backlinks';
 import { KnowledgeGraphIndexer } from '../src/knowledge/knowledge-graph-indexer';
 import type { GraphLibraryFile, MapDocument } from '../src/library/library';
 import { parseInlineGraphConfig } from '../src/knowledge/inline-graph-config';
@@ -303,5 +310,57 @@ describe('vault graph over Markdown files', () => {
     });
     expect(parseInlineGraphConfig('height: 999999')?.height).toBe(720);
     expect(parseInlineGraphConfig('scope: [')).toBeNull();
+  });
+
+  it('builds unresolved ghost nodes, inline #tag nodes, and supports Obsidian search query syntax', async () => {
+    await mkdir(join(root, 'quant'));
+    await writeFile(
+      join(root, 'quant', 'Strategy.md'),
+      '# 策略\n\n讨论 [[成熟度矩阵]] 以及 #量化交易 标签。\n',
+    );
+    await writeFile(
+      join(root, 'Overview.md'),
+      '# 总览\n\n这里提到了 策略 的概念，但还没有加双链。\n',
+    );
+    const catalog = await fixtureCatalog();
+    const indexer = new KnowledgeGraphIndexer(readMarkdownFiles);
+    const { index, sources } = (await indexer.update(catalog))!;
+
+    expect(index.unresolvedNodes.size).toBe(1);
+    expect(index.tagNodes.has('tag:量化交易')).toBe(true);
+
+    const withGhostsAndTags = queryGraph(index, {
+      direction: 'all',
+      includeUnresolved: true,
+      includeTags: true,
+    });
+    expect(withGhostsAndTags.nodes.some((n) => n.type === 'unresolved')).toBe(
+      true,
+    );
+    expect(withGhostsAndTags.nodes.some((n) => n.type === 'tag')).toBe(true);
+    expect(withGhostsAndTags.edges.length).toBeGreaterThanOrEqual(2);
+
+    const strategyNode = index.byPath.get('quant/Strategy.md')!;
+    expect(matchesGraphQuery(strategyNode, 'path:quant tag:#量化交易')).toBe(
+      true,
+    );
+    expect(matchesGraphQuery(strategyNode, '-path:quant')).toBe(false);
+
+    const unlinked = findIncomingUnlinkedMentions(
+      'quant/Strategy.md',
+      ['策略'],
+      sources,
+      catalog.documents,
+    );
+    expect(unlinked).toHaveLength(1);
+    expect(unlinked[0].document.relativePath).toBe('Overview.md');
+
+    const rewritten = linkIncomingMentionInMarkdown(
+      sources.get('Overview.md')!,
+      unlinked[0].occurrences[0],
+      'Strategy',
+      'quant/Strategy.md',
+    );
+    expect(rewritten).toContain('[[Strategy|策略]]');
   });
 });

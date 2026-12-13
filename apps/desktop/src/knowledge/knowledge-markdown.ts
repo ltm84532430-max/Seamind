@@ -475,11 +475,19 @@ function enhanceTextNodes(
         }
         const cleanTarget = wikiTarget.trim();
         const { noteTarget, headingTarget } = parseWikilinkTarget(cleanTarget);
-        const defaultLabel = headingTarget
-          ? `${noteTarget} § ${headingTarget}`
-          : cleanTarget;
-        const displayLabel = (wikiAlias ?? defaultLabel).trim();
         const resolved = findWikilinkTarget(cleanTarget, documents);
+        const readableNoteLabel =
+          resolved?.title ||
+          noteTarget
+            .replaceAll('\\', '/')
+            .split('/')
+            .pop()
+            ?.replace(/\.md$/i, '') ||
+          cleanTarget;
+        const defaultLabel = headingTarget
+          ? `${readableNoteLabel} › ${headingTarget}`
+          : readableNoteLabel;
+        const displayLabel = (wikiAlias ?? defaultLabel).trim();
         const isEmbed = embedBang === '!';
 
         if (isEmbed) {
@@ -496,8 +504,8 @@ function enhanceTextNodes(
             link.setAttribute('data-wikilink-heading', headingTarget);
           }
           link.title = resolved
-            ? `嵌入笔记：${resolved.title}${headingTarget ? ` #${headingTarget}` : ''} (${resolved.relativePath}) · 点击打开，Alt+点击分栏对照`
-            : `未找到「${noteTarget}」，可在双链面板中处理`;
+            ? `嵌入笔记：${resolved.title}${headingTarget ? ` › ${headingTarget}` : ''} (${resolved.relativePath})`
+            : `未创建「${readableNoteLabel}」· 点击直接创建并打开`;
           link.textContent = displayLabel;
           card.append(badge, link);
           if (resolved?.category) {
@@ -516,8 +524,8 @@ function enhanceTextNodes(
             link.setAttribute('data-wikilink-heading', headingTarget);
           }
           link.title = resolved
-            ? `打开笔记：${resolved.title}${headingTarget ? ` #${headingTarget}` : ''} (${resolved.relativePath})`
-            : `未找到「${noteTarget}」，可在双链面板中处理`;
+            ? `${resolved.title}${headingTarget ? ` › ${headingTarget}` : ''} · ${resolved.relativePath}`
+            : `未创建「${readableNoteLabel}」· 点击直接创建并打开`;
           link.textContent = displayLabel;
           fragment.appendChild(link);
         }

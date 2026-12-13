@@ -1,8 +1,17 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { UIEvent } from 'react';
-import { RailStarIcon } from '../components/WorkspaceSidebarRail';
+import {
+  RailAudioIcon,
+  RailCheckCircleIcon,
+  RailInboxIcon,
+  RailListIcon,
+  RailStarIcon,
+  SidebarChevronIcon,
+  WorkspaceSidebarRail,
+} from '../components/WorkspaceSidebarRail';
 import { hasFeedCover } from './feed-home-model';
 import type { ArticleFilter, FeedArticle, FeedChannel } from './types';
+import { FeedAudioEntry } from './FeedAudioEntry';
 import './feed-article-list.css';
 
 type SortOrder = NonNullable<ArticleFilter['sortOrder']>;
@@ -107,11 +116,6 @@ const FeedArticleRow = memo(function FeedArticleRow({
   ]
     .filter(Boolean)
     .join(' · ');
-  const audioLabel = article.audioDuration
-    ? Math.floor(article.audioDuration / 60) +
-      ':' +
-      String(Math.floor(article.audioDuration % 60)).padStart(2, '0')
-    : '播客';
 
   return (
     <li
@@ -195,14 +199,7 @@ const FeedArticleRow = memo(function FeedArticleRow({
         <RailStarIcon filled={article.starred} />
       </button>
       {article.audioUrl && (
-        <button
-          type="button"
-          className="feed-article-play"
-          aria-label={'播放播客 ' + article.title}
-          onClick={() => onPlay(article)}
-        >
-          播放 {audioLabel}
-        </button>
+        <FeedAudioEntry compact article={article} onPlay={onPlay} />
       )}
     </li>
   );
@@ -234,6 +231,9 @@ export function FeedArticleList({
   onToggleStar,
   onPlayAudio,
 }: FeedArticleListProps) {
+  const [collapsed, setCollapsed] = useState(false);
+  const listId = useId();
+  const toggleLabel = collapsed ? '展开文章列表' : '收起文章列表';
   const scroller = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const icons = useMemo(() => {
@@ -258,6 +258,94 @@ export function FeedArticleList({
     const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
     if (scrollHeight - scrollTop - clientHeight < 180) onLoadMore();
   };
+
+  const unreadInList = useMemo(
+    () => articles.some((item) => item.readStatus === 'unread'),
+    [articles],
+  );
+
+  if (collapsed) {
+    return (
+      <section
+        className="feed-article-pane is-rail"
+        aria-label="已收起的文章列表"
+      >
+        <WorkspaceSidebarRail
+          ariaLabel="已收起的文章列表"
+          expandTitle={`展开文章列表 (${articles.length} 篇)`}
+          expandAriaLabel="展开文章列表"
+          headerHeight={48}
+          onExpand={() => setCollapsed(false)}
+          sections={[
+            {
+              key: 'filters',
+              items: [
+                {
+                  key: 'all',
+                  label: '全部文章',
+                  active: filterMode === 'all',
+                  icon: <RailListIcon />,
+                  onClick: () => onChangeFilterMode('all'),
+                },
+                {
+                  key: 'unread',
+                  label: '未读文章',
+                  active: filterMode === 'unread',
+                  icon: <RailInboxIcon />,
+                  dot: unreadInList,
+                  onClick: () => onChangeFilterMode('unread'),
+                },
+                {
+                  key: 'starred',
+                  label: '星标收藏',
+                  active: filterMode === 'starred',
+                  icon: <RailStarIcon filled={filterMode === 'starred'} />,
+                  onClick: () => onChangeFilterMode('starred'),
+                },
+                {
+                  key: 'audio',
+                  label: '播客与音频',
+                  active: filterMode === 'audio',
+                  icon: <RailAudioIcon />,
+                  onClick: () => onChangeFilterMode('audio'),
+                },
+              ],
+            },
+            {
+              key: 'articles',
+              items: articles.map((article) => {
+                const time = articleTime(article.publishedAt);
+                const meta = [article.channelTitle, time?.label]
+                  .filter(Boolean)
+                  .join(' · ');
+                return {
+                  key: `art:${article.id}`,
+                  label: meta ? `${article.title} (${meta})` : article.title,
+                  active: article.id === selectedArticleId,
+                  thumb: {
+                    name: article.title,
+                    shape: 'rounded' as const,
+                    tone: 'index' as const,
+                  },
+                  dot: article.readStatus === 'unread',
+                  onClick: () => onSelectArticle(article),
+                };
+              }),
+            },
+          ]}
+          footerItems={[
+            {
+              key: 'mark-all-read',
+              label: '将' + markReadScope + '全部标为已读',
+              icon: <RailCheckCircleIcon />,
+              disabled: loading,
+              onClick: onMarkAllRead,
+            },
+          ]}
+        />
+      </section>
+    );
+  }
 
   return (
     <section className="feed-article-pane" aria-label="文章列表">
@@ -287,6 +375,17 @@ export function FeedArticleList({
           onClick={onMarkAllRead}
         >
           全部已读
+        </button>
+        <button
+          type="button"
+          className="seamind-rail-collapse-btn feed-article-toggle"
+          aria-controls={listId}
+          aria-expanded={true}
+          aria-label={toggleLabel}
+          title={toggleLabel}
+          onClick={() => setCollapsed(true)}
+        >
+          <SidebarChevronIcon collapsed={false} size={13} />
         </button>
       </div>
 
@@ -349,6 +448,7 @@ export function FeedArticleList({
       </div>
 
       <div
+        id={listId}
         ref={scroller}
         className="feed-article-scroll"
         onScroll={handleListScroll}

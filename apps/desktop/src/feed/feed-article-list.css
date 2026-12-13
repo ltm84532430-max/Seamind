@@ -53,8 +53,21 @@
 
 .feed-article-mark-all {
   align-self: center;
+  margin-inline-start: auto;
   min-height: 28px;
   padding: 0 6px;
+}
+
+.feed-article-toggle {
+  align-self: center;
+}
+
+.feed-article-pane.is-rail {
+  flex: 0 0 42px;
+  width: 42px;
+  min-width: 42px;
+  max-width: 42px;
+  align-items: center;
 }
 
 .feed-article-pane :is(button, select):focus-visible {
@@ -366,17 +379,24 @@
   display: none;
 }
 
-@container feed-articles (max-width: 304px) {
-  .feed-article-filters button {
-    padding-inline: 6px;
-  }
-
-  .feed-article-header,
-  .feed-article-search-bar {
+@container feed-articles (max-width: 332px) {
+  .feed-article-header {
+    gap: 3px;
     padding-inline: 8px;
   }
 
+  .feed-article-filters button {
+    padding-inline: 5px;
+  }
+
+  .feed-article-mark-all {
+    padding-inline: 3px;
+  }
+}
+
+@container feed-articles (max-width: 304px) {
   .feed-article-search-bar {
+    padding-inline: 8px;
     gap: 5px;
   }
 }
