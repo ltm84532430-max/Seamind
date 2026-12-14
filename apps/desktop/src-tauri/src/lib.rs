@@ -574,8 +574,8 @@ const MAX_RESPONSE_BYTES: usize = 1_048_576;
 const MAX_PROVIDER_MODELS: usize = 500;
 const MAX_AGENT_MESSAGES: usize = 120;
 const MAX_AGENT_CONTEXT_BYTES: usize = 250_000;
-const MAX_AGENT_TOOLS: usize = 64;
-const MAX_AGENT_TOOLS_BYTES: usize = 180_000;
+const MAX_AGENT_TOOLS: usize = 96;
+const MAX_AGENT_TOOLS_BYTES: usize = 260_000;
 const MAX_EPUB_SUMMARY_PROMPT_CHARS: usize = 60_000;
 const MAX_EPUB_HIGHLIGHT_PROMPT_CHARS: usize = 10_000;
 const MAX_EPUB_HIGHLIGHT_INPUT_CHARS: usize = 6_000;
@@ -1403,6 +1403,18 @@ async fn agent_completion(
         "development_runs",
         "development_trace",
         "development_compare",
+        "math_studio_list",
+        "math_studio_get_experiment",
+        "math_studio_create_experiment",
+        "math_studio_update_experiment",
+        "math_studio_manage_vault",
+        "math_symbolic_diff",
+        "math_solve_domain",
+        "math_interpret_formula",
+        "math_compose_formula_scene",
+        "math_generate_python_script",
+        "math_create_step_process",
+        "math_run_workflow",
     ];
     let mut tool_names = Vec::with_capacity(tools.len());
     for tool in &tools {

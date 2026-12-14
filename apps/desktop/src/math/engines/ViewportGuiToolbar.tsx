@@ -1,0 +1,254 @@
+import { useEffect, useRef, useState } from 'react';
+import type {
+  MathCoordSpace,
+  MathCoordinateView,
+  MathTickUnit,
+  MathViewportToolMode,
+} from '../scene-graph/math-scene-types';
+
+interface ViewportGuiToolbarProps {
+  view: MathCoordinateView;
+  is3d: boolean;
+  toolMode: MathViewportToolMode;
+  onChangeView: (next: MathCoordinateView) => void;
+  onChangeToolMode: (mode: MathViewportToolMode) => void;
+}
+
+const SPACE_OPTIONS: ReadonlyArray<{ id: MathCoordSpace; label: string }> = [
+  { id: 'cartesian-2d', label: '2D 笛卡尔' },
+  { id: 'cartesian-3d', label: '3D 笛卡尔' },
+  { id: 'polar', label: '极坐标' },
+  { id: 'spherical', label: '球坐标' },
+  { id: 'stereographic', label: '球极投影' },
+];
+
+const TICK_OPTIONS: ReadonlyArray<{ id: MathTickUnit; label: string }> = [
+  { id: 'decimal', label: '10 进制' },
+  { id: 'pi', label: 'π 弧度' },
+  { id: 'log', label: '对数' },
+];
+
+export function ViewportGuiToolbar({
+  view,
+  is3d,
+  toolMode,
+  onChangeView,
+  onChangeToolMode,
+}: ViewportGuiToolbarProps) {
+  const [bendPlaying, setBendPlaying] = useState(false);
+  const bendDirRef = useRef<1 | -1>(1);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+
+  const isBendable =
+    view.space === 'polar' ||
+    view.space === 'spherical' ||
+    view.space === 'stereographic';
+
+  useEffect(() => {
+    if (!bendPlaying || !isBendable) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      lastTs = now;
+      const cur = viewRef.current;
+      let nextBend = cur.bend + bendDirRef.current * dt * 0.48;
+      if (nextBend >= 1) {
+        nextBend = 1;
+        bendDirRef.current = -1;
+      } else if (nextBend <= 0) {
+        nextBend = 0;
+        bendDirRef.current = 1;
+      }
+      onChangeView({ ...cur, bend: Number(nextBend.toFixed(3)) });
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [bendPlaying, isBendable, onChangeView]);
+
+  const handleSpaceChange = (space: MathCoordSpace) => {
+    setBendPlaying(false);
+    const shouldBend =
+      space === 'polar' || space === 'spherical' || space === 'stereographic';
+    onChangeView({
+      ...view,
+      space,
+      bend: shouldBend ? 1 : 0,
+      tickUnit: space === 'polar' ? 'pi' : view.tickUnit,
+    });
+  };
+
+  return (
+    <div className="math-vp-gui-bar">
+      {/* Tool Mode: Orbit / Direct Drag / Math Probe */}
+      <div className="math-vp-group" role="group" aria-label="画布交互工具">
+        <button
+          type="button"
+          className={`math-vp-btn${toolMode === 'orbit' ? ' is-active' : ''}`}
+          title="视角导航（旋转/平移/缩放）"
+          onClick={() => onChangeToolMode('orbit')}
+        >
+          视角
+        </button>
+        <button
+          type="button"
+          className={`math-vp-btn${toolMode === 'drag' ? ' is-active' : ''}`}
+          title="在画布直接拖动向量末端、基向量与控制点（Shift 吸附网格）"
+          onClick={() => onChangeToolMode('drag')}
+        >
+          拖拽点
+        </button>
+        {!is3d && (
+          <button
+            type="button"
+            className={`math-vp-btn${toolMode === 'probe' ? ' is-active' : ''}`}
+            title="沿曲线悬停读出坐标、切线斜率，并自动磁吸零点/极值/交点"
+            onClick={() => onChangeToolMode('probe')}
+          >
+            探针
+          </button>
+        )}
+      </div>
+
+      {/* Coordinate Space Selector */}
+      <select
+        className="math-vp-select"
+        aria-label="坐标系空间"
+        value={view.space}
+        onChange={(e) => handleSpaceChange(e.target.value as MathCoordSpace)}
+      >
+        {SPACE_OPTIONS.map((opt) => (
+          <option key={opt.id} value={opt.id}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+
+      {/* MathBox Continuous Bend Control */}
+      {isBendable && (
+        <div className="math-vp-bend-box">
+          <button
+            type="button"
+            className={`math-vp-btn${bendPlaying ? ' is-active' : ''}`}
+            title={bendPlaying ? '暂停弯曲动画' : '连续播放 0→1 空间弯曲形变'}
+            onClick={() => setBendPlaying((v) => !v)}
+          >
+            {bendPlaying ? '❚❚' : '▶'}
+          </button>
+          <span className="math-vp-bend-label">
+            弯曲 {view.bend.toFixed(2)}
+          </span>
+          <input
+            type="range"
+            className="math-vp-bend-slider"
+            min={0}
+            max={1}
+            step={0.01}
+            value={view.bend}
+            onChange={(e) => {
+              setBendPlaying(false);
+              onChangeView({ ...view, bend: Number(e.target.value) });
+            }}
+          />
+        </div>
+      )}
+
+      {/* Tick Unit (10 / π / Log) */}
+      <select
+        className="math-vp-select"
+        aria-label="刻度制式"
+        value={view.tickUnit}
+        onChange={(e) =>
+          onChangeView({ ...view, tickUnit: e.target.value as MathTickUnit })
+        }
+      >
+        {TICK_OPTIONS.map((opt) => (
+          <option key={opt.id} value={opt.id}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+
+      {/* Grid / Axes / 3D Clip Plane Toggles */}
+      <div className="math-vp-group">
+        <button
+          type="button"
+          className={`math-vp-btn${view.showGrid ? ' is-active' : ''}`}
+          onClick={() => onChangeView({ ...view, showGrid: !view.showGrid })}
+        >
+          网格
+        </button>
+        <button
+          type="button"
+          className={`math-vp-btn${view.showAxes ? ' is-active' : ''}`}
+          onClick={() => onChangeView({ ...view, showAxes: !view.showAxes })}
+        >
+          坐标轴
+        </button>
+        {is3d && (
+          <button
+            type="button"
+            className={`math-vp-btn${view.clipPlane.enabled ? ' is-active' : ''}`}
+            title="开启/关闭三维剖切面"
+            onClick={() =>
+              onChangeView({
+                ...view,
+                clipPlane: {
+                  ...view.clipPlane,
+                  enabled: !view.clipPlane.enabled,
+                },
+              })
+            }
+          >
+            剖切
+          </button>
+        )}
+      </div>
+
+      {/* Optional 3D Clipping Plane Slider */}
+      {is3d && view.clipPlane.enabled && (
+        <div className="math-vp-bend-box">
+          <select
+            className="math-vp-select is-compact"
+            value={view.clipPlane.axis}
+            onChange={(e) =>
+              onChangeView({
+                ...view,
+                clipPlane: {
+                  ...view.clipPlane,
+                  axis: e.target.value as 'x' | 'y' | 'z',
+                },
+              })
+            }
+          >
+            <option value="x">X≤</option>
+            <option value="y">Y≤</option>
+            <option value="z">Z≤</option>
+          </select>
+          <input
+            type="range"
+            className="math-vp-bend-slider"
+            min={-4}
+            max={4}
+            step={0.05}
+            value={view.clipPlane.value}
+            onChange={(e) =>
+              onChangeView({
+                ...view,
+                clipPlane: {
+                  ...view.clipPlane,
+                  value: Number(e.target.value),
+                },
+              })
+            }
+          />
+          <span className="math-vp-bend-label">
+            {view.clipPlane.value.toFixed(1)}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}

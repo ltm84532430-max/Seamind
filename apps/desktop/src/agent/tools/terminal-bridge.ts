@@ -4,6 +4,7 @@ import { literatureApi } from '../../literature/literature-api';
 import { systemApi } from '../../system/system-api';
 import { terminalApi } from '../../terminal/terminal-api';
 import { DEVELOPMENT_TOOL_NAMES } from './development';
+import { MATH_STUDIO_TOOL_NAMES } from './math-studio-tools';
 import type {
   AgentToolScopeMode,
   AgentWorkspaceContextSnapshot,
@@ -166,6 +167,7 @@ export const terminalBridgeToolCatalog: AgentToolDescriptor[] = [
 
 const CROSS_SURFACE_FULL_TOOL_NAMES: readonly string[] = [
   ...DEVELOPMENT_TOOL_NAMES,
+  ...MATH_STUDIO_TOOL_NAMES,
   ...DATALAB_TOOL_NAMES,
   'code_run_c',
   'terminal_read_pane',
@@ -334,6 +336,8 @@ export function resolveWorkspaceToolNames(
       return dedupeToolNames(FEED_TOOLS);
     case 'development':
       return dedupeToolNames(DEVELOPMENT_TOOL_NAMES);
+    case 'math':
+      return dedupeToolNames([...MATH_STUDIO_TOOL_NAMES, 'code_run_python']);
     case 'terminal':
       return dedupeToolNames(SHELL_TOOLS);
     case 'tasks':
@@ -368,6 +372,9 @@ function extraToolsForMentions(
       case '#env':
         extra.push(...LAB_NOTEBOOK_TOOLS);
         break;
+      case '#math':
+        extra.push(...MATH_STUDIO_TOOL_NAMES, 'code_run_python');
+        break;
       case '#book':
       case '#chapter':
         extra.push(...READER_TOOLS);
@@ -399,6 +406,7 @@ const WORKSPACE_LABEL_ZH: Record<ActiveWorkspace, string> = {
   knowledge: '知识库',
   mindmap: '思维导图',
   lab: '编辑器',
+  math: 'Math 工坊',
   development: '开发',
   agent: 'Agent',
   terminal: '系统终端',

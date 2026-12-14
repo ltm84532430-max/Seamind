@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type {
   MathVisualizationSurface,
   Surface3dVisualization,
@@ -14,12 +16,211 @@ export interface MathSurface3dController {
   dispose(): void;
 }
 
+function tryRenderThreeSurface3d(
+  output: HTMLElement,
+  theme: AppTheme,
+  initialSpec: Surface3dVisualization,
+  initialSurface: MathVisualizationSurface,
+): MathSurface3dController | null {
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  } catch {
+    return null;
+  }
+
+  const dark = theme !== 'light';
+  const canvas = renderer.domElement;
+  canvas.className = 'seamind-surface3d-canvas';
+  canvas.setAttribute('role', 'img');
+  const hint = document.createElement('span');
+  hint.className = 'seamind-surface3d-hint';
+  hint.textContent = 'WebGL 3D · 拖动旋转 · 滚轮缩放';
+  output.replaceChildren(canvas, hint);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(44, 1.5, 0.05, 100);
+  camera.position.set(3.2, 2.5, 3.6);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+
+  scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+  const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+  dirLight.position.set(6, 9, 7);
+  scene.add(dirLight);
+
+  const grid = new THREE.GridHelper(
+    2.6,
+    8,
+    dark ? 0x475569 : 0x94a3b8,
+    dark ? 0x1e293b : 0xe2e8f0,
+  );
+  grid.position.y = -0.95;
+  scene.add(grid);
+
+  const content = new THREE.Group();
+  scene.add(content);
+
+  let disposed = false;
+  let rafId = 0;
+
+  const resize = () => {
+    if (disposed) return;
+    const width = Math.max(1, output.clientWidth);
+    const height = Math.max(1, output.clientHeight);
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+  };
+
+  const clearContent = () => {
+    while (content.children.length > 0) {
+      const child = content.children[0]!;
+      child.traverse((obj) => {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
+          obj.geometry?.dispose();
+          const m = obj.material;
+          if (Array.isArray(m)) m.forEach((mat) => mat.dispose());
+          else m?.dispose();
+        }
+      });
+      content.remove(child);
+    }
+  };
+
+  const build = (
+    nextSpec: Surface3dVisualization,
+    nextSurface: MathVisualizationSurface,
+  ) => {
+    clearContent();
+    canvas.setAttribute(
+      'aria-label',
+      nextSpec.title || `三维函数曲面 z = ${nextSpec.expression}`,
+    );
+    const finiteValues = nextSurface.zValues.flatMap((row) =>
+      row.filter((v): v is number => v !== null),
+    );
+    if (!finiteValues.length) return;
+    const minZ = Math.min(...finiteValues);
+    const maxZ = Math.max(...finiteValues);
+    const zRange = Math.max(1e-12, maxZ - minZ);
+    const xMin = nextSurface.xValues[0] ?? -1;
+    const xMax = nextSurface.xValues[nextSurface.xValues.length - 1] ?? 1;
+    const yMin = nextSurface.yValues[0] ?? -1;
+    const yMax = nextSurface.yValues[nextSurface.yValues.length - 1] ?? 1;
+    const rows = nextSurface.yValues.length;
+    const cols = nextSurface.xValues.length;
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const color = new THREE.Color();
+
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const zVal = nextSurface.zValues[r]?.[c] ?? minZ;
+        const nx =
+          ((nextSurface.xValues[c]! - xMin) / Math.max(1e-12, xMax - xMin)) *
+            2.4 -
+          1.2;
+        const ny =
+          ((nextSurface.yValues[r]! - yMin) / Math.max(1e-12, yMax - yMin)) *
+            2.4 -
+          1.2;
+        const nz = ((zVal - minZ) / zRange) * 1.5 - 0.75;
+        positions.push(nx, nz, -ny);
+        const t = Math.max(0, Math.min(1, (zVal - minZ) / zRange));
+        color.setHSL(
+          0.62 - t * 0.52,
+          0.7,
+          dark ? 0.4 + t * 0.24 : 0.42 + t * 0.2,
+        );
+        colors.push(color.r, color.g, color.b);
+      }
+    }
+    for (let r = 0; r < rows - 1; r += 1) {
+      for (let c = 0; c < cols - 1; c += 1) {
+        if (
+          nextSurface.zValues[r]?.[c] == null ||
+          nextSurface.zValues[r]?.[c + 1] == null ||
+          nextSurface.zValues[r + 1]?.[c] == null ||
+          nextSurface.zValues[r + 1]?.[c + 1] == null
+        ) {
+          continue;
+        }
+        const i00 = r * cols + c;
+        indices.push(
+          i00,
+          i00 + 1,
+          i00 + cols + 1,
+          i00,
+          i00 + cols + 1,
+          i00 + cols,
+        );
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(positions, 3),
+    );
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    content.add(
+      new THREE.Mesh(
+        geo,
+        new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.46,
+          metalness: 0.06,
+          side: THREE.DoubleSide,
+        }),
+      ),
+    );
+  };
+
+  const animate = () => {
+    if (disposed) return;
+    rafId = window.requestAnimationFrame(animate);
+    controls.update();
+    renderer.render(scene, camera);
+  };
+  const ro = new ResizeObserver(resize);
+  ro.observe(output);
+  resize();
+  build(initialSpec, initialSurface);
+  animate();
+
+  return {
+    setSurface: build,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      ro.disconnect();
+      if (rafId) window.cancelAnimationFrame(rafId);
+      controls.dispose();
+      clearContent();
+      renderer.dispose();
+    },
+  };
+}
+
 export function renderMathSurface3d(
   output: HTMLElement,
   theme: AppTheme,
   initialSpec: Surface3dVisualization,
   initialSurface: MathVisualizationSurface,
 ): MathSurface3dController {
+  const webglController = tryRenderThreeSurface3d(
+    output,
+    theme,
+    initialSpec,
+    initialSurface,
+  );
+  if (webglController) return webglController;
+
   const canvas = document.createElement('canvas');
   canvas.className = 'seamind-surface3d-canvas';
   canvas.setAttribute('role', 'img');

@@ -3,6 +3,8 @@ import { selectTerminalAgentToolNames } from '../agent/tools/terminal-bridge';
 import type { AgentToolDefinition } from '../agent/types';
 import { epubApi } from '../ebook/epub-api';
 import { literatureApi } from '../literature/literature-api';
+import { MATH_DOMAIN_BY_KIND } from '../math/domain/math-studio-types';
+import { loadMathStudioVault } from '../math/persistence/math-studio-store';
 import { playerApi } from '../player/player-api';
 import { getCodeLabLiveBridge } from '../terminal/codelab-live-bridge';
 import {
@@ -236,6 +238,57 @@ export function getCatQuickActionsForWorkspace(
         { token: '#env', label: '环境', hint: '附带 Python / R 基座环境' },
       ],
       placeholder: '让灵猫写 SQL/Python/R、修报错或推演实验结果…',
+    };
+  }
+
+  if (ws === 'math') {
+    const vault = loadMathStudioVault();
+    const activeExp = vault.experiments.find(
+      (e) => e.id === vault.activeExperimentId,
+    );
+    return {
+      actions: [
+        {
+          id: 'math-step-process-demo',
+          label: '矩阵乘法/积分分步推演',
+          description:
+            '按步骤拆解 I → B → A·B 或微元累积，含残影、点积与预测模式',
+          prompt:
+            '请调用 math_create_step_process 为我创建一个 2×2 矩阵乘法 A·B 的元认知分步推演（例如 A=[[1,2],[3,4]], B=[[2,0],[1,3]]），在「推演步进」页签逐步演示 I → B → A·B、逐格点积和 B·A 不可交换对比，并用工具返回的精确数值讲解行列式与几何意义。',
+        },
+        {
+          id: 'math-explain-current',
+          label: '解读当前实验',
+          description: '读取参数、公式与求解结果，讲清几何直觉与推导',
+          prompt:
+            '请调用 math_studio_get_experiment 读取当前 Math 工坊实验的配置、公式栈与求解结果，结合几何意义与数学定理为我深入解读。',
+        },
+        {
+          id: 'math-compose-deriv',
+          label: '符号求导并叠加画板',
+          description: 'AST 符号微分并在公式工坊同屏叠加原函数、导数与逼近',
+          prompt:
+            '请先读取当前实验公式，使用 math_symbolic_diff 计算精确符号导数，再用 math_compose_formula_scene 在公式工坊同屏叠加原函数、导函数与局部逼近曲线。',
+        },
+        {
+          id: 'math-workflow-demo',
+          label: '组合实验与 Python 验证',
+          description: '一步串联推导、求解、3D/2D 渲染与 Python 科学计算脚本',
+          prompt:
+            '请使用 math_run_workflow 为我设计一个带自由参数与几何直觉的数学实验（如 SVD 奇异值椭圆、非凸曲面梯度下降对比或隐函数极坐标叠加），并同步调用 math_generate_python_script 生成等价 Python 验证脚本。',
+        },
+      ],
+      contextChips: [
+        {
+          token: '#math',
+          label: '当前数学实验',
+          hint: '附带当前实验标题、学科、公式栈与自由参数',
+        },
+        { token: '#kb', label: '知识库', hint: '结合知识库笔记关联推导' },
+      ],
+      placeholder: activeExp
+        ? `围绕「${activeExp.title.slice(0, 16)}」提问、推导或编排新可视化…`
+        : '让灵猫推导符号公式、求解 SVD/梯度下降或组合构建数学实验…',
     };
   }
 
@@ -565,6 +618,27 @@ export async function resolveCatMentionEnvelopes(
         `[#data 数据源]\n${[...fileLines, ...connLines].join('\n') || '暂未挂载数据源'}`,
       );
       summaryLabels.push('#data');
+    } else if (m.tag === '#math') {
+      const vault = loadMathStudioVault();
+      const exp =
+        vault.experiments.find((e) => e.id === vault.activeExperimentId) ??
+        vault.experiments[0];
+      if (exp) {
+        const exprLines = (exp.formulaExpressions ?? [])
+          .filter((item) => item.raw.trim())
+          .map(
+            (item, i) =>
+              `  ${i + 1}. ${item.raw} (${item.visible ? '显' : '隐'})`,
+          )
+          .join('\n');
+        const paramStr = (exp.formulaParams ?? [])
+          .map((p) => `${p.name}=${p.value}`)
+          .join(', ');
+        contextLines.push(
+          `[#math 当前数学实验: 《${exp.title}》 (id=${exp.id}, 领域=${MATH_DOMAIN_BY_KIND[exp.domain].label}, 视图=${exp.middleTab ?? 'lab'})]\n公式栈:\n${exprLines || '  (空)'}\n参数: ${paramStr || '无'}\n笔记: ${exp.notes || '无'}`,
+        );
+        summaryLabels.push(`#math ${exp.title.slice(0, 12)}`);
+      }
     } else if (m.tag === '#lab') {
       const liveBridge = getCodeLabLiveBridge();
       const snap =

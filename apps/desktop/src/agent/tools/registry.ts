@@ -13,6 +13,7 @@ import {
 } from './document-study';
 import { feedHandlers, feedToolCatalog } from './feed';
 import { learningPathHandlers, learningPathToolCatalog } from './learning-path';
+import { mathStudioHandlers, mathStudioToolCatalog } from './math-studio-tools';
 import { mindmapHandlers, mindmapToolCatalog } from './mindmap';
 import { parseObject } from './parse';
 import { readerHandlers, readerToolCatalog } from './reader';
@@ -28,6 +29,7 @@ export const agentToolCatalog: AgentToolDescriptor[] = [
   ...learningPathToolCatalog,
   ...favoritesToolCatalog,
   ...developmentToolCatalog,
+  ...mathStudioToolCatalog,
   ...terminalBridgeToolCatalog,
   ...documentStudyToolCatalog,
 ];
@@ -48,6 +50,7 @@ export const agentToolSurfaces = [
   'terminal-agent',
   'document-study',
   'development',
+  'math',
 ] as const;
 
 export type AgentToolSurface = (typeof agentToolSurfaces)[number];
@@ -61,6 +64,7 @@ const SURFACE_TOOL_NAMES: Record<AgentToolSurface, readonly string[]> = {
   'terminal-agent': terminalBridgeToolCatalog.map((tool) => tool.name),
   'document-study': documentStudyToolCatalog.map((tool) => tool.name),
   development: developmentToolCatalog.map((tool) => tool.name),
+  math: mathStudioToolCatalog.map((tool) => tool.name),
 };
 
 function catalogEntriesNamed(names: readonly string[]): AgentToolDescriptor[] {
@@ -106,6 +110,11 @@ export function agentToolCatalogForWorkspace(
       return catalogEntriesNamed(['literature_list_papers']);
     case 'development':
       return catalogEntriesNamed(SURFACE_TOOL_NAMES.development);
+    case 'math':
+      return catalogEntriesNamed([
+        ...SURFACE_TOOL_NAMES.math,
+        'code_run_python',
+      ]);
     case 'lab':
     case 'agent':
     case 'terminal':
@@ -145,6 +154,7 @@ for (const group of [
   learningPathHandlers,
   favoritesHandlers,
   developmentHandlers,
+  mathStudioHandlers,
   terminalBridgeHandlers,
   documentStudyHandlers,
 ]) {
