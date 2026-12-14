@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "origin": [
+    683477,
+    7460687
+  ],
+  "crs": 31983,
+  "west": -2048,
+  "north": -5120,
+  "size": 10240,
+  "step": 5,
+  "monument": [
+    {
+      "file": "christ-far.glb",
+      "triangles": 11745
+    },
+    {
+      "file": "christ-mid.glb",
+      "triangles": 46019
+    },
+    {
+      "file": "christ-near.glb",
+      "triangles": 149586
+    }
+  ],
+  "files": {
+    "avenues.bin.gz": {
+      "bytes": 6896,
+      "sha256": "60585fad4bfb6d684775ad9145e4062934da829620a11e274fc9be953e47ed27"
+    },
+    "canopy.png": {
+      "bytes": 1221408,
+      "sha256": "145a2c60b0fb5429a9ce0a31dfe7126a0f4152ae47cc92911e2a230ffc3d3bbf"
+    },
+    "christ-far.glb": {
+      "bytes": 74600,
+      "sha256": "11447919fe2ccaa382955c124d5e093591d9e8b4333b72ebac80ecae60b2c2e8"
+    },
+    "christ-mid.glb": {
+      "bytes": 239320,
+      "sha256": "3682aff8df172ef6633e53d0f9a058cebd69cf5ef2dac8a6c8de1273cd7c4659"
+    },
+    "christ-near.glb": {
+      "bytes": 670304,
+      "sha256": "abdc110f34bb00a1d4b92010880bf204a334fa37d874e12295376995d2894a4a"
+    },
+    "city.json": {
+      "bytes": 14029,
+      "sha256": "048de9dae49165499620f4893884b2cb212f7a53b026ff316d09fafd2073ebd0"
+    },
+    "district.bin.gz": {
+      "bytes": 3189627,
+      "sha256": "086ca0c07eb102d628ccac016d5d1dd4d6bb5766e372ba1c8c7b87099ca6c0b8"
+    },
+    "evening.hdr": {
+      "bytes": 1173154,
+      "sha256": "206c67e3a1b992282821cf06662bdd69bbb4915c1c4444a66338a40d6a7d4e34"
+    },
+    "ground.bin.gz": {
+      "bytes": 2524976,
+      "sha256": "8aa4500677821e9f66ab1de2236636976c4b9c153018c50e071b4f20f9aa9449"
+    },
+    "horizon.bin.gz": {
+      "bytes": 202754,
+      "sha256": "9f4e985438c3a759cb30ad339f48afc5a7e5fbcacec902d74c8227c499f0f374"
+    },
+    "morning.hdr": {
+      "bytes": 1435119,
+      "sha256": "fd94c84997b8a3c353b62c2125a9b44e19509956986a126e472684432a02d798"
+    },
+    "night.webp": {
+      "bytes": 193704,
+      "sha256": "f1f72d41eb6a8f8c0edbcb97fe6a72dc454dc71bd8746977e66cddcc869ef7a6"
+    },
+    "NOTICE.txt": {
+      "bytes": 2124,
+      "sha256": "c14b619df8c3ba8e29d9cd9295e5c0a79e905dac9f4c356956afc3f733a2502d"
+    },
+    "overview.webp": {
+      "bytes": 350694,
+      "sha256": "3e25094ccff4f447a0c00b4b162b302ba9a5b870cecfbfe418d22e88ec29762d"
+    },
+    "Relief.png": {
+      "bytes": 1469390,
+      "sha256": "2f29d35114905f5e640a7bd9af0bb679463585367b530a4976d4adefd73aec9f"
+    },
+    "rock-n.jpg": {
+      "bytes": 1146788,
+      "sha256": "c6423169583f31715cf0636954bad524e806848a5f2861fcea6794275f726ff0"
+    },
+    "rock.jpg": {
+      "bytes": 927082,
+      "sha256": "ea48e0e47ad42c8bd312476178b1248ec66f0eb19156a26a1c222f2a40caaf2d"
+    },
+    "skyline.bin.gz": {
+      "bytes": 2090593,
+      "sha256": "35f89d38fb3731cbc42f68498b6a172fab683142250c1a8fd3fc6309a0b90d40"
+    },
+    "soil.jpg": {
+      "bytes": 1113899,
+      "sha256": "50a4dda30875020c64385261aa7e00e2155b592302fa6794165f58fae73cbd2c"
+    },
+    "surface.bin.gz": {
+      "bytes": 2542278,
+      "sha256": "027b05e21e8a562cdb7a8f1a65afcd43f3eb50bb8a993014d5e0e3874e52aa1c"
+    },
+    "Tiles.png": {
+      "bytes": 1448150,
+      "sha256": "0936aac278ac7fb86fcc5588fb465942e288ac443d53c9bd8c3720fe4cd7455f"
+    }
+  }
+}

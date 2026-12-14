@@ -1048,6 +1048,9 @@ export const AgentComposer = memo(function AgentComposer({
                                 </button>
                               </div>
                             </div>
+                            {asciiScenePreset === 'dither-rio-3d' && (
+                              <RioSceneCredits />
+                            )}
                             <input
                               ref={ditherFileInputRef}
                               type="file"
@@ -1638,3 +1641,25 @@ export const AgentComposer = memo(function AgentComposer({
     </div>
   );
 });
+
+function RioSceneCredits() {
+  const [notice, setNotice] = useState('');
+  return (
+    <details
+      className="ag-rio-credits"
+      onToggle={(event) => {
+        if (!event.currentTarget.open || notice) return;
+        void fetch('/rio/NOTICE.txt')
+          .then((response) => {
+            if (!response.ok) throw Error('Rio credits unavailable');
+            return response.text();
+          })
+          .then(setNotice)
+          .catch(() => setNotice('无法读取本地场景来源说明'));
+      }}
+    >
+      <summary>里约场景数据与授权</summary>
+      <div tabIndex={0}>{notice}</div>
+    </details>
+  );
+}

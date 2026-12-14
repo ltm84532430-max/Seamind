@@ -7,7 +7,6 @@ import type {
   Rio3DWorldHandle,
   RioCameraPreset,
 } from './seamind-rio-3d-engine';
-import type { RioLodMetrics } from './seamind-rio-3d-geometry';
 
 export interface SeamindRio3DWorldProps {
   active: boolean;
@@ -31,8 +30,6 @@ const INTERACTIVE_SELECTOR = [
   '[role="button"]',
 ].join(', ');
 
-const LOD_LABELS = ['全景 LOD0', '街区 LOD1', '精模 LOD2'] as const;
-
 export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
   active,
   config,
@@ -50,19 +47,15 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
 
   const [webglFailed, setWebglFailed] = useState(false);
   const [activeView, setActiveView] = useState<RioCameraPreset>('overview');
-  const [metrics, setMetrics] = useState<RioLodMetrics>({
-    tier: 0,
-    zoomFactor: 1,
-    activeChunks: 6,
-    totalChunks: 6,
-    renderedInstances: 0,
-  });
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const host = hostRef.current;
     const canvas = canvasRef.current;
     if (!active || webglFailed || !host || !canvas) return;
 
+    setReady(false);
+    delete host.dataset.ready;
     const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     const stage = host.parentElement ?? host;
     let disposed = false;
@@ -70,12 +63,17 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
     let palette = readPaletteRef.current(host);
     let raf = 0;
     let startMs = performance.now();
-    let lastHudUpdate = 0;
+    let lastFrame = -100;
+    const controller = new AbortController();
+    const fail = () => {
+      if (!disposed) {
+        stopLoop();
+        setWebglFailed(true);
+      }
+    };
     let typingTimer = 0;
     let dirty = true;
 
-    const pointer = { u: 0.5, v: 0.5, strength: 0 };
-    const targetPointer = { u: 0.5, v: 0.5, strength: 0 };
     let activeRipple: { u: number; v: number; at: number } | null = null;
     let dragState: { id: number; x: number; y: number; moved: boolean } | null =
       null;
@@ -91,8 +89,6 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
       if (document.hidden || typingTimer || !engine) return false;
       if (dirty || engine.isMoving()) return true;
       if (!motionQuery.matches && configRef.current.animated) return true;
-      if (pointer.strength > 0.015 || targetPointer.strength > 0.015)
-        return true;
       if (activeRipple !== null) return true;
       return false;
     };
@@ -112,13 +108,17 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
       raf = 0;
       if (disposed || document.hidden || !engine) return;
 
-      pointer.u += (targetPointer.u - pointer.u) * 0.28;
-      pointer.v += (targetPointer.v - pointer.v) * 0.28;
-      pointer.strength += (targetPointer.strength - pointer.strength) * 0.22;
-      if (pointer.strength < 0.008 && targetPointer.strength === 0) {
-        pointer.strength = 0;
+      if (typingTimer) return;
+      const minInterval = engine.isMoving()
+        ? 0
+        : configRef.current.grainSize === 3
+          ? 96
+          : 32;
+      if (!dirty && now - lastFrame < minInterval) {
+        schedule();
+        return;
       }
-
+      lastFrame = now;
       let rippleParam: { u: number; v: number; age: number } | null = null;
       if (activeRipple) {
         const age = (now - activeRipple.at) / 1400;
@@ -130,30 +130,26 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
       }
 
       const timeSec = (now - startMs) * 0.001;
-      const nextMetrics = engine.render(
-        timeSec,
-        palette,
-        {
-          ...configRef.current,
-          animated: !motionQuery.matches && configRef.current.animated,
-        },
-        pointer,
-        rippleParam,
-      );
-      dirty = false;
-
-      if (now - lastHudUpdate > 140) {
-        lastHudUpdate = now;
-        setMetrics((prev) =>
-          prev.tier === nextMetrics.tier &&
-          Math.abs(prev.zoomFactor - nextMetrics.zoomFactor) < 0.05 &&
-          prev.activeChunks === nextMetrics.activeChunks &&
-          prev.renderedInstances === nextMetrics.renderedInstances
-            ? prev
-            : nextMetrics,
+      try {
+        engine.render(
+          timeSec,
+          palette,
+          {
+            ...configRef.current,
+            animated: !motionQuery.matches && configRef.current.animated,
+          },
+          rippleParam,
         );
+      } catch (error) {
+        console.error('Rio render failed', error);
+        fail();
+        return;
       }
-
+      if (!host.dataset.ready) {
+        host.dataset.ready = 'true';
+        setReady(true);
+      }
+      dirty = false;
       if (needsFrames()) schedule();
     };
 
@@ -199,12 +195,8 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
     };
 
     const onPointerMove = (event: PointerEvent) => {
+      if (!dragState) return;
       const rect = host.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        targetPointer.u = (event.clientX - rect.left) / rect.width;
-        targetPointer.v = (event.clientY - rect.top) / rect.height;
-        targetPointer.strength = 1;
-      }
       if (dragState && dragState.id === event.pointerId && engine) {
         const dx = event.clientX - dragState.x;
         const dy = event.clientY - dragState.y;
@@ -226,7 +218,7 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
       if (!dragState || dragState.id !== event.pointerId) return;
       const wasDrag = dragState.moved;
       dragState = null;
-      if (!wasDrag) {
+      if (!wasDrag && !motionQuery.matches && configRef.current.animated) {
         const rect = host.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) {
           activeRipple = {
@@ -240,7 +232,6 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
     };
 
     const onPointerLeave = () => {
-      targetPointer.strength = 0;
       dragState = null;
       schedule();
     };
@@ -275,6 +266,8 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
       }
     };
 
+    canvas.addEventListener('webglcontextlost', fail);
+    motionQuery.addEventListener('change', syncPalette);
     const ro = new ResizeObserver(syncSize);
     ro.observe(host);
 
@@ -298,20 +291,39 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
     stage.addEventListener('keydown', onKeyDown, true);
 
     void import('./seamind-rio-3d-engine')
-      .then(({ createRio3DWorld }) => {
+      .then(async ({ createRio3DWorld }) => {
         if (disposed) return;
-        engine = createRio3DWorld(canvas);
+        const night =
+          configRef.current.colorMode === 'cobalt' ||
+          (configRef.current.colorMode === 'theme' && palette.isDark);
+        engine = await createRio3DWorld(
+          canvas,
+          controller.signal,
+          () => requestRenderRef.current?.(),
+          night,
+        );
+        if (disposed) {
+          engine.dispose();
+          return;
+        }
+        setActiveView('overview');
         engineRef.current = engine;
         syncSize();
         dirty = true;
         schedule();
       })
-      .catch(() => {
-        if (!disposed) setWebglFailed(true);
+      .catch((error) => {
+        if (!disposed) {
+          console.error('Rio initialization failed', error);
+          fail();
+        }
       });
 
     return () => {
       disposed = true;
+      controller.abort();
+      canvas.removeEventListener('webglcontextlost', fail);
+      motionQuery.removeEventListener('change', syncPalette);
       stopLoop();
       if (typingTimer) window.clearTimeout(typingTimer);
       ro.disconnect();
@@ -366,6 +378,7 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
       <div
         ref={hostRef}
         className={`ag-ascii-world-backdrop ag-rio-3d-world is-active${className ? ` ${className}` : ''}`}
+        data-lighting={config.colorMode}
         data-ascii-renderer="rio-3d"
         aria-hidden="true"
       >
@@ -374,14 +387,9 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
       <div
         className="ag-rio-hud"
         role="group"
-        aria-label="里约 3D 视角与 LOD 控制"
+        aria-label="里约 3D 视角"
+        title="滚轮缩放 · 拖拽环绕 · 双击复位"
       >
-        <span
-          className="ag-rio-hud-stat"
-          title="滚轮缩放探索细节 · 拖拽环绕 · 双击复位"
-        >
-          {metrics.zoomFactor.toFixed(1)}× · {LOD_LABELS[metrics.tier]}
-        </span>
         {(
           [
             ['overview', '全景'],
@@ -393,6 +401,8 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
         ).map(([id, label]) => (
           <button
             key={id}
+            disabled={!ready}
+            aria-pressed={activeView === id}
             type="button"
             className={`ag-rio-hud-btn${activeView === id ? ' is-active' : ''}`}
             onClick={() => jumpTo(id)}

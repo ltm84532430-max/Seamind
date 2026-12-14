@@ -44,8 +44,11 @@ export interface CodeLogicLocatePayload {
   pulseId: number;
 }
 
+export type LogicGraphDockPanelMode = 'logic-graph' | 'step-through';
+
 export interface LogicGraphDockState {
   open: boolean;
+  panelMode: LogicGraphDockPanelMode;
   /** Exact composite storage key (`file:<id>`, `file:<id>::group:<gid>`, `file:<id>::cell:<cid>`) */
   ownerKey: string | null;
   /** Base owner prefix (`file:<id>` or `draft:<tabId>`) */
@@ -95,6 +98,7 @@ function writeStoredPct(key: string, val: number): void {
 
 let dockState: LogicGraphDockState = {
   open: false,
+  panelMode: 'logic-graph',
   ownerKey: null,
   ownerPrefix: null,
   ownerKind: 'draft',
@@ -220,6 +224,7 @@ export interface OpenLogicGraphDockArgs {
   scope?: CodeLogicGraphScope;
   scopeGroupId?: string | null;
   scopeCellId?: string | null;
+  panelMode?: LogicGraphDockPanelMode;
   /** When true, explicitly builds & persists a static AST graph if none exists yet (default false — never manufacture stub boxes automatically). */
   autoBuildStatic?: boolean;
   forceStaticRebuild?: boolean;
@@ -266,6 +271,7 @@ export function openLogicGraphDock(args: OpenLogicGraphDockArgs): void {
   setDockState((prev) => ({
     ...prev,
     open: true,
+    panelMode: args.panelMode ?? prev.panelMode,
     ownerKind: args.ownerKind,
     ownerId: args.ownerId,
     ownerPrefix,
@@ -294,6 +300,14 @@ export function closeLogicGraphDock(): void {
   if (prevTabId || prevPrefix) {
     clearLocateCodeAnchor(prevTabId, prevPrefix ?? '');
   }
+}
+
+export function setLogicGraphDockPanelMode(
+  panelMode: LogicGraphDockPanelMode,
+): void {
+  setDockState((prev) =>
+    prev.panelMode === panelMode ? prev : { ...prev, panelMode },
+  );
 }
 
 export function toggleLogicGraphMaximized(): void {

@@ -1,0 +1,805 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CodeLogicAnchorCellInput } from '../../logic-graph/domain/types';
+import { dispatchLocateCodeAnchor } from '../../logic-graph/application/logic-graph-bus';
+import { detectStepStructures } from '../detectors/structure-detector';
+import {
+  buildStepNarration,
+  computeStepDiff,
+  evaluateGuessAnswer,
+  extractGuessChallenge,
+} from '../domain/diff-engine';
+import {
+  findNextBreakpointIndex,
+  findStepOutIndex,
+  findStepOverIndex,
+} from '../domain/navigation';
+import type {
+  StepThroughLanguage,
+  StepThroughTrace,
+  StructureViewKind,
+} from '../domain/types';
+import {
+  getStepThroughExample,
+  STEP_THROUGH_EXAMPLES,
+} from '../tracers/examples';
+import { runJavaScriptStepTrace } from '../tracers/js-tracer';
+import { runPythonStepTrace } from '../tracers/python-tracer';
+import { CallTreeView } from './CallTreeView';
+import { MemoryStage } from './MemoryStage';
+import {
+  TimelineBar,
+  type GuessPromptState,
+  type PlaybackSpeed,
+} from './TimelineBar';
+import './step-through.css';
+
+export interface StepThroughPanelProps {
+  tabId: string;
+  ownerPrefix: string | null;
+  cells: readonly CodeLogicAnchorCellInput[];
+  activeCursorCellId: string | null;
+  scopeCellId: string | null;
+}
+
+const SPEED_MS: Record<PlaybackSpeed, number> = {
+  slow: 980,
+  normal: 520,
+  fast: 210,
+};
+
+export const StepThroughPanel = memo(function StepThroughPanel({
+  tabId,
+  ownerPrefix,
+  cells,
+  activeCursorCellId,
+  scopeCellId,
+}: StepThroughPanelProps) {
+  // Resolve the active Python cell from the CodeLab editor (if any)
+  const activeEditorCell = useMemo(() => {
+    const pyCells = cells.filter(
+      (c) => c.language === 'python' && c.source.trim(),
+    );
+    if (scopeCellId) {
+      const exact = cells.find((c) => c.id === scopeCellId);
+      if (exact) return exact;
+    }
+    if (activeCursorCellId) {
+      const focused = cells.find((c) => c.id === activeCursorCellId);
+      if (focused && focused.language === 'python') return focused;
+    }
+    return pyCells[0] ?? cells[0] ?? null;
+  }, [activeCursorCellId, cells, scopeCellId]);
+
+  const [language, setLanguage] = useState<StepThroughLanguage>(() =>
+    activeEditorCell?.language === 'python' ? 'python' : 'javascript',
+  );
+  const [sourceMode, setSourceMode] = useState<'editor' | 'scratch'>(() =>
+    activeEditorCell?.language === 'python' && activeEditorCell.source.trim()
+      ? 'editor'
+      : 'scratch',
+  );
+  const [exampleId, setExampleId] = useState<string>('aliasing');
+  const [scratchCode, setScratchCode] = useState<string>(
+    () => getStepThroughExample('aliasing', 'javascript')?.code ?? '',
+  );
+  const [harness, setHarness] = useState<string>('');
+  const [stdinText, setStdinText] = useState<string>('');
+  const [harnessOpen, setHarnessOpen] = useState(false);
+  const [codePaneOpen, setCodePaneOpen] = useState(true);
+  const [editingCode, setEditingCode] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<'memory' | 'call-tree'>('memory');
+  const [trace, setTrace] = useState<StepThroughTrace | null>(null);
+  const [stepIndex, setStepIndex] = useState(0);
+  const [running, setRunning] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState<PlaybackSpeed>('normal');
+  const [breakpoints, setBreakpoints] = useState<Set<number>>(() => new Set());
+  const [viewOverrides, setViewOverrides] = useState<
+    Record<string, StructureViewKind>
+  >({});
+
+  // Guess Mode active recall state
+  const [guessMode, setGuessMode] = useState(false);
+  const [guessScore, setGuessScore] = useState({ correct: 0, total: 0 });
+  const [guessPrompt, setGuessPrompt] = useState<GuessPromptState | null>(null);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const effectiveSource =
+    sourceMode === 'editor' && language === 'python' && activeEditorCell
+      ? activeEditorCell.source
+      : scratchCode;
+
+  const isStale =
+    trace !== null &&
+    (trace.source !== effectiveSource ||
+      trace.harness !== harness.trim() ||
+      trace.language !== language);
+
+  const currentStep = trace?.steps[stepIndex];
+  const prevStep = stepIndex > 0 ? trace?.steps[stepIndex - 1] : undefined;
+
+  const diff = useMemo(
+    () => computeStepDiff(prevStep, currentStep),
+    [prevStep, currentStep],
+  );
+
+  const detectedStructures = useMemo(
+    () => detectStepStructures(currentStep, trace?.combinedSource ?? ''),
+    [currentStep, trace?.combinedSource],
+  );
+
+  const narration = useMemo(
+    () => buildStepNarration(currentStep, trace?.language ?? language),
+    [currentStep, language, trace?.language],
+  );
+
+  const nextBpIndex = useMemo(
+    () =>
+      trace
+        ? findNextBreakpointIndex(trace.steps, stepIndex, breakpoints)
+        : null,
+    [breakpoints, stepIndex, trace],
+  );
+
+  // Sync active execution line back to CodeLabEditor whenever tracing the editor's live cell
+  useEffect(() => {
+    if (
+      sourceMode !== 'editor' ||
+      !activeEditorCell ||
+      !ownerPrefix ||
+      !currentStep ||
+      !trace
+    ) {
+      return;
+    }
+    if (currentStep.line > trace.userLineCount) return;
+    dispatchLocateCodeAnchor({
+      tabId,
+      ownerPrefix,
+      cellId: activeEditorCell.id,
+      startLine: currentStep.line,
+      endLine: currentStep.line,
+      focusEditor: false,
+      label:
+        currentStep.event === 'exception'
+          ? `异常 · L${currentStep.line}`
+          : `▶ 第 ${stepIndex + 1}/${trace.steps.length} 步`,
+      kind: currentStep.event === 'exception' ? 'guard' : 'transform',
+      mode: 'selected',
+      scroll: true,
+    });
+  }, [
+    activeEditorCell,
+    currentStep,
+    ownerPrefix,
+    sourceMode,
+    stepIndex,
+    tabId,
+    trace,
+  ]);
+
+  const handleRunTrace = useCallback(
+    async (overrideArgs?: {
+      lang?: StepThroughLanguage;
+      code?: string;
+      harnessText?: string;
+      stdin?: string;
+    }) => {
+      const targetLang = overrideArgs?.lang ?? language;
+      const targetCode = overrideArgs?.code ?? effectiveSource;
+      const targetHarness = overrideArgs?.harnessText ?? harness;
+      const targetStdin = overrideArgs?.stdin ?? stdinText;
+
+      if (!targetCode.trim()) {
+        setRunError(
+          '当前代码为空，请先在编辑器输入代码或选择一个内置算法范例。',
+        );
+        return;
+      }
+
+      setRunning(true);
+      setRunError(null);
+      setPlaying(false);
+      setGuessPrompt(null);
+      setEditingCode(false);
+
+      try {
+        const result =
+          targetLang === 'javascript'
+            ? runJavaScriptStepTrace({
+                source: targetCode,
+                harness: targetHarness,
+                stdin: targetStdin,
+              })
+            : await runPythonStepTrace({
+                source: targetCode,
+                harness: targetHarness,
+                stdin: targetStdin,
+              });
+        setTrace(result);
+        setStepIndex(0);
+        setViewOverrides({});
+        if (result.steps.length === 0 && result.error) {
+          setRunError(
+            `${result.error.type}: ${result.error.message} (第 ${result.error.line} 行)`,
+          );
+        }
+      } catch (err) {
+        setRunError(
+          err instanceof Error
+            ? err.message
+            : '执行追踪失败，请检查代码语法或运行环境。',
+        );
+      } finally {
+        setRunning(false);
+      }
+    },
+    [effectiveSource, harness, language, stdinText],
+  );
+
+  // Auto-run an initial JavaScript trace on first mount if no Python editor cell exists,
+  // so opening "分步执行" immediately showcases a live interactive diagram!
+  const didAutoRunRef = useRef(false);
+  useEffect(() => {
+    if (didAutoRunRef.current) return;
+    didAutoRunRef.current = true;
+    if (language === 'javascript' && scratchCode.trim()) {
+      void handleRunTrace({ lang: 'javascript', code: scratchCode });
+    }
+  }, [handleRunTrace, language, scratchCode]);
+
+  const stepForwardWithGuess = useCallback(() => {
+    if (!trace || stepIndex >= trace.steps.length - 1) {
+      setPlaying(false);
+      return;
+    }
+    if (guessMode && !guessPrompt) {
+      const challenge = extractGuessChallenge(trace, stepIndex);
+      if (challenge) {
+        setPlaying(false);
+        setGuessPrompt({ challenge, input: '', feedback: null });
+        return;
+      }
+    }
+    setGuessPrompt(null);
+    const nextIdx = stepIndex + 1;
+    setStepIndex(nextIdx);
+    const nextStep = trace.steps[nextIdx];
+    if (nextStep && breakpoints.has(nextStep.line)) {
+      setPlaying(false);
+    }
+  }, [breakpoints, guessMode, guessPrompt, stepIndex, trace]);
+
+  // Playback loop
+  useEffect(() => {
+    if (!playing || !trace) return;
+    if (stepIndex >= trace.steps.length - 1) {
+      setPlaying(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      stepForwardWithGuess();
+    }, SPEED_MS[speed]);
+    return () => window.clearTimeout(timer);
+  }, [playing, speed, stepForwardWithGuess, stepIndex, trace]);
+
+  const handleLoadExample = (
+    id: string,
+    targetLang: StepThroughLanguage = language,
+  ) => {
+    const spec = getStepThroughExample(id, targetLang);
+    if (!spec) return;
+    setExampleId(id);
+    setSourceMode('scratch');
+    setScratchCode(spec.code);
+    setHarness(spec.harness);
+    setStdinText(spec.stdin);
+    setBreakpoints(new Set());
+    if (spec.harness) setHarnessOpen(true);
+    void handleRunTrace({
+      lang: targetLang,
+      code: spec.code,
+      harnessText: spec.harness,
+      stdin: spec.stdin,
+    });
+  };
+
+  const handleSwitchLanguage = (nextLang: StepThroughLanguage) => {
+    if (nextLang === language) return;
+    setLanguage(nextLang);
+    setPlaying(false);
+    setGuessPrompt(null);
+    if (
+      nextLang === 'python' &&
+      activeEditorCell?.language === 'python' &&
+      activeEditorCell.source.trim()
+    ) {
+      setSourceMode('editor');
+      setHarness('');
+    } else {
+      handleLoadExample(exampleId, nextLang);
+    }
+  };
+
+  const handleToggleBreakpoint = (lineNo: number) => {
+    setBreakpoints((prev) => {
+      const next = new Set(prev);
+      if (next.has(lineNo)) next.delete(lineNo);
+      else next.add(lineNo);
+      return next;
+    });
+  };
+
+  const handleGuessSubmit = () => {
+    if (!guessPrompt || !trace) return;
+    if (guessPrompt.feedback) {
+      setGuessPrompt(null);
+      setStepIndex((i) => Math.min(trace.steps.length - 1, i + 1));
+      return;
+    }
+    const correct = evaluateGuessAnswer(
+      guessPrompt.input,
+      guessPrompt.challenge.expectedValue,
+      trace.language,
+    );
+    setGuessScore((prev) => ({
+      correct: prev.correct + (correct ? 1 : 0),
+      total: prev.total + 1,
+    }));
+    setGuessPrompt({
+      ...guessPrompt,
+      feedback: {
+        correct,
+        message: correct
+          ? `回答正确！确实是 ${guessPrompt.challenge.expectedDisplay}`
+          : `差一点，实际变为 ${guessPrompt.challenge.expectedDisplay}`,
+      },
+    });
+  };
+
+  const handleGuessSkip = () => {
+    if (!trace) return;
+    setGuessPrompt(null);
+    setStepIndex((i) => Math.min(trace.steps.length - 1, i + 1));
+  };
+
+  // Keyboard shortcuts when panel is focused
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (!trace || trace.steps.length === 0) return;
+
+    if (e.key === 'ArrowRight' && e.shiftKey) {
+      e.preventDefault();
+      setPlaying(false);
+      setGuessPrompt(null);
+      setStepIndex(findStepOverIndex(trace.steps, stepIndex));
+    } else if (e.key === 'ArrowUp' && e.shiftKey) {
+      e.preventDefault();
+      setPlaying(false);
+      setGuessPrompt(null);
+      setStepIndex(findStepOutIndex(trace.steps, stepIndex));
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setPlaying(false);
+      stepForwardWithGuess();
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setPlaying(false);
+      setGuessPrompt(null);
+      setStepIndex((i) => Math.max(0, i - 1));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setPlaying(false);
+      setGuessPrompt(null);
+      setStepIndex(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setPlaying(false);
+      setGuessPrompt(null);
+      setStepIndex(trace.steps.length - 1);
+    } else if (e.key === ' ') {
+      e.preventDefault();
+      if (stepIndex >= trace.steps.length - 1) {
+        setStepIndex(0);
+        setPlaying(true);
+      } else {
+        setPlaying((p) => !p);
+      }
+    }
+  };
+
+  const displayLines = useMemo(
+    () => (trace?.combinedSource ?? effectiveSource).split('\n'),
+    [effectiveSource, trace?.combinedSource],
+  );
+
+  return (
+    <div
+      ref={containerRef}
+      className="st-panel"
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+    >
+      {/* Sub-toolbar: Language, Source/Examples, Harness/Stdin, Run, Memory/Call Tree Tabs */}
+      <div className="st-subbar">
+        <div className="st-subbar-left">
+          <div className="st-lang-seg" role="group" aria-label="追踪语言">
+            <button
+              type="button"
+              className={`st-seg-btn${language === 'python' ? ' is-active' : ''}`}
+              onClick={() => handleSwitchLanguage('python')}
+            >
+              Python
+            </button>
+            <button
+              type="button"
+              className={`st-seg-btn${language === 'javascript' ? ' is-active' : ''}`}
+              onClick={() => handleSwitchLanguage('javascript')}
+            >
+              JavaScript
+            </button>
+          </div>
+
+          {language === 'python' && activeEditorCell?.language === 'python' && (
+            <button
+              type="button"
+              className={`st-btn${sourceMode === 'editor' ? ' is-active' : ''}`}
+              title="直接追踪左侧编辑器当前 Python 单元格"
+              onClick={() => {
+                setSourceMode('editor');
+                setEditingCode(false);
+                void handleRunTrace({
+                  lang: 'python',
+                  code: activeEditorCell.source,
+                });
+              }}
+            >
+              编辑器代码
+            </button>
+          )}
+
+          <select
+            className="st-example-select"
+            aria-label="加载内置算法范例"
+            value={sourceMode === 'scratch' ? exampleId : ''}
+            onChange={(e) => {
+              if (e.target.value) handleLoadExample(e.target.value, language);
+            }}
+          >
+            <option value="">内置范例 (13)…</option>
+            {STEP_THROUGH_EXAMPLES.map((ex) => (
+              <option key={ex.id} value={ex.id}>
+                [{ex.tag}] {ex.label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            className={`st-btn${harnessOpen ? ' is-active' : ''}`}
+            title="LeetCode 驱动代码与 Stdin 输入"
+            onClick={() => setHarnessOpen((v) => !v)}
+          >
+            驱动 / Stdin
+          </button>
+
+          <button
+            type="button"
+            className={`st-btn${codePaneOpen ? ' is-active' : ''}`}
+            title="展开或收起同步代码与断点栏"
+            onClick={() => setCodePaneOpen((v) => !v)}
+          >
+            代码栏
+          </button>
+        </div>
+
+        <div className="st-subbar-right">
+          <div className="st-view-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'memory'}
+              className={`st-tab-btn${activeTab === 'memory' ? ' is-active' : ''}`}
+              onClick={() => setActiveTab('memory')}
+            >
+              内存 &amp; 结构
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'call-tree'}
+              disabled={!trace || trace.callTree.totalCalls === 0}
+              title={
+                !trace || trace.callTree.totalCalls === 0
+                  ? '当前代码未发生函数调用'
+                  : '查看渐进式递归调用树'
+              }
+              className={`st-tab-btn${activeTab === 'call-tree' ? ' is-active' : ''}`}
+              onClick={() => setActiveTab('call-tree')}
+            >
+              调用树
+              {trace && trace.callTree.totalCalls > 0 && (
+                <span className="st-tab-badge">
+                  {trace.callTree.totalCalls}
+                </span>
+              )}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="st-btn is-primary"
+            disabled={running}
+            onClick={() => void handleRunTrace()}
+          >
+            {running ? '追踪中…' : isStale ? '重新追踪' : '运行追踪'}
+          </button>
+        </div>
+      </div>
+
+      {/* Collapsible LeetCode Driver Harness & Stdin Drawer */}
+      {harnessOpen && (
+        <div className="st-harness-drawer">
+          <div className="st-harness-field">
+            <label className="st-harness-label">
+              入口驱动代码（可选，自动拼在主代码后；内置 ListNode / TreeNode /{' '}
+              {language === 'python'
+                ? 'build_list / build_tree'
+                : 'buildList / buildTree'}
+              ）
+            </label>
+            <textarea
+              className="st-harness-input"
+              rows={2}
+              placeholder={
+                language === 'python'
+                  ? '例如：result = Solution().reverseList(build_list([1, 2, 3, 4]))'
+                  : '例如：const result = new Solution().reverseList(buildList([1, 2, 3, 4]));'
+              }
+              value={harness}
+              onChange={(e) => setHarness(e.target.value)}
+            />
+          </div>
+          <div className="st-harness-field">
+            <label className="st-harness-label">
+              Stdin 输入（每行对应一次{' '}
+              {language === 'python' ? 'input()' : 'prompt()'}）
+            </label>
+            <textarea
+              className="st-harness-input"
+              rows={2}
+              placeholder="每行一条输入…"
+              value={stdinText}
+              onChange={(e) => setStdinText(e.target.value)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Main Split Workspace: Code/Breakpoints/Output + Memory/CallTree Stage */}
+      <div className="st-workspace">
+        {codePaneOpen && (
+          <aside className="st-code-pane" aria-label="同步步进代码与输出">
+            <div className="st-code-pane-head">
+              <span>
+                {sourceMode === 'editor' && language === 'python'
+                  ? '同步自编辑器当前单元格'
+                  : `步进代码 (${language === 'python' ? 'Python' : 'JavaScript'})`}
+              </span>
+              {sourceMode === 'scratch' && (
+                <button
+                  type="button"
+                  className="st-mini-link"
+                  onClick={() => setEditingCode((v) => !v)}
+                >
+                  {editingCode ? '完成编辑' : '编辑代码'}
+                </button>
+              )}
+            </div>
+
+            {editingCode && sourceMode === 'scratch' ? (
+              <textarea
+                className="st-code-editor-area"
+                spellCheck={false}
+                value={scratchCode}
+                onChange={(e) => setScratchCode(e.target.value)}
+              />
+            ) : (
+              <div className="st-code-lines" translate="no">
+                {displayLines.map((lineText, idx) => {
+                  const lineNo = idx + 1;
+                  const isNext =
+                    currentStep !== undefined &&
+                    currentStep.event !== 'finish' &&
+                    currentStep.line === lineNo;
+                  const isPrev =
+                    currentStep !== undefined &&
+                    currentStep.prevLine === lineNo;
+                  const isErr =
+                    currentStep?.event === 'exception' &&
+                    currentStep.error?.line === lineNo;
+                  const hasBp = breakpoints.has(lineNo);
+
+                  return (
+                    <div
+                      key={lineNo}
+                      className={`st-code-line${isErr ? ' is-error' : isNext ? ' is-next' : isPrev ? ' is-prev' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        className={`st-gutter-btn${hasBp ? ' has-bp' : ''}`}
+                        title={hasBp ? '移除断点' : '点击设置断点'}
+                        onClick={() => handleToggleBreakpoint(lineNo)}
+                      >
+                        <span className="st-gutter-marker">
+                          {hasBp ? '●' : isNext ? '▶' : isPrev ? '▷' : ''}
+                        </span>
+                        <span className="st-gutter-num">{lineNo}</span>
+                      </button>
+                      <code className="st-code-text">{lineText || ' '}</code>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="st-code-legend">
+              <span>▶ 即将执行</span>
+              <span>▷ 刚执行完</span>
+              <span>● 点击行号设断点</span>
+            </div>
+
+            <div className="st-output-box">
+              <div className="st-output-head">输出 (Output)</div>
+              <pre
+                className={`st-output-pre${diff.stdoutChanged ? ' is-mutated' : ''}`}
+                translate="no"
+              >
+                {currentStep?.stdoutAll ? currentStep.stdoutAll : '暂无输出'}
+              </pre>
+            </div>
+          </aside>
+        )}
+
+        <main className="st-stage-main">
+          {runError && (
+            <div className="st-error-banner" role="alert">
+              {runError}
+            </div>
+          )}
+
+          {trace?.truncated && (
+            <div className="st-warn-banner">
+              已达到 {trace.maxSteps} 步保护上限并安全截断，防止死循环卡死界面。
+            </div>
+          )}
+
+          {!trace || !currentStep ? (
+            <div className="st-empty-stage">
+              <p>
+                点击右上角「运行追踪」开始逐行记录堆栈、堆内存与数据结构变化。
+              </p>
+              <p className="st-empty-sub">
+                支持 Python（直连本地内核）与
+                JavaScript（内置即时追踪器），自动识别数组滑窗、网格、链表、二叉树、图、堆、栈与队列。
+              </p>
+            </div>
+          ) : activeTab === 'call-tree' ? (
+            <CallTreeView
+              callTree={trace.callTree}
+              currentStep={currentStep}
+              currentStepIndex={stepIndex}
+              onJumpToStep={(idx) => {
+                setPlaying(false);
+                setGuessPrompt(null);
+                setStepIndex(idx);
+              }}
+            />
+          ) : (
+            <MemoryStage
+              step={currentStep}
+              diff={diff}
+              detectedStructures={detectedStructures}
+              viewOverrides={viewOverrides}
+              language={trace.language}
+              onSelectStructureView={(heapId, kind) =>
+                setViewOverrides((prev) => ({ ...prev, [heapId]: kind }))
+              }
+            />
+          )}
+
+          {currentStep?.event === 'exception' && currentStep.error && (
+            <div className="st-error-banner is-inline" role="alert">
+              {currentStep.error.type}: {currentStep.error.message}（第{' '}
+              {currentStep.error.line} 行）
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Bottom Narration + Call-Depth Flamegraph Timeline + Playback & Guess Mode */}
+      <TimelineBar
+        steps={trace?.steps ?? []}
+        currentIndex={stepIndex}
+        narration={narration}
+        playing={playing}
+        speed={speed}
+        breakpoints={breakpoints}
+        hasNextBreakpoint={nextBpIndex !== null}
+        guessMode={guessMode}
+        guessScore={guessScore}
+        guessPrompt={guessPrompt}
+        onSeek={(idx) => {
+          setPlaying(false);
+          setGuessPrompt(null);
+          setStepIndex(idx);
+        }}
+        onFirst={() => {
+          setPlaying(false);
+          setGuessPrompt(null);
+          setStepIndex(0);
+        }}
+        onPrev={() => {
+          setPlaying(false);
+          setGuessPrompt(null);
+          setStepIndex((i) => Math.max(0, i - 1));
+        }}
+        onTogglePlay={() => {
+          if (!trace || trace.steps.length === 0) return;
+          if (stepIndex >= trace.steps.length - 1) {
+            setStepIndex(0);
+            setGuessPrompt(null);
+            setPlaying(true);
+          } else {
+            setPlaying((p) => !p);
+          }
+        }}
+        onNext={() => {
+          setPlaying(false);
+          stepForwardWithGuess();
+        }}
+        onLast={() => {
+          if (!trace || trace.steps.length === 0) return;
+          setPlaying(false);
+          setGuessPrompt(null);
+          setStepIndex(trace.steps.length - 1);
+        }}
+        onStepOver={() => {
+          if (!trace) return;
+          setPlaying(false);
+          setGuessPrompt(null);
+          setStepIndex(findStepOverIndex(trace.steps, stepIndex));
+        }}
+        onStepOut={() => {
+          if (!trace) return;
+          setPlaying(false);
+          setGuessPrompt(null);
+          setStepIndex(findStepOutIndex(trace.steps, stepIndex));
+        }}
+        onNextBreakpoint={() => {
+          if (nextBpIndex === null) return;
+          setPlaying(false);
+          setGuessPrompt(null);
+          setStepIndex(nextBpIndex);
+        }}
+        onSetSpeed={setSpeed}
+        onToggleGuessMode={() => {
+          setGuessMode((prev) => {
+            if (prev) setGuessPrompt(null);
+            return !prev;
+          });
+        }}
+        onGuessInputChange={(val) =>
+          setGuessPrompt((prev) => (prev ? { ...prev, input: val } : prev))
+        }
+        onGuessSubmit={handleGuessSubmit}
+        onGuessSkip={handleGuessSkip}
+      />
+    </div>
+  );
+});

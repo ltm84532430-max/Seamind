@@ -3510,12 +3510,52 @@
   image-rendering: crisp-edges;
 }
 
+.ag-rio-3d-world {
+  background: center / cover no-repeat url('/rio/overview.webp');
+}
+
+.ag-rio-3d-world[data-lighting='cobalt'],
+.app-shell:is([data-theme='dark'], [data-theme='purple'], [data-theme='navy'])
+  .ag-rio-3d-world[data-lighting='theme'] {
+  background-image: url('/rio/night.webp');
+}
+
+.ag-rio-3d-world .ag-ascii-world-canvas {
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.ag-rio-3d-world[data-ready] .ag-ascii-world-canvas {
+  opacity: 1;
+}
+
+.ag-rio-credits {
+  min-width: 0;
+  color: var(--agent-ink-muted);
+  font-size: 11px;
+}
+
+.ag-rio-credits summary {
+  cursor: pointer;
+}
+
+.ag-rio-credits > div {
+  max-height: 140px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .ag-rio-hud {
   position: absolute;
   top: 10px;
   right: 12px;
   z-index: 3;
   display: inline-flex;
+  max-width: calc(100% - 24px);
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 3px;
   padding: 3px 5px;
@@ -3525,12 +3565,8 @@
   backdrop-filter: blur(8px);
   font-size: 11px;
   color: var(--agent-ink-muted);
-}
-
-.ag-rio-hud-stat {
-  padding: 0 6px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .ag-rio-hud-btn {
@@ -3561,6 +3597,14 @@
 
 .ag-stream-column.is-empty-stage.has-ascii-world {
   justify-content: flex-end;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.ag-stream-column.is-empty-stage.has-ascii-world textarea,
+.ag-stream-column.is-empty-stage.has-ascii-world input {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .ag-stream-column.is-empty-stage .ag-stream-viewport {
@@ -3633,6 +3677,8 @@
   align-items: stretch;
   padding: 0;
   gap: 8px;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .ag-empty.is-over-world .ag-empty-head {
@@ -3667,6 +3713,8 @@
   background: color-mix(in srgb, var(--agent-surface) 74%, transparent);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .ag-empty.is-over-world .ag-empty-meta-path {
@@ -3679,6 +3727,8 @@
   background: color-mix(in srgb, var(--agent-bg) 72%, transparent);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .ag-more-scene-row {
@@ -3834,6 +3884,7 @@
     animation: none;
   }
   .ag-ascii-world-backdrop,
+  .ag-rio-3d-world .ag-ascii-world-canvas,
   .ag-starter-chip,
   .ag-context-pill,
   .ag-composer-shell,

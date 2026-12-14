@@ -23,6 +23,7 @@ import {
   closeLogicGraphDock,
   dispatchLocateCodeAnchor,
   openLogicGraphDock,
+  setLogicGraphDockPanelMode,
   setLogicGraphFocusedNode,
   toggleLogicGraphMaximized,
   useLogicGraphDockState,
@@ -32,6 +33,7 @@ import {
   getLogicGraphByOwnerKey,
   saveLogicGraph,
 } from '../persistence/logic-graph-store';
+import { StepThroughPanel } from '../../step-through/presentation/StepThroughPanel';
 import { CodeLogicGraphCanvas } from './CodeLogicGraphCanvas';
 import './code-logic-graph.css';
 
@@ -697,23 +699,50 @@ export function CodeLogicDockPanel({
         }），点击立即静态同步`
       : '';
 
+  const isStepThroughMode = dock.panelMode === 'step-through';
+
   return (
     <aside
       className={`lg-dock-panel is-slot-${hostSlot}${embeddedInFocus ? ' is-embedded-focus' : ''}${dock.maximized ? ' is-maximized' : ''}`}
-      aria-label="代码逻辑交互图谱面板"
+      aria-label="代码可视化面板"
     >
       {/* Institutional Single-Row Precision Toolbar */}
       <header className="lg-dock-header">
         <div className="lg-dock-title-group">
+          <div
+            className="lg-mode-switch"
+            role="tablist"
+            aria-label="代码可视化形态切换"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isStepThroughMode}
+              className={`lg-mode-switch-btn${!isStepThroughMode ? ' is-active' : ''}`}
+              onClick={() => setLogicGraphDockPanelMode('logic-graph')}
+            >
+              逻辑图
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isStepThroughMode}
+              className={`lg-mode-switch-btn${isStepThroughMode ? ' is-active' : ''}`}
+              onClick={() => setLogicGraphDockPanelMode('step-through')}
+            >
+              分步执行
+            </button>
+          </div>
+
           {!embeddedInFocus && (
             <strong className="lg-dock-title" title={dock.title}>
-              {dock.title || '代码逻辑图'}
+              {dock.title || (isStepThroughMode ? '分步执行' : '代码逻辑图')}
             </strong>
           )}
-          {!embeddedInFocus && scopeLabel && (
+          {!isStepThroughMode && !embeddedInFocus && scopeLabel && (
             <span className="lg-dock-scope-tag">{scopeLabel}</span>
           )}
-          {hasGraph && doc && (
+          {!isStepThroughMode && hasGraph && doc && (
             <>
               <span
                 className={`lg-dock-gen-tag${doc.generator === 'agent-semantic' ? ' is-ai' : ''}`}
@@ -729,7 +758,7 @@ export function CodeLogicDockPanel({
               </span>
             </>
           )}
-          {!hasGraph && (
+          {!isStepThroughMode && !hasGraph && (
             <span className="lg-dock-count">
               未绘制
               {scopeStats.cellCount > 0
@@ -737,21 +766,34 @@ export function CodeLogicDockPanel({
                 : ''}
             </span>
           )}
-          {hasGraph && driftAudit && driftAudit.isStale && !aiBusy && (
-            <button
-              type="button"
-              className="lg-drift-pill"
-              title={driftTooltip}
-              onClick={() => void handleRebuildStatic()}
-            >
-              <IconSync />
-              <span>同步变更</span>
-            </button>
-          )}
+          {!isStepThroughMode &&
+            hasGraph &&
+            driftAudit &&
+            driftAudit.isStale &&
+            !aiBusy && (
+              <button
+                type="button"
+                className="lg-drift-pill"
+                title={driftTooltip}
+                onClick={() => void handleRebuildStatic()}
+              >
+                <IconSync />
+                <span>同步变更</span>
+              </button>
+            )}
         </div>
 
         <div className="lg-dock-actions">
-          {aiBusy ? (
+          {isStepThroughMode ? (
+            <button
+              type="button"
+              className="lg-tool-btn"
+              title={dock.maximized ? '还原停靠尺寸' : '全屏放大全览'}
+              onClick={toggleLogicGraphMaximized}
+            >
+              <span>{dock.maximized ? '还原' : '全屏'}</span>
+            </button>
+          ) : aiBusy ? (
             <button
               type="button"
               className="lg-tool-btn is-danger"
@@ -772,7 +814,7 @@ export function CodeLogicDockPanel({
             </button>
           )}
 
-          {hasGraph && (
+          {!isStepThroughMode && hasGraph && (
             <button
               type="button"
               className={`lg-tool-btn${filterOpen || hasActiveFilter ? ' is-active' : ''}`}
@@ -788,7 +830,7 @@ export function CodeLogicDockPanel({
             </button>
           )}
 
-          {hasGraph && (
+          {!isStepThroughMode && hasGraph && (
             <div className="lg-more-wrap" ref={moreMenuRef}>
               <button
                 type="button"
@@ -962,214 +1004,228 @@ export function CodeLogicDockPanel({
         </div>
       </header>
 
-      {/* CPG v2 Multi-View Projection Bar (clean responsive 5-view strip, zero right-edge clipping) */}
-      {hasGraph && doc && viewStats && (
-        <div
-          className="lg-view-bar"
-          role="tablist"
-          aria-label="代码逻辑多视图投影"
-        >
-          {(
-            [
-              'all',
-              'dataflow',
-              'control_flow',
-              'call_graph',
-              'runtime_trace',
-            ] as const
-          ).map((mode) => {
-            const count = viewStats[mode];
-            if (mode !== 'all' && count === 0) return null;
-            const meta = CODE_LOGIC_VIEW_META[mode];
-            return (
-              <button
-                key={mode}
-                type="button"
-                role="tab"
-                aria-selected={activeView === mode}
-                title={meta.description}
-                className={`lg-view-tab${activeView === mode ? ' is-active' : ''}${mode === 'runtime_trace' ? ' is-runtime-tab' : ''}`}
-                onClick={() => setActiveView(mode)}
-              >
-                <span>{meta.label}</span>
-                <span className="lg-view-count">{count}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Collapsible Filter & Search Drawer (only shown on demand when graph exists) */}
-      {hasGraph && (filterOpen || hasActiveFilter) && (
-        <div className="lg-filter-bar">
-          <div className="lg-search-wrap">
-            <input
-              type="search"
-              className="lg-search-input"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索节点、符号、变量或表名…"
-              aria-label="筛选代码逻辑图节点"
-            />
-            {hasActiveFilter && (
-              <button
-                type="button"
-                className="lg-search-clear"
-                title="清空筛选条件"
-                onClick={() => {
-                  setSearchQuery('');
-                  setKindFilter('all');
-                }}
-              >
-                重置
-              </button>
-            )}
-          </div>
-          {visibleFilterKinds.length > 1 && (
+      {/* Step-Through Mode (Visualization #2) vs Logic Graph Mode (Visualization #1) */}
+      {isStepThroughMode ? (
+        <StepThroughPanel
+          tabId={dock.tabId}
+          ownerPrefix={dock.ownerPrefix}
+          cells={dock.cells}
+          activeCursorCellId={dock.activeCursorCellId}
+          scopeCellId={dock.scopeCellId}
+        />
+      ) : (
+        <>
+          {/* CPG v2 Multi-View Projection Bar (clean responsive 5-view strip, zero right-edge clipping) */}
+          {hasGraph && doc && viewStats && (
             <div
-              className="lg-filter-pills"
-              role="group"
-              aria-label="按节点类型筛选"
+              className="lg-view-bar"
+              role="tablist"
+              aria-label="代码逻辑多视图投影"
             >
-              {visibleFilterKinds.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`lg-filter-pill${activeKindFilter === item.id ? ' is-active' : ''}`}
-                  onClick={() => setKindFilter(item.id)}
-                >
-                  {item.id !== 'all' && (
-                    <span
-                      className="lg-filter-dot"
-                      style={{
-                        backgroundColor: CODE_LOGIC_NODE_META[item.id].color,
-                      }}
-                    />
-                  )}
-                  {item.label}
-                </button>
-              ))}
+              {(
+                [
+                  'all',
+                  'dataflow',
+                  'control_flow',
+                  'call_graph',
+                  'runtime_trace',
+                ] as const
+              ).map((mode) => {
+                const count = viewStats[mode];
+                if (mode !== 'all' && count === 0) return null;
+                const meta = CODE_LOGIC_VIEW_META[mode];
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeView === mode}
+                    title={meta.description}
+                    className={`lg-view-tab${activeView === mode ? ' is-active' : ''}${mode === 'runtime_trace' ? ' is-runtime-tab' : ''}`}
+                    onClick={() => setActiveView(mode)}
+                  >
+                    <span>{meta.label}</span>
+                    <span className="lg-view-count">{count}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
-        </div>
-      )}
 
-      {/* Non-destructive Delete Confirmation Strip */}
-      {confirmDeleteOpen && (
-        <div
-          className="lg-confirm-bar"
-          role="alertdialog"
-          aria-label="确认删除逻辑图"
-        >
-          <span>
-            确认清除当前逻辑图？
-            <strong>仅删除可视化侧栏数据，不影响任何源码文件。</strong>
-          </span>
-          <div className="lg-confirm-actions">
-            <button
-              type="button"
-              className="lg-tool-btn is-danger"
-              onClick={handleConfirmDeleteGraph}
+          {/* Collapsible Filter & Search Drawer (only shown on demand when graph exists) */}
+          {hasGraph && (filterOpen || hasActiveFilter) && (
+            <div className="lg-filter-bar">
+              <div className="lg-search-wrap">
+                <input
+                  type="search"
+                  className="lg-search-input"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="搜索节点、符号、变量或表名…"
+                  aria-label="筛选代码逻辑图节点"
+                />
+                {hasActiveFilter && (
+                  <button
+                    type="button"
+                    className="lg-search-clear"
+                    title="清空筛选条件"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setKindFilter('all');
+                    }}
+                  >
+                    重置
+                  </button>
+                )}
+              </div>
+              {visibleFilterKinds.length > 1 && (
+                <div
+                  className="lg-filter-pills"
+                  role="group"
+                  aria-label="按节点类型筛选"
+                >
+                  {visibleFilterKinds.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`lg-filter-pill${activeKindFilter === item.id ? ' is-active' : ''}`}
+                      onClick={() => setKindFilter(item.id)}
+                    >
+                      {item.id !== 'all' && (
+                        <span
+                          className="lg-filter-dot"
+                          style={{
+                            backgroundColor:
+                              CODE_LOGIC_NODE_META[item.id].color,
+                          }}
+                        />
+                      )}
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Non-destructive Delete Confirmation Strip */}
+          {confirmDeleteOpen && (
+            <div
+              className="lg-confirm-bar"
+              role="alertdialog"
+              aria-label="确认删除逻辑图"
             >
-              确认清除
-            </button>
-            <button
-              type="button"
-              className="lg-tool-btn"
-              onClick={() => setConfirmDeleteOpen(false)}
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Error / Status Toast Strip */}
-      {aiError && (
-        <div className="lg-status-strip is-error" role="alert">
-          <span>AI 精绘失败：{aiError}</span>
-          <button
-            type="button"
-            className="lg-strip-btn"
-            onClick={() => setAiError(null)}
-          >
-            关闭
-          </button>
-        </div>
-      )}
-
-      {exportNotice && (
-        <div className="lg-status-strip is-info" role="status">
-          <span>{exportNotice}</span>
-        </div>
-      )}
-
-      {/* Canvas Area */}
-      <div className="lg-dock-canvas-wrap">
-        {aiBusy && (
-          <div className="lg-ai-overlay" role="status">
-            <span className="lg-ai-spinner" aria-hidden="true" />
-            <span>正在解析代码逻辑分层、变量血缘与源码行锚点…</span>
-          </div>
-        )}
-        {hasGraph && doc ? (
-          <CodeLogicGraphCanvas
-            doc={doc}
-            cells={dock.cells}
-            viewMode={activeView}
-            showMinimap={showMinimap}
-            showEdgeLabels={showEdgeLabels}
-            nodeDriftById={driftAudit?.nodeDriftById ?? {}}
-            selectedNodeId={dock.focusedNodeId}
-            cursorCellId={dock.activeCursorCellId}
-            cursorLine={dock.activeCursorLine}
-            cursorFollow={cursorFollow}
-            searchQuery={searchQuery}
-            kindFilter={activeKindFilter}
-            onSelectNode={setLogicGraphFocusedNode}
-            onLocateNode={handleLocateNode}
-            onHoverNode={handleHoverNode}
-            onLocateGroup={handleLocateGroup}
-            onToggleGroupCollapse={handleToggleGroupCollapse}
-            onToggleAllGroupsCollapsed={handleToggleAllGroupsCollapsed}
-            onClearLocate={handleClearLocate}
-            onCommitNodePosition={handleCommitNodePosition}
-            onAutoLayout={() => void handleAutoLayout()}
-          />
-        ) : (
-          <div className="lg-empty-blueprint">
-            <div className="lg-empty-card">
-              <BlueprintEmptyIllustration />
-              <div className="lg-empty-heading">尚未绘制代码逻辑图</div>
-              <p className="lg-empty-desc">
-                {scopeStats.cellCount > 0
-                  ? `当前作用域包含 ${scopeStats.cellCount} 个代码单元（共 ${scopeStats.totalLines} 行），点击下方按需构建变量血缘与阶段依赖图谱。`
-                  : '当前范围暂无可执行代码，编写代码后即可生成逻辑图谱。'}
-              </p>
-              <div className="lg-empty-actions">
+              <span>
+                确认清除当前逻辑图？
+                <strong>仅删除可视化侧栏数据，不影响任何源码文件。</strong>
+              </span>
+              <div className="lg-confirm-actions">
                 <button
                   type="button"
-                  className="lg-tool-btn is-primary"
-                  disabled={scopeStats.cellCount === 0 || aiBusy}
-                  onClick={() => void handleSynthesizeWithAi()}
+                  className="lg-tool-btn is-danger"
+                  onClick={handleConfirmDeleteGraph}
                 >
-                  <IconSparkle />
-                  <span>AI 深度精绘</span>
+                  确认清除
                 </button>
                 <button
                   type="button"
                   className="lg-tool-btn"
-                  disabled={scopeStats.cellCount === 0 || staticBusy}
-                  onClick={() => void handleRebuildStatic()}
+                  onClick={() => setConfirmDeleteOpen(false)}
                 >
-                  <IconSync />
-                  <span>{staticBusy ? '正在解析…' : 'CPG 静态解析'}</span>
+                  取消
                 </button>
               </div>
             </div>
+          )}
+
+          {/* Error / Status Toast Strip */}
+          {aiError && (
+            <div className="lg-status-strip is-error" role="alert">
+              <span>AI 精绘失败：{aiError}</span>
+              <button
+                type="button"
+                className="lg-strip-btn"
+                onClick={() => setAiError(null)}
+              >
+                关闭
+              </button>
+            </div>
+          )}
+
+          {exportNotice && (
+            <div className="lg-status-strip is-info" role="status">
+              <span>{exportNotice}</span>
+            </div>
+          )}
+
+          {/* Canvas Area */}
+          <div className="lg-dock-canvas-wrap">
+            {aiBusy && (
+              <div className="lg-ai-overlay" role="status">
+                <span className="lg-ai-spinner" aria-hidden="true" />
+                <span>正在解析代码逻辑分层、变量血缘与源码行锚点…</span>
+              </div>
+            )}
+            {hasGraph && doc ? (
+              <CodeLogicGraphCanvas
+                doc={doc}
+                cells={dock.cells}
+                viewMode={activeView}
+                showMinimap={showMinimap}
+                showEdgeLabels={showEdgeLabels}
+                nodeDriftById={driftAudit?.nodeDriftById ?? {}}
+                selectedNodeId={dock.focusedNodeId}
+                cursorCellId={dock.activeCursorCellId}
+                cursorLine={dock.activeCursorLine}
+                cursorFollow={cursorFollow}
+                searchQuery={searchQuery}
+                kindFilter={activeKindFilter}
+                onSelectNode={setLogicGraphFocusedNode}
+                onLocateNode={handleLocateNode}
+                onHoverNode={handleHoverNode}
+                onLocateGroup={handleLocateGroup}
+                onToggleGroupCollapse={handleToggleGroupCollapse}
+                onToggleAllGroupsCollapsed={handleToggleAllGroupsCollapsed}
+                onClearLocate={handleClearLocate}
+                onCommitNodePosition={handleCommitNodePosition}
+                onAutoLayout={() => void handleAutoLayout()}
+              />
+            ) : (
+              <div className="lg-empty-blueprint">
+                <div className="lg-empty-card">
+                  <BlueprintEmptyIllustration />
+                  <div className="lg-empty-heading">尚未绘制代码逻辑图</div>
+                  <p className="lg-empty-desc">
+                    {scopeStats.cellCount > 0
+                      ? `当前作用域包含 ${scopeStats.cellCount} 个代码单元（共 ${scopeStats.totalLines} 行），点击下方按需构建变量血缘与阶段依赖图谱。`
+                      : '当前范围暂无可执行代码，编写代码后即可生成逻辑图谱。'}
+                  </p>
+                  <div className="lg-empty-actions">
+                    <button
+                      type="button"
+                      className="lg-tool-btn is-primary"
+                      disabled={scopeStats.cellCount === 0 || aiBusy}
+                      onClick={() => void handleSynthesizeWithAi()}
+                    >
+                      <IconSparkle />
+                      <span>AI 深度精绘</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="lg-tool-btn"
+                      disabled={scopeStats.cellCount === 0 || staticBusy}
+                      onClick={() => void handleRebuildStatic()}
+                    >
+                      <IconSync />
+                      <span>{staticBusy ? '正在解析…' : 'CPG 静态解析'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </>
+      )}
     </aside>
   );
 }

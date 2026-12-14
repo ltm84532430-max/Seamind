@@ -1,0 +1,43 @@
+Seamind • Rio de Janeiro
+Offline scene and preview renders
+
+Municipal mapping
+Prefeitura da Cidade do Rio de Janeiro, Instituto Municipal de Urbanismo
+Pereira Passos (IPP) and Secretaria Municipal de Meio Ambiente (SMAC).
+Licensed under Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/
+
+Modelo Digital de Terreno (MDT)
+https://www.arcgis.com/home/item.html?id=4dd8af31ff8f4486802613a8d1a22f33
+Edificações (2013)
+https://www.arcgis.com/home/item.html?id=124f1607b57d4292af5c0dfc2ff8572c
+Limite do Município do Rio de Janeiro
+https://www.arcgis.com/home/item.html?id=3cd6efde472441aaa6c1ad25075190e1
+Cobertura Vegetal e Uso da Terra (2018)
+https://www.arcgis.com/home/item.html?id=c32974e0db954842b7af9a4816d7a821
+Logradouros
+https://www.arcgis.com/home/item.html?id=899168c8feab4230a9f795ed07cdde7b
+
+Adaptations include clipping, reprojection, resampling, simplified building
+footprints, height extrusion, shore smoothing, grading the viewing terrace,
+derived shade, estimated planting and stylized roads. The map sources are
+from different years. No endorsement by the providers is implied.
+
+Outer terrain
+Copernicus DEM GLO-30, resampled to an 80 m grid with water masking.
+produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM
+https://registry.opendata.aws/copernicus-dem/
+
+Skies, surface and normal maps
+Poly Haven, CC0 1.0
+https://polyhaven.com/license
+https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+https://polyhaven.com/a/kloppenheim_06_puresky
+https://polyhaven.com/a/rock_face_03
+https://polyhaven.com/a/forest_ground_04
+
+The monument, pedestal, deck, mosaic textures, vegetation, boat models,
+facades and cableway are artistic reconstructions for this scene.
+No endorsement or authorization by the Santuário Cristo Redentor is implied.
+https://www.santuariocristoredentor.com.br/uso-de-imagem

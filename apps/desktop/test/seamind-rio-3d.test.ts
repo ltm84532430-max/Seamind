@@ -1,164 +1,191 @@
 import { describe, expect, it } from 'vitest';
-import type { BufferAttribute, BufferGeometry } from 'three';
+import { readdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
+import { MeshStandardMaterial, PerspectiveCamera, Vector3 } from 'three';
 import {
   buildRioBayBoats,
-  buildRioCityChunks,
-  evaluateRioElevation,
   resolveRioLodTier,
+  RioField,
   RIO_LANDMARKS,
+  RIO_VIEWS,
+  type RioSceneManifest,
 } from '../src/terminal/agent/seamind-rio-3d-geometry';
 import {
-  buildArchitecturalTowerGeometry,
-  buildChristArmsGeometry,
-  buildChristHeadGeometry,
-  buildChristRobeGeometry,
-  buildSculptedSailboatGeometries,
-  buildTropicalCanopyGeometry,
-} from '../src/terminal/agent/seamind-rio-3d-models';
-import {
-  DEFAULT_LIGHT_WORLD_PALETTE,
-  type AsciiWorldPalette,
-} from '../src/terminal/agent/seamind-ascii-scene';
+  cityGroup,
+  type CityIndex,
+} from '../src/terminal/agent/seamind-rio-3d-landscape';
+import { buildSculptedSailboatGeometries } from '../src/terminal/agent/seamind-rio-3d-models';
 import { resolveRioAtmosphere } from '../src/terminal/agent/seamind-rio-3d-shaders';
+import { DEFAULT_LIGHT_WORLD_PALETTE } from '../src/terminal/agent/seamind-ascii-scene';
 
-function countTriangles(geom: BufferGeometry): number {
-  if (geom.index) return geom.index.count / 3;
-  return geom.attributes.position.count / 3;
-}
+const bytes = (file: string) =>
+  readFileSync(new URL('../public/rio/' + file, import.meta.url));
+const raw = (name: string) =>
+  new Uint8Array(gunzipSync(bytes(name + '.bin.gz'))).buffer;
+const manifest: RioSceneManifest = JSON.parse(
+  bytes('manifest.json').toString(),
+);
+const field = new RioField(
+  manifest,
+  new Int16Array(raw('ground')),
+  new Uint8Array(raw('surface')),
+);
 
-function assertValidGeometry(geom: BufferGeometry) {
-  const pos = geom.attributes.position as BufferAttribute;
-  const norm = geom.attributes.normal as BufferAttribute | undefined;
-  expect(pos.count).toBeGreaterThan(0);
-  expect(norm).toBeDefined();
-  for (let i = 0; i < pos.count; i += 1) {
-    expect(Number.isFinite(pos.getX(i))).toBe(true);
-    expect(Number.isFinite(pos.getY(i))).toBe(true);
-    expect(Number.isFinite(pos.getZ(i))).toBe(true);
-  }
-}
-
-describe('seamind-rio-3d procedural Rio de Janeiro terrain, sculpted models & atmosphere', () => {
-  it('sculpts Corcovado summit, Sugarloaf granite peak, Urca hill, and submerged Guanabara Bay', () => {
-    const corcovadoY = evaluateRioElevation(
-      RIO_LANDMARKS.corcovado.x,
-      RIO_LANDMARKS.corcovado.z,
+describe('Rio offline survey and Blender assets', () => {
+  it('keeps a complete, self-contained asset pack within budget', () => {
+    expect(manifest.version).toBe(1);
+    const assets = readdirSync(new URL('../public/rio/', import.meta.url));
+    expect(Object.keys(manifest.files).sort()).toEqual(
+      assets.filter((name) => name !== 'manifest.json').sort(),
     );
-    const sugarloafY = evaluateRioElevation(
-      RIO_LANDMARKS.sugarloaf.x,
-      RIO_LANDMARKS.sugarloaf.z,
-    );
-    const urcaY = evaluateRioElevation(
-      RIO_LANDMARKS.urca.x,
-      RIO_LANDMARKS.urca.z,
-    );
-    const bayY = evaluateRioElevation(4, -26);
-
-    expect(corcovadoY).toBeGreaterThan(20);
-    expect(sugarloafY).toBeGreaterThan(14);
-    expect(urcaY).toBeGreaterThan(8);
-    expect(bayY).toBeLessThan(0);
-  });
-
-  it('transitions cleanly across LOD 0 (far), LOD 1 (mid), and LOD 2 (close)', () => {
-    expect(resolveRioLodTier(95)).toBe(0);
-    expect(resolveRioLodTier(60)).toBe(1);
-    expect(resolveRioLodTier(24)).toBe(2);
-  });
-
-  it('generates spatially chunked buildings, close-up LOD2 window bands, hillside trees, and shoreline/bay boats', () => {
-    const chunks = buildRioCityChunks();
-    expect(chunks.length).toBeGreaterThanOrEqual(5);
-
-    let totalLod0 = 0;
-    let totalLod1 = 0;
-    let totalLod2Windows = 0;
-    let totalTrees = 0;
-    for (const chunk of chunks) {
-      expect(chunk.radius).toBeGreaterThan(10);
-      totalLod0 += chunk.buildingsLod0.length;
-      totalLod1 += chunk.buildingsLod1.length;
-      totalLod2Windows += chunk.windowsLod2.length;
-      totalTrees += chunk.treesLod1.length;
+    let size = 0;
+    for (const [key, { bytes: length, sha256 }] of Object.entries(
+      manifest.files,
+    )) {
+      const data = bytes(key);
+      expect(data.length).toBe(length);
+      expect(createHash('sha256').update(data).digest('hex')).toBe(sha256);
+      size += length;
     }
-
-    expect(totalLod0).toBeGreaterThan(20);
-    expect(totalLod1).toBeGreaterThan(30);
-    expect(totalLod2Windows).toBeGreaterThan(60);
-    expect(totalTrees).toBeGreaterThan(80);
-
-    const boats = buildRioBayBoats();
-    expect(boats.length).toBeGreaterThan(15);
-    expect(boats.some((b) => b.shoreCluster)).toBe(true);
-    for (const boat of boats) {
-      expect(evaluateRioElevation(boat.x, boat.z)).toBeLessThan(0);
+    expect(size).toBeLessThan(150e6);
+    expect(raw('horizon').byteLength).toBe(513 * 513 * 2);
+    expect(raw('avenues').byteLength % 10).toBe(0);
+    expect(
+      () => new RioField(manifest, field.heights, new Uint8Array()),
+    ).toThrow();
+  });
+  it('anchors the viewing platform, cable stations, and bay to real elevations', () => {
+    for (const point of Object.values(RIO_LANDMARKS)) {
+      expect(Math.abs(field.height(point.x, point.z) - point.y)).toBeLessThan(
+        0.15,
+      );
+    }
+    for (let i = 0; i < 360; i++) {
+      const a = (i * Math.PI) / 180;
+      expect(field.height(Math.cos(a) * 15, Math.sin(a) * 15)).toBeCloseTo(
+        701.2,
+        1,
+      );
+    }
+    expect(field.height(3550, -570)).toBeLessThan(0);
+    expect(field.height(3010, -200)).toBeGreaterThan(0);
+  });
+  it('has three distinct meshopt LODs with shared local materials and hysteresis', () => {
+    for (const [i, model] of manifest.monument.entries()) {
+      const glb = bytes(model.file);
+      expect(glb.readUInt32LE(8)).toBe(glb.length);
+      const doc = JSON.parse(
+        glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)),
+      );
+      expect(doc.extensionsRequired).toContain('EXT_meshopt_compression');
+      for (const ref of [...doc.images, ...doc.buffers]) {
+        if (ref.uri) expect(manifest.files[ref.uri]).toBeDefined();
+      }
+      const faces = doc.meshes[0].primitives.reduce(
+        (n: number, p: { indices: number }) =>
+          n + doc.accessors[p.indices].count / 3,
+        0,
+      );
+      expect(faces).toBe(model.triangles);
+      expect(faces).toBeGreaterThan([8000, 40000, 120000][i]);
+      expect(faces).toBeLessThan([15000, 60000, 200000][i]);
+    }
+    expect(resolveRioLodTier(50)).toBe(0);
+    expect(resolveRioLodTier(310)).toBe(1);
+    expect(resolveRioLodTier(450)).toBe(2);
+    expect(resolveRioLodTier(412, 2)).toBe(2);
+    expect(resolveRioLodTier(412, 1)).toBe(1);
+  });
+  it('has valid district indices and continuous foundations at footprint corners', () => {
+    const city: CityIndex = JSON.parse(bytes('city.json').toString());
+    const mat = new MeshStandardMaterial();
+    expect(city.count).toBeGreaterThan(15000);
+    let gap = -Infinity,
+      invalid = 0;
+    for (const part of city.parts) {
+      const data = raw(part.name);
+      const blocks = cityGroup(part, data, mat);
+      expect(blocks.children.length).toBe(part.batches.length);
+      let offset = 0;
+      for (const [x, z, n, indices] of part.batches) {
+        const verts = new Int16Array(data, offset, n * 6);
+        for (let i = 0; i < verts.length; i += 6) {
+          if (verts[i + 5] > 0 && verts[i + 4] < 0)
+            gap = Math.max(
+              gap,
+              verts[i + 1] * 0.1 -
+                field.height(x + verts[i] * 0.1, z + verts[i + 2] * 0.1),
+            );
+        }
+        offset += n * 12;
+        for (const idx of new Uint32Array(data, offset, indices))
+          if (idx >= n) invalid++;
+        offset += indices * 4;
+      }
+      expect(offset).toBe(data.byteLength);
+    }
+    expect(invalid).toBe(0);
+    expect(gap).toBeLessThanOrEqual(0.01);
+    mat.dispose();
+  });
+  it('frames the monument above the composer and keeps presets above ground', () => {
+    for (const {
+      pos: [x, y, z],
+    } of Object.values(RIO_VIEWS))
+      expect(y).toBeGreaterThan(field.height(x, z) + 2);
+    for (const aspect of [1, 1.52, 1.78]) {
+      const { pos, look, fov } = RIO_VIEWS.overview;
+      const cam = new PerspectiveCamera(
+        Math.max(fov, (2 * Math.atan(0.35 / aspect) * 180) / Math.PI),
+        aspect,
+        0.8,
+        46000,
+      );
+      cam.position.set(...pos);
+      cam.lookAt(...look);
+      cam.updateMatrixWorld();
+      for (const pt of [
+        [0, 739, 0],
+        [0, 701.2, 0],
+        [0, 731, 14],
+        [0, 731, -14],
+        [5542, 392, -205],
+      ]) {
+        const p = new Vector3(...pt).project(cam);
+        expect(Math.abs(p.x)).toBeLessThan(0.98);
+        expect(p.y).toBeGreaterThan(-0.51);
+        expect(p.y).toBeLessThan(0.94);
+      }
     }
   });
-
-  it('builds high-polygon sculpted Christ the Redeemer statue and multi-part sailboats with clean topology', () => {
-    const robe = buildChristRobeGeometry();
-    const arms = buildChristArmsGeometry();
-    const head = buildChristHeadGeometry();
-    assertValidGeometry(robe);
-    assertValidGeometry(arms);
-    assertValidGeometry(head);
-
-    const statueTris =
-      countTriangles(robe) + countTriangles(arms) + countTriangles(head);
-    expect(statueTris).toBeGreaterThan(5000);
-    robe.dispose();
-    arms.dispose();
-    head.dispose();
-
-    const boatKit = buildSculptedSailboatGeometries();
-    assertValidGeometry(boatKit.hull);
-    assertValidGeometry(boatKit.cabin);
-    assertValidGeometry(boatKit.rigging);
-    assertValidGeometry(boatKit.sails);
-    assertValidGeometry(boatKit.wake);
-
-    const boatTris =
-      countTriangles(boatKit.hull) +
-      countTriangles(boatKit.cabin) +
-      countTriangles(boatKit.rigging) +
-      countTriangles(boatKit.sails);
-    expect(boatTris).toBeGreaterThan(1000);
-    boatKit.dispose();
-
-    const tower = buildArchitecturalTowerGeometry();
-    const canopy = buildTropicalCanopyGeometry();
-    assertValidGeometry(tower);
-    assertValidGeometry(canopy);
-    expect(countTriangles(tower)).toBeGreaterThanOrEqual(30);
-    expect(countTriangles(canopy)).toBeGreaterThanOrEqual(100);
-    tower.dispose();
-    canopy.dispose();
+  it('keeps vessels in the water throughout their drift envelope', () => {
+    const boats = buildRioBayBoats(field);
+    expect(boats.length).toBeGreaterThan(35);
+    expect(new Set(boats.map((b) => b.kind)).size).toBe(3);
+    for (const b of boats)
+      for (const drift of [-8, 0, 8]) {
+        expect(
+          field.height(
+            b.x + drift * Math.sin(b.yaw),
+            b.z + drift * Math.cos(b.yaw),
+          ),
+        ).toBeLessThan(0);
+      }
+    const kit = buildSculptedSailboatGeometries();
+    for (const g of [kit.sails, kit.hull, kit.cabin, kit.rigging, kit.wake]) {
+      expect(g.attributes.position.array.every(Number.isFinite)).toBe(true);
+      expect(g.attributes.normal.count).toBe(g.attributes.position.count);
+    }
+    kit.dispose();
   });
-
-  it('adapts volumetric dawn/dusk atmosphere lighting to light and dark themes', () => {
-    const lightPalette: AsciiWorldPalette = {
-      ...DEFAULT_LIGHT_WORLD_PALETTE,
-      isDark: false,
-      background: { r: 247, g: 248, b: 250 },
-    };
-    const darkPalette: AsciiWorldPalette = {
-      ...DEFAULT_LIGHT_WORLD_PALETTE,
-      isDark: true,
-      background: { r: 20, g: 24, b: 30 },
-    };
-
-    const morningMist = resolveRioAtmosphere(lightPalette, 'theme');
-    const moonlitNight = resolveRioAtmosphere(darkPalette, 'theme');
-    const darkDawn = resolveRioAtmosphere(darkPalette, 'emerald');
-    const blueHour = resolveRioAtmosphere(lightPalette, 'cobalt');
-
-    expect(morningMist.isNight).toBe(false);
-    expect(moonlitNight.isNight).toBe(true);
-    expect(darkDawn.isNight).toBe(true);
-    expect(blueHour.isNight).toBe(true);
-    expect(moonlitNight.windowEmissiveIntensity).toBeGreaterThan(
-      morningMist.windowEmissiveIntensity,
-    );
-    expect(moonlitNight.rimStrength).toBeGreaterThan(morningMist.rimStrength);
+  it('respects explicit dawn and dusk independently of the shell theme', () => {
+    const dark = { ...DEFAULT_LIGHT_WORLD_PALETTE, isDark: true };
+    expect(resolveRioAtmosphere(dark, 'theme').isNight).toBe(true);
+    expect(resolveRioAtmosphere(dark, 'emerald').isNight).toBe(false);
+    expect(
+      resolveRioAtmosphere(DEFAULT_LIGHT_WORLD_PALETTE, 'cobalt')
+        .windowEmissiveIntensity,
+    ).toBeGreaterThan(0);
   });
 });
