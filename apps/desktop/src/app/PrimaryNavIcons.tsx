@@ -121,6 +121,14 @@ export function WorkspaceNavIcon({ name, size = 17 }: NavIconProps) {
           <path d="M10.1 4.2 7.9 13.8" />
         </svg>
       );
+    case 'math':
+      return (
+        <svg {...svgBase(size)}>
+          <path d="M3 14.5h12" />
+          <path d="M4.2 3.2v11.3" />
+          <path d="M5.4 12.6c1.5-5.8 3.2-7.2 4.6-4.1s2.6 3.5 4.8-3.8" />
+        </svg>
+      );
     case 'development':
       return (
         <svg {...svgBase(size)}>

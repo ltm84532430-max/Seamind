@@ -14,6 +14,7 @@ export type WorkspaceNavIconId =
   | 'exams'
   | 'tasks'
   | 'lab'
+  | 'math'
   | 'development'
   | 'agent'
   | 'terminal';
@@ -141,6 +142,15 @@ export const WORKSPACE_NAV_ENTRIES: readonly WorkspaceNavEntry[] = [
     keepAlive: true,
   },
   {
+    id: 'math',
+    matches: ['math'],
+    label: 'Math 工坊',
+    shortLabel: 'Math',
+    group: 'engineering',
+    icon: 'math',
+    keepAlive: true,
+  },
+  {
     id: 'development',
     matches: ['development'],
     label: '开发',
@@ -180,6 +190,7 @@ export const WORKSPACE_SPLIT_OPTIONS: ReadonlyArray<{
   { value: 'mindmap', label: '知识库·导图' },
   { value: 'whiteboard', label: '白板' },
   { value: 'lab', label: '编辑器' },
+  { value: 'math', label: 'Math 工坊' },
   { value: 'development', label: '开发' },
   { value: 'agent', label: 'Agent' },
   { value: 'terminal', label: '终端' },

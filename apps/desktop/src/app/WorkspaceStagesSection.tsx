@@ -5,11 +5,13 @@ import type {
 import {
   lazy,
   Suspense,
+  useEffect,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { SEAMIND_MATH_STUDIO_OPEN_EVENT } from '../math/domain/math-studio-types';
 import type { AgentCapabilities } from '../agent/capabilities';
 import ExamCenterWorkspace from '../exams/ExamCenterWorkspace';
 import type { FeedArticle } from '../feed/types';
@@ -74,6 +76,9 @@ const DevelopmentWorkspace = lazy(
 );
 const WhiteboardWorkspace = lazy(
   () => import('../whiteboard/WhiteboardWorkspace'),
+);
+const MathStudioWorkspace = lazy(
+  () => import('../math/presentation/MathStudioWorkspace'),
 );
 const LabWorkspace = lazy(() =>
   import('../terminal/FocusedWorkspaces').then((m) => ({
@@ -276,6 +281,12 @@ export function WorkspaceStagesSection({
   );
   const activeWorkspace = useWorkspaceStore((s) => s.activeWorkspace);
   const setActiveWorkspace = useWorkspaceStore((s) => s.setActiveWorkspace);
+  useEffect(() => {
+    const onOpenMath = () => setActiveWorkspace('math');
+    window.addEventListener(SEAMIND_MATH_STUDIO_OPEN_EVENT, onOpenMath);
+    return () =>
+      window.removeEventListener(SEAMIND_MATH_STUDIO_OPEN_EVENT, onOpenMath);
+  }, [setActiveWorkspace]);
   const [studyRequest, setStudyRequest] = useState<{
     id: number;
     pathId: string;
@@ -834,6 +845,24 @@ export function WorkspaceStagesSection({
                   statusMessage: '已从白板生成思维导图草稿',
                 })
               }
+            />
+          </Suspense>
+        )}
+      </section>
+
+      <section
+        className={`math-workspace-stage${slotClass('math')}${!isVisible('math') ? ' is-workspace-hidden' : ''}`}
+        aria-label="Math 工坊工作区"
+        onPointerDownCapture={() => focusSlot('math')}
+      >
+        {opened.math && (
+          <Suspense
+            fallback={<div className="player-loading">正在载入 Math 工坊…</div>}
+          >
+            <MathStudioWorkspace
+              active={isVisible('math')}
+              theme={theme}
+              onNotify={onSetSaveMessage}
             />
           </Suspense>
         )}

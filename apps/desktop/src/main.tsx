@@ -10,6 +10,7 @@ import {
   applyThemePaletteToDocument,
   loadThemePaletteConfig,
 } from './ui/theme-engine';
+import { parseStandaloneWorkspaceFromSearch } from './app/workspace-window';
 import type {
   TerminalCliPreset,
   TerminalCodeLabLanguage,
@@ -81,9 +82,15 @@ function parseLabParam(value: string | null): TerminalCodeLabLanguage {
 
 const searchParams = new URLSearchParams(window.location.search);
 const isStandaloneTerminal = searchParams.get('window') === 'terminal';
+const standaloneWorkspaceTarget = parseStandaloneWorkspaceFromSearch(
+  window.location.search,
+);
 
 function Root() {
   const [initialTheme] = useState<Theme>(() => readTheme());
+  if (standaloneWorkspaceTarget) {
+    return <App standaloneWorkspace={standaloneWorkspaceTarget} />;
+  }
   if (isStandaloneTerminal) {
     const theme = parseThemeParam(searchParams.get('theme'));
     const palette = loadThemePaletteConfig(theme);

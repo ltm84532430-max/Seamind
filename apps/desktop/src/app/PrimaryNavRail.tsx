@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { PetTopbarMenu } from '../pet/PetTopbarMenu';
 import { usePreferencesStore } from '../stores/use-preferences-store';
 import {
@@ -7,6 +9,12 @@ import {
 import { formatBadgeCount } from '../tasks/habit-list-model';
 import { openStandaloneTerminalWindow } from '../terminal/terminal-window';
 import { ThemePalettePopover } from '../ui/ThemePalettePopover';
+import {
+  focusDetachedWorkspaceWindow,
+  openStandaloneWorkspaceWindow,
+  resolveDetachableKey,
+  type DetachableWorkspaceKey,
+} from './workspace-window';
 import {
   RailPopoutIcon,
   RailSettingsIcon,
@@ -50,6 +58,48 @@ export function PrimaryNavRail({
   const toggleUniversalSplit = useWorkspaceStore((s) => s.toggleUniversalSplit);
   const toggleNavRail = useWorkspaceStore((s) => s.toggleNavRail);
   const setExamBookFilter = useWorkspaceStore((s) => s.setExamBookFilter);
+  const detachedWorkspaces = useWorkspaceStore((s) => s.detachedWorkspaces);
+  const markWorkspaceDetached = useWorkspaceStore(
+    (s) => s.markWorkspaceDetached,
+  );
+  const clearWorkspaceDetached = useWorkspaceStore(
+    (s) => s.clearWorkspaceDetached,
+  );
+
+  const railRef = useRef<HTMLElement | null>(null);
+  const suppressClickKeyRef = useRef<string | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const [tearOffDrag, setTearOffDrag] = useState<{
+    entry: WorkspaceNavEntry;
+    key: DetachableWorkspaceKey;
+    clientX: number;
+    clientY: number;
+    screenX: number;
+    screenY: number;
+    readyToDetach: boolean;
+    droppedOutsideWindow: boolean;
+  } | null>(null);
+  const tearOffRef = useRef(tearOffDrag);
+  tearOffRef.current = tearOffDrag;
+
+  useEffect(() => {
+    if (tearOffDrag) {
+      document.body.classList.add('seamind-nav-detaching');
+      return () => {
+        document.body.classList.remove('seamind-nav-detaching');
+      };
+    }
+    return undefined;
+  }, [tearOffDrag]);
+
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+      }
+      document.body.classList.remove('seamind-nav-detaching');
+    };
+  }, []);
 
   const theme = usePreferencesStore((s) => s.theme);
   const themePalette = usePreferencesStore((s) => s.themePalette);
@@ -104,6 +154,177 @@ export function PrimaryNavRail({
     selectWorkspace(resolveEntryTarget(entry), split);
   };
 
+  const detachEntryToWindow = async (
+    entry: WorkspaceNavEntry,
+    drop: { screenX?: number; screenY?: number; useDropPosition?: boolean },
+  ) => {
+    const key = resolveDetachableKey(entry);
+    const workspace = resolveEntryTarget(entry);
+    const knowledgeGraph = Boolean(entry.knowledgePage);
+    const res = await openStandaloneWorkspaceWindow({
+      workspace,
+      key,
+      knowledgeGraph,
+      label: entry.label,
+      theme,
+      screenX: drop.screenX,
+      screenY: drop.screenY,
+      useDropPosition: drop.useDropPosition,
+      onDestroyed: (destroyedKey) => {
+        clearWorkspaceDetached(destroyedKey, { restoreActive: true });
+      },
+    });
+    if (res.ok && res.windowLabel) {
+      markWorkspaceDetached({
+        key,
+        workspace,
+        knowledgeGraph,
+        label: entry.label,
+        windowLabel: res.windowLabel,
+        detachedAt: Date.now(),
+      });
+    }
+  };
+
+  const handleNavPointerDown = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    entry: WorkspaceNavEntry,
+  ) => {
+    if (
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.shiftKey
+    ) {
+      return;
+    }
+    const key = resolveDetachableKey(entry);
+    const buttonEl = event.currentTarget;
+    const pointerId = event.pointerId;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let lastClientX = event.clientX;
+    let lastClientY = event.clientY;
+    let lastScreenX = event.screenX;
+    let lastScreenY = event.screenY;
+    let armed = false;
+
+    const clearHoldTimer = () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+    };
+
+    const computeZones = (cx: number, cy: number) => {
+      const railRect = railRef.current?.getBoundingClientRect();
+      const railRight = railRect ? railRect.right : 200;
+      const outsideWin =
+        cx < 0 || cx > window.innerWidth || cy < 0 || cy > window.innerHeight;
+      const outsideRail = cx > railRight + 36;
+      return {
+        readyToDetach: outsideWin || outsideRail,
+        droppedOutsideWindow: outsideWin,
+      };
+    };
+
+    const cleanupListeners = () => {
+      clearHoldTimer();
+      window.removeEventListener('pointermove', onWindowMove);
+      window.removeEventListener('pointerup', onWindowUp);
+      window.removeEventListener('pointercancel', onWindowUp);
+      try {
+        if (buttonEl.hasPointerCapture(pointerId)) {
+          buttonEl.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // ignore pointer capture release errors
+      }
+    };
+
+    const onWindowMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      lastClientX = moveEvent.clientX;
+      lastClientY = moveEvent.clientY;
+      lastScreenX = moveEvent.screenX;
+      lastScreenY = moveEvent.screenY;
+      if (!armed) {
+        if (Math.hypot(lastClientX - startX, lastClientY - startY) > 8) {
+          cleanupListeners();
+        }
+        return;
+      }
+      const { readyToDetach, droppedOutsideWindow } = computeZones(
+        lastClientX,
+        lastClientY,
+      );
+      setTearOffDrag({
+        entry,
+        key,
+        clientX: lastClientX,
+        clientY: lastClientY,
+        screenX: lastScreenX,
+        screenY: lastScreenY,
+        readyToDetach,
+        droppedOutsideWindow,
+      });
+    };
+
+    const onWindowUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      const finalState = tearOffRef.current;
+      const wasArmed = armed;
+      cleanupListeners();
+      setTearOffDrag(null);
+      if (!wasArmed) return;
+
+      suppressClickKeyRef.current = key;
+      window.setTimeout(() => {
+        if (suppressClickKeyRef.current === key) {
+          suppressClickKeyRef.current = null;
+        }
+      }, 120);
+
+      if (finalState?.readyToDetach) {
+        void detachEntryToWindow(entry, {
+          screenX: upEvent.screenX || lastScreenX,
+          screenY: upEvent.screenY || lastScreenY,
+          useDropPosition: finalState.droppedOutsideWindow,
+        });
+      }
+    };
+
+    window.addEventListener('pointermove', onWindowMove);
+    window.addEventListener('pointerup', onWindowUp);
+    window.addEventListener('pointercancel', onWindowUp);
+
+    clearHoldTimer();
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      armed = true;
+      try {
+        buttonEl.setPointerCapture(pointerId);
+      } catch {
+        // ignore pointer capture failures
+      }
+      const { readyToDetach, droppedOutsideWindow } = computeZones(
+        lastClientX,
+        lastClientY,
+      );
+      setTearOffDrag({
+        entry,
+        key,
+        clientX: lastClientX,
+        clientY: lastClientY,
+        screenX: lastScreenX,
+        screenY: lastScreenY,
+        readyToDetach,
+        droppedOutsideWindow,
+      });
+    }, 240);
+  };
+
   const getBadge = (
     entry: WorkspaceNavEntry,
   ): {
@@ -127,6 +348,7 @@ export function PrimaryNavRail({
 
   return (
     <aside
+      ref={railRef}
       className={`primary-nav-rail${navRailExpanded ? ' is-expanded' : ''}`}
       aria-label="主导航栏"
     >
@@ -169,28 +391,52 @@ export function PrimaryNavRail({
                 const isSecondary = Boolean(
                   effectiveSecondary && matches(entry, effectiveSecondary),
                 );
+                const detachKey = resolveDetachableKey(entry);
+                const isDetached = Boolean(detachedWorkspaces[detachKey]);
+                const isTearArmed = tearOffDrag?.key === detachKey;
                 const badge = getBadge(entry);
-                const tooltipText = badge
-                  ? `${entry.label} · ${badge.ariaLabel}（右键/Ctrl+点击右侧分屏）`
-                  : `${entry.label}（右键/Ctrl+点击右侧分屏）`;
+                const tooltipText = isDetached
+                  ? `${entry.label} · 已拆分为独立窗口（点击聚焦窗口 · 关闭独立窗口自动归位）`
+                  : badge
+                    ? `${entry.label} · ${badge.ariaLabel}（长按拖出独立窗口 · 右键/Ctrl+点击右侧分屏）`
+                    : `${entry.label}（长按拖出独立窗口 · 右键/Ctrl+点击右侧分屏）`;
 
                 return (
                   <button
                     key={entry.knowledgePage ?? entry.id}
                     type="button"
-                    className={`primary-nav-item${isPrimary ? ' is-active' : ''}${isSecondary ? ' is-split-secondary' : ''}`}
+                    className={`primary-nav-item${isPrimary ? ' is-active' : ''}${isSecondary ? ' is-split-secondary' : ''}${isDetached ? ' is-detached' : ''}${isTearArmed ? ' is-detach-armed' : ''}`}
                     aria-pressed={isPrimary || isSecondary}
                     aria-label={entry.label}
                     data-tooltip={entry.label}
                     title={tooltipText}
+                    onPointerDown={(event) =>
+                      handleNavPointerDown(event, entry)
+                    }
                     onClick={(event) => {
-                      activateEntry(
-                        entry,
+                      if (suppressClickKeyRef.current === detachKey) {
+                        suppressClickKeyRef.current = null;
+                        event.preventDefault();
+                        return;
+                      }
+                      const forceSplit =
                         event.ctrlKey ||
-                          event.metaKey ||
-                          event.altKey ||
-                          event.shiftKey,
-                      );
+                        event.metaKey ||
+                        event.altKey ||
+                        event.shiftKey;
+                      if (isDetached && !forceSplit) {
+                        void focusDetachedWorkspaceWindow(detachKey).then(
+                          (focused) => {
+                            if (!focused) {
+                              clearWorkspaceDetached(detachKey, {
+                                restoreActive: true,
+                              });
+                            }
+                          },
+                        );
+                        return;
+                      }
+                      activateEntry(entry, forceSplit);
                     }}
                     onContextMenu={(event) => {
                       event.preventDefault();
@@ -202,6 +448,14 @@ export function PrimaryNavRail({
                     </span>
                     {navRailExpanded && (
                       <span className="primary-nav-label">{entry.label}</span>
+                    )}
+                    {isDetached && (
+                      <span
+                        className="primary-nav-detach-tag"
+                        title="已在独立窗口运行"
+                      >
+                        {navRailExpanded ? '外窗' : '↗'}
+                      </span>
                     )}
                     {badge && (
                       <span
@@ -325,6 +579,29 @@ export function PrimaryNavRail({
           )}
         </button>
       </div>
+      {tearOffDrag &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className={`primary-nav-tear-ghost${tearOffDrag.readyToDetach ? ' is-ready' : ''}`}
+            style={{
+              left: `${Math.max(12, Math.min(window.innerWidth - 236, tearOffDrag.clientX + 16))}px`,
+              top: `${Math.max(12, Math.min(window.innerHeight - 44, tearOffDrag.clientY - 16))}px`,
+            }}
+            aria-hidden="true"
+          >
+            <WorkspaceNavIcon name={tearOffDrag.entry.icon} />
+            <span className="primary-nav-tear-label">
+              {tearOffDrag.entry.label}
+            </span>
+            <span className="primary-nav-tear-hint">
+              {tearOffDrag.readyToDetach
+                ? '松手弹出独立窗口'
+                : '向右拖出导航栏'}
+            </span>
+          </div>,
+          document.body,
+        )}
     </aside>
   );
 }

@@ -36,6 +36,13 @@ import { useShellResizeControls } from './useShellResizeControls';
 import type { OpenGeneratedMindmapInput } from './WorkspaceStagesSection';
 import type { BookReaderSectionProps } from '../ebook/BookReaderSection';
 import { registerNavigationHandlers } from '../stores/navigation-bus';
+import {
+  closeDetachedWorkspaceWindow,
+  subscribeWorkspaceDetachEvents,
+  type DetachedWorkspaceEntry,
+  type StandaloneWorkspaceTarget,
+} from './workspace-window';
+import { SEAMIND_MATH_STUDIO_CHANGED_EVENT } from '../math/domain/math-studio-types';
 import { useModalStore } from '../stores/use-modal-store';
 import { usePreferencesStore } from '../stores/use-preferences-store';
 import { useTerminalDockStore } from '../stores/use-terminal-dock-store';
@@ -353,7 +360,10 @@ interface CliAgentToolRequest {
   arguments: Record<string, unknown>;
 }
 
-export function useAppController() {
+export function useAppController(options?: {
+  standaloneWorkspace?: StandaloneWorkspaceTarget | null;
+}) {
+  const standaloneWorkspace = options?.standaloneWorkspace ?? null;
   const media = useGlobalMedia();
   const miniPlayerState = useMiniPlayerState();
   const isVideoStageOffscreen = useIsVideoStageOffscreen();
@@ -605,17 +615,39 @@ export function useAppController() {
     useState<MindmapMiniTreeNode | null>(null);
   const [bookMindmapBusy, setBookMindmapBusy] = useState(false);
   const [bookKnowledgeBusy, setBookKnowledgeBusy] = useState(false);
+  const knowledgeGraphOpen = useWorkspaceStore((s) => s.knowledgeGraphOpen);
+  const detachedWorkspaces = useWorkspaceStore((s) => s.detachedWorkspaces);
+  const clearWorkspaceDetached = useWorkspaceStore(
+    (s) => s.clearWorkspaceDetached,
+  );
+  const isWorkspaceDetached = useCallback(
+    (ws: ActiveWorkspace) => {
+      if (standaloneWorkspace) return false;
+      if (ws === 'knowledge') {
+        return Boolean(
+          knowledgeGraphOpen
+            ? detachedWorkspaces.relations
+            : detachedWorkspaces.knowledge,
+        );
+      }
+      return Boolean(detachedWorkspaces[ws]);
+    },
+    [detachedWorkspaces, knowledgeGraphOpen, standaloneWorkspace],
+  );
   const effectiveSecondaryWorkspace: ActiveWorkspace | null =
-    selectEffectiveSecondaryWorkspace({
-      universalSplitOpen,
-      activeWorkspace,
-      secondaryWorkspace,
-    });
+    standaloneWorkspace
+      ? null
+      : selectEffectiveSecondaryWorkspace({
+          universalSplitOpen,
+          activeWorkspace,
+          secondaryWorkspace,
+        });
   const universalSplitActive = Boolean(effectiveSecondaryWorkspace);
   const isWorkspaceVisible = useCallback(
     (ws: ActiveWorkspace) =>
-      activeWorkspace === ws || effectiveSecondaryWorkspace === ws,
-    [activeWorkspace, effectiveSecondaryWorkspace],
+      !isWorkspaceDetached(ws) &&
+      (activeWorkspace === ws || effectiveSecondaryWorkspace === ws),
+    [activeWorkspace, effectiveSecondaryWorkspace, isWorkspaceDetached],
   );
   const getWorkspaceSplitSlotClass = (ws: ActiveWorkspace) => {
     if (!universalSplitActive) return '';
@@ -640,6 +672,7 @@ export function useAppController() {
   };
 
   useEffect(() => {
+    if (standaloneWorkspace) return;
     return registerWorkspaceSplitCoordinator({
       openSplitPair: (primary, secondary) => {
         useWorkspaceStore.getState().openSplitPair(primary, secondary);
@@ -648,7 +681,7 @@ export function useAppController() {
         useWorkspaceStore.getState().openInSecondaryPane(target);
       },
     });
-  }, []);
+  }, [standaloneWorkspace]);
   const readerSplitActive =
     !universalSplitActive &&
     activeWorkspace === 'reader' &&
@@ -2429,6 +2462,7 @@ export function useAppController() {
   agentCapabilitiesRef.current = agentCapabilities;
 
   useEffect(() => {
+    if (standaloneWorkspace) return;
     const isFullToolWs = (ws: ActiveWorkspace | null) =>
       ws === 'lab' || ws === 'agent' || ws === 'terminal';
     const tools =
@@ -2460,9 +2494,10 @@ export function useAppController() {
     return () => {
       cancelled = true;
     };
-  }, [activeWorkspace, effectiveSecondaryWorkspace]);
+  }, [activeWorkspace, effectiveSecondaryWorkspace, standaloneWorkspace]);
 
   useEffect(() => {
+    if (standaloneWorkspace) return;
     let alive = true;
     let unlisten: (() => void) | undefined;
     void listen<CliAgentToolRequest>(
@@ -7603,8 +7638,42 @@ export function useAppController() {
   const showAppSecondaryLogicDock =
     logicGraphDock.open && labUniversalSplitRight;
   const hasActiveMiniMedia = Boolean(miniPlayerState?.meta);
+  useEffect(() => {
+    if (standaloneWorkspace) return;
+    return subscribeWorkspaceDetachEvents((msg) => {
+      if (msg.type === 'reattach') {
+        void closeDetachedWorkspaceWindow(msg.key);
+        clearWorkspaceDetached(msg.key, { restoreActive: true });
+        void loadLibrary(false);
+        if (msg.workspace === 'feed') {
+          setFeedExternalRevision((r) => r + 1);
+        }
+        if (msg.workspace === 'math') {
+          window.dispatchEvent(
+            new CustomEvent(SEAMIND_MATH_STUDIO_CHANGED_EVENT),
+          );
+        }
+      } else if (msg.type === 'state-sync') {
+        if (msg.workspace === 'math') {
+          window.dispatchEvent(
+            new CustomEvent(SEAMIND_MATH_STUDIO_CHANGED_EVENT),
+          );
+        }
+      }
+    });
+  }, [clearWorkspaceDetached, loadLibrary, standaloneWorkspace]);
+
+  const activeDetachedOverlay: DetachedWorkspaceEntry | null =
+    standaloneWorkspace
+      ? null
+      : activeWorkspace === 'knowledge'
+        ? ((knowledgeGraphOpen
+            ? detachedWorkspaces.relations
+            : detachedWorkspaces.knowledge) ?? null)
+        : (detachedWorkspaces[activeWorkspace] ?? null);
+
   const slimUtilityBarVisible = Boolean(
-    universalSplitActive || hasActiveMiniMedia,
+    !standaloneWorkspace && (universalSplitActive || hasActiveMiniMedia),
   );
   const browserOccluded = Boolean(
     settingsOpen ||
@@ -7622,6 +7691,7 @@ export function useAppController() {
   );
 
   useEffect(() => {
+    if (standaloneWorkspace) return;
     return registerNavigationHandlers({
       openWhiteboardEntityRef: (ref, options) => {
         void openWhiteboardEntityRef(ref, options);
@@ -8114,6 +8184,14 @@ export function useAppController() {
       shellClassName,
       shellStyle,
       agentBridgeError,
+      activeDetachedOverlay,
+      onRefreshLibraryForDockReturn: () => {
+        void loadLibrary(false);
+        setFeedExternalRevision((r) => r + 1);
+        window.dispatchEvent(
+          new CustomEvent(SEAMIND_MATH_STUDIO_CHANGED_EVENT),
+        );
+      },
     },
     navRail: navRailProps,
     slimBar: slimBarProps,

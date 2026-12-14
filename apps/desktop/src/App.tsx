@@ -1,10 +1,21 @@
-import { useMemo, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
+import {
+  getCurrentWebviewWindow,
+  WebviewWindow,
+} from '@tauri-apps/api/webviewWindow';
 import 'katex/dist/katex.min.css';
 import './ebook/ebook-workspace.css';
 import './player/player-workspace.css';
 import './player/learning-path.css';
 
 import { readActiveWorkspace } from './app/app-storage';
+import {
+  closeDetachedWorkspaceWindow,
+  focusDetachedWorkspaceWindow,
+  publishWorkspaceDetachEvent,
+  type StandaloneWorkspaceTarget,
+} from './app/workspace-window';
+import { useWorkspaceStore } from './stores/use-workspace-store';
 import { AppStatusBar } from './app/AppStatusBar';
 import { CategoryDialog } from './app/modals/CategoryDialog';
 import { DocumentHistoryModal } from './app/modals/DocumentHistoryModal';
@@ -40,17 +51,27 @@ import {
 } from './terminal/logic-graph';
 import { resolveThemeTokens } from './ui/theme-engine';
 
-export default function App() {
+export default function App({
+  standaloneWorkspace = null,
+}: {
+  standaloneWorkspace?: StandaloneWorkspaceTarget | null;
+}) {
   return (
-    <GlobalMediaProvider initialWorkspace={readActiveWorkspace()}>
+    <GlobalMediaProvider
+      initialWorkspace={standaloneWorkspace?.workspace ?? readActiveWorkspace()}
+    >
       <FeedAudioProvider>
-        <AppShell />
+        <AppShell standaloneWorkspace={standaloneWorkspace} />
       </FeedAudioProvider>
     </GlobalMediaProvider>
   );
 }
 
-function AppShell() {
+function AppShell({
+  standaloneWorkspace,
+}: {
+  standaloneWorkspace: StandaloneWorkspaceTarget | null;
+}) {
   const {
     shell,
     navRail,
@@ -64,7 +85,66 @@ function AppShell() {
     overlays,
     logicDock,
     petOverlay,
-  } = useAppController();
+  } = useAppController({ standaloneWorkspace });
+
+  const reattachEmittedRef = useRef(false);
+  const clearWorkspaceDetached = useWorkspaceStore(
+    (s) => s.clearWorkspaceDetached,
+  );
+
+  useEffect(() => {
+    if (!standaloneWorkspace) return;
+    reattachEmittedRef.current = false;
+    const emitReattach = () => {
+      if (reattachEmittedRef.current) return;
+      reattachEmittedRef.current = true;
+      publishWorkspaceDetachEvent({
+        type: 'reattach',
+        key: standaloneWorkspace.key,
+        workspace: standaloneWorkspace.workspace,
+        knowledgeGraph: standaloneWorkspace.knowledgeGraph,
+        ts: Date.now(),
+      });
+    };
+
+    window.addEventListener('beforeunload', emitReattach);
+    window.addEventListener('pagehide', emitReattach);
+    return () => {
+      window.removeEventListener('beforeunload', emitReattach);
+      window.removeEventListener('pagehide', emitReattach);
+    };
+  }, [standaloneWorkspace]);
+
+  const handleReturnStandaloneToMain = async () => {
+    if (!standaloneWorkspace) return;
+    reattachEmittedRef.current = true;
+    publishWorkspaceDetachEvent({
+      type: 'reattach',
+      key: standaloneWorkspace.key,
+      workspace: standaloneWorkspace.workspace,
+      knowledgeGraph: standaloneWorkspace.knowledgeGraph,
+      ts: Date.now(),
+    });
+    void WebviewWindow.getByLabel('main')
+      .then((mainWin) => mainWin?.setFocus())
+      .catch(() => undefined);
+    try {
+      const currentWin = getCurrentWebviewWindow();
+      try {
+        await currentWin.destroy();
+        return;
+      } catch {
+        await currentWin.close();
+        return;
+      }
+    } catch {
+      try {
+        window.close();
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   const themePalette = usePreferencesStore((s) => s.themePalette);
   const themeVars = useMemo(
@@ -78,7 +158,7 @@ function AppShell() {
 
   return (
     <div
-      className="app-frame"
+      className={`app-frame${standaloneWorkspace ? ' is-standalone-workspace' : ''}`}
       data-theme={shell.theme}
       data-theme-preset={themePalette.presetId}
       data-theme-base={themePalette.baseId}
@@ -87,7 +167,7 @@ function AppShell() {
       data-theme-border={themePalette.borderContrast ?? 'standard'}
       style={themeVars}
     >
-      <PrimaryNavRail {...navRail} />
+      {!standaloneWorkspace && <PrimaryNavRail {...navRail} />}
       <main
         ref={shell.appShellRef}
         className={shell.shellClassName}
@@ -101,21 +181,88 @@ function AppShell() {
         data-sync-preview-media={shell.syncPreviewMedia ? 'true' : undefined}
         style={mergedShellStyle}
       >
-        <InstallerComponentSetup />
+        {standaloneWorkspace ? (
+          <header className="standalone-ws-bar">
+            <div className="standalone-ws-bar-left">
+              <span className="standalone-ws-badge">独立窗口</span>
+              <strong className="standalone-ws-title">
+                {standaloneWorkspace.label}
+              </strong>
+              <span className="standalone-ws-hint">
+                关闭窗口或点击右侧按钮即可自动归位并保留状态
+              </span>
+            </div>
+            <button
+              type="button"
+              className="standalone-ws-return-btn"
+              onClick={() => void handleReturnStandaloneToMain()}
+            >
+              ← 归位主窗口
+            </button>
+          </header>
+        ) : (
+          <InstallerComponentSetup />
+        )}
         {shell.agentBridgeError ? (
           <p className="agent-bridge-error" role="alert">
             {shell.agentBridgeError}
           </p>
         ) : null}
 
-        <SlimUtilityBar {...slimBar} />
+        {!standaloneWorkspace && <SlimUtilityBar {...slimBar} />}
 
         <MindmapWorkspaceSection {...mindmap} />
         <BookReaderStage {...bookReader} />
         <WorkspaceStagesSection {...workspaceStages} />
-        <TerminalDockHost {...terminalDock} />
-        <BookReaderSplitDocks {...bookReader} />
-        <AppStatusBar {...statusBar} />
+        {!standaloneWorkspace && shell.activeDetachedOverlay && (
+          <div
+            className="detached-ws-placeholder"
+            role="region"
+            aria-label="已拆分为独立窗口"
+          >
+            <div className="detached-ws-card">
+              <span className="detached-ws-pill">独立窗口分屏中</span>
+              <h3>「{shell.activeDetachedOverlay.label}」已在独立窗口运行</h3>
+              <p>
+                可在左侧点击其他标签页同时对照浏览；关闭独立窗口或点击下方按钮即可自动归位并保留当前状态。
+              </p>
+              <div className="detached-ws-actions">
+                <button
+                  type="button"
+                  className="detached-ws-btn is-primary"
+                  onClick={() => {
+                    if (shell.activeDetachedOverlay) {
+                      void focusDetachedWorkspaceWindow(
+                        shell.activeDetachedOverlay.key,
+                      );
+                    }
+                  }}
+                >
+                  聚焦独立窗口
+                </button>
+                <button
+                  type="button"
+                  className="detached-ws-btn"
+                  onClick={() => {
+                    const entry = shell.activeDetachedOverlay;
+                    if (!entry) return;
+                    void closeDetachedWorkspaceWindow(entry.key).finally(() => {
+                      clearWorkspaceDetached(entry.key, {
+                        restoreActive: true,
+                      });
+                      shell.onRefreshLibraryForDockReturn();
+                    });
+                  }}
+                >
+                  收回主窗口
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {!standaloneWorkspace && <TerminalDockHost {...terminalDock} />}
+        {!standaloneWorkspace && <BookReaderSplitDocks {...bookReader} />}
+        {!standaloneWorkspace && <AppStatusBar {...statusBar} />}
 
         {overlays.bookDropKind && (
           <div className="epub-drop-overlay" role="status" aria-live="polite">
@@ -166,7 +313,7 @@ function AppShell() {
         <TerminalCommandConfirmModal {...overlays.terminalCommandConfirm} />
         <MindmapOverlaysSection {...mindmapOverlays} />
 
-        {logicDock.visible && (
+        {!standaloneWorkspace && logicDock.visible && (
           <div
             className="lg-app-secondary-dock"
             aria-label="右侧下窗口 · 代码逻辑交互图"
@@ -204,7 +351,7 @@ function AppShell() {
           </div>
         )}
 
-        {petOverlay.visible && (
+        {!standaloneWorkspace && petOverlay.visible && (
           <PetStageOverlay
             rootRef={petOverlay.rootRef}
             catPrefs={petOverlay.catPrefs}

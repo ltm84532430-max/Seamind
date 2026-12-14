@@ -8,9 +8,12 @@
     "core:webview:default",
     "core:webview:allow-create-webview",
     "core:webview:allow-create-webview-window",
+    "core:webview:allow-webview-close",
     "core:window:allow-create",
     "core:window:allow-set-focus",
+    "core:window:allow-unminimize",
     "core:window:allow-close",
+    "core:window:allow-destroy",
     "dialog:default",
     "process:allow-restart",
     "updater:default"

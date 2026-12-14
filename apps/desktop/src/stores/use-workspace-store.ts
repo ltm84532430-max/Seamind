@@ -4,6 +4,11 @@ import {
   readActiveWorkspace,
   type ActiveWorkspace,
 } from '../app/app-storage';
+import {
+  parseStandaloneWorkspaceFromSearch,
+  type DetachableWorkspaceKey,
+  type DetachedWorkspaceEntry,
+} from '../app/workspace-window';
 import type { FeedArticle } from '../feed/types';
 import type { TaskCreateRequest } from '../tasks/TaskWorkspace';
 import type { WhiteboardFocusRequest } from '../whiteboard/whiteboard-types';
@@ -26,6 +31,7 @@ const ALL_WORKSPACES: readonly ActiveWorkspace[] = [
   'browser',
   'whiteboard',
   'lab',
+  'math',
   'development',
   'agent',
   'terminal',
@@ -72,6 +78,7 @@ export function pickDistinctSecondaryWorkspace(
 ): ActiveWorkspace {
   if (candidate !== primary) return candidate;
   if (primary === 'lab') return 'agent';
+  if (primary === 'math') return 'agent';
   if (primary === 'agent') return 'lab';
   if (primary === 'terminal') return 'lab';
   if (primary === 'reader') return 'player';
@@ -106,8 +113,20 @@ export interface WorkspaceStoreState {
   playerOpenFavoritesRequestId: number | null;
   taskCreateRequest: TaskCreateRequest | null;
   taskOpenId: string | null;
+  detachedWorkspaces: Partial<
+    Record<DetachableWorkspaceKey, DetachedWorkspaceEntry>
+  >;
+  previousWorkspaceSnapshot: {
+    workspace: ActiveWorkspace;
+    knowledgeGraph: boolean;
+  } | null;
 
   setActiveWorkspace: (ws: ActiveWorkspace) => void;
+  markWorkspaceDetached: (entry: DetachedWorkspaceEntry) => void;
+  clearWorkspaceDetached: (
+    key: DetachableWorkspaceKey,
+    options?: { restoreActive?: boolean },
+  ) => void;
   markOpened: (ws: ActiveWorkspace) => void;
   setUniversalSplitOpen: (open: boolean) => void;
   setSecondaryWorkspace: (ws: ActiveWorkspace) => void;
@@ -146,7 +165,13 @@ function nextRequestId(): number {
   return requestSequence;
 }
 
+const STANDALONE_WORKSPACE_TARGET =
+  typeof window !== 'undefined'
+    ? parseStandaloneWorkspaceFromSearch(window.location.search)
+    : null;
+
 function persistKey(key: string, value: string): void {
+  if (STANDALONE_WORKSPACE_TARGET) return;
   try {
     localStorage.setItem(key, value);
   } catch {
@@ -154,8 +179,11 @@ function persistKey(key: string, value: string): void {
   }
 }
 
-const initialActiveWorkspace = readActiveWorkspace();
-const initialSplitOpen = readStoredBoolean(UNIVERSAL_SPLIT_OPEN_KEY, false);
+const initialActiveWorkspace =
+  STANDALONE_WORKSPACE_TARGET?.workspace ?? readActiveWorkspace();
+const initialSplitOpen = STANDALONE_WORKSPACE_TARGET
+  ? false
+  : readStoredBoolean(UNIVERSAL_SPLIT_OPEN_KEY, false);
 const initialSecondary = readStoredSecondaryWorkspace();
 
 const initialOpened: Partial<Record<ActiveWorkspace, boolean>> = {
@@ -177,7 +205,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   universalSplitRatio: readStoredSplitRatio(),
   focusedSplitSlot: 'primary',
   navRailExpanded: readStoredBoolean(NAV_RAIL_EXPANDED_KEY, false),
-  knowledgeGraphOpen: false,
+  knowledgeGraphOpen: STANDALONE_WORKSPACE_TARGET?.knowledgeGraph ?? false,
   setKnowledgeGraphOpen: (open) => set({ knowledgeGraphOpen: open }),
   examBookFilter: '',
   dueExamCount: 0,
@@ -188,15 +216,87 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   playerOpenFavoritesRequestId: null,
   taskCreateRequest: null,
   taskOpenId: null,
+  detachedWorkspaces: {},
+  previousWorkspaceSnapshot: null,
 
   setActiveWorkspace: (ws) => {
     persistKey(ACTIVE_WORKSPACE_KEY, ws);
-    set((state) => ({
-      activeWorkspace: ws,
-      lastKnowledgePage:
-        ws === 'knowledge' || ws === 'mindmap' ? ws : state.lastKnowledgePage,
-      opened: state.opened[ws] ? state.opened : { ...state.opened, [ws]: true },
-    }));
+    set((state) => {
+      const prev =
+        state.activeWorkspace !== ws
+          ? {
+              workspace: state.activeWorkspace,
+              knowledgeGraph: state.knowledgeGraphOpen,
+            }
+          : state.previousWorkspaceSnapshot;
+      return {
+        activeWorkspace: ws,
+        previousWorkspaceSnapshot: prev,
+        lastKnowledgePage:
+          ws === 'knowledge' || ws === 'mindmap' ? ws : state.lastKnowledgePage,
+        opened: state.opened[ws]
+          ? state.opened
+          : { ...state.opened, [ws]: true },
+      };
+    });
+  },
+
+  markWorkspaceDetached: (entry) => {
+    set((state) => {
+      const nextDetached = {
+        ...state.detachedWorkspaces,
+        [entry.key]: entry,
+      };
+      const matchesCurrentPrimary =
+        state.activeWorkspace === entry.workspace &&
+        (entry.key !== 'relations' || state.knowledgeGraphOpen);
+      const prev = state.previousWorkspaceSnapshot;
+      const prevKey: DetachableWorkspaceKey | null = prev
+        ? prev.workspace === 'knowledge' && prev.knowledgeGraph
+          ? 'relations'
+          : prev.workspace
+        : null;
+      const canFallbackToPrev =
+        matchesCurrentPrimary &&
+        !state.universalSplitOpen &&
+        prev &&
+        prevKey &&
+        prevKey !== entry.key &&
+        !nextDetached[prevKey];
+      if (canFallbackToPrev && prev) {
+        persistKey(ACTIVE_WORKSPACE_KEY, prev.workspace);
+        return {
+          detachedWorkspaces: nextDetached,
+          activeWorkspace: prev.workspace,
+          knowledgeGraphOpen: prev.knowledgeGraph,
+          opened: state.opened[prev.workspace]
+            ? state.opened
+            : { ...state.opened, [prev.workspace]: true },
+        };
+      }
+      return { detachedWorkspaces: nextDetached };
+    });
+  },
+
+  clearWorkspaceDetached: (key, options) => {
+    const existing = get().detachedWorkspaces[key];
+    set((state) => {
+      if (!state.detachedWorkspaces[key]) return state;
+      const rest = { ...state.detachedWorkspaces };
+      delete rest[key];
+      if (options?.restoreActive && existing) {
+        persistKey(ACTIVE_WORKSPACE_KEY, existing.workspace);
+        return {
+          detachedWorkspaces: rest,
+          activeWorkspace: existing.workspace,
+          knowledgeGraphOpen: existing.knowledgeGraph,
+          opened: state.opened[existing.workspace]
+            ? state.opened
+            : { ...state.opened, [existing.workspace]: true },
+        };
+      }
+      return { detachedWorkspaces: rest };
+    });
   },
 
   markOpened: (ws) => {
