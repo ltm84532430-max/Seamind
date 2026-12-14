@@ -28,6 +28,10 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { newRandom, RIO_LANDMARKS, RioField } from './seamind-rio-3d-geometry';
+import {
+  createRioWeatherUniforms,
+  type RioWeatherUniforms,
+} from './seamind-rio-3d-shaders';
 
 export function surfaceMap(field: RioField) {
   const { surface, width } = field;
@@ -299,6 +303,7 @@ export function createRainforest(
   scene: Scene,
   field: RioField,
   atlas: Texture,
+  weatherUniforms: RioWeatherUniforms = createRioWeatherUniforms(),
 ) {
   const mat = new MeshLambertMaterial({
     map: atlas,
@@ -331,20 +336,40 @@ export function createRainforest(
     const compile = m.onBeforeCompile.bind(m);
     m.onBeforeCompile = (shader, renderer) => {
       compile(shader, renderer);
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <normal_fragment_begin>',
-        '#include <normal_fragment_begin>\n normal*=faceDirection;',
-      );
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <opaque_fragment>',
-        `
-        outgoingLight+=diffuseColor.rgb*.21+vec3(.009,.019,.013);
+      shader.uniforms.uClock = weatherUniforms.uClock;
+      shader.uniforms.uWind = weatherUniforms.uWind;
+      shader.uniforms.uWetness = weatherUniforms.uWetness;
+      if (m === mat) {
+        shader.vertexShader =
+          'uniform float uClock,uWind;\n' +
+          shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            /*glsl*/ `#include <begin_vertex>
+            float canopyHeight = max(0.0, position.y);
+            float phase = instanceMatrix[3].x * 0.13 + instanceMatrix[3].z * 0.17;
+            float sway = sin(uClock * (1.35 + uWind * 2.6) + phase) * (0.015 + uWind * 0.085) * canopyHeight;
+            transformed.x += sway;
+            transformed.z += sway * 0.45;`,
+          );
+      }
+      shader.fragmentShader =
+        'uniform float uWetness;\n' +
+        shader.fragmentShader
+          .replace(
+            '#include <normal_fragment_begin>',
+            '#include <normal_fragment_begin>\n normal*=faceDirection;',
+          )
+          .replace(
+            '#include <opaque_fragment>',
+            `
+        outgoingLight *= mix(1.0, 0.72, uWetness);
+        outgoingLight += diffuseColor.rgb*.21+vec3(.009,.019,.013);
         #include <opaque_fragment>
       `,
-      );
+          );
     };
     m.customProgramCacheKey = () =>
-      m === distant ? 'distant-canopy' : 'near-canopy';
+      m === distant ? 'distant-canopy-v2' : 'near-canopy-v2';
   }
   const rand = newRandom(7132),
     dummy = new Object3D(),
@@ -520,7 +545,11 @@ export function cableCar(scene: Scene) {
 }
 
 // Short, grade-following road ribbons along the surveyed arterial network.
-export function avenues(raw: ArrayBuffer, field: RioField) {
+export function avenues(
+  raw: ArrayBuffer,
+  field: RioField,
+  weatherUniforms: RioWeatherUniforms = createRioWeatherUniforms(),
+) {
   const segments = new Int16Array(raw);
   const vertices: number[] = [],
     uv: number[] = [],
@@ -579,27 +608,54 @@ export function avenues(raw: ArrayBuffer, field: RioField) {
   geom.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
   geom.setIndex(indices);
   geom.computeVertexNormals();
-  const asphalt = new MeshLambertMaterial({
+  const asphalt = new MeshStandardMaterial({
     side: DoubleSide,
     color: 0x454a4c,
+    roughness: 0.88,
+    metalness: 0.05,
   });
   asphalt.onBeforeCompile = (shader) => {
+    shader.uniforms.uWetness = weatherUniforms.uWetness;
+    shader.uniforms.uMistDensity = weatherUniforms.uMistDensity;
+    shader.uniforms.uMistColor = weatherUniforms.uMistColor;
     shader.vertexShader =
-      'varying vec2 lane;\n' +
+      'varying vec2 lane; varying vec3 roadPos;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nlane=uv;',
+        '#include <begin_vertex>\nlane=uv; roadPos=(modelMatrix*vec4(transformed,1.0)).xyz;',
       );
     shader.fragmentShader =
-      'varying vec2 lane;\n' +
-      shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `
+      'uniform float uWetness,uMistDensity; uniform vec3 uMistColor; varying vec2 lane; varying vec3 roadPos;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          /*glsl*/ `
       float lineDist=abs(fract(lane.x*.25+.5)-.5);
       float opacity=1.-smoothstep(.016,.016+max(.01,fwidth(lane.x)*.25),lineDist);
       diffuseColor.rgb+=vec3(.19)*opacity*step(.53,fract(lane.y*.13))/(1.+fwidth(lane.x));
+      float puddle=smoothstep(.42,.78,.5+.32*sin(roadPos.x*.09)*cos(roadPos.z*.09)+.22*sin(roadPos.x*.21-roadPos.z*.17));
+      diffuseColor.rgb*=mix(1.0, mix(0.56, 0.36, puddle), uWetness);
     `,
-      );
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          /*glsl*/ `
+      #include <roughnessmap_fragment>
+      float puddleR=smoothstep(.42,.78,.5+.32*sin(roadPos.x*.09)*cos(roadPos.z*.09)+.22*sin(roadPos.x*.21-roadPos.z*.17));
+      roughnessFactor=mix(roughnessFactor, mix(0.32, 0.08, puddleR), uWetness);
+    `,
+        )
+        .replace(
+          '#include <fog_fragment>',
+          /*glsl*/ `
+      #include <fog_fragment>
+      if (uMistDensity > 0.01) {
+        float vDist = length(cameraPosition - roadPos);
+        float hFog = exp(-max(0.0, roadPos.y - 16.0) / 145.0) * (1.0 - exp(-vDist * 0.00068)) * uMistDensity * 0.84;
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, clamp(hFog, 0.0, 0.84));
+      }
+    `,
+        );
   };
   const roads = new Mesh(geom, asphalt);
   roads.receiveShadow = true;

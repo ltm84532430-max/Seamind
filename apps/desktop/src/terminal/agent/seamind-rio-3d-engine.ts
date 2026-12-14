@@ -6,6 +6,7 @@ import {
   MathUtils,
   Mesh,
   PerspectiveCamera,
+  PointLight,
   Scene,
   SRGBColorSpace,
   Texture,
@@ -42,13 +43,23 @@ import {
 } from './seamind-rio-3d-landscape';
 import { createFleet } from './seamind-rio-3d-models';
 import {
+  createRioWeatherUniforms,
   facadeMaterial,
   resolveRioAtmosphere,
   skyAndWater,
   terrainMaterial,
 } from './seamind-rio-3d-shaders';
+import {
+  cloneRioWeatherParams,
+  createLightningBolt,
+  createRainSystem,
+  lerpRioWeatherParams,
+  RIO_WEATHER_PRESETS,
+  RioLightningController,
+  type RioWeatherPreset,
+} from './seamind-rio-3d-weather';
 
-export type { RioCameraPreset };
+export type { RioCameraPreset, RioWeatherPreset };
 export interface Rio3DWorldHandle {
   resize(width: number, height: number, quality: 1 | 2 | 3): void;
   render(
@@ -60,6 +71,8 @@ export interface Rio3DWorldHandle {
   zoomBy(delta: number, cursorU?: number, cursorV?: number): void;
   orbitBy(dx: number, dy: number): void;
   focusPreset(preset: RioCameraPreset): void;
+  setWeather(preset: RioWeatherPreset): void;
+  triggerLightning(): void;
   isMoving(): boolean;
   dispose(): void;
 }
@@ -136,6 +149,7 @@ export async function createRio3DWorld(
   signal: AbortSignal,
   invalidate: () => void,
   initialNight: boolean,
+  initialWeather: RioWeatherPreset = 'clear',
 ): Promise<Rio3DWorldHandle> {
   const scene = new Scene();
   const resources = new Set<Texture>();
@@ -234,15 +248,45 @@ export async function createRio3DWorld(
     sun.shadow.mapSize.set(1536, 1536);
     sun.shadow.bias = -0.00015;
     sun.shadow.normalBias = 0.16;
-    scene.add(sun, sun.target, hemi);
-    const atmosphere = skyAndWater(scene, sun, hemi, map);
+
+    // Warm Corcovado monument uplight for night / storm / coastal mist visibility
+    const monumentLight = new PointLight(0xffdfb0, 0, 150, 1.35);
+    monumentLight.position.set(
+      RIO_LANDMARKS.corcovado.x + 22,
+      RIO_LANDMARKS.corcovado.y + 18,
+      RIO_LANDMARKS.corcovado.z - 6,
+    );
+    // Shadowless electric-blue directional flash light for thunderstorm strikes
+    const flashLight = new DirectionalLight(0xbcdbff, 0);
+    scene.add(
+      sun,
+      sun.target,
+      hemi,
+      monumentLight,
+      flashLight,
+      flashLight.target,
+    );
+
+    const weatherUniforms = createRioWeatherUniforms();
+    const weatherState = cloneRioWeatherParams(
+      RIO_WEATHER_PRESETS[initialWeather],
+    );
+    let weatherTarget = RIO_WEATHER_PRESETS[initialWeather];
+    let weatherTransitioning = true;
+    let pendingManualStrike = false;
+
+    const atmosphere = skyAndWater(scene, sun, hemi, map, weatherUniforms);
+    const rain = createRainSystem(scene);
+    const lightningBolt = createLightningBolt(scene);
+    const lightningCtrl = new RioLightningController();
+
     const terrainLod = createLandscape(
       scene,
       field,
-      terrainMaterial(map, rock, bump, soil),
+      terrainMaterial(map, rock, bump, soil, weatherUniforms),
       new Int16Array(horizon),
     );
-    const facade = facadeMaterial();
+    const facade = facadeMaterial(weatherUniforms);
     scene.add(
       cityGroup(
         city.parts.find((p) => p.name === 'skyline')!,
@@ -252,7 +296,7 @@ export async function createRio3DWorld(
     );
     const roofs = rooftopEquipment(city.details);
     scene.add(roofs);
-    const forest = createRainforest(scene, field, canopy);
+    const forest = createRainforest(scene, field, canopy, weatherUniforms);
     const fleet = createFleet(scene, field);
     const cable = cableCar(scene);
     const requested = new Set<string>();
@@ -279,7 +323,7 @@ export async function createRio3DWorld(
       ]);
       if (dead) return;
       blocks = cityGroup(district, data, facade.mat);
-      blocks.add(avenues(roads, field));
+      blocks.add(avenues(roads, field, weatherUniforms));
       scene.add(blocks);
     };
     const camera = new PerspectiveCamera(34, 1, 0.8, 46000);
@@ -303,10 +347,24 @@ export async function createRio3DWorld(
     let lastQuality = 0;
     const shadowCenter = new Vector3(1e5, 0, 0);
     const shadowDir = new Vector3();
+    const camForward = new Vector3();
+    let lightningActive = false;
     const isMoving = () =>
       flying < 1 ||
+      weatherTransitioning ||
+      lightningActive ||
       position.distanceToSquared(goal) > 0.0005 ||
       look.distanceToSquared(target) > 0.0005;
+    const setWeather = (next: RioWeatherPreset) => {
+      weatherTarget = RIO_WEATHER_PRESETS[next];
+      weatherTransitioning = true;
+      invalidate();
+    };
+    const triggerLightning = () => {
+      pendingManualStrike = true;
+      lightningActive = true;
+      invalidate();
+    };
     const resize = (w: number, h: number, q: 1 | 2 | 3) => {
       quality = q;
       const maxPixels = [0, 3800000, 2073600, 950000][q];
@@ -418,25 +476,81 @@ export async function createRio3DWorld(
       }
       const selected = models.get(tier) ?? models.get(1);
       for (const model of models.values()) model.visible = model === selected;
-      const lighting = resolveRioAtmosphere(palette, config.colorMode);
+      const stillLerping = lerpRioWeatherParams(
+        weatherState,
+        weatherTarget,
+        config.animated ? 1 - Math.exp(-dt * 2.5) : 1,
+      );
+      weatherTransitioning = stillLerping;
+
+      // Update shared weather uniforms (sky clouds, rain ripples, wetness, height fog, wind)
+      weatherUniforms.uCloudCover.value = weatherState.cloudCover;
+      weatherUniforms.uCloudDarkness.value = weatherState.cloudDarkness;
+      weatherUniforms.uRain.value = weatherState.rainIntensity;
+      weatherUniforms.uWind.value = weatherState.windStrength;
+      weatherUniforms.uWetness.value = weatherState.wetness;
+      weatherUniforms.uMistDensity.value = weatherState.mistDensity;
+
+      // Update thunderstorm lightning & dynamic flash light
+      camera.getWorldDirection(camForward);
+      if (pendingManualStrike) {
+        pendingManualStrike = false;
+        lightningCtrl.trigger(motion, position, camForward);
+      }
+      const strikeState = lightningCtrl.update(
+        motion,
+        weatherState.stormActivity,
+        position,
+        camForward,
+      );
+      lightningActive = strikeState.flash > 0.008;
+      weatherUniforms.uFlash.value = strikeState.flash;
+      weatherUniforms.uFlashDir.value.copy(strikeState.direction);
+      flashLight.intensity = strikeState.flash * 4.2;
+      flashLight.target.position.copy(look);
+      flashLight.position
+        .copy(look)
+        .addScaledVector(strikeState.direction, 1600);
+      gl.toneMappingExposure = 1 + strikeState.flash * 0.22;
+
+      const lighting = resolveRioAtmosphere(
+        palette,
+        config.colorMode,
+        weatherState,
+      );
       const night = lighting.isNight;
       if (!skies.has(night))
         loadDetail('sky' + night, () => environment(night));
       const nextKey = config.colorMode + String(night);
       if (
-        (lightKey !== nextKey || appliedSky !== night) &&
+        (lightKey !== nextKey ||
+          appliedSky !== night ||
+          stillLerping ||
+          weatherUniforms.uFogDensity.value !== lighting.fogDensity) &&
         (skies.has(night) || appliedSky === undefined)
       ) {
+        const skySwitched = lightKey !== nextKey || appliedSky !== night;
         appliedSky = skies.has(night) ? night : initialNight;
         lightKey = nextKey;
         atmosphere.light(lighting, skies.get(appliedSky)!);
         facade.lights.value = lighting.windowEmissiveIntensity;
+        monumentLight.intensity = lighting.monumentUplightIntensity;
         shadowDir.copy(lighting.sunDir);
-        gl.shadowMap.needsUpdate = true;
+        if (skySwitched) gl.shadowMap.needsUpdate = true;
       }
       const patches = terrainLod(position, quality);
       const trees = forest(position, quality);
-      const boats = fleet(motion, position, quality);
+      const boats = fleet(motion, position, quality, weatherState.windStrength);
+      rain.update(
+        motion,
+        position,
+        weatherState.rainIntensity,
+        weatherState.windStrength,
+        strikeState.flash,
+        night,
+        quality as 1 | 2 | 3,
+      );
+      lightningBolt.update(strikeState, position);
       cable(motion, position);
       roofs.visible = position.distanceTo(new Vector3(3120, 80, -350)) < 2800;
       if (!blocks && quality !== 3) loadDetail('streets', addStreets);
@@ -487,7 +601,17 @@ export async function createRio3DWorld(
         renderedInstances: trees + boats,
       };
     };
-    return { resize, render, focusPreset, zoomBy, orbitBy, isMoving, dispose };
+    return {
+      resize,
+      render,
+      focusPreset,
+      zoomBy,
+      orbitBy,
+      setWeather,
+      triggerLightning,
+      isMoving,
+      dispose,
+    };
   } catch (error) {
     dispose();
     throw error;

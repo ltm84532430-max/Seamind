@@ -17,6 +17,13 @@ import {
 } from '../src/terminal/agent/seamind-rio-3d-landscape';
 import { buildSculptedSailboatGeometries } from '../src/terminal/agent/seamind-rio-3d-models';
 import { resolveRioAtmosphere } from '../src/terminal/agent/seamind-rio-3d-shaders';
+import {
+  cloneRioWeatherParams,
+  evaluateLightningEnvelope,
+  lerpRioWeatherParams,
+  RIO_WEATHER_PRESETS,
+  RioLightningController,
+} from '../src/terminal/agent/seamind-rio-3d-weather';
 import { DEFAULT_LIGHT_WORLD_PALETTE } from '../src/terminal/agent/seamind-ascii-scene';
 
 const bytes = (file: string) =>
@@ -198,5 +205,65 @@ describe('Rio offline survey and Blender assets', () => {
       resolveRioAtmosphere(DEFAULT_LIGHT_WORLD_PALETTE, 'cobalt')
         .windowEmissiveIntensity,
     ).toBeGreaterThan(0);
+  });
+
+  it('transitions weather presets smoothly and generates thunderstorm lighting, wetness, height fog and lightning pulses', () => {
+    const clearAtmo = resolveRioAtmosphere(
+      DEFAULT_LIGHT_WORLD_PALETTE,
+      'emerald',
+      RIO_WEATHER_PRESETS.clear,
+    );
+    const stormAtmo = resolveRioAtmosphere(
+      DEFAULT_LIGHT_WORLD_PALETTE,
+      'emerald',
+      RIO_WEATHER_PRESETS.storm,
+    );
+    const mistAtmo = resolveRioAtmosphere(
+      DEFAULT_LIGHT_WORLD_PALETTE,
+      'emerald',
+      RIO_WEATHER_PRESETS.mist,
+    );
+
+    // Storm dims direct sunlight, thickens fog, activates daytime warm building windows & Christ uplight
+    expect(stormAtmo.intensity).toBeLessThan(clearAtmo.intensity * 0.3);
+    expect(stormAtmo.fogDensity).toBeGreaterThan(clearAtmo.fogDensity * 2);
+    expect(stormAtmo.windowEmissiveIntensity).toBeGreaterThan(0.7);
+    expect(stormAtmo.monumentUplightIntensity).toBeGreaterThan(
+      clearAtmo.monumentUplightIntensity,
+    );
+    expect(mistAtmo.fogDensity).toBeGreaterThan(clearAtmo.fogDensity * 1.3);
+
+    // Smooth weather interpolation converges from clear -> storm cleanly
+    const cur = cloneRioWeatherParams(RIO_WEATHER_PRESETS.clear);
+    expect(lerpRioWeatherParams(cur, RIO_WEATHER_PRESETS.storm, 0.5)).toBe(
+      true,
+    );
+    expect(cur.rainIntensity).toBeCloseTo(0.5, 4);
+    expect(cur.wetness).toBeCloseTo(0.5, 4);
+    for (let i = 0; i < 40; i += 1) {
+      lerpRioWeatherParams(cur, RIO_WEATHER_PRESETS.storm, 0.35);
+    }
+    expect(lerpRioWeatherParams(cur, RIO_WEATHER_PRESETS.storm, 0.35)).toBe(
+      false,
+    );
+    expect(cur.rainIntensity).toBe(1);
+
+    // Double-flicker lightning envelope peaks sharply then decays to zero
+    expect(evaluateLightningEnvelope(0.028).flash).toBeGreaterThan(0.8);
+    expect(evaluateLightningEnvelope(0.145).flash).toBeGreaterThan(0.7);
+    expect(evaluateLightningEnvelope(0.8).flash).toBe(0);
+
+    // Lightning controller stays quiet in clear weather and strikes cleanly in storm
+    const ctrl = new RioLightningController();
+    const camPos = new Vector3(-157, 758, -28);
+    const camFwd = new Vector3(1, -0.1, 0).normalize();
+    expect(ctrl.update(2.0, 0, camPos, camFwd).flash).toBe(0);
+    ctrl.update(0.0, 1.0, camPos, camFwd);
+    ctrl.update(1.08, 1.0, camPos, camFwd);
+    const hit = ctrl.update(1.108, 1.0, camPos, camFwd);
+    expect(hit.strikeCount).toBe(1);
+    expect(hit.flash).toBeGreaterThan(0.8);
+    expect(hit.boltAlpha).toBeGreaterThan(0.8);
+    expect(hit.strikeOrigin.y).toBeGreaterThan(camPos.y);
   });
 });

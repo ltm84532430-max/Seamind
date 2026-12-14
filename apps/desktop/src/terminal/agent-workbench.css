@@ -3591,6 +3591,19 @@
   background: color-mix(in srgb, var(--agent-accent) 11%, transparent);
 }
 
+.ag-rio-hud-sep {
+  width: 1px;
+  height: 12px;
+  margin: 0 3px;
+  background: var(--agent-border);
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+.ag-rio-weather-btn.is-active {
+  font-weight: 600;
+}
+
 .ag-stream-column.is-empty-stage {
   justify-content: center;
 }

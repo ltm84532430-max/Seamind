@@ -6,7 +6,13 @@ import { SeamindDitherWorld } from './SeamindDitherWorld';
 import type {
   Rio3DWorldHandle,
   RioCameraPreset,
+  RioWeatherPreset,
 } from './seamind-rio-3d-engine';
+import {
+  readStoredRioWeather,
+  RIO_WEATHER_OPTIONS,
+  writeStoredRioWeather,
+} from './seamind-rio-3d-weather';
 
 export interface SeamindRio3DWorldProps {
   active: boolean;
@@ -47,6 +53,11 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
 
   const [webglFailed, setWebglFailed] = useState(false);
   const [activeView, setActiveView] = useState<RioCameraPreset>('overview');
+  const [weather, setWeatherState] = useState<RioWeatherPreset>(() =>
+    readStoredRioWeather(),
+  );
+  const weatherRef = useRef<RioWeatherPreset>(weather);
+  weatherRef.current = weather;
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -113,7 +124,9 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
         ? 0
         : configRef.current.grainSize === 3
           ? 96
-          : 32;
+          : weatherRef.current === 'rain' || weatherRef.current === 'storm'
+            ? 16
+            : 32;
       if (!dirty && now - lastFrame < minInterval) {
         schedule();
         return;
@@ -300,6 +313,7 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
           controller.signal,
           () => requestRenderRef.current?.(),
           night,
+          weatherRef.current,
         );
         if (disposed) {
           engine.dispose();
@@ -372,12 +386,25 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
     requestRenderRef.current?.();
   };
 
+  const selectWeather = (next: RioWeatherPreset) => {
+    if (next === 'storm' && weather === 'storm') {
+      engineRef.current?.triggerLightning();
+      requestRenderRef.current?.();
+      return;
+    }
+    setWeatherState(next);
+    writeStoredRioWeather(next);
+    engineRef.current?.setWeather(next);
+    requestRenderRef.current?.();
+  };
+
   return (
     <>
       <div
         ref={hostRef}
         className={`ag-ascii-world-backdrop ag-rio-3d-world is-active${className ? ` ${className}` : ''}`}
         data-lighting={config.colorMode}
+        data-weather={weather}
         data-ascii-renderer="rio-3d"
         aria-hidden="true"
       >
@@ -386,7 +413,7 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
       <div
         className="ag-rio-hud"
         role="group"
-        aria-label="里约 3D 视角"
+        aria-label="里约 3D 视角与天气"
         title="滚轮缩放 · 拖拽环绕 · 双击复位"
       >
         {(
@@ -407,6 +434,20 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
             onClick={() => jumpTo(id)}
           >
             {label}
+          </button>
+        ))}
+        <span className="ag-rio-hud-sep" aria-hidden="true" />
+        {RIO_WEATHER_OPTIONS.map((opt) => (
+          <button
+            key={opt.id}
+            disabled={!ready}
+            aria-pressed={weather === opt.id}
+            type="button"
+            title={opt.hint}
+            className={`ag-rio-hud-btn ag-rio-weather-btn${weather === opt.id ? ' is-active' : ''}`}
+            onClick={() => selectWeather(opt.id)}
+          >
+            {opt.label}
           </button>
         ))}
       </div>

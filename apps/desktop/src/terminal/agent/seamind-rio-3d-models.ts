@@ -329,24 +329,27 @@ export function createFleet(scene: Scene, field: RioField) {
     const wake = add(kit.wake, wakes);
     return { list, hull, cabin, trim, sail, wake };
   });
-  return (time: number, cam: Vector3, quality: number) => {
+  return (time: number, cam: Vector3, quality: number, wind = 0.12) => {
     let count = 0;
+    const chop = 1 + wind * 2.25;
+    const speed = 1 + wind * 0.85;
     for (const { list, hull, cabin, trim, sail, wake } of fleets) {
       let full = 0,
         near = 0;
       for (const b of list) {
         const distance = Math.hypot(cam.x - b.x, cam.z - b.z);
         if (distance > 5500) continue;
-        const drift = Math.sin(time * 0.083 + b.phase) * (b.kind === 2 ? 8 : 3);
+        const drift =
+          Math.sin(time * 0.083 * speed + b.phase) * (b.kind === 2 ? 8 : 3);
         dummy.position.set(
           b.x + Math.sin(b.yaw) * drift,
-          0.12 + 0.087 * Math.sin(time * 1.31 + b.phase),
+          0.12 + 0.087 * chop * Math.sin(time * 1.31 * speed + b.phase),
           b.z + Math.cos(b.yaw) * drift,
         );
         dummy.rotation.set(
-          0.016 * Math.sin(time + b.phase),
+          0.016 * chop * Math.sin(time * speed + b.phase),
           b.yaw,
-          0.032 * Math.cos(time * 0.85 + b.phase),
+          0.032 * chop * Math.cos(time * 0.85 * speed + b.phase),
         );
         dummy.scale.setScalar(b.scale * (b.kind === 2 ? 3 : 1));
         dummy.updateMatrix();
