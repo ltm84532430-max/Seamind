@@ -80,10 +80,10 @@ export function EChartsMathViewport({
     const chart = chartRef.current;
     if (!chart) return;
 
-    const textColor = dark ? '#cbd5e1' : '#334155';
-    const mutedColor = dark ? '#64748b' : '#94a3b8';
+    const textColor = dark ? '#e5eaf0' : '#334155';
+    const mutedColor = dark ? 'rgba(248, 250, 252, 0.78)' : '#64748b';
     const splitLineColor = dark
-      ? 'rgba(148, 163, 184, 0.14)'
+      ? 'rgba(248, 250, 252, 0.16)'
       : 'rgba(15, 23, 42, 0.08)';
     const tooltipBg = dark
       ? 'rgba(15, 23, 42, 0.94)'

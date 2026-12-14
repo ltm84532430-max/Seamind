@@ -19,16 +19,25 @@ import {
   createDefaultVectorField3dConfig,
 } from '../src/math/domain/math-studio-types';
 import {
+  addMathFavorite,
+  addMathFavoriteFromRaw,
   createMathExperiment,
   createMathFolder,
   deleteMathExperiment,
   deleteMathFolder,
+  doesFavoriteRequire3d,
   duplicateMathExperiment,
+  findMatchingMathFavorite,
+  instantiateFavoriteObject,
+  loadMathFavorites,
   loadMathStudioVault,
   moveMathExperiment,
+  removeMathFavorite,
   renameMathFolder,
+  resetMathFavoritesForTest,
   resetMathStudioVaultForTest,
   updateMathExperiment,
+  updateMathFavorite,
 } from '../src/math/persistence/math-studio-store';
 import {
   compileMathExpression,
@@ -61,9 +70,11 @@ import {
 import { createDefaultMathProcessConfig } from '../src/math/step-through/math-process-types';
 import { runMathProcess } from '../src/math/step-through/run-math-process';
 import {
+  computeAdaptiveGridAxis,
   formatPiMultiple,
   generateFormattedAxisTicks,
   generateLinearTicks,
+  pickGeoGebraMajorStep,
 } from '../src/math/scene-graph/math-ticks';
 import {
   createDefaultCoordinateView,
@@ -73,6 +84,8 @@ import {
 import {
   evaluateMathScene,
   evaluateSceneProbe,
+  sampleExplicitCurveForViewport,
+  sampleImplicitSegmentsForViewport,
 } from '../src/math/scene-graph/math-scene-evaluator';
 import {
   composeStoryDeckFromScene,
@@ -83,6 +96,16 @@ import {
   createDefaultMatrixChainConfig,
   traceMatrixChain,
 } from '../src/math/step-through/tracers/matrix-chain-tracer';
+import {
+  evaluateMatrixExpression,
+  matDet,
+  matInverse,
+  matRref,
+  matTrace,
+  parseNamedMatrixDef,
+  resizeMatrixCells,
+  serializeNamedMatrixDef,
+} from '../src/math/solvers/matrix-algebra';
 
 describe('Math Studio — Solvers, Independent Store & Agent Tools', () => {
   beforeEach(() => {
@@ -1281,5 +1304,346 @@ describe('Math Studio — Solvers, Independent Store & Agent Tools', () => {
     expect(manimCode).toContain('from manim import *');
     expect(manimCode).toContain('class SeamindMathScene');
     expect(manimCode).toContain('self.play(');
+  });
+
+  it('evaluates Desmos scientific calculator postfix operators and statistical/combinatorial functions', () => {
+    expect(compileMathExpression('5!', [])({})).toBeCloseTo(120, 8);
+    expect(compileMathExpression('0.5!', [])({})).toBeCloseTo(
+      Math.sqrt(Math.PI) / 2,
+      6,
+    );
+    expect(compileMathExpression('200 * 15%', [])({})).toBeCloseTo(30, 8);
+    expect(compileMathExpression('sin(30°) + cos(60°)', [])({})).toBeCloseTo(
+      1,
+      8,
+    );
+    expect(compileMathExpression('nthroot(3, -27)', [])({})).toBeCloseTo(-3, 8);
+    expect(compileMathExpression('nPr(5, 2)', [])({})).toBeCloseTo(20, 8);
+    expect(compileMathExpression('nCr(10, 3)', [])({})).toBeCloseTo(120, 8);
+    expect(compileMathExpression('mean(2, 4, 6, 8)', [])({})).toBeCloseTo(5, 8);
+    expect(compileMathExpression('stdev(2, 4, 6)', [])({})).toBeCloseTo(2, 8);
+    expect(compileMathExpression('stdevp(2, 4, 6)', [])({})).toBeCloseTo(
+      Math.sqrt(8 / 3),
+      8,
+    );
+
+    // Constant scalar expression exposes exact scalarValue for `ans` key
+    const view = createDefaultCoordinateView('cartesian-2d');
+    const obj = createSceneObjectByKind('explicit-2d', 0, {
+      raw: 'sin(30°) + nCr(5, 2)',
+    });
+    const scene = evaluateMathScene([obj], [], view);
+    expect(scene.items[0]!.ok).toBe(true);
+    expect(scene.items[0]!.scalarValue).toBeCloseTo(10.5, 6);
+    expect(scene.items[0]!.readout).toContain('10.5');
+    // Built-in scientific functions must not spawn bogus free parameters
+    expect(
+      extractFreeParameters(['nPr(5, 2) + mean(1, 2, 3) + nthroot(3, x)']),
+    ).toEqual([]);
+  });
+
+  it('evaluates arbitrary-dimension Desmos matrix calculator definitions, algebra, rref, det, trace, inverse, and transpose', () => {
+    const parsed = parseNamedMatrixDef('A = [[781, 4], [4, 9]]');
+    expect(parsed).toEqual({
+      name: 'A',
+      cells: [
+        ['781', '4'],
+        ['4', '9'],
+      ],
+    });
+
+    const resized = resizeMatrixCells(parsed!.cells, 3, 2);
+    expect(resized).toEqual([
+      ['781', '4'],
+      ['4', '9'],
+      ['0', '0'],
+    ]);
+    expect(serializeNamedMatrixDef('B', resized)).toBe(
+      'B = [[781, 4], [4, 9], [0, 0]]',
+    );
+
+    const env = {
+      A: [
+        [2, 1],
+        [5, 3],
+      ],
+      B: [
+        [1, 2, 3],
+        [0, 1, 4],
+      ],
+    };
+
+    expect(matDet(env.A)).toBeCloseTo(1, 8);
+    expect(matTrace(env.A)).toBeCloseTo(5, 8);
+    expect(matInverse(env.A)).toEqual([
+      [3, -1],
+      [-5, 2],
+    ]);
+
+    const prod = evaluateMatrixExpression('A * B', env);
+    expect(prod).toEqual({
+      kind: 'matrix',
+      value: [
+        [2, 5, 10],
+        [5, 13, 27],
+      ],
+    });
+
+    const invCheck = evaluateMatrixExpression('A * A^(-1)', env);
+    expect(invCheck).toEqual({
+      kind: 'matrix',
+      value: [
+        [1, 0],
+        [0, 1],
+      ],
+    });
+
+    const transRes = evaluateMatrixExpression('B^T', env);
+    expect(transRes).toEqual({
+      kind: 'matrix',
+      value: [
+        [1, 0],
+        [2, 1],
+        [3, 4],
+      ],
+    });
+
+    const rrefRes = matRref([
+      [1, 2, -1, -4],
+      [2, 3, -1, -11],
+      [-2, 0, -3, 22],
+    ]);
+    expect(rrefRes.rank).toBe(3);
+    expect(rrefRes.rref).toEqual([
+      [1, 0, 0, -8],
+      [0, 1, 0, 1],
+      [0, 0, 1, -2],
+    ]);
+
+    expect(evaluateMatrixExpression('det(A^2) + trace(A)', env)).toEqual({
+      kind: 'scalar',
+      value: 6,
+    });
+
+    // End-to-end integration inside Math Scene Graph (with right-aligned KaTeX result & 2D matrix visual)
+    const view = createDefaultCoordinateView('cartesian-2d');
+    const objA = createSceneObjectByKind('matrix-transform', 0, {
+      raw: 'A = [[781, 4], [4, 9]]',
+    });
+    const objRef = createSceneObjectByKind('explicit-2d', 1, {
+      raw: 'A',
+    });
+    const objDet = createSceneObjectByKind('explicit-2d', 2, {
+      raw: 'det(A)',
+    });
+    const scene = evaluateMathScene([objA, objRef, objDet], [], view);
+    expect(scene.items[0]!.ok).toBe(true);
+    expect(scene.items[0]!.latex).toContain('A = \\begin{bmatrix}');
+    expect(scene.items[1]!.ok).toBe(true);
+    expect(scene.items[1]!.resultLatex).toContain('781 & 4');
+    expect(scene.items[1]!.matrixResult).toBeDefined();
+    expect(scene.items[2]!.ok).toBe(true);
+    expect(scene.items[2]!.scalarValue).toBeCloseTo(7013, 6);
+    expect(scene.items[2]!.resultLatex).toBe('= 7013');
+    // Matrix definitions and A^T references must not create bogus scalar sliders
+    expect(
+      extractFreeParameters(['A = [[781, 4], [4, 9]]', 'A^T + det(A)']),
+    ).toEqual([]);
+  });
+
+  it('cascades GeoGebra 1-2-5 adaptive grid steps with 5 minor subdivisions and resamples curves dynamically on deep zoom', () => {
+    // 1. GeoGebra zoom cascade across 4 orders of magnitude (matching 1 -> 0.2 -> 0.02 -> 0.002)
+    expect(pickGeoGebraMajorStep(20, 1100, 72)).toBeCloseTo(1, 10);
+    expect(pickGeoGebraMajorStep(3.2, 1100, 72)).toBeCloseTo(0.2, 10);
+    expect(pickGeoGebraMajorStep(0.32, 1100, 72)).toBeCloseTo(0.02, 10);
+    expect(pickGeoGebraMajorStep(0.032, 1100, 72)).toBeCloseTo(0.002, 10);
+    expect(pickGeoGebraMajorStep(160, 1100, 72)).toBeCloseTo(10, 10);
+
+    // 2. 5-subdivision minor grid & formatted ticks at deep 0.02 zoom
+    const deepAxis = computeAdaptiveGridAxis({
+      min: -0.22,
+      max: 0.22,
+      pixelSpan: 1100,
+      tickUnit: 'decimal',
+      targetMajorPx: 72,
+    });
+    expect(deepAxis.majorStep).toBeCloseTo(0.02, 10);
+    expect(deepAxis.subdivisions).toBe(5);
+    expect(deepAxis.minorStep).toBeCloseTo(0.004, 10);
+    expect(deepAxis.majorTicks.some((t) => t.label === '0.02')).toBe(true);
+    expect(deepAxis.majorTicks.some((t) => t.label === '-0.18')).toBe(true);
+    expect(deepAxis.minorValues.length).toBeGreaterThan(60);
+    expect(deepAxis.minorOpacityFactor).toBeGreaterThan(0.5);
+
+    // 3. Viewport-adaptive explicit curve sampling across micro-zoom & far-pan windows
+    const microStrips = sampleExplicitCurveForViewport(
+      (x) => Math.sin(40 * x),
+      -0.22,
+      0.22,
+      0.28,
+      400,
+    );
+    expect(microStrips.length).toBe(1);
+    // Adaptive midpoint refinement adds extra points on steep oscillations
+    expect(microStrips[0]!.points.length / 3).toBeGreaterThan(400);
+
+    const farPanStrips = sampleExplicitCurveForViewport(
+      (x) => Math.cos(x),
+      100,
+      120,
+      12,
+      300,
+    );
+    expect(farPanStrips.length).toBe(1);
+    expect(farPanStrips[0]!.points[0]).toBeCloseTo(100, 6);
+
+    // 4. Viewport-adaptive implicit Marching Squares resampling on zoomed circle arc
+    const arcSegs = sampleImplicitSegmentsForViewport(
+      (x, y) => x * x + y * y - 1,
+      0.95,
+      1.05,
+      -0.05,
+      0.05,
+      64,
+    );
+    expect(arcSegs.length / 6).toBeGreaterThan(30);
+
+    // 5. Deep infinite GeoGebra zoom down to 1E-6 / 2E-7 / 1E-10 with E-notation labels
+    const nanoAxis = computeAdaptiveGridAxis({
+      min: -1.6e-6,
+      max: 1.8e-6,
+      pixelSpan: 1100,
+      tickUnit: 'decimal',
+      targetMajorPx: 72,
+    });
+    expect(nanoAxis.majorStep).toBeCloseTo(2e-7, 13);
+    expect(nanoAxis.subdivisions).toBe(5);
+    expect(nanoAxis.minorStep).toBeCloseTo(4e-8, 13);
+    expect(nanoAxis.majorTicks.some((t) => t.label === '2E-7')).toBe(true);
+    expect(nanoAxis.majorTicks.some((t) => t.label === '1E-6')).toBe(true);
+    expect(nanoAxis.majorTicks.some((t) => t.label === '-1.6E-6')).toBe(true);
+
+    const ultraNanoStep = pickGeoGebraMajorStep(3.2e-10, 1100, 72);
+    expect(ultraNanoStep).toBeCloseTo(2e-11, 17);
+
+    const nanoCurve = sampleExplicitCurveForViewport(
+      (x) => Math.sin(x),
+      -1.6e-6,
+      1.8e-6,
+      2.4e-6,
+      300,
+    );
+    expect(nanoCurve.length).toBe(1);
+    expect(nanoCurve[0]!.points.length / 3).toBeGreaterThanOrEqual(300);
+
+    // 6. Spatial plane formats signed equation cleanly and enables origin-piercing normal by default
+    const planeObj = createSceneObjectByKind('point-plane', 0, {
+      pointPlaneData: {
+        mode: 'plane',
+        coords: [0, 0, 0],
+        normal: [0.1, -1.4, 1.1],
+        rhs: 12,
+      },
+    });
+    const planeScene = evaluateMathScene(
+      [planeObj],
+      [],
+      createDefaultCoordinateView('cartesian-3d'),
+    );
+    expect(planeScene.items[0]!.latex).toBe('0.1x - 1.4y + 1.1z = 12');
+    expect(planeScene.items[0]!.pointPlaneResolved?.showNormal).toBe(true);
+    expect(planeScene.items[0]!.readout).toContain('距原点');
+
+    // 7. 3x3 matrix defined via Desmos Matrix Calculator automatically switches scene to 3D and computes full 3D extent
+    const mat3x3Obj = createSceneObjectByKind('matrix-transform', 0, {
+      raw: 'A = [[1.56, -1.15, 4], [0.93, 2.04, 6], [7, 9, 5]]',
+    });
+    const mat3Scene = evaluateMathScene(
+      [mat3x3Obj],
+      [],
+      createDefaultCoordinateView('cartesian-2d'),
+    );
+    expect(mat3Scene.is3d).toBe(true);
+    expect(mat3Scene.items[0]!.matrixResult?.dimension).toBe(3);
+    expect(mat3Scene.recommendedExtent).toBeGreaterThan(15);
+  });
+
+  it('persists Math Studio function favorites, supports CRUD, deep-clones objects, and avoids matrix symbol collisions on drag-drop instantiation', () => {
+    resetMathFavoritesForTest();
+
+    // 1. Starter favorites seed cleanly on first load
+    const seeded = loadMathFavorites();
+    expect(seeded.length).toBeGreaterThanOrEqual(5);
+    expect(seeded.some((f) => f.kind === 'explicit-2d')).toBe(true);
+    expect(seeded.some((f) => f.kind === 'matrix-transform')).toBe(true);
+
+    // 2. Bookmark a parameterized curve and verify signature matching + deep-clone isolation
+    const srcObj = createSceneObjectByKind('explicit-2d', 0, {
+      id: 'mo-src-sinc',
+      label: 'Sinc 采样核',
+      raw: 'a * sin(k * x) / x',
+      color: '#0ea5e9',
+    });
+    const saved = addMathFavorite({
+      object: srcObj,
+      latex: 'y = a\\frac{\\sin(kx)}{x}',
+      title: 'Sinc 采样核',
+      note: '信号处理理想低通冲激响应',
+      params: [
+        { name: 'a', value: 1.5, min: -4, max: 4, step: 0.1 },
+        { name: 'k', value: 3, min: 0.5, max: 10, step: 0.1 },
+      ],
+    });
+    expect(findMatchingMathFavorite(srcObj)?.id).toBe(saved.id);
+
+    // Mutating original object must not mutate persisted favorite snapshot
+    srcObj.raw = 'x';
+    expect(loadMathFavorites()[0]!.object.raw).toBe('a * sin(k * x) / x');
+
+    // 3. Rename & update note
+    const renamed = updateMathFavorite(saved.id, {
+      title: 'Sinc 低通核函数',
+      note: '带宽参数 k 可调',
+    });
+    expect(renamed?.title).toBe('Sinc 低通核函数');
+    expect(renamed?.note).toBe('带宽参数 k 可调');
+
+    // 4. Quick-add raw expression automatically infers kind and pretty LaTeX
+    const rawAdded = addMathFavoriteFromRaw({
+      raw: 'z = sin(x) * cos(y)',
+      title: '三维蛋托曲面',
+    });
+    expect(rawAdded.kind).toBe('surface-3d');
+    expect(doesFavoriteRequire3d(rawAdded)).toBe(true);
+    expect(rawAdded.latex).toContain('\\sin');
+
+    // 5. Drag-drop instantiation generates fresh unique IDs and resolves named matrix A -> B collision
+    const existingMatA = createSceneObjectByKind('matrix-transform', 0, {
+      id: 'mo-existing-A',
+      raw: 'A = [[1, 0], [0, 1]]',
+    });
+    const matFav = loadMathFavorites().find(
+      (f) => f.kind === 'matrix-transform',
+    )!;
+    expect(doesFavoriteRequire3d(matFav)).toBe(true);
+
+    const droppedMat = instantiateFavoriteObject(matFav, [existingMatA]);
+    expect(droppedMat.id).not.toBe(matFav.object.id);
+    expect(droppedMat.visible).toBe(true);
+    expect(droppedMat.raw.startsWith('B = [[')).toBe(true);
+
+    // Instantiating curve favorite evaluates cleanly in MathSceneEvaluator
+    const droppedCurve = instantiateFavoriteObject(renamed!, [existingMatA]);
+    const evalDropped = evaluateMathScene(
+      [droppedCurve],
+      renamed!.params ?? [],
+      createDefaultCoordinateView('cartesian-2d'),
+    );
+    expect(evalDropped.items[0]!.ok).toBe(true);
+    expect(evalDropped.items[0]!.strips?.length).toBeGreaterThan(0);
+
+    // 6. Removing favorite updates storage
+    expect(removeMathFavorite(saved.id)).toBe(true);
+    expect(loadMathFavorites().some((f) => f.id === saved.id)).toBe(false);
   });
 });

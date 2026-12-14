@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type DragEvent as ReactDragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import katex from 'katex';
 import type { Theme } from '../../app/app-storage';
 import { WorkspaceMenu } from '../../components/WorkspaceMenu';
@@ -8,12 +18,15 @@ import {
   createDefaultFormulaParams,
   MATH_DOMAIN_BY_KIND,
   MATH_DOMAIN_LIST,
+  MATH_FAVORITE_DND_MIME,
   type CalculusConfig,
+  type FormulaParameterItem,
   type Gradient3dConfig,
   type GradientOptimizerKind,
   type GraphTheoryConfig,
   type LinearAlgebraConfig,
   type MathExperimentDoc,
+  type MathFavoriteItem,
   type MathStudioMiddleTab,
   type ProbabilityConfig,
   type VectorField3dConfig,
@@ -37,17 +50,25 @@ import {
 import { PythonOutputStage } from '../engines/PythonOutputStage';
 import { ThreeMathViewport } from '../engines/ThreeMathViewport';
 import {
+  addMathFavorite,
+  addMathFavoriteFromRaw,
   createMathExperiment,
   createMathFolder,
   deleteMathExperiment,
   deleteMathFolder,
+  doesFavoriteRequire3d,
   duplicateMathExperiment,
+  findMatchingMathFavorite,
+  instantiateFavoriteObject,
+  loadMathFavorites,
   loadMathStudioVault,
   moveMathExperiment,
+  removeMathFavorite,
   renameMathFolder,
   setActiveMathExperiment,
   subscribeMathStudio,
   updateMathExperiment,
+  updateMathFavorite,
 } from '../persistence/math-studio-store';
 import { evaluateMathScene } from '../scene-graph/math-scene-evaluator';
 import {
@@ -57,6 +78,11 @@ import {
   type MathSceneObject,
   type MathViewportToolMode,
 } from '../scene-graph/math-scene-types';
+import {
+  evaluateMatrixCells,
+  parseNamedMatrixDef,
+  serializeNamedMatrixDef,
+} from '../solvers/matrix-algebra';
 import {
   solveCalculus,
   solveCltSimulation,
@@ -95,7 +121,7 @@ import { GraphTheoryInspector } from './inspectors/GraphTheoryInspector';
 import { LinearAlgebraInspector } from './inspectors/LinearAlgebraInspector';
 import { ProbabilityInspector } from './inspectors/ProbabilityInspector';
 import { VectorField3dInspector } from './inspectors/VectorField3dInspector';
-import { MathSidebar } from './MathSidebar';
+import { MathSidebar, type MathSidebarTab } from './MathSidebar';
 import './math-studio.css';
 
 export interface MathStudioWorkspaceProps {
@@ -115,14 +141,71 @@ function renderKatexHtml(tex: string): string {
   }
 }
 
+const MATH_EDITOR_WIDTH_STORAGE_KEY = 'seamind:math-editor-width:v1';
+const MATH_EDITOR_DEFAULT_WIDTH = 380;
+const MATH_EDITOR_MIN_WIDTH = 280;
+const MATH_EDITOR_FALLBACK_MAX_WIDTH = 960;
+const MATH_STAGE_MIN_WIDTH = 260;
+const MATH_SIDEBAR_EXPANDED_WIDTH = 238;
+const MATH_SIDEBAR_COLLAPSED_WIDTH = 42;
+
+function loadSavedEditorWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(MATH_EDITOR_WIDTH_STORAGE_KEY);
+    if (!raw) return MATH_EDITOR_DEFAULT_WIDTH;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return MATH_EDITOR_DEFAULT_WIDTH;
+    return Math.max(
+      MATH_EDITOR_MIN_WIDTH,
+      Math.min(MATH_EDITOR_FALLBACK_MAX_WIDTH, Math.round(parsed)),
+    );
+  } catch {
+    return MATH_EDITOR_DEFAULT_WIDTH;
+  }
+}
+
+function saveEditorWidth(width: number): void {
+  try {
+    window.localStorage.setItem(
+      MATH_EDITOR_WIDTH_STORAGE_KEY,
+      String(Math.round(width)),
+    );
+  } catch {
+    // Ignore storage quota or restricted environment errors.
+  }
+}
+
 export default function MathStudioWorkspace({
   active,
   theme,
   onNotify,
 }: MathStudioWorkspaceProps) {
   const [vault, setVault] = useState(() => loadMathStudioVault());
+  const [favorites, setFavorites] = useState<MathFavoriteItem[]>(() =>
+    loadMathFavorites(),
+  );
+  const [sidebarTab, setSidebarTab] = useState<MathSidebarTab>('experiments');
+  const [draggingFavoriteId, setDraggingFavoriteId] = useState<string | null>(
+    null,
+  );
+  const draggingFavoriteIdRef = useRef<string | null>(null);
+  const [dropTargetZone, setDropTargetZone] = useState<
+    'editor' | 'stage' | null
+  >(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [stageFullscreen, setStageFullscreen] = useState(false);
+  const [editorWidth, setEditorWidth] = useState<number>(() =>
+    loadSavedEditorWidth(),
+  );
+  const [containerWidth, setContainerWidth] = useState<number>(0);
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const latestEditorWidthRef = useRef<number>(editorWidth);
+  const splitDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+  } | null>(null);
   const [viewportToolMode, setViewportToolMode] =
     useState<MathViewportToolMode>('orbit');
   const storyCameraCaptureRef = useRef<(() => SceneCameraPose | null) | null>(
@@ -166,12 +249,148 @@ export default function MathStudioWorkspace({
     Record<string, MathPythonRunOutput>
   >({});
 
-  // Sync external updates (e.g. from Seamind Agent)
+  // Sync external updates (e.g. from Seamind Agent or detached standalone windows)
   useEffect(() => {
     return subscribeMathStudio(() => {
       setVault(loadMathStudioVault());
+      setFavorites(loadMathFavorites());
     });
   }, []);
+
+  // Track container width so the draggable middle divider always preserves stage space
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      const next = Math.round(el.clientWidth);
+      setContainerWidth((prev) => (prev === next ? prev : next));
+    };
+    syncWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncWidth);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const sidebarWidth = sidebarCollapsed
+    ? MATH_SIDEBAR_COLLAPSED_WIDTH
+    : MATH_SIDEBAR_EXPANDED_WIDTH;
+
+  const computeMaxEditorWidth = useCallback(
+    (measuredContainerWidth: number): number => {
+      if (measuredContainerWidth <= 0) return MATH_EDITOR_FALLBACK_MAX_WIDTH;
+      return Math.max(
+        MATH_EDITOR_MIN_WIDTH,
+        Math.floor(
+          measuredContainerWidth - sidebarWidth - MATH_STAGE_MIN_WIDTH,
+        ),
+      );
+    },
+    [sidebarWidth],
+  );
+
+  const dynamicMaxEditorWidth = computeMaxEditorWidth(containerWidth);
+  const effectiveEditorWidth = Math.max(
+    MATH_EDITOR_MIN_WIDTH,
+    Math.min(dynamicMaxEditorWidth, editorWidth),
+  );
+  latestEditorWidthRef.current = effectiveEditorWidth;
+
+  const handleSplitPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      splitDragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startWidth: latestEditorWidthRef.current,
+      };
+      setIsResizingSplit(true);
+    },
+    [],
+  );
+
+  const handleSplitPointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = splitDragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      const liveRootWidth = rootRef.current?.clientWidth ?? containerWidth;
+      const maxWidth = computeMaxEditorWidth(liveRootWidth);
+      const nextWidth = Math.max(
+        MATH_EDITOR_MIN_WIDTH,
+        Math.min(
+          maxWidth,
+          Math.round(drag.startWidth + (e.clientX - drag.startX)),
+        ),
+      );
+      latestEditorWidthRef.current = nextWidth;
+      setEditorWidth(nextWidth);
+    },
+    [computeMaxEditorWidth, containerWidth],
+  );
+
+  const finishSplitResize = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = splitDragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore if capture was already released.
+      }
+      splitDragRef.current = null;
+      setIsResizingSplit(false);
+      saveEditorWidth(latestEditorWidthRef.current);
+    },
+    [],
+  );
+
+  const handleSplitDoubleClick = useCallback(() => {
+    const liveRootWidth = rootRef.current?.clientWidth ?? containerWidth;
+    const maxWidth = computeMaxEditorWidth(liveRootWidth);
+    const resetWidth = Math.max(
+      MATH_EDITOR_MIN_WIDTH,
+      Math.min(maxWidth, MATH_EDITOR_DEFAULT_WIDTH),
+    );
+    latestEditorWidthRef.current = resetWidth;
+    setEditorWidth(resetWidth);
+    saveEditorWidth(resetWidth);
+  }, [computeMaxEditorWidth, containerWidth]);
+
+  const handleSplitKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLDivElement>) => {
+      const step = e.shiftKey ? 40 : 16;
+      const liveRootWidth = rootRef.current?.clientWidth ?? containerWidth;
+      const maxWidth = computeMaxEditorWidth(liveRootWidth);
+      let nextWidth: number | null = null;
+      if (e.key === 'ArrowLeft') {
+        nextWidth = Math.max(
+          MATH_EDITOR_MIN_WIDTH,
+          latestEditorWidthRef.current - step,
+        );
+      } else if (e.key === 'ArrowRight') {
+        nextWidth = Math.min(maxWidth, latestEditorWidthRef.current + step);
+      } else if (e.key === 'Home') {
+        nextWidth = MATH_EDITOR_MIN_WIDTH;
+      } else if (e.key === 'End') {
+        nextWidth = maxWidth;
+      } else if (e.key === 'Enter' || e.key === '0') {
+        nextWidth = Math.max(
+          MATH_EDITOR_MIN_WIDTH,
+          Math.min(maxWidth, MATH_EDITOR_DEFAULT_WIDTH),
+        );
+      }
+      if (nextWidth === null) return;
+      e.preventDefault();
+      latestEditorWidthRef.current = nextWidth;
+      setEditorWidth(nextWidth);
+      saveEditorWidth(nextWidth);
+    },
+    [computeMaxEditorWidth, containerWidth],
+  );
 
   // Detect local Python environment when active
   useEffect(() => {
@@ -607,35 +826,86 @@ export default function MathStudioWorkspace({
             };
           }
           if (
-            (update.role === 'matrix-col0' || update.role === 'matrix-col1') &&
-            obj.matrixData
+            update.role === 'matrix-col0' ||
+            update.role === 'matrix-col1' ||
+            update.role === 'matrix-col2'
           ) {
-            const colIdx = update.role === 'matrix-col0' ? 0 : 1;
-            const m = obj.matrixData.matrix;
-            const nextM: [
-              [number, number, number],
-              [number, number, number],
-              [number, number, number],
-            ] = [
-              [m[0][0], m[0][1], m[0][2]],
-              [m[1][0], m[1][1], m[1][2]],
-              [m[2][0], m[2][1], m[2][2]],
-            ];
-            nextM[0]![colIdx] = update.coords[0];
-            nextM[1]![colIdx] = update.coords[1];
-            if (obj.matrixData.dimension === 3) {
-              nextM[2]![colIdx] = update.coords[2];
+            const colIdx =
+              update.role === 'matrix-col0'
+                ? 0
+                : update.role === 'matrix-col1'
+                  ? 1
+                  : 2;
+            const parsedDef = parseNamedMatrixDef(obj.raw);
+            if (parsedDef) {
+              const numMat = evaluateMatrixCells(parsedDef.cells);
+              const rows = numMat.length;
+              const cols = numMat[0]?.length ?? 0;
+              if ((rows === 2 && cols === 2) || (rows === 3 && cols === 3)) {
+                const dim: 2 | 3 = rows === 3 ? 3 : 2;
+                const nextCells = parsedDef.cells.map((r) => [...r]);
+                nextCells[0]![colIdx] = String(update.coords[0]);
+                nextCells[1]![colIdx] = String(update.coords[1]);
+                if (dim === 3 && nextCells[2]) {
+                  nextCells[2]![colIdx] = String(update.coords[2]);
+                }
+                const nextM: [
+                  [number, number, number],
+                  [number, number, number],
+                  [number, number, number],
+                ] = [
+                  [
+                    Number(nextCells[0]?.[0] ?? 0) || 0,
+                    Number(nextCells[0]?.[1] ?? 0) || 0,
+                    dim === 3 ? Number(nextCells[0]?.[2] ?? 0) || 0 : 0,
+                  ],
+                  [
+                    Number(nextCells[1]?.[0] ?? 0) || 0,
+                    Number(nextCells[1]?.[1] ?? 0) || 0,
+                    dim === 3 ? Number(nextCells[1]?.[2] ?? 0) || 0 : 0,
+                  ],
+                  [
+                    dim === 3 ? Number(nextCells[2]?.[0] ?? 0) || 0 : 0,
+                    dim === 3 ? Number(nextCells[2]?.[1] ?? 0) || 0 : 0,
+                    dim === 3 ? Number(nextCells[2]?.[2] ?? 1) || 0 : 1,
+                  ],
+                ];
+                return {
+                  ...obj,
+                  raw: serializeNamedMatrixDef(parsedDef.name, nextCells),
+                  matrixData: obj.matrixData
+                    ? { ...obj.matrixData, dimension: dim, matrix: nextM, t: 1 }
+                    : undefined,
+                };
+              }
             }
-            const dim = obj.matrixData.dimension;
-            const rowsStr = nextM
-              .slice(0, dim)
-              .map((r) => `[${r.slice(0, dim).join(', ')}]`)
-              .join(', ');
-            return {
-              ...obj,
-              raw: `A = [${rowsStr}]`,
-              matrixData: { ...obj.matrixData, matrix: nextM, t: 1 },
-            };
+            if (obj.matrixData) {
+              const m = obj.matrixData.matrix;
+              const nextM: [
+                [number, number, number],
+                [number, number, number],
+                [number, number, number],
+              ] = [
+                [m[0][0], m[0][1], m[0][2]],
+                [m[1][0], m[1][1], m[1][2]],
+                [m[2][0], m[2][1], m[2][2]],
+              ];
+              nextM[0]![colIdx] = update.coords[0];
+              nextM[1]![colIdx] = update.coords[1];
+              if (obj.matrixData.dimension === 3) {
+                nextM[2]![colIdx] = update.coords[2];
+              }
+              const dim = obj.matrixData.dimension;
+              const rowsStr = nextM
+                .slice(0, dim)
+                .map((r) => `[${r.slice(0, dim).join(', ')}]`)
+                .join(', ');
+              return {
+                ...obj,
+                raw: `A = [${rowsStr}]`,
+                matrixData: { ...obj.matrixData, matrix: nextM, t: 1 },
+              };
+            }
           }
           return obj;
         });
@@ -893,11 +1163,168 @@ export default function MathStudioWorkspace({
     });
   };
 
+  const handleInsertFavorite = useCallback(
+    (favoriteId: string) => {
+      const targetFav =
+        favorites.find((f) => f.id === favoriteId) ??
+        loadMathFavorites().find((f) => f.id === favoriteId);
+      if (!targetFav) return;
+
+      mutateActiveDoc((d) => {
+        const baseObjects =
+          d.sceneObjects && d.sceneObjects.length > 0
+            ? d.sceneObjects
+            : sceneObjects;
+        const instantiated = instantiateFavoriteObject(targetFav, baseObjects);
+        const shouldReplaceSingleBlank =
+          baseObjects.length === 1 &&
+          baseObjects[0]!.kind === 'explicit-2d' &&
+          baseObjects[0]!.raw.trim().length === 0;
+        const nextObjects = shouldReplaceSingleBlank
+          ? [instantiated]
+          : [...baseObjects, instantiated];
+
+        const baseParams = d.formulaParams ?? formulaParams;
+        let nextParams = baseParams;
+        if (targetFav.params && targetFav.params.length > 0) {
+          const existingNames = new Set(baseParams.map((p) => p.name));
+          const additions = targetFav.params
+            .filter((p) => !existingNames.has(p.name))
+            .map((p) => ({ ...p }));
+          if (additions.length > 0) {
+            nextParams = [...baseParams, ...additions];
+          }
+        }
+
+        const baseView =
+          d.coordinateView ?? createDefaultCoordinateView('cartesian-2d');
+        let nextView = baseView;
+        if (
+          targetFav.kind === 'polar-2d' &&
+          baseView.space === 'cartesian-2d'
+        ) {
+          nextView = { ...baseView, space: 'polar', bend: 1, tickUnit: 'pi' };
+        } else if (
+          doesFavoriteRequire3d(targetFav) &&
+          baseView.space === 'cartesian-2d'
+        ) {
+          nextView = { ...baseView, space: 'cartesian-3d', bend: 0 };
+        }
+
+        return {
+          ...d,
+          middleTab: 'formula',
+          engineMode: 'realtime',
+          sceneObjects: nextObjects,
+          formulaParams: nextParams,
+          coordinateView: nextView,
+        };
+      });
+
+      onNotify?.(`已载入收藏「${targetFav.title}」并实时可视化与计算`);
+    },
+    [favorites, formulaParams, mutateActiveDoc, onNotify, sceneObjects],
+  );
+
+  const handleToggleFavoriteObject = useCallback(
+    (
+      obj: MathSceneObject,
+      latex: string,
+      referencedParams: FormulaParameterItem[],
+    ) => {
+      const existing = findMatchingMathFavorite(obj, favorites);
+      if (existing) {
+        removeMathFavorite(existing.id);
+        onNotify?.(`已从收藏库移除「${existing.title}」`);
+        return;
+      }
+      const saved = addMathFavorite({
+        object: obj,
+        latex,
+        params: referencedParams,
+      });
+      onNotify?.(`已收藏「${saved.title}」，可从左侧收藏栏随时拖入计算`);
+    },
+    [favorites, onNotify],
+  );
+
+  const handleOpenFavoritesPanel = useCallback(() => {
+    setSidebarCollapsed(false);
+    setSidebarTab('favorites');
+  }, []);
+
+  const handleFavoriteDragStart = useCallback((favoriteId: string) => {
+    draggingFavoriteIdRef.current = favoriteId;
+    setDraggingFavoriteId(favoriteId);
+  }, []);
+
+  const handleFavoriteDragEnd = useCallback(() => {
+    draggingFavoriteIdRef.current = null;
+    setDraggingFavoriteId(null);
+    setDropTargetZone(null);
+  }, []);
+
+  const isFavoriteDragEvent = useCallback((e: ReactDragEvent): boolean => {
+    if (draggingFavoriteIdRef.current) return true;
+    return Array.from(e.dataTransfer.types).includes(MATH_FAVORITE_DND_MIME);
+  }, []);
+
+  const handleFavoriteZoneDragOver = useCallback(
+    (zone: 'editor' | 'stage', e: ReactDragEvent) => {
+      if (!isFavoriteDragEvent(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      setDropTargetZone((curr) => (curr === zone ? curr : zone));
+    },
+    [isFavoriteDragEvent],
+  );
+
+  const handleFavoriteZoneDragLeave = useCallback(
+    (zone: 'editor' | 'stage', e: ReactDragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+        setDropTargetZone((curr) => (curr === zone ? null : curr));
+      }
+    },
+    [],
+  );
+
+  const handleFavoriteZoneDrop = useCallback(
+    (e: ReactDragEvent) => {
+      if (!isFavoriteDragEvent(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const favId =
+        e.dataTransfer.getData(MATH_FAVORITE_DND_MIME) ||
+        draggingFavoriteIdRef.current;
+      draggingFavoriteIdRef.current = null;
+      setDraggingFavoriteId(null);
+      setDropTargetZone(null);
+      if (favId) {
+        handleInsertFavorite(favId);
+      }
+    },
+    [handleInsertFavorite, isFavoriteDragEvent],
+  );
+
+  const draggingFavorite = useMemo(
+    () =>
+      draggingFavoriteId
+        ? (favorites.find((f) => f.id === draggingFavoriteId) ?? null)
+        : null,
+    [draggingFavoriteId, favorites],
+  );
+
   const activeDomainMeta = MATH_DOMAIN_BY_KIND[activeDoc.domain];
+
+  const rootStyle = {
+    '--ms-editor-width': `${effectiveEditorWidth}px`,
+  } as CSSProperties;
 
   return (
     <div
-      className={`math-studio-root${sidebarCollapsed ? ' is-sidebar-collapsed' : ''}${stageFullscreen ? ' is-stage-fullscreen' : ''}`}
+      ref={rootRef}
+      style={rootStyle}
+      className={`math-studio-root${sidebarCollapsed ? ' is-sidebar-collapsed' : ''}${stageFullscreen ? ' is-stage-fullscreen' : ''}${isResizingSplit ? ' is-resizing' : ''}${draggingFavoriteId ? ' is-dragging-favorite' : ''}`}
       data-theme={theme}
     >
       {/* 1. Far-left Knowledge-Style Independent File Partition Sidebar */}
@@ -905,9 +1332,13 @@ export default function MathStudioWorkspace({
         active={active}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+        sidebarTab={sidebarTab}
+        onChangeSidebarTab={setSidebarTab}
         folders={vault.folders}
         experiments={vault.experiments}
         activeExperimentId={activeDoc.id}
+        favorites={favorites}
+        draggingFavoriteId={draggingFavoriteId}
         onSelectExperiment={(id) => setActiveMathExperiment(id)}
         onCreateExperiment={({ domain, folderId, middleTab, title }) => {
           const meta = MATH_DOMAIN_BY_KIND[domain];
@@ -931,13 +1362,34 @@ export default function MathStudioWorkspace({
         onCreateFolder={(name) => createMathFolder(name)}
         onRenameFolder={(id, name) => renameMathFolder(id, name)}
         onDeleteFolder={(id) => deleteMathFolder(id)}
+        onFavoriteDragStart={handleFavoriteDragStart}
+        onFavoriteDragEnd={handleFavoriteDragEnd}
+        onInsertFavorite={handleInsertFavorite}
+        onCreateFavoriteFromRaw={(input) => {
+          const saved = addMathFavoriteFromRaw(input);
+          onNotify?.(`已收藏「${saved.title}」`);
+        }}
+        onUpdateFavorite={(favId, patch) => {
+          if (updateMathFavorite(favId, patch)) {
+            onNotify?.('已更新收藏信息');
+          }
+        }}
+        onRemoveFavorite={(favId) => {
+          if (removeMathFavorite(favId)) {
+            onNotify?.('已从收藏库移除');
+          }
+        }}
       />
 
       {/* 2. Middle Column: Tightened 3-Tab Parallel Console (Lab | Formula Studio | Python) */}
       {!stageFullscreen && (
         <section
-          className="math-studio-editor-pane"
+          className={`math-studio-editor-pane${draggingFavoriteId ? ' is-fav-drop-ready' : ''}${dropTargetZone === 'editor' ? ' is-fav-drop-over' : ''}`}
           aria-label="Math 工坊操控台"
+          onDragEnter={(e) => handleFavoriteZoneDragOver('editor', e)}
+          onDragOver={(e) => handleFavoriteZoneDragOver('editor', e)}
+          onDragLeave={(e) => handleFavoriteZoneDragLeave('editor', e)}
+          onDrop={handleFavoriteZoneDrop}
         >
           {/* Row 1: Single-line Title + Compact Discipline Menu */}
           <div className="math-editor-topbar">
@@ -1078,6 +1530,9 @@ export default function MathStudioWorkspace({
               view={coordinateView}
               params={formulaParams}
               evaluatedScene={evaluatedObjectScene}
+              favorites={favorites}
+              onToggleFavorite={handleToggleFavoriteObject}
+              onOpenFavoritesPanel={handleOpenFavoritesPanel}
               onChangeObjects={(next) =>
                 mutateActiveDoc((d) => ({ ...d, sceneObjects: next }))
               }
@@ -1257,14 +1712,56 @@ export default function MathStudioWorkspace({
               )}
             </div>
           )}
+          {dropTargetZone === 'editor' && (
+            <div className="math-fav-drop-overlay" aria-hidden="true">
+              <div className="math-fav-drop-badge">
+                <strong>
+                  松开载入「{draggingFavorite?.title ?? '收藏函数'}」
+                </strong>
+                <span>添加至公式列表并实时计算与可视化</span>
+              </div>
+            </div>
+          )}
+
+          <div
+            className="math-split-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整中栏操控台与可视化舞台宽度"
+            aria-valuemin={MATH_EDITOR_MIN_WIDTH}
+            aria-valuemax={dynamicMaxEditorWidth}
+            aria-valuenow={effectiveEditorWidth}
+            tabIndex={0}
+            title="左右拖动调整宽度 · 双击恢复默认"
+            onPointerDown={handleSplitPointerDown}
+            onPointerMove={handleSplitPointerMove}
+            onPointerUp={finishSplitResize}
+            onPointerCancel={finishSplitResize}
+            onDoubleClick={handleSplitDoubleClick}
+            onKeyDown={handleSplitKeyDown}
+          />
         </section>
       )}
 
       {/* 3. Right: Unified Explorable Multi-Engine Visualization Stage */}
       <section
-        className="math-studio-stage-pane"
+        className={`math-studio-stage-pane${draggingFavoriteId ? ' is-fav-drop-ready' : ''}${dropTargetZone === 'stage' ? ' is-fav-drop-over' : ''}`}
         aria-label="可视化引擎调度舞台"
+        onDragEnter={(e) => handleFavoriteZoneDragOver('stage', e)}
+        onDragOver={(e) => handleFavoriteZoneDragOver('stage', e)}
+        onDragLeave={(e) => handleFavoriteZoneDragLeave('stage', e)}
+        onDrop={handleFavoriteZoneDrop}
       >
+        {dropTargetZone === 'stage' && (
+          <div className="math-fav-drop-overlay is-stage" aria-hidden="true">
+            <div className="math-fav-drop-badge">
+              <strong>
+                松开放入画布 · {draggingFavorite?.title ?? '收藏函数'}
+              </strong>
+              <span>自动适配坐标系并立即展开可视化与计算</span>
+            </div>
+          </div>
+        )}
         <button
           type="button"
           className="math-stage-fullscreen-btn"

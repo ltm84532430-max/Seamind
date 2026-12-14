@@ -10,6 +10,7 @@ export type VmAstNode =
   | { kind: 'num'; value: number }
   | { kind: 'var'; index: number; name: string }
   | { kind: 'neg'; arg: VmAstNode }
+  | { kind: 'postfix'; op: '!' | '%' | '°'; arg: VmAstNode }
   | {
       kind: 'bin';
       op: '+' | '-' | '*' | '/' | '^';
@@ -53,6 +54,118 @@ const enum OpCode {
   POW2_FN = 32,
   MIN_N = 33,
   MAX_N = 34,
+  FACT = 35,
+  PERCENT = 36,
+  DEG2RAD = 37,
+  NTHROOT = 38,
+  NPR = 39,
+  NCR = 40,
+  MEAN_N = 41,
+  STDEV_N = 42,
+  STDEVP_N = 43,
+}
+
+const DEG_TO_RAD = Math.PI / 180;
+
+const LANCZOS_P = [
+  676.5203681218851, -1259.1392167224028, 771.3234287776531, -176.6150291621406,
+  12.507343278686905, -0.13857109526572012, 9.984369578019572e-6,
+  1.5056327351493116e-7,
+];
+
+function gammaFn(z: number): number {
+  if (!Number.isFinite(z)) return NaN;
+  if (z < 0.5) {
+    const s = Math.sin(Math.PI * z);
+    if (Math.abs(s) < 1e-15) return NaN;
+    return Math.PI / (s * gammaFn(1 - z));
+  }
+  const zm = z - 1;
+  let x = 0.9999999999998099;
+  for (let i = 0; i < LANCZOS_P.length; i += 1) {
+    x += LANCZOS_P[i]! / (zm + i + 1);
+  }
+  const t = zm + LANCZOS_P.length - 0.5;
+  return Math.sqrt(2 * Math.PI) * Math.pow(t, zm + 0.5) * Math.exp(-t) * x;
+}
+
+function evalFactorial(x: number): number {
+  if (!Number.isFinite(x)) return NaN;
+  if (x >= 0 && x <= 170 && Math.abs(x - Math.round(x)) < 1e-12) {
+    const n = Math.round(x);
+    let acc = 1;
+    for (let i = 2; i <= n; i += 1) acc *= i;
+    return acc;
+  }
+  if (x < 0 && Math.abs(x - Math.round(x)) < 1e-12) return NaN;
+  return gammaFn(x + 1);
+}
+
+function evalNthRoot(n: number, x: number): number {
+  if (!Number.isFinite(n) || !Number.isFinite(x) || n === 0) return NaN;
+  if (x < 0) {
+    const rounded = Math.round(n);
+    if (Math.abs(n - rounded) < 1e-9 && Math.abs(rounded) % 2 === 1) {
+      return -Math.pow(-x, 1 / rounded);
+    }
+    return NaN;
+  }
+  return Math.pow(x, 1 / n);
+}
+
+function evalNPr(n: number, r: number): number {
+  if (!Number.isFinite(n) || !Number.isFinite(r) || r < 0 || n < 0 || r > n) {
+    return NaN;
+  }
+  if (
+    Math.abs(n - Math.round(n)) < 1e-12 &&
+    Math.abs(r - Math.round(r)) < 1e-12
+  ) {
+    const ni = Math.round(n);
+    const ri = Math.round(r);
+    let acc = 1;
+    for (let i = 0; i < ri; i += 1) acc *= ni - i;
+    return acc;
+  }
+  return evalFactorial(n) / evalFactorial(n - r);
+}
+
+function evalNCr(n: number, r: number): number {
+  if (!Number.isFinite(n) || !Number.isFinite(r) || r < 0 || n < 0 || r > n) {
+    return NaN;
+  }
+  if (
+    Math.abs(n - Math.round(n)) < 1e-12 &&
+    Math.abs(r - Math.round(r)) < 1e-12
+  ) {
+    const ni = Math.round(n);
+    const ri = Math.min(Math.round(r), ni - Math.round(r));
+    let acc = 1;
+    for (let i = 1; i <= ri; i += 1) {
+      acc = (acc * (ni - ri + i)) / i;
+    }
+    return Math.round(acc);
+  }
+  return evalFactorial(n) / (evalFactorial(r) * evalFactorial(n - r));
+}
+
+function evalStats(
+  values: readonly number[],
+  kind: 'mean' | 'stdev' | 'stdevp',
+): number {
+  const n = values.length;
+  if (n === 0) return NaN;
+  let sum = 0;
+  for (let i = 0; i < n; i += 1) sum += values[i]!;
+  const mean = sum / n;
+  if (kind === 'mean') return mean;
+  if (kind === 'stdev' && n < 2) return NaN;
+  let sq = 0;
+  for (let i = 0; i < n; i += 1) {
+    const d = values[i]! - mean;
+    sq += d * d;
+  }
+  return Math.sqrt(sq / (kind === 'stdev' ? n - 1 : n));
 }
 
 const UNARY_OPCODE_MAP: Record<string, OpCode> = {
@@ -93,12 +206,19 @@ const SUPPORTED_FUNCS = new Set([
   'pow',
   'min',
   'max',
+  'nthroot',
+  'npr',
+  'ncr',
+  'mean',
+  'stdev',
+  'stdevp',
 ]);
 
 type Tok =
   | { type: 'num'; value: number }
   | { type: 'id'; value: string }
   | { type: 'op'; value: string }
+  | { type: 'postfix'; value: '!' | '%' | '°' }
   | { type: 'lparen' }
   | { type: 'rparen' }
   | { type: 'comma' };
@@ -161,6 +281,11 @@ function tokenize(input: string): Tok[] {
       i += 1;
       continue;
     }
+    if (ch === '!' || ch === '%' || ch === '°') {
+      raw.push({ type: 'postfix', value: ch });
+      i += 1;
+      continue;
+    }
     if (ch === '(') {
       raw.push({ type: 'lparen' });
       i += 1;
@@ -187,6 +312,7 @@ function tokenize(input: string): Tok[] {
       const prevIsValue =
         prev.type === 'num' ||
         prev.type === 'rparen' ||
+        prev.type === 'postfix' ||
         (prev.type === 'id' && !SUPPORTED_FUNCS.has(prev.value));
       const curStartsFactor =
         cur.type === 'id' || cur.type === 'lparen' || cur.type === 'num';
@@ -263,6 +389,19 @@ function foldConstants(node: VmAstNode): VmAstNode {
         ? { kind: 'num', value: -arg.value }
         : { kind: 'neg', arg };
     }
+    case 'postfix': {
+      const arg = foldConstants(node.arg);
+      if (arg.kind === 'num') {
+        const v =
+          node.op === '!'
+            ? evalFactorial(arg.value)
+            : node.op === '%'
+              ? arg.value * 0.01
+              : arg.value * DEG_TO_RAD;
+        if (Number.isFinite(v)) return { kind: 'num', value: v };
+      }
+      return { kind: 'postfix', op: node.op, arg };
+    }
     case 'bin': {
       const left = foldConstants(node.left);
       const right = foldConstants(node.right);
@@ -296,6 +435,17 @@ function foldConstants(node: VmAstNode): VmAstNode {
           v = Math.min(...nums);
         } else if (node.fn === 'max' && nums.length > 0) {
           v = Math.max(...nums);
+        } else if (node.fn === 'nthroot' && nums.length === 2) {
+          v = evalNthRoot(nums[0]!, nums[1]!);
+        } else if (node.fn === 'npr' && nums.length === 2) {
+          v = evalNPr(nums[0]!, nums[1]!);
+        } else if (node.fn === 'ncr' && nums.length === 2) {
+          v = evalNCr(nums[0]!, nums[1]!);
+        } else if (
+          (node.fn === 'mean' || node.fn === 'stdev' || node.fn === 'stdevp') &&
+          nums.length > 0
+        ) {
+          v = evalStats(nums, node.fn);
         }
         if (Number.isFinite(v)) return { kind: 'num', value: v };
       }
@@ -364,7 +514,7 @@ export function compileToBytecode(
   };
 
   const parsePower = (): VmAstNode => {
-    const left = parsePrimary();
+    const left = parsePostfix();
     if (
       peek()?.type === 'op' &&
       (peek() as { type: 'op'; value: string }).value === '^'
@@ -373,6 +523,16 @@ export function compileToBytecode(
       return { kind: 'bin', op: '^', left, right: parseUnary() };
     }
     return left;
+  };
+
+  const parsePostfix = (): VmAstNode => {
+    let node = parsePrimary();
+    while (peek()?.type === 'postfix') {
+      const op = (consume() as { type: 'postfix'; value: '!' | '%' | '°' })
+        .value;
+      node = { kind: 'postfix', op, arg: node };
+    }
+    return node;
   };
 
   const parsePrimary = (): VmAstNode => {
@@ -458,6 +618,17 @@ export function compileToBytecode(
         ops.push(OpCode.NEG);
         operands.push(0);
         return;
+      case 'postfix':
+        emit(node.arg);
+        ops.push(
+          node.op === '!'
+            ? OpCode.FACT
+            : node.op === '%'
+              ? OpCode.PERCENT
+              : OpCode.DEG2RAD,
+        );
+        operands.push(0);
+        return;
       case 'bin':
         emit(node.left);
         emit(node.right);
@@ -490,6 +661,24 @@ export function compileToBytecode(
           operands.push(node.args.length);
         } else if (node.fn === 'max') {
           ops.push(OpCode.MAX_N);
+          operands.push(node.args.length);
+        } else if (node.fn === 'nthroot') {
+          ops.push(OpCode.NTHROOT);
+          operands.push(0);
+        } else if (node.fn === 'npr') {
+          ops.push(OpCode.NPR);
+          operands.push(0);
+        } else if (node.fn === 'ncr') {
+          ops.push(OpCode.NCR);
+          operands.push(0);
+        } else if (node.fn === 'mean') {
+          ops.push(OpCode.MEAN_N);
+          operands.push(node.args.length);
+        } else if (node.fn === 'stdev') {
+          ops.push(OpCode.STDEV_N);
+          operands.push(node.args.length);
+        } else if (node.fn === 'stdevp') {
+          ops.push(OpCode.STDEVP_N);
           operands.push(node.args.length);
         }
         return;
@@ -650,6 +839,50 @@ export function runBytecodeFast(
           if (v > m) m = v;
         }
         st[sp++] = m;
+        break;
+      }
+      case OpCode.FACT:
+        st[sp - 1] = evalFactorial(st[sp - 1]!);
+        break;
+      case OpCode.PERCENT:
+        st[sp - 1] = st[sp - 1]! * 0.01;
+        break;
+      case OpCode.DEG2RAD:
+        st[sp - 1] = st[sp - 1]! * DEG_TO_RAD;
+        break;
+      case OpCode.NTHROOT: {
+        const xVal = st[--sp]!;
+        const nVal = st[sp - 1]!;
+        st[sp - 1] = evalNthRoot(nVal, xVal);
+        break;
+      }
+      case OpCode.NPR: {
+        const rVal = st[--sp]!;
+        const nVal = st[sp - 1]!;
+        st[sp - 1] = evalNPr(nVal, rVal);
+        break;
+      }
+      case OpCode.NCR: {
+        const rVal = st[--sp]!;
+        const nVal = st[sp - 1]!;
+        st[sp - 1] = evalNCr(nVal, rVal);
+        break;
+      }
+      case OpCode.MEAN_N:
+      case OpCode.STDEV_N:
+      case OpCode.STDEVP_N: {
+        const argc = operands[pc]!;
+        const vals: number[] = new Array(argc);
+        for (let k = argc - 1; k >= 0; k -= 1) {
+          vals[k] = st[--sp]!;
+        }
+        const kind =
+          op === OpCode.MEAN_N
+            ? 'mean'
+            : op === OpCode.STDEV_N
+              ? 'stdev'
+              : 'stdevp';
+        st[sp++] = evalStats(vals, kind);
         break;
       }
     }

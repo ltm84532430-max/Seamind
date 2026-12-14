@@ -5,6 +5,8 @@ export interface HudAxisTick {
   label: string;
   worldPos: THREE.Vector3;
   kind: 'tick' | 'axis';
+  /** Optional screen-space placement role for zoom-invariant GeoGebra tick alignment */
+  axisRole?: 'x' | 'y' | 'origin' | 'z';
 }
 
 export interface HudVertexAnchor {

@@ -607,9 +607,9 @@ function buildMatrixProcessScene(
       new THREE.LineSegments(
         minorGeo,
         new THREE.LineBasicMaterial({
-          color: dark ? 0x1e293b : 0xe2e8f0,
+          color: dark ? 0xd8e0e8 : 0xe2e8f0,
           transparent: true,
-          opacity: dark ? 0.35 : 0.65,
+          opacity: dark ? 0.14 : 0.65,
         }),
       ),
     );
@@ -624,9 +624,9 @@ function buildMatrixProcessScene(
       new THREE.LineSegments(
         refGeo,
         new THREE.LineBasicMaterial({
-          color: dark ? 0x334155 : 0xcbd5e1,
+          color: dark ? 0xe2e8f0 : 0xcbd5e1,
           transparent: true,
-          opacity: dark ? 0.48 : 0.72,
+          opacity: dark ? 0.24 : 0.72,
         }),
       ),
     );
@@ -641,9 +641,9 @@ function buildMatrixProcessScene(
       new THREE.LineSegments(
         axGeo,
         new THREE.LineBasicMaterial({
-          color: dark ? 0x64748b : 0x94a3b8,
+          color: dark ? 0xf8fafc : 0x64748b,
           transparent: true,
-          opacity: dark ? 0.72 : 0.88,
+          opacity: dark ? 0.88 : 0.88,
         }),
       ),
     );
@@ -668,7 +668,7 @@ function buildMatrixProcessScene(
     root,
     identity,
     is2d,
-    dark ? 0x64748b : 0x94a3b8,
+    dark ? 0xe2e8f0 : 0x64748b,
     true,
     0.48,
     scaleFactor,
@@ -1078,8 +1078,8 @@ function buildGauss3dScene(
   const grid = new THREE.GridHelper(
     extent * 2,
     10,
-    dark ? 0x334155 : 0x94a3b8,
-    dark ? 0x1e293b : 0xe2e8f0,
+    dark ? 0xcbd5e1 : 0x94a3b8,
+    dark ? 0x64748b : 0xe2e8f0,
   );
   grid.position.y = -extent * 0.8;
   root.add(grid);
@@ -1227,9 +1227,9 @@ function buildLinearAlgebraScene(
     new THREE.LineSegments(
       refGeo,
       new THREE.LineBasicMaterial({
-        color: dark ? 0x334155 : 0xcbd5e1,
+        color: dark ? 0xe2e8f0 : 0xcbd5e1,
         transparent: true,
-        opacity: dark ? 0.35 : 0.6,
+        opacity: dark ? 0.22 : 0.6,
       }),
     ),
   );
@@ -1243,9 +1243,9 @@ function buildLinearAlgebraScene(
       new THREE.LineSegments(
         axGeo,
         new THREE.LineBasicMaterial({
-          color: dark ? 0x64748b : 0x94a3b8,
+          color: dark ? 0xf8fafc : 0x64748b,
           transparent: true,
-          opacity: dark ? 0.65 : 0.85,
+          opacity: dark ? 0.88 : 0.85,
         }),
       ),
     );
@@ -1680,8 +1680,8 @@ function buildGradient3dScene(
   const gridHelper = new THREE.GridHelper(
     6,
     12,
-    dark ? 0x475569 : 0x94a3b8,
-    dark ? 0x1e293b : 0xe2e8f0,
+    dark ? 0xcbd5e1 : 0x94a3b8,
+    dark ? 0x64748b : 0xe2e8f0,
   );
   gridHelper.position.y = floorY;
   root.add(gridHelper);
@@ -1927,8 +1927,8 @@ function buildVectorField3dScene(
   const grid = new THREE.GridHelper(
     5,
     10,
-    dark ? 0x334155 : 0x94a3b8,
-    dark ? 0x1e293b : 0xe2e8f0,
+    dark ? 0xcbd5e1 : 0x94a3b8,
+    dark ? 0x64748b : 0xe2e8f0,
   );
   grid.position.y = -2.3;
   root.add(grid);
@@ -2029,8 +2029,8 @@ function buildParametric3dScene(
   const grid = new THREE.GridHelper(
     6,
     12,
-    dark ? 0x334155 : 0x94a3b8,
-    dark ? 0x1e293b : 0xe2e8f0,
+    dark ? 0xcbd5e1 : 0x94a3b8,
+    dark ? 0x64748b : 0xe2e8f0,
   );
   grid.position.y = -2.0;
   root.add(grid);

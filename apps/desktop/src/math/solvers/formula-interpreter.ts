@@ -133,6 +133,11 @@ const RESERVED_IDENTIFIERS = new Set([
   'lim',
   'grad',
   'det',
+  'rref',
+  'trace',
+  'tr',
+  'inv',
+  'transpose',
   'sin',
   'cos',
   'tan',
@@ -150,6 +155,13 @@ const RESERVED_IDENTIFIERS = new Set([
   'log2',
   'sqrt',
   'cbrt',
+  'nthroot',
+  'npr',
+  'ncr',
+  'mean',
+  'stdev',
+  'stdevp',
+  'ans',
   'abs',
   'floor',
   'ceil',
@@ -173,9 +185,16 @@ const RESERVED_IDENTIFIERS = new Set([
  * of formula strings, ignoring coordinate variables, built-in functions, and bound indices.
  */
 export function extractFreeParameters(rawList: readonly string[]): string[] {
+  const definedMatrixNames = new Set<string>();
+  for (const raw of rawList) {
+    const m = raw.trim().match(/^([A-H])\s*=\s*\[\s*\[/);
+    if (m) definedMatrixNames.add(m[1]!);
+  }
+
   const found = new Set<string>();
   for (const raw of rawList) {
     if (!raw.trim()) continue;
+    if (/^[A-H]\s*=\s*\[\s*\[/.test(raw.trim())) continue;
     const dsl = normalizeLatexToDsl(raw);
     // Skip probability shorthand & matrix LHS names
     if (
@@ -185,7 +204,8 @@ export function extractFreeParameters(rawList: readonly string[]): string[] {
     }
     const stripped = dsl
       .replace(/^[A-Za-z]\s*(?:\([^)]*\))?\s*=\s*/, '')
-      .replace(/\b(?:int|lim|grad|det)\b/gi, '');
+      .replace(/\^\s*T\b/g, '')
+      .replace(/\b(?:int|lim|grad|det|rref|trace|inv|transpose)\b/gi, '');
 
     // Detect bound summation index like sum(k=1..10, ...)
     const boundVars = new Set<string>();
@@ -194,6 +214,14 @@ export function extractFreeParameters(rawList: readonly string[]): string[] {
 
     const ids = stripped.match(/\b[a-zA-Z][a-zA-Z0-9_]*\b/g) ?? [];
     for (const id of ids) {
+      if (definedMatrixNames.has(id)) continue;
+      if (
+        definedMatrixNames.size > 0 &&
+        /^[A-H]+$/.test(id) &&
+        Array.from(id).every((ch) => definedMatrixNames.has(ch))
+      ) {
+        continue;
+      }
       const low = id.toLowerCase();
       if (boundVars.has(low)) continue;
       if (low === 'n' || low === 'b') {
@@ -234,7 +262,11 @@ export function normalizeLatexToDsl(raw: string): string {
     .replace(/\\exp/g, 'exp')
     .replace(/\\ln/g, 'ln')
     .replace(/\\log/g, 'log')
+    .replace(/\\sqrt\[([^\]]+)\]\{([^{}]+)\}/g, 'nthroot($1, $2)')
     .replace(/\\sqrt\{([^{}]+)\}/g, 'sqrt($1)')
+    .replace(/\\div/g, '/')
+    .replace(/÷/g, '/')
+    .replace(/\\%/g, '%')
     .replace(/\\to/g, '->')
     .replace(/→/g, '->')
     .replace(/−/g, '-')

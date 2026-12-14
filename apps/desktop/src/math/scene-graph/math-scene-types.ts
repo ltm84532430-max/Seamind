@@ -88,6 +88,8 @@ export interface MathPointPlaneData {
   coords: [number, number, number];
   normal: [number, number, number];
   rhs: number;
+  /** Draw origin-to-plane piercing normal vector & foot marker (default true) */
+  showNormal?: boolean;
 }
 
 export interface MathOdeObjectData {

@@ -196,8 +196,20 @@ export function ObjectInspectorDrawer({
               onChange={(v) => patchStyle({ opacity: v })}
             />
           </div>
-          <div className="math-obj-field">
-            <span>路径生长</span>
+          <div
+            className="math-obj-field"
+            title={
+              obj.kind === 'point-plane' && obj.pointPlaneData?.mode === 'plane'
+                ? '1.00 表示无限延展平面；调小于 1 即显现有限边界并随数值缩放'
+                : '控制曲线/路径渐进生长比例'
+            }
+          >
+            <span>
+              {obj.kind === 'point-plane' &&
+              obj.pointPlaneData?.mode === 'plane'
+                ? '路径生长 (1=无限)'
+                : '路径生长'}
+            </span>
             <ScrubNumber
               value={obj.revealProgress ?? 1}
               min={0.05}
@@ -696,8 +708,8 @@ export function ObjectInspectorDrawer({
                 <span>常数 d</span>
                 <ScrubNumber
                   value={obj.pointPlaneData.rhs}
-                  min={-12}
-                  max={12}
+                  min={-24}
+                  max={24}
                   step={0.1}
                   precision={2}
                   onChange={(v) =>
@@ -706,6 +718,22 @@ export function ObjectInspectorDrawer({
                     })
                   }
                 />
+              </div>
+              <div className="math-obj-toggle-row">
+                <button
+                  type="button"
+                  className={`math-obj-toggle-pill${obj.pointPlaneData.showNormal !== false ? ' is-active' : ''}`}
+                  onClick={() =>
+                    onPatch({
+                      pointPlaneData: {
+                        ...obj.pointPlaneData!,
+                        showNormal: obj.pointPlaneData!.showNormal === false,
+                      },
+                    })
+                  }
+                >
+                  原点贯穿法向量 n
+                </button>
               </div>
             </div>
           )}

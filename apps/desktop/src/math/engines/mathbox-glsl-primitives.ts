@@ -188,21 +188,41 @@ export function createMathHairlineMaterial(options: {
         vec3 wCurr = applyMathCoordBend(position, uPolarDomain);
         vec3 wNext = applyMathCoordBend(aNext, uPolarDomain);
 
-        // MathBox LINE_PROXIMITY asymptote knockout
+        // MathBox LINE_PROXIMITY asymptote knockout (precision hardened for deep GeoGebra zoom)
         float l1 = length(wCurr - wPrev);
         float l2 = length(wNext - wCurr);
         float maxL = max(l1, l2);
-        float minL = max(1e-5, min(l1, l2));
-        vProximityClip = (l1 > 1e-5 && l2 > 1e-5 && (maxL / minL) > uProximity) ? 1.0 : 0.0;
+        float minL = max(1e-7, min(l1, l2));
+        vProximityClip = (l1 > 1e-7 && l2 > 1e-7 && (maxL / minL) > uProximity) ? 1.0 : 0.0;
 
         vec4 cPrev = projectionMatrix * modelViewMatrix * vec4(wPrev, 1.0);
         vec4 cCurr = projectionMatrix * modelViewMatrix * vec4(wCurr, 1.0);
         vec4 cNext = projectionMatrix * modelViewMatrix * vec4(wNext, 1.0);
 
+        // Clip-space near-plane guard: eliminates foreground wedge explosion at grazing 3D angles
+        float nearEps = 1e-4;
+        if (cCurr.w <= nearEps && cPrev.w <= nearEps && cNext.w <= nearEps) {
+          gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+          return;
+        }
+        if (cCurr.w < nearEps) {
+          vec4 anchor = cNext.w > cPrev.w ? cNext : cPrev;
+          float tClip = clamp((anchor.w - nearEps) / max(1e-6, anchor.w - cCurr.w), 0.0, 1.0);
+          cCurr = mix(anchor, cCurr, tClip);
+        }
+        if (cPrev.w < nearEps) {
+          float tClip = clamp((cCurr.w - nearEps) / max(1e-6, cCurr.w - cPrev.w), 0.0, 1.0);
+          cPrev = mix(cCurr, cPrev, tClip);
+        }
+        if (cNext.w < nearEps) {
+          float tClip = clamp((cCurr.w - nearEps) / max(1e-6, cCurr.w - cNext.w), 0.0, 1.0);
+          cNext = mix(cCurr, cNext, tClip);
+        }
+
         vec2 aspect = vec2(uResolution.x / max(1.0, uResolution.y), 1.0);
-        vec2 sPrev = (cPrev.xy / max(0.0001, abs(cPrev.w))) * aspect;
-        vec2 sCurr = (cCurr.xy / max(0.0001, abs(cCurr.w))) * aspect;
-        vec2 sNext = (cNext.xy / max(0.0001, abs(cNext.w))) * aspect;
+        vec2 sPrev = (cPrev.xy / max(nearEps, cPrev.w)) * aspect;
+        vec2 sCurr = (cCurr.xy / max(nearEps, cCurr.w)) * aspect;
+        vec2 sNext = (cNext.xy / max(nearEps, cNext.w)) * aspect;
 
         vec2 dir1 = sCurr - sPrev;
         vec2 dir2 = sNext - sCurr;
@@ -472,6 +492,8 @@ export function createMathAdaptiveArrow(options: {
   coordSpace: MathCoordSpace;
   coordBend: number;
   resolution: THREE.Vector2;
+  /** Optional target screen-space arrowhead length in CSS pixels (default 11px) */
+  arrowTargetPx?: number;
 }): THREE.Group {
   const group = new THREE.Group();
   const [ox, oy, oz] = options.origin;
@@ -480,21 +502,11 @@ export function createMathAdaptiveArrow(options: {
   const dy = ty - oy;
   const dz = tz - oz;
   const len = Math.hypot(dx, dy, dz);
-  if (len < 1e-4) return group;
+  if (len < 1e-12) return group;
 
-  // MathBox arrow.position.js cubic shrink formula for tiny vectors
-  const idealHead = Math.max(0.06, options.viewExtent * 0.028);
-  const mini = Math.max(0, Math.min(1, 1 - (len / idealHead) * 0.333));
-  const headLen = Math.min(len * 0.28, idealHead * (1 - mini * mini * mini));
-  const headRadius = Math.max(0.012, headLen * 0.24);
-  const shaftFrac = Math.max(0.02, (len - headLen * 0.85) / len);
-
-  const shaftEndX = ox + dx * shaftFrac;
-  const shaftEndY = oy + dy * shaftFrac;
-  const shaftEndZ = oz + dz * shaftFrac;
-
+  // Draw shaft cleanly all the way to tip so dynamically-scaled arrowheads never leave a gap
   const shaftGeo = buildHairlineRibbonGeometry(
-    new Float32Array([ox, oy, oz, shaftEndX, shaftEndY, shaftEndZ]),
+    new Float32Array([ox, oy, oz, tx, ty, tz]),
   );
   const shaftMat = createMathHairlineMaterial({
     color: options.color,
@@ -507,35 +519,124 @@ export function createMathAdaptiveArrow(options: {
     resolution: options.resolution,
     proximity: 1e6,
   });
+  if (!options.is3dView) shaftMat.depthTest = false;
   const shaftMesh = new THREE.Mesh(shaftGeo, shaftMat);
+  shaftMesh.renderOrder = 5;
   shaftMesh.userData.isHairline = true;
   group.add(shaftMesh);
 
-  // Convert math coordinates to Three.js world coordinates for tip cone
+  // Convert math coordinates to Three.js world coordinates for tip-pivoted cone
   const toWorld = (x: number, y: number, z: number) =>
     options.is3dView ? new THREE.Vector3(x, z, -y) : new THREE.Vector3(x, y, z);
-  const wStart = toWorld(shaftEndX, shaftEndY, shaftEndZ);
+  const wOrigin = toWorld(ox, oy, oz);
   const wTip = toWorld(tx, ty, tz);
-  const wDir = wTip.clone().sub(wStart);
-  if (wDir.lengthSq() > 1e-8) {
-    const headGeo = new THREE.ConeGeometry(headRadius, headLen, 10);
+  const wDir = wTip.clone().sub(wOrigin);
+  if (wDir.lengthSq() > 1e-24) {
+    // Unit-length cone whose local origin (0, 0, 0) IS its exact sharp tip vertex!
+    const headGeo = new THREE.ConeGeometry(0.25, 1.0, 12);
+    headGeo.translate(0, -0.5, 0);
     const headMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(options.color),
       transparent: (options.opacity ?? 1) < 0.99,
       opacity: options.opacity ?? 1,
+      depthTest: options.is3dView,
     });
     const head = new THREE.Mesh(headGeo, headMat);
-    head.position
-      .copy(wTip)
-      .addScaledVector(wDir.clone().normalize(), -headLen * 0.5);
+    head.position.copy(wTip);
     head.quaternion.setFromUnitVectors(
       new THREE.Vector3(0, 1, 0),
       wDir.clone().normalize(),
     );
+    // Initial calibrated scale; live viewport loop locks it to exact constant screen pixels
+    const idealHead = Math.max(1e-6, options.viewExtent * 0.022);
+    const initialLen = Math.min(len * 0.26, idealHead);
+    head.scale.setScalar(initialLen);
+    head.renderOrder = 6;
+    head.userData.screenScaleArrow = {
+      tipWorld: wTip.clone(),
+      shaftLen: len,
+      targetPx: options.arrowTargetPx ?? 11.0,
+      maxShaftFrac: 0.26,
+    };
     group.add(head);
   }
 
   return group;
+}
+
+/**
+ * Infinite-horizon 3D spatial plane shader with smooth radial edge fade (uBounded = 0)
+ * OR crisp finite bounded patch with glowing perimeter frame (uBounded = 1 when revealProgress < 1).
+ */
+export function createInfinitePlaneMaterial(options: {
+  color: string | number;
+  opacity?: number;
+  dark: boolean;
+  bounded?: boolean;
+}): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uColor: { value: new THREE.Color(options.color) },
+      uOpacity: { value: Math.min(0.46, (options.opacity ?? 0.85) * 0.44) },
+      uGridScale: { value: 1.0 },
+      uBounded: { value: options.bounded ? 1.0 : 0.0 },
+      uLineColor: {
+        value: new THREE.Color(options.dark ? '#f8fafc' : '#0f172a'),
+      },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uGridScale;
+      uniform float uBounded;
+      uniform vec3 uLineColor;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vec2 centered = vUv - vec2(0.5);
+
+        // Subtle anti-aliased surface lattice lines
+        vec2 gCoord = centered * uGridScale;
+        vec2 g = abs(fract(gCoord - 0.5) - 0.5) / max(vec2(1e-5), fwidth(gCoord));
+        float lineDist = min(g.x, g.y);
+        float lineMask = 1.0 - smoothstep(0.0, 1.35, lineDist);
+
+        if (uBounded > 0.5) {
+          // Finite bounded patch with crisp anti-aliased glowing perimeter border
+          float edgeCoord = max(abs(centered.x), abs(centered.y));
+          float edgeFw = max(1e-4, fwidth(edgeCoord));
+          float borderMask = smoothstep(0.5 - edgeFw * 2.1, 0.5 - edgeFw * 0.4, edgeCoord);
+          vec3 col = mix(uColor, uLineColor, lineMask * 0.22);
+          col = mix(col, mix(uColor, uLineColor, 0.35), borderMask * 0.85);
+          float alpha = max(uOpacity + lineMask * 0.08, borderMask * 0.88);
+          gl_FragColor = vec4(col, alpha);
+          return;
+        }
+
+        // Infinite mode: smooth radial dissolve toward the horizon
+        float radial = length(centered);
+        float fade = smoothstep(0.5, 0.18, radial);
+        if (fade <= 0.002) discard;
+
+        vec3 col = mix(uColor, uLineColor, lineMask * 0.24);
+        float alpha = (uOpacity + lineMask * 0.08) * fade;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
 }
 
 /**

@@ -5,11 +5,16 @@ import type { Theme } from '../../app/app-storage';
 import { matMulVec3 } from '../solvers/math-solvers';
 import {
   evaluateSceneProbe,
+  sampleExplicitCurveForViewport,
+  sampleImplicitSegmentsForViewport,
   type EvaluatedMathScene,
   type EvaluatedSceneObject,
   type MathProbeHit,
 } from '../scene-graph/math-scene-evaluator';
-import { generateFormattedAxisTicks } from '../scene-graph/math-ticks';
+import {
+  computeAdaptiveGridAxis,
+  formatTickLabel,
+} from '../scene-graph/math-ticks';
 import type {
   MathCoordinateView,
   MathViewportToolMode,
@@ -19,6 +24,7 @@ import {
   buildHairlineSegmentsGeometry,
   coordSpaceToMode,
   createBentSurfaceShaderMaterial,
+  createInfinitePlaneMaterial,
   createMathAdaptiveArrow,
   createMathHairlineMaterial,
 } from './mathbox-glsl-primitives';
@@ -30,7 +36,7 @@ import {
 
 export interface SceneDragHandleUpdate {
   objectId: string;
-  role: 'vector-tip' | 'point' | 'matrix-col0' | 'matrix-col1';
+  role: 'vector-tip' | 'point' | 'matrix-col0' | 'matrix-col1' | 'matrix-col2';
   coords: [number, number, number];
 }
 
@@ -95,69 +101,200 @@ function clipAxisIndex(axis: 'x' | 'y' | 'z'): number {
   return axis === 'x' ? 0 : axis === 'y' ? 1 : 2;
 }
 
-function fmtCoord(v: number): string {
+const FIXED_2D_FOV_DEG = 42;
+const FIXED_2D_CAM_Z =
+  1 / Math.tan(THREE.MathUtils.degToRad(FIXED_2D_FOV_DEG * 0.5));
+const FLOAT64_MIN_HALF_H = 1e-11;
+const FLOAT64_MAX_HALF_H = 1e11;
+
+interface Float64Norm2d {
+  cx: number;
+  cy: number;
+  halfH: number;
+}
+
+interface ScreenScaleArrowMeta {
+  tipWorld: THREE.Vector3;
+  shaftLen: number;
+  targetPx: number;
+  maxShaftFrac: number;
+}
+
+interface ScreenScaleDotMeta {
+  posWorld: THREE.Vector3;
+  targetPx: number;
+}
+
+interface ScreenScaleOrthoMeta {
+  posWorld: THREE.Vector3;
+  targetPx: number;
+  maxWorldSize: number;
+}
+
+interface InfinitePlaneMeta {
+  footWorld: THREE.Vector3;
+  normalWorld: THREE.Vector3;
+  distFromOrigin: number;
+  revealProgress: number;
+  baseFiniteExtent: number;
+}
+
+function fmtCoord(v: number, scaleHint?: number): string {
+  const abs = Math.abs(v);
+  if (scaleHint && scaleHint < 1e-3 && abs > 0) {
+    return formatTickLabel(v, 'decimal', scaleHint);
+  }
   const r = Math.round(v * 100) / 100;
   return Number.isInteger(r) ? String(r) : r.toFixed(2);
+}
+
+function pushSubdividedSegment(
+  out: number[],
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  subdivisions: number,
+): void {
+  const steps = Math.max(1, subdivisions);
+  for (let i = 0; i < steps; i += 1) {
+    const t0 = i / steps;
+    const t1 = (i + 1) / steps;
+    out.push(
+      x0 + (x1 - x0) * t0,
+      y0 + (y1 - y0) * t0,
+      z0 + (z1 - z0) * t0,
+      x0 + (x1 - x0) * t1,
+      y0 + (y1 - y0) * t1,
+      z0 + (z1 - z0) * t1,
+    );
+  }
+}
+
+interface AdaptiveViewportBounds {
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  zMin: number;
+  zMax: number;
+}
+
+interface AdaptiveGridBuildResult {
+  group: THREE.Group;
+  majorStepX: number;
+  minorStepX: number;
+  stepLabel: string;
+  minorStepLabel: string;
 }
 
 function buildCoordinateGridGroup(
   view: MathCoordinateView,
   is3d: boolean,
-  extent: number,
+  bounds: AdaptiveViewportBounds,
+  viewportW: number,
+  viewportH: number,
   dark: boolean,
   resolution: THREE.Vector2,
   ticksOut: HudAxisTick[],
-): THREE.Group {
+  norm2d?: Float64Norm2d,
+): AdaptiveGridBuildResult {
   const group = new THREE.Group();
-  const gridColor = dark ? '#334155' : '#cbd5e1';
-  const axisColor = dark ? '#64748b' : '#94a3b8';
+  const minorGridColor = dark ? '#f8fafc' : '#cbd5e1';
+  const majorGridColor = dark ? '#f8fafc' : '#94a3b8';
+  const axisColor = dark ? '#f8fafc' : '#334155';
 
-  const xMin = Math.min(-extent, view.range[0][0]);
-  const xMax = Math.max(extent, view.range[0][1]);
-  const yMin = Math.min(-extent, view.range[1][0]);
-  const yMax = Math.max(extent, view.range[1][1]);
+  const { xMin, xMax, yMin, yMax, zMin, zMax } = bounds;
+  const xSpan = Math.max(1e-13, xMax - xMin);
+  const ySpan = Math.max(1e-13, yMax - yMin);
+  const isFlat2d = !is3d && view.space === 'cartesian-2d';
+  // Strictly coplanar z = 0 in BOTH 2D & 3D eliminates grazing-angle misalignment!
+  const gridZ = 0;
+  const axisZ = 0;
+  const nx = (x: number) => (norm2d ? (x - norm2d.cx) / norm2d.halfH : x);
+  const ny = (y: number) => (norm2d ? (y - norm2d.cy) / norm2d.halfH : y);
 
-  const xTicks = generateFormattedAxisTicks({
+  const xAxis = computeAdaptiveGridAxis({
     min: xMin,
     max: xMax,
+    pixelSpan: viewportW,
     tickUnit: view.tickUnit,
-    targetCount: 10,
+    targetMajorPx: is3d ? 86 : 72,
     includeZero: false,
   });
-  const yTicks = generateFormattedAxisTicks({
+  const yTickUnit =
+    view.tickUnit === 'pi' && view.space !== 'polar'
+      ? 'decimal'
+      : view.tickUnit;
+  const yAxis = computeAdaptiveGridAxis({
     min: yMin,
     max: yMax,
-    tickUnit:
-      view.tickUnit === 'pi' && view.space !== 'polar'
-        ? 'decimal'
-        : view.tickUnit,
-    targetCount: 10,
+    pixelSpan: viewportH,
+    tickUnit: yTickUnit,
+    targetMajorPx: is3d ? 86 : 72,
     includeZero: false,
   });
 
   if (view.showGrid) {
     if (view.space === 'polar') {
-      // Polar-bendable grid: curves in (theta, r) space so Bend 0->1 smoothly bends the whole grid!
       const thetaMin = -Math.PI;
       const thetaMax = Math.PI;
-      const maxR = Math.max(3, Math.ceil(extent * 0.85));
-      const rStep = maxR <= 5 ? 1 : maxR <= 12 ? 2 : 4;
+      const maxR = Math.max(
+        xAxis.majorStep * 2,
+        Math.hypot(xSpan, ySpan) * 0.55,
+      );
+      const rStep = xAxis.majorStep;
+      const rMinorStep = xAxis.minorStep;
+      const segs = 96;
 
-      // Concentric circles (horizontal lines at bend=0, circles at bend=1)
-      const segs = 72;
-      for (let r = rStep; r <= maxR; r += rStep) {
+      // Minor polar rings
+      if (xAxis.minorOpacityFactor > 0.05) {
+        for (let idx = 1; idx * rMinorStep <= maxR && idx <= 60; idx += 1) {
+          if (idx % xAxis.subdivisions === 0) continue;
+          const r = idx * rMinorStep;
+          const pts = new Float32Array((segs + 1) * 3);
+          for (let i = 0; i <= segs; i += 1) {
+            const th = thetaMin + ((thetaMax - thetaMin) * i) / segs;
+            pts[i * 3] = th;
+            pts[i * 3 + 1] = r;
+            pts[i * 3 + 2] = gridZ;
+          }
+          const mat = createMathHairlineMaterial({
+            color: minorGridColor,
+            lineWidth: 0.75,
+            opacity: (dark ? 0.09 : 0.36) * xAxis.minorOpacityFactor,
+            coordSpace: 'polar',
+            coordBend: view.bend,
+            is3dView: is3d,
+            polarDomain: true,
+            resolution,
+            proximity: 1e6,
+          });
+          if (isFlat2d) mat.depthTest = false;
+          const mesh = new THREE.Mesh(buildHairlineRibbonGeometry(pts), mat);
+          mesh.renderOrder = 1;
+          mesh.userData.isHairline = true;
+          mesh.userData.bendPolar = true;
+          group.add(mesh);
+        }
+      }
+
+      // Major polar concentric circles
+      for (let idx = 1; idx * rStep <= maxR && idx <= 30; idx += 1) {
+        const r = idx * rStep;
         const pts = new Float32Array((segs + 1) * 3);
         for (let i = 0; i <= segs; i += 1) {
           const th = thetaMin + ((thetaMax - thetaMin) * i) / segs;
           pts[i * 3] = th;
           pts[i * 3 + 1] = r;
-          pts[i * 3 + 2] = -0.02;
+          pts[i * 3 + 2] = gridZ;
         }
-        const geo = buildHairlineRibbonGeometry(pts);
         const mat = createMathHairlineMaterial({
-          color: gridColor,
+          color: majorGridColor,
           lineWidth: 1.0,
-          opacity: dark ? 0.42 : 0.65,
+          opacity: dark ? 0.22 : 0.56,
           coordSpace: 'polar',
           coordBend: view.bend,
           is3dView: is3d,
@@ -165,24 +302,29 @@ function buildCoordinateGridGroup(
           resolution,
           proximity: 1e6,
         });
-        const mesh = new THREE.Mesh(geo, mat);
+        if (isFlat2d) mat.depthTest = false;
+        const mesh = new THREE.Mesh(buildHairlineRibbonGeometry(pts), mat);
+        mesh.renderOrder = 2;
         mesh.userData.isHairline = true;
         mesh.userData.bendPolar = true;
         group.add(mesh);
       }
 
-      // Angular spokes (vertical lines at bend=0, rays at bend=1)
+      // Angular spokes
       for (let k = -6; k <= 6; k += 1) {
         const th = (k * Math.PI) / 6;
-        const pts = new Float32Array([th, 0, -0.02, th, maxR, -0.02]);
-        const geo = buildHairlineRibbonGeometry(pts);
+        const pts = new Float32Array([th, 0, gridZ, th, maxR, gridZ]);
+        const isMajorSpoke = k === 0 || Math.abs(k) === 3 || Math.abs(k) === 6;
         const mat = createMathHairlineMaterial({
-          color:
-            k === 0 || Math.abs(k) === 3 || Math.abs(k) === 6
-              ? axisColor
-              : gridColor,
-          lineWidth: k === 0 || Math.abs(k) === 3 ? 1.25 : 0.9,
-          opacity: dark ? 0.38 : 0.55,
+          color: isMajorSpoke ? axisColor : majorGridColor,
+          lineWidth: isMajorSpoke ? 1.35 : 0.9,
+          opacity: dark
+            ? isMajorSpoke
+              ? 0.72
+              : 0.22
+            : isMajorSpoke
+              ? 0.68
+              : 0.48,
           coordSpace: 'polar',
           coordBend: view.bend,
           is3dView: is3d,
@@ -190,79 +332,29 @@ function buildCoordinateGridGroup(
           resolution,
           proximity: 1e6,
         });
-        const mesh = new THREE.Mesh(geo, mat);
+        if (isFlat2d) mat.depthTest = false;
+        const mesh = new THREE.Mesh(buildHairlineRibbonGeometry(pts), mat);
+        mesh.renderOrder = isMajorSpoke ? 3 : 2;
         mesh.userData.isHairline = true;
         mesh.userData.bendPolar = true;
         group.add(mesh);
       }
-    } else {
-      // Standard Cartesian (or bendable Spherical / Stereographic) grid
-      const segPairs: number[] = [];
-      for (const tx of xTicks) {
-        if (view.space === 'spherical' || view.space === 'stereographic') {
-          const sub = 36;
-          const pts = new Float32Array((sub + 1) * 3);
-          for (let i = 0; i <= sub; i += 1) {
-            const yy = yMin + ((yMax - yMin) * i) / sub;
-            pts[i * 3] = tx.value;
-            pts[i * 3 + 1] = yy;
-            pts[i * 3 + 2] = -0.02;
-          }
-          const mesh = new THREE.Mesh(
-            buildHairlineRibbonGeometry(pts),
-            createMathHairlineMaterial({
-              color: gridColor,
-              lineWidth: 1.0,
-              opacity: dark ? 0.36 : 0.52,
-              coordSpace: view.space,
-              coordBend: view.bend,
-              is3dView: is3d,
-              resolution,
-              proximity: 1e6,
-            }),
-          );
-          mesh.userData.isHairline = true;
-          group.add(mesh);
-        } else {
-          segPairs.push(tx.value, yMin, -0.02, tx.value, yMax, -0.02);
+    } else if (view.space === 'spherical' || view.space === 'stereographic') {
+      const sub = 36;
+      for (const tx of xAxis.majorTicks) {
+        const pts = new Float32Array((sub + 1) * 3);
+        for (let i = 0; i <= sub; i += 1) {
+          const yy = yMin + ((yMax - yMin) * i) / sub;
+          pts[i * 3] = tx.value;
+          pts[i * 3 + 1] = yy;
+          pts[i * 3 + 2] = gridZ;
         }
-      }
-      for (const ty of yTicks) {
-        if (view.space === 'spherical' || view.space === 'stereographic') {
-          const sub = 36;
-          const pts = new Float32Array((sub + 1) * 3);
-          for (let i = 0; i <= sub; i += 1) {
-            const xx = xMin + ((xMax - xMin) * i) / sub;
-            pts[i * 3] = xx;
-            pts[i * 3 + 1] = ty.value;
-            pts[i * 3 + 2] = -0.02;
-          }
-          const mesh = new THREE.Mesh(
-            buildHairlineRibbonGeometry(pts),
-            createMathHairlineMaterial({
-              color: gridColor,
-              lineWidth: 1.0,
-              opacity: dark ? 0.36 : 0.52,
-              coordSpace: view.space,
-              coordBend: view.bend,
-              is3dView: is3d,
-              resolution,
-              proximity: 1e6,
-            }),
-          );
-          mesh.userData.isHairline = true;
-          group.add(mesh);
-        } else {
-          segPairs.push(xMin, ty.value, -0.02, xMax, ty.value, -0.02);
-        }
-      }
-      if (segPairs.length > 0) {
         const mesh = new THREE.Mesh(
-          buildHairlineSegmentsGeometry(new Float32Array(segPairs)),
+          buildHairlineRibbonGeometry(pts),
           createMathHairlineMaterial({
-            color: gridColor,
+            color: majorGridColor,
             lineWidth: 1.0,
-            opacity: dark ? 0.38 : 0.58,
+            opacity: dark ? 0.22 : 0.52,
             coordSpace: view.space,
             coordBend: view.bend,
             is3dView: is3d,
@@ -273,89 +365,459 @@ function buildCoordinateGridGroup(
         mesh.userData.isHairline = true;
         group.add(mesh);
       }
+      for (const ty of yAxis.majorTicks) {
+        const pts = new Float32Array((sub + 1) * 3);
+        for (let i = 0; i <= sub; i += 1) {
+          const xx = xMin + ((xMax - xMin) * i) / sub;
+          pts[i * 3] = xx;
+          pts[i * 3 + 1] = ty.value;
+          pts[i * 3 + 2] = gridZ;
+        }
+        const mesh = new THREE.Mesh(
+          buildHairlineRibbonGeometry(pts),
+          createMathHairlineMaterial({
+            color: majorGridColor,
+            lineWidth: 1.0,
+            opacity: dark ? 0.22 : 0.52,
+            coordSpace: view.space,
+            coordBend: view.bend,
+            is3dView: is3d,
+            resolution,
+            proximity: 1e6,
+          }),
+        );
+        mesh.userData.isHairline = true;
+        group.add(mesh);
+      }
+    } else {
+      // GeoGebra-Standard Two-Tier Cartesian Grid: 5-Subdivision Minor + Major
+      const minorSegs: number[] = [];
+      const minorAlpha = Math.max(
+        xAxis.minorOpacityFactor,
+        yAxis.minorOpacityFactor,
+      );
+      const nxMin = nx(xMin);
+      const nxMax = nx(xMax);
+      const nyMin = ny(yMin);
+      const nyMax = ny(yMax);
+      const gridSubdiv = is3d ? 4 : 1;
+      if (minorAlpha > 0.04) {
+        for (const mx of xAxis.minorValues) {
+          pushSubdividedSegment(
+            minorSegs,
+            nx(mx),
+            nyMin,
+            gridZ,
+            nx(mx),
+            nyMax,
+            gridZ,
+            gridSubdiv,
+          );
+        }
+        for (const my of yAxis.minorValues) {
+          pushSubdividedSegment(
+            minorSegs,
+            nxMin,
+            ny(my),
+            gridZ,
+            nxMax,
+            ny(my),
+            gridZ,
+            gridSubdiv,
+          );
+        }
+      }
+      if (minorSegs.length > 0) {
+        const minorMat = createMathHairlineMaterial({
+          color: minorGridColor,
+          lineWidth: 0.75,
+          opacity: (dark ? 0.085 : 0.44) * minorAlpha,
+          coordSpace: view.space,
+          coordBend: view.bend,
+          is3dView: is3d,
+          resolution,
+          proximity: 1e6,
+        });
+        if (isFlat2d) minorMat.depthTest = false;
+        const minorMesh = new THREE.Mesh(
+          buildHairlineSegmentsGeometry(new Float32Array(minorSegs)),
+          minorMat,
+        );
+        minorMesh.renderOrder = 1;
+        minorMesh.userData.isHairline = true;
+        group.add(minorMesh);
+      }
+
+      const majorSegs: number[] = [];
+      for (const tx of xAxis.majorTicks) {
+        pushSubdividedSegment(
+          majorSegs,
+          nx(tx.value),
+          nyMin,
+          gridZ,
+          nx(tx.value),
+          nyMax,
+          gridZ,
+          gridSubdiv,
+        );
+      }
+      for (const ty of yAxis.majorTicks) {
+        pushSubdividedSegment(
+          majorSegs,
+          nxMin,
+          ny(ty.value),
+          gridZ,
+          nxMax,
+          ny(ty.value),
+          gridZ,
+          gridSubdiv,
+        );
+      }
+      if (majorSegs.length > 0) {
+        const majorMat = createMathHairlineMaterial({
+          color: majorGridColor,
+          lineWidth: 1.0,
+          opacity: dark ? 0.21 : 0.52,
+          coordSpace: view.space,
+          coordBend: view.bend,
+          is3dView: is3d,
+          resolution,
+          proximity: 1e6,
+        });
+        if (isFlat2d) majorMat.depthTest = false;
+        const majorMesh = new THREE.Mesh(
+          buildHairlineSegmentsGeometry(new Float32Array(majorSegs)),
+          majorMat,
+        );
+        majorMesh.renderOrder = 2;
+        majorMesh.userData.isHairline = true;
+        group.add(majorMesh);
+      }
     }
   }
 
   if (view.showAxes) {
-    const axisSegs: number[] = [
-      xMin,
-      0,
-      -0.01,
-      xMax,
-      0,
-      -0.01,
-      0,
-      yMin,
-      -0.01,
-      0,
-      yMax,
-      -0.01,
-    ];
+    const axisSegs: number[] = [];
+    const nxMin = nx(xMin);
+    const nxMax = nx(xMax);
+    const nyMin = ny(yMin);
+    const nyMax = ny(yMax);
+    const nx0 = nx(0);
+    const ny0 = ny(0);
+    const axisSubdiv = is3d ? 16 : 1;
+
+    pushSubdividedSegment(
+      axisSegs,
+      nxMin,
+      ny0,
+      axisZ,
+      nxMax,
+      ny0,
+      axisZ,
+      axisSubdiv,
+    );
+    pushSubdividedSegment(
+      axisSegs,
+      nx0,
+      nyMin,
+      axisZ,
+      nx0,
+      nyMax,
+      axisZ,
+      axisSubdiv,
+    );
     if (is3d) {
-      const zMin = Math.min(-extent * 0.7, view.range[2][0]);
-      const zMax = Math.max(extent * 0.7, view.range[2][1]);
-      axisSegs.push(0, 0, zMin, 0, 0, zMax);
+      pushSubdividedSegment(axisSegs, 0, 0, zMin, 0, 0, zMax, axisSubdiv);
     }
+
+    // Crisp GeoGebra perpendicular tick notches along the X and Y axes
+    const pxUnitX = (nxMax - nxMin) / Math.max(120, viewportW);
+    const pxUnitY = (nyMax - nyMin) / Math.max(120, viewportH);
+    const notchY = pxUnitY * 3.5;
+    const notchX = pxUnitX * 3.5;
+    for (const tx of xAxis.majorTicks) {
+      const ntx = nx(tx.value);
+      axisSegs.push(ntx, ny0 - notchY, axisZ, ntx, ny0 + notchY, axisZ);
+    }
+    for (const ty of yAxis.majorTicks) {
+      const nty = ny(ty.value);
+      axisSegs.push(nx0 - notchX, nty, axisZ, nx0 + notchX, nty, axisZ);
+    }
+
+    // Crisp GeoGebra arrowheads at +X right edge & +Y top edge in 2D mode
+    if (isFlat2d) {
+      const arrowLenX = pxUnitX * 7;
+      const arrowWingY = pxUnitY * 3.8;
+      const arrowLenY = pxUnitY * 7;
+      const arrowWingX = pxUnitX * 3.8;
+      // Right-pointing arrow on +X axis
+      axisSegs.push(
+        nxMax - arrowLenX,
+        ny0 + arrowWingY,
+        axisZ,
+        nxMax,
+        ny0,
+        axisZ,
+        nxMax - arrowLenX,
+        ny0 - arrowWingY,
+        axisZ,
+        nxMax,
+        ny0,
+        axisZ,
+      );
+      // Up-pointing arrow on +Y axis
+      axisSegs.push(
+        nx0 - arrowWingX,
+        nyMax - arrowLenY,
+        axisZ,
+        nx0,
+        nyMax,
+        axisZ,
+        nx0 + arrowWingX,
+        nyMax - arrowLenY,
+        axisZ,
+        nx0,
+        nyMax,
+        axisZ,
+      );
+    }
+
+    const axisMat = createMathHairlineMaterial({
+      color: axisColor,
+      lineWidth: 1.45,
+      opacity: dark ? 0.88 : 0.86,
+      coordSpace: 'cartesian-2d',
+      coordBend: 0,
+      is3dView: is3d,
+      resolution,
+      proximity: 1e6,
+    });
+    if (isFlat2d) axisMat.depthTest = false;
     const axisMesh = new THREE.Mesh(
       buildHairlineSegmentsGeometry(new Float32Array(axisSegs)),
-      createMathHairlineMaterial({
-        color: axisColor,
-        lineWidth: 1.4,
-        opacity: dark ? 0.78 : 0.88,
-        coordSpace: 'cartesian-2d',
-        coordBend: 0,
-        is3dView: is3d,
-        resolution,
-        proximity: 1e6,
-      }),
+      axisMat,
     );
+    axisMesh.renderOrder = 3;
     axisMesh.userData.isHairline = true;
     group.add(axisMesh);
 
-    // Emit formatted ticks (MathBox ticks.js — decimal / π / log)
-    const tickOffset = Math.max(0.22, extent * 0.045);
-    for (const tx of xTicks) {
-      if (Math.abs(tx.value) > extent * 1.02) continue;
+    // Origin "0" label cleanly offset at bottom-left of (0, 0) like GeoGebra
+    if (xMin <= 0 && xMax >= 0 && yMin <= 0 && yMax >= 0) {
+      ticksOut.push({
+        id: 'tick-origin',
+        label: '0',
+        kind: 'tick',
+        axisRole: 'origin',
+        worldPos: mathToWorld(0, 0, 0, is3d),
+      });
+    }
+
+    // Major X & Y tick labels positioned directly on axis intersections (pixel-offset in HUD!)
+    for (const tx of xAxis.majorTicks) {
       ticksOut.push({
         id: `tx-${tx.label}`,
         label: tx.label,
         kind: 'tick',
-        worldPos: mathToWorld(tx.value, -tickOffset, 0, is3d),
+        axisRole: 'x',
+        worldPos: mathToWorld(tx.value, 0, 0, is3d),
       });
     }
-    for (const ty of yTicks) {
-      if (Math.abs(ty.value) > extent * 1.02) continue;
+    for (const ty of yAxis.majorTicks) {
       ticksOut.push({
         id: `ty-${ty.label}`,
         label: ty.label,
         kind: 'tick',
-        worldPos: mathToWorld(-tickOffset * 1.15, ty.value, 0, is3d),
+        axisRole: 'y',
+        worldPos: mathToWorld(0, ty.value, 0, is3d),
       });
     }
-    ticksOut.push({
-      id: 'ax-x',
-      label: view.space === 'polar' && view.bend < 0.35 ? 'θ' : 'X',
-      kind: 'axis',
-      worldPos: mathToWorld(xMax + tickOffset * 0.4, 0, 0, is3d),
-    });
-    ticksOut.push({
-      id: 'ax-y',
-      label: view.space === 'polar' && view.bend < 0.35 ? 'r' : 'Y',
-      kind: 'axis',
-      worldPos: mathToWorld(0, yMax + tickOffset * 0.4, 0, is3d),
-    });
+
     if (is3d) {
+      ticksOut.push({
+        id: 'ax-x',
+        label: view.space === 'polar' && view.bend < 0.35 ? 'θ' : 'X',
+        kind: 'axis',
+        worldPos: mathToWorld(xMax, 0, 0, true),
+      });
+      ticksOut.push({
+        id: 'ax-y',
+        label: view.space === 'polar' && view.bend < 0.35 ? 'r' : 'Y',
+        kind: 'axis',
+        worldPos: mathToWorld(0, yMax, 0, true),
+      });
       ticksOut.push({
         id: 'ax-z',
         label: 'Z',
         kind: 'axis',
-        worldPos: mathToWorld(
-          0,
-          0,
-          Math.max(extent * 0.7, view.range[2][1]) + tickOffset * 0.4,
-          true,
-        ),
+        axisRole: 'z',
+        worldPos: mathToWorld(0, 0, zMax, true),
       });
+    }
+  }
+
+  return {
+    group,
+    majorStepX: xAxis.majorStep,
+    minorStepX: xAxis.minorStep,
+    stepLabel: xAxis.stepLabel,
+    minorStepLabel: formatTickLabel(
+      xAxis.minorStep,
+      view.tickUnit === 'pi' && xAxis.majorStep >= Math.PI / 24
+        ? 'pi'
+        : 'decimal',
+      xAxis.minorStep,
+    ),
+  };
+}
+
+function normalizeFlatPoints2d(
+  pts: Float32Array,
+  norm2d: Float64Norm2d,
+): Float32Array {
+  const out = new Float32Array(pts.length);
+  const { cx, cy, halfH } = norm2d;
+  for (let i = 0; i < pts.length; i += 3) {
+    out[i] = (pts[i]! - cx) / halfH;
+    out[i + 1] = (pts[i + 1]! - cy) / halfH;
+    out[i + 2] = pts[i + 2]!;
+  }
+  return out;
+}
+
+function buildDynamic2dCurvesGroup(
+  evaluatedScene: EvaluatedMathScene,
+  view: MathCoordinateView,
+  is3d: boolean,
+  bounds: AdaptiveViewportBounds,
+  viewportW: number,
+  resolution: THREE.Vector2,
+  norm2d?: Float64Norm2d,
+): THREE.Group {
+  const group = new THREE.Group();
+  const xSpan = Math.max(1e-13, bounds.xMax - bounds.xMin);
+  const ySpan = Math.max(1e-13, bounds.yMax - bounds.yMin);
+  const baseSamples = Math.max(
+    360,
+    Math.min(960, Math.round(viewportW * 0.78)),
+  );
+
+  for (const item of evaluatedScene.items) {
+    const obj = item.object;
+    if (!obj.visible || !item.ok) continue;
+
+    // 1. Zoom-adaptive explicit 2D curves y = f(x) + symbolic derivatives (in BOTH 2D & 3D!)
+    if (obj.kind === 'explicit-2d' && item.probeFn2d) {
+      const isDefaultDomain =
+        Math.abs(obj.domain.min + 5) < 1e-6 &&
+        Math.abs(obj.domain.max - 5) < 1e-6;
+      const sampleMin = isDefaultDomain
+        ? bounds.xMin
+        : Math.max(obj.domain.min, bounds.xMin);
+      const sampleMax = isDefaultDomain
+        ? bounds.xMax
+        : Math.min(obj.domain.max, bounds.xMax);
+
+      if (sampleMax > sampleMin) {
+        const strips = sampleExplicitCurveForViewport(
+          item.probeFn2d,
+          sampleMin,
+          sampleMax,
+          ySpan,
+          baseSamples,
+        );
+        for (const strip of strips) {
+          if (strip.points.length < 6) continue;
+          const pts = norm2d
+            ? normalizeFlatPoints2d(strip.points, norm2d)
+            : strip.points;
+          const mat = createMathHairlineMaterial({
+            color: obj.color,
+            lineWidth: obj.style.lineWidth,
+            opacity: obj.style.opacity,
+            stroke: obj.style.stroke,
+            reveal: obj.revealProgress ?? 1,
+            coordSpace: 'cartesian-2d',
+            coordBend: 0,
+            is3dView: is3d,
+            resolution,
+          });
+          if (!is3d) mat.depthTest = false;
+          const mesh = new THREE.Mesh(
+            buildHairlineRibbonGeometry(pts, strip.alphas),
+            mat,
+          );
+          mesh.renderOrder = 5;
+          mesh.userData.isHairline = true;
+          group.add(mesh);
+        }
+
+        if (obj.style.showDerivative && item.derivativeFn2d) {
+          const dStrips = sampleExplicitCurveForViewport(
+            item.derivativeFn2d,
+            sampleMin,
+            sampleMax,
+            ySpan,
+            Math.round(baseSamples * 0.75),
+          );
+          for (const strip of dStrips) {
+            if (strip.points.length < 6) continue;
+            const pts = norm2d
+              ? normalizeFlatPoints2d(strip.points, norm2d)
+              : strip.points;
+            const mat = createMathHairlineMaterial({
+              color: '#f59e0b',
+              lineWidth: Math.max(1.3, obj.style.lineWidth * 0.8),
+              opacity: 0.85,
+              stroke: 'dashed',
+              reveal: obj.revealProgress ?? 1,
+              coordSpace: 'cartesian-2d',
+              coordBend: 0,
+              is3dView: is3d,
+              resolution,
+            });
+            if (!is3d) mat.depthTest = false;
+            const mesh = new THREE.Mesh(buildHairlineRibbonGeometry(pts), mat);
+            mesh.renderOrder = 5;
+            mesh.userData.isHairline = true;
+            group.add(mesh);
+          }
+        }
+      }
+    }
+
+    // 2. Zoom-adaptive implicit 2D Marching Squares contours F(x, y) = 0
+    if (obj.kind === 'implicit-2d' && item.implicitFn2d) {
+      const segs = sampleImplicitSegmentsForViewport(
+        item.implicitFn2d,
+        bounds.xMin,
+        bounds.xMax,
+        bounds.yMin,
+        bounds.yMax,
+        xSpan < 1 ? 96 : 84,
+      );
+      if (segs.length >= 6) {
+        const normSegs = norm2d ? normalizeFlatPoints2d(segs, norm2d) : segs;
+        const mat = createMathHairlineMaterial({
+          color: obj.color,
+          lineWidth: obj.style.lineWidth,
+          opacity: obj.style.opacity,
+          stroke: obj.style.stroke,
+          reveal: obj.revealProgress ?? 1,
+          coordSpace: view.space,
+          coordBend: 0,
+          is3dView: is3d,
+          resolution,
+          proximity: 1e6,
+        });
+        if (!is3d) mat.depthTest = false;
+        const mesh = new THREE.Mesh(
+          buildHairlineSegmentsGeometry(normSegs),
+          mat,
+        );
+        mesh.renderOrder = 5;
+        mesh.userData.isHairline = true;
+        group.add(mesh);
+      }
     }
   }
 
@@ -372,10 +834,20 @@ function buildEvaluatedObjectGroup(
   pickTargetsOut: THREE.Object3D[],
   dragTargetsOut: THREE.Object3D[],
   verticesOut: HudVertexAnchor[],
+  skipDynamic2dCurves = false,
 ): THREE.Group {
   const group = new THREE.Group();
   const obj = item.object;
   if (!obj.visible || !item.ok) return group;
+
+  const isDynamicExplicit =
+    skipDynamic2dCurves &&
+    obj.kind === 'explicit-2d' &&
+    Boolean(item.probeFn2d);
+  const isDynamicImplicit =
+    skipDynamic2dCurves &&
+    obj.kind === 'implicit-2d' &&
+    Boolean(item.implicitFn2d);
 
   const clipEnabled = view.clipPlane.enabled ? 1.0 : 0.0;
   const clipAxis = clipAxisIndex(view.clipPlane.axis);
@@ -389,7 +861,7 @@ function buildEvaluatedObjectGroup(
   };
 
   // 1. Curve / Polar / Parametric / ODE strips (MathBox hairline ribbons)
-  if (item.strips && item.strips.length > 0) {
+  if (!isDynamicExplicit && item.strips && item.strips.length > 0) {
     for (const strip of item.strips) {
       if (strip.points.length < 6) continue;
       const geo = buildHairlineRibbonGeometry(strip.points, strip.alphas);
@@ -411,20 +883,27 @@ function buildEvaluatedObjectGroup(
       group.add(mesh);
     }
 
-    // ODE leading head particle dot
+    // ODE leading head particle dot (constant screen-pixel locked!)
     if (item.odeMeta) {
       const [ex, ey, ez] = item.odeMeta.endPoint;
+      const headWp = mathToWorld(ex, ey, ez, is3d);
       const head = new THREE.Mesh(
-        new THREE.SphereGeometry(Math.max(0.035, extent * 0.008), 12, 12),
+        new THREE.SphereGeometry(1, 12, 12),
         new THREE.MeshBasicMaterial({ color: new THREE.Color(obj.color) }),
       );
-      head.position.copy(mathToWorld(ex, ey, ez, is3d));
+      head.position.copy(headWp);
+      head.scale.setScalar(Math.max(0.03, extent * 0.006));
+      head.renderOrder = 6;
+      head.userData.screenScaleDot = {
+        posWorld: headWp.clone(),
+        targetPx: 3.4,
+      } satisfies ScreenScaleDotMeta;
       group.add(head);
     }
   }
 
   // 2. Implicit Marching Squares segments
-  if (item.segments && item.segments.length >= 6) {
+  if (!isDynamicImplicit && item.segments && item.segments.length >= 6) {
     const geo = buildHairlineSegmentsGeometry(item.segments);
     const mat = createMathHairlineMaterial({
       color: obj.color,
@@ -445,7 +924,11 @@ function buildEvaluatedObjectGroup(
   }
 
   // 3. Optional symbolic derivative overlay strip
-  if (item.derivativeStrip && item.derivativeStrip.points.length >= 6) {
+  if (
+    !isDynamicExplicit &&
+    item.derivativeStrip &&
+    item.derivativeStrip.points.length >= 6
+  ) {
     const geo = buildHairlineRibbonGeometry(item.derivativeStrip.points);
     const mat = createMathHairlineMaterial({
       color: '#f59e0b',
@@ -497,20 +980,24 @@ function buildEvaluatedObjectGroup(
     );
   }
 
-  // 5. Key points (roots / local extrema)
+  // 5. Key points (roots / local extrema — strict constant screen-pixel radius!)
   if (item.keyPoints.length > 0 && !is3d) {
-    const dotR = Math.max(0.032, extent * 0.009);
     for (let idx = 0; idx < item.keyPoints.length; idx += 1) {
       const kp = item.keyPoints[idx]!;
-      const wp = mathToWorld(kp.x, kp.y, 0.03, false);
-      const dot = new THREE.Mesh(
-        new THREE.CircleGeometry(dotR, 14),
-        new THREE.MeshBasicMaterial({
-          color: kp.kind === 'root' ? 0x10b981 : 0xf59e0b,
-          side: THREE.DoubleSide,
-        }),
-      );
+      const wp = mathToWorld(kp.x, kp.y, 0, false);
+      const dotMat = new THREE.MeshBasicMaterial({
+        color: kp.kind === 'root' ? 0x10b981 : 0xf59e0b,
+        side: THREE.DoubleSide,
+        depthTest: false,
+      });
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(1, 16), dotMat);
       dot.position.copy(wp);
+      dot.scale.setScalar(Math.max(0.02, extent * 0.005));
+      dot.renderOrder = 6;
+      dot.userData.screenScaleDot = {
+        posWorld: wp.clone(),
+        targetPx: 3.2,
+      } satisfies ScreenScaleDotMeta;
       group.add(dot);
 
       const anchorId = `kp-${obj.id}-${idx}`;
@@ -523,11 +1010,16 @@ function buildEvaluatedObjectGroup(
         alwaysShowWhenZoomed: false,
       });
       const hit = new THREE.Mesh(
-        new THREE.SphereGeometry(Math.max(dotR * 3.5, extent * 0.03), 8, 8),
+        new THREE.SphereGeometry(1, 8, 8),
         new THREE.MeshBasicMaterial({ visible: false }),
       );
       hit.position.copy(wp);
+      hit.scale.setScalar(Math.max(0.08, extent * 0.02));
       hit.userData.vertexAnchorId = anchorId;
+      hit.userData.screenScaleDot = {
+        posWorld: wp.clone(),
+        targetPx: 13.0,
+      } satisfies ScreenScaleDotMeta;
       group.add(hit);
       pickTargetsOut.push(hit);
     }
@@ -602,20 +1094,33 @@ function buildEvaluatedObjectGroup(
       alwaysShowWhenZoomed: true,
     });
 
-    const pinR = Math.max(0.025, extent * 0.0085);
     const pin = new THREE.Mesh(
-      new THREE.SphereGeometry(pinR, 12, 12),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(obj.color) }),
+      new THREE.SphereGeometry(1, 12, 12),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(obj.color),
+        depthTest: is3d,
+      }),
     );
     pin.position.copy(tipWorld);
+    pin.scale.setScalar(Math.max(0.02, extent * 0.005));
+    pin.renderOrder = 6;
+    pin.userData.screenScaleDot = {
+      posWorld: tipWorld.clone(),
+      targetPx: 2.8,
+    } satisfies ScreenScaleDotMeta;
     group.add(pin);
 
     const hit = new THREE.Mesh(
-      new THREE.SphereGeometry(Math.max(pinR * 4.5, extent * 0.045), 8, 8),
+      new THREE.SphereGeometry(1, 8, 8),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
     hit.position.copy(tipWorld);
+    hit.scale.setScalar(Math.max(0.1, extent * 0.025));
     hit.userData.vertexAnchorId = anchorId;
+    hit.userData.screenScaleDot = {
+      posWorld: tipWorld.clone(),
+      targetPx: 14.0,
+    } satisfies ScreenScaleDotMeta;
     hit.userData.dragHandle = {
       objectId: obj.id,
       role: 'vector-tip',
@@ -633,12 +1138,20 @@ function buildEvaluatedObjectGroup(
     const pp = item.pointPlaneResolved;
     if (pp.mode === 'point') {
       const wp = mathToWorld(pp.coords[0], pp.coords[1], pp.coords[2], is3d);
-      const r = Math.max(0.04, extent * 0.011);
       const dot = new THREE.Mesh(
-        new THREE.SphereGeometry(r, 14, 14),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(obj.color) }),
+        new THREE.SphereGeometry(1, 14, 14),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(obj.color),
+          depthTest: is3d,
+        }),
       );
       dot.position.copy(wp);
+      dot.scale.setScalar(Math.max(0.025, extent * 0.006));
+      dot.renderOrder = 6;
+      dot.userData.screenScaleDot = {
+        posWorld: wp.clone(),
+        targetPx: 4.0,
+      } satisfies ScreenScaleDotMeta;
       group.add(dot);
 
       const anchorId = `pt-${obj.id}`;
@@ -654,11 +1167,16 @@ function buildEvaluatedObjectGroup(
       });
 
       const hit = new THREE.Mesh(
-        new THREE.SphereGeometry(Math.max(r * 4.2, extent * 0.045), 8, 8),
+        new THREE.SphereGeometry(1, 8, 8),
         new THREE.MeshBasicMaterial({ visible: false }),
       );
       hit.position.copy(wp);
+      hit.scale.setScalar(Math.max(0.1, extent * 0.025));
       hit.userData.vertexAnchorId = anchorId;
+      hit.userData.screenScaleDot = {
+        posWorld: wp.clone(),
+        targetPx: 14.0,
+      } satisfies ScreenScaleDotMeta;
       hit.userData.dragHandle = {
         objectId: obj.id,
         role: 'point',
@@ -670,41 +1188,295 @@ function buildEvaluatedObjectGroup(
       pickTargetsOut.push(hit);
       dragTargetsOut.push(hit);
     } else {
-      // Plane ax + by + cz = rhs
+      // Spatial plane ax + by + cz = rhs (reveal=1 -> infinite, reveal<1 -> bounded patch!) + piercing normal
       const [a, b, c] = pp.normal;
       const nLen = Math.hypot(a, b, c);
       if (nLen > 1e-6) {
-        const nVec = mathToWorld(a, b, c, true).normalize();
+        const nx = a / nLen;
+        const ny = b / nLen;
+        const nz = c / nLen;
+        const nVec = mathToWorld(nx, ny, nz, true).normalize();
         const scale = pp.rhs / (nLen * nLen);
-        const center = mathToWorld(a * scale, b * scale, c * scale, true);
-        const planeSize = Math.max(5.5, extent * 1.45);
-        const planeGeo = new THREE.PlaneGeometry(planeSize, planeSize, 1, 1);
-        const planeMesh = new THREE.Mesh(
-          planeGeo,
-          new THREE.MeshStandardMaterial({
-            color: new THREE.Color(obj.color),
-            transparent: true,
-            opacity: Math.min(0.45, obj.style.opacity * 0.45),
-            roughness: 0.65,
-            side: THREE.DoubleSide,
-            depthWrite: false,
-          }),
+        const footMath: [number, number, number] = [
+          a * scale,
+          b * scale,
+          c * scale,
+        ];
+        const footWorld = mathToWorld(
+          footMath[0],
+          footMath[1],
+          footMath[2],
+          true,
         );
-        planeMesh.position.copy(center);
+        const distFromOrigin = Math.abs(pp.rhs) / nLen;
+        const reveal = Math.max(0, Math.min(1, obj.revealProgress ?? 1));
+        const isBounded = reveal < 0.999;
+        const baseFiniteExtent = Math.max(
+          10,
+          extent * 2.3,
+          distFromOrigin * 2.0,
+        );
+
+        // 1. Infinite (reveal=1) or Bounded Finite (reveal<1) Plane
+        const planeGeo = new THREE.PlaneGeometry(1, 1, 1, 1);
+        const planeMat = createInfinitePlaneMaterial({
+          color: obj.color,
+          opacity: obj.style.opacity,
+          dark,
+          bounded: isBounded,
+        });
+        const planeMesh = new THREE.Mesh(planeGeo, planeMat);
+        const initSpan = isBounded
+          ? Math.max(0.4, Math.pow(reveal, 1.3) * baseFiniteExtent)
+          : Math.max(24, extent * 4.5, distFromOrigin * 2.8);
+        planeMesh.position.copy(footWorld);
+        planeMesh.scale.set(initSpan, initSpan, 1);
         planeMesh.quaternion.setFromUnitVectors(
           new THREE.Vector3(0, 0, 1),
           nVec,
         );
+        planeMesh.renderOrder = 4;
+        planeMesh.userData.infinitePlane = {
+          footWorld: footWorld.clone(),
+          normalWorld: nVec.clone(),
+          distFromOrigin,
+          revealProgress: reveal,
+          baseFiniteExtent,
+        } satisfies InfinitePlaneMeta;
         group.add(planeMesh);
+
+        // 2. Origin-piercing Normal Vector n from (0,0,0) straight through foot P₀ on the plane!
+        if (pp.showNormal !== false) {
+          const normalColor = '#f59e0b';
+          const raySign = pp.rhs >= 0 ? 1 : -1;
+          const overshoot = Math.max(1.5, distFromOrigin * 0.28, extent * 0.25);
+          const pierceTip: [number, number, number] =
+            distFromOrigin > 1e-4
+              ? [
+                  footMath[0] + raySign * nx * overshoot,
+                  footMath[1] + raySign * ny * overshoot,
+                  footMath[2] + raySign * nz * overshoot,
+                ]
+              : [
+                  nx * Math.max(2.4, nLen),
+                  ny * Math.max(2.4, nLen),
+                  nz * Math.max(2.4, nLen),
+                ];
+
+          // Main bold piercing arrow from Origin (0,0,0) -> Foot P₀ -> Beyond Plane
+          group.add(
+            createMathAdaptiveArrow({
+              origin: [0, 0, 0],
+              tip: pierceTip,
+              color: normalColor,
+              lineWidth: 2.3,
+              opacity: 0.96,
+              viewExtent: Math.max(extent, distFromOrigin + overshoot),
+              is3dView: true,
+              coordSpace: 'cartesian-2d',
+              coordBend: 0,
+              resolution,
+              arrowTargetPx: 11.5,
+            }),
+          );
+
+          // If d < 0, also draw the positive +n orientation vector from origin so sign is clear
+          if (pp.rhs < -1e-4) {
+            const posTipLen = Math.max(
+              1.8,
+              Math.min(distFromOrigin * 0.5, nLen),
+            );
+            group.add(
+              createMathAdaptiveArrow({
+                origin: [0, 0, 0],
+                tip: [nx * posTipLen, ny * posTipLen, nz * posTipLen],
+                color: '#38bdf8',
+                lineWidth: 1.7,
+                stroke: 'dashed',
+                opacity: 0.82,
+                viewExtent: extent,
+                is3dView: true,
+                coordSpace: 'cartesian-2d',
+                coordBend: 0,
+                resolution,
+                arrowTargetPx: 10,
+              }),
+            );
+          }
+
+          // Subtle infinite dashed normal axis extending on both sides of origin & plane
+          const guideReach = Math.max(extent * 2.5, distFromOrigin * 1.9 + 6);
+          const guideSegs: number[] = [];
+          pushSubdividedSegment(
+            guideSegs,
+            -nx * guideReach,
+            -ny * guideReach,
+            -nz * guideReach,
+            nx * guideReach,
+            ny * guideReach,
+            nz * guideReach,
+            12,
+          );
+          const guideMesh = new THREE.Mesh(
+            buildHairlineSegmentsGeometry(new Float32Array(guideSegs)),
+            createMathHairlineMaterial({
+              color: normalColor,
+              lineWidth: 1.15,
+              opacity: 0.42,
+              stroke: 'dashed',
+              is3dView: true,
+              resolution,
+              proximity: 1e6,
+            }),
+          );
+          guideMesh.renderOrder = 4;
+          guideMesh.userData.isHairline = true;
+          group.add(guideMesh);
+
+          // Screen-space constant-pixel 90° right-angle bracket at foot P₀ (NEVER grows giant on zoom!)
+          const refAx = Math.abs(nx) < 0.85 ? [1, 0, 0] : [0, 1, 0];
+          const ux0 = ny * refAx[2]! - nz * refAx[1]!;
+          const uy0 = nz * refAx[0]! - nx * refAx[2]!;
+          const uz0 = nx * refAx[1]! - ny * refAx[0]!;
+          const uLen = Math.hypot(ux0, uy0, uz0);
+          if (uLen > 1e-6) {
+            const uWorld = mathToWorld(
+              ux0 / uLen,
+              uy0 / uLen,
+              uz0 / uLen,
+              true,
+            ).normalize();
+            const sDir = distFromOrigin > 1e-4 ? -raySign : 1;
+            const yBasis = nVec.clone().multiplyScalar(sDir).normalize();
+            const zBasis = new THREE.Vector3()
+              .crossVectors(uWorld, yBasis)
+              .normalize();
+            const basisMat = new THREE.Matrix4().makeBasis(
+              uWorld,
+              yBasis,
+              zBasis,
+            );
+
+            const orthoGeo = new THREE.BufferGeometry().setFromPoints([
+              new THREE.Vector3(1, 0, 0),
+              new THREE.Vector3(1, 1, 0),
+              new THREE.Vector3(0, 1, 0),
+            ]);
+            const orthoLine = new THREE.Line(
+              orthoGeo,
+              new THREE.LineBasicMaterial({
+                color: new THREE.Color(normalColor),
+                transparent: true,
+                opacity: 0.92,
+              }),
+            );
+            orthoLine.position.copy(footWorld);
+            orthoLine.quaternion.setFromRotationMatrix(basisMat);
+            const maxOrtho =
+              distFromOrigin > 1e-4
+                ? Math.min(0.65, distFromOrigin * 0.35)
+                : 0.55;
+            orthoLine.scale.setScalar(Math.min(maxOrtho, 0.25));
+            orthoLine.renderOrder = 5;
+            orthoLine.userData.screenScaleOrtho = {
+              posWorld: footWorld.clone(),
+              targetPx: 12.0,
+              maxWorldSize: maxOrtho,
+            } satisfies ScreenScaleOrthoMeta;
+            group.add(orthoLine);
+          }
+
+          // Foot point P₀ piercing marker dot — locked to sleek constant 3.2px radius!
+          const footDot = new THREE.Mesh(
+            new THREE.SphereGeometry(1, 14, 14),
+            new THREE.MeshBasicMaterial({
+              color: new THREE.Color(normalColor),
+            }),
+          );
+          footDot.position.copy(footWorld);
+          footDot.scale.setScalar(Math.max(0.025, extent * 0.005));
+          footDot.renderOrder = 6;
+          footDot.userData.screenScaleDot = {
+            posWorld: footWorld.clone(),
+            targetPx: 3.2,
+          } satisfies ScreenScaleDotMeta;
+          group.add(footDot);
+
+          const footAnchorId = `plane-foot-${obj.id}`;
+          verticesOut.push({
+            id: footAnchorId,
+            symbol: '法向垂足 P₀',
+            coordsText: `(${fmtCoord(footMath[0])}, ${fmtCoord(footMath[1])}, ${fmtCoord(footMath[2])})`,
+            detailText: `n=(${fmtCoord(a)},${fmtCoord(b)},${fmtCoord(c)}) · d=${fmtCoord(distFromOrigin)}`,
+            worldPos: footWorld,
+            accentCss: normalColor,
+            alwaysShowWhenZoomed: true,
+          });
+          const footHit = new THREE.Mesh(
+            new THREE.SphereGeometry(1, 8, 8),
+            new THREE.MeshBasicMaterial({ visible: false }),
+          );
+          footHit.position.copy(footWorld);
+          footHit.scale.setScalar(Math.max(0.1, extent * 0.025));
+          footHit.userData.vertexAnchorId = footAnchorId;
+          footHit.userData.screenScaleDot = {
+            posWorld: footWorld.clone(),
+            targetPx: 13.0,
+          } satisfies ScreenScaleDotMeta;
+          group.add(footHit);
+          pickTargetsOut.push(footHit);
+
+          // Clickable normal tip anchor
+          const tipWorld = mathToWorld(
+            pierceTip[0],
+            pierceTip[1],
+            pierceTip[2],
+            true,
+          );
+          const normAnchorId = `plane-norm-${obj.id}`;
+          verticesOut.push({
+            id: normAnchorId,
+            symbol: '法向量 n',
+            coordsText: `(${fmtCoord(a)}, ${fmtCoord(b)}, ${fmtCoord(c)})`,
+            detailText: `|n| = ${nLen.toFixed(2)}`,
+            worldPos: tipWorld,
+            accentCss: normalColor,
+            alwaysShowWhenZoomed: false,
+          });
+          const tipHit = new THREE.Mesh(
+            new THREE.SphereGeometry(1, 8, 8),
+            new THREE.MeshBasicMaterial({ visible: false }),
+          );
+          tipHit.position.copy(tipWorld);
+          tipHit.scale.setScalar(Math.max(0.1, extent * 0.025));
+          tipHit.userData.vertexAnchorId = normAnchorId;
+          tipHit.userData.screenScaleDot = {
+            posWorld: tipWorld.clone(),
+            targetPx: 13.0,
+          } satisfies ScreenScaleDotMeta;
+          group.add(tipHit);
+          pickTargetsOut.push(tipHit);
+        }
       }
     }
   }
 
-  // 9. Matrix Linear Transform object (with draggable basis arrows!)
-  if (item.matrixResult && obj.matrixData) {
-    const md = obj.matrixData;
+  // 9. Matrix Linear Transform object (2×2 AND full 3×3 Parallelepiped + î', ĵ', k̂'!)
+  if (item.matrixResult) {
+    const md = obj.matrixData ?? {
+      dimension: item.matrixResult.dimension,
+      matrix: item.matrixResult.interpolated,
+      t: 1,
+      showGrid: obj.kind === 'matrix-transform',
+      showUnitRegion: true,
+      showSvd: false,
+      showEigen: true,
+    };
     const m = item.matrixResult.interpolated;
-    const isMat2d = md.dimension === 2;
+    const isMat2d = item.matrixResult.dimension === 2;
+    const detColor = item.matrixResult.determinant >= 0 ? 0x06b6d4 : 0xe11d48;
+    const detColorHex =
+      item.matrixResult.determinant >= 0 ? '#06b6d4' : '#e11d48';
 
     // Transformed grid lines
     if (md.showGrid) {
@@ -732,29 +1504,32 @@ function buildEvaluatedObjectGroup(
           }
         }
       }
+      const gridMat = createMathHairlineMaterial({
+        color: obj.color,
+        lineWidth: isMat2d ? 1.15 : 1.0,
+        opacity: isMat2d ? (dark ? 0.42 : 0.48) : dark ? 0.28 : 0.34,
+        coordSpace: 'cartesian-2d',
+        coordBend: 0,
+        is3dView: is3d,
+        resolution,
+        proximity: 1e6,
+      });
+      if (!is3d) gridMat.depthTest = false;
       const gridMesh = new THREE.Mesh(
         buildHairlineSegmentsGeometry(new Float32Array(segs)),
-        createMathHairlineMaterial({
-          color: obj.color,
-          lineWidth: 1.15,
-          opacity: dark ? 0.42 : 0.48,
-          coordSpace: 'cartesian-2d',
-          coordBend: 0,
-          is3dView: is3d,
-          resolution,
-          proximity: 1e6,
-        }),
+        gridMat,
       );
+      gridMesh.renderOrder = 4;
       gridMesh.userData.isHairline = true;
       group.add(gridMesh);
     }
 
-    // Shaded unit parallelogram
+    // Shaded unit parallelogram (2×2) OR full 3D Transformed Parallelepiped (3×3)
     if (md.showUnitRegion && isMat2d) {
-      const p0 = mathToWorld(0, 0, 0.005, is3d);
-      const p1 = mathToWorld(m[0][0], m[1][0], 0.005, is3d);
-      const p2 = mathToWorld(m[0][0] + m[0][1], m[1][0] + m[1][1], 0.005, is3d);
-      const p3 = mathToWorld(m[0][1], m[1][1], 0.005, is3d);
+      const p0 = mathToWorld(0, 0, 0, is3d);
+      const p1 = mathToWorld(m[0][0], m[1][0], 0, is3d);
+      const p2 = mathToWorld(m[0][0] + m[0][1], m[1][0] + m[1][1], 0, is3d);
+      const p3 = mathToWorld(m[0][1], m[1][1], 0, is3d);
       const geo = new THREE.BufferGeometry();
       geo.setAttribute(
         'position',
@@ -782,21 +1557,194 @@ function buildEvaluatedObjectGroup(
           3,
         ),
       );
-      group.add(
-        new THREE.Mesh(
-          geo,
-          new THREE.MeshBasicMaterial({
-            color: item.matrixResult.determinant >= 0 ? 0x06b6d4 : 0xe11d48,
-            transparent: true,
-            opacity: 0.16,
-            side: THREE.DoubleSide,
-            depthWrite: false,
-          }),
-        ),
+      const paraMesh = new THREE.Mesh(
+        geo,
+        new THREE.MeshBasicMaterial({
+          color: detColor,
+          transparent: true,
+          opacity: 0.16,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          depthTest: is3d,
+        }),
       );
+      paraMesh.renderOrder = 4;
+      group.add(paraMesh);
+    } else if (md.showUnitRegion && !isMat2d) {
+      // 8 transformed corners of unit cube [0,1]^3 -> Parallelepiped (平行六面体)
+      const c0: [number, number, number] = [m[0][0], m[1][0], m[2][0]];
+      const c1: [number, number, number] = [m[0][1], m[1][1], m[2][1]];
+      const c2: [number, number, number] = [m[0][2], m[1][2], m[2][2]];
+      const vMath: Array<[number, number, number]> = [
+        [0, 0, 0], // 0
+        c0, // 1: i'
+        c1, // 2: j'
+        [c0[0] + c1[0], c0[1] + c1[1], c0[2] + c1[2]], // 3: i'+j'
+        c2, // 4: k'
+        [c0[0] + c2[0], c0[1] + c2[1], c0[2] + c2[2]], // 5: i'+k'
+        [c1[0] + c2[0], c1[1] + c2[1], c1[2] + c2[2]], // 6: j'+k'
+        [c0[0] + c1[0] + c2[0], c0[1] + c1[1] + c2[1], c0[2] + c1[2] + c2[2]], // 7: i'+j'+k'
+      ];
+      const vW = vMath.map((p) => mathToWorld(p[0], p[1], p[2], true));
+      const quads: Array<[number, number, number, number]> = [
+        [0, 1, 3, 2], // bottom
+        [4, 5, 7, 6], // top
+        [0, 1, 5, 4], // front
+        [2, 3, 7, 6], // back
+        [0, 2, 6, 4], // left
+        [1, 3, 7, 5], // right
+      ];
+      const triVerts: number[] = [];
+      for (const [a, b, c, d] of quads) {
+        const va = vW[a]!;
+        const vb = vW[b]!;
+        const vc = vW[c]!;
+        const vd = vW[d]!;
+        triVerts.push(
+          va.x,
+          va.y,
+          va.z,
+          vb.x,
+          vb.y,
+          vb.z,
+          vc.x,
+          vc.y,
+          vc.z,
+          va.x,
+          va.y,
+          va.z,
+          vc.x,
+          vc.y,
+          vc.z,
+          vd.x,
+          vd.y,
+          vd.z,
+        );
+      }
+      const boxGeo = new THREE.BufferGeometry();
+      boxGeo.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(triVerts, 3),
+      );
+      const boxMesh = new THREE.Mesh(
+        boxGeo,
+        new THREE.MeshBasicMaterial({
+          color: detColor,
+          transparent: true,
+          opacity: 0.14,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      boxMesh.renderOrder = 4;
+      group.add(boxMesh);
+
+      // 12 crisp wireframe edges of the transformed parallelepiped
+      const edgeIdxPairs: Array<[number, number]> = [
+        [0, 1],
+        [0, 2],
+        [0, 4],
+        [1, 3],
+        [1, 5],
+        [2, 3],
+        [2, 6],
+        [4, 5],
+        [4, 6],
+        [3, 7],
+        [5, 7],
+        [6, 7],
+      ];
+      const edgeSegs: number[] = [];
+      for (const [ia, ib] of edgeIdxPairs) {
+        const pa = vMath[ia]!;
+        const pb = vMath[ib]!;
+        edgeSegs.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2]);
+      }
+      const wireMesh = new THREE.Mesh(
+        buildHairlineSegmentsGeometry(new Float32Array(edgeSegs)),
+        createMathHairlineMaterial({
+          color: detColorHex,
+          lineWidth: 1.35,
+          opacity: 0.72,
+          is3dView: true,
+          resolution,
+          proximity: 1e6,
+        }),
+      );
+      wireMesh.renderOrder = 5;
+      wireMesh.userData.isHairline = true;
+      group.add(wireMesh);
+
+      // Dashed reference original unit cube [0,1]^3 for visual scale comparison
+      const uVerts: Array<[number, number, number]> = [
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+        [1, 1, 0],
+        [0, 0, 1],
+        [1, 0, 1],
+        [0, 1, 1],
+        [1, 1, 1],
+      ];
+      const uSegs: number[] = [];
+      for (const [ia, ib] of edgeIdxPairs) {
+        const pa = uVerts[ia]!;
+        const pb = uVerts[ib]!;
+        uSegs.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2]);
+      }
+      const refCubeMesh = new THREE.Mesh(
+        buildHairlineSegmentsGeometry(new Float32Array(uSegs)),
+        createMathHairlineMaterial({
+          color: dark ? '#94a3b8' : '#64748b',
+          lineWidth: 1.0,
+          stroke: 'dashed',
+          opacity: 0.45,
+          is3dView: true,
+          resolution,
+          proximity: 1e6,
+        }),
+      );
+      refCubeMesh.renderOrder = 4;
+      refCubeMesh.userData.isHairline = true;
+      group.add(refCubeMesh);
     }
 
-    // SVD Unit Circle -> Transformed Ellipse
+    // Real Eigenvector Rays (2D & 3D)
+    if (md.showEigen && item.matrixResult.eigen.length > 0) {
+      const eigenSegs: number[] = [];
+      const rayReach = Math.max(3, extent * 1.1);
+      for (const ev of item.matrixResult.eigen) {
+        if (Math.abs(ev.imag) > 1e-6 || !ev.vector) continue;
+        const [vx, vy, vz] = ev.vector;
+        const vLen = Math.hypot(vx, vy, isMat2d ? 0 : vz);
+        if (vLen < 1e-6) continue;
+        const dx = (vx / vLen) * rayReach;
+        const dy = (vy / vLen) * rayReach;
+        const dz = isMat2d ? 0 : (vz / vLen) * rayReach;
+        eigenSegs.push(-dx, -dy, -dz, dx, dy, dz);
+      }
+      if (eigenSegs.length >= 6) {
+        const eigenMat = createMathHairlineMaterial({
+          color: '#f59e0b',
+          lineWidth: 1.25,
+          stroke: 'dashed',
+          opacity: 0.62,
+          is3dView: is3d,
+          resolution,
+          proximity: 1e6,
+        });
+        if (!is3d) eigenMat.depthTest = false;
+        const eigenMesh = new THREE.Mesh(
+          buildHairlineSegmentsGeometry(new Float32Array(eigenSegs)),
+          eigenMat,
+        );
+        eigenMesh.renderOrder = 4;
+        eigenMesh.userData.isHairline = true;
+        group.add(eigenMesh);
+      }
+    }
+
+    // SVD Unit Circle -> Transformed Ellipse (2×2)
     if (md.showSvd && isMat2d) {
       const segs = 72;
       const unitPts = new Float32Array((segs + 1) * 3);
@@ -807,41 +1755,42 @@ function buildEvaluatedObjectGroup(
         const cy = Math.sin(ang);
         unitPts[s * 3] = cx;
         unitPts[s * 3 + 1] = cy;
-        unitPts[s * 3 + 2] = 0.01;
+        unitPts[s * 3 + 2] = 0;
         const tv = matMulVec3(m, [cx, cy, 0]);
         ellPts[s * 3] = tv[0];
         ellPts[s * 3 + 1] = tv[1];
-        ellPts[s * 3 + 2] = 0.015;
+        ellPts[s * 3 + 2] = 0;
       }
-      const uMesh = new THREE.Mesh(
-        buildHairlineRibbonGeometry(unitPts),
-        createMathHairlineMaterial({
-          color: dark ? '#94a3b8' : '#64748b',
-          lineWidth: 1.2,
-          stroke: 'dashed',
-          opacity: 0.6,
-          is3dView: is3d,
-          resolution,
-          proximity: 1e6,
-        }),
-      );
+      const uMat = createMathHairlineMaterial({
+        color: dark ? '#94a3b8' : '#64748b',
+        lineWidth: 1.2,
+        stroke: 'dashed',
+        opacity: 0.6,
+        is3dView: is3d,
+        resolution,
+        proximity: 1e6,
+      });
+      if (!is3d) uMat.depthTest = false;
+      const uMesh = new THREE.Mesh(buildHairlineRibbonGeometry(unitPts), uMat);
+      uMesh.renderOrder = 4;
       uMesh.userData.isHairline = true;
-      const eMesh = new THREE.Mesh(
-        buildHairlineRibbonGeometry(ellPts),
-        createMathHairlineMaterial({
-          color: '#f59e0b',
-          lineWidth: 1.8,
-          opacity: 0.92,
-          is3dView: is3d,
-          resolution,
-          proximity: 1e6,
-        }),
-      );
+
+      const eMat = createMathHairlineMaterial({
+        color: '#f59e0b',
+        lineWidth: 1.8,
+        opacity: 0.92,
+        is3dView: is3d,
+        resolution,
+        proximity: 1e6,
+      });
+      if (!is3d) eMat.depthTest = false;
+      const eMesh = new THREE.Mesh(buildHairlineRibbonGeometry(ellPts), eMat);
+      eMesh.renderOrder = 5;
       eMesh.userData.isHairline = true;
       group.add(uMesh, eMesh);
     }
 
-    // Basis vectors î', ĵ', (k̂') + direct drag handles!
+    // Basis vectors î', ĵ', (and k̂' in 3×3!) + screen-locked drag & click handles!
     const col0: [number, number, number] = [
       m[0][0],
       m[1][0],
@@ -852,33 +1801,8 @@ function buildEvaluatedObjectGroup(
       m[1][1],
       isMat2d ? 0 : m[2][1],
     ];
-    group.add(
-      createMathAdaptiveArrow({
-        origin: [0, 0, 0],
-        tip: col0,
-        color: '#e11d48',
-        lineWidth: 2.3,
-        viewExtent: extent,
-        is3dView: is3d,
-        coordSpace: 'cartesian-2d',
-        coordBend: 0,
-        resolution,
-      }),
-      createMathAdaptiveArrow({
-        origin: [0, 0, 0],
-        tip: col1,
-        color: '#10b981',
-        lineWidth: 2.3,
-        viewExtent: extent,
-        is3dView: is3d,
-        coordSpace: 'cartesian-2d',
-        coordBend: 0,
-        resolution,
-      }),
-    );
-
     const basisSpecs: Array<{
-      role: 'matrix-col0' | 'matrix-col1';
+      role: 'matrix-col0' | 'matrix-col1' | 'matrix-col2';
       sym: string;
       tip: [number, number, number];
       color: string;
@@ -886,7 +1810,29 @@ function buildEvaluatedObjectGroup(
       { role: 'matrix-col0', sym: "î'", tip: col0, color: '#e11d48' },
       { role: 'matrix-col1', sym: "ĵ'", tip: col1, color: '#10b981' },
     ];
+    if (!isMat2d) {
+      basisSpecs.push({
+        role: 'matrix-col2',
+        sym: "k̂'",
+        tip: [m[0][2], m[1][2], m[2][2]],
+        color: '#3b82f6',
+      });
+    }
+
     for (const spec of basisSpecs) {
+      group.add(
+        createMathAdaptiveArrow({
+          origin: [0, 0, 0],
+          tip: spec.tip,
+          color: spec.color,
+          lineWidth: 2.3,
+          viewExtent: extent,
+          is3dView: is3d,
+          coordSpace: 'cartesian-2d',
+          coordBend: 0,
+          resolution,
+        }),
+      );
       const wp = mathToWorld(spec.tip[0], spec.tip[1], spec.tip[2], is3d);
       const anchorId = `${obj.id}-${spec.role}`;
       verticesOut.push({
@@ -900,11 +1846,16 @@ function buildEvaluatedObjectGroup(
         alwaysShowWhenZoomed: true,
       });
       const hit = new THREE.Mesh(
-        new THREE.SphereGeometry(Math.max(0.12, extent * 0.042), 8, 8),
+        new THREE.SphereGeometry(1, 8, 8),
         new THREE.MeshBasicMaterial({ visible: false }),
       );
       hit.position.copy(wp);
+      hit.scale.setScalar(Math.max(0.1, extent * 0.03));
       hit.userData.vertexAnchorId = anchorId;
+      hit.userData.screenScaleDot = {
+        posWorld: wp.clone(),
+        targetPx: 14.0,
+      } satisfies ScreenScaleDotMeta;
       hit.userData.dragHandle = {
         objectId: obj.id,
         role: spec.role,
@@ -915,23 +1866,6 @@ function buildEvaluatedObjectGroup(
       group.add(hit);
       pickTargetsOut.push(hit);
       dragTargetsOut.push(hit);
-    }
-
-    if (!isMat2d) {
-      const col2: [number, number, number] = [m[0][2], m[1][2], m[2][2]];
-      group.add(
-        createMathAdaptiveArrow({
-          origin: [0, 0, 0],
-          tip: col2,
-          color: '#3b82f6',
-          lineWidth: 2.3,
-          viewExtent: extent,
-          is3dView: is3d,
-          coordSpace: 'cartesian-2d',
-          coordBend: 0,
-          resolution,
-        }),
-      );
     }
   }
 
@@ -1024,13 +1958,52 @@ export function MathSceneGraphViewport({
   const [activeCamPreset, setActiveCamPreset] = useState<
     'iso' | 'top' | 'front' | null
   >(null);
+  const [scaleReadout, setScaleReadout] = useState<{
+    major: string;
+    minor: string;
+  }>({ major: '1', minor: '0.2' });
 
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+  const gridGroupRef = useRef<THREE.Group | null>(null);
+  const dynamicCurvesGroupRef = useRef<THREE.Group | null>(null);
   const contentGroupRef = useRef<THREE.Group | null>(null);
   const resolutionRef = useRef(new THREE.Vector2(1024, 768));
+  const lastGridKeyRef = useRef<string>('');
+  const gridAnchorRef = useRef<Float64Norm2d | null>(null);
+  const curveAnchorRef = useRef<Float64Norm2d | null>(null);
+  const lastMajorStepRef = useRef<number>(1);
+  const cam2dRef = useRef<{
+    cx: number;
+    cy: number;
+    halfH: number;
+    targetCx: number;
+    targetCy: number;
+    targetHalfH: number;
+    animating: boolean;
+  }>({
+    cx: 0,
+    cy: 0,
+    halfH: 5.2,
+    targetCx: 0,
+    targetCy: 0,
+    targetHalfH: 5.2,
+    animating: false,
+  });
+  const lastCurveSampleRef = useRef<{
+    xMin: number;
+    xMax: number;
+    yMin: number;
+    yMax: number;
+    xSpan: number;
+    sceneObj: EvaluatedMathScene | null;
+    viewSpace: string;
+    is3d: boolean;
+  } | null>(null);
+  const darkRef = useRef<boolean>(theme !== 'light');
+  const gridVersionRef = useRef<number>(0);
 
   const pickTargetsRef = useRef<THREE.Object3D[]>([]);
   const dragTargetsRef = useRef<THREE.Object3D[]>([]);
@@ -1051,6 +2024,7 @@ export function MathSceneGraphViewport({
   const is3d = evaluatedScene.is3d;
   const extent = evaluatedScene.recommendedExtent;
 
+  darkRef.current = dark;
   ticksRef.current = ticks;
   verticesRef.current = vertices;
   pinnedRef.current = pinnedVertexId;
@@ -1127,14 +2101,20 @@ export function MathSceneGraphViewport({
     host.replaceChildren(renderer.domElement);
 
     const threeScene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(42, w / h, 0.05, 1000);
-    camera.position.set(0, 0, 11.5);
+    const camera = new THREE.PerspectiveCamera(
+      FIXED_2D_FOV_DEG,
+      w / h,
+      0.01,
+      2000,
+    );
+    camera.position.set(0, 0, FIXED_2D_CAM_Z);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.minDistance = 0.8;
-    controls.maxDistance = 260;
+    controls.minDistance = 0.0005;
+    controls.maxDistance = 500000;
+    controls.screenSpacePanning = true;
 
     const handleControlStart = () => {
       desiredCamPosRef.current = null;
@@ -1148,13 +2128,17 @@ export function MathSceneGraphViewport({
     keyLight.position.set(8, 12, 9);
     threeScene.add(ambient, keyLight);
 
+    const gridGroup = new THREE.Group();
+    const dynamicCurvesGroup = new THREE.Group();
     const contentGroup = new THREE.Group();
-    threeScene.add(contentGroup);
+    threeScene.add(gridGroup, dynamicCurvesGroup, contentGroup);
 
     rendererRef.current = renderer;
     sceneRef.current = threeScene;
     cameraRef.current = camera;
     controlsRef.current = controls;
+    gridGroupRef.current = gridGroup;
+    dynamicCurvesGroupRef.current = dynamicCurvesGroup;
     contentGroupRef.current = contentGroup;
 
     // Raycaster for Vertex Click/Hover, Direct Handle Dragging, and Math Probe
@@ -1165,6 +2149,10 @@ export function MathSceneGraphViewport({
     const projScratch = { x: 0, y: 0, visible: false };
     let downPt: { x: number; y: number } | null = null;
     let activeDrag: DraggableHandleMeta | null = null;
+    let pan2dLast: { x: number; y: number; pointerId: number } | null = null;
+
+    const isFloat642dMode = () =>
+      !evalSceneRef.current.is3d && viewRef.current.space === 'cartesian-2d';
 
     const updateNdc = (ev: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -1174,15 +2162,47 @@ export function MathSceneGraphViewport({
       return rect;
     };
 
+    const onWheel = (ev: WheelEvent) => {
+      if (!isFloat642dMode()) return;
+      ev.preventDefault();
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const ndcX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      const ndcY = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+      const aspect = rect.width / rect.height;
+      const c2 = cam2dRef.current;
+      const wx = c2.cx + ndcX * aspect * c2.halfH;
+      const wy = c2.cy + ndcY * c2.halfH;
+      const zoomFactor = Math.exp(
+        Math.max(-0.45, Math.min(0.45, ev.deltaY * 0.00135)),
+      );
+      const nextHalfH = Math.max(
+        FLOAT64_MIN_HALF_H,
+        Math.min(FLOAT64_MAX_HALF_H, c2.halfH * zoomFactor),
+      );
+      c2.cx = wx - ndcX * aspect * nextHalfH;
+      c2.cy = wy - ndcY * nextHalfH;
+      c2.halfH = nextHalfH;
+      c2.animating = false;
+      setActiveCamPreset(null);
+    };
+
+    const onContextMenu = (ev: MouseEvent) => {
+      if (isFloat642dMode()) ev.preventDefault();
+    };
+
     const onPointerDown = (ev: PointerEvent) => {
       downPt = { x: ev.clientX, y: ev.clientY };
-      if (ev.button !== 0) return;
       const rect = updateNdc(ev);
       if (!rect) return;
       raycaster.setFromCamera(pointerNdc, camera);
 
-      // Direct Manipulation Drag Mode (also works whenever directly clicking a drag handle in drag mode)
-      if (toolModeRef.current === 'drag' && dragTargetsRef.current.length > 0) {
+      // Direct Manipulation Drag Mode (takes precedence over pan on left button)
+      if (
+        ev.button === 0 &&
+        toolModeRef.current === 'drag' &&
+        dragTargetsRef.current.length > 0
+      ) {
         const hits = raycaster.intersectObjects(dragTargetsRef.current, false);
         const meta = hits[0]?.object.userData.dragHandle as
           DraggableHandleMeta | undefined;
@@ -1205,6 +2225,19 @@ export function MathSceneGraphViewport({
           } catch {
             // ignore
           }
+          return;
+        }
+      }
+
+      // Float64 2D infinite pan on left or right drag
+      if (isFloat642dMode() && (ev.button === 0 || ev.button === 2)) {
+        pan2dLast = { x: ev.clientX, y: ev.clientY, pointerId: ev.pointerId };
+        cam2dRef.current.animating = false;
+        setActiveCamPreset(null);
+        try {
+          renderer.domElement.setPointerCapture(ev.pointerId);
+        } catch {
+          // ignore
         }
       }
     };
@@ -1212,9 +2245,43 @@ export function MathSceneGraphViewport({
     const onPointerMove = (ev: PointerEvent) => {
       const rect = updateNdc(ev);
       if (!rect) return;
+      const in2dFloat = isFloat642dMode();
+
+      if (pan2dLast && pan2dLast.pointerId === ev.pointerId && in2dFloat) {
+        const dxPx = ev.clientX - pan2dLast.x;
+        const dyPx = ev.clientY - pan2dLast.y;
+        pan2dLast = { x: ev.clientX, y: ev.clientY, pointerId: ev.pointerId };
+        const c2 = cam2dRef.current;
+        const unitsPerPx = (2 * c2.halfH) / Math.max(1, rect.height);
+        c2.cx -= dxPx * unitsPerPx;
+        c2.cy += dyPx * unitsPerPx;
+        renderer.domElement.style.cursor = 'grabbing';
+        return;
+      }
+
       raycaster.setFromCamera(pointerNdc, camera);
 
       if (activeDrag) {
+        if (in2dFloat) {
+          const c2 = cam2dRef.current;
+          const aspect = rect.width / Math.max(1, rect.height);
+          let mx = c2.cx + pointerNdc.x * aspect * c2.halfH;
+          let my = c2.cy + pointerNdc.y * c2.halfH;
+          if (ev.shiftKey) {
+            const snap = Math.max(1e-10, lastMajorStepRef.current * 0.5);
+            mx = Math.round(mx / snap) * snap;
+            my = Math.round(my / snap) * snap;
+          } else {
+            mx = Number(mx.toFixed(4));
+            my = Number(my.toFixed(4));
+          }
+          onDragRef.current?.({
+            objectId: activeDrag.objectId,
+            role: activeDrag.role,
+            coords: [mx, my, 0],
+          });
+          return;
+        }
         if (raycaster.ray.intersectPlane(dragPlane, intersectPt)) {
           let [mx, my, mz] = worldToMath(
             intersectPt,
@@ -1241,9 +2308,34 @@ export function MathSceneGraphViewport({
 
       // Probe mode: snap to roots/extrema/intersections or curve + tangent slope
       if (toolModeRef.current === 'probe' && !evalSceneRef.current.is3d) {
+        if (in2dFloat) {
+          const c2 = cam2dRef.current;
+          const aspect = rect.width / Math.max(1, rect.height);
+          const mx = c2.cx + pointerNdc.x * aspect * c2.halfH;
+          const my = c2.cy + pointerNdc.y * c2.halfH;
+          const snapR = Math.max(1e-11, c2.halfH * 0.045);
+          const hit = evaluateSceneProbe(evalSceneRef.current, mx, my, snapR);
+          setProbeHit(hit);
+          if (hit) {
+            const sx =
+              rect.width * 0.5 +
+              ((hit.worldX - c2.cx) / c2.halfH) * (rect.height * 0.5);
+            const sy =
+              rect.height * 0.5 -
+              ((hit.worldY - c2.cy) / c2.halfH) * (rect.height * 0.5);
+            setProbeScreen({ x: sx, y: sy });
+          } else {
+            setProbeScreen(null);
+          }
+          renderer.domElement.style.cursor = 'crosshair';
+          return;
+        }
         const z0 = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
         if (raycaster.ray.intersectPlane(z0, intersectPt)) {
-          const snapR = Math.max(0.14, camera.position.length() * 0.028);
+          const snapR = Math.max(
+            1e-4,
+            camera.position.distanceTo(controls.target) * 0.025,
+          );
           const hit = evaluateSceneProbe(
             evalSceneRef.current,
             intersectPt.x,
@@ -1298,9 +2390,21 @@ export function MathSceneGraphViewport({
     };
 
     const onPointerUp = (ev: PointerEvent) => {
+      if (pan2dLast && pan2dLast.pointerId === ev.pointerId) {
+        pan2dLast = null;
+        renderer.domElement.style.cursor = '';
+        try {
+          if (renderer.domElement.hasPointerCapture(ev.pointerId)) {
+            renderer.domElement.releasePointerCapture(ev.pointerId);
+          }
+        } catch {
+          // ignore
+        }
+      }
+
       if (activeDrag) {
         activeDrag = null;
-        controls.enabled = true;
+        controls.enabled = !isFloat642dMode();
         setActiveDragLabel(null);
         try {
           if (renderer.domElement.hasPointerCapture(ev.pointerId)) {
@@ -1327,40 +2431,479 @@ export function MathSceneGraphViewport({
       );
     };
 
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
+    renderer.domElement.addEventListener('contextmenu', onContextMenu);
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
+    const computeLiveBounds = (
+      vw: number,
+      vh: number,
+      curIs3d: boolean,
+      in2dFloat: boolean,
+    ): AdaptiveViewportBounds => {
+      const aspect = Math.max(0.25, vw / Math.max(1, vh));
+      if (in2dFloat) {
+        const c2 = cam2dRef.current;
+        const halfH = c2.halfH;
+        const halfW = halfH * aspect;
+        return {
+          xMin: c2.cx - halfW,
+          xMax: c2.cx + halfW,
+          yMin: c2.cy - halfH,
+          yMax: c2.cy + halfH,
+          zMin: -4,
+          zMax: 4,
+        };
+      }
+      const camDist = Math.max(
+        0.0005,
+        camera.position.distanceTo(controls.target),
+      );
+      const halfH =
+        camDist * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+      const halfW = halfH * aspect;
+      if (!curIs3d) {
+        return {
+          xMin: controls.target.x - halfW,
+          xMax: controls.target.x + halfW,
+          yMin: controls.target.y - halfH,
+          yMax: controls.target.y + halfH,
+          zMin: -4,
+          zMax: 4,
+        };
+      }
+      // Generous 3D horizon span so grids and curves expand seamlessly across the 3D plane!
+      const span = Math.max(1e-5, halfH * 2.35);
+      const cx = controls.target.x;
+      const cy = -controls.target.z;
+      const cz = controls.target.y;
+      return {
+        xMin: cx - span,
+        xMax: cx + span,
+        yMin: cy - span,
+        yMax: cy + span,
+        zMin: cz - span * 0.75,
+        zMax: cz + span * 0.75,
+      };
+    };
+
+    const syncDynamicViewportLayers = (
+      vw: number,
+      vh: number,
+      in2dFloat: boolean,
+    ) => {
+      const curScene = evalSceneRef.current;
+      const curView = viewRef.current;
+      const curDark = darkRef.current;
+      const curIs3d = curScene.is3d;
+      const bounds = computeLiveBounds(vw, vh, curIs3d, in2dFloat);
+      const xSpan = Math.max(1e-13, bounds.xMax - bounds.xMin);
+      const ySpan = Math.max(1e-13, bounds.yMax - bounds.yMin);
+
+      // 1. GeoGebra-style multi-scale grid & tick cascade (supports 1E-11 -> 1E+11!)
+      const gridSpecProbe = computeAdaptiveGridAxis({
+        min: bounds.xMin,
+        max: bounds.xMax,
+        pixelSpan: vw,
+        tickUnit: curView.tickUnit,
+        targetMajorPx: curIs3d ? 82 : 72,
+        includeZero: false,
+      });
+      const step = Math.max(1e-14, gridSpecProbe.majorStep);
+      lastMajorStepRef.current = step;
+      const padX = curIs3d ? 0 : xSpan * 0.08;
+      const padY = curIs3d ? 0 : ySpan * 0.08;
+      const qX0 = Math.floor((bounds.xMin - padX) / step);
+      const qX1 = Math.ceil((bounds.xMax + padX) / step);
+      const qY0 = Math.floor((bounds.yMin - padY) / step);
+      const qY1 = Math.ceil((bounds.yMax + padY) / step);
+      const gridKey = `${gridVersionRef.current}:${in2dFloat ? 'f64' : 'p3d'}:${curView.space}:${curView.tickUnit}:${curView.showGrid}:${curView.showAxes}:${curIs3d}:${curDark}:${step.toExponential(3)}:${qX0}:${qX1}:${qY0}:${qY1}:${Math.round(vw / 40)}:${Math.round(vh / 40)}`;
+
+      if (gridKey !== lastGridKeyRef.current) {
+        lastGridKeyRef.current = gridKey;
+        disposeObject3D(gridGroup);
+        gridGroup.clear();
+        const nextTicks: HudAxisTick[] = [];
+        const paddedBounds: AdaptiveViewportBounds = curIs3d
+          ? bounds
+          : {
+              xMin: bounds.xMin - padX,
+              xMax: bounds.xMax + padX,
+              yMin: bounds.yMin - padY,
+              yMax: bounds.yMax + padY,
+              zMin: bounds.zMin,
+              zMax: bounds.zMax,
+            };
+        const norm2d: Float64Norm2d | undefined = in2dFloat
+          ? {
+              cx: cam2dRef.current.cx,
+              cy: cam2dRef.current.cy,
+              halfH: cam2dRef.current.halfH,
+            }
+          : undefined;
+        const built = buildCoordinateGridGroup(
+          curView,
+          curIs3d,
+          paddedBounds,
+          vw,
+          vh,
+          curDark,
+          resolutionRef.current,
+          nextTicks,
+          norm2d,
+        );
+        gridGroup.add(built.group);
+        gridAnchorRef.current = norm2d ?? null;
+        gridGroup.position.set(0, 0, 0);
+        gridGroup.scale.setScalar(1);
+        ticksRef.current = nextTicks;
+        setTicks(nextTicks);
+        setScaleReadout((prev) =>
+          prev.major === built.stepLabel && prev.minor === built.minorStepLabel
+            ? prev
+            : { major: built.stepLabel, minor: built.minorStepLabel },
+        );
+      } else if (in2dFloat && gridAnchorRef.current) {
+        const a = gridAnchorRef.current;
+        const c2 = cam2dRef.current;
+        gridGroup.scale.setScalar(a.halfH / c2.halfH);
+        gridGroup.position.set(
+          (a.cx - c2.cx) / c2.halfH,
+          (a.cy - c2.cy) / c2.halfH,
+          0,
+        );
+      } else {
+        gridGroup.position.set(0, 0, 0);
+        gridGroup.scale.setScalar(1);
+      }
+
+      // 2. Live viewport-adaptive curve resampling in BOTH 2D & 3D Cartesian modes!
+      const useDynamicCurves =
+        curView.space === 'cartesian-2d' || curView.space === 'cartesian-3d';
+      if (!useDynamicCurves) {
+        if (dynamicCurvesGroup.children.length > 0) {
+          disposeObject3D(dynamicCurvesGroup);
+          dynamicCurvesGroup.clear();
+          lastCurveSampleRef.current = null;
+          curveAnchorRef.current = null;
+        }
+        return;
+      }
+
+      const prevSample = lastCurveSampleRef.current;
+      const needsResample =
+        !prevSample ||
+        prevSample.sceneObj !== curScene ||
+        prevSample.viewSpace !== curView.space ||
+        prevSample.is3d !== curIs3d ||
+        Math.abs(Math.log(xSpan / Math.max(1e-14, prevSample.xSpan))) > 0.08 ||
+        bounds.xMin < prevSample.xMin + xSpan * 0.05 ||
+        bounds.xMax > prevSample.xMax - xSpan * 0.05 ||
+        bounds.yMin < prevSample.yMin + ySpan * 0.05 ||
+        bounds.yMax > prevSample.yMax - ySpan * 0.05;
+
+      if (needsResample) {
+        const marginX = xSpan * 0.24;
+        const marginY = ySpan * 0.24;
+        const sampleBounds: AdaptiveViewportBounds = {
+          xMin: bounds.xMin - marginX,
+          xMax: bounds.xMax + marginX,
+          yMin: bounds.yMin - marginY,
+          yMax: bounds.yMax + marginY,
+          zMin: bounds.zMin,
+          zMax: bounds.zMax,
+        };
+        const norm2d: Float64Norm2d | undefined = in2dFloat
+          ? {
+              cx: cam2dRef.current.cx,
+              cy: cam2dRef.current.cy,
+              halfH: cam2dRef.current.halfH,
+            }
+          : undefined;
+        disposeObject3D(dynamicCurvesGroup);
+        dynamicCurvesGroup.clear();
+        dynamicCurvesGroup.add(
+          buildDynamic2dCurvesGroup(
+            curScene,
+            curView,
+            curIs3d,
+            sampleBounds,
+            vw,
+            resolutionRef.current,
+            norm2d,
+          ),
+        );
+        curveAnchorRef.current = norm2d ?? null;
+        dynamicCurvesGroup.position.set(0, 0, 0);
+        dynamicCurvesGroup.scale.setScalar(1);
+        lastCurveSampleRef.current = {
+          xMin: sampleBounds.xMin,
+          xMax: sampleBounds.xMax,
+          yMin: sampleBounds.yMin,
+          yMax: sampleBounds.yMax,
+          xSpan,
+          sceneObj: curScene,
+          viewSpace: curView.space,
+          is3d: curIs3d,
+        };
+      } else if (in2dFloat && curveAnchorRef.current) {
+        const a = curveAnchorRef.current;
+        const c2 = cam2dRef.current;
+        dynamicCurvesGroup.scale.setScalar(a.halfH / c2.halfH);
+        dynamicCurvesGroup.position.set(
+          (a.cx - c2.cx) / c2.halfH,
+          (a.cy - c2.cy) / c2.halfH,
+          0,
+        );
+      } else {
+        dynamicCurvesGroup.position.set(0, 0, 0);
+        dynamicCurvesGroup.scale.setScalar(1);
+      }
+    };
+
+    const tanHalfFov = Math.tan(
+      THREE.MathUtils.degToRad(FIXED_2D_FOV_DEG * 0.5),
+    );
+    const planeTmpVec = new THREE.Vector3();
+
     let rafId = 0;
     const animate = () => {
       rafId = window.requestAnimationFrame(animate);
-      if (desiredCamPosRef.current) {
-        camera.position.lerp(desiredCamPosRef.current, 0.12);
-        if (camera.position.distanceTo(desiredCamPosRef.current) < 0.03) {
-          camera.position.copy(desiredCamPosRef.current);
-          desiredCamPosRef.current = null;
-        }
-      }
-      if (desiredCamTargetRef.current) {
-        controls.target.lerp(desiredCamTargetRef.current, 0.12);
-        if (controls.target.distanceTo(desiredCamTargetRef.current) < 0.02) {
-          controls.target.copy(desiredCamTargetRef.current);
-          desiredCamTargetRef.current = null;
-        }
-      }
-      controls.update();
-      renderer.render(threeScene, camera);
-
-      // 60fps direct-DOM screen-space HUD projection (ticks + click/zoom-LOD vertex callouts)
+      const in2dFloat = isFloat642dMode();
       const vw = host.clientWidth;
       const vh = host.clientHeight;
+      let camDist = FIXED_2D_CAM_Z;
+
+      if (in2dFloat) {
+        controls.enabled = false;
+        const c2 = cam2dRef.current;
+        if (c2.animating) {
+          c2.cx += (c2.targetCx - c2.cx) * 0.16;
+          c2.cy += (c2.targetCy - c2.cy) * 0.16;
+          const logCur = Math.log(c2.halfH);
+          const logTgt = Math.log(c2.targetHalfH);
+          const nextLog = logCur + (logTgt - logCur) * 0.16;
+          c2.halfH = Math.exp(nextLog);
+          if (
+            Math.abs(logTgt - nextLog) < 0.002 &&
+            Math.hypot(c2.targetCx - c2.cx, c2.targetCy - c2.cy) <
+              c2.halfH * 0.002
+          ) {
+            c2.cx = c2.targetCx;
+            c2.cy = c2.targetCy;
+            c2.halfH = c2.targetHalfH;
+            c2.animating = false;
+          }
+        }
+        // Park Three.js camera in its optimal Float32 sweet spot!
+        camera.position.set(0, 0, FIXED_2D_CAM_Z);
+        camera.lookAt(0, 0, 0);
+        if (
+          Math.abs(camera.near - 0.1) > 0.02 ||
+          Math.abs(camera.far - 100) > 5
+        ) {
+          camera.near = 0.1;
+          camera.far = 100;
+          camera.updateProjectionMatrix();
+        }
+        contentGroup.scale.setScalar(1 / c2.halfH);
+        contentGroup.position.set(-c2.cx / c2.halfH, -c2.cy / c2.halfH, 0);
+        camDist = c2.halfH * 2.15;
+      } else {
+        if (!activeDrag) controls.enabled = true;
+        contentGroup.position.set(0, 0, 0);
+        contentGroup.scale.setScalar(1);
+        if (desiredCamPosRef.current) {
+          camera.position.lerp(desiredCamPosRef.current, 0.14);
+          const tol = Math.max(
+            1e-5,
+            camera.position.distanceTo(controls.target) * 0.0025,
+          );
+          if (camera.position.distanceTo(desiredCamPosRef.current) < tol) {
+            camera.position.copy(desiredCamPosRef.current);
+            desiredCamPosRef.current = null;
+          }
+        }
+        if (desiredCamTargetRef.current) {
+          controls.target.lerp(desiredCamTargetRef.current, 0.14);
+          const tol = Math.max(
+            1e-5,
+            camera.position.distanceTo(controls.target) * 0.0025,
+          );
+          if (controls.target.distanceTo(desiredCamTargetRef.current) < tol) {
+            controls.target.copy(desiredCamTargetRef.current);
+            desiredCamTargetRef.current = null;
+          }
+        }
+        controls.update();
+
+        // Dynamic camera near/far planes for deep 3D zoom without clipping
+        camDist = Math.max(0.0005, camera.position.distanceTo(controls.target));
+        const targetNear = Math.max(1e-5, camDist * 0.0025);
+        const targetFar = Math.max(2000, camDist * 320);
+        if (
+          Math.abs(camera.near - targetNear) > camera.near * 0.18 ||
+          Math.abs(camera.far - targetFar) > camera.far * 0.25
+        ) {
+          camera.near = targetNear;
+          camera.far = targetFar;
+          camera.updateProjectionMatrix();
+        }
+      }
+
       if (vw > 0 && vh > 0) {
-        const camDist = camera.position.distanceTo(controls.target);
+        syncDynamicViewportLayers(vw, vh, in2dFloat);
+
+        // Lock arrowheads, dots, right-angle brackets to constant CSS pixels + update planes!
+        const safeVh = Math.max(120, vh);
+        const curHalfH2d = cam2dRef.current.halfH;
+
+        contentGroup.traverse((child) => {
+          const arrowMeta = child.userData.screenScaleArrow as
+            ScreenScaleArrowMeta | undefined;
+          if (arrowMeta) {
+            if (in2dFloat) {
+              const mathPerPx = (2 * curHalfH2d) / safeVh;
+              const desiredMathLen = Math.min(
+                arrowMeta.shaftLen * arrowMeta.maxShaftFrac,
+                arrowMeta.targetPx * mathPerPx,
+              );
+              child.scale.setScalar(Math.max(1e-12, desiredMathLen));
+            } else {
+              const tipDepth = Math.max(
+                camera.near * 2,
+                camera.position.distanceTo(arrowMeta.tipWorld),
+              );
+              const worldPerPx = (2 * tipDepth * tanHalfFov) / safeVh;
+              const desiredWorldLen = Math.min(
+                arrowMeta.shaftLen * arrowMeta.maxShaftFrac,
+                arrowMeta.targetPx * worldPerPx,
+              );
+              child.scale.setScalar(Math.max(1e-6, desiredWorldLen));
+            }
+            return;
+          }
+
+          const dotMeta = child.userData.screenScaleDot as
+            ScreenScaleDotMeta | undefined;
+          if (dotMeta) {
+            if (in2dFloat) {
+              const mathPerPx = (2 * curHalfH2d) / safeVh;
+              child.scale.setScalar(
+                Math.max(1e-12, dotMeta.targetPx * mathPerPx),
+              );
+            } else {
+              const dotDepth = Math.max(
+                camera.near * 2,
+                camera.position.distanceTo(dotMeta.posWorld),
+              );
+              const worldPerPx = (2 * dotDepth * tanHalfFov) / safeVh;
+              child.scale.setScalar(
+                Math.max(1e-6, dotMeta.targetPx * worldPerPx),
+              );
+            }
+            return;
+          }
+
+          const orthoMeta = child.userData.screenScaleOrtho as
+            ScreenScaleOrthoMeta | undefined;
+          if (orthoMeta) {
+            const orthoDepth = Math.max(
+              camera.near * 2,
+              camera.position.distanceTo(orthoMeta.posWorld),
+            );
+            const worldPerPx = (2 * orthoDepth * tanHalfFov) / safeVh;
+            const desiredLen = Math.min(
+              orthoMeta.maxWorldSize,
+              orthoMeta.targetPx * worldPerPx,
+            );
+            child.scale.setScalar(Math.max(1e-5, desiredLen));
+            return;
+          }
+
+          const planeMeta = child.userData.infinitePlane as
+            InfinitePlaneMeta | undefined;
+          if (planeMeta) {
+            const rev = planeMeta.revealProgress;
+            const mesh = child as THREE.Mesh;
+            if (rev <= 0.001) {
+              child.visible = false;
+              return;
+            }
+            child.visible = true;
+            if (rev >= 0.999) {
+              // reveal === 1 -> Infinite plane anchored to live camera target projection!
+              planeTmpVec.copy(controls.target).sub(planeMeta.footWorld);
+              const signedDist = planeTmpVec.dot(planeMeta.normalWorld);
+              child.position
+                .copy(controls.target)
+                .addScaledVector(planeMeta.normalWorld, -signedDist);
+              const planeSpan = Math.max(
+                24,
+                camDist * 5.8,
+                planeMeta.distFromOrigin * 2.8,
+              );
+              child.scale.set(planeSpan, planeSpan, 1);
+              if (mesh.material instanceof THREE.ShaderMaterial) {
+                if (mesh.material.uniforms.uBounded) {
+                  mesh.material.uniforms.uBounded.value = 0.0;
+                }
+                if (mesh.material.uniforms.uGridScale) {
+                  mesh.material.uniforms.uGridScale.value = Math.max(
+                    4,
+                    planeSpan / Math.max(1e-6, lastMajorStepRef.current * 2),
+                  );
+                }
+              }
+            } else {
+              // reveal < 1 -> Finite bounded patch centered at foot P₀ with visible border!
+              child.position.copy(planeMeta.footWorld);
+              const finiteSpan = Math.max(
+                0.35,
+                Math.pow(rev, 1.3) * planeMeta.baseFiniteExtent,
+              );
+              child.scale.set(finiteSpan, finiteSpan, 1);
+              if (mesh.material instanceof THREE.ShaderMaterial) {
+                if (mesh.material.uniforms.uBounded) {
+                  mesh.material.uniforms.uBounded.value = 1.0;
+                }
+                if (mesh.material.uniforms.uGridScale) {
+                  mesh.material.uniforms.uGridScale.value = Math.max(
+                    2,
+                    finiteSpan / Math.max(1e-6, lastMajorStepRef.current),
+                  );
+                }
+              }
+            }
+            return;
+          }
+        });
+      }
+
+      renderer.render(threeScene, camera);
+
+      // 60fps direct-DOM screen-space HUD projection (Float64 exact in 2D, perspective in 3D)
+      if (vw > 0 && vh > 0) {
         const zoomRevealDist = Math.max(
           5.5,
           evalSceneRef.current.recommendedExtent * 1.15,
         );
         const isZoomedIn = camDist <= zoomRevealDist;
+        const curIs3d = evalSceneRef.current.is3d;
+        const c2 = cam2dRef.current;
+
+        const projectAnchor = (wp: THREE.Vector3) => {
+          if (in2dFloat) {
+            projScratch.x = vw * 0.5 + ((wp.x - c2.cx) / c2.halfH) * (vh * 0.5);
+            projScratch.y = vh * 0.5 - ((wp.y - c2.cy) / c2.halfH) * (vh * 0.5);
+            projScratch.visible =
+              Number.isFinite(projScratch.x) && Number.isFinite(projScratch.y);
+          } else {
+            projectToScreen(wp, camera, vw, vh, projScratch);
+          }
+        };
 
         const tickLayer = hudTicksRef.current;
         if (tickLayer) {
@@ -1368,18 +2911,60 @@ export function MathSceneGraphViewport({
           const list = ticksRef.current;
           for (let i = 0; i < list.length && i < children.length; i += 1) {
             const el = children[i] as HTMLElement;
-            projectToScreen(list[i]!.worldPos, camera, vw, vh, projScratch);
-            const inBounds =
-              projScratch.visible &&
-              projScratch.x > 16 &&
-              projScratch.x < vw - 16 &&
-              projScratch.y > 16 &&
-              projScratch.y < vh - 16;
-            if (!inBounds) {
+            const tick = list[i]!;
+            projectAnchor(tick.worldPos);
+            if (!projScratch.visible) {
               el.style.opacity = '0';
+              continue;
+            }
+            if (!curIs3d && tick.axisRole === 'x') {
+              if (projScratch.x < 24 || projScratch.x > vw - 22) {
+                el.style.opacity = '0';
+                continue;
+              }
+              const clampedY = Math.max(
+                22,
+                Math.min(vh - 18, projScratch.y + 13),
+              );
+              el.style.opacity = '0.86';
+              el.style.transform = `translate3d(${projScratch.x.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0) translate(-50%, -50%)`;
+            } else if (!curIs3d && tick.axisRole === 'y') {
+              if (projScratch.y < 20 || projScratch.y > vh - 20) {
+                el.style.opacity = '0';
+                continue;
+              }
+              const clampedX = Math.max(
+                48,
+                Math.min(vw - 14, projScratch.x - 8),
+              );
+              el.style.opacity = '0.86';
+              el.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${projScratch.y.toFixed(1)}px, 0) translate(-100%, -50%)`;
+            } else if (!curIs3d && tick.axisRole === 'origin') {
+              const inBounds =
+                projScratch.x > 18 &&
+                projScratch.x < vw - 14 &&
+                projScratch.y > 16 &&
+                projScratch.y < vh - 22;
+              if (!inBounds) {
+                el.style.opacity = '0';
+              } else {
+                el.style.opacity = '0.86';
+                el.style.transform = `translate3d(${(projScratch.x - 8).toFixed(1)}px, ${(projScratch.y + 13).toFixed(1)}px, 0) translate(-100%, -50%)`;
+              }
             } else {
-              el.style.opacity = list[i]!.kind === 'axis' ? '0.92' : '0.68';
-              el.style.transform = `translate3d(${projScratch.x.toFixed(1)}px, ${projScratch.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+              const inBounds =
+                projScratch.x > 16 &&
+                projScratch.x < vw - 16 &&
+                projScratch.y > 16 &&
+                projScratch.y < vh - 16;
+              if (!inBounds) {
+                el.style.opacity = '0';
+              } else {
+                el.style.opacity = tick.kind === 'axis' ? '0.96' : '0.84';
+                const ox = tick.axisRole === 'y' ? -10 : 0;
+                const oy = tick.axisRole === 'x' ? 12 : 0;
+                el.style.transform = `translate3d(${(projScratch.x + ox).toFixed(1)}px, ${(projScratch.y + oy).toFixed(1)}px, 0) translate(-50%, -50%)`;
+              }
             }
           }
         }
@@ -1402,7 +2987,7 @@ export function MathSceneGraphViewport({
               el.style.pointerEvents = 'none';
               continue;
             }
-            projectToScreen(anchor.worldPos, camera, vw, vh, projScratch);
+            projectAnchor(anchor.worldPos);
             if (!projScratch.visible) {
               el.style.opacity = '0';
               el.style.pointerEvents = 'none';
@@ -1425,15 +3010,24 @@ export function MathSceneGraphViewport({
       camera.updateProjectionMatrix();
       renderer.setSize(rw, rh);
       resolutionRef.current.set(rw * curDpr, rh * curDpr);
-      contentGroup.traverse((child) => {
-        const mesh = child as THREE.Mesh;
-        if (
-          mesh.userData.isHairline &&
-          mesh.material instanceof THREE.ShaderMaterial
-        ) {
-          mesh.material.uniforms.uResolution.value.copy(resolutionRef.current);
-        }
-      });
+      const syncUniformRes = (grp: THREE.Object3D) => {
+        grp.traverse((child) => {
+          const mesh = child as THREE.Mesh;
+          if (
+            mesh.userData.isHairline &&
+            mesh.material instanceof THREE.ShaderMaterial
+          ) {
+            mesh.material.uniforms.uResolution.value.copy(
+              resolutionRef.current,
+            );
+          }
+        });
+      };
+      syncUniformRes(gridGroup);
+      syncUniformRes(dynamicCurvesGroup);
+      syncUniformRes(contentGroup);
+      lastGridKeyRef.current = '';
+      lastCurveSampleRef.current = null;
     });
     ro.observe(host);
 
@@ -1441,10 +3035,14 @@ export function MathSceneGraphViewport({
       window.cancelAnimationFrame(rafId);
       ro.disconnect();
       controls.removeEventListener('start', handleControlStart);
+      renderer.domElement.removeEventListener('wheel', onWheel);
+      renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
+      disposeObject3D(gridGroup);
+      disposeObject3D(dynamicCurvesGroup);
       disposeObject3D(contentGroup);
       renderer.dispose();
       renderer.domElement.remove();
@@ -1452,40 +3050,48 @@ export function MathSceneGraphViewport({
       sceneRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
+      gridGroupRef.current = null;
+      dynamicCurvesGroupRef.current = null;
       contentGroupRef.current = null;
     };
   }, []);
 
   // Fast-path uniform update for Bend & ClipPlane (ZERO geometry rebuild!)
   useEffect(() => {
-    const contentGroup = contentGroupRef.current;
-    if (!contentGroup) return;
+    const groups = [
+      gridGroupRef.current,
+      dynamicCurvesGroupRef.current,
+      contentGroupRef.current,
+    ];
     const mode = coordSpaceToMode(view.space);
     const clipEnabled = view.clipPlane.enabled ? 1.0 : 0.0;
     const clipAxis = clipAxisIndex(view.clipPlane.axis);
     const clipVal = view.clipPlane.value;
-    contentGroup.traverse((child) => {
-      const mesh = child as THREE.Mesh;
-      if (mesh.material instanceof THREE.ShaderMaterial) {
-        const u = mesh.material.uniforms;
-        if (u.uCoordBend) u.uCoordBend.value = view.bend;
-        if (
-          u.uCoordMode &&
-          (mesh.userData.bendPolar ||
-            mesh.userData.isBentSurface ||
-            mesh.userData.isHairline)
-        ) {
-          if (mesh.userData.bendPolar) {
-            u.uCoordMode.value = 1;
-          } else if (mode !== 1 || u.uPolarDomain?.value > 0.5) {
-            u.uCoordMode.value = mode;
+    for (const grp of groups) {
+      if (!grp) continue;
+      grp.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (mesh.material instanceof THREE.ShaderMaterial) {
+          const u = mesh.material.uniforms;
+          if (u.uCoordBend) u.uCoordBend.value = view.bend;
+          if (
+            u.uCoordMode &&
+            (mesh.userData.bendPolar ||
+              mesh.userData.isBentSurface ||
+              mesh.userData.isHairline)
+          ) {
+            if (mesh.userData.bendPolar) {
+              u.uCoordMode.value = 1;
+            } else if (mode !== 1 || u.uPolarDomain?.value > 0.5) {
+              u.uCoordMode.value = mode;
+            }
           }
+          if (u.uClipEnabled) u.uClipEnabled.value = clipEnabled;
+          if (u.uClipAxis) u.uClipAxis.value = clipAxis;
+          if (u.uClipValue) u.uClipValue.value = clipVal;
         }
-        if (u.uClipEnabled) u.uClipEnabled.value = clipEnabled;
-        if (u.uClipAxis) u.uClipAxis.value = clipAxis;
-        if (u.uClipValue) u.uClipValue.value = clipVal;
-      }
-    });
+      });
+    }
   }, [
     view.bend,
     view.space,
@@ -1494,7 +3100,20 @@ export function MathSceneGraphViewport({
     view.clipPlane.value,
   ]);
 
-  // Rebuild scene graph objects when evaluated data or theme/space structure changes
+  // Keep 2D left-drag panning natural like GeoGebra, while 3D rotates on left-drag
+  useEffect(() => {
+    const controls = controlsRef.current;
+    if (!controls) return;
+    if (is3d) {
+      controls.enableRotate = true;
+      controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+    } else {
+      controls.enableRotate = false;
+      controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+    }
+  }, [is3d]);
+
+  // Rebuild static/3D scene graph objects and invalidate dynamic grid/curves when inputs change
   const gridSignature = useMemo(
     () =>
       `${view.space}:${view.tickUnit}:${view.showGrid}:${view.showAxes}:${is3d}:${Math.round(extent)}:${dark}`,
@@ -1518,24 +3137,15 @@ export function MathSceneGraphViewport({
     disposeObject3D(contentGroup);
     contentGroup.clear();
 
-    const nextTicks: HudAxisTick[] = [];
     const nextVertices: HudVertexAnchor[] = [];
     const nextPickTargets: THREE.Object3D[] = [];
     const nextDragTargets: THREE.Object3D[] = [];
+    // Dynamic viewport-adaptive resampling runs in BOTH 2D & 3D Cartesian modes!
+    const useDynamicCurves =
+      viewRef.current.space === 'cartesian-2d' ||
+      viewRef.current.space === 'cartesian-3d';
 
-    // 1. Coordinate Grid + Smart Ticks (MathBox ticks.js)
-    contentGroup.add(
-      buildCoordinateGridGroup(
-        viewRef.current,
-        is3d,
-        extent,
-        dark,
-        resolutionRef.current,
-        nextTicks,
-      ),
-    );
-
-    // 2. All evaluated MathSceneObjects
+    // All evaluated MathSceneObjects (Cartesian explicit/implicit curves are resampled dynamically!)
     for (const item of evaluatedScene.items) {
       contentGroup.add(
         buildEvaluatedObjectGroup(
@@ -1548,23 +3158,30 @@ export function MathSceneGraphViewport({
           nextPickTargets,
           nextDragTargets,
           nextVertices,
+          useDynamicCurves,
         ),
       );
     }
 
-    // 3. Multi-curve pairwise intersection markers (2D)
+    // Multi-curve pairwise intersection markers (2D — strict constant screen-pixel ring!)
     if (!is3d && evaluatedScene.intersections.length > 0) {
-      const r = Math.max(0.036, extent * 0.01);
       evaluatedScene.intersections.forEach((ix, idx) => {
-        const wp = mathToWorld(ix.x, ix.y, 0.04, false);
+        const wp = mathToWorld(ix.x, ix.y, 0, false);
         const ring = new THREE.Mesh(
-          new THREE.RingGeometry(r * 0.55, r * 1.15, 16),
+          new THREE.RingGeometry(0.52, 1.0, 18),
           new THREE.MeshBasicMaterial({
             color: 0xf59e0b,
             side: THREE.DoubleSide,
+            depthTest: false,
           }),
         );
         ring.position.copy(wp);
+        ring.scale.setScalar(Math.max(0.025, extent * 0.007));
+        ring.renderOrder = 6;
+        ring.userData.screenScaleDot = {
+          posWorld: wp.clone(),
+          targetPx: 4.2,
+        } satisfies ScreenScaleDotMeta;
         contentGroup.add(ring);
         const anchorId = `ix-${idx}`;
         nextVertices.push({
@@ -1576,11 +3193,16 @@ export function MathSceneGraphViewport({
           alwaysShowWhenZoomed: false,
         });
         const hit = new THREE.Mesh(
-          new THREE.SphereGeometry(Math.max(r * 3.8, extent * 0.032), 8, 8),
+          new THREE.SphereGeometry(1, 8, 8),
           new THREE.MeshBasicMaterial({ visible: false }),
         );
         hit.position.copy(wp);
+        hit.scale.setScalar(Math.max(0.08, extent * 0.02));
         hit.userData.vertexAnchorId = anchorId;
+        hit.userData.screenScaleDot = {
+          posWorld: wp.clone(),
+          targetPx: 13.0,
+        } satisfies ScreenScaleDotMeta;
         contentGroup.add(hit);
         nextPickTargets.push(hit);
       });
@@ -1588,14 +3210,19 @@ export function MathSceneGraphViewport({
 
     pickTargetsRef.current = nextPickTargets;
     dragTargetsRef.current = nextDragTargets;
-    setTicks(nextTicks);
     setVertices(nextVertices);
+
+    // Trigger immediate adaptive grid & curve refresh on next frame
+    gridVersionRef.current += 1;
+    lastGridKeyRef.current = '';
+    lastCurveSampleRef.current = null;
 
     // Auto-orient camera cleanly when toggling between 2D and 3D mode
     if (lastIs3dRef.current !== is3d) {
       lastIs3dRef.current = is3d;
       if (is3d) {
         controls.enableRotate = true;
+        controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
         desiredCamPosRef.current = new THREE.Vector3(
           extent * 1.25,
           extent * 0.95,
@@ -1604,13 +3231,53 @@ export function MathSceneGraphViewport({
         desiredCamTargetRef.current = new THREE.Vector3(0, 0, 0);
       } else {
         controls.enableRotate = false;
+        controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+        const c2 = cam2dRef.current;
+        c2.cx = 0;
+        c2.cy = 0;
+        c2.halfH = Math.max(1, extent * 0.85);
+        c2.animating = false;
         desiredCamPosRef.current = new THREE.Vector3(0, 0, extent * 2.15);
         desiredCamTargetRef.current = new THREE.Vector3(0, 0, 0);
       }
     }
   }, [evaluatedScene, gridSignature, is3d, extent, dark]);
 
+  const zoomViewportBy = (factor: number) => {
+    if (!is3d && view.space === 'cartesian-2d') {
+      const c2 = cam2dRef.current;
+      const baseHalfH = c2.animating ? c2.targetHalfH : c2.halfH;
+      c2.targetCx = c2.cx;
+      c2.targetCy = c2.cy;
+      c2.targetHalfH = Math.max(
+        FLOAT64_MIN_HALF_H,
+        Math.min(FLOAT64_MAX_HALF_H, baseHalfH * factor),
+      );
+      c2.animating = true;
+      return;
+    }
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls) return;
+    const offset = camera.position.clone().sub(controls.target);
+    const curDist = offset.length();
+    if (curDist <= 1e-8) return;
+    const nextDist = Math.max(0.0005, Math.min(500000, curDist * factor));
+    offset.multiplyScalar(nextDist / curDist);
+    desiredCamTargetRef.current = controls.target.clone();
+    desiredCamPosRef.current = controls.target.clone().add(offset);
+  };
+
   const setCameraPreset = (preset: 'iso' | 'top' | 'front' | 'reset') => {
+    if (!is3d && view.space === 'cartesian-2d') {
+      const c2 = cam2dRef.current;
+      c2.targetCx = 0;
+      c2.targetCy = 0;
+      c2.targetHalfH = Math.max(1, extent * 0.85);
+      c2.animating = true;
+      setActiveCamPreset('front');
+      return;
+    }
     const controls = controlsRef.current;
     if (!controls) return;
     desiredCamTargetRef.current = new THREE.Vector3(0, 0, 0);
@@ -1760,17 +3427,73 @@ export function MathSceneGraphViewport({
         {toolbarSlot}
       </div>
 
-      {/* Active Interaction Hint */}
+      {/* GeoGebra-style Floating Bottom-Right Zoom & Reset Controls */}
+      <div
+        className="math-geo-zoom-stack"
+        role="group"
+        aria-label="画布缩放控制"
+      >
+        <button
+          type="button"
+          className="math-geo-zoom-btn"
+          title="回归默认视图"
+          aria-label="回归默认视图"
+          onClick={() => setCameraPreset('reset')}
+        >
+          <svg
+            viewBox="0 0 18 18"
+            width={14}
+            height={14}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 8.5 9 3.5l6 5" />
+            <path d="M5 7.5V14h8V7.5" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="math-geo-zoom-btn"
+          title="放大视角（自动切换更细刻度与高密采样）"
+          aria-label="放大"
+          onClick={() => zoomViewportBy(0.62)}
+        >
+          +
+        </button>
+        <button
+          type="button"
+          className="math-geo-zoom-btn"
+          title="缩小视角（自动切换更大刻度）"
+          aria-label="缩小"
+          onClick={() => zoomViewportBy(1.6)}
+        >
+          −
+        </button>
+      </div>
+
+      {/* Active Interaction Hint + Live Adaptive Grid Scale Badge */}
       <div className="math-three-hint">
-        {activeDragLabel
-          ? `正在拖拽「${activeDragLabel}」· 按住 Shift 吸附 0.5 网格`
-          : toolMode === 'drag'
-            ? '拖拽模式：直接拖曳画布中的向量末端、基向量或控制点（Shift 吸附网格）'
-            : toolMode === 'probe'
-              ? '探针模式：悬停曲线实时读出坐标、切线斜率，自动磁吸零点 / 极值 / 交点'
-              : is3d
-                ? '左键旋转 · 右键平移 · 滚轮缩放 · 点击顶点查看坐标'
-                : '右键拖拽平移 · 滚轮缩放 · 点击零点/顶点查看坐标'}
+        <span
+          className="math-scale-pill"
+          title="当前坐标系主刻度与 5 等分细刻度"
+        >
+          主格 {scaleReadout.major} · 细格 {scaleReadout.minor}
+        </span>
+        <span>
+          {activeDragLabel
+            ? `正在拖拽「${activeDragLabel}」· 按住 Shift 吸附 0.5 网格`
+            : toolMode === 'drag'
+              ? '拖拽模式：直接拖曳向量末端、基向量或控制点'
+              : toolMode === 'probe'
+                ? '探针模式：悬停曲线实时读出坐标、切线斜率与零点'
+                : is3d
+                  ? '左键旋转 · 右键平移 · 滚轮缩放'
+                  : '左/右键拖拽平移 · 滚轮缩放自动切换刻度与采样'}
+        </span>
       </div>
     </div>
   );

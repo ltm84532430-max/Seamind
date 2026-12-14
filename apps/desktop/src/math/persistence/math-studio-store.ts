@@ -11,24 +11,39 @@ import {
   MATH_DOMAIN_BY_KIND,
   SEAMIND_MATH_STUDIO_CHANGED_EVENT,
   SEAMIND_MATH_STUDIO_OPEN_EVENT,
+  type FormulaParameterItem,
   type MathDomainKind,
   type MathExperimentDoc,
+  type MathFavoriteItem,
   type MathFolder,
   type MathStudioMiddleTab,
   type MathStudioVault,
 } from '../domain/math-studio-types';
 import { generatePythonCodeForExperiment } from '../solvers/python-codegen';
 import {
+  evaluateMatrixCells,
+  matrixToLatex,
+  parseNamedMatrixDef,
+  pickNextAvailableMatrixName,
+  serializeNamedMatrixDef,
+} from '../solvers/matrix-algebra';
+import {
   createDefaultMathProcessConfig,
   type MathProcessConfig,
 } from '../step-through/math-process-types';
 import {
   createDefaultCoordinateView,
+  createSceneObjectByKind,
   getMathScenePresets,
+  inferObjectKindFromRaw,
+  MATH_OBJECT_KIND_BY_ID,
   migrateLegacyExpressionToSceneObject,
+  type MathObjectKind,
+  type MathSceneObject,
 } from '../scene-graph/math-scene-types';
 
 export const MATH_STUDIO_STORAGE_KEY = 'seamind:math-studio-vault:v1';
+export const MATH_FAVORITES_STORAGE_KEY = 'seamind:math-favorites:v1';
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -856,7 +871,10 @@ export function dispatchOpenMathStudio(experimentId?: string): void {
 export function subscribeMathStudio(listener: () => void): () => void {
   if (typeof window === 'undefined') return () => undefined;
   const onStorage = (event: StorageEvent) => {
-    if (event.key === MATH_STUDIO_STORAGE_KEY) {
+    if (
+      event.key === MATH_STUDIO_STORAGE_KEY ||
+      event.key === MATH_FAVORITES_STORAGE_KEY
+    ) {
       isSyncingFromPeer = true;
       try {
         listener();
@@ -888,4 +906,427 @@ export function subscribeMathStudio(listener: () => void): () => void {
     window.removeEventListener('storage', onStorage);
     channel?.close();
   };
+}
+
+/* ==========================================================================
+   Math Function & Object Favorites Library (Persistent + Cross-Window Sync)
+   ========================================================================== */
+
+export function cloneMathSceneObject(obj: MathSceneObject): MathSceneObject {
+  return {
+    ...obj,
+    style: { ...obj.style },
+    domain: { ...obj.domain },
+    matrixData: obj.matrixData
+      ? {
+          ...obj.matrixData,
+          matrix: [
+            [...obj.matrixData.matrix[0]] as [number, number, number],
+            [...obj.matrixData.matrix[1]] as [number, number, number],
+            [...obj.matrixData.matrix[2]] as [number, number, number],
+          ],
+        }
+      : undefined,
+    vectorData: obj.vectorData
+      ? {
+          ...obj.vectorData,
+          origin: [...obj.vectorData.origin] as [number, number, number],
+          tip: [...obj.vectorData.tip] as [number, number, number],
+        }
+      : undefined,
+    pointPlaneData: obj.pointPlaneData
+      ? {
+          ...obj.pointPlaneData,
+          coords: [...obj.pointPlaneData.coords] as [number, number, number],
+          normal: [...obj.pointPlaneData.normal] as [number, number, number],
+        }
+      : undefined,
+    odeData: obj.odeData
+      ? {
+          ...obj.odeData,
+          initial: [...obj.odeData.initial] as [number, number, number],
+        }
+      : undefined,
+  };
+}
+
+export function getMathFavoriteSignature(
+  obj: Pick<MathSceneObject, 'kind' | 'raw' | 'odeData' | 'pointPlaneData'>,
+): string {
+  const normRaw = obj.raw.trim().replace(/\s+/g, ' ');
+  if (obj.kind === 'ode-system' && obj.odeData) {
+    return `${obj.kind}::${obj.odeData.dxExpr.trim()}|${obj.odeData.dyExpr.trim()}|${obj.odeData.dzExpr.trim()}`;
+  }
+  if (obj.kind === 'point-plane' && !normRaw && obj.pointPlaneData) {
+    const pp = obj.pointPlaneData;
+    return `${obj.kind}::${pp.mode}:${pp.normal.join(',')}:${pp.rhs}:${pp.coords.join(',')}`;
+  }
+  return `${obj.kind}::${normRaw}`;
+}
+
+export function createSeedMathFavorites(): MathFavoriteItem[] {
+  const now = Date.now();
+  return [
+    {
+      id: 'mfav-gaussian',
+      title: '高斯钟形曲线',
+      note: '概率密度与核函数常用原型',
+      kind: 'explicit-2d',
+      latex: 'y = e^{-a x^2}',
+      object: createSceneObjectByKind('explicit-2d', 0, {
+        id: 'fav-obj-gaussian',
+        label: '高斯钟形曲线',
+        raw: 'exp(-a * x^2)',
+        color: FORMULA_EXPRESSION_PALETTE[0],
+      }),
+      params: [{ name: 'a', value: 0.5, min: 0.1, max: 4, step: 0.05 }],
+      createdAt: now - 6000,
+      updatedAt: now - 6000,
+    },
+    {
+      id: 'mfav-damped-wave',
+      title: '阻尼简谐振荡',
+      note: '控制理论与二阶系统衰减波形',
+      kind: 'explicit-2d',
+      latex: 'y = e^{-0.25x}\\sin(k x)',
+      object: createSceneObjectByKind('explicit-2d', 1, {
+        id: 'fav-obj-damped',
+        label: '阻尼简谐振荡',
+        raw: 'exp(-0.25 * x) * sin(k * x)',
+        color: FORMULA_EXPRESSION_PALETTE[2],
+      }),
+      params: [{ name: 'k', value: 2.4, min: 0.5, max: 8, step: 0.1 }],
+      createdAt: now - 5000,
+      updatedAt: now - 5000,
+    },
+    {
+      id: 'mfav-heart-implicit',
+      title: '心形隐函数',
+      note: '等值线 F(x,y)=0 经典代数曲线',
+      kind: 'implicit-2d',
+      latex: '(x^2 + y^2 - a)^3 - x^2 y^3 = 0',
+      object: createSceneObjectByKind('implicit-2d', 4, {
+        id: 'fav-obj-heart',
+        label: '心形隐函数',
+        raw: '(x^2 + y^2 - a)^3 - x^2 * y^3 = 0',
+        color: FORMULA_EXPRESSION_PALETTE[4],
+      }),
+      params: [{ name: 'a', value: 1.0, min: 0.4, max: 2.4, step: 0.05 }],
+      createdAt: now - 4000,
+      updatedAt: now - 4000,
+    },
+    {
+      id: 'mfav-saddle-3d',
+      title: '双曲抛物面（马鞍面）',
+      note: '多元微积分鞍点几何模型',
+      kind: 'surface-3d',
+      latex: 'z = 0.25 a (x^2 - y^2)',
+      object: createSceneObjectByKind('surface-3d', 3, {
+        id: 'fav-obj-saddle',
+        label: '双曲马鞍面',
+        raw: 'z = 0.25 * a * (x^2 - y^2)',
+        color: FORMULA_EXPRESSION_PALETTE[3],
+      }),
+      params: [{ name: 'a', value: 1.0, min: -2.5, max: 2.5, step: 0.1 }],
+      createdAt: now - 3000,
+      updatedAt: now - 3000,
+    },
+    {
+      id: 'mfav-matrix-3d',
+      title: '3×3 三维剪切矩阵',
+      note: '拖入即可观察三维平行六面体变换与特征方向',
+      kind: 'matrix-transform',
+      latex:
+        'A = \\begin{bmatrix} 1.4 & 0.4 & 0 \\\\ 0.2 & 1.1 & 0.35 \\\\ 0 & -0.25 & 1.25 \\end{bmatrix}',
+      object: createSceneObjectByKind('matrix-transform', 1, {
+        id: 'fav-obj-mat3',
+        label: '矩阵 A (3×3)',
+        raw: 'A = [[1.4, 0.4, 0], [0.2, 1.1, 0.35], [0, -0.25, 1.25]]',
+        color: FORMULA_EXPRESSION_PALETTE[1],
+        matrixData: {
+          dimension: 3,
+          matrix: [
+            [1.4, 0.4, 0],
+            [0.2, 1.1, 0.35],
+            [0, -0.25, 1.25],
+          ],
+          t: 1,
+          showGrid: true,
+          showUnitRegion: true,
+          showSvd: true,
+          showEigen: true,
+        },
+      }),
+      createdAt: now - 2000,
+      updatedAt: now - 2000,
+    },
+    {
+      id: 'mfav-space-plane',
+      title: '三维斜平面与法向量',
+      note: '附带原点贯穿法向量与垂足标注',
+      kind: 'point-plane',
+      latex: '0.6x - 1.2y + 1.5z = 1.8',
+      object: createSceneObjectByKind('point-plane', 0, {
+        id: 'fav-obj-plane',
+        label: '三维斜平面',
+        raw: '0.6x - 1.2y + 1.5z = 1.8',
+        color: FORMULA_EXPRESSION_PALETTE[0],
+        pointPlaneData: {
+          mode: 'plane',
+          coords: [0, 0, 0],
+          normal: [0.6, -1.2, 1.5],
+          rhs: 1.8,
+          showNormal: true,
+        },
+      }),
+      createdAt: now - 1000,
+      updatedAt: now - 1000,
+    },
+  ];
+}
+
+let memoryFallbackFavorites: MathFavoriteItem[] | null = null;
+
+export function resetMathFavoritesForTest(): void {
+  memoryFallbackFavorites = null;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(MATH_FAVORITES_STORAGE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function loadMathFavorites(): MathFavoriteItem[] {
+  try {
+    const raw =
+      typeof localStorage !== 'undefined'
+        ? localStorage.getItem(MATH_FAVORITES_STORAGE_KEY)
+        : null;
+    if (raw !== null) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        const valid = parsed.filter(
+          (item): item is MathFavoriteItem =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof (item as MathFavoriteItem).id === 'string' &&
+            typeof (item as MathFavoriteItem).kind === 'string' &&
+            Boolean((item as MathFavoriteItem).object),
+        );
+        memoryFallbackFavorites = valid;
+        return valid;
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  if (memoryFallbackFavorites !== null) return memoryFallbackFavorites;
+  const seeded = createSeedMathFavorites();
+  saveMathFavorites(seeded);
+  return seeded;
+}
+
+export function saveMathFavorites(items: MathFavoriteItem[]): void {
+  memoryFallbackFavorites = items;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(MATH_FAVORITES_STORAGE_KEY, JSON.stringify(items));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  notifyVaultChanged(isSyncingFromPeer);
+}
+
+export interface AddMathFavoriteInput {
+  object: MathSceneObject;
+  latex?: string;
+  title?: string;
+  note?: string;
+  params?: FormulaParameterItem[];
+}
+
+export function findMatchingMathFavorite(
+  obj: Pick<MathSceneObject, 'kind' | 'raw' | 'odeData' | 'pointPlaneData'>,
+  favorites?: MathFavoriteItem[],
+): MathFavoriteItem | undefined {
+  const list = favorites ?? loadMathFavorites();
+  const targetSig = getMathFavoriteSignature(obj);
+  return list.find((fav) => getMathFavoriteSignature(fav.object) === targetSig);
+}
+
+export function addMathFavorite(input: AddMathFavoriteInput): MathFavoriteItem {
+  const list = loadMathFavorites();
+  const clonedObj = cloneMathSceneObject(input.object);
+  const now = Date.now();
+  const kindMeta = MATH_OBJECT_KIND_BY_ID[clonedObj.kind];
+  const fallbackTitle =
+    clonedObj.label.trim() ||
+    clonedObj.raw.trim().slice(0, 26) ||
+    kindMeta.label;
+  const item: MathFavoriteItem = {
+    id: makeId('mfav'),
+    title: (input.title ?? '').trim() || fallbackTitle,
+    note: input.note?.trim() || undefined,
+    kind: clonedObj.kind,
+    latex:
+      (input.latex ?? '').trim() || clonedObj.raw.trim() || kindMeta.defaultRaw,
+    object: clonedObj,
+    params:
+      input.params && input.params.length > 0
+        ? input.params.map((p) => ({ ...p }))
+        : undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
+  saveMathFavorites([item, ...list]);
+  return item;
+}
+
+function formatRawPreviewLatex(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const namedMat = parseNamedMatrixDef(trimmed);
+  if (namedMat) {
+    try {
+      const nums = evaluateMatrixCells(namedMat.cells);
+      return `${namedMat.name} = ${matrixToLatex(nums)}`;
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed
+    .replace(
+      /\b(sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp)\b/g,
+      '\\$1',
+    )
+    .replace(/\bpi\b/g, '\\pi')
+    .replace(/\btheta\b/g, '\\theta')
+    .replace(/\*/g, ' \\cdot ');
+}
+
+export function addMathFavoriteFromRaw(input: {
+  raw: string;
+  title?: string;
+  note?: string;
+  kind?: MathObjectKind;
+}): MathFavoriteItem {
+  const cleanRaw = input.raw.trim();
+  const kind = input.kind ?? inferObjectKindFromRaw(cleanRaw);
+  const obj = createSceneObjectByKind(kind, loadMathFavorites().length, {
+    raw: cleanRaw,
+    label: input.title?.trim() || MATH_OBJECT_KIND_BY_ID[kind].shortTag,
+  });
+  return addMathFavorite({
+    object: obj,
+    title: input.title?.trim() || cleanRaw.slice(0, 28),
+    note: input.note,
+    latex: formatRawPreviewLatex(cleanRaw) || cleanRaw,
+  });
+}
+
+export function updateMathFavorite(
+  favoriteId: string,
+  patch: Partial<Pick<MathFavoriteItem, 'title' | 'note'>>,
+): MathFavoriteItem | null {
+  const list = loadMathFavorites();
+  let updated: MathFavoriteItem | null = null;
+  const next = list.map((fav) => {
+    if (fav.id !== favoriteId) return fav;
+    const nextTitle =
+      patch.title !== undefined ? patch.title.trim() || fav.title : fav.title;
+    const nextNote =
+      patch.note !== undefined ? patch.note.trim() || undefined : fav.note;
+    updated = {
+      ...fav,
+      title: nextTitle,
+      note: nextNote,
+      object: {
+        ...fav.object,
+        label: nextTitle,
+      },
+      updatedAt: Date.now(),
+    };
+    return updated;
+  });
+  if (!updated) return null;
+  saveMathFavorites(next);
+  return updated;
+}
+
+export function removeMathFavorite(favoriteId: string): boolean {
+  const list = loadMathFavorites();
+  const next = list.filter((fav) => fav.id !== favoriteId);
+  if (next.length === list.length) return false;
+  saveMathFavorites(next);
+  return true;
+}
+
+export function doesFavoriteRequire3d(fav: MathFavoriteItem): boolean {
+  const obj = fav.object;
+  if (
+    obj.kind === 'surface-3d' ||
+    obj.kind === 'vector-field' ||
+    obj.kind === 'ode-system' ||
+    obj.kind === 'parametric-curve'
+  ) {
+    return true;
+  }
+  if (obj.kind === 'point-plane') {
+    if (!obj.pointPlaneData) return true;
+    return (
+      obj.pointPlaneData.mode === 'plane' ||
+      Math.abs(obj.pointPlaneData.coords[2]) > 1e-6
+    );
+  }
+  if (obj.kind === 'vector' && obj.vectorData) {
+    return obj.vectorData.is3d || Math.abs(obj.vectorData.tip[2]) > 1e-6;
+  }
+  if (obj.kind === 'matrix-transform') {
+    if (obj.matrixData?.dimension === 3) return true;
+    const parsed = parseNamedMatrixDef(obj.raw);
+    if (
+      parsed &&
+      parsed.cells.length === 3 &&
+      (parsed.cells[0]?.length ?? 0) === 3
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Instantiates a fresh MathSceneObject from a saved favorite, deep-cloning all
+ * nested geometry/matrix data and avoiding named-matrix collisions (A..H) when
+ * another matrix with the same symbol is already active in the scene.
+ */
+export function instantiateFavoriteObject(
+  fav: MathFavoriteItem,
+  existingObjects: readonly MathSceneObject[],
+): MathSceneObject {
+  const cloned = cloneMathSceneObject(fav.object);
+  cloned.id = makeId('mo-fav');
+  cloned.visible = true;
+  if (fav.title.trim()) {
+    cloned.label = fav.title.trim();
+  }
+
+  const parsedDef = parseNamedMatrixDef(cloned.raw);
+  if (parsedDef) {
+    const usedNames = new Set<string>();
+    for (const o of existingObjects) {
+      const existingDef = parseNamedMatrixDef(o.raw);
+      if (existingDef) usedNames.add(existingDef.name);
+    }
+    if (usedNames.has(parsedDef.name)) {
+      const nextName = pickNextAvailableMatrixName(usedNames);
+      cloned.raw = serializeNamedMatrixDef(nextName, parsedDef.cells);
+      cloned.label = `矩阵 ${nextName}`;
+    }
+  }
+
+  return cloned;
 }

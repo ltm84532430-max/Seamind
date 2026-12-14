@@ -10,6 +10,20 @@ import {
   extractFreeParameters,
   normalizeLatexToDsl,
 } from '../solvers/formula-interpreter';
+import {
+  evaluateMatrixCells,
+  evaluateMatrixExpression,
+  formatMatrixNumber,
+  isMatrixAlgebraExpression,
+  matCols,
+  matDet,
+  matRref,
+  matRows,
+  matTrace,
+  matrixToLatex,
+  parseNamedMatrixDef,
+  type NumericMatrix,
+} from '../solvers/matrix-algebra';
 import { symbolicDifferentiate } from '../solvers/symbolic-math';
 import type { FormulaParameterItem } from '../domain/math-studio-types';
 import type { Matrix3x3 } from '../step-through/math-process-types';
@@ -75,6 +89,7 @@ export interface EvaluatedSceneObject {
     coords: [number, number, number];
     normal: [number, number, number];
     rhs: number;
+    showNormal?: boolean;
   };
   /** Optional ODE scaling info so probe/HUD can show physical coordinates */
   odeMeta?: {
@@ -83,8 +98,16 @@ export interface EvaluatedSceneObject {
     endPoint: [number, number, number];
   };
   keyPoints: EvaluatedKeyPoint[];
-  /** Compiled y(x) evaluator for fast cursor probe */
+  /** Compiled y(x) evaluator for fast cursor probe & zoom-adaptive curve resampling */
   probeFn2d?: (x: number) => number;
+  /** Compiled symbolic derivative y'(x) for zoom-adaptive derivative overlay resampling */
+  derivativeFn2d?: (x: number) => number;
+  /** Compiled implicit F(x, y) evaluator for zoom-adaptive Marching Squares resampling */
+  implicitFn2d?: (x: number, y: number) => number;
+  /** Exact evaluated scalar answer when the expression is constant (for Desmos `ans` key) */
+  scalarValue?: number;
+  /** Right-aligned KaTeX output for Desmos matrix/calculator result cards (e.g. `= \begin{bmatrix}...\end{bmatrix}`) */
+  resultLatex?: string;
 }
 
 export interface EvaluatedMathScene {
@@ -114,13 +137,23 @@ function exprToLatexSimple(expr: string): string {
   return expr
     .replace(/\*\*/g, '^')
     .replace(/\*/g, ' \\cdot ')
+    .replace(/%/g, '\\%')
+    .replace(/°/g, '^{\\circ}')
+    .replace(
+      /\bnthroot\s*\(\s*([^,()]+)\s*,\s*([^()]+)\s*\)/gi,
+      '\\sqrt[$1]{$2}',
+    )
     .replace(/\btheta\b/g, '\\theta')
     .replace(/\bphi\b/g, '\\phi')
     .replace(/\bpi\b/g, '\\pi')
+    .replace(/\basin\b/g, '\\sin^{-1}')
+    .replace(/\bacos\b/g, '\\cos^{-1}')
+    .replace(/\batan\b/g, '\\tan^{-1}')
     .replace(/\bsin\b/g, '\\sin')
     .replace(/\bcos\b/g, '\\cos')
     .replace(/\btan\b/g, '\\tan')
     .replace(/\bexp\b/g, '\\exp')
+    .replace(/\blog10\b/g, '\\log_{10}')
     .replace(/\bln\b/g, '\\ln')
     .replace(/\bsqrt\b/g, '\\sqrt');
 }
@@ -401,12 +434,14 @@ function evaluateExplicit2d(
 
   // Optional symbolic derivative overlay
   let derivativeStrip: EvaluatedCurveStrip | undefined;
+  let derivativeFn2d: ((x: number) => number) | undefined;
   if (obj.style.showDerivative && !sumMatch) {
     const sym = symbolicDifferentiate(targetExpr, 'x');
     if (sym.ok) {
       const dFn = compileMathExpression(sym.dsl, ['x', ...paramNames]);
+      derivativeFn2d = (x: number) => dFn({ ...params, x });
       const dYs = xs.map((x) => {
-        const v = dFn({ ...params, x });
+        const v = derivativeFn2d!(x);
         return Math.abs(v) > 400 ? NaN : v;
       });
       const dStrips = buildPolylineStrips(xs, dYs, zs);
@@ -441,11 +476,21 @@ function evaluateExplicit2d(
     fillTriangles = new Float32Array(tris);
   }
 
+  const hasXVar = /\bx\b/i.test(targetExpr);
+  const midY = evalY(0.5 * (xMin + xMax));
+  const isConstantScalar = !hasXVar && Number.isFinite(midY);
+  if (isConstantScalar && !derivMatch && !sumMatch) {
+    latex = `${exprToLatexSimple(targetExpr)} = ${fmtNum(midY, 6)}`;
+  }
+
   if (readouts.length === 0) {
-    const midY = evalY(0.5 * (xMin + xMax));
-    readouts.push(
-      `域 [${fmtNum(xMin, 2)}, ${fmtNum(xMax, 2)}] · 零点/极值 ${keyPoints.length} 处 · f(mid)=${fmtNum(midY, 2)}`,
-    );
+    if (isConstantScalar) {
+      readouts.push(`= ${fmtNum(midY, 6)} · 常量线 y = ${fmtNum(midY, 3)}`);
+    } else {
+      readouts.push(
+        `域 [${fmtNum(xMin, 2)}, ${fmtNum(xMax, 2)}] · 零点/极值 ${keyPoints.length} 处 · f(mid)=${fmtNum(midY, 2)}`,
+      );
+    }
   }
 
   return {
@@ -458,7 +503,166 @@ function evaluateExplicit2d(
     fillTriangles,
     keyPoints,
     probeFn2d: evalY,
+    derivativeFn2d,
+    scalarValue: isConstantScalar ? midY : undefined,
   };
+}
+
+/**
+ * Fast zoom-adaptive 2D explicit curve sampler (GeoGebra-style):
+ * Samples across the live visible horizontal bounds with adaptive midpoint
+ * refinement wherever slope curvature spikes, and cleanly splits vertical asymptotes.
+ */
+export function sampleExplicitCurveForViewport(
+  evalY: (x: number) => number,
+  xMin: number,
+  xMax: number,
+  ySpan: number,
+  baseSamples = 560,
+): EvaluatedCurveStrip[] {
+  if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || xMax <= xMin) {
+    return [];
+  }
+  const n = Math.max(120, Math.min(1100, Math.round(baseSamples)));
+  const dx = (xMax - xMin) / n;
+  const safeYSpan = Math.max(1e-13, ySpan);
+  const yClip = safeYSpan * 8;
+  const jumpThreshold = Math.max(safeYSpan * 1.65, (xMax - xMin) * 1.45);
+
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const zs: number[] = [];
+
+  let prevX = xMin;
+  let prevY = evalY(prevX);
+  if (!Number.isFinite(prevY) || Math.abs(prevY) > yClip) prevY = NaN;
+  xs.push(prevX);
+  ys.push(prevY);
+  zs.push(0);
+
+  for (let i = 1; i <= n; i += 1) {
+    const x = xMin + i * dx;
+    let y = evalY(x);
+    if (!Number.isFinite(y) || Math.abs(y) > yClip) y = NaN;
+
+    // Adaptive local midpoint refinement on steep slopes / rapid oscillations
+    if (
+      Number.isFinite(prevY) &&
+      Number.isFinite(y) &&
+      Math.abs(y - prevY) > safeYSpan * 0.045 &&
+      Math.abs(y - prevY) < jumpThreshold
+    ) {
+      const mx = 0.5 * (prevX + x);
+      const my = evalY(mx);
+      if (Number.isFinite(my) && Math.abs(my) <= yClip) {
+        const linearMid = 0.5 * (prevY + y);
+        if (Math.abs(my - linearMid) > safeYSpan * 0.0025) {
+          const q1x = 0.5 * (prevX + mx);
+          const q1y = evalY(q1x);
+          if (Number.isFinite(q1y) && Math.abs(q1y) <= yClip) {
+            xs.push(q1x);
+            ys.push(q1y);
+            zs.push(0);
+          }
+          xs.push(mx);
+          ys.push(my);
+          zs.push(0);
+          const q3x = 0.5 * (mx + x);
+          const q3y = evalY(q3x);
+          if (Number.isFinite(q3y) && Math.abs(q3y) <= yClip) {
+            xs.push(q3x);
+            ys.push(q3y);
+            zs.push(0);
+          }
+        }
+      }
+    }
+
+    xs.push(x);
+    ys.push(y);
+    zs.push(0);
+    prevX = x;
+    prevY = y;
+  }
+
+  return buildPolylineStrips(xs, ys, zs, jumpThreshold);
+}
+
+/**
+ * Fast zoom-adaptive Marching Squares contour sampler for implicit 2D equations F(x,y)=0.
+ */
+export function sampleImplicitSegmentsForViewport(
+  evalF: (x: number, y: number) => number,
+  xMin: number,
+  xMax: number,
+  yMin: number,
+  yMax: number,
+  gridN = 84,
+): Float32Array {
+  const n = Math.max(32, Math.min(120, Math.round(gridN)));
+  const field = new Float32Array((n + 1) * (n + 1));
+  const dx = (xMax - xMin) / n;
+  const dy = (yMax - yMin) / n;
+  for (let j = 0; j <= n; j += 1) {
+    const y = yMin + j * dy;
+    for (let i = 0; i <= n; i += 1) {
+      const x = xMin + i * dx;
+      const v = evalF(x, y);
+      field[j * (n + 1) + i] = Number.isFinite(v) ? v : NaN;
+    }
+  }
+  const segs: number[] = [];
+  const interp = (a: number, b: number, fa: number, fb: number) => {
+    const d = fb - fa;
+    if (Math.abs(d) < 1e-12) return 0.5 * (a + b);
+    return a + (-fa / d) * (b - a);
+  };
+  for (let j = 0; j < n; j += 1) {
+    const y0 = yMin + j * dy;
+    const y1 = y0 + dy;
+    for (let i = 0; i < n; i += 1) {
+      const x0 = xMin + i * dx;
+      const x1 = x0 + dx;
+      const f00 = field[j * (n + 1) + i]!;
+      const f10 = field[j * (n + 1) + (i + 1)]!;
+      const f11 = field[(j + 1) * (n + 1) + (i + 1)]!;
+      const f01 = field[(j + 1) * (n + 1) + i]!;
+      if (
+        !Number.isFinite(f00) ||
+        !Number.isFinite(f10) ||
+        !Number.isFinite(f11) ||
+        !Number.isFinite(f01)
+      ) {
+        continue;
+      }
+      const crossings: Array<[number, number]> = [];
+      if (f00 < 0 !== f10 < 0) crossings.push([interp(x0, x1, f00, f10), y0]);
+      if (f10 < 0 !== f11 < 0) crossings.push([x1, interp(y0, y1, f10, f11)]);
+      if (f11 < 0 !== f01 < 0) crossings.push([interp(x1, x0, f11, f01), y1]);
+      if (f01 < 0 !== f00 < 0) crossings.push([x0, interp(y1, y0, f01, f00)]);
+      if (crossings.length >= 2) {
+        segs.push(
+          crossings[0]![0],
+          crossings[0]![1],
+          0,
+          crossings[1]![0],
+          crossings[1]![1],
+          0,
+        );
+      }
+      if (crossings.length === 4) {
+        segs.push(
+          crossings[2]![0],
+          crossings[2]![1],
+          0,
+          crossings[3]![0],
+          crossings[3]![1],
+          0,
+        );
+      }
+    }
+  }
+  return new Float32Array(segs);
 }
 
 function evaluateImplicit2d(
@@ -553,6 +757,7 @@ function evaluateImplicit2d(
     latex: exprToLatexSimple(dsl),
     readout: `隐式等值线 · ${segs.length / 6} 线段`,
     segments: new Float32Array(segs),
+    implicitFn2d: (x: number, y: number) => fn({ ...params, x, y }),
     keyPoints: [],
   };
 }
@@ -760,10 +965,129 @@ function evaluateSurface3d(
   };
 }
 
+function matrixExprToLatex(expr: string): string {
+  return expr
+    .trim()
+    .replace(/\*\*/g, '^')
+    .replace(/\*/g, ' \\cdot ')
+    .replace(/\^\s*\(\s*-1\s*\)/g, '^{-1}')
+    .replace(/\^\s*-1\b/g, '^{-1}')
+    .replace(/\^\s*T\b/g, '^{T}')
+    .replace(/\^\s*\(([^()]+)\)/g, '^{$1}')
+    .replace(/\brref\s*\(/gi, '\\operatorname{rref}(')
+    .replace(/\btrace\s*\(/gi, '\\operatorname{trace}(')
+    .replace(/\bdet\s*\(/gi, '\\det(')
+    .replace(/\bsqrt\b/g, '\\sqrt');
+}
+
+function toVisualMatrixResult(
+  mat: NumericMatrix,
+  obj: MathSceneObject,
+): LinearAlgebraResult | undefined {
+  const rows = matRows(mat);
+  const cols = matCols(mat);
+  if ((rows === 2 && cols === 2) || (rows === 3 && cols === 3)) {
+    const dim: 2 | 3 = rows === 3 ? 3 : 2;
+    const mat3: Matrix3x3 = [
+      [mat[0]?.[0] ?? 0, mat[0]?.[1] ?? 0, dim === 3 ? (mat[0]?.[2] ?? 0) : 0],
+      [mat[1]?.[0] ?? 0, mat[1]?.[1] ?? 0, dim === 3 ? (mat[1]?.[2] ?? 0) : 0],
+      [
+        dim === 3 ? (mat[2]?.[0] ?? 0) : 0,
+        dim === 3 ? (mat[2]?.[1] ?? 0) : 0,
+        dim === 3 ? (mat[2]?.[2] ?? 1) : 1,
+      ],
+    ];
+    return solveLinearAlgebra({
+      dimension: dim,
+      matrix: mat3,
+      t: obj.matrixData?.t ?? 1,
+      showGrid: obj.matrixData?.showGrid ?? true,
+      showUnitRegion: obj.matrixData?.showUnitRegion ?? true,
+      showEigenvectors: obj.matrixData?.showEigen ?? true,
+      showSvdEllipse: obj.matrixData?.showSvd ?? true,
+      vectors: [],
+    });
+  }
+  return undefined;
+}
+
+function evaluateNamedMatrixDefObject(
+  obj: MathSceneObject,
+  params: Record<string, number>,
+): EvaluatedSceneObject | null {
+  const def = parseNamedMatrixDef(obj.raw);
+  if (!def) return null;
+  const mat = evaluateMatrixCells(def.cells, params);
+  const rows = matRows(mat);
+  const cols = matCols(mat);
+  const matrixResult = toVisualMatrixResult(mat, obj);
+  const { rank } = matRref(mat);
+  const readoutParts = [`${rows}×${cols} 矩阵`, `rank = ${rank}`];
+  if (rows === cols) {
+    readoutParts.push(`det = ${formatMatrixNumber(matDet(mat), 3)}`);
+    readoutParts.push(`tr = ${formatMatrixNumber(matTrace(mat), 3)}`);
+  }
+  return {
+    object: obj,
+    ok: true,
+    latex: `${def.name} = ${matrixToLatex(mat, 4)}`,
+    readout: readoutParts.join(' · '),
+    matrixResult,
+    keyPoints: [],
+  };
+}
+
+function evaluateMatrixAlgebraObject(
+  obj: MathSceneObject,
+  definedMatrices: Readonly<Record<string, NumericMatrix>>,
+  params: Record<string, number>,
+): EvaluatedSceneObject {
+  const evalRes = evaluateMatrixExpression(obj.raw, definedMatrices, params);
+  const exprLatex = matrixExprToLatex(obj.raw);
+  if (evalRes.kind === 'scalar') {
+    const formatted = formatMatrixNumber(evalRes.value, 6);
+    return {
+      object: obj,
+      ok: true,
+      latex: exprLatex,
+      resultLatex: `= ${formatted}`,
+      readout: `= ${formatted}`,
+      scalarValue: evalRes.value,
+      keyPoints: [],
+    };
+  }
+  const mat = evalRes.value;
+  const rows = matRows(mat);
+  const cols = matCols(mat);
+  const matrixResult = toVisualMatrixResult(mat, obj);
+  const readoutParts = [`${rows}×${cols} 结果矩阵`];
+  if (rows === cols) {
+    readoutParts.push(`det = ${formatMatrixNumber(matDet(mat), 3)}`);
+    readoutParts.push(`tr = ${formatMatrixNumber(matTrace(mat), 3)}`);
+  } else {
+    readoutParts.push(`rank = ${matRref(mat).rank}`);
+  }
+  return {
+    object: obj,
+    ok: true,
+    latex: exprLatex,
+    resultLatex: `= ${matrixToLatex(mat, 4)}`,
+    readout: readoutParts.join(' · '),
+    matrixResult,
+    keyPoints: [],
+  };
+}
+
 function evaluateMatrixObject(
   obj: MathSceneObject,
   params: Record<string, number>,
+  definedMatrices: Readonly<Record<string, NumericMatrix>> = {},
 ): EvaluatedSceneObject {
+  const named = evaluateNamedMatrixDefObject(obj, params);
+  if (named) return named;
+  if (isMatrixAlgebraExpression(obj.raw, definedMatrices)) {
+    return evaluateMatrixAlgebraObject(obj, definedMatrices, params);
+  }
   const parsed = parseMatrixFromRaw(obj.raw, params);
   const dim = obj.matrixData?.dimension ?? parsed?.dimension ?? 2;
   const mat: Matrix3x3 = obj.matrixData?.matrix ??
@@ -856,12 +1180,20 @@ function evaluatePointPlaneObject(obj: MathSceneObject): EvaluatedSceneObject {
     };
   }
   const [a, b, c] = d.normal;
+  const nLen = Math.hypot(a, b, c);
+  const distOrigin = nLen > 1e-6 ? Math.abs(d.rhs) / nLen : 0;
+  const fmtSignedTerm = (coeff: number, varName: string, isFirst: boolean) => {
+    const absStr = fmtNum(Math.abs(coeff), 2);
+    if (isFirst) return `${coeff < 0 ? '-' : ''}${absStr}${varName}`;
+    return coeff < 0 ? ` - ${absStr}${varName}` : ` + ${absStr}${varName}`;
+  };
+  const eqLatex = `${fmtSignedTerm(a, 'x', true)}${fmtSignedTerm(b, 'y', false)}${fmtSignedTerm(c, 'z', false)} = ${fmtNum(d.rhs, 2)}`;
   return {
     object: obj,
     ok: true,
-    latex: `${fmtNum(a, 2)}x + ${fmtNum(b, 2)}y + ${fmtNum(c, 2)}z = ${fmtNum(d.rhs, 2)}`,
-    readout: `空间平面 · 法向量 (${fmtNum(a, 2)}, ${fmtNum(b, 2)}, ${fmtNum(c, 2)})`,
-    pointPlaneResolved: d,
+    latex: eqLatex,
+    readout: `空间平面 · 法向量 (${fmtNum(a, 2)}, ${fmtNum(b, 2)}, ${fmtNum(c, 2)}) · 距原点 ${fmtNum(distOrigin, 2)}`,
+    pointPlaneResolved: { ...d, showNormal: d.showNormal !== false },
     keyPoints: [],
   };
 }
@@ -1078,11 +1410,39 @@ export function evaluateMathScene(
     if (Number.isFinite(p.value)) params[p.name] = p.value;
   }
 
+  // Pass 1: Collect named matrix definitions (A..H = [[...]]) across all objects
+  const definedMatrices: Record<string, NumericMatrix> = {};
+  for (const obj of objects) {
+    const def = parseNamedMatrixDef(obj.raw);
+    if (def) {
+      try {
+        definedMatrices[def.name] = evaluateMatrixCells(def.cells, params);
+      } catch {
+        // Defer cell error reporting to per-object evaluation below
+      }
+    } else if (
+      obj.kind === 'matrix-transform' &&
+      obj.matrixData &&
+      !definedMatrices.A
+    ) {
+      const dim = obj.matrixData.dimension;
+      definedMatrices.A = obj.matrixData.matrix
+        .slice(0, dim)
+        .map((row) => row.slice(0, dim));
+    }
+  }
+
   const items: EvaluatedSceneObject[] = objects.map((obj) => {
     try {
       switch (obj.kind) {
-        case 'explicit-2d':
+        case 'explicit-2d': {
+          const namedMat = evaluateNamedMatrixDefObject(obj, params);
+          if (namedMat) return namedMat;
+          if (isMatrixAlgebraExpression(obj.raw, definedMatrices)) {
+            return evaluateMatrixAlgebraObject(obj, definedMatrices, params);
+          }
           return evaluateExplicit2d(obj, params, view);
+        }
         case 'implicit-2d':
           return evaluateImplicit2d(obj, params);
         case 'polar-2d':
@@ -1094,7 +1454,7 @@ export function evaluateMathScene(
         case 'surface-3d':
           return evaluateSurface3d(obj, params);
         case 'matrix-transform':
-          return evaluateMatrixObject(obj, params);
+          return evaluateMatrixObject(obj, params, definedMatrices);
         case 'vector':
           return evaluateVectorObject(obj, params);
         case 'point-plane':
@@ -1163,17 +1523,21 @@ export function evaluateMathScene(
     }
   }
 
-  const has3dObj = objects.some(
-    (o) =>
-      o.visible &&
-      (o.kind === 'surface-3d' ||
-        o.kind === 'vector-field' ||
-        o.kind === 'ode-system' ||
-        o.kind === 'parametric-curve' ||
-        o.kind === 'point-plane' ||
-        (o.kind === 'matrix-transform' && o.matrixData?.dimension === 3) ||
-        (o.kind === 'vector' && o.vectorData?.is3d)),
-  );
+  const has3dObj =
+    objects.some(
+      (o) =>
+        o.visible &&
+        (o.kind === 'surface-3d' ||
+          o.kind === 'vector-field' ||
+          o.kind === 'ode-system' ||
+          o.kind === 'parametric-curve' ||
+          o.kind === 'point-plane' ||
+          (o.kind === 'matrix-transform' && o.matrixData?.dimension === 3) ||
+          (o.kind === 'vector' && o.vectorData?.is3d)),
+    ) ||
+    items.some(
+      (it) => it.object.visible && it.ok && it.matrixResult?.dimension === 3,
+    );
   const is3d =
     view.space === 'cartesian-3d' ||
     view.space === 'spherical' ||
@@ -1197,8 +1561,24 @@ export function evaluateMathScene(
       const m = it.matrixResult.interpolated;
       const c1 = Math.hypot(m[0][0], m[1][0], m[2][0]);
       const c2 = Math.hypot(m[0][1], m[1][1], m[2][1]);
-      const c3 = Math.hypot(m[0][0] + m[0][1], m[1][0] + m[1][1]);
-      maxExtent = Math.max(maxExtent, c1 * 1.3, c2 * 1.3, c3 * 1.25);
+      if (it.matrixResult.dimension === 3) {
+        const c3 = Math.hypot(m[0][2], m[1][2], m[2][2]);
+        const cSum = Math.hypot(
+          m[0][0] + m[0][1] + m[0][2],
+          m[1][0] + m[1][1] + m[1][2],
+          m[2][0] + m[2][1] + m[2][2],
+        );
+        maxExtent = Math.max(
+          maxExtent,
+          c1 * 1.35,
+          c2 * 1.35,
+          c3 * 1.35,
+          cSum * 1.15,
+        );
+      } else {
+        const cSum = Math.hypot(m[0][0] + m[0][1], m[1][0] + m[1][1]);
+        maxExtent = Math.max(maxExtent, c1 * 1.3, c2 * 1.3, cSum * 1.25);
+      }
     }
   }
 

@@ -23,6 +23,232 @@ export interface FormattedTick {
   isMajor: boolean;
 }
 
+export interface AdaptiveGridAxisSpec {
+  majorStep: number;
+  minorStep: number;
+  subdivisions: number;
+  majorTicks: FormattedTick[];
+  minorValues: number[];
+  /** Smooth 0..1 opacity factor for minor grid lines based on screen pixel density */
+  minorOpacityFactor: number;
+  /** Human-readable step badge string (e.g. "1", "0.2", "0.02", "π/4") */
+  stepLabel: string;
+}
+
+const GEOGEBRA_DECIMAL_MANTISSAS = [1, 2, 5, 10] as const;
+
+/**
+ * Picks the closest GeoGebra-standard 1–2–5 decade major step given a visible
+ * world span and screen pixel width, with 5 clean minor subdivisions per cell.
+ * Cascades seamlessly across zoom scales: ..., 50, 20, 10, 5, 2, 1, 0.5, 0.2,
+ * 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001, ...
+ */
+export function pickGeoGebraMajorStep(
+  span: number,
+  pixelSpan: number,
+  targetMajorPx = 72,
+): number {
+  if (!Number.isFinite(span) || span <= 0) return 1;
+  const safePx = Math.max(120, pixelSpan);
+  const idealStep = (span * Math.max(36, targetMajorPx)) / safePx;
+  if (!Number.isFinite(idealStep) || idealStep <= 0) return 1;
+
+  const exp = Math.floor(Math.log10(idealStep));
+  const decade = Math.pow(10, exp);
+  let bestStep = decade;
+  let bestRatioDist = Infinity;
+
+  for (const m of GEOGEBRA_DECIMAL_MANTISSAS) {
+    const cand = m * decade;
+    const px = (cand / span) * safePx;
+    const dist = Math.max(
+      px / targetMajorPx,
+      targetMajorPx / Math.max(1e-6, px),
+    );
+    if (dist < bestRatioDist) {
+      bestRatioDist = dist;
+      bestStep = cand;
+    }
+  }
+  return bestStep;
+}
+
+/**
+ * Picks a zoom-adaptive radian (π-multiple) major step so zooming in/out
+ * smoothly cascades: ..., 4π, 2π, π, π/2, π/4, π/6, π/12, π/24, ...
+ */
+function pickPiMajorStep(
+  span: number,
+  pixelSpan: number,
+  targetMajorPx = 82,
+): { step: number; subdivisions: number } {
+  const safePx = Math.max(120, pixelSpan);
+  const ideal = (span * Math.max(40, targetMajorPx)) / safePx;
+  const piCandidates = [
+    Math.PI / 24,
+    Math.PI / 12,
+    Math.PI / 6,
+    Math.PI / 4,
+    Math.PI / 2,
+    Math.PI,
+    2 * Math.PI,
+    4 * Math.PI,
+    8 * Math.PI,
+    16 * Math.PI,
+  ];
+  let best = Math.PI;
+  let bestDist = Infinity;
+  for (const cand of piCandidates) {
+    const dist = Math.max(cand / ideal, ideal / cand);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = cand;
+    }
+  }
+  if (ideal < Math.PI / 24) {
+    return {
+      step: pickGeoGebraMajorStep(span, safePx, targetMajorPx),
+      subdivisions: 5,
+    };
+  }
+  return { step: best, subdivisions: 4 };
+}
+
+/**
+ * Generates GeoGebra-grade major ticks + 5-subdivision minor grid coordinates
+ * adapted directly to the live viewport bounds and pixel dimensions.
+ */
+export function computeAdaptiveGridAxis(options: {
+  min: number;
+  max: number;
+  pixelSpan: number;
+  tickUnit: MathTickUnit;
+  targetMajorPx?: number;
+  includeZero?: boolean;
+}): AdaptiveGridAxisSpec {
+  const {
+    min,
+    max,
+    pixelSpan,
+    tickUnit,
+    targetMajorPx = 72,
+    includeZero = false,
+  } = options;
+
+  const span = max - min;
+  if (!Number.isFinite(span) || span <= 0) {
+    return {
+      majorStep: 1,
+      minorStep: 0.2,
+      subdivisions: 5,
+      majorTicks: [],
+      minorValues: [],
+      minorOpacityFactor: 0,
+      stepLabel: '1',
+    };
+  }
+
+  if (tickUnit === 'log') {
+    const vals = generateLogTicks({
+      min: Math.max(1e-4, min),
+      max: Math.max(10, max),
+    });
+    const minorValues: number[] = [];
+    for (const v of vals) {
+      for (let k = 2; k <= 9; k += 1) {
+        const mv = v * k;
+        if (mv >= min && mv <= max) minorValues.push(mv);
+      }
+    }
+    return {
+      majorStep: 10,
+      minorStep: 1,
+      subdivisions: 9,
+      majorTicks: vals.map((v) => ({
+        value: v,
+        label: formatTickLabel(v, 'log'),
+        isMajor: true,
+      })),
+      minorValues,
+      minorOpacityFactor: 0.7,
+      stepLabel: '10ⁿ',
+    };
+  }
+
+  let majorStep: number;
+  let subdivisions: number;
+  let effectiveUnit: MathTickUnit = tickUnit;
+
+  if (tickUnit === 'pi') {
+    const picked = pickPiMajorStep(span, pixelSpan, targetMajorPx);
+    majorStep = picked.step;
+    subdivisions = picked.subdivisions;
+    if (majorStep < Math.PI / 24 - 1e-9) {
+      effectiveUnit = 'decimal';
+    }
+  } else {
+    majorStep = pickGeoGebraMajorStep(span, pixelSpan, targetMajorPx);
+    subdivisions = 5;
+  }
+
+  const minorStep = majorStep / subdivisions;
+  const startMajorIdx = Math.floor(min / majorStep) - 1;
+  const endMajorIdx = Math.ceil(max / majorStep) + 1;
+  const majorTicks: FormattedTick[] = [];
+  const majorCap = 96;
+
+  for (
+    let i = startMajorIdx;
+    i <= endMajorIdx && majorTicks.length < majorCap;
+    i += 1
+  ) {
+    const rawVal = i * majorStep;
+    const cleanVal = Math.abs(rawVal) < majorStep * 1e-9 ? 0 : rawVal;
+    if (
+      cleanVal < min - majorStep * 1e-6 ||
+      cleanVal > max + majorStep * 1e-6
+    ) {
+      continue;
+    }
+    if (!includeZero && cleanVal === 0) continue;
+    majorTicks.push({
+      value: cleanVal,
+      label: formatTickLabel(cleanVal, effectiveUnit, majorStep),
+      isMajor: true,
+    });
+  }
+
+  const startMinorIdx = Math.floor(min / minorStep) - 1;
+  const endMinorIdx = Math.ceil(max / minorStep) + 1;
+  const minorValues: number[] = [];
+  const minorCap = 420;
+  for (
+    let j = startMinorIdx;
+    j <= endMinorIdx && minorValues.length < minorCap;
+    j += 1
+  ) {
+    if (j % subdivisions === 0) continue; // skip major lines
+    const rawVal = j * minorStep;
+    if (rawVal < min - minorStep * 1e-6 || rawVal > max + minorStep * 1e-6) {
+      continue;
+    }
+    minorValues.push(Math.abs(rawVal) < minorStep * 1e-9 ? 0 : rawVal);
+  }
+
+  const minorPx = (minorStep / span) * Math.max(120, pixelSpan);
+  const minorOpacityFactor = Math.max(0, Math.min(1, (minorPx - 4) / 7));
+
+  return {
+    majorStep,
+    minorStep,
+    subdivisions,
+    majorTicks,
+    minorValues,
+    minorOpacityFactor,
+    stepLabel: formatTickLabel(majorStep, effectiveUnit, majorStep),
+  };
+}
+
 export function generateLinearTicks(options: TickGenerationOptions): number[] {
   const {
     min: rawMin,
@@ -178,8 +404,12 @@ export function formatPiMultiple(value: number): string {
   return `${ratio.toFixed(2)}π`;
 }
 
-export function formatTickLabel(value: number, unit: MathTickUnit): string {
-  if (Math.abs(value) < 1e-10) return '0';
+export function formatTickLabel(
+  value: number,
+  unit: MathTickUnit,
+  stepHint?: number,
+): string {
+  if (Math.abs(value) < (stepHint ? stepHint * 1e-9 : 1e-15)) return '0';
   if (unit === 'pi') return formatPiMultiple(value);
   if (unit === 'log') {
     const exp = Math.round(Math.log10(Math.abs(value)));
@@ -193,13 +423,29 @@ export function formatTickLabel(value: number, unit: MathTickUnit): string {
     }
   }
   const abs = Math.abs(value);
-  if (abs >= 10000 || (abs > 0 && abs < 1e-3)) {
-    return value.toExponential(1);
+  if (abs >= 1e6 || (abs > 0 && abs < 1e-4)) {
+    const sigDigits = stepHint
+      ? Math.max(
+          1,
+          Math.min(
+            5,
+            Math.round(Math.log10(abs / Math.max(1e-30, stepHint))) + 2,
+          ),
+        )
+      : 3;
+    const rawExp = value.toExponential(Math.max(0, sigDigits - 1));
+    const [mStr, eStr] = rawExp.split('e');
+    const cleanM = Number(mStr).toString();
+    const expNum = Number(eStr ?? '0');
+    return `${cleanM}E${expNum}`;
   }
-  if (Math.abs(value - Math.round(value)) < 1e-6) {
+  if (Math.abs(value - Math.round(value)) < 1e-9) {
     return String(Math.round(value));
   }
-  return Number(value.toFixed(3)).toString();
+  const decimals = stepHint
+    ? Math.max(0, Math.min(8, Math.ceil(-Math.log10(stepHint)) + 1))
+    : 5;
+  return Number(value.toFixed(decimals)).toString();
 }
 
 export function generateFormattedAxisTicks(options: {

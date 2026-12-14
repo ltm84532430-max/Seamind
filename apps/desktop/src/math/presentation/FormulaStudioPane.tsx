@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
-import type { FormulaParameterItem } from '../domain/math-studio-types';
+import type {
+  FormulaParameterItem,
+  MathFavoriteItem,
+} from '../domain/math-studio-types';
+import { getMathFavoriteSignature } from '../persistence/math-studio-store';
 import { extractFreeParameters } from '../solvers/formula-interpreter';
 import {
   createSceneObjectByKind,
@@ -16,8 +20,17 @@ import type { EvaluatedMathScene } from '../scene-graph/math-scene-evaluator';
 import { ObjectInspectorDrawer } from './ObjectInspectorDrawer';
 import {
   MathSymbolPopover,
+  type ActiveMatrixEditInfo,
+  type MathCalculatorTab,
   type MathSymbolInsertPayload,
 } from './MathSymbolPopover';
+import {
+  parseNamedMatrixDef,
+  pickNextAvailableMatrixName,
+  resizeMatrixCells,
+  serializeNamedMatrixDef,
+  type MatrixName,
+} from '../solvers/matrix-algebra';
 import { ScrubNumber } from './ScrubNumber';
 
 export interface FormulaStudioPaneProps {
@@ -25,6 +38,13 @@ export interface FormulaStudioPaneProps {
   view: MathCoordinateView;
   params: FormulaParameterItem[];
   evaluatedScene: EvaluatedMathScene;
+  favorites?: MathFavoriteItem[];
+  onToggleFavorite?: (
+    obj: MathSceneObject,
+    latex: string,
+    referencedParams: FormulaParameterItem[],
+  ) => void;
+  onOpenFavoritesPanel?: () => void;
   onChangeObjects: (next: MathSceneObject[]) => void;
   onChangeView: (next: MathCoordinateView) => void;
   onChangeParams: (next: FormulaParameterItem[]) => void;
@@ -76,6 +96,9 @@ export function FormulaStudioPane({
   view,
   params,
   evaluatedScene,
+  favorites = [],
+  onToggleFavorite,
+  onOpenFavoritesPanel,
   onChangeObjects,
   onChangeView,
   onChangeParams,
@@ -87,14 +110,27 @@ export function FormulaStudioPane({
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const [symOpen, setSymOpen] = useState(false);
+  const [calcTab, setCalcTab] = useState<MathCalculatorTab>('main');
+  const [activeMatrixCell, setActiveMatrixCell] = useState<{
+    objectId: string;
+    row: number;
+    col: number;
+  } | null>(null);
+  const [undoStack, setUndoStack] = useState<MathSceneObject[][]>([]);
+  const [redoStack, setRedoStack] = useState<MathSceneObject[][]>([]);
   const [playingParam, setPlayingParam] = useState<string | null>(null);
   const [editingParamRange, setEditingParamRange] = useState<string | null>(
     null,
   );
 
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const matrixCellRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const playDirRef = useRef<Record<string, 1 | -1>>({});
   const presets = useMemo(() => getMathScenePresets(), []);
+  const favoriteSignatureSet = useMemo(
+    () => new Set(favorites.map((fav) => getMathFavoriteSignature(fav.object))),
+    [favorites],
+  );
 
   // Auto-extract free slider parameters from all active scene objects
   const freeParamNames = useMemo(() => {
@@ -173,6 +209,154 @@ export function FormulaStudioPane({
   const editingObj =
     objects.find((o) => o.id === editingId) ?? objects[0] ?? null;
 
+  const definedMatrixNames = useMemo<MatrixName[]>(() => {
+    const names: MatrixName[] = [];
+    const seen = new Set<string>();
+    for (const o of objects) {
+      const def = parseNamedMatrixDef(o.raw);
+      if (def && !seen.has(def.name)) {
+        seen.add(def.name);
+        names.push(def.name);
+      }
+    }
+    return names;
+  }, [objects]);
+
+  const activeMatrixDef = useMemo(() => {
+    if (!activeMatrixCell) return null;
+    const obj = objects.find((o) => o.id === activeMatrixCell.objectId);
+    if (!obj) return null;
+    const parsed = parseNamedMatrixDef(obj.raw);
+    if (!parsed) return null;
+    return { obj, parsed };
+  }, [activeMatrixCell, objects]);
+
+  const activeMatrixEditInfo: ActiveMatrixEditInfo | null = activeMatrixDef
+    ? {
+        name: activeMatrixDef.parsed.name,
+        rows: activeMatrixDef.parsed.cells.length,
+        cols: activeMatrixDef.parsed.cells[0]?.length ?? 1,
+      }
+    : null;
+
+  const matrixCellKey = (objectId: string, row: number, col: number) =>
+    `${objectId}:${row}:${col}`;
+
+  const focusMatrixCell = (objectId: string, row: number, col: number) => {
+    setEditingId(objectId);
+    setActiveMatrixCell({ objectId, row, col });
+    window.requestAnimationFrame(() => {
+      const el = matrixCellRefs.current[matrixCellKey(objectId, row, col)];
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    });
+  };
+
+  const handleCreateMatrix = () => {
+    const used = new Set<string>(definedMatrixNames);
+    const nextName = pickNextAvailableMatrixName(used);
+    const initialCells = [
+      ['0', '0'],
+      ['0', '0'],
+    ];
+    const nextObj = createSceneObjectByKind(
+      'matrix-transform',
+      objects.length,
+      {
+        label: `矩阵 ${nextName}`,
+        raw: serializeNamedMatrixDef(nextName, initialCells),
+      },
+    );
+    commitObjects([...objects, nextObj]);
+    setCalcTab('matrix');
+    setSymOpen(true);
+    setExpandedId(null);
+    focusMatrixCell(nextObj.id, 0, 0);
+  };
+
+  const handleUpdateMatrixCell = (
+    objectId: string,
+    row: number,
+    col: number,
+    nextVal: string,
+  ) => {
+    const obj = objects.find((o) => o.id === objectId);
+    if (!obj) return;
+    const parsed = parseNamedMatrixDef(obj.raw);
+    if (!parsed) return;
+    const nextCells = parsed.cells.map((r, rIdx) =>
+      rIdx === row ? r.map((c, cIdx) => (cIdx === col ? nextVal : c)) : r,
+    );
+    patchObject(objectId, {
+      raw: serializeNamedMatrixDef(parsed.name, nextCells),
+      visible: true,
+    });
+  };
+
+  const handleResizeActiveMatrix = (nextRows: number, nextCols: number) => {
+    if (!activeMatrixDef || !activeMatrixCell) return;
+    const resized = resizeMatrixCells(
+      activeMatrixDef.parsed.cells,
+      nextRows,
+      nextCols,
+    );
+    patchObject(activeMatrixDef.obj.id, {
+      raw: serializeNamedMatrixDef(activeMatrixDef.parsed.name, resized),
+      visible: true,
+    });
+    const clampedRow = Math.min(activeMatrixCell.row, resized.length - 1);
+    const clampedCol = Math.min(
+      activeMatrixCell.col,
+      (resized[0]?.length ?? 1) - 1,
+    );
+    focusMatrixCell(activeMatrixDef.obj.id, clampedRow, clampedCol);
+  };
+
+  const handleExitMatrixCellMode = () => {
+    setActiveMatrixCell(null);
+    const existingExpr = objects.find(
+      (o) => o.id !== activeMatrixDef?.obj.id && !parseNamedMatrixDef(o.raw),
+    );
+    if (existingExpr && existingExpr.raw.trim().length === 0) {
+      setEditingId(existingExpr.id);
+      window.requestAnimationFrame(() =>
+        inputRefs.current[existingExpr.id]?.focus(),
+      );
+      return;
+    }
+    const nextLine = createSceneObjectByKind('explicit-2d', objects.length, {
+      raw: '',
+      label: `矩阵运算 ${objects.length + 1}`,
+    });
+    commitObjects([...objects, nextLine]);
+    setEditingId(nextLine.id);
+    window.requestAnimationFrame(() => inputRefs.current[nextLine.id]?.focus());
+  };
+
+  const lastAnsValue = useMemo<number | null>(() => {
+    for (let i = evaluatedScene.items.length - 1; i >= 0; i -= 1) {
+      const item = evaluatedScene.items[i]!;
+      if (item.object.id === editingObj?.id && !item.object.raw.trim()) {
+        continue;
+      }
+      if (
+        typeof item.scalarValue === 'number' &&
+        Number.isFinite(item.scalarValue)
+      ) {
+        return item.scalarValue;
+      }
+    }
+    return null;
+  }, [evaluatedScene.items, editingObj?.id]);
+
+  const lastAnsText = useMemo<string | null>(() => {
+    if (lastAnsValue === null) return null;
+    if (Math.abs(lastAnsValue) < 1e-10) return '0';
+    return Number(lastAnsValue.toPrecision(8)).toString();
+  }, [lastAnsValue]);
+
   const slashSuggestions = useMemo(() => {
     if (!editingObj || !editingId) return [];
     const match = editingObj.raw.match(/(\\[a-zA-Z]*)$/);
@@ -183,13 +367,19 @@ export function FormulaStudioPane({
     ).slice(0, 5);
   }, [editingObj, editingId]);
 
+  const commitObjects = (nextObjects: MathSceneObject[]) => {
+    setUndoStack((prev) => [...prev.slice(-39), objects]);
+    setRedoStack([]);
+    onChangeObjects(nextObjects);
+  };
+
   const patchObject = (id: string, patch: Partial<MathSceneObject>) => {
-    onChangeObjects(objects.map((o) => (o.id === id ? { ...o, ...patch } : o)));
+    commitObjects(objects.map((o) => (o.id === id ? { ...o, ...patch } : o)));
   };
 
   const handleAddObject = (kind: MathObjectKind) => {
     const nextObj = createSceneObjectByKind(kind, objects.length);
-    onChangeObjects([...objects, nextObj]);
+    commitObjects([...objects, nextObj]);
     setAddMenuOpen(false);
     setEditingId(nextObj.id);
     setExpandedId(nextObj.id);
@@ -265,12 +455,173 @@ export function FormulaStudioPane({
   };
 
   const handleInsertSymbol = (payload: MathSymbolInsertPayload) => {
+    if (payload.action === 'undo') {
+      if (undoStack.length === 0) return;
+      const previous = undoStack[undoStack.length - 1]!;
+      setUndoStack((prev) => prev.slice(0, -1));
+      setRedoStack((prev) => [...prev.slice(-39), objects]);
+      onChangeObjects(previous);
+      return;
+    }
+
+    if (payload.action === 'redo') {
+      if (redoStack.length === 0) return;
+      const restored = redoStack[redoStack.length - 1]!;
+      setRedoStack((prev) => prev.slice(0, -1));
+      setUndoStack((prev) => [...prev.slice(-39), objects]);
+      onChangeObjects(restored);
+      return;
+    }
+
+    if (payload.action === 'clearAll') {
+      if (activeMatrixDef && activeMatrixCell) {
+        const zeroCells = activeMatrixDef.parsed.cells.map((r) =>
+          r.map(() => '0'),
+        );
+        patchObject(activeMatrixDef.obj.id, {
+          raw: serializeNamedMatrixDef(activeMatrixDef.parsed.name, zeroCells),
+        });
+        focusMatrixCell(activeMatrixDef.obj.id, 0, 0);
+        return;
+      }
+      if (editingObj && editingObj.raw.trim().length > 0) {
+        patchObject(editingObj.id, { raw: '' });
+        if (editingId !== editingObj.id) setEditingId(editingObj.id);
+        window.requestAnimationFrame(() => {
+          const inp = inputRefs.current[editingObj.id];
+          if (!inp) return;
+          inp.focus();
+          inp.setSelectionRange(0, 0);
+        });
+        return;
+      }
+      const fresh = createSceneObjectByKind('explicit-2d', 0, {
+        raw: '',
+        label: '表达式 1',
+      });
+      commitObjects([fresh]);
+      setActiveMatrixCell(null);
+      setEditingId(fresh.id);
+      setExpandedId(null);
+      window.requestAnimationFrame(() => inputRefs.current[fresh.id]?.focus());
+      return;
+    }
+
+    if (payload.action === 'enter') {
+      if (activeMatrixDef) {
+        handleExitMatrixCellMode();
+        return;
+      }
+      const emptyNext = objects.find(
+        (o) =>
+          o.id !== editingObj?.id &&
+          !parseNamedMatrixDef(o.raw) &&
+          o.raw.trim().length === 0,
+      );
+      if (emptyNext) {
+        setEditingId(emptyNext.id);
+        window.requestAnimationFrame(() =>
+          inputRefs.current[emptyNext.id]?.focus(),
+        );
+        return;
+      }
+      const nextLine = createSceneObjectByKind('explicit-2d', objects.length, {
+        raw: '',
+        label: `表达式 ${objects.length + 1}`,
+      });
+      commitObjects([...objects, nextLine]);
+      setEditingId(nextLine.id);
+      window.requestAnimationFrame(() =>
+        inputRefs.current[nextLine.id]?.focus(),
+      );
+      return;
+    }
+
+    // Route calculator inputs directly to the active bracketed matrix cell
+    if (activeMatrixDef && activeMatrixCell) {
+      const { obj, parsed } = activeMatrixDef;
+      const rows = parsed.cells.length;
+      const cols = parsed.cells[0]?.length ?? 1;
+      const { row, col } = activeMatrixCell;
+      const cellEl = matrixCellRefs.current[matrixCellKey(obj.id, row, col)];
+      const curText = parsed.cells[row]?.[col] ?? '';
+      const start = cellEl?.selectionStart ?? curText.length;
+      const end = cellEl?.selectionEnd ?? curText.length;
+
+      if (payload.action === 'cursorLeft' || payload.action === 'cursorRight') {
+        const flat = row * cols + col;
+        const total = rows * cols;
+        const nextFlat =
+          payload.action === 'cursorLeft'
+            ? (flat - 1 + total) % total
+            : (flat + 1) % total;
+        focusMatrixCell(obj.id, Math.floor(nextFlat / cols), nextFlat % cols);
+        return;
+      }
+
+      if (payload.action === 'backspace') {
+        if (start === 0 && end === 0) return;
+        const cutFrom = start === end ? Math.max(0, start - 1) : start;
+        const nextCell = curText.slice(0, cutFrom) + curText.slice(end);
+        handleUpdateMatrixCell(obj.id, row, col, nextCell);
+        window.requestAnimationFrame(() => {
+          const inp = matrixCellRefs.current[matrixCellKey(obj.id, row, col)];
+          if (!inp) return;
+          inp.focus();
+          inp.setSelectionRange(cutFrom, cutFrom);
+        });
+        return;
+      }
+
+      const insertText =
+        payload.action === 'ans' ? (lastAnsText ?? '0') : payload.text;
+      const insertOffset =
+        payload.action === 'ans' ? insertText.length : payload.cursorOffset;
+
+      // Replace standalone default "0" cleanly when typing digits or functions
+      const replaceZero =
+        curText.trim() === '0' &&
+        start === end &&
+        start === curText.length &&
+        insertText !== '.' &&
+        !/^\s*[+\-*/^]/.test(insertText);
+
+      const nextCell = replaceZero
+        ? insertText
+        : curText.slice(0, start) + insertText + curText.slice(end);
+      const caretBase = replaceZero ? 0 : start;
+      handleUpdateMatrixCell(obj.id, row, col, nextCell);
+      window.requestAnimationFrame(() => {
+        const inp = matrixCellRefs.current[matrixCellKey(obj.id, row, col)];
+        if (!inp) return;
+        inp.focus();
+        const selStart = caretBase + insertOffset;
+        const selEnd = selStart + (payload.selectLength ?? 0);
+        inp.setSelectionRange(selStart, selEnd);
+      });
+      return;
+    }
+
     const target = editingObj;
     if (!target) return;
     if (editingId !== target.id) setEditingId(target.id);
     const el = inputRefs.current[target.id];
     const start = el?.selectionStart ?? target.raw.length;
     const end = el?.selectionEnd ?? target.raw.length;
+
+    if (payload.action === 'cursorLeft' || payload.action === 'cursorRight') {
+      const nextPos =
+        payload.action === 'cursorLeft'
+          ? Math.max(0, start === end ? start - 1 : start)
+          : Math.min(target.raw.length, start === end ? end + 1 : end);
+      window.requestAnimationFrame(() => {
+        const inp = inputRefs.current[target.id];
+        if (!inp) return;
+        inp.focus();
+        inp.setSelectionRange(nextPos, nextPos);
+      });
+      return;
+    }
 
     if (payload.action === 'backspace') {
       if (start === 0 && end === 0) return;
@@ -282,6 +633,41 @@ export function FormulaStudioPane({
         if (!inp) return;
         inp.focus();
         inp.setSelectionRange(cutFrom, cutFrom);
+      });
+      return;
+    }
+
+    if (payload.action === 'ans') {
+      const ansInsert = lastAnsText ?? '0';
+      const nextRaw =
+        target.raw.slice(0, start) + ansInsert + target.raw.slice(end);
+      patchObject(target.id, { raw: nextRaw, visible: true });
+      window.requestAnimationFrame(() => {
+        const inp = inputRefs.current[target.id];
+        if (!inp) return;
+        inp.focus();
+        const caret = start + ansInsert.length;
+        inp.setSelectionRange(caret, caret);
+      });
+      return;
+    }
+
+    const selected = target.raw.slice(start, end);
+    if (
+      selected.length > 0 &&
+      payload.wrapPrefix !== undefined &&
+      payload.wrapSuffix !== undefined
+    ) {
+      const wrapped = `${payload.wrapPrefix}${selected}${payload.wrapSuffix}`;
+      const nextRaw =
+        target.raw.slice(0, start) + wrapped + target.raw.slice(end);
+      patchObject(target.id, { raw: nextRaw, visible: true });
+      window.requestAnimationFrame(() => {
+        const inp = inputRefs.current[target.id];
+        if (!inp) return;
+        inp.focus();
+        const caret = start + wrapped.length;
+        inp.setSelectionRange(caret, caret);
       });
       return;
     }
@@ -457,66 +843,211 @@ export function FormulaStudioPane({
                     {kindMeta.shortTag}
                   </span>
 
-                  {/* Dual-mode formula area: Pure KaTeX when unfocused, crisp editor when clicked */}
-                  {isEditing ? (
-                    <input
-                      ref={(el) => {
-                        inputRefs.current[obj.id] = el;
-                      }}
-                      type="text"
-                      className="math-obj-inline-input"
-                      spellCheck={false}
-                      value={obj.raw}
-                      placeholder={kindMeta.defaultRaw}
-                      onChange={(e) =>
-                        patchObject(obj.id, { raw: e.target.value })
-                      }
-                      onBlur={() => {
-                        window.setTimeout(() => {
-                          if (
-                            document.activeElement !== inputRefs.current[obj.id]
-                          ) {
-                            setEditingId((curr) =>
-                              curr === obj.id ? null : curr,
-                            );
+                  {/* Dual-mode formula area: Bracketed Desmos Matrix Editor, Raw Editor, or KaTeX */}
+                  {(() => {
+                    const namedMatDef = parseNamedMatrixDef(obj.raw);
+                    if (isEditing && namedMatDef) {
+                      const mRows = namedMatDef.cells.length;
+                      const mCols = namedMatDef.cells[0]?.length ?? 1;
+                      return (
+                        <div className="math-matrix-inline-editor">
+                          <span className="math-matrix-inline-lhs">
+                            <em>{namedMatDef.name}</em> =
+                          </span>
+                          <div className="math-matrix-bracket-box">
+                            <span
+                              className="math-matrix-bracket is-left"
+                              aria-hidden="true"
+                            />
+                            <div
+                              className="math-matrix-cell-grid"
+                              style={{
+                                gridTemplateColumns: `repeat(${mCols}, minmax(30px, 1fr))`,
+                              }}
+                            >
+                              {namedMatDef.cells.map((rowVals, rIdx) =>
+                                rowVals.map((cellVal, cIdx) => {
+                                  const isCellActive =
+                                    activeMatrixCell?.objectId === obj.id &&
+                                    activeMatrixCell.row === rIdx &&
+                                    activeMatrixCell.col === cIdx;
+                                  return (
+                                    <input
+                                      key={`${rIdx}-${cIdx}`}
+                                      ref={(el) => {
+                                        matrixCellRefs.current[
+                                          matrixCellKey(obj.id, rIdx, cIdx)
+                                        ] = el;
+                                      }}
+                                      type="text"
+                                      className={`math-matrix-cell-input${isCellActive ? ' is-active' : ''}`}
+                                      aria-label={`矩阵 ${namedMatDef.name} 第 ${rIdx + 1} 行第 ${cIdx + 1} 列`}
+                                      spellCheck={false}
+                                      value={cellVal}
+                                      placeholder="0"
+                                      onFocus={() =>
+                                        setActiveMatrixCell({
+                                          objectId: obj.id,
+                                          row: rIdx,
+                                          col: cIdx,
+                                        })
+                                      }
+                                      onChange={(e) =>
+                                        handleUpdateMatrixCell(
+                                          obj.id,
+                                          rIdx,
+                                          cIdx,
+                                          e.target.value,
+                                        )
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          handleExitMatrixCellMode();
+                                        } else if (e.key === 'Escape') {
+                                          e.preventDefault();
+                                          setActiveMatrixCell(null);
+                                          setEditingId(null);
+                                        } else if (
+                                          e.key === 'ArrowRight' &&
+                                          e.currentTarget.selectionStart ===
+                                            e.currentTarget.value.length
+                                        ) {
+                                          e.preventDefault();
+                                          const nextFlat =
+                                            (rIdx * mCols + cIdx + 1) %
+                                            (mRows * mCols);
+                                          focusMatrixCell(
+                                            obj.id,
+                                            Math.floor(nextFlat / mCols),
+                                            nextFlat % mCols,
+                                          );
+                                        } else if (
+                                          e.key === 'ArrowLeft' &&
+                                          e.currentTarget.selectionStart === 0
+                                        ) {
+                                          e.preventDefault();
+                                          const total = mRows * mCols;
+                                          const prevFlat =
+                                            (rIdx * mCols + cIdx - 1 + total) %
+                                            total;
+                                          focusMatrixCell(
+                                            obj.id,
+                                            Math.floor(prevFlat / mCols),
+                                            prevFlat % mCols,
+                                          );
+                                        } else if (e.key === 'ArrowDown') {
+                                          e.preventDefault();
+                                          focusMatrixCell(
+                                            obj.id,
+                                            (rIdx + 1) % mRows,
+                                            cIdx,
+                                          );
+                                        } else if (e.key === 'ArrowUp') {
+                                          e.preventDefault();
+                                          focusMatrixCell(
+                                            obj.id,
+                                            (rIdx - 1 + mRows) % mRows,
+                                            cIdx,
+                                          );
+                                        }
+                                      }}
+                                    />
+                                  );
+                                }),
+                              )}
+                            </div>
+                            <span
+                              className="math-matrix-bracket is-right"
+                              aria-hidden="true"
+                            />
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (isEditing) {
+                      return (
+                        <input
+                          ref={(el) => {
+                            inputRefs.current[obj.id] = el;
+                          }}
+                          type="text"
+                          className="math-obj-inline-input"
+                          spellCheck={false}
+                          value={obj.raw}
+                          placeholder={kindMeta.defaultRaw}
+                          onChange={(e) =>
+                            patchObject(obj.id, { raw: e.target.value })
                           }
-                        }, 120);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Tab' && slashSuggestions.length > 0) {
-                          e.preventDefault();
-                          applySlashCompletion(slashSuggestions[0]!.snippet);
-                        } else if (e.key === 'Enter' || e.key === 'Escape') {
-                          setEditingId(null);
-                        }
-                      }}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      className="math-obj-katex-trigger"
-                      title="点击编辑数学公式"
-                      onClick={() => {
-                        setEditingId(obj.id);
-                        window.requestAnimationFrame(() =>
-                          inputRefs.current[obj.id]?.focus(),
-                        );
-                      }}
-                    >
-                      {obj.raw.trim() ? (
-                        <span
-                          className="math-obj-katex-inline"
-                          dangerouslySetInnerHTML={{
-                            __html: renderKatexSafe(evalItem.latex),
+                          onBlur={() => {
+                            window.setTimeout(() => {
+                              if (
+                                document.activeElement !==
+                                inputRefs.current[obj.id]
+                              ) {
+                                setEditingId((curr) =>
+                                  curr === obj.id ? null : curr,
+                                );
+                              }
+                            }, 120);
+                          }}
+                          onKeyDown={(e) => {
+                            if (
+                              e.key === 'Tab' &&
+                              slashSuggestions.length > 0
+                            ) {
+                              e.preventDefault();
+                              applySlashCompletion(
+                                slashSuggestions[0]!.snippet,
+                              );
+                            } else if (
+                              e.key === 'Enter' ||
+                              e.key === 'Escape'
+                            ) {
+                              setEditingId(null);
+                            }
                           }}
                         />
-                      ) : (
-                        <span className="math-obj-placeholder">
-                          点击输入 {kindMeta.label}…
-                        </span>
-                      )}
-                    </button>
-                  )}
+                      );
+                    }
+                    return (
+                      <button
+                        type="button"
+                        className="math-obj-katex-trigger"
+                        title={
+                          namedMatDef
+                            ? `点击编辑矩阵 ${namedMatDef.name} 元素与维度`
+                            : '点击编辑数学公式'
+                        }
+                        onClick={() => {
+                          if (namedMatDef) {
+                            setCalcTab('matrix');
+                            setSymOpen(true);
+                            focusMatrixCell(obj.id, 0, 0);
+                          } else {
+                            setActiveMatrixCell(null);
+                            setEditingId(obj.id);
+                            window.requestAnimationFrame(() =>
+                              inputRefs.current[obj.id]?.focus(),
+                            );
+                          }
+                        }}
+                      >
+                        {obj.raw.trim() ? (
+                          <span
+                            className="math-obj-katex-inline"
+                            dangerouslySetInnerHTML={{
+                              __html: renderKatexSafe(evalItem.latex),
+                            }}
+                          />
+                        ) : (
+                          <span className="math-obj-placeholder">
+                            点击输入 {kindMeta.label}…
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })()}
 
                   {/* Quick Hover / Always-Accessible Object Actions */}
                   <div className="math-obj-actions">
@@ -530,6 +1061,69 @@ export function FormulaStudioPane({
                         d/dx
                       </button>
                     )}
+                    {onToggleFavorite &&
+                      (() => {
+                        const isFavorited = favoriteSignatureSet.has(
+                          getMathFavoriteSignature(obj),
+                        );
+                        const canFavorite =
+                          Boolean(obj.raw.trim()) ||
+                          obj.kind === 'ode-system' ||
+                          obj.kind === 'point-plane';
+                        return (
+                          <button
+                            type="button"
+                            className={`math-obj-icon-btn math-obj-fav-btn${isFavorited ? ' is-fav' : ''}`}
+                            title={
+                              isFavorited
+                                ? '已收藏（点击移出函数收藏库）'
+                                : '收藏此函数（下次可直接拖入可视化与计算）'
+                            }
+                            aria-label={isFavorited ? '取消收藏' : '收藏此函数'}
+                            aria-pressed={isFavorited}
+                            disabled={!canFavorite}
+                            onClick={() => {
+                              const refStrings =
+                                obj.kind === 'ode-system' && obj.odeData
+                                  ? [
+                                      obj.odeData.dxExpr,
+                                      obj.odeData.dyExpr,
+                                      obj.odeData.dzExpr,
+                                    ]
+                                  : obj.kind === 'matrix-transform' ||
+                                      obj.kind === 'vector' ||
+                                      obj.kind === 'point-plane'
+                                    ? []
+                                    : [obj.raw];
+                              const refNames = new Set(
+                                extractFreeParameters(refStrings),
+                              );
+                              const referencedParams = syncedParams.filter(
+                                (p) => refNames.has(p.name),
+                              );
+                              onToggleFavorite(
+                                obj,
+                                evalItem.latex,
+                                referencedParams,
+                              );
+                            }}
+                          >
+                            <svg
+                              viewBox="0 0 16 16"
+                              width={12}
+                              height={12}
+                              fill={isFavorited ? 'currentColor' : 'none'}
+                              stroke="currentColor"
+                              strokeWidth={1.45}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="M8 1.9l1.85 3.75 4.15.6-3 2.92.7 4.13L8 11.35 4.3 13.3l.7-4.13-3-2.92 4.15-.6L8 1.9Z" />
+                            </svg>
+                          </button>
+                        );
+                      })()}
                     <button
                       type="button"
                       className={`math-obj-icon-btn${isExpanded ? ' is-active' : ''}`}
@@ -576,6 +1170,18 @@ export function FormulaStudioPane({
                         <span>{s.desc}</span>
                       </button>
                     ))}
+                  </div>
+                )}
+
+                {/* Right-aligned Desmos KaTeX Matrix / Scalar Result Output */}
+                {evalItem.ok && evalItem.resultLatex && (
+                  <div className="math-obj-result-katex-row">
+                    <span
+                      className="math-obj-result-katex"
+                      dangerouslySetInnerHTML={{
+                        __html: renderKatexSafe(evalItem.resultLatex),
+                      }}
+                    />
                   </div>
                 )}
 
@@ -723,11 +1329,25 @@ export function FormulaStudioPane({
         )}
       </div>
 
-      {/* 4. On-demand Collapsible Symbol Popover + Compact Bottom Utility Strip */}
+      {/* 4. On-demand Collapsible Desmos-Style Scientific & Matrix Calculator Keyboard */}
       {symOpen && (
         <MathSymbolPopover
+          activeTab={calcTab}
+          onChangeTab={setCalcTab}
           onInsert={handleInsertSymbol}
           onClose={() => setSymOpen(false)}
+          canUndo={undoStack.length > 0}
+          canRedo={redoStack.length > 0}
+          canClear={
+            objects.length > 1 ||
+            Boolean(editingObj && editingObj.raw.trim().length > 0)
+          }
+          lastAnsLabel={lastAnsText}
+          activeMatrixEdit={activeMatrixEditInfo}
+          definedMatrixNames={definedMatrixNames}
+          onCreateMatrix={handleCreateMatrix}
+          onResizeMatrix={handleResizeActiveMatrix}
+          onExitMatrixCellMode={handleExitMatrixCellMode}
         />
       )}
 
@@ -737,8 +1357,18 @@ export function FormulaStudioPane({
           className={`math-obj-tool-btn${symOpen ? ' is-active' : ''}`}
           onClick={() => setSymOpen((v) => !v)}
         >
-          ⌨ 符号面板
+          ⌨ 计算器键盘
         </button>
+        {onOpenFavoritesPanel && (
+          <button
+            type="button"
+            className="math-obj-tool-btn"
+            title="打开左侧函数收藏库，拖拽常用函数直接可视化与计算"
+            onClick={onOpenFavoritesPanel}
+          >
+            ★ 收藏库{favorites.length > 0 ? ` (${favorites.length})` : ''}
+          </button>
+        )}
         <button
           type="button"
           className="math-obj-tool-btn"

@@ -2,6 +2,7 @@ import type { MathProcessConfig } from '../step-through/math-process-types';
 import type { MathStoryDeck } from '../step-through/story-deck-types';
 import type {
   MathCoordinateView,
+  MathObjectKind,
   MathSceneObject,
 } from '../scene-graph/math-scene-types';
 
@@ -187,6 +188,20 @@ export interface MathStudioVault {
   experiments: MathExperimentDoc[];
   activeExperimentId: string;
 }
+
+export interface MathFavoriteItem {
+  id: string;
+  title: string;
+  note?: string;
+  kind: MathObjectKind;
+  latex: string;
+  object: MathSceneObject;
+  params?: FormulaParameterItem[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const MATH_FAVORITE_DND_MIME = 'application/x-seamind-math-favorite';
 
 export interface MathDomainMeta {
   kind: MathDomainKind;
