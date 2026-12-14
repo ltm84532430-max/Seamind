@@ -79,6 +79,17 @@ describe('Rio offline survey and Blender assets', () => {
         glb.toString('utf8', 20, 20 + glb.readUInt32LE(12)),
       );
       expect(doc.extensionsRequired).toContain('EXT_meshopt_compression');
+      const stone = doc.meshes[0].primitives.find(
+        (part: { material: number }) =>
+          doc.materials[part.material].name === 'Soapstone',
+      );
+      // Blender's baked recess shading and stone tile basis must survive LOD reduction.
+      const attrs = stone.attributes;
+      for (const key of ['TANGENT', 'TEXCOORD_0', 'NORMAL', 'COLOR_0']) {
+        expect(doc.accessors[attrs[key]].count).toBe(
+          doc.accessors[attrs.POSITION].count,
+        );
+      }
       for (const ref of [...doc.images, ...doc.buffers]) {
         if (ref.uri) expect(manifest.files[ref.uri]).toBeDefined();
       }

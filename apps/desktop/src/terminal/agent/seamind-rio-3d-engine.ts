@@ -98,7 +98,10 @@ function release(root: Object3D) {
 }
 
 async function readAsset(file: string, signal: AbortSignal) {
-  const response = await fetch(base + file, { signal });
+  const response = await fetch(base + file, {
+    signal,
+    cache: file === 'manifest.json' ? 'no-cache' : 'default',
+  });
   if (!response.ok) throw Error('Missing Rio resource ' + file);
   return response;
 }
@@ -114,7 +117,9 @@ async function unpack(name: string, signal: AbortSignal) {
 
 async function loadMonument(manifest: RioSceneManifest, lod: RioLodTier) {
   const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const { scene } = await gltf.loadAsync(base + manifest.monument[lod].file);
+  const file = manifest.monument[lod].file;
+  const version = manifest.files[file].sha256.slice(0, 12);
+  const { scene } = await gltf.loadAsync(`${base}${file}?v=${version}`);
   scene.position.copy(RIO_LANDMARKS.corcovado);
   scene.rotation.y = Math.PI / 2;
   scene.traverse((node) => {
@@ -289,6 +294,7 @@ export async function createRio3DWorld(
     let flying = 1;
     let duration = 0;
     let previous = 0;
+    let motion = 0;
     let appliedSky: boolean | undefined;
     let lightKey = '';
     let tier: RioLodTier = 1;
@@ -365,7 +371,8 @@ export async function createRio3DWorld(
     ) => {
       const dt = MathUtils.clamp(time - previous, 0.001, 0.065);
       previous = time;
-      const motion = config.animated ? time : 0;
+      // Preserve wave phase across pauses, hidden tabs and slow frames.
+      if (config.animated) motion += dt;
       if (flying < 1) {
         flying = config.animated ? Math.min(1, flying + dt / duration) : 1;
         const amount = MathUtils.smootherstep(flying, 0, 1);

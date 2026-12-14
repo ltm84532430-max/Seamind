@@ -73,9 +73,9 @@ export function skyAndWater(
   uniform float clock;
   varying vec3 point;
   const float PI2 = 6.28318530718;
-  vec3 skyColor(vec3 d) {
+  vec3 skyColor(vec3 d, float skyTime) {
     float phi = atan(d.z,d.x)/PI2+.5;
-    vec2 uv=vec2(fract(phi+.15+clock*.000022),.5+asin(clamp(d.y*.91+.038,0.,1.))/3.14159265);
+    vec2 uv=vec2(fract(phi+.15+skyTime*.000022),.5+asin(clamp(d.y*.91+.038,0.,1.))/3.14159265);
     vec3 hdr=min(vec3(3.),texture2D(sky,uv).rgb);
     vec3 skyBase=mix(hdr*vec3(.49,.66,.84),hdr*vec3(.115,.174,.305),night);
     float sun=clamp(dot(d,sunDir),0.,1.);
@@ -105,7 +105,7 @@ export function skyAndWater(
         common +
         `
     void main(){
-      gl_FragColor=vec4(skyColor(normalize(point-cameraPosition)),1.);
+      gl_FragColor=vec4(skyColor(normalize(point-cameraPosition),clock),1.);
     ` +
         end,
     }),
@@ -130,15 +130,21 @@ export function skyAndWater(
       vec2 p=point.xz;
       vec2 uv=groundUv(p);
       float coast=all(lessThan(abs(uv-.5),vec2(.5)))?max(0.,1.-2.*texture2D(field,uv).a):1.;
+      // Fade the moving normal field into a still distant reflection. Reject
+      // frequencies above the screen footprint, especially at grazing angles.
+      float wind=1.-smoothstep(95.,640.,dist);
       vec2 wave=vec2(0.);
-      vec2 q=p*.68+sin(p.yx*.13)+1.5*cos(p*.061+p.yx*.044);
-      float scale=1.;
-      for(int k=0;k<6;k++){
-        float t=clock*(.69+.62*float(k));
-        float amp=.016*clamp(1.3-dist*scale*.00045,0.,1.);
-        wave+=amp*vec2(sin(q.x+t+sin(q.y*.78+t)),cos(q.y-t+.8*cos(q.x*.48-t)));
+      vec2 q=p*.51+sin(p.yx*.087)+1.2*cos(p*.051+p.yx*.04);
+      float footprint=max(length(dFdx(q)),length(dFdy(q)));
+      float strength=.011*wind;
+      for(int k=0;k<5;k++){
+        float amp=strength*(1.-smoothstep(.48,1.8,footprint));
+        if(amp<=0.)break;
+        float t=clock*(.34+.19*float(k));
+        wave+=amp*vec2(sin(q.x+t+sin(q.y*.78)),cos(q.y-t+.8*cos(q.x*.48)));
         q=mat2(1.57,-1.21,1.21,1.57)*q;
-        scale*=1.87;
+        footprint*=1.98;
+        strength*=.83;
       }
       if(ripple.z>=0.){
         vec2 dif=p-ripple.xy;
@@ -151,12 +157,13 @@ export function skyAndWater(
       float fres=.04+.59*pow(max(0.,1.-dot(n,v)),4.);
       vec3 body=mix(vec3(.023,.139,.141),vec3(.006,.064,.091),smoothstep(0.,.93,coast));
       body*=mix(1.,.24,night);
-      vec3 mirror=mix(skyColor(vec3(ref.x,abs(ref.y),ref.z))*.49,vec3(.029,.121,.172)*(1.-night*.72),smoothstep(300.,3200.,dist));
+      vec3 mirror=mix(skyColor(vec3(ref.x,abs(ref.y),ref.z),0.)*.49,vec3(.029,.121,.172)*(1.-night*.72),smoothstep(300.,3200.,dist));
       float spec=max(0.,dot(n,normalize(v+sunDir)));
       vec2 swell=sin(p*.012+sin(p.yx*.005)*2.5+cos(p*.003)*3.);
       vec3 c=mix(body,mirror,fres)+vec3(.003,.008,.011)*swell.x*swell.y*(1.-night*.84);
-      c+=vec3(1.,.82,.61)*(pow(spec,96.)*.42+pow(spec,850.)*2.1)*(1.-night*.83);
-      c+=vec3(.29,.4,.41)*max(0.,1.-coast*21.)*(.13+.09*sin(p.x*.49+p.y*.78+clock));
+      c+=vec3(1.,.82,.61)*(pow(spec,96.)*.35+pow(spec,420.)*.75*wind)*(1.-night*.83);
+      // Static shallows follow bathymetry, without a travelling stripe on land.
+      c+=vec3(.013,.022,.024)*(1.-smoothstep(0.,.066,coast))*(1.-night*.8);
       c=mix(c,haze,1.-exp(-pow(dist*.000086,1.97)));
       gl_FragColor=vec4(c,1.);
     ` +

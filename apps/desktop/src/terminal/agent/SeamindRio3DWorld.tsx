@@ -62,7 +62,7 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
     let engine: Rio3DWorldHandle | null = null;
     let palette = readPaletteRef.current(host);
     let raf = 0;
-    let startMs = performance.now();
+    const startMs = performance.now();
     let lastFrame = -100;
     const controller = new AbortController();
     const fail = () => {
@@ -260,7 +260,6 @@ export const SeamindRio3DWorld = memo(function SeamindRio3DWorld({
       if (document.hidden) {
         stopLoop();
       } else {
-        startMs = performance.now();
         dirty = true;
         schedule();
       }

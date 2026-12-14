@@ -12,7 +12,15 @@ from sources import X, Y, NORTH, WEST, OUT, CACHE, SIZE
 def pack():
     path = shutil.which("gltfpack") or (CACHE / "node_modules/.bin/gltfpack.cmd")
     models = []
-    for lod, ratio in [("far", 0.062), ("mid", 0.24), ("near", 0.78)]:
+    master = (CACHE / "master.glb").read_bytes()
+    doc = json.loads(master[20 : 20 + struct.unpack_from("<I", master, 12)[0]])
+    faces = sum(
+        doc["accessors"][part["indices"]]["count"] // 3
+        for mesh in doc["meshes"]
+        for part in mesh["primitives"]
+    )
+    for lod, target_faces in [("far", 13300), ("mid", 54400), ("near", 187000)]:
+        ratio = min(1.0, target_faces / faces)
         name = f"christ-{lod}.glb"
         subprocess.run(
             [
@@ -77,6 +85,7 @@ def pack():
             for p in m["primitives"]
         )
         models.append(dict(file=name, triangles=tris))
+        print(name, tris)
     files = {
         p.name: dict(
             bytes=p.stat().st_size, sha256=hashlib.sha256(p.read_bytes()).hexdigest()

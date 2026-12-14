@@ -12,15 +12,15 @@
   "monument": [
     {
       "file": "christ-far.glb",
-      "triangles": 11745
+      "triangles": 13229
     },
     {
       "file": "christ-mid.glb",
-      "triangles": 46019
+      "triangles": 54397
     },
     {
       "file": "christ-near.glb",
-      "triangles": 149586
+      "triangles": 186995
     }
   ],
   "files": {
@@ -33,16 +33,16 @@
       "sha256": "145a2c60b0fb5429a9ce0a31dfe7126a0f4152ae47cc92911e2a230ffc3d3bbf"
     },
     "christ-far.glb": {
-      "bytes": 74600,
-      "sha256": "11447919fe2ccaa382955c124d5e093591d9e8b4333b72ebac80ecae60b2c2e8"
+      "bytes": 112016,
+      "sha256": "bee0d341eae798adc9417b56ec4b6408ecf5781441bf6ff892f3c4d7dd8ce5ec"
     },
     "christ-mid.glb": {
-      "bytes": 239320,
-      "sha256": "3682aff8df172ef6633e53d0f9a058cebd69cf5ef2dac8a6c8de1273cd7c4659"
+      "bytes": 381564,
+      "sha256": "486ef6dc4eb1c4e1fb9ea962805ed3d331eb67d02afd5a48f0c22da6d2898b6a"
     },
     "christ-near.glb": {
-      "bytes": 670304,
-      "sha256": "abdc110f34bb00a1d4b92010880bf204a334fa37d874e12295376995d2894a4a"
+      "bytes": 1088464,
+      "sha256": "8e4c2f2a3ad02f65562e0247c99e18bac0a3f759de3a57bdd7019ca9341d2704"
     },
     "city.json": {
       "bytes": 14029,
@@ -69,16 +69,16 @@
       "sha256": "fd94c84997b8a3c353b62c2125a9b44e19509956986a126e472684432a02d798"
     },
     "night.webp": {
-      "bytes": 193704,
-      "sha256": "f1f72d41eb6a8f8c0edbcb97fe6a72dc454dc71bd8746977e66cddcc869ef7a6"
+      "bytes": 191326,
+      "sha256": "659e884b71fab6db728de677ee2adb91acd9cdf2b89ce71f935e4458b76b0a34"
     },
     "NOTICE.txt": {
       "bytes": 2124,
       "sha256": "c14b619df8c3ba8e29d9cd9295e5c0a79e905dac9f4c356956afc3f733a2502d"
     },
     "overview.webp": {
-      "bytes": 350694,
-      "sha256": "3e25094ccff4f447a0c00b4b162b302ba9a5b870cecfbfe418d22e88ec29762d"
+      "bytes": 349194,
+      "sha256": "0c64cddd400009e23e89b2d1bce895ed3e8987ffe584ca2cfcb433f387d8260c"
     },
     "Relief.png": {
       "bytes": 1469390,

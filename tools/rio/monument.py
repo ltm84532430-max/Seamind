@@ -31,7 +31,6 @@ trim = material("Granite", (0.34, 0.324, 0.29))
 tile = material("Paving", (0.55, 0.53, 0.48))
 brass = material("Bronze", (0.14, 0.119, 0.077), 0.43, 0.55)
 gap = material("Recess", (0.036, 0.034, 0.029))
-hair = material("Carved stone", (0.56, 0.54, 0.49))
 
 
 # UV-space triangular tessera relief. Bake normals and cavity into tileable PBR maps.
@@ -216,28 +215,62 @@ def torso(u, v):
         ],
     )
     rz = profile(y, [(0, 2.04), (13, 1.97), (22, 2.24), (24.6, 2.08), (25.85, 1.11)])
+    # Wrap the stole from the right shoulder to the hem. Each carved roll
+    # casts a narrow asymmetric crease on the less pronounced inner fold.
     x = rx * math.copysign(abs(sx) ** 0.82, sx)
-    hem = 7.6 - 1.5 * sx + 1.08 * sx * sx
-    # Narrow vertical tunic flutes beneath an asymmetrical, diagonally wrapped mantle.
-    wrap = 1 / (1 + exp((hem - y) * 17))
-    flute = 0.14 * cos(31 * a + 0.15 * sin(y * 0.56)) - 0.044 * cos(62 * a)
     front = max(0, sz)
     back = max(0, -sz)
-    fold = 0.11 * cos(a * 12 + 0.3 * sin(y * 0.39)) + 0.08 * cos(a * 19 + y * 0.18)
-    fold += 0.26 * bell(x - 1.78 + 0.015 * (25 - y), 0.47) * front
-    fold -= 0.12 * bell(x - 1.34, 0.12) * front
-    fold += 0.24 * bell(x + 1.92 - 0.055 * (y - 12), 0.28) * front
+    hem = 7.3 - 1.81 * sx + 1.19 * sx * sx + 0.42 * sin(3 * a)
+    wrap = smooth((y - hem + 0.17) / 0.37)
+    flare = 1 - y / 26
+    phase = (
+        27 * a
+        + 0.39 * sin(5 * a)
+        + 0.16 * flare * sin(a * 7)
+        + 0.17 * sin(y * 0.26 + 3 * a)
+    )
+    flute = 0.11 * cos(phase) - 0.045 * cos(phase * 2) + 0.068 * cos(13 * a + 0.16 * y)
+    fold = 0.045 * cos(8 * a + 0.12 * y) + 0.047 * cos(17 * a - 0.13 * y)
+    band = x - 1.94 - 0.27 * math.sin((y - 15) * 0.15)
     fold += front * (
-        0.31 * bell(y - 18.75 - 0.37 * x * x, 0.67)
-        - 0.145 * bell(y - 17.8 - 0.34 * x * x, 0.32)
+        0.38 * bell(band, 0.51)
+        - 0.101 * bell(band + 0.50, 0.105)
+        + 0.11 * bell(band - 0.41, 0.199)
+        - 0.081 * bell(band - 0.69, 0.105)
     )
-    fold += front * 0.2 * bell(y - 12 + 1.28 * x, 0.45)
+    fold += front * (
+        0.203 * bell(x + 2.38 - (y - 12) * 0.036, 0.39)
+        - 0.111 * bell(x + 2.02 - (y - 12) * 0.036, 0.125)
+    )
+    # Fan out broad ridges from the centre of the mantle towards the axillae.
+    b = y - 18.49 - 0.29 * x * x
+    cowl = 0.308 * bell(b - 0.462, 0.78) - 0.092 * bell(b + 0.36, 0.21)
+    cowl += 0.104 * bell(b - 1.46 - 0.24 * x, 0.43) * bell(x + 1.88, 1.19)
+    cowl += 0.166 * bell(b - 1.141 + 0.39 * x, 0.29) * bell(x - 0.96, 1.22)
+    fold += front * cowl * (1 - smooth((x - 1.06) / 0.68))
+    fold += front * (
+        0.13 * bell(y - 10.7 + 1.78 * x, 0.48) - 0.052 * bell(y - 9.9 + 1.78 * x, 0.24)
+    )
     fold += back * (
-        0.28 * bell(y - 18.1 - 0.37 * x * x, 0.69)
-        - 0.11 * bell(y - 17.2 - 0.37 * x * x, 0.28)
+        0.25 * bell(b, 0.78)
+        - 0.096 * bell(b + 0.69, 0.26)
+        + 0.093 * bell(b - 1.45, 0.445)
     )
-    drape = wrap * (0.21 + fold) + (1 - wrap) * flute
-    return (x + sx * drape, 8.11 + y, (rz + drape) * math.copysign(abs(sz) ** 0.85, sz))
+    # Carve a double border into the cowl rather than laying a cord over it.
+    collar = y - 21.2 - 1.41 * x * x
+    fold += (
+        front
+        * (0.10 * bell(collar, 0.34) - 0.069 * bell(collar + 0.32, 0.178))
+        * smooth((y - 20.5) / 0.54)
+    )
+    fold += 0.121 * bell(y - hem - 0.20, 0.136)
+    drape = wrap * (0.214 + fold) + (1 - wrap) * flute
+    drop = 0.59 * front * smooth((y - 22.9) / 2.82) * bell(x, 1.25)
+    return (
+        x + sx * drape,
+        8.11 + y - drop,
+        (rz + drape) * math.copysign(abs(sz) ** 0.85, sz),
+    )
 
 
 def arm(u, v, sign):
@@ -258,134 +291,288 @@ def arm(u, v, sign):
         d, [(2, 18.1), (3.6, 18.69), (5.63, 19.43), (8.49, 19.39), (10.89, 22.24)]
     )
     t = (sin(a) + 1) / 2
-    sleeve = 0.26 + 0.74 * min(1, (10.89 - d) / 6)
-    folds = sin((d + 3 * t) * 3.55) * 0.18 + sin((d + 3.5 * t) * 6.4) * 0.034
-    w = profile(d, [(2, 1.96), (4, 1.39), (8, 0.86), (10.89, 0.65)]) + sleeve * folds
+    sleeve = 1 - smooth((d - 8.43) / 2.46)
+    seam = d + 3.51 * t - 0.39 * t * t + 0.22 * sin(1.25 * d) * t
+    folds = 0
+    for center, depth, width in [
+        (4.92, 0.169, 0.48),
+        (6.61, 0.228, 0.53),
+        (8.45, 0.223, 0.64),
+        (10.23, 0.123, 0.43),
+    ]:
+        folds += depth * bell(seam - center, width) - depth * 0.48 * bell(
+            seam - center + 0.73 * width, 0.34 * width
+        )
+    bottom += 0.188 * folds
+    w = profile(d, [(2, 1.56), (4, 1.33), (8, 0.897), (10.89, 0.586)]) + sleeve * folds
+    w += 0.086 * bell(d - 10.716, 0.092) - 0.039 * bell(d - 10.517, 0.054)
     depth = math.copysign(abs(cos(a)) ** 0.7, cos(a)) * w
     return (sign * d, 8 + bottom + (top - bottom) * t, 0.07 + depth + 0.23 * v)
 
 
+def sat(value):
+    return max(0.0, min(1.0, value))
+
+
+def smooth(value):
+    t = sat(value)
+    return t * t * (3 - 2 * t)
+
+
 def head(u, v):
-    a, y = 2 * pi * u, 24.25 + 5.75 * v
+    # Concentrate samples in the face and keep the bridge, eyelids, lips and
+    # short, angular beard on one surface. The profile leans over the bay.
+    a = 2 * pi * u
+    a += 0.51 * cos(a)
+    y = 24.70 + 5.24 * v
     rx = profile(
         y,
         [
-            (24.25, 1.22),
-            (25.56, 0.85),
-            (26.1, 0.88),
-            (26.83, 1.15),
-            (28.26, 1.36),
-            (29.04, 1.32),
-            (29.6, 1.01),
-            (29.9, 0.55),
-            (30, 0.025),
+            (24.70, 1.06),
+            (25.57, 0.96),
+            (25.89, 0.90),
+            (26.04, 0.99),
+            (26.60, 1.14),
+            (27.15, 1.27),
+            (27.72, 1.34),
+            (28.52, 1.31),
+            (28.92, 1.23),
+            (29.27, 1.09),
+            (29.60, 0.80),
+            (29.83, 0.48),
+            (29.94, 0.006),
         ],
     )
     rz = profile(
         y,
         [
-            (24.25, 1.42),
-            (25.6, 1.14),
-            (26.3, 1.43),
-            (27.9, 1.55),
-            (29, 1.38),
-            (29.7, 0.92),
-            (30, 0.02),
+            (24.7, 1.10),
+            (25.62, 1.05),
+            (25.80, 1.16),
+            (25.98, 1.44),
+            (26.37, 1.57),
+            (27.49, 1.59),
+            (28.55, 1.55),
+            (29.09, 1.39),
+            (29.55, 1.01),
+            (29.84, 0.54),
+            (29.94, 0.009),
         ],
     )
     x = rx * cos(a)
-    face = max(0, sin(a)) ** 3
-    detail = 0.19 * bell(y - 27.98, 0.158) - 0.21 * bell(y - 27.72, 0.153) * bell(
-        abs(x) - 0.54, 0.39
+    X = abs(x)
+    front = max(0, sin(a))
+    z = rz * math.copysign(abs(sin(a)) ** 0.78, sin(a))
+    if front > 0:
+        # Carved malar planes, sockets, eyelid rims and the long stepped brow.
+        arch = 28.53 - 0.19 * ((X - 0.57) / 0.55) ** 2
+        brow = bell(y - arch, 0.124) * bell(X - 0.58, 0.55)
+        orbit = bell(y - 28.17, 0.227) * bell(X - 0.615, 0.395)
+        cheek = bell(y - 27.69 + 0.09 * X, 0.319) * bell(X - 0.78, 0.345)
+        f = 0.14 * brow - 0.306 * orbit + 0.138 * cheek
+        f -= 0.07 * bell(X - 1.05, 0.14) * bell(y - 28.23, 0.36)
+        relative = (X - 0.635) / 0.355
+        lid = 28.19 - 0.168 * relative**2 - 0.023 * relative
+        mask = 1 - smooth((abs(relative) - 0.78) / 0.32)
+        f += mask * (
+            0.085 * bell(y - lid - 0.026, 0.051) - 0.055 * bell(y - lid + 0.027, 0.042)
+        )
+        f += 0.158 * bell(y - 28.125, 0.145) * bell(X - 0.635, 0.238)
+        f -= 0.023 * bell(y - 27.971 - 0.025 * relative, 0.041) * bell(X - 0.624, 0.289)
+        # Shallow triangular bridge becomes a sharply cut tip and two alae.
+        bridge = (
+            0.504 * smooth((28.89 - y) / 1.44) * smooth((y - 27.18 + 0.26 * X) / 0.37)
+        )
+        radius = 0.163 + 0.047 * bell(y - 27.56, 0.31)
+        f += bridge * exp(-((X / radius) ** 2.16))
+        f += 0.092 * bell(y - 27.53, 0.139) * bell(X, 0.14)
+        f += 0.158 * bell(X - 0.187, 0.101) * bell(y - 27.395, 0.133)
+        f -= 0.104 * bell(X - 0.126, 0.059) * bell(y - 27.324, 0.063)
+        f -= 0.031 * bell(X - 0.31, 0.054) * bell(y - 27.344, 0.107)
+        # Downturned lip line and the chiselled moustache, merging into the chin.
+        mouth = 26.901 - 0.116 * (X / 0.52) ** 2 - 0.023 * bell(X, 0.082)
+        lips = 1 - smooth((X - 0.39) / 0.19)
+        f += 0.137 * bell(X, 0.52) * bell(y - 27.015, 0.207)
+        f += lips * (
+            0.102 * bell(y - mouth - 0.078, 0.061)
+            + 0.085 * bell(y - mouth + 0.079, 0.098)
+            - 0.088 * bell(y - mouth, 0.031)
+        )
+        f -= 0.022 * bell(y - mouth + 0.205, 0.10) * bell(X, 0.36)
+        f -= (
+            0.031
+            * bell(X - (0.366 + 0.39 * (27.24 - y)), 0.045)
+            * bell(y - 26.99, 0.25)
+        )
+        f += 0.02 * bell(X - 0.085, 0.043) * bell(y - 27.184, 0.107)
+        f -= 0.028 * bell(X - 0.64, 0.074) * bell(y - 26.75, 0.22)
+        bevel = abs(X - 0.34)
+        f += 0.186 * bell(X, 0.47) * bell(y - 26.29, 0.34)
+        f += 0.105 * bell(y - 26.12, 0.186) * (1 - smooth((X - 0.25) / 0.20))
+        f -= 0.068 * bell(bevel, 0.062) * bell(y - 26.082, 0.10)
+        f -= 0.12 * bell(y - 25.796 - 0.26 * X, 0.15)
+        f -= 0.34 * smooth((X - 0.45) / 0.68) * bell(y - 26.38, 0.598)
+        z += f * front**1.45
+        y -= 0.185 * bell(y - 25.97, 0.21) * (1 - smooth((X - 0.206) / 0.494))
+    return (x, 8 + y - 0.143 * z, z + 0.12 + 0.103 * (y - 25.54))
+
+
+def hair_shell(u, v, sign):
+    # A swept piece of stone per side with a central part and cut channels.
+    t = v * pi / 2
+    edge = 0.76 + 0.14 * bell(v - 0.72, 0.15) + 0.81 * smooth((v - 0.743) / 0.135)
+    edge = min(edge, pi / 2)
+    a = edge - (pi / 2 + edge) * u
+    shoulder = (1 - v) ** 5
+    cap = math.sqrt(max(0, 1 - max(0, (v - 0.654) / 0.346) ** 2))
+    r = 1.48 * cap + 0.154 * shoulder
+    flutes = u * 13 + 0.16 * sin(3 * t + 3 * u) + 0.11 * cos(4 * pi * u + v * 5)
+    ridge = (0.032 * cos(2 * pi * flutes) - 0.017 * cos(4 * pi * flutes)) * (
+        1 - 0.77 * u
     )
-    detail += 0.43 * bell(x, 0.205) * bell(y - 27.49, 0.55) + 0.27 * bell(
-        x, 0.22
-    ) * bell(y - 27.18, 0.15)
-    detail += 0.17 * bell(y - 26.78, 0.096) * bell(x, 0.43) + 0.12 * bell(
-        y - 26.62, 0.081
-    ) * bell(x, 0.39)
-    detail += 0.38 * bell(y - 26.22, 0.36) * bell(x, 0.58) - 0.09 * bell(
-        y - 26.7, 0.032
+    rim = 0.049 * bell(u - 0.037, 0.026) - 0.029 * bell(u - 0.087, 0.016)
+    r += cap * (ridge + rim)
+    x = sign * r * cos(a)
+    y = 33.21 + 4.75 * v - 0.13 * shoulder * cos(5 * a) + 0.042 * cap
+    z = 0.16 + 0.377 * v + (r + 0.24 * cap) * sin(a)
+    # The inner edge sweeps inwards toward the centre part above the temples.
+    if u < 0.064:
+        lip = smooth(1 - u / 0.064)
+        x *= 1 - 0.085 * lip
+        z -= 0.195 * lip * cap
+    return (
+        x,
+        y
+        - 0.143 * (z - 0.54)
+        + 0.048 * bell(u, 0.062) * smooth((v - 0.808) / 0.079) * cap,
+        z,
     )
-    z = rz * sin(a) + face * detail + 0.11
-    return (x, 8 + y - 0.18 * z, z + (y - 25.5) * 0.124)
+
+
+def open_hand(sign):
+    existing = set(scene.objects)
+
+    # +Z is the palm. Blend the wrist, thenar pad and metacarpal arch.
+    def palm(u, v):
+        a = 2 * pi * u
+        x = 10.75 + 1.54 * v
+        width = profile(
+            v,
+            [
+                (0, 0.431),
+                (0.24, 0.436),
+                (0.51, 0.575),
+                (0.79, 0.612),
+                (0.94, 0.556),
+                (1, 0.515),
+            ],
+        )
+        height = math.copysign(abs(sin(a)) ** 0.84, sin(a))
+        thick = profile(
+            v, [(0, 0.432), (0.20, 0.334), (0.53, 0.304), (0.81, 0.244), (1, 0.169)]
+        )
+        depth = thick * math.copysign(abs(cos(a)) ** 0.63, cos(a))
+        if cos(a) > 0:
+            depth += cos(a) * (
+                0.106 * bell(height - 0.41, 0.39) * bell(v - 0.52, 0.25)
+                - 0.11 * bell(height, 0.4) * bell(v - 0.77, 0.31)
+                - 0.067 * bell(height + 0.07, 0.107) * bell(v - 0.656, 0.044)
+            )
+        else:
+            depth -= 0.013 * (cos(height * 12.1) + 1) * bell(v - 0.74, 0.24)
+        return (
+            sign * x,
+            30.81 + 0.023 * sin(v * pi) + width * height,
+            0.301 + 0.154 * v + depth,
+        )
+
+    grid("Palm and carpus", 60, 42, palm, sign > 0, (2, 1))
+    for k, length in enumerate([1.49, 1.76, 1.63, 1.26]):
+
+        def finger(u, v):
+            a = 2 * pi * u
+            y = 31.218 - 0.266 * k
+            x = 12.12 + length * v
+            scale = (
+                1
+                - 0.128 * v
+                + 0.083 * bell(v - 0.36, 0.087)
+                + 0.061 * bell(v - 0.682, 0.069)
+            )
+            scale *= math.sqrt(max(0, 1 - max(0, (v - 0.913) / 0.087) ** 2))
+            width = [0.146, 0.15, 0.139, 0.126][k] * scale
+            flex = 0.095 * bell(v - 0.74, 0.48) - 0.028 * bell(v - 0.34, 0.22)
+            groove = (
+                0.02
+                * (bell(v - 0.385, 0.028) + bell(v - 0.688, 0.021))
+                * max(0, cos(a))
+            )
+            return (
+                sign * x,
+                y + width * sin(a) + (0.058 - 0.035 * k) * v - 0.061 * v * v,
+                0.447 + flex + 0.143 * v + (width * 1.17 - groove) * cos(a),
+            )
+
+        grid("Phalanges", 20, 30, finger, sign > 0, (1, 1))
+    line(
+        "Thumb",
+        [
+            (sign * 11.26, 30.913, 0.384, 1.16),
+            (sign * 11.76, 31.209, 0.659, 1.2),
+            (sign * 12.14, 31.303, 0.77, 0.97),
+            (sign * 12.49, 31.267, 0.879, 0.91),
+            (sign * 12.73, 31.23, 0.924, 0.70),
+            (sign * 12.811, 31.219, 0.932, 0.06),
+        ],
+        0.189,
+    )
+    # Join the palm pads, fingers and thumb as a single watertight carving.
+    bpy.ops.object.select_all(action="DESELECT")
+    pieces = [ob for ob in scene.objects if ob not in existing]
+    for piece in pieces:
+        piece.select_set(True)
+    bpy.context.view_layer.objects.active = pieces[0]
+    bpy.ops.object.convert(target="MESH")
+    bpy.ops.object.join()
+    hand = bpy.context.active_object
+    bm = bmesh.new()
+    bm.from_mesh(hand.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=0.0001)
+    bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.to_mesh(hand.data)
+    bm.free()
+    hand.data.remesh_voxel_size = 0.017
+    hand.data.use_remesh_preserve_attributes = False
+    bpy.ops.object.voxel_remesh()
+    smooth_mesh = hand.modifiers.new("Blend knuckles", "SMOOTH")
+    smooth_mesh.factor = 0.81
+    smooth_mesh.iterations = 7
+    simplify = hand.modifiers.new("Palm retopology", "DECIMATE")
+    simplify.ratio = min(1, 7200 / len(hand.data.polygons))
+    bpy.ops.object.convert(target="MESH")
+    hand.data.polygons.foreach_set(
+        "use_smooth", np.ones(len(hand.data.polygons), dtype=bool)
+    )
+    hand.data.materials.clear()
+    hand.data.materials.append(stone)
 
 
 def sculpture():
     grid("Pleated tunic and mantle", 240, 184, torso, True, (17, 26))
-    grid("Portrait", 152, 108, head, True, (8, 6))
+    grid("Portrait", 264, 202, head, True, (8, 6))
+    oval("Nape", (0, 34.49, -0.136), (1.378, 1.664, 1.337))
     for sign in [-1, 1]:
         grid("Hanging sleeve", 68, 84, lambda u, v: arm(u, v, sign), sign > 0, (9, 9))
-        oval("Cuff", (sign * 10.86, 30.89, 0.30), (0.12, 0.63, 0.65), hair)
-        oval("Palm", (sign * 11.68, 30.80, 0.39), (1.02, 0.607, 0.34))
-        for k, length in enumerate([1.46, 1.74, 1.63, 1.30]):
-            y = 31.165 - 0.269 * k
-            end = 12.19 + length
-            line(
-                "Finger",
-                [
-                    (sign * 12, y, 0.42, 1.17),
-                    (sign * (end - 0.6), y - 0.045, 0.55, 1),
-                    (sign * (end - 0.14), y - 0.052, 0.63, 0.92),
-                    (sign * end, y - 0.074, 0.63, 0.3),
-                ],
-                0.155,
-            )
-        line(
-            "Thumb",
-            [
-                (sign * 11.32, 31.03, 0.57, 1.6),
-                (sign * 11.94, 31.24, 0.8, 1.22),
-                (sign * 12.63, 31.20, 0.95, 0.86),
-                (sign * 12.74, 31.16, 0.97, 0.32),
-            ],
-            0.186,
+        open_hand(sign)
+        grid(
+            "Combed hair",
+            112,
+            68,
+            lambda u, v: hair_shell(u, v, sign),
+            sign < 0,
+            (5, 5),
         )
-        line(
-            "Brow",
-            [
-                (sign * 0.12, 35.67, 2.179, 0.4),
-                (sign * 0.55, 35.73, 1.988, 1),
-                (sign * 1.02, 35.69, 1.55, 0.2),
-            ],
-            0.106,
-        )
-        line(
-            "Lid",
-            [
-                (sign * 0.19, 35.387, 1.854, 0.25),
-                (sign * 0.53, 35.379, 1.745, 0.65),
-                (sign * 0.83, 35.45, 1.591, 0.05),
-            ],
-            0.098,
-            hair,
-        )
-        for i in range(12):
-            a = (i / 11) * 2.15 - 0.57
-            dx, dz = sign * cos(a), -sin(a)
-            line(
-                "Centre-parted hair",
-                [
-                    (sign * 0.08, 37.98, 0.64 + dz * 0.12, 0.6),
-                    (dx * 0.99, 37.51, 0.57 + dz * 1.01, 1),
-                    (dx * 1.32, 36.49, 0.4 + dz * 1.42, 1.2),
-                    (dx * 1.41, 34.64, 0.22 + dz * 1.43, 1.09),
-                    (dx * 1.6, 33.46 + i * 0.016, 0.16 + dz * 1.32, 0.37),
-                ],
-                0.22,
-                hair if i % 3 == 1 else stone,
-            )
-        for i in range(5):
-            line(
-                "Beard",
-                [
-                    (sign * (0.78 - 0.145 * i), 34.83, 1.48 + 0.067 * i, 0.7),
-                    (sign * (0.62 - 0.13 * i), 34.15, 1.7 + 0.062 * i, 1),
-                    (sign * 0.09, 33.42 + 0.09 * i, 1.68, 0.21),
-                ],
-                0.145,
-                hair,
-            )
         oval("Foot", (sign * 1.36, 8.21, 2.01), (0.81, 0.25, 0.87))
         for i in range(5):
             oval(
@@ -393,29 +580,24 @@ def sculpture():
                 (sign * (0.75 + i * 0.29), 8.15, 2.67 - i * 0.054),
                 (0.185, 0.15, 0.33),
             )
-        line(
-            "Neck trim",
-            [
-                (sign * 1.57, 33.5, 1.39),
-                (sign * 1.25, 31.76, 2.48),
-                (sign * 0.67, 29.7, 2.48),
-                (0, 29.27, 2.46),
-            ],
-            0.099,
-            hair,
+    # Shallow, bevelled Sacred Heart bas-relief.
+    crest = [
+        (
+            0.033 * (16 * sin(t) ** 3),
+            30.014
+            + 0.032 * (13 * cos(t) - 5 * cos(2 * t) - 2 * cos(3 * t) - cos(4 * t)),
         )
-    oval("Sacred Heart", (0, 30.27, 2.495), (0.32, 0.43, 0.15))
-    line(
-        "Lappet",
-        [
-            (2.45, 33.4, 1.66, 0.25),
-            (2.03, 29.76, 2.29, 1),
-            (1.77, 24, 2.34, 1),
-            (1.48, 17.12, 2.29, 0.78),
-            (1.46, 15.92, 2.18, 0.35),
-        ],
-        0.21,
-    )
+        for t in np.linspace(0, 2 * pi, 56, endpoint=False)
+    ]
+    verts = [(x, y, z) for z in (2.149, 2.55) for x, y in crest]
+    n = len(crest)
+    faces = [(i, n + i, n + (i + 1) % n, (i + 1) % n) for i in range(n)] + [
+        tuple(range(2 * n - 1, n - 1, -1))
+    ]
+    heart = obj("Sacred Heart", verts, faces, stone, False)
+    bevel = heart.modifiers.new("Relief bevel", "BEVEL")
+    bevel.width = 0.045
+    bevel.segments = 3
 
 
 def plaza():
@@ -518,6 +700,53 @@ def rail(a, b):
         line("Balustrade", [(a[0], y, a[1]), (b[0], y, b[1])], 0.056, brass)
 
 
+def bake_recesses(mesh):
+    """Bake soft occlusion into the exported colour attribute in object space."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    tree = BVHTree.FromPolygons(
+        [v.co for v in mesh.vertices], [p.vertices[:] for p in mesh.polygons]
+    )
+    rays = []
+    for i in range(36):
+        z = (i + 0.5) / 18 - 1
+        r = math.sqrt(1 - z * z)
+        rays.append(Vector((r * cos(i * 2.39996), r * sin(i * 2.39996), z)))
+    shade = np.ones(len(mesh.vertices), dtype="f")
+    for i, vert in enumerate(mesh.vertices):
+        if vert.co.z < 8.08:
+            continue
+        normal = vert.normal
+        point = vert.co + normal * 0.012
+        total = 0.0
+        for ray in rays:
+            facing = normal.dot(ray)
+            if facing <= 0.024:
+                continue
+            distance = tree.ray_cast(point, ray, 1.8)[3]
+            if distance is not None:
+                total += facing * (1 - distance / 1.8)
+        shade[i] = max(0.24, 1 - total * 0.11)
+    edges = np.empty(len(mesh.edges) * 2, dtype="i")
+    mesh.edges.foreach_get("vertices", edges)
+    a, b = edges[0::2], edges[1::2]
+    deg = np.bincount(edges, minlength=len(shade))
+    for i in range(2):
+        shade = (
+            2 * shade
+            + np.bincount(a, shade[b], len(shade))
+            + np.bincount(b, shade[a], len(shade))
+        ) / (deg + 2)
+    attr = mesh.color_attributes.new(
+        name="Stone occlusion", type="BYTE_COLOR", domain="POINT"
+    )
+    colors = np.ones((len(shade), 4), dtype="f")
+    colors[:, :3] = shade[:, None]
+    attr.data.foreach_set("color", colors.ravel())
+    mesh.color_attributes.active_color = attr
+
+
 def build():
     relief()
     sculpture()
@@ -540,9 +769,11 @@ def build():
     bm = bmesh.new()
     bm.from_mesh(mesh)
     bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=0.0003)
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
     bm.to_mesh(mesh)
     bm.free()
     mesh.update()
+    bake_recesses(mesh)
     high = monument.modifiers.new("Sculpt master", "SUBSURF")
     high.levels = 0
     high.render_levels = 2
@@ -559,6 +790,7 @@ def build():
         export_apply=False,
         export_yup=True,
         export_tangents=True,
+        export_vertex_color="ACTIVE",
     )
 
 
