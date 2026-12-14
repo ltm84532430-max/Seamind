@@ -346,7 +346,11 @@ export const StructureCard = memo(function StructureCard({
                       ? '↺ cycle'
                       : language === 'python'
                         ? 'None'
-                        : 'null'}
+                        : language === 'c'
+                          ? 'NULL'
+                          : language === 'cpp'
+                            ? 'nullptr'
+                            : 'null'}
                   </span>
                 )}
               </div>

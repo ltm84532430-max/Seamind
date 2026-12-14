@@ -22,6 +22,7 @@ import {
   getStepThroughExample,
   STEP_THROUGH_EXAMPLES,
 } from '../tracers/examples';
+import { runCCppStepTrace } from '../tracers/c-cpp-tracer';
 import { runJavaScriptStepTrace } from '../tracers/js-tracer';
 import { runPythonStepTrace } from '../tracers/python-tracer';
 import { CallTreeView } from './CallTreeView';
@@ -47,6 +48,19 @@ const SPEED_MS: Record<PlaybackSpeed, number> = {
   fast: 210,
 };
 
+const LANGUAGE_LABELS: Record<StepThroughLanguage, string> = {
+  python: 'Python',
+  javascript: 'JS',
+  c: 'C',
+  cpp: 'C++',
+};
+
+function isTraceableEditorLang(
+  lang: string | undefined,
+): lang is 'python' | 'c' | 'cpp' {
+  return lang === 'python' || lang === 'c' || lang === 'cpp';
+}
+
 export const StepThroughPanel = memo(function StepThroughPanel({
   tabId,
   ownerPrefix,
@@ -54,10 +68,10 @@ export const StepThroughPanel = memo(function StepThroughPanel({
   activeCursorCellId,
   scopeCellId,
 }: StepThroughPanelProps) {
-  // Resolve the active Python cell from the CodeLab editor (if any)
+  // Resolve the active traceable cell (Python / C / C++) from the CodeLab editor
   const activeEditorCell = useMemo(() => {
-    const pyCells = cells.filter(
-      (c) => c.language === 'python' && c.source.trim(),
+    const traceable = cells.filter(
+      (c) => isTraceableEditorLang(c.language) && c.source.trim(),
     );
     if (scopeCellId) {
       const exact = cells.find((c) => c.id === scopeCellId);
@@ -65,22 +79,25 @@ export const StepThroughPanel = memo(function StepThroughPanel({
     }
     if (activeCursorCellId) {
       const focused = cells.find((c) => c.id === activeCursorCellId);
-      if (focused && focused.language === 'python') return focused;
+      if (focused && isTraceableEditorLang(focused.language)) return focused;
     }
-    return pyCells[0] ?? cells[0] ?? null;
+    return traceable[0] ?? cells[0] ?? null;
   }, [activeCursorCellId, cells, scopeCellId]);
 
-  const [language, setLanguage] = useState<StepThroughLanguage>(() =>
-    activeEditorCell?.language === 'python' ? 'python' : 'javascript',
+  const editorLang = isTraceableEditorLang(activeEditorCell?.language)
+    ? activeEditorCell.language
+    : null;
+
+  const [language, setLanguage] = useState<StepThroughLanguage>(
+    () => editorLang ?? 'javascript',
   );
   const [sourceMode, setSourceMode] = useState<'editor' | 'scratch'>(() =>
-    activeEditorCell?.language === 'python' && activeEditorCell.source.trim()
-      ? 'editor'
-      : 'scratch',
+    editorLang && activeEditorCell?.source.trim() ? 'editor' : 'scratch',
   );
   const [exampleId, setExampleId] = useState<string>('aliasing');
   const [scratchCode, setScratchCode] = useState<string>(
-    () => getStepThroughExample('aliasing', 'javascript')?.code ?? '',
+    () =>
+      getStepThroughExample('aliasing', editorLang ?? 'javascript')?.code ?? '',
   );
   const [harness, setHarness] = useState<string>('');
   const [stdinText, setStdinText] = useState<string>('');
@@ -109,7 +126,7 @@ export const StepThroughPanel = memo(function StepThroughPanel({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const effectiveSource =
-    sourceMode === 'editor' && language === 'python' && activeEditorCell
+    sourceMode === 'editor' && editorLang === language && activeEditorCell
       ? activeEditorCell.source
       : scratchCode;
 
@@ -215,11 +232,18 @@ export const StepThroughPanel = memo(function StepThroughPanel({
                 harness: targetHarness,
                 stdin: targetStdin,
               })
-            : await runPythonStepTrace({
-                source: targetCode,
-                harness: targetHarness,
-                stdin: targetStdin,
-              });
+            : targetLang === 'c' || targetLang === 'cpp'
+              ? runCCppStepTrace({
+                  language: targetLang,
+                  source: targetCode,
+                  harness: targetHarness,
+                  stdin: targetStdin,
+                })
+              : await runPythonStepTrace({
+                  source: targetCode,
+                  harness: targetHarness,
+                  stdin: targetStdin,
+                });
         setTrace(result);
         setStepIndex(0);
         setViewOverrides({});
@@ -241,16 +265,18 @@ export const StepThroughPanel = memo(function StepThroughPanel({
     [effectiveSource, harness, language, stdinText],
   );
 
-  // Auto-run an initial JavaScript trace on first mount if no Python editor cell exists,
-  // so opening "分步执行" immediately showcases a live interactive diagram!
+  // Auto-run an initial trace on first mount for instant-local languages (JS / C / C++)
   const didAutoRunRef = useRef(false);
   useEffect(() => {
     if (didAutoRunRef.current) return;
     didAutoRunRef.current = true;
-    if (language === 'javascript' && scratchCode.trim()) {
-      void handleRunTrace({ lang: 'javascript', code: scratchCode });
+    if (
+      (language === 'javascript' || language === 'c' || language === 'cpp') &&
+      effectiveSource.trim()
+    ) {
+      void handleRunTrace({ lang: language, code: effectiveSource });
     }
-  }, [handleRunTrace, language, scratchCode]);
+  }, [effectiveSource, handleRunTrace, language]);
 
   const stepForwardWithGuess = useCallback(() => {
     if (!trace || stepIndex >= trace.steps.length - 1) {
@@ -314,12 +340,19 @@ export const StepThroughPanel = memo(function StepThroughPanel({
     setPlaying(false);
     setGuessPrompt(null);
     if (
-      nextLang === 'python' &&
-      activeEditorCell?.language === 'python' &&
+      editorLang === nextLang &&
+      activeEditorCell &&
       activeEditorCell.source.trim()
     ) {
       setSourceMode('editor');
       setHarness('');
+      if (nextLang === 'c' || nextLang === 'cpp') {
+        void handleRunTrace({
+          lang: nextLang,
+          code: activeEditorCell.source,
+          harnessText: '',
+        });
+      }
     } else {
       handleLoadExample(exampleId, nextLang);
     }
@@ -429,32 +462,28 @@ export const StepThroughPanel = memo(function StepThroughPanel({
       <div className="st-subbar">
         <div className="st-subbar-left">
           <div className="st-lang-seg" role="group" aria-label="追踪语言">
-            <button
-              type="button"
-              className={`st-seg-btn${language === 'python' ? ' is-active' : ''}`}
-              onClick={() => handleSwitchLanguage('python')}
-            >
-              Python
-            </button>
-            <button
-              type="button"
-              className={`st-seg-btn${language === 'javascript' ? ' is-active' : ''}`}
-              onClick={() => handleSwitchLanguage('javascript')}
-            >
-              JavaScript
-            </button>
+            {(['python', 'javascript', 'c', 'cpp'] as const).map((langId) => (
+              <button
+                key={langId}
+                type="button"
+                className={`st-seg-btn${language === langId ? ' is-active' : ''}`}
+                onClick={() => handleSwitchLanguage(langId)}
+              >
+                {LANGUAGE_LABELS[langId]}
+              </button>
+            ))}
           </div>
 
-          {language === 'python' && activeEditorCell?.language === 'python' && (
+          {editorLang === language && activeEditorCell && (
             <button
               type="button"
               className={`st-btn${sourceMode === 'editor' ? ' is-active' : ''}`}
-              title="直接追踪左侧编辑器当前 Python 单元格"
+              title={`直接追踪左侧编辑器当前 ${LANGUAGE_LABELS[language]} 单元格`}
               onClick={() => {
                 setSourceMode('editor');
                 setEditingCode(false);
                 void handleRunTrace({
-                  lang: 'python',
+                  lang: language,
                   code: activeEditorCell.source,
                 });
               }}
@@ -559,7 +588,9 @@ export const StepThroughPanel = memo(function StepThroughPanel({
               placeholder={
                 language === 'python'
                   ? '例如：result = Solution().reverseList(build_list([1, 2, 3, 4]))'
-                  : '例如：const result = new Solution().reverseList(buildList([1, 2, 3, 4]));'
+                  : language === 'javascript'
+                    ? '例如：const result = new Solution().reverseList(buildList([1, 2, 3, 4]));'
+                    : '例如：Solution sol; ListNode* r = sol.reverseList(buildList({1, 2, 3, 4}));'
               }
               value={harness}
               onChange={(e) => setHarness(e.target.value)}
@@ -568,7 +599,14 @@ export const StepThroughPanel = memo(function StepThroughPanel({
           <div className="st-harness-field">
             <label className="st-harness-label">
               Stdin 输入（每行对应一次{' '}
-              {language === 'python' ? 'input()' : 'prompt()'}）
+              {language === 'python'
+                ? 'input()'
+                : language === 'javascript'
+                  ? 'prompt()'
+                  : language === 'c'
+                    ? 'scanf()'
+                    : 'cin >>'}
+              ）
             </label>
             <textarea
               className="st-harness-input"
@@ -587,9 +625,9 @@ export const StepThroughPanel = memo(function StepThroughPanel({
           <aside className="st-code-pane" aria-label="同步步进代码与输出">
             <div className="st-code-pane-head">
               <span>
-                {sourceMode === 'editor' && language === 'python'
-                  ? '同步自编辑器当前单元格'
-                  : `步进代码 (${language === 'python' ? 'Python' : 'JavaScript'})`}
+                {sourceMode === 'editor' && editorLang === language
+                  ? `同步自编辑器当前 ${LANGUAGE_LABELS[language]} 单元格`
+                  : `步进代码 (${LANGUAGE_LABELS[language]})`}
               </span>
               {sourceMode === 'scratch' && (
                 <button
@@ -685,8 +723,8 @@ export const StepThroughPanel = memo(function StepThroughPanel({
                 点击右上角「运行追踪」开始逐行记录堆栈、堆内存与数据结构变化。
               </p>
               <p className="st-empty-sub">
-                支持 Python（直连本地内核）与
-                JavaScript（内置即时追踪器），自动识别数组滑窗、网格、链表、二叉树、图、堆、栈与队列。
+                支持 Python（本地内核）与 JavaScript / C /
+                C++（内置即时追踪器），自动识别数组滑窗、网格、链表、二叉树、图、堆、栈与队列。
               </p>
             </div>
           ) : activeTab === 'call-tree' ? (

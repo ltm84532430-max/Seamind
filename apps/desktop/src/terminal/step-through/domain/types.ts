@@ -4,7 +4,7 @@
    detectors, diff/Guess engine, and HTML+SVG presentation views.
    ========================================================================== */
 
-export type StepThroughLanguage = 'python' | 'javascript';
+export type StepThroughLanguage = 'python' | 'javascript' | 'c' | 'cpp';
 
 export type StepThroughEventKind =
   'step' | 'call' | 'return' | 'exception' | 'finish';
@@ -37,7 +37,10 @@ export type TraceValue =
   | { readonly kind: 'float'; readonly value: number }
   | { readonly kind: 'str'; readonly value: string }
   | { readonly kind: 'bool'; readonly value: boolean }
-  | { readonly kind: 'null'; readonly label: 'None' | 'null' | 'undefined' }
+  | {
+      readonly kind: 'null';
+      readonly label: 'None' | 'null' | 'undefined' | 'NULL' | 'nullptr';
+    }
   | { readonly kind: 'fn'; readonly name: string }
   | { readonly kind: 'class'; readonly name: string }
   | { readonly kind: 'ref'; readonly heapId: string }
@@ -238,10 +241,15 @@ export function formatTraceValueForLang(
   val: TraceValue | undefined,
   lang: StepThroughLanguage,
 ): string {
-  if (!val) return lang === 'python' ? 'None' : 'undefined';
+  if (!val) {
+    if (lang === 'python') return 'None';
+    if (lang === 'c') return 'NULL';
+    if (lang === 'cpp') return 'nullptr';
+    return 'undefined';
+  }
   if (val.kind === 'bool') {
-    if (lang === 'javascript') return val.value ? 'true' : 'false';
-    return val.value ? 'True' : 'False';
+    if (lang === 'python') return val.value ? 'True' : 'False';
+    return val.value ? 'true' : 'false';
   }
   return formatTraceValue(val);
 }

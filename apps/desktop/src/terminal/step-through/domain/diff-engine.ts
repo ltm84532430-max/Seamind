@@ -243,7 +243,12 @@ export function evaluateGuessAnswer(
     }
     case 'null': {
       const low = trimmed.toLowerCase();
-      return low === 'none' || low === 'null' || low === 'undefined';
+      return (
+        low === 'none' ||
+        low === 'null' ||
+        low === 'nullptr' ||
+        low === 'undefined'
+      );
     }
     case 'str': {
       if (trimmed === expected.value) return true;

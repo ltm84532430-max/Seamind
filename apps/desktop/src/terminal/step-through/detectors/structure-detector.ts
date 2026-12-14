@@ -400,7 +400,9 @@ export function detectStepStructures(
 
   const { frames, heap } = step;
   const usesHeapq =
-    /\b(heapq|MinHeap|MaxHeap|PriorityQueue|heappush|heappop)\b/.test(source);
+    /\b(heapq|MinHeap|MaxHeap|PriorityQueue|priority_queue|heappush|heappop)\b/.test(
+      source,
+    );
 
   // Track child node IDs owned by a root LinkedList / Tree / Grid so we don't duplicate cards
   const ownedLinkedNodes = new Set<string>();
@@ -462,10 +464,19 @@ export function detectStepStructures(
       graphStates = detectGraphStates(frames, heap);
     } else if (obj.kind === 'list' && !ownedGridRows.has(obj.id)) {
       const len = obj.items?.length ?? 0;
-      const hasHeapName = varNames.some((n) => HEAP_NAME_RE.test(n));
+      const typeLower = obj.typeName.toLowerCase();
+      const hasHeapType = typeLower.startsWith('priority_queue');
+      const hasQueueType =
+        typeLower === 'deque' ||
+        typeLower.startsWith('queue') ||
+        typeLower.startsWith('deque');
+      const hasStackType = typeLower.startsWith('stack');
+      const hasHeapName =
+        hasHeapType || varNames.some((n) => HEAP_NAME_RE.test(n));
       const hasQueueName =
-        obj.typeName === 'deque' || varNames.some((n) => QUEUE_NAME_RE.test(n));
-      const hasStackName = varNames.some((n) => STACK_NAME_RE.test(n));
+        hasQueueType || varNames.some((n) => QUEUE_NAME_RE.test(n));
+      const hasStackName =
+        hasStackType || varNames.some((n) => STACK_NAME_RE.test(n));
 
       if (
         hasHeapName ||

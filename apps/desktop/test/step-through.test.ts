@@ -14,6 +14,7 @@ import {
   getStepThroughExample,
   STEP_THROUGH_EXAMPLES,
 } from '../src/terminal/step-through/tracers/examples';
+import { runCCppStepTrace } from '../src/terminal/step-through/tracers/c-cpp-tracer';
 import { runJavaScriptStepTrace } from '../src/terminal/step-through/tracers/js-tracer';
 import {
   buildPythonTracerScript,
@@ -217,5 +218,122 @@ describe('Step-Through Runtime Visualizer (Python + JavaScript + 8 Structure Vie
       kind: 'int',
       value: 7,
     });
+  });
+
+  it('traces C pointers (&x, *p), arrays, printf output, and all 13 C examples cleanly', () => {
+    const ptrEx = getStepThroughExample('aliasing', 'c')!;
+    const ptrTrace = runCCppStepTrace({ language: 'c', source: ptrEx.code });
+    expect(ptrTrace.error).toBeUndefined();
+    const last = ptrTrace.steps[ptrTrace.steps.length - 1];
+    expect(last.stdoutAll).toContain('x=42 nums[3]=42');
+
+    for (const ex of STEP_THROUGH_EXAMPLES) {
+      const trace = runCCppStepTrace({
+        language: 'c',
+        source: ex.c.code,
+        harness: ex.c.harness,
+        stdin: ex.c.stdin,
+      });
+      expect(trace.error, `C example ${ex.id} failed`).toBeUndefined();
+      expect(trace.steps.length, `C example ${ex.id} empty`).toBeGreaterThan(2);
+    }
+
+    const fibTrace = runCCppStepTrace({
+      language: 'c',
+      source: getStepThroughExample('fibonacci', 'c')!.code,
+    });
+    // main() + 9 fib() calls = 10 total calls
+    expect(fibTrace.callTree.totalCalls).toBe(10);
+    expect(fibTrace.steps[fibTrace.steps.length - 1].stdoutAll).toContain(
+      'fib(4) = 3',
+    );
+  });
+
+  it('traces C++ references (&) vs copies, STL containers, snippet cells, and auto-detects all 8 structure views', () => {
+    // 1. C++ reference aliasing vs value copy
+    const refEx = getStepThroughExample('aliasing', 'cpp')!;
+    const refTrace = runCCppStepTrace({ language: 'cpp', source: refEx.code });
+    expect(refTrace.error).toBeUndefined();
+    const returnStep = refTrace.steps.find(
+      (s) => s.event === 'return' && s.funcName === 'main',
+    );
+    expect(returnStep).toBeDefined();
+    const mainFrame = returnStep!.frames.find((f) => f.name === 'main');
+    const aRef = mainFrame?.locals.a;
+    const bRef = mainFrame?.locals.b;
+    const cRef = mainFrame?.locals.c;
+    expect(aRef?.kind).toBe('ref');
+    expect(bRef?.kind).toBe('ref');
+    expect(cRef?.kind).toBe('ref');
+    if (aRef?.kind === 'ref' && bRef?.kind === 'ref' && cRef?.kind === 'ref') {
+      expect(aRef.heapId).toBe(bRef.heapId);
+      expect(aRef.heapId).not.toBe(cRef.heapId);
+      expect(returnStep!.heap[aRef.heapId].items?.length).toBe(4);
+      expect(returnStep!.heap[cRef.heapId].items?.length).toBe(4);
+    }
+    expect(returnStep!.stdoutAll).toContain('a.size=4 c[3]=99');
+
+    // 2. All 13 C++ examples run cleanly & trigger all 8 auto-detected data structure views
+    const detectedKinds = new Set<string>();
+    for (const ex of STEP_THROUGH_EXAMPLES) {
+      const trace = runCCppStepTrace({
+        language: 'cpp',
+        source: ex.cpp.code,
+        harness: ex.cpp.harness,
+        stdin: ex.cpp.stdin,
+      });
+      expect(trace.error, `C++ example ${ex.id} failed`).toBeUndefined();
+      expect(trace.steps.length, `C++ example ${ex.id} empty`).toBeGreaterThan(
+        2,
+      );
+
+      for (const step of trace.steps) {
+        const structs = detectStepStructures(step, trace.combinedSource);
+        for (const info of Object.values(structs)) {
+          if (info.suggestedKind !== 'memory') {
+            detectedKinds.add(info.suggestedKind);
+          }
+        }
+      }
+    }
+
+    expect(detectedKinds.has('array')).toBe(true);
+    expect(detectedKinds.has('grid')).toBe(true);
+    expect(detectedKinds.has('linked-list')).toBe(true);
+    expect(detectedKinds.has('tree')).toBe(true);
+    expect(detectedKinds.has('graph')).toBe(true);
+    expect(detectedKinds.has('heap')).toBe(true);
+    expect(detectedKinds.has('queue')).toBe(true);
+    expect(detectedKinds.has('stack')).toBe(true);
+
+    // 3. CodeLab snippet-only C++ cell (no main()) + sort()
+    const snippetTrace = runCCppStepTrace({
+      language: 'cpp',
+      source: [
+        'vector<int> nums = {5, 2, 9, 1, 7};',
+        'sort(nums.begin(), nums.end());',
+        'for (int x : nums) cout << x << " ";',
+      ].join('\n'),
+    });
+    expect(snippetTrace.error).toBeUndefined();
+    expect(
+      snippetTrace.steps[snippetTrace.steps.length - 1].stdoutAll.trim(),
+    ).toBe('1 2 5 7 9');
+
+    // 4. Runtime division by zero & infinite loop guard
+    const divErr = runCCppStepTrace({
+      language: 'c',
+      source: 'int main() {\n  int a = 5;\n  int b = a / 0;\n  return b;\n}\n',
+    });
+    expect(divErr.error?.type).toBe('DivisionByZeroError');
+    expect(divErr.steps.length).toBeGreaterThanOrEqual(3);
+
+    const infLoop = runCCppStepTrace({
+      language: 'cpp',
+      source: 'int main() { int i = 0; while (true) { i++; } }',
+      maxSteps: 60,
+    });
+    expect(infLoop.truncated).toBe(true);
+    expect(infLoop.steps.length).toBe(60);
   });
 });
