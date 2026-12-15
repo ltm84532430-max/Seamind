@@ -42,6 +42,12 @@ import {
 } from '../knowledge/document-backlinks';
 import { KnowledgeBacklinksPanel } from '../knowledge/KnowledgeBacklinksPanel';
 import { KnowledgeRelationshipGraph } from '../knowledge/KnowledgeRelationshipGraph';
+import { DocumentMemoCard } from '../knowledge/DocumentMemoCard';
+import {
+  normalizeMemoDocPath,
+  SEAMIND_OPEN_DOC_MEMO_EVENT,
+  useDocumentMemo,
+} from '../knowledge/document-memo-store';
 import DocumentStudyProperty from './DocumentStudyProperty';
 import DocumentVideoDialog from './DocumentVideoDialog';
 import { MarkdownReadingSettings } from './MarkdownReadingSettings';
@@ -387,6 +393,24 @@ export default function MarkdownDocWorkbench({
     readDocReadingPrefs(),
   );
   const [readingFullscreen, setReadingFullscreen] = useState(false);
+  const [memoOpen, setMemoOpen] = useState(false);
+  const activeMemo = useDocumentMemo(document.relativePath);
+  const activeMemoChars = activeMemo?.charCount ?? 0;
+
+  useEffect(() => {
+    const normalizedCurrent = normalizeMemoDocPath(document.relativePath);
+    if (!normalizedCurrent) return;
+    const onOpenMemo = (event: Event) => {
+      const detail = (event as CustomEvent<{ docPath?: string }>).detail;
+      if (normalizeMemoDocPath(detail?.docPath) === normalizedCurrent) {
+        setMemoOpen(true);
+      }
+    };
+    window.addEventListener(SEAMIND_OPEN_DOC_MEMO_EVENT, onOpenMemo);
+    return () => {
+      window.removeEventListener(SEAMIND_OPEN_DOC_MEMO_EVENT, onOpenMemo);
+    };
+  }, [document.relativePath]);
 
   const updateReadingPrefs = useCallback((patch: Partial<DocReadingPrefs>) => {
     setReadingPrefs((prev) => {
@@ -2227,6 +2251,25 @@ export default function MarkdownDocWorkbench({
           )}
           <button
             type="button"
+            className={`workbench-memo-btn${memoOpen ? ' is-active' : ''}${activeMemoChars > 0 ? ' has-memo' : ''}`}
+            aria-expanded={memoOpen}
+            title={
+              activeMemoChars > 0
+                ? `文档小记（已记录 ${activeMemoChars} 字 · 已在关系星图展示）`
+                : '记录阅读心得小记（有字数后自动在星图展示）'
+            }
+            onClick={() => setMemoOpen((open) => !open)}
+          >
+            <span>小记</span>
+            {activeMemoChars > 0 && (
+              <>
+                <span className="workbench-memo-dot" aria-hidden="true" />
+                <span className="workbench-memo-count">{activeMemoChars}</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
             className={outlineOpen ? 'is-active' : ''}
             aria-expanded={outlineOpen}
             aria-controls={outlineOpen ? navigationId : undefined}
@@ -2381,6 +2424,20 @@ export default function MarkdownDocWorkbench({
           }
         }}
       >
+        <DocumentMemoCard
+          open={memoOpen}
+          docPath={document.relativePath}
+          docTitle={document.title}
+          documents={documents}
+          renderPreview={renderPreview}
+          onOpenWikilink={(target) =>
+            onOpenWikilink?.(target, {
+              sourcePath: document.relativePath,
+              allowCreate: true,
+            })
+          }
+          onClose={() => setMemoOpen(false)}
+        />
         {showEditor && (
           <section
             className={`workbench-pane workbench-source-pane${viewMode === 'edit' ? ' is-centered-paper' : ''}`}
@@ -2638,6 +2695,7 @@ export default function MarkdownDocWorkbench({
                   variant="sidebar"
                   active={outlineOpen && railTab === 'graph'}
                   focusedPath={document.relativePath}
+                  renderMarkdownPreview={renderPreview}
                   onOpen={({ path, location }) =>
                     onOpenWikilink?.(path, {
                       sourcePath: document.relativePath,

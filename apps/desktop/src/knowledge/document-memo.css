@@ -1,0 +1,484 @@
+/* Knowledge Document Reflection Memo Card & Star Graph Memo Viewer (100% Flat CSS) */
+
+.workbench-memo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.workbench-memo-btn.has-memo {
+  border-color: color-mix(
+    in srgb,
+    var(--ui-warning, #f59e0b) 48%,
+    var(--ui-border-default)
+  );
+}
+
+.workbench-memo-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ui-warning, #f59e0b);
+  flex: 0 0 6px;
+}
+
+.workbench-memo-count {
+  font: 600 10px/1 var(--ui-font-mono);
+  color: var(--ui-warning, #d97706);
+}
+
+/* Floating Draggable Reflection Card inside Document Workbench */
+.doc-memo-card {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  z-index: 42;
+  width: min(460px, calc(100% - 32px));
+  height: min(460px, calc(100% - 24px));
+  min-height: 290px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 12px;
+  background: var(--ui-surface-elevated, var(--ui-surface-card));
+  color: var(--ui-ink-primary);
+  box-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.34);
+  overflow: hidden;
+  transition:
+    width 0.16s ease,
+    box-shadow 0.14s ease;
+}
+
+.doc-memo-card.is-wide {
+  width: min(760px, calc(100% - 32px));
+  height: min(520px, calc(100% - 24px));
+}
+
+.doc-memo-card.is-dragging {
+  box-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.44);
+  user-select: none;
+}
+
+.doc-memo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px 9px 12px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-sidebar);
+  cursor: grab;
+  flex: 0 0 auto;
+}
+
+.doc-memo-head:active {
+  cursor: grabbing;
+}
+
+.doc-memo-head-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.doc-memo-pill {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--ui-warning, #f59e0b) 42%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ui-warning, #f59e0b) 14%, transparent);
+  color: var(--ui-warning, #d97706);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.doc-memo-doc-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-ink-primary);
+}
+
+.doc-memo-head-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.doc-memo-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 7px;
+  background: var(--ui-surface-subtle);
+}
+
+.doc-memo-seg button {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.doc-memo-seg button:hover {
+  color: var(--ui-ink-primary);
+}
+
+.doc-memo-seg button.is-active {
+  background: var(--ui-surface-card);
+  color: var(--ui-accent-ink);
+  font-weight: 620;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.doc-memo-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.doc-memo-icon-btn:hover {
+  border-color: var(--ui-border-default);
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.doc-memo-format-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 11px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-canvas);
+  flex: 0 0 auto;
+}
+
+.doc-memo-fmt-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 5px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-secondary);
+  font: 550 10.5px/1 var(--ui-font-mono);
+  cursor: pointer;
+}
+
+.doc-memo-fmt-btn:hover {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+}
+
+.doc-memo-body {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  background: var(--ui-prose-bg, var(--ui-surface-canvas));
+}
+
+.doc-memo-body.is-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.doc-memo-textarea {
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-primary);
+  font: 400 13px/1.65 var(--ui-font-mono);
+  resize: none;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.doc-memo-body.is-split .doc-memo-textarea {
+  border-right: 1px solid var(--ui-border-subtle);
+}
+
+.doc-memo-textarea::placeholder {
+  color: var(--ui-ink-muted);
+}
+
+.doc-memo-preview-wrap {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 15px;
+}
+
+.doc-memo-preview,
+.doc-memo-preview.markdown-rendered-preview {
+  width: 100%;
+  max-width: 100%;
+  flex: none;
+  overflow: visible;
+  padding: 0;
+  background: transparent;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--ui-prose-ink, var(--ui-ink-primary));
+  word-break: break-word;
+  box-sizing: border-box;
+}
+
+.doc-memo-preview.markdown-rendered-preview > * {
+  max-width: 100%;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.doc-memo-preview p:first-child,
+.doc-memo-preview h1:first-child,
+.doc-memo-preview h2:first-child,
+.doc-memo-preview h3:first-child {
+  margin-top: 0;
+}
+
+.doc-memo-preview .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+
+.doc-memo-empty-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  min-height: 160px;
+  color: var(--ui-ink-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.doc-memo-empty-preview p {
+  margin: 0;
+}
+
+.doc-memo-start-btn {
+  height: 29px;
+  padding: 0 13px;
+  border: 1px solid var(--ui-accent-border);
+  border-radius: 7px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.doc-memo-start-btn:hover {
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+  border-color: var(--ui-accent-solid);
+}
+
+.doc-memo-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-sidebar);
+  flex: 0 0 auto;
+}
+
+.doc-memo-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.doc-memo-stat.is-linked {
+  color: var(--ui-ink-secondary);
+}
+
+.doc-memo-stat-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ui-border-strong);
+  flex: 0 0 6px;
+}
+
+.doc-memo-stat.is-linked .doc-memo-stat-dot {
+  background: var(--ui-warning, #f59e0b);
+}
+
+.doc-memo-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.doc-memo-foot-btn {
+  height: 25px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 6px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.doc-memo-foot-btn:hover {
+  background: var(--ui-surface-hover);
+}
+
+.doc-memo-foot-btn.is-danger {
+  color: var(--ui-danger, #c93b2b);
+  border-color: color-mix(
+    in srgb,
+    var(--ui-danger, #c93b2b) 35%,
+    var(--ui-border-default)
+  );
+}
+
+.doc-memo-foot-btn.is-danger:hover {
+  background: color-mix(in srgb, var(--ui-danger, #c93b2b) 10%, transparent);
+}
+
+.doc-memo-foot-btn.is-primary {
+  border-color: var(--ui-accent-solid);
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+  font-weight: 600;
+}
+
+/* Star Graph Floating Memo Reader & Quick-Edit Drawer */
+.vault-graph-memo-drawer {
+  position: absolute;
+  right: 12px;
+  bottom: 48px;
+  z-index: 12;
+  width: min(410px, calc(100% - 24px));
+  max-height: min(460px, calc(100% - 104px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid
+    color-mix(in srgb, var(--ui-warning, #f59e0b) 40%, var(--ui-border-default));
+  border-radius: 10px;
+  background: var(--ui-surface-elevated, var(--ui-surface-card));
+  color: var(--ui-ink-primary);
+  box-shadow: 0 16px 38px -12px rgba(0, 0, 0, 0.34);
+  overflow: hidden;
+}
+
+.vault-graph-memo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-sidebar);
+  flex: 0 0 auto;
+}
+
+.vault-graph-memo-head-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.vault-graph-memo-head-title strong {
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--ui-ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vault-graph-memo-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.vault-graph-memo-body {
+  flex: 1 1 auto;
+  min-height: 110px;
+  overflow-y: auto;
+  padding: 11px 14px;
+  background: var(--ui-prose-bg, var(--ui-surface-canvas));
+}
+
+.vault-graph-memo-editor {
+  width: 100%;
+  min-height: 180px;
+  height: 100%;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-primary);
+  font: 400 12.5px/1.6 var(--ui-font-mono);
+  resize: vertical;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.vault-graph-memo-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-top: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-sidebar);
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  flex: 0 0 auto;
+}
+
+.vault-graph-memo-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

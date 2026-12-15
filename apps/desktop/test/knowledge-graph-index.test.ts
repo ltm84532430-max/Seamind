@@ -12,11 +12,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Transformer } from 'markmap-lib';
+import markdownItKatex from '@vscode/markdown-it-katex';
+import katex from 'katex';
 import { parseGraphDocument } from '../src/knowledge/graph-link-parser';
 import {
+  attachDocumentMemosToIndex,
   matchesGraphQuery,
   queryGraph,
 } from '../src/knowledge/knowledge-graph-index';
+import {
+  countMemoChars,
+  deleteDocumentMemo,
+  getDocumentMemo,
+  loadDocumentMemos,
+  migrateDocumentMemoPath,
+  resetDocumentMemosForTest,
+  saveDocumentMemo,
+} from '../src/knowledge/document-memo-store';
 import {
   findIncomingUnlinkedMentions,
   linkIncomingMentionInMarkdown,
@@ -362,5 +374,92 @@ describe('vault graph over Markdown files', () => {
       'quant/Strategy.md',
     );
     expect(rewritten).toContain('[[Strategy|策略]]');
+  });
+
+  it('binds non-empty reflection memos to documents, displays only memos with text in Star Graph, migrates on rename, and renders KaTeX math', async () => {
+    resetDocumentMemosForTest();
+    await writeFile(join(root, 'Alpha.md'), '# Alpha 线性代数\n');
+    await writeFile(join(root, 'Beta.md'), '# Beta 矩阵分解\n');
+
+    const indexer = new KnowledgeGraphIndexer(readMarkdownFiles);
+    const { index } = (await indexer.update(await fixtureCatalog()))!;
+
+    // Whitespace-only memos have 0 chars and must NOT be stored or shown in Star Graph
+    expect(countMemoChars('   \n\t  ')).toBe(0);
+    expect(saveDocumentMemo('Alpha.md', '   \n\t  ', 'Alpha')).toBeNull();
+    expect(getDocumentMemo('Alpha.md')).toBeNull();
+    expect(loadDocumentMemos().size).toBe(0);
+
+    // Non-empty memo with math & wikilink attaches cleanly to Alpha.md and connects to Beta.md
+    const memoMarkdown =
+      '核心体会：对称矩阵满足 $A = A^T$，特征分解写作\n\n$$A = Q \\Lambda Q^T$$\n\n延伸阅读 [[Beta]] #线代心得';
+    const saved = saveDocumentMemo('Alpha.md', memoMarkdown, 'Alpha');
+    expect(saved).not.toBeNull();
+    expect(saved!.charCount).toBe(countMemoChars(memoMarkdown));
+    expect(saved!.charCount).toBeGreaterThan(0);
+
+    const enriched = attachDocumentMemosToIndex(index, loadDocumentMemos());
+    expect(enriched.memoNodes?.size).toBe(1);
+
+    // Global graph with includeMemos=true shows the bound memo node and edges
+    const globalWithMemos = queryGraph(enriched, {
+      direction: 'all',
+      includeMemos: true,
+    });
+    const memoNode = globalWithMemos.nodes.find((n) => n.type === 'memo');
+    expect(memoNode).toBeDefined();
+    expect(memoNode!.title).toBe('小记 · Alpha');
+    expect(memoNode!.memoDocPath).toBe('Alpha.md');
+    expect(memoNode!.memoCharCount).toBe(saved!.charCount);
+    expect(memoNode!.tags).toContain('线代心得');
+    // Binding edge Alpha -> memo + wikilink edge memo -> Beta
+    expect(
+      globalWithMemos.edges.some(
+        (e) => e.sourceId === 'Alpha.md' && e.targetId === memoNode!.id,
+      ),
+    ).toBe(true);
+    expect(
+      globalWithMemos.edges.some(
+        (e) => e.sourceId === memoNode!.id && e.targetId === 'Beta.md',
+      ),
+    ).toBe(true);
+
+    // Local graph centered on Alpha.md (depth 1) also shows its bound memo node
+    const localWithMemo = queryGraph(
+      enriched,
+      { direction: 'all', includeMemos: true },
+      'Alpha.md',
+      1,
+    );
+    expect(localWithMemo.nodes.some((n) => n.id === memoNode!.id)).toBe(true);
+
+    // Turning includeMemos off hides memo nodes
+    const hiddenMemos = queryGraph(enriched, {
+      direction: 'all',
+      includeMemos: false,
+    });
+    expect(hiddenMemos.nodes.some((n) => n.type === 'memo')).toBe(false);
+
+    // KaTeX math in memo renders cleanly through the exact same Markdown + KaTeX renderer as Knowledge docs
+    const transformer = new Transformer();
+    transformer.md.use(markdownItKatex, { katex, throwOnError: false });
+    const html = renderMappedMarkdown(transformer.md, memoMarkdown);
+    expect(html).toContain('katex');
+    expect(html).toContain('katex-display');
+
+    // Migrating document path carries its memo cleanly
+    expect(
+      migrateDocumentMemoPath('Alpha.md', 'Archive/Alpha2.md', 'Alpha2'),
+    ).toBe(true);
+    expect(getDocumentMemo('Alpha.md')).toBeNull();
+    expect(getDocumentMemo('Archive/Alpha2.md')?.charCount).toBe(
+      saved!.charCount,
+    );
+
+    // Clearing memo removes it from storage and Star Graph
+    expect(deleteDocumentMemo('Archive/Alpha2.md')).toBe(true);
+    expect(loadDocumentMemos().size).toBe(0);
+    const afterClear = attachDocumentMemosToIndex(index, loadDocumentMemos());
+    expect(afterClear.memoNodes?.size ?? 0).toBe(0);
   });
 });

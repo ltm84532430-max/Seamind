@@ -66,6 +66,7 @@ import {
 } from '../components/WorkspaceSidebarRail';
 import KnowledgeHeatmap from './KnowledgeHeatmap';
 import { KnowledgeRelationshipGraph } from './KnowledgeRelationshipGraph';
+import { PrerequisiteGalaxyWorkspace } from './PrerequisiteGalaxyWorkspace';
 import { VaultReadingVisibleContext } from './vault-graph-store';
 import { WorkspaceNavIcon } from '../app/PrimaryNavIcons';
 import type { RelationshipTarget } from './knowledge-relationship-model';
@@ -116,6 +117,17 @@ export interface KnowledgeWorkspaceProps {
 }
 
 const DOC_VIEW_MODE_STORAGE_KEY = 'seamind.docWorkbench.viewMode';
+const GRAPH_MODE_STORAGE_KEY = 'seamind.knowledge.graph-mode.v1';
+type KnowledgeGraphMode = 'vault' | 'prerequisite';
+
+function readKnowledgeGraphMode(): KnowledgeGraphMode {
+  try {
+    const raw = window.localStorage.getItem(GRAPH_MODE_STORAGE_KEY);
+    return raw === 'prerequisite' ? 'prerequisite' : 'vault';
+  } catch {
+    return 'vault';
+  }
+}
 
 interface KnowledgeNoteDragState {
   note: MapDocument;
@@ -654,6 +666,43 @@ export default function KnowledgeWorkspace({
   const setGraphOpen = useWorkspaceStore(
     (state) => state.setKnowledgeGraphOpen,
   );
+  const [graphMode, setGraphModeState] = useState<KnowledgeGraphMode>(
+    readKnowledgeGraphMode,
+  );
+  const [graphMenuOpen, setGraphMenuOpen] = useState(false);
+  const graphMenuRef = useRef<HTMLDivElement>(null);
+  const setGraphMode = useCallback((next: KnowledgeGraphMode) => {
+    setGraphModeState(next);
+    try {
+      window.localStorage.setItem(GRAPH_MODE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage quota / privacy mode failures.
+    }
+  }, []);
+  useEffect(() => {
+    if (!graphMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (
+        graphMenuRef.current &&
+        target &&
+        !graphMenuRef.current.contains(target)
+      ) {
+        setGraphMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setGraphMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [graphMenuOpen]);
   const onOpenNote = useCallback(
     (note: MapDocument, options?: OpenKnowledgeNoteOptions) => {
       setGraphOpen(false);
@@ -662,7 +711,12 @@ export default function KnowledgeWorkspace({
     [openNote, setGraphOpen],
   );
   const openGraphTarget = (target: RelationshipTarget) => {
-    const doc = documents.find((item) => item.relativePath === target.path);
+    const normalizedTarget = normalizeKnowledgePath(target.path);
+    const doc = documents.find(
+      (item) =>
+        item.relativePath === target.path ||
+        normalizeKnowledgePath(item.relativePath) === normalizedTarget,
+    );
     if (!doc) return;
     if (doc.kind === 'mindmap') {
       workbench.onOpenAsMindmap?.(doc.relativePath);
@@ -2807,19 +2861,161 @@ export default function KnowledgeWorkspace({
               <HomeOverviewIcon />
               <span>概览</span>
             </button>
-            <button
-              type="button"
-              className={`kb-overview-tab-btn kb-relationship-tab${graphOpen ? ' is-active' : ''}`}
-              aria-pressed={graphOpen}
-              aria-controls={
-                graphOpen ? 'knowledge-relationship-graph' : undefined
-              }
-              title="打开关系图谱"
-              onClick={() => setGraphOpen(!graphOpen)}
-            >
-              <WorkspaceNavIcon name="relations" />
-              <span>关系图谱</span>
-            </button>
+            <div className="kb-graph-menu-anchor" ref={graphMenuRef}>
+              <button
+                type="button"
+                className={`kb-overview-tab-btn kb-relationship-tab${graphOpen ? ' is-active' : ''}${graphMenuOpen ? ' is-menu-open' : ''}`}
+                aria-haspopup="menu"
+                aria-expanded={graphMenuOpen}
+                aria-controls={
+                  graphOpen ? 'knowledge-relationship-graph' : undefined
+                }
+                title="选择关系图谱视图（文件星图 / 知识前置星系）"
+                onClick={() => setGraphMenuOpen((prev) => !prev)}
+              >
+                <WorkspaceNavIcon name="relations" />
+                <span>
+                  {graphOpen
+                    ? graphMode === 'prerequisite'
+                      ? '关系图谱 · 前置星系'
+                      : '关系图谱 · 文件星图'
+                    : '关系图谱'}
+                </span>
+                <span className="kb-graph-tab-caret" aria-hidden="true">
+                  ▾
+                </span>
+              </button>
+
+              {graphMenuOpen && (
+                <div
+                  className="kb-graph-mode-popover"
+                  role="menu"
+                  aria-label="选择关系图谱视图"
+                >
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={graphOpen && graphMode === 'vault'}
+                    className={`kb-graph-mode-card${graphOpen && graphMode === 'vault' ? ' is-selected' : ''}`}
+                    onClick={() => {
+                      setGraphMode('vault');
+                      setGraphOpen(true);
+                      setGraphMenuOpen(false);
+                    }}
+                  >
+                    <span
+                      className="kb-graph-mode-card-icon is-vault"
+                      aria-hidden="true"
+                    >
+                      <svg viewBox="0 0 20 20" fill="none">
+                        <circle cx="10" cy="10" r="2.6" fill="currentColor" />
+                        <circle
+                          cx="4.2"
+                          cy="5.2"
+                          r="1.7"
+                          fill="currentColor"
+                          opacity="0.8"
+                        />
+                        <circle
+                          cx="15.8"
+                          cy="5.8"
+                          r="1.7"
+                          fill="currentColor"
+                          opacity="0.8"
+                        />
+                        <circle
+                          cx="5.2"
+                          cy="15.2"
+                          r="1.7"
+                          fill="currentColor"
+                          opacity="0.8"
+                        />
+                        <circle
+                          cx="15.2"
+                          cy="14.8"
+                          r="1.7"
+                          fill="currentColor"
+                          opacity="0.8"
+                        />
+                        <path
+                          d="M8.1 8.4L5.4 6.2M11.9 8.5L14.5 6.7M8.3 11.7L6.3 14M11.8 11.6L14 13.7"
+                          stroke="currentColor"
+                          strokeWidth="1.2"
+                          opacity="0.65"
+                        />
+                      </svg>
+                    </span>
+                    <span className="kb-graph-mode-card-body">
+                      <span className="kb-graph-mode-card-head">
+                        <strong>文件星图</strong>
+                        {graphOpen && graphMode === 'vault' && (
+                          <span className="kb-graph-mode-card-badge">当前</span>
+                        )}
+                      </span>
+                      <span className="kb-graph-mode-card-desc">
+                        基于文档双链、标签与小记自动映射的知识库关系网
+                      </span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={graphOpen && graphMode === 'prerequisite'}
+                    className={`kb-graph-mode-card${graphOpen && graphMode === 'prerequisite' ? ' is-selected' : ''}`}
+                    onClick={() => {
+                      setGraphMode('prerequisite');
+                      setGraphOpen(true);
+                      setGraphMenuOpen(false);
+                    }}
+                  >
+                    <span
+                      className="kb-graph-mode-card-icon is-prereq"
+                      aria-hidden="true"
+                    >
+                      <svg viewBox="0 0 20 20" fill="none">
+                        <circle
+                          cx="10"
+                          cy="10"
+                          r="7.5"
+                          stroke="currentColor"
+                          strokeWidth="1"
+                          strokeDasharray="2.2 2.2"
+                          opacity="0.45"
+                        />
+                        <circle cx="10" cy="10" r="2.7" fill="currentColor" />
+                        <circle cx="5.2" cy="7.2" r="1.8" fill="#3b82f6" />
+                        <polygon
+                          points="10,14.8 12,16.8 10,18.8 8,16.8"
+                          fill="#10b981"
+                        />
+                        <polygon
+                          points="15.2,4.4 17,5.4 17,7.4 15.2,8.4 13.4,7.4 13.4,5.4"
+                          fill="#f59e0b"
+                        />
+                        <path
+                          d="M7.6 8.8L6.6 8.1M12.2 8.4L13.7 7.2M10 12.7L10 14.8"
+                          stroke="currentColor"
+                          strokeWidth="1.2"
+                          opacity="0.7"
+                        />
+                      </svg>
+                    </span>
+                    <span className="kb-graph-mode-card-body">
+                      <span className="kb-graph-mode-card-head">
+                        <strong>知识前置星系</strong>
+                        {graphOpen && graphMode === 'prerequisite' && (
+                          <span className="kb-graph-mode-card-badge">当前</span>
+                        )}
+                      </span>
+                      <span className="kb-graph-mode-card-desc">
+                        以学科为中心拆解理论 / 底层常识 / 应用，并反向绑定文档
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <div className="kb-tab-strip" role="tablist" aria-label="文档标签">
               {splitState.tabs.map((tab, idx) => {
@@ -3018,12 +3214,26 @@ export default function KnowledgeWorkspace({
               className="knowledge-graph-tab"
               id="knowledge-relationship-graph"
             >
-              <KnowledgeRelationshipGraph
-                key={rootPath}
-                focusedPath={activeDocument?.relativePath}
-                active={active}
-                onOpen={openGraphTarget}
-              />
+              {graphMode === 'vault' ? (
+                <KnowledgeRelationshipGraph
+                  key={rootPath}
+                  focusedPath={activeDocument?.relativePath}
+                  active={active}
+                  renderMarkdownPreview={workbench.renderMarkdownPreview}
+                  onOpen={openGraphTarget}
+                />
+              ) : (
+                <PrerequisiteGalaxyWorkspace
+                  active={active && graphOpen && graphMode === 'prerequisite'}
+                  rootPath={rootPath}
+                  documents={documents}
+                  openDocuments={split.documentsByPath}
+                  renderMarkdownPreview={workbench.renderMarkdownPreview}
+                  onOpenDocument={(docPath) =>
+                    openGraphTarget({ path: docPath })
+                  }
+                />
+              )}
             </div>
           )}
 

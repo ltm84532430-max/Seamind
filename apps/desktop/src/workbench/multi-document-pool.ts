@@ -12,6 +12,8 @@ import type {
   MapDocument,
 } from '../library/library';
 import { normalizeKnowledgePath } from '../knowledge/knowledge-split-model';
+import { migrateDocumentMemoPath } from '../knowledge/document-memo-store';
+import { migratePrereqBoundDocPath } from '../knowledge/prerequisite-galaxy-store';
 
 const DEFAULT_AUTOSAVE_DELAY_MS = 1200;
 
@@ -182,6 +184,8 @@ export class MultiDocumentPool {
             this.entries.delete(previousKey);
             entry.key = nextKey;
             this.entries.set(nextKey, entry);
+            migrateDocumentMemoPath(previousKey, nextKey, nextState.title);
+            migratePrereqBoundDocPath(previousKey, nextKey);
             this.onPathRemapped?.(previousKey, nextKey, nextState);
           }
         }
@@ -464,7 +468,11 @@ export class MultiDocumentPool {
       entry.controller.remapPaths(remap);
       const mappedRaw = remap(oldKey);
       const nextKey = mappedRaw ? normalizeKnowledgePath(mappedRaw) : oldKey;
-      if (nextKey !== oldKey) changed = true;
+      if (nextKey !== oldKey) {
+        changed = true;
+        migrateDocumentMemoPath(oldKey, nextKey);
+        migratePrereqBoundDocPath(oldKey, nextKey);
+      }
       entry.key = nextKey;
       this.entries.set(nextKey, entry);
     }
@@ -493,6 +501,8 @@ export class MultiDocumentPool {
       this.entries.delete(oldKey);
       entry.key = nextKey;
       this.entries.set(nextKey, entry);
+      migrateDocumentMemoPath(oldKey, nextKey);
+      migratePrereqBoundDocPath(oldKey, nextKey);
     }
     this.emit();
   }

@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { PetTopbarMenu } from '../pet/PetTopbarMenu';
 import { usePreferencesStore } from '../stores/use-preferences-store';
 import {
   selectEffectiveSecondaryWorkspace,
   useWorkspaceStore,
 } from '../stores/use-workspace-store';
 import { formatBadgeCount } from '../tasks/habit-list-model';
-import { openStandaloneTerminalWindow } from '../terminal/terminal-window';
-import { ThemePalettePopover } from '../ui/ThemePalettePopover';
 import {
   focusDetachedWorkspaceWindow,
   openStandaloneWorkspaceWindow,
@@ -16,10 +13,7 @@ import {
   type DetachableWorkspaceKey,
 } from './workspace-window';
 import {
-  RailPopoutIcon,
   RailSettingsIcon,
-  RailSplitIcon,
-  RailTerminalDockIcon,
   RailToggleIcon,
   WorkspaceNavIcon,
 } from './PrimaryNavIcons';
@@ -31,17 +25,11 @@ import {
 
 export interface PrimaryNavRailProps {
   pendingHabitCount: number;
-  terminalOpen: boolean;
-  libraryRootPath: string;
-  onToggleTerminal: () => void;
   onOpenSettings: () => void;
 }
 
 export function PrimaryNavRail({
   pendingHabitCount,
-  terminalOpen,
-  libraryRootPath,
-  onToggleTerminal,
   onOpenSettings,
 }: PrimaryNavRailProps) {
   const activeWorkspace = useWorkspaceStore((s) => s.activeWorkspace);
@@ -55,7 +43,6 @@ export function PrimaryNavRail({
   const navRailExpanded = useWorkspaceStore((s) => s.navRailExpanded);
   const dueExamCount = useWorkspaceStore((s) => s.dueExamCount);
   const selectWorkspace = useWorkspaceStore((s) => s.selectWorkspace);
-  const toggleUniversalSplit = useWorkspaceStore((s) => s.toggleUniversalSplit);
   const toggleNavRail = useWorkspaceStore((s) => s.toggleNavRail);
   const setExamBookFilter = useWorkspaceStore((s) => s.setExamBookFilter);
   const detachedWorkspaces = useWorkspaceStore((s) => s.detachedWorkspaces);
@@ -102,29 +89,7 @@ export function PrimaryNavRail({
   }, []);
 
   const theme = usePreferencesStore((s) => s.theme);
-  const themePalette = usePreferencesStore((s) => s.themePalette);
-  const selectThemePreset = usePreferencesStore((s) => s.selectThemePreset);
-  const setThemeBase = usePreferencesStore((s) => s.setThemeBase);
-  const setThemeAccent = usePreferencesStore((s) => s.setThemeAccent);
-  const setSurfacePairing = usePreferencesStore((s) => s.setSurfacePairing);
-  const setBorderContrast = usePreferencesStore((s) => s.setBorderContrast);
-  const setComponentTintStrength = usePreferencesStore(
-    (s) => s.setComponentTintStrength,
-  );
-  const setReadingPaper = usePreferencesStore((s) => s.setReadingPaper);
-  const setThemeCustomHex = usePreferencesStore((s) => s.setThemeCustomHex);
-  const applyThemePaletteConfig = usePreferencesStore(
-    (s) => s.applyThemePaletteConfig,
-  );
-  const autoFixThemeContrast = usePreferencesStore(
-    (s) => s.autoFixThemeContrast,
-  );
-  const resetThemeCustomHex = usePreferencesStore((s) => s.resetThemeCustomHex);
-  const catPetPrefs = usePreferencesStore((s) => s.catPetPrefs);
   const dogPetPrefs = usePreferencesStore((s) => s.dogPetPrefs);
-  const updateCatPetPrefs = usePreferencesStore((s) => s.updateCatPetPrefs);
-  const updateDogPetPrefs = usePreferencesStore((s) => s.updateDogPetPrefs);
-  const triggerPetChase = usePreferencesStore((s) => s.triggerPetChase);
   const hasDogAlert = usePreferencesStore((s) => s.hasDogAlert);
 
   const effectiveSecondary = selectEffectiveSecondaryWorkspace({
@@ -479,103 +444,25 @@ export function PrimaryNavRail({
         })}
       </nav>
 
-      <div className="primary-nav-footer" aria-label="全局工具">
+      <div className="primary-nav-footer" aria-label="设置">
         <button
           type="button"
-          className={`primary-nav-util-btn${universalSplitActive ? ' is-active' : ''}`}
-          aria-pressed={universalSplitActive}
-          aria-label="左右分屏"
-          data-tooltip={universalSplitActive ? '关闭分屏' : '开启分屏'}
-          title="开启/关闭左右双栏分屏（右键或 Ctrl+点击工作区可直接打开右分屏）"
-          onClick={toggleUniversalSplit}
-        >
-          <span className="primary-nav-icon">
-            <RailSplitIcon />
-          </span>
-          {navRailExpanded && (
-            <span className="primary-nav-label">
-              {universalSplitActive ? '退出分屏' : '左右分屏'}
-            </span>
-          )}
-        </button>
-
-        <div className="primary-nav-terminal-row">
-          <button
-            type="button"
-            className={`primary-nav-util-btn${terminalOpen ? ' is-active' : ''}`}
-            aria-expanded={terminalOpen}
-            aria-controls="seamind-terminal-panel"
-            aria-label="终端抽屉"
-            data-tooltip="CLI 终端抽屉"
-            title="打开或收起侧边/底部 CLI 终端抽屉"
-            onClick={onToggleTerminal}
-          >
-            <span className="primary-nav-icon">
-              <RailTerminalDockIcon />
-            </span>
-            {navRailExpanded && (
-              <span className="primary-nav-label">终端抽屉</span>
-            )}
-          </button>
-          {navRailExpanded && (
-            <button
-              type="button"
-              className="primary-nav-popout-btn"
-              aria-label="多开独立终端窗口"
-              title="新开一个独立桌面终端窗口"
-              onClick={() => {
-                void openStandaloneTerminalWindow({
-                  cwd: libraryRootPath,
-                  shell: 'powershell',
-                  theme,
-                });
-              }}
-            >
-              <RailPopoutIcon size={13} />
-            </button>
-          )}
-        </div>
-
-        <div className="primary-nav-pet-slot">
-          <PetTopbarMenu
-            catPrefs={catPetPrefs}
-            dogPrefs={dogPetPrefs}
-            onUpdateCatPrefs={updateCatPetPrefs}
-            onUpdateDogPrefs={updateDogPetPrefs}
-            onTriggerChase={triggerPetChase}
-            hasDogAlert={hasDogAlert}
-          />
-        </div>
-
-        <ThemePalettePopover
-          palette={themePalette}
-          expanded={navRailExpanded}
-          onSelectPreset={selectThemePreset}
-          onSelectBase={setThemeBase}
-          onSelectAccent={setThemeAccent}
-          onSelectSurfacePairing={setSurfacePairing}
-          onSelectBorderContrast={setBorderContrast}
-          onSetTintStrength={setComponentTintStrength}
-          onSelectReadingPaper={setReadingPaper}
-          onSetCustomHex={setThemeCustomHex}
-          onApplyConfig={applyThemePaletteConfig}
-          onAutoFixContrast={autoFixThemeContrast}
-          onResetCustom={resetThemeCustomHex}
-        />
-
-        <button
-          type="button"
-          className="primary-nav-util-btn"
-          aria-label="模型设置"
-          data-tooltip="模型设置"
-          title="模型连接与更新设置"
+          className="primary-nav-util-btn primary-nav-settings-entry"
+          aria-label="设置"
+          data-tooltip="设置"
+          title="打开设置中心（左右分屏 · 终端抽屉 · 双宠 · 主题配色 · 模型与更新）"
           onClick={onOpenSettings}
         >
           <span className="primary-nav-icon">
             <RailSettingsIcon />
           </span>
-          {navRailExpanded && (
-            <span className="primary-nav-label">模型设置</span>
+          {navRailExpanded && <span className="primary-nav-label">设置</span>}
+          {hasDogAlert && dogPetPrefs.enabled && (
+            <span
+              className="primary-nav-settings-dot"
+              aria-hidden="true"
+              title="应用内双宠有待办提醒"
+            />
           )}
         </button>
       </div>

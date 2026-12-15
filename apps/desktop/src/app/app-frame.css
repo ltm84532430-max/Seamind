@@ -902,3 +902,25 @@ body.seamind-nav-detaching * {
 .detached-ws-btn.is-primary:hover {
   filter: brightness(1.06);
 }
+
+.primary-nav-settings-entry {
+  position: relative;
+}
+
+.primary-nav-settings-dot {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ui-warning, #f59e0b);
+  box-shadow: 0 0 0 2px var(--ui-surface-rail);
+  pointer-events: none;
+}
+
+.primary-nav-rail.is-expanded .primary-nav-settings-dot {
+  position: static;
+  margin-left: auto;
+  box-shadow: none;
+}

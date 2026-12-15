@@ -1,12 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import katex from 'katex';
 import { libraryApi } from '../library/library-api';
 import type { KnowledgeDocumentLocation } from './knowledge-document-location';
 import {
+  attachDocumentMemosToIndex,
   normalizeGraphPath,
   queryGraph,
   type DocumentNode,
   type GraphFilters,
 } from './knowledge-graph-index';
+import {
+  countMemoChars,
+  deleteDocumentMemo,
+  dispatchOpenDocumentMemo,
+  saveDocumentMemo,
+  useDocumentMemos,
+} from './document-memo-store';
 import {
   relationshipFileId,
   type RelationshipTarget,
@@ -23,6 +32,54 @@ import {
 import { useVaultGraph } from './vault-graph-store';
 import type { InlineGraphConfig } from './inline-graph-config';
 import './knowledge-relationship-graph.css';
+import './document-memo.css';
+
+function escapeFallbackHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function renderMemoFallbackHtml(markdown: string): string {
+  const blocks = markdown.replace(/\r\n?/g, '\n').split(/\n{2,}/);
+  return blocks
+    .map((block) => {
+      const trimmed = block.trim();
+      if (!trimmed) return '';
+      if (
+        trimmed.startsWith('$$') &&
+        trimmed.endsWith('$$') &&
+        trimmed.length > 4
+      ) {
+        try {
+          return katex.renderToString(trimmed.slice(2, -2).trim(), {
+            displayMode: true,
+            throwOnError: false,
+          });
+        } catch {
+          return `<p>${escapeFallbackHtml(trimmed)}</p>`;
+        }
+      }
+      let safe = escapeFallbackHtml(trimmed);
+      safe = safe.replace(/\$([^$\n]+)\$/g, (_, tex: string) => {
+        try {
+          return katex.renderToString(tex.trim(), {
+            displayMode: false,
+            throwOnError: false,
+          });
+        } catch {
+          return `$${tex}$`;
+        }
+      });
+      safe = safe
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\n/g, '<br />');
+      return `<p>${safe}</p>`;
+    })
+    .join('');
+}
 
 const GRAPH_PREFS_KEY = 'seamind.vault-graph.obsidian-prefs.v1';
 
@@ -38,6 +95,7 @@ const GROUP_PALETTE = [
 
 interface PersistedGraphPrefs {
   includeTags: boolean;
+  showMemos: boolean;
   existingFilesOnly: boolean;
   showOrphans: boolean;
   showArrows: boolean;
@@ -50,6 +108,7 @@ interface PersistedGraphPrefs {
 
 const DEFAULT_PREFS: PersistedGraphPrefs = {
   includeTags: false,
+  showMemos: true,
   existingFilesOnly: false,
   showOrphans: true,
   showArrows: false,
@@ -67,6 +126,7 @@ function readGraphPrefs(): PersistedGraphPrefs {
     const parsed = JSON.parse(raw) as Partial<PersistedGraphPrefs>;
     return {
       includeTags: Boolean(parsed.includeTags),
+      showMemos: parsed.showMemos !== false,
       existingFilesOnly: Boolean(parsed.existingFilesOnly),
       showOrphans: parsed.showOrphans !== false,
       showArrows: Boolean(parsed.showArrows),
@@ -101,6 +161,10 @@ interface GraphProps {
   variant?: 'full' | 'sidebar';
   focusedPath?: string;
   onOpen(target: RelationshipTarget): void;
+  renderMarkdownPreview?: (markdown: string) => {
+    html: string;
+    source: string;
+  };
   inline?: InlineGraphConfig;
   inlineInstance?: string;
 }
@@ -110,12 +174,13 @@ export function KnowledgeRelationshipGraph({
   variant = 'full',
   focusedPath,
   onOpen,
+  renderMarkdownPreview,
   inline,
   inlineInstance,
 }: GraphProps) {
   const isSidebar = variant === 'sidebar';
   const {
-    index,
+    index: baseIndex,
     sources,
     loading,
     failedPaths,
@@ -123,6 +188,11 @@ export function KnowledgeRelationshipGraph({
     showAttachments,
     store,
   } = useVaultGraph();
+  const memos = useDocumentMemos();
+  const index = useMemo(
+    () => attachDocumentMemosToIndex(baseIndex, memos),
+    [baseIndex, memos],
+  );
 
   const [prefs, setPrefs] = useState<PersistedGraphPrefs>(() =>
     readGraphPrefs(),
@@ -147,6 +217,9 @@ export function KnowledgeRelationshipGraph({
   const [centerPath, setCenterPath] = useState<string>();
   const [selectedId, setSelectedId] = useState<string>();
   const [edgeId, setEdgeId] = useState<string>();
+  const [activeMemoPath, setActiveMemoPath] = useState<string | null>(null);
+  const [memoDrawerEditing, setMemoDrawerEditing] = useState(false);
+  const [memoDrawerDraft, setMemoDrawerDraft] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [openSections, setOpenSections] = useState({
     filters: true,
@@ -233,6 +306,7 @@ export function KnowledgeRelationshipGraph({
         attachments: showAttachments,
         includeUnresolved: !prefs.existingFilesOnly,
         includeTags: prefs.includeTags,
+        includeMemos: prefs.showMemos,
         neighborLinks,
       },
       scope === 'local' ? center?.id : activeId,
@@ -248,6 +322,7 @@ export function KnowledgeRelationshipGraph({
     prefs.showOrphans,
     prefs.existingFilesOnly,
     prefs.includeTags,
+    prefs.showMemos,
     direction,
     search,
     showAttachments,
@@ -344,8 +419,38 @@ export function KnowledgeRelationshipGraph({
 
   const activeEdge: VisualGraphEdge | undefined = edgeId
     ? (visualView.edges.find((item) => item.id === edgeId) ??
-      index.edges.find((item) => item.id === edgeId))
+      index.edges.find((item) => item.id === edgeId) ??
+      index.memoEdges?.find((item) => item.id === edgeId))
     : undefined;
+
+  const activeMemoRecord = activeMemoPath
+    ? (memos.get(activeMemoPath) ?? null)
+    : null;
+  const activeMemoParent = activeMemoPath
+    ? (index.byPath.get(activeMemoPath) ?? null)
+    : null;
+  const activeMemoHtml = useMemo(() => {
+    if (!activeMemoRecord || memoDrawerEditing) return '';
+    if (renderMarkdownPreview) {
+      return renderMarkdownPreview(activeMemoRecord.content).html;
+    }
+    return renderMemoFallbackHtml(activeMemoRecord.content);
+  }, [activeMemoRecord, memoDrawerEditing, renderMarkdownPreview]);
+
+  useEffect(() => {
+    if (activeMemoPath && !activeMemoRecord && !memoDrawerEditing) {
+      setActiveMemoPath(null);
+    }
+  }, [activeMemoPath, activeMemoRecord, memoDrawerEditing]);
+
+  function openMemoDrawer(docPath: string, startEditing = false) {
+    const norm = normalizeGraphPath(docPath) ?? docPath;
+    const rec = memos.get(norm);
+    setActiveMemoPath(norm);
+    setMemoDrawerDraft(rec?.content ?? '');
+    setMemoDrawerEditing(startEditing);
+    setEdgeId(undefined);
+  }
 
   async function openSystemFile(node: DocumentNode, reveal: boolean) {
     try {
@@ -358,6 +463,10 @@ export function KnowledgeRelationshipGraph({
 
   function openNode(node: DocumentNode) {
     setSelectedId(node.id);
+    if (node.type === 'memo') {
+      openMemoDrawer(node.memoDocPath ?? node.path, false);
+      return;
+    }
     if (node.type === 'tag') {
       setSearch(`tag:${node.title}`);
       setSettingsOpen(true);
@@ -452,6 +561,7 @@ export function KnowledgeRelationshipGraph({
   };
 
   const unresolvedCount = index.unresolvedNodes.size;
+  const memoCount = index.memoNodes?.size ?? 0;
   const readScope = inline
     ? '正文关系图'
     : scope === 'local'
@@ -522,7 +632,7 @@ export function KnowledgeRelationshipGraph({
           <span className="vault-graph-stat-pill">
             {loading
               ? '索引中…'
-              : `${visualView.nodes.length} 节点 · ${visualView.edges.length} 关系`}
+              : `${visualView.nodes.length} 节点 · ${visualView.edges.length} 关系${memoCount > 0 && prefs.showMemos ? ` · ${memoCount} 小记` : ''}`}
             {scope === 'local' && center ? ` · ${center.title}` : ''}
           </span>
           {!inline &&
@@ -685,6 +795,19 @@ export function KnowledgeRelationshipGraph({
                         </label>
                       </>
                     )}
+                    <label className="vault-graph-toggle-row">
+                      <span>阅读小记（仅显示有字数）</span>
+                      <input
+                        type="checkbox"
+                        checked={prefs.showMemos}
+                        onChange={(e) =>
+                          setPrefs((p) => ({
+                            ...p,
+                            showMemos: e.target.checked,
+                          }))
+                        }
+                      />
+                    </label>
                     <label className="vault-graph-toggle-row">
                       <span>标签（#Tag 节点）</span>
                       <input
@@ -1026,6 +1149,131 @@ export function KnowledgeRelationshipGraph({
           </aside>
         )}
 
+        {/* Click-on-Memo Rich Markdown & KaTeX Reader / Quick-Edit Drawer */}
+        {activeMemoPath && (activeMemoRecord || memoDrawerEditing) && (
+          <aside
+            className="vault-graph-memo-drawer"
+            aria-label="关系星图小记预览"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <header className="vault-graph-memo-head">
+              <div className="vault-graph-memo-head-title">
+                <span className="doc-memo-pill">小记</span>
+                <strong
+                  title={
+                    activeMemoParent?.title ??
+                    activeMemoRecord?.docTitle ??
+                    activeMemoPath
+                  }
+                >
+                  {activeMemoParent?.title ??
+                    activeMemoRecord?.docTitle ??
+                    activeMemoPath}
+                </strong>
+              </div>
+              <div className="vault-graph-memo-head-tools">
+                <button
+                  type="button"
+                  className="doc-memo-foot-btn"
+                  onClick={() => {
+                    if (memoDrawerEditing) {
+                      setMemoDrawerEditing(false);
+                      if (!memos.has(activeMemoPath)) {
+                        setActiveMemoPath(null);
+                      }
+                    } else {
+                      setMemoDrawerDraft(activeMemoRecord?.content ?? '');
+                      setMemoDrawerEditing(true);
+                    }
+                  }}
+                >
+                  {memoDrawerEditing ? '预览' : '编辑'}
+                </button>
+                <button
+                  type="button"
+                  className="vault-graph-close-btn"
+                  aria-label="关闭小记预览"
+                  onClick={() => {
+                    setMemoDrawerEditing(false);
+                    setActiveMemoPath(null);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            </header>
+
+            <div className="vault-graph-memo-body">
+              {memoDrawerEditing ? (
+                <textarea
+                  className="vault-graph-memo-editor"
+                  value={memoDrawerDraft}
+                  spellCheck={false}
+                  autoFocus
+                  placeholder="支持 Markdown 与 KaTeX 数学公式（清空后将自动从星图移除）…"
+                  aria-label="在星图中编辑文档小记"
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setMemoDrawerDraft(nextVal);
+                    saveDocumentMemo(
+                      activeMemoPath,
+                      nextVal,
+                      activeMemoParent?.title ?? activeMemoRecord?.docTitle,
+                    );
+                  }}
+                />
+              ) : (
+                <div
+                  className="doc-memo-preview markdown-rendered-preview"
+                  dangerouslySetInnerHTML={{ __html: activeMemoHtml }}
+                />
+              )}
+            </div>
+
+            <footer className="vault-graph-memo-foot">
+              <span>
+                {countMemoChars(
+                  memoDrawerEditing
+                    ? memoDrawerDraft
+                    : (activeMemoRecord?.content ?? ''),
+                )}{' '}
+                字
+              </span>
+              <div className="vault-graph-memo-foot-actions">
+                {activeMemoRecord && (
+                  <button
+                    type="button"
+                    className="doc-memo-foot-btn is-danger"
+                    onClick={() => {
+                      deleteDocumentMemo(activeMemoPath);
+                      setMemoDrawerEditing(false);
+                      setActiveMemoPath(null);
+                    }}
+                  >
+                    清空
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="doc-memo-foot-btn"
+                  onClick={() => {
+                    const targetPath = activeMemoPath;
+                    setMemoDrawerEditing(false);
+                    setActiveMemoPath(null);
+                    onOpen({ path: targetPath });
+                    window.setTimeout(
+                      () => dispatchOpenDocumentMemo(targetPath),
+                      80,
+                    );
+                  }}
+                >
+                  打开文档与小记
+                </button>
+              </div>
+            </footer>
+          </aside>
+        )}
+
         {/* Click-on-Edge Citation Inspector */}
         {activeEdge && (
           <aside className="vault-graph-edge-drawer" aria-label="关系引用详情">
@@ -1042,17 +1290,33 @@ export function KnowledgeRelationshipGraph({
             {(() => {
               const source =
                 index.nodes.get(activeEdge.sourceId) ??
-                index.unresolvedNodes.get(activeEdge.sourceId);
+                index.unresolvedNodes.get(activeEdge.sourceId) ??
+                index.memoNodes?.get(activeEdge.sourceId);
               const target =
                 index.nodes.get(activeEdge.targetId) ??
                 index.unresolvedNodes.get(activeEdge.targetId) ??
-                index.tagNodes.get(activeEdge.targetId);
+                index.tagNodes.get(activeEdge.targetId) ??
+                index.memoNodes?.get(activeEdge.targetId);
               if (!source || !target) return null;
               return (
                 <div className="vault-graph-edge-body">
                   <p className="vault-graph-edge-title">
                     {source.title} → {target.title}
                   </p>
+                  {(source.type === 'memo' || target.type === 'memo') && (
+                    <button
+                      type="button"
+                      className="vault-graph-edge-occ"
+                      onClick={() => {
+                        const memoNode =
+                          target.type === 'memo' ? target : source;
+                        openMemoDrawer(memoNode.memoDocPath ?? memoNode.path);
+                      }}
+                    >
+                      <small>文档绑定小记</small>
+                      <span>点击查看已渲染的小记心得内容</span>
+                    </button>
+                  )}
                   {activeEdge.occurrences.map((item, ordinal) => (
                     <button
                       key={ordinal}
@@ -1111,14 +1375,35 @@ export function KnowledgeRelationshipGraph({
                 openNode(node);
               }}
             >
-              {contextMenu.node.type === 'unresolved'
-                ? '创建并打开笔记'
-                : contextMenu.node.type === 'tag'
-                  ? `按标签 ${contextMenu.node.title} 筛选`
-                  : '打开笔记'}
+              {contextMenu.node.type === 'memo'
+                ? '查看小记内容'
+                : contextMenu.node.type === 'unresolved'
+                  ? '创建并打开笔记'
+                  : contextMenu.node.type === 'tag'
+                    ? `按标签 ${contextMenu.node.title} 筛选`
+                    : '打开笔记'}
             </button>
+            {contextMenu.node.type === 'memo' && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const targetPath =
+                    contextMenu.node.memoDocPath ?? contextMenu.node.path;
+                  setContextMenu(null);
+                  onOpen({ path: targetPath });
+                  window.setTimeout(
+                    () => dispatchOpenDocumentMemo(targetPath),
+                    80,
+                  );
+                }}
+              >
+                打开绑定文档与小记
+              </button>
+            )}
             {contextMenu.node.type !== 'tag' &&
-              contextMenu.node.type !== 'unresolved' && (
+              contextMenu.node.type !== 'unresolved' &&
+              contextMenu.node.type !== 'memo' && (
                 <button
                   type="button"
                   role="menuitem"
@@ -1134,7 +1419,8 @@ export function KnowledgeRelationshipGraph({
                 </button>
               )}
             {contextMenu.node.type !== 'tag' &&
-              contextMenu.node.type !== 'unresolved' && (
+              contextMenu.node.type !== 'unresolved' &&
+              contextMenu.node.type !== 'memo' && (
                 <button
                   type="button"
                   role="menuitem"

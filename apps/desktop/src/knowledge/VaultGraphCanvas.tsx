@@ -69,6 +69,7 @@ function nodeRadius(node: DocumentNode, size: number) {
   if (node.type === 'attachment') return 3.8 * size;
   if (node.type === 'unresolved') return 4.2 * size;
   if (node.type === 'tag') return 4.5 * size;
+  if (node.type === 'memo') return 5.4 * size;
   const degree = node.inDegree + node.outDegree;
   return (4.5 + Math.min(11, Math.sqrt(degree) * 1.65)) * size;
 }
@@ -214,23 +215,36 @@ export function VaultGraphCanvas(props: Props) {
         const emphasized =
           Boolean(highlight) &&
           (edge.sourceId === highlight || edge.targetId === highlight);
+        const isMemoEdge =
+          edge.targetId.startsWith('memo:') ||
+          edge.sourceId.startsWith('memo:');
         const isGhostEdge =
           edge.targetId.startsWith('unresolved:') ||
           edge.targetId.startsWith('tag:');
         ctx.globalAlpha = emphasized
-          ? 0.92
+          ? 0.94
           : highlight
             ? 0.08
-            : isGhostEdge
-              ? 0.28
-              : 0.42;
-        ctx.fillStyle = ctx.strokeStyle = emphasized ? accent : lineColor;
+            : isMemoEdge
+              ? 0.62
+              : isGhostEdge
+                ? 0.28
+                : 0.42;
+        ctx.fillStyle = ctx.strokeStyle = emphasized
+          ? isMemoEdge
+            ? '#f59e0b'
+            : accent
+          : isMemoEdge
+            ? '#f59e0b'
+            : lineColor;
         ctx.lineWidth =
           (baseLineWidth *
             (0.85 + Math.log2(Math.max(1, edge.weight)) * 0.35)) /
           zoom;
         ctx.setLineDash(
-          edge.planTitle || edge.targetId.startsWith('unresolved:')
+          edge.planTitle ||
+            edge.targetId.startsWith('unresolved:') ||
+            isMemoEdge
             ? [4 / zoom, 3 / zoom]
             : [],
         );
@@ -287,6 +301,7 @@ export function VaultGraphCanvas(props: Props) {
         }
       }
       if (node.id === model.current) return accent;
+      if (node.type === 'memo') return '#f59e0b';
       if (node.type === 'tag') return '#10b981';
       if (node.type === 'attachment') return '#d97706';
       if (node.type === 'unresolved') return muted;
@@ -339,11 +354,30 @@ export function VaultGraphCanvas(props: Props) {
 
       ctx.globalAlpha = dimmed ? 0.14 : node.type === 'unresolved' ? 0.55 : 1;
 
-      const fillColor = isHovered ? accent : resolveNodeColor(node);
+      const fillColor =
+        isHovered && node.type !== 'memo' ? accent : resolveNodeColor(node);
       ctx.fillStyle = fillColor;
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, point.radius, 0, Math.PI * 2);
-      ctx.fill();
+      if (node.type === 'memo') {
+        const r = point.radius * 1.18;
+        ctx.beginPath();
+        ctx.moveTo(point.x, point.y - r);
+        ctx.lineTo(point.x + r, point.y);
+        ctx.lineTo(point.x, point.y + r);
+        ctx.lineTo(point.x - r, point.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = fillColor;
+        ctx.lineWidth = 1.1 / zoom;
+        ctx.globalAlpha = dimmed ? 0.08 : 0.38;
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, point.radius + 3.2 / zoom, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = dimmed ? 0.14 : 1;
+      } else {
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, point.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       if (node.type === 'unresolved') {
         ctx.strokeStyle = fillColor;
@@ -389,6 +423,7 @@ export function VaultGraphCanvas(props: Props) {
             (isCurrent ? 5000 : 0) +
             (isRelated ? 2000 : 0) +
             (isSelected ? 1000 : 0) +
+            (node.type === 'memo' ? 350 : 0) +
             degree * 10 +
             (node.type === 'tag' ? 5 : 0),
           forceShow: isHovered || isCurrent,
@@ -837,7 +872,11 @@ export function VaultGraphCanvas(props: Props) {
   }
 
   const hoverExcerpt = useMemo(() => {
-    if (!hover || !props.sources) return '';
+    if (!hover) return '';
+    if (hover.node.type === 'memo') {
+      return hover.node.memoExcerpt || '点击查看完整小记（支持数学公式渲染）';
+    }
+    if (!props.sources) return '';
     if (hover.node.type === 'unresolved')
       return '尚未创建的笔记 · 点击即可直接新建';
     if (hover.node.type === 'tag')
@@ -918,7 +957,9 @@ export function VaultGraphCanvas(props: Props) {
             <span className="vault-graph-tooltip-path">{hover.node.path}</span>
           )}
           <span className="vault-graph-tooltip-meta">
-            入链 {hover.node.inDegree} · 出链 {hover.node.outDegree}
+            {hover.node.type === 'memo'
+              ? `阅读小记 · ${hover.node.memoCharCount ?? 0} 字 · 点击查看渲染内容`
+              : `入链 ${hover.node.inDegree} · 出链 ${hover.node.outDegree}`}
           </span>
           {hoverExcerpt && (
             <p className="vault-graph-tooltip-excerpt">{hoverExcerpt}</p>

@@ -11,8 +11,10 @@ apps/desktop/node_modules/
 apps/desktop/dist/
 apps/desktop/src-tauri/gen/
 apps/desktop/src-tauri/target/
+crates/*/target/
 apps/desktop/src-tauri/tauri.release.conf.json
 .codebase-memory/
+.ruff_cache/
 
 # OS, editor and local data files
 .DS_Store

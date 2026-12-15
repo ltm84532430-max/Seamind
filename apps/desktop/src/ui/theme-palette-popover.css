@@ -883,3 +883,38 @@
   color: var(--ui-accent-solid-on);
   border-color: var(--ui-accent-solid);
 }
+
+/* Embedded Inline Mode inside Unified Settings Center */
+.theme-palette-embedded-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  width: 100%;
+  min-height: 0;
+}
+
+.theme-palette-popover.is-embedded {
+  position: static;
+  left: auto;
+  bottom: auto;
+  width: 100%;
+  max-height: none;
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  z-index: auto;
+}
+
+.theme-palette-popover.is-embedded .theme-palette-scroll-body {
+  flex: 1 1 0;
+  min-height: 0;
+  padding-right: 4px;
+}
+
+.theme-palette-popover.is-embedded .theme-palette-preset-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}

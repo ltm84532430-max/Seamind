@@ -1,5 +1,16 @@
 import type { MapDocument } from '../library/library';
-import type { ParsedGraphDocument, ParsedGraphLink } from './graph-link-parser';
+import {
+  parseGraphDocument,
+  type ParsedGraphDocument,
+  type ParsedGraphLink,
+} from './graph-link-parser';
+
+export interface GraphMemoEntry {
+  docPath: string;
+  content: string;
+  charCount: number;
+  updatedAt: number;
+}
 
 export interface GraphAttachment {
   path: string;
@@ -11,13 +22,19 @@ export interface DocumentNode {
   path: string;
   title: string;
   folder: string;
-  type: 'doc' | 'mindmap' | 'attachment' | 'unresolved' | 'tag';
+  type: 'doc' | 'mindmap' | 'attachment' | 'unresolved' | 'tag' | 'memo';
   aliases: string[];
   tags: string[];
   modifiedAt: number;
   inDegree: number;
   outDegree: number;
   isOrphan: boolean;
+  /** Bound document normalized path when `type === 'memo'` */
+  memoDocPath?: string;
+  /** Non-whitespace character count when `type === 'memo'` */
+  memoCharCount?: number;
+  /** Plain-text excerpt shown in Star Graph hover tooltip when `type === 'memo'` */
+  memoExcerpt?: string;
 }
 
 export interface GraphOccurrence extends ParsedGraphLink {
@@ -54,6 +71,9 @@ export interface GraphIndex {
   /** Virtual tag nodes for #tags (Obsidian "Tags" toggle) */
   tagNodes: ReadonlyMap<string, DocumentNode>;
   tagEdges: readonly DocumentEdge[];
+  /** Virtual reflection memo nodes bound to existing documents (only non-empty memos) */
+  memoNodes?: ReadonlyMap<string, DocumentNode>;
+  memoEdges?: readonly DocumentEdge[];
 }
 
 export interface GraphFilters {
@@ -68,6 +88,8 @@ export interface GraphFilters {
   includeUnresolved?: boolean;
   /** Include #tag nodes and tag membership edges */
   includeTags?: boolean;
+  /** Include non-empty document reflection memo nodes bound to their parent documents */
+  includeMemos?: boolean;
   /** In local graph, include links between neighbors (default true) */
   neighborLinks?: boolean;
 }
@@ -462,10 +484,19 @@ export function queryGraph(
     for (const [id, node] of index.tagNodes) allNodes.set(id, node);
     for (const edge of index.tagEdges) appendVirtualEdge(edge);
   }
+  if (filters.includeMemos && index.memoNodes && index.memoEdges) {
+    for (const [id, node] of index.memoNodes) allNodes.set(id, node);
+    for (const edge of index.memoEdges) appendVirtualEdge(edge);
+  }
 
   // Recompute dynamic orphan status when virtual edges are active
+  const hasVirtualEdges = Boolean(
+    filters.includeUnresolved ||
+    filters.includeTags ||
+    (filters.includeMemos && index.memoEdges?.length),
+  );
   const connectedIds = new Set<string>();
-  if (filters.includeUnresolved || filters.includeTags) {
+  if (hasVirtualEdges) {
     for (const edge of allEdges) {
       connectedIds.add(edge.sourceId);
       connectedIds.add(edge.targetId);
@@ -508,10 +539,9 @@ export function queryGraph(
   const nodes = candidates.filter((node) => {
     if (node.type === 'attachment' && !filters.attachments) return false;
     if (node.id === centerId && depth !== undefined) return true;
-    const isOrphan =
-      filters.includeUnresolved || filters.includeTags
-        ? !connectedIds.has(node.id)
-        : node.isOrphan;
+    const isOrphan = hasVirtualEdges
+      ? !connectedIds.has(node.id)
+      : node.isOrphan;
     return (
       matchesGraphQuery(node, searchRaw) &&
       (filters.folder === undefined ||
@@ -530,5 +560,125 @@ export function queryGraph(
       ({ sourceId, targetId }) =>
         visible.has(sourceId) && visible.has(targetId),
     ),
+  };
+}
+
+function extractMemoPlainExcerpt(markdown: string): string {
+  const clean = markdown
+    .replace(/\$\$[\s\S]*?\$\$/g, ' [公式] ')
+    .replace(/\$([^$\n]+)\$/g, ' $1 ')
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
+    .replace(/\[\[([^\]]+)\]\]/g, '$1')
+    .replace(/^[#>*\-\s]+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return clean.length > 130 ? `${clean.slice(0, 130)}…` : clean;
+}
+
+/**
+ * Attaches non-empty document reflection memos onto a GraphIndex as virtual
+ * `'memo'` nodes bound directly to their parent document nodes (plus any
+ * outgoing `[[wikilinks]]` written inside the memo).
+ */
+export function attachDocumentMemosToIndex(
+  index: GraphIndex,
+  memos: ReadonlyMap<string, GraphMemoEntry>,
+): GraphIndex {
+  if (!memos.size) return index;
+
+  const memoNodes = new Map<string, DocumentNode>();
+  const memoEdges: DocumentEdge[] = [];
+
+  // Build quick title/stem lookup for resolving wikilinks written inside memos
+  const docLookupByName = new Map<string, string>();
+  for (const node of index.nodes.values()) {
+    if (node.type !== 'doc' && node.type !== 'mindmap') continue;
+    const stem = fileName(node.path).replace(/\.md$/i, '');
+    for (const candidate of [
+      node.title,
+      stem,
+      node.path,
+      node.path.replace(/\.md$/i, ''),
+    ]) {
+      const k = key(candidate);
+      if (k && !docLookupByName.has(k)) {
+        docLookupByName.set(k, node.id);
+      }
+    }
+  }
+
+  for (const [rawPath, record] of memos) {
+    const charCount = record.content.replace(/\s+/g, '').length;
+    if (charCount <= 0) continue;
+
+    const normalizedPath = normalizeGraphPath(rawPath);
+    if (!normalizedPath) continue;
+    const parentNode = index.byPath.get(normalizedPath);
+    if (!parentNode) continue;
+
+    const parsedMemo = parseGraphDocument(record.content);
+    const memoId = `memo:${parentNode.id}`;
+    const memoNode: DocumentNode = {
+      id: memoId,
+      path: parentNode.path,
+      title: `小记 · ${parentNode.title}`,
+      folder: parentNode.folder,
+      type: 'memo',
+      aliases: [parentNode.title, '小记', '心得'],
+      tags: [...new Set(parsedMemo.tags)],
+      modifiedAt: record.updatedAt || parentNode.modifiedAt,
+      inDegree: 1,
+      outDegree: 0,
+      isOrphan: false,
+      memoDocPath: parentNode.path,
+      memoCharCount: charCount,
+      memoExcerpt: extractMemoPlainExcerpt(record.content),
+    };
+    memoNodes.set(memoId, memoNode);
+
+    // Primary binding edge: Parent Document -> Memo
+    memoEdges.push({
+      id: `memo-bind:${parentNode.id}`,
+      sourceId: parentNode.id,
+      targetId: memoId,
+      type: 'wikilink',
+      weight: 1,
+      occurrences: [],
+    });
+
+    // Optional secondary edges: [[wikilinks]] referenced inside the memo
+    const linkedTargets = new Set<string>();
+    for (const link of parsedMemo.links) {
+      const targetRaw = link.target.split('#')[0]?.split('?')[0]?.trim() ?? '';
+      if (!targetRaw) continue;
+      const targetId = docLookupByName.get(
+        key(targetRaw.replace(/\.md$/i, '')),
+      );
+      if (
+        !targetId ||
+        targetId === parentNode.id ||
+        linkedTargets.has(targetId)
+      ) {
+        continue;
+      }
+      linkedTargets.add(targetId);
+      memoNode.outDegree += 1;
+      memoEdges.push({
+        id: `memo-ref:${memoId}:${targetId}`,
+        sourceId: memoId,
+        targetId,
+        type: link.type,
+        weight: 1,
+        occurrences: [link],
+      });
+    }
+  }
+
+  if (memoNodes.size === 0) return index;
+
+  return {
+    ...index,
+    memoNodes,
+    memoEdges,
   };
 }

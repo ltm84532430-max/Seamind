@@ -7803,20 +7803,19 @@ export function useAppController(options?: {
     '--seamind-media-max-h': `${mindmapMediaBounds.maxHeight}px`,
   } as CSSProperties;
 
+  const toggleGlobalTerminalDrawer = () => {
+    if (
+      !terminalOpen &&
+      ((activeWorkspace === 'player' && viewportWidth >= 1400) ||
+        (isKnowledgeSurface && viewportWidth >= 1080))
+    ) {
+      setTerminalDockAndStore('right');
+    }
+    setTerminalOpen((open) => !open);
+  };
+
   const navRailProps: PrimaryNavRailProps = {
     pendingHabitCount,
-    terminalOpen,
-    libraryRootPath: librarySnapshot?.rootPath ?? '',
-    onToggleTerminal: () => {
-      if (
-        !terminalOpen &&
-        ((activeWorkspace === 'player' && viewportWidth >= 1400) ||
-          (isKnowledgeSurface && viewportWidth >= 1080))
-      ) {
-        setTerminalDockAndStore('right');
-      }
-      setTerminalOpen((open) => !open);
-    },
     onOpenSettings: openSettings,
   };
 
@@ -8254,6 +8253,9 @@ export function useAppController(options?: {
         apiKeySaved,
         apiKeyDraft,
         settingsMessage,
+        terminalOpen,
+        libraryRootPath: librarySnapshot?.rootPath ?? '',
+        onToggleTerminal: toggleGlobalTerminalDrawer,
         onClose: () => setSettingsOpen(false),
         onChangeProviderSettings: setProviderSettings,
         onChangeApiKeyDraft: setApiKeyDraft,

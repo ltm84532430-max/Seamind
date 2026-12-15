@@ -473,6 +473,7 @@
 
 /* Layout presets */
 .workbench-split {
+  position: relative;
   display: grid;
   width: 100%;
   min-width: 0;

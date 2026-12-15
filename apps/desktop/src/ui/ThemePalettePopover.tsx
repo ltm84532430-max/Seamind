@@ -34,6 +34,8 @@ import './theme-palette-popover.css';
 export interface ThemePalettePopoverProps {
   palette: ThemePaletteConfig;
   expanded: boolean;
+  /** Render studio panel directly inline (e.g. inside Unified Settings Center) instead of a floating trigger + popover */
+  embedded?: boolean;
   onSelectPreset: (presetId: ThemePresetId) => void;
   onSelectBase: (baseId: SurfaceBaseId) => void;
   onSelectAccent: (accentId: AccentPaletteId) => void;
@@ -86,6 +88,7 @@ function getPresetResolvedPreview(presetId: ThemePresetId) {
 export function ThemePalettePopover({
   palette,
   expanded,
+  embedded = false,
   onSelectPreset,
   onSelectBase,
   onSelectAccent,
@@ -132,7 +135,12 @@ export function ThemePalettePopover({
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!embedded) return;
+    setSavedPresets(loadSavedThemePresets());
+  }, [embedded]);
+
+  useEffect(() => {
+    if (embedded || !open) return;
     setSavedPresets(loadSavedThemePresets());
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
@@ -151,7 +159,7 @@ export function ThemePalettePopover({
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open]);
+  }, [embedded, open]);
 
   const resolved = useMemo(() => resolveThemeTokens(palette), [palette]);
   const v = resolved.cssVars;
@@ -239,55 +247,70 @@ export function ThemePalettePopover({
     flashStatus('已导入并应用配色');
   };
 
-  return (
-    <div className="theme-palette-host" ref={hostRef}>
-      <button
-        type="button"
-        className={`primary-nav-util-btn theme-palette-trigger${open ? ' is-open' : ''}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={`主题配色（当前：${activeLabel}）`}
-        data-tooltip="主题配色"
-        title={`主题配色（当前：${activeLabel}）`}
-        onClick={() => setOpen((val) => !val)}
-      >
-        <span className="primary-nav-icon" aria-hidden="true">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 18 18"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M9 2.6a6.4 6.4 0 1 0 0 12.8h1.1a1.5 1.5 0 0 0 1.4-2.1 1.4 1.4 0 0 1 1.3-2h.9a1.7 1.7 0 0 0 1.7-1.7A6.4 6.4 0 0 0 9 2.6Z" />
-            <circle
-              cx="6.2"
-              cy="7.5"
-              r="0.8"
-              fill="currentColor"
-              stroke="none"
-            />
-            <circle cx="9" cy="5.8" r="0.8" fill="currentColor" stroke="none" />
-            <circle
-              cx="11.8"
-              cy="7.5"
-              r="0.8"
-              fill="currentColor"
-              stroke="none"
-            />
-          </svg>
-        </span>
-        {expanded && <span className="primary-nav-label">主题配色</span>}
-      </button>
+  const showStudio = embedded || open;
 
-      {open && (
+  return (
+    <div
+      className={
+        embedded ? 'theme-palette-embedded-host' : 'theme-palette-host'
+      }
+      ref={hostRef}
+    >
+      {!embedded && (
+        <button
+          type="button"
+          className={`primary-nav-util-btn theme-palette-trigger${open ? ' is-open' : ''}`}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-label={`主题配色（当前：${activeLabel}）`}
+          data-tooltip="主题配色"
+          title={`主题配色（当前：${activeLabel}）`}
+          onClick={() => setOpen((val) => !val)}
+        >
+          <span className="primary-nav-icon" aria-hidden="true">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 18 18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9 2.6a6.4 6.4 0 1 0 0 12.8h1.1a1.5 1.5 0 0 0 1.4-2.1 1.4 1.4 0 0 1 1.3-2h.9a1.7 1.7 0 0 0 1.7-1.7A6.4 6.4 0 0 0 9 2.6Z" />
+              <circle
+                cx="6.2"
+                cy="7.5"
+                r="0.8"
+                fill="currentColor"
+                stroke="none"
+              />
+              <circle
+                cx="9"
+                cy="5.8"
+                r="0.8"
+                fill="currentColor"
+                stroke="none"
+              />
+              <circle
+                cx="11.8"
+                cy="7.5"
+                r="0.8"
+                fill="currentColor"
+                stroke="none"
+              />
+            </svg>
+          </span>
+          {expanded && <span className="primary-nav-label">主题配色</span>}
+        </button>
+      )}
+
+      {showStudio && (
         <div
-          className="theme-palette-popover"
-          role="dialog"
+          className={`theme-palette-popover${embedded ? ' is-embedded' : ''}`}
+          role={embedded ? 'region' : 'dialog'}
           aria-label="Seamind 统一配色工坊"
         >
           <div className="theme-palette-head">
