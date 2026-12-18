@@ -1,3 +1,5 @@
+import { ViewportIndex } from '../performance/spatial/viewport-index';
+import { forEachNearbyPair } from '../performance/spatial/spatial-hash';
 /**
  * 为电子书和 RSS 星图共享的图形结构与布局物理计算。
  */
@@ -157,48 +159,33 @@ export function stepGalaxyPhysics(
   const activeBodies = visibleIds
     ? bodyList.filter((body) => visibleIds.has(body.id))
     : bodyList;
-  const count = activeBodies.length;
-  const maxRepelDistance = 210;
-  const maxRepelDistanceSquared = maxRepelDistance * maxRepelDistance;
+  forEachNearbyPair(activeBodies, 210, (a, b, dx, dy, distanceSquared) => {
+    const distance = Math.max(8, Math.sqrt(distanceSquared));
+    const isFootnotePair = a.kind === 'footnote' || b.kind === 'footnote';
+    const minGap =
+      (a.radius + b.radius + (isFootnotePair ? 11 : 22)) * Math.sqrt(repel);
+    const charge =
+      a.kind === 'sun' || b.kind === 'sun'
+        ? 2400 * repel
+        : a.kind === 'cluster' && b.kind === 'cluster'
+          ? 1450 * repel
+          : isFootnotePair
+            ? 210 * repel
+            : 460 * repel;
+    let force = (charge / (distanceSquared + 120)) * activeAlpha;
+    if (distance < minGap) force += (minGap - distance) * 0.22 * activeAlpha;
+    const fx = (dx / distance) * force;
+    const fy = (dy / distance) * force;
 
-  for (let i = 0; i < count; i++) {
-    const a = activeBodies[i];
-    for (let j = i + 1; j < count; j++) {
-      const b = activeBodies[j];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      if (Math.abs(dx) > maxRepelDistance || Math.abs(dy) > maxRepelDistance)
-        continue;
-      const distanceSquared = dx * dx + dy * dy;
-      if (distanceSquared > maxRepelDistanceSquared) continue;
-
-      const distance = Math.max(8, Math.sqrt(distanceSquared));
-      const isFootnotePair = a.kind === 'footnote' || b.kind === 'footnote';
-      const minGap =
-        (a.radius + b.radius + (isFootnotePair ? 11 : 22)) * Math.sqrt(repel);
-      const charge =
-        a.kind === 'sun' || b.kind === 'sun'
-          ? 2400 * repel
-          : a.kind === 'cluster' && b.kind === 'cluster'
-            ? 1450 * repel
-            : isFootnotePair
-              ? 210 * repel
-              : 460 * repel;
-      let force = (charge / (distanceSquared + 120)) * activeAlpha;
-      if (distance < minGap) force += (minGap - distance) * 0.22 * activeAlpha;
-      const fx = (dx / distance) * force;
-      const fy = (dy / distance) * force;
-
-      if (a.fx === null && a.kind !== 'sun') {
-        a.vx -= fx;
-        a.vy -= fy;
-      }
-      if (b.fx === null && b.kind !== 'sun') {
-        b.vx += fx;
-        b.vy += fy;
-      }
+    if (a.fx === null && a.kind !== 'sun') {
+      a.vx -= fx;
+      a.vy -= fy;
     }
-  }
+    if (b.fx === null && b.kind !== 'sun') {
+      b.vx += fx;
+      b.vy += fy;
+    }
+  });
 
   for (const link of links) {
     if (
@@ -388,7 +375,7 @@ export function computeVisibleGalaxyLabelIds<
 }): Set<string> {
   const { nodes, positions, scale, visibleIds, priorityIds } = args;
   const accepted = new Set<string>();
-  const boxes: ScreenLabelBox[] = [];
+  const boxes = new ViewportIndex<ScreenLabelBox>(96);
   const candidates = nodes.filter((node) => visibleIds.has(node.id));
 
   candidates.sort((a, b) => {
@@ -419,13 +406,12 @@ export function computeVisibleGalaxyLabelIds<
 
     if (isForced) {
       accepted.add(node.id);
-      boxes.push(box);
+      boxes.insert(box, box);
       continue;
     }
 
     let collides = false;
-    for (let i = 0; i < boxes.length; i += 1) {
-      const other = boxes[i];
+    for (const other of boxes.query(box)) {
       if (
         box.minX < other.maxX &&
         box.maxX > other.minX &&
@@ -438,7 +424,7 @@ export function computeVisibleGalaxyLabelIds<
     }
     if (!collides) {
       accepted.add(node.id);
-      boxes.push(box);
+      boxes.insert(box, box);
     }
   }
 

@@ -1,3 +1,4 @@
+import { latestFrame } from '../performance/scheduler/interaction-scheduler';
 import {
   useCallback,
   useEffect,
@@ -525,6 +526,22 @@ export default function LibraryPanel({
     [onSidebarWidthChange, sidebarWidth],
   );
 
+  const widthPreview = useMemo(
+    () =>
+      latestFrame<number>((width) =>
+        sidebarRef.current
+          ?.closest<HTMLElement>('.app-shell')
+          ?.style.setProperty('--sidebar-preview', width + 'px'),
+      ),
+    [],
+  );
+  useEffect(() => {
+    const shell = sidebarRef.current?.closest<HTMLElement>('.app-shell');
+    return () => {
+      widthPreview.cancel();
+      shell?.style.removeProperty('--sidebar-preview');
+    };
+  }, [widthPreview]);
   const handleResizerPointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       const drag = resizeDragRef.current;
@@ -534,16 +551,24 @@ export default function LibraryPanel({
         drag.startWidth + (event.clientX - drag.startX),
       );
       drag.latestWidth = nextWidth;
-      onSidebarWidthChange(nextWidth);
+      widthPreview.update(nextWidth);
     },
-    [onSidebarWidthChange],
+    [onSidebarWidthChange, widthPreview],
   );
 
-  const finishResize = useCallback((pointerId: number) => {
-    const drag = resizeDragRef.current;
-    if (!drag || drag.pointerId !== pointerId) return;
-    resizeDragRef.current = null;
-  }, []);
+  const finishResize = useCallback(
+    (pointerId: number) => {
+      const drag = resizeDragRef.current;
+      if (!drag || drag.pointerId !== pointerId) return;
+      resizeDragRef.current = null;
+      widthPreview.cancel();
+      sidebarRef.current
+        ?.closest<HTMLElement>('.app-shell')
+        ?.style.removeProperty('--sidebar-preview');
+      onSidebarWidthChange?.(drag.latestWidth);
+    },
+    [widthPreview, onSidebarWidthChange],
+  );
 
   const resetSidebarWidth = useCallback(() => {
     onSidebarWidthChange?.(264);

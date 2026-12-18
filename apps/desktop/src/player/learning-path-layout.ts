@@ -1,3 +1,4 @@
+import { forEachNearbyPair } from '../performance/spatial/spatial-hash';
 import { applyOverlay } from './queue';
 import type { Overlay } from './queue';
 import type { LearningPathDetail, LearningPathNode, VideoItem } from './types';
@@ -1849,49 +1850,33 @@ export function stepPathStarPhysics(
   const activeBodies = visibleIds
     ? bodyList.filter((b) => visibleIds.has(b.id))
     : bodyList;
-  const n = activeBodies.length;
+  forEachNearbyPair(activeBodies, 220, (a, b, dx, dy, dSq) => {
+    const dist = Math.max(8, Math.sqrt(dSq));
+    const minGap = (a.radius + b.radius + 24) * Math.sqrt(repel);
+    const charge =
+      a.kind === 'core' || b.kind === 'core'
+        ? 2600 * repel
+        : a.kind === 'stage' && b.kind === 'stage'
+          ? 1600 * repel
+          : 520 * repel;
 
-  // 1. Many-Body Charge Repulsion
-  const maxRepelDist = 220;
-  const maxRepelDistSq = maxRepelDist * maxRepelDist;
-
-  for (let i = 0; i < n; i++) {
-    const a = activeBodies[i];
-    for (let j = i + 1; j < n; j++) {
-      const b = activeBodies[j];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      if (Math.abs(dx) > maxRepelDist || Math.abs(dy) > maxRepelDist) continue;
-      const dSq = dx * dx + dy * dy;
-      if (dSq > maxRepelDistSq) continue;
-
-      const dist = Math.max(8, Math.sqrt(dSq));
-      const minGap = (a.radius + b.radius + 24) * Math.sqrt(repel);
-      const charge =
-        a.kind === 'core' || b.kind === 'core'
-          ? 2600 * repel
-          : a.kind === 'stage' && b.kind === 'stage'
-            ? 1600 * repel
-            : 520 * repel;
-
-      let force = (charge / (dSq + 110)) * activeAlpha;
-      if (dist < minGap) {
-        force += (minGap - dist) * 0.24 * activeAlpha;
-      }
-
-      const fx = (dx / dist) * force;
-      const fy = (dy / dist) * force;
-
-      if (a.fx === null && a.kind !== 'core') {
-        a.vx -= fx;
-        a.vy -= fy;
-      }
-      if (b.fx === null && b.kind !== 'core') {
-        b.vx += fx;
-        b.vy += fy;
-      }
+    let force = (charge / (dSq + 110)) * activeAlpha;
+    if (dist < minGap) {
+      force += (minGap - dist) * 0.24 * activeAlpha;
     }
-  }
+
+    const fx = (dx / dist) * force;
+    const fy = (dy / dist) * force;
+
+    if (a.fx === null && a.kind !== 'core') {
+      a.vx -= fx;
+      a.vy -= fy;
+    }
+    if (b.fx === null && b.kind !== 'core') {
+      b.vx += fx;
+      b.vy += fy;
+    }
+  });
 
   // 2. Hookean Spring Forces along Links
   for (const link of links) {
@@ -1955,7 +1940,7 @@ export function stepPathStarPhysics(
     core.vy += (0 - core.y) * 0.2 * gravity;
   }
 
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < activeBodies.length; i++) {
     const body = activeBodies[i];
     if (body.fx !== null && body.fy !== null) {
       body.x = body.fx;

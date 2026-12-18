@@ -1,3 +1,5 @@
+import { substringIndex } from '../performance/search/substring-index';
+import { useDebouncedValue } from '../workbench/use-debounced-value';
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
@@ -187,55 +189,74 @@ export default function EbookWorkspace({
 
   const rootPath = snapshot?.rootPath ?? '';
 
-  const bookCategories = useMemo(() => {
-    const epubAssigned = books
-      .map(
-        (book) => loadEpubBookMetadata(epubProgressKey(book))?.manualCategory,
-      )
-      .filter((category): category is string => Boolean(category));
-    const pdfAssigned = pdfBooks
-      .map(
-        (book) =>
-          loadPdfBookMetadata(rootPath, book.relativePath).manualCategory,
-      )
-      .filter((category): category is string => Boolean(category));
-    return [...new Set([...epubAssigned, ...pdfAssigned])];
-  }, [books, pdfBooks, rootPath, dashboardRevision]);
-
-  const visibleBooks = useMemo(() => {
-    const search = query.trim().toLocaleLowerCase();
-    const rows = books
-      .map((book) => {
-        const metadata = loadEpubBookMetadata(epubProgressKey(book));
+  const search = useDebouncedValue(query, 120);
+  const epubRows = useMemo(
+    () =>
+      books.map((book, i) => {
+        const metadata = dashboardBooks[i].metadata;
         return {
           book,
           metadata,
           manualCategory: metadata?.manualCategory ?? '',
         };
-      })
-      .filter(({ book, metadata, manualCategory }) => {
-        if (categoryFilter === '__uncategorized__' && manualCategory) {
-          return false;
-        }
-        if (
-          categoryFilter.startsWith('category:') &&
-          manualCategory !== categoryFilter.slice('category:'.length)
-        ) {
-          return false;
-        }
-        if (!search) return true;
-        return [
-          book.title,
-          metadata?.title,
-          metadata?.author,
-          book.relativePath,
-          book.category,
-          manualCategory,
-        ]
-          .filter(Boolean)
-          .some((value) => value!.toLocaleLowerCase().includes(search));
-      });
-
+      }),
+    [books, dashboardBooks],
+  );
+  const pdfRows = useMemo(
+    () =>
+      pdfBooks.map((book) => ({
+        book,
+        manualCategory:
+          loadPdfBookMetadata(rootPath, book.relativePath).manualCategory ?? '',
+        progress: getPdfBookSummary(rootPath, book.relativePath),
+      })),
+    [pdfBooks, rootPath, dashboardRevision],
+  );
+  const bookCategories = useMemo(
+    () => [
+      ...new Set(
+        [...epubRows, ...pdfRows]
+          .map((row) => row.manualCategory)
+          .filter(Boolean),
+      ),
+    ],
+    [epubRows, pdfRows],
+  );
+  const searchEpub = useMemo(
+    () =>
+      substringIndex(epubRows, ({ book, metadata, manualCategory }) => [
+        book.title,
+        metadata?.title,
+        metadata?.author,
+        book.relativePath,
+        book.category,
+        manualCategory,
+      ]),
+    [epubRows],
+  );
+  const searchPdf = useMemo(
+    () =>
+      substringIndex(pdfRows, ({ book, manualCategory }) => [
+        book.title,
+        book.relativePath,
+        book.category,
+        manualCategory,
+      ]),
+    [pdfRows],
+  );
+  const byCategory = useMemo(
+    () =>
+      ({ manualCategory }: { manualCategory: string }) => {
+        if (categoryFilter === '__uncategorized__') return !manualCategory;
+        return (
+          !categoryFilter.startsWith('category:') ||
+          manualCategory === categoryFilter.slice('category:'.length)
+        );
+      },
+    [categoryFilter],
+  );
+  const visibleBooks = useMemo(() => {
+    const rows = searchEpub(search).filter(byCategory);
     if (sortBy === 'title') {
       return rows.sort((a, b) =>
         (a.metadata?.title || a.book.title).localeCompare(
@@ -252,32 +273,10 @@ export default function EbookWorkspace({
         (b.metadata?.lastReadAt ?? 0) - (a.metadata?.lastReadAt ?? 0) ||
         b.book.updatedAt - a.book.updatedAt,
     );
-  }, [books, categoryFilter, dashboardRevision, query, sortBy]);
+  }, [byCategory, searchEpub, search, sortBy]);
 
   const visiblePdfBooks = useMemo(() => {
-    const search = query.trim().toLocaleLowerCase();
-    const rows = pdfBooks
-      .map((book) => ({
-        book,
-        manualCategory:
-          loadPdfBookMetadata(rootPath, book.relativePath).manualCategory ?? '',
-        progress: getPdfBookSummary(rootPath, book.relativePath),
-      }))
-      .filter(({ book, manualCategory }) => {
-        if (categoryFilter === '__uncategorized__' && manualCategory) {
-          return false;
-        }
-        if (
-          categoryFilter.startsWith('category:') &&
-          manualCategory !== categoryFilter.slice('category:'.length)
-        ) {
-          return false;
-        }
-        if (!search) return true;
-        return [book.title, book.relativePath, book.category, manualCategory]
-          .filter(Boolean)
-          .some((value) => value.toLocaleLowerCase().includes(search));
-      });
+    const rows = searchPdf(search).filter(byCategory);
     if (sortBy === 'title') {
       return rows.sort((a, b) =>
         a.book.title.localeCompare(b.book.title, 'zh-CN'),
@@ -291,7 +290,7 @@ export default function EbookWorkspace({
       );
     }
     return rows.sort((a, b) => b.book.updatedAt - a.book.updatedAt);
-  }, [pdfBooks, rootPath, categoryFilter, query, sortBy, dashboardRevision]);
+  }, [byCategory, searchPdf, search, sortBy]);
 
   const categoryGroups = useMemo(() => {
     const groups = new Map<string, CategoryGroupItem[]>();

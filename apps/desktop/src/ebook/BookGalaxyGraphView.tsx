@@ -1,3 +1,4 @@
+import { useGraphWarmup } from '../performance/workers/use-graph-warmup';
 import { frames } from '../performance/scheduler/frame-scheduler';
 import {
   useCallback,
@@ -239,6 +240,8 @@ export function BookGalaxyGraphView({
 
   // Initialize & run 60fps force simulation (throttled during final settling tail)
   const rafRef = useRef<number | null>(null);
+  const { begin, stop } = useGraphWarmup();
+  const revision = useRef(0);
   const startSimulationLoop = useCallback(() => {
     if (rafRef.current !== null) return;
     let frameCount = 0;
@@ -248,6 +251,27 @@ export function BookGalaxyGraphView({
         rafRef.current = null;
         return;
       }
+      const version = revision.current;
+      const config = physicsConfigRef.current;
+      const visible = visibleIdsRef.current;
+      if (
+        begin(
+          { kind: 'galaxy', state, config, visible, steps: 10 },
+          (result) => {
+            if (
+              result &&
+              physicsRef.current === state &&
+              version === revision.current &&
+              config === physicsConfigRef.current &&
+              visible === visibleIdsRef.current
+            ) {
+              physicsRef.current = result as typeof state;
+            }
+            rafRef.current = frames.request('reader', tick);
+          },
+        )
+      )
+        return;
       const keepRunning = stepGalaxyPhysics(
         state,
         physicsConfigRef.current,
@@ -272,28 +296,26 @@ export function BookGalaxyGraphView({
       }
     };
     rafRef.current = frames.request('reader', tick);
-  }, [syncPositionsFromPhysics]);
+  }, [begin, syncPositionsFromPhysics]);
 
   useEffect(() => {
     const state = createGalaxyPhysicsState(graph);
-    // Warm up 10 steps for organic initial relaxation
-    for (let i = 0; i < 10; i++) {
-      stepGalaxyPhysics(state, physicsConfigRef.current, visibleIdsRef.current);
-    }
     physicsRef.current = state;
     syncPositionsFromPhysics(state);
     startSimulationLoop();
 
     return () => {
+      stop();
       if (rafRef.current !== null) {
         frames.cancel(rafRef.current);
         rafRef.current = null;
       }
     };
-  }, [graph, startSimulationLoop, syncPositionsFromPhysics]);
+  }, [stop, graph, startSimulationLoop, syncPositionsFromPhysics]);
 
   const reheatSimulation = useCallback(
     (alpha = 0.45) => {
+      revision.current++;
       const state = physicsRef.current;
       if (!state) return;
       state.alpha = Math.max(state.alpha, alpha);
@@ -520,9 +542,6 @@ export function BookGalaxyGraphView({
 
   const handleResetView = () => {
     const state = createGalaxyPhysicsState(graph);
-    for (let i = 0; i < 10; i++) {
-      stepGalaxyPhysics(state, physicsConfigRef.current, visibleIdsRef.current);
-    }
     physicsRef.current = state;
     syncPositionsFromPhysics(state);
     startSimulationLoop();

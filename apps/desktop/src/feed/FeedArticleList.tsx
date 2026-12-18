@@ -1,3 +1,4 @@
+import { useVirtualWindow } from '../performance/virtual/use-virtual-window';
 import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { UIEvent } from 'react';
 import {
@@ -235,6 +236,14 @@ export function FeedArticleList({
   const listId = useId();
   const toggleLabel = collapsed ? '展开文章列表' : '收起文章列表';
   const scroller = useRef<HTMLDivElement>(null);
+  const articleWindow = useVirtualWindow(
+    articles,
+    scroller,
+    96,
+    0,
+    undefined,
+    !collapsed,
+  );
   const searchInput = useRef<HTMLInputElement>(null);
   const icons = useMemo(() => {
     const byId = new Map<string, string>();
@@ -463,8 +472,12 @@ export function FeedArticleList({
           </div>
         )}
         {articles.length > 0 ? (
-          <ul className="feed-article-items">
-            {articles.map((article) => (
+          <ul
+            ref={articleWindow.ref}
+            style={articleWindow.style}
+            className="feed-article-items"
+          >
+            {articleWindow.rows.map((article) => (
               <FeedArticleRow
                 key={article.id}
                 article={article}

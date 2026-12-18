@@ -1,3 +1,4 @@
+import { useGraphWarmup } from '../performance/workers/use-graph-warmup';
 import { frames } from '../performance/scheduler/frame-scheduler';
 import {
   useCallback,
@@ -287,6 +288,8 @@ export function FeedGalaxyGraphView({
     setLivePositions(next);
   }, []);
 
+  const { begin, stop } = useGraphWarmup();
+  const revision = useRef(0);
   const startSimulation = useCallback(() => {
     if (rafRef.current !== null) return;
     let frameCount = 0;
@@ -296,6 +299,27 @@ export function FeedGalaxyGraphView({
         rafRef.current = null;
         return;
       }
+      const version = revision.current;
+      const config = physicsConfigRef.current;
+      const visible = visibleIdsRef.current;
+      if (
+        begin(
+          { kind: 'galaxy', state, config, visible, steps: 8 },
+          (result) => {
+            if (
+              result &&
+              physicsRef.current === state &&
+              version === revision.current &&
+              config === physicsConfigRef.current &&
+              visible === visibleIdsRef.current
+            ) {
+              physicsRef.current = result as typeof state;
+            }
+            rafRef.current = frames.request('feed', tick);
+          },
+        )
+      )
+        return;
       const keepRunning = stepGalaxyPhysics(
         state,
         physicsConfigRef.current,
@@ -317,10 +341,11 @@ export function FeedGalaxyGraphView({
       else rafRef.current = null;
     };
     rafRef.current = frames.request('feed', tick);
-  }, [syncPositions]);
+  }, [begin, syncPositions]);
 
   const reheatSimulation = useCallback(
     (alpha = 0.32) => {
+      revision.current++;
       if (!physicsRef.current) return;
       physicsRef.current.alpha = Math.max(physicsRef.current.alpha, alpha);
       startSimulation();
@@ -344,19 +369,17 @@ export function FeedGalaxyGraphView({
       })),
     };
     const state = createGalaxyPhysicsState(seededGraph);
-    for (let index = 0; index < 8; index++) {
-      stepGalaxyPhysics(state, physicsConfigRef.current, visibleIdsRef.current);
-    }
     physicsRef.current = state;
     syncPositions(state);
     startSimulation();
     return () => {
+      stop();
       if (rafRef.current !== null) {
         frames.cancel(rafRef.current);
         rafRef.current = null;
       }
     };
-  }, [graph, startSimulation, syncPositions]);
+  }, [stop, graph, startSimulation, syncPositions]);
 
   useEffect(() => {
     reheatSimulation(0.38);
@@ -488,9 +511,6 @@ export function FeedGalaxyGraphView({
 
   const handleResetView = () => {
     const state = createGalaxyPhysicsState(graph);
-    for (let index = 0; index < 8; index++) {
-      stepGalaxyPhysics(state, physicsConfigRef.current, visibleIdsRef.current);
-    }
     physicsRef.current = state;
     syncPositions(state);
     startSimulation();

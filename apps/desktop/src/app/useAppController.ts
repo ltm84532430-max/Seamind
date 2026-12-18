@@ -1,3 +1,4 @@
+import { mapLimited } from '../performance/scheduler/map-limited';
 import {
   useLayoutPreview,
   latestFrame,
@@ -984,7 +985,13 @@ export function useAppController(options?: {
   }, [epubReader?.progressKey]);
 
   useEffect(() => {
-    if (!galaxyViewActive || !epubReader || !librarySnapshot) return;
+    if (
+      !isWorkspaceVisible('reader') ||
+      !galaxyViewActive ||
+      !epubReader ||
+      !librarySnapshot
+    )
+      return;
     const cleanBook = bookMindmapTitle(epubReader.title);
     const normalizedBookCategory = `读书笔记/${cleanBook}`
       .replaceAll('\\', '/')
@@ -1001,8 +1008,10 @@ export function useAppController(options?: {
 
     let cancelled = false;
     void (async () => {
-      const entries = await Promise.all(
-        bookDocs.map(async (doc) => {
+      const entries = await mapLimited(
+        bookDocs,
+        4,
+        async (doc) => {
           try {
             const opened = await libraryApi.openDocument({
               relativePath: doc.relativePath,
@@ -1011,7 +1020,8 @@ export function useAppController(options?: {
           } catch {
             return null;
           }
-        }),
+        },
+        () => cancelled,
       );
       if (cancelled) return;
       setBookNoteMarkdownCache((prev) => {
@@ -1028,7 +1038,7 @@ export function useAppController(options?: {
     return () => {
       cancelled = true;
     };
-  }, [galaxyViewActive, epubReader, librarySnapshot]);
+  }, [galaxyViewActive, epubReader, librarySnapshot, isWorkspaceVisible]);
 
   const galaxyChapterMarkdownByPath = useMemo(() => {
     if (

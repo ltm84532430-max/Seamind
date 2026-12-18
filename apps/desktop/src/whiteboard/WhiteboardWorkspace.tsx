@@ -1,3 +1,5 @@
+import { ViewportIndex } from '../performance/spatial/viewport-index';
+import { latestFrame } from '../performance/scheduler/interaction-scheduler';
 import {
   useCallback,
   useEffect,
@@ -2401,6 +2403,14 @@ export default function WhiteboardWorkspace({
     [clientToWorld, mutateDoc, penColor, penWidth, spacePressed, tool],
   );
 
+  const dragFrame = useMemo(
+    () =>
+      latestFrame<
+        (doc: WhiteboardDocument | null) => WhiteboardDocument | null
+      >((update) => setDoc(update)),
+    [],
+  );
+  useEffect(() => dragFrame.cancel, [dragFrame]);
   const handleViewportPointerMove = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       const g = gestureRef.current;
@@ -2409,7 +2419,7 @@ export default function WhiteboardWorkspace({
       if (g.kind === 'pan') {
         const dx = e.clientX - g.startClient.x;
         const dy = e.clientY - g.startClient.y;
-        setDoc((prev) =>
+        dragFrame.update((prev) =>
           prev
             ? {
                 ...prev,
@@ -2428,6 +2438,7 @@ export default function WhiteboardWorkspace({
 
       if (g.kind === 'drag-nodes') {
         if (e.buttons === 0) {
+          dragFrame.finish();
           gestureRef.current = null;
           setIsDraggingNode(false);
           return;
@@ -2441,7 +2452,7 @@ export default function WhiteboardWorkspace({
           e.currentTarget.setPointerCapture(e.pointerId);
         }
         if (!g.historyPushed) return;
-        setDoc((prev) =>
+        dragFrame.update((prev) =>
           prev
             ? {
                 ...prev,
@@ -2468,7 +2479,7 @@ export default function WhiteboardWorkspace({
           g.historyPushed = true;
           setIsDraggingNode(true);
         }
-        setDoc((prev) =>
+        dragFrame.update((prev) =>
           prev
             ? {
                 ...prev,
@@ -2670,13 +2681,14 @@ export default function WhiteboardWorkspace({
         );
       }
     },
-    [clientToWorld, pushHistorySnapshot],
+    [dragFrame, clientToWorld, pushHistorySnapshot],
   );
 
   const handleViewportPointerUp = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       const g = gestureRef.current;
       if (!g) return;
+      dragFrame.finish();
       gestureRef.current = null;
       setIsDraggingNode(false);
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -2914,6 +2926,7 @@ export default function WhiteboardWorkspace({
       }
     },
     [
+      dragFrame,
       clientToWorld,
       finalizeConnectionToNode,
       mutateDoc,
@@ -3544,33 +3557,82 @@ export default function WhiteboardWorkspace({
     [doc?.nodes, hiddenNodeIds],
   );
 
-  const renderedEdges = useMemo(() => {
-    if (!doc) return [];
-    return doc.edges
-      .map((edge) => {
-        const fromNode = nodeMap.get(edge.fromNode);
-        const toNode = nodeMap.get(edge.toNode);
-        if (
-          !fromNode ||
-          !toNode ||
-          hiddenNodeIds.has(fromNode.id) ||
-          hiddenNodeIds.has(toNode.id)
-        )
-          return null;
-        const fromPt = getNodeAnchorPoint(fromNode, edge.fromSide);
-        const toPt = getNodeAnchorPoint(toNode, edge.toSide);
-        const geom = computeEdgePath(
-          fromPt,
+  // Edge and node objects are immutable. Moving a node only invalidates
+  // geometry for its incident edges and discarded documents stay collectible.
+  const pathCache = useMemo(
+    () =>
+      new WeakMap<
+        WhiteboardEdge,
+        {
+          from: WhiteboardNode;
+          to: WhiteboardNode;
+          geometry: ReturnType<typeof computeEdgePath>;
+          bounds: { minX: number; minY: number; maxX: number; maxY: number };
+        }
+      >(),
+    [],
+  );
+  const edgeIndex = useMemo(() => {
+    const index = new ViewportIndex<
+      { edge: WhiteboardEdge } & ReturnType<typeof computeEdgePath>
+    >();
+    for (const edge of doc?.edges ?? []) {
+      const from = nodeMap.get(edge.fromNode),
+        to = nodeMap.get(edge.toNode);
+      if (
+        !from ||
+        !to ||
+        hiddenNodeIds.has(from.id) ||
+        hiddenNodeIds.has(to.id)
+      )
+        continue;
+      let cached = pathCache.get(edge);
+      if (!cached || cached.from !== from || cached.to !== to) {
+        const a = getNodeAnchorPoint(from, edge.fromSide),
+          b = getNodeAnchorPoint(to, edge.toSide);
+        const geometry = computeEdgePath(
+          a,
           edge.fromSide,
-          toPt,
+          b,
           edge.toSide,
           edge.style,
           edge.bends,
         );
-        return { edge, ...geom };
-      })
-      .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [doc?.edges, nodeMap, hiddenNodeIds]);
+        // Cubic control points extend at most 160 world units. Keep bent
+        // connectors whose two endpoints both lie outside the viewport.
+        const points = [a, b, ...(edge.bends ?? [])];
+        const xs = points.map((p) => p.x),
+          ys = points.map((p) => p.y);
+        const bounds = {
+          minX: Math.min(...xs) - 160,
+          minY: Math.min(...ys) - 160,
+          maxX: Math.max(...xs) + 160,
+          maxY: Math.max(...ys) + 160,
+        };
+        cached = { from, to, geometry, bounds };
+        pathCache.set(edge, cached);
+      }
+      index.insert(cached.bounds, { edge, ...cached.geometry });
+    }
+    return index;
+  }, [doc?.edges, nodeMap, hiddenNodeIds, pathCache]);
+  const nodeIndex = useMemo(() => {
+    const index = new ViewportIndex<WhiteboardNode>();
+    const order = new Map<string, number>();
+    sceneNodes.forEach((node, i) => {
+      order.set(node.id, i);
+      index.insert(
+        {
+          minX: node.x,
+          minY: node.y,
+          maxX: node.x + node.width,
+          maxY: node.y + node.height,
+        },
+        node,
+      );
+    });
+    return { index, order };
+  }, [sceneNodes]);
 
   const selectedEdge = useMemo(
     () => doc?.edges.find((e) => e.id === selectedEdgeId) ?? null,
@@ -3595,22 +3657,35 @@ export default function WhiteboardWorkspace({
     () => new Set(selectedNodeIds),
     [selectedNodeIds],
   );
-  const visibleNodes = useMemo(() => {
-    if (!doc || !viewportSize.width || !viewportSize.height) return sceneNodes;
-    const margin = 160 / doc.viewport.zoom;
-    const view = {
-      x: -doc.viewport.x / doc.viewport.zoom - margin,
-      y: -doc.viewport.y / doc.viewport.zoom - margin,
-      width: viewportSize.width / doc.viewport.zoom + 2 * margin,
-      height: viewportSize.height / doc.viewport.zoom + 2 * margin,
+  const windowBounds = useMemo(() => {
+    if (!viewportSize.width || !viewportSize.height)
+      return {
+        minX: -Infinity,
+        minY: -Infinity,
+        maxX: Infinity,
+        maxY: Infinity,
+      };
+    return {
+      minX: (-vp.x - 160) / vp.zoom,
+      minY: (-vp.y - 160) / vp.zoom,
+      maxX: (viewportSize.width - vp.x + 160) / vp.zoom,
+      maxY: (viewportSize.height - vp.y + 160) / vp.zoom,
     };
-    return sceneNodes.filter(
-      (node) =>
-        selectedSet.has(node.id) ||
-        autoFocusNodeId === node.id ||
-        rectIntersects(view, node),
+  }, [viewportSize, vp.x, vp.y, vp.zoom]);
+  const renderedEdges = useMemo(
+    () => edgeIndex.query(windowBounds),
+    [edgeIndex, windowBounds],
+  );
+  const visibleNodes = useMemo(() => {
+    const { index, order } = nodeIndex;
+    const visible = new Set(index.query(windowBounds));
+    for (const id of [...selectedSet, autoFocusNodeId]) {
+      if (id && order.has(id)) visible.add(nodeMap.get(id)!);
+    }
+    return Array.from(visible).sort(
+      (a, b) => order.get(a.id)! - order.get(b.id)!,
     );
-  }, [sceneNodes, doc?.viewport, viewportSize, selectedSet, autoFocusNodeId]);
+  }, [nodeIndex, nodeMap, windowBounds, selectedSet, autoFocusNodeId]);
   const effectiveTool: WhiteboardTool = spacePressed ? 'pan' : tool;
   const gridSpacing =
     24 * vp.zoom * Math.pow(2, Math.ceil(Math.log2(18 / (24 * vp.zoom))));

@@ -1,3 +1,4 @@
+import { useGraphWarmup } from '../performance/workers/use-graph-warmup';
 import { frames } from '../performance/scheduler/frame-scheduler';
 import {
   useCallback,
@@ -328,6 +329,8 @@ export default function LearningPathStarMapView({
   );
 
   const rafRef = useRef<number | null>(null);
+  const { begin, stop } = useGraphWarmup();
+  const revision = useRef(0);
   const startSimulationLoop = useCallback(() => {
     if (rafRef.current !== null) return;
     const tick = () => {
@@ -336,6 +339,24 @@ export default function LearningPathStarMapView({
         rafRef.current = null;
         return;
       }
+      const version = revision.current;
+      const config = physicsConfigRef.current;
+      const visible = visibleIdsRef.current;
+      if (
+        begin({ kind: 'path', state, config, visible, steps: 10 }, (result) => {
+          if (
+            result &&
+            physicsRef.current === state &&
+            version === revision.current &&
+            config === physicsConfigRef.current &&
+            visible === visibleIdsRef.current
+          ) {
+            physicsRef.current = result as typeof state;
+          }
+          rafRef.current = frames.request(embedded ? 'lab' : 'player', tick);
+        })
+      )
+        return;
       const keepRunning = stepPathStarPhysics(
         state,
         physicsConfigRef.current,
@@ -349,31 +370,26 @@ export default function LearningPathStarMapView({
       }
     };
     rafRef.current = frames.request(embedded ? 'lab' : 'player', tick);
-  }, [embedded, syncPositionsFromPhysics]);
+  }, [begin, embedded, syncPositionsFromPhysics]);
 
   useEffect(() => {
     const state = createPathStarPhysicsState(starGraph);
-    for (let i = 0; i < 10; i++) {
-      stepPathStarPhysics(
-        state,
-        physicsConfigRef.current,
-        visibleIdsRef.current,
-      );
-    }
     physicsRef.current = state;
     syncPositionsFromPhysics(state);
     startSimulationLoop();
 
     return () => {
+      stop();
       if (rafRef.current !== null) {
         frames.cancel(rafRef.current);
         rafRef.current = null;
       }
     };
-  }, [starGraph, startSimulationLoop, syncPositionsFromPhysics]);
+  }, [stop, starGraph, startSimulationLoop, syncPositionsFromPhysics]);
 
   const reheatSimulation = useCallback(
     (alpha = 0.45) => {
+      revision.current++;
       const state = physicsRef.current;
       if (!state) return;
       state.alpha = Math.max(state.alpha, alpha);
@@ -640,13 +656,6 @@ export default function LearningPathStarMapView({
 
   const handleResetView = () => {
     const state = createPathStarPhysicsState(starGraph);
-    for (let i = 0; i < 10; i++) {
-      stepPathStarPhysics(
-        state,
-        physicsConfigRef.current,
-        visibleIdsRef.current,
-      );
-    }
     physicsRef.current = state;
     syncPositionsFromPhysics(state);
     startSimulationLoop();

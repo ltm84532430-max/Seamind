@@ -1,3 +1,4 @@
+import { useVirtualWindow } from '../performance/virtual/use-virtual-window';
 import { FrameBatch } from '../performance/scheduler/interaction-scheduler';
 import { agentToolDefinitionsFor } from '../agent/tools/registry';
 import { createDevelopmentEvidence } from '../development/development-evidence';
@@ -309,6 +310,13 @@ export const TerminalAgentView = forwardRef<
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollHostRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
+  const turnWindow = useVirtualWindow(
+    turns,
+    scrollHostRef,
+    320,
+    20,
+    stickToBottomRef,
+  );
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
   const apiHistoryRef = useRef(apiHistory);
@@ -2254,8 +2262,15 @@ export const TerminalAgentView = forwardRef<
                     onOpenCommandPalette={onOpenCommandPalette}
                   />
                 ) : (
-                  <div className="ag-turn-list" role="log" aria-live="polite">
-                    {turns.map((turn, idx) => {
+                  <div
+                    ref={turnWindow.ref}
+                    style={turnWindow.style}
+                    className="ag-turn-list"
+                    role="log"
+                    aria-live="polite"
+                  >
+                    {turnWindow.rows.map((turn, offset) => {
+                      const idx = turnWindow.start + offset;
                       const defaultExpanded =
                         turn.status === 'running' || turn.status === 'failed';
                       const traceExpanded =

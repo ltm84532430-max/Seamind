@@ -582,10 +582,25 @@
   :is(
     .ebook-book-card,
     .wb-node,
-    .feed-article-row,
+    .feed-article-card,
     .book-galaxy-stat-pill,
     .ag-turn
   ) {
   box-shadow: none !important;
   transition: none !important;
+}
+
+/* Keep native find, drag targets and keyboard traversal in tree/grid views. */
+:where(
+    .knowledge-note-row,
+    .outline-row,
+    .task-row,
+    .lit-card,
+    .ebook-book-card
+  ):not(:focus-within):not(:hover) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 42px;
+}
+:where(.lit-card, .ebook-book-card):not(:focus-within):not(:hover) {
+  contain-intrinsic-block-size: auto 196px;
 }
