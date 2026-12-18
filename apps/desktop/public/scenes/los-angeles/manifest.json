@@ -1,0 +1,1044 @@
+{
+  "assets": {
+    "bank": [
+      "landmarks/bank-silhouette.glb",
+      "landmarks/bank-structure.glb",
+      "landmarks/bank-detail.glb"
+    ],
+    "cables": [
+      "bridge/cables-silhouette.glb",
+      "bridge/cables-structure.glb",
+      "bridge/cables-detail.glb"
+    ],
+    "deck": [
+      "bridge/deck-silhouette.glb",
+      "bridge/deck-structure.glb",
+      "bridge/deck-detail.glb"
+    ],
+    "foundation": [
+      "bridge/foundation-silhouette.glb",
+      "bridge/foundation-structure.glb",
+      "bridge/foundation-detail.glb"
+    ],
+    "library": [
+      "landmarks/library-silhouette.glb",
+      "landmarks/library-structure.glb",
+      "landmarks/library-detail.glb"
+    ],
+    "lighting": [
+      "bridge/lighting-silhouette.glb",
+      "bridge/lighting-structure.glb",
+      "bridge/lighting-detail.glb"
+    ],
+    "meridian": [
+      "landmarks/meridian-silhouette.glb",
+      "landmarks/meridian-structure.glb",
+      "landmarks/meridian-detail.glb"
+    ],
+    "pacific": [
+      "landmarks/pacific-silhouette.glb",
+      "landmarks/pacific-structure.glb",
+      "landmarks/pacific-detail.glb"
+    ],
+    "tower": [
+      "bridge/tower-silhouette.glb",
+      "bridge/tower-structure.glb",
+      "bridge/tower-detail.glb"
+    ],
+    "wilshire": [
+      "landmarks/wilshire-silhouette.glb",
+      "landmarks/wilshire-structure.glb",
+      "landmarks/wilshire-detail.glb"
+    ]
+  },
+  "districts": [
+    {
+      "count": 114,
+      "file": "districts/-4_0.json",
+      "x": -2048,
+      "z": 0
+    },
+    {
+      "count": 114,
+      "file": "districts/-4_1.json",
+      "x": -2048,
+      "z": 512
+    },
+    {
+      "count": 124,
+      "file": "districts/-4_2.json",
+      "x": -2048,
+      "z": 1024
+    },
+    {
+      "count": 124,
+      "file": "districts/-4_3.json",
+      "x": -2048,
+      "z": 1536
+    },
+    {
+      "count": 129,
+      "file": "districts/-4_4.json",
+      "x": -2048,
+      "z": 2048
+    },
+    {
+      "count": 139,
+      "file": "districts/-3_0.json",
+      "x": -1536,
+      "z": 0
+    },
+    {
+      "count": 119,
+      "file": "districts/-3_1.json",
+      "x": -1536,
+      "z": 512
+    },
+    {
+      "count": 134,
+      "file": "districts/-3_2.json",
+      "x": -1536,
+      "z": 1024
+    },
+    {
+      "count": 119,
+      "file": "districts/-3_3.json",
+      "x": -1536,
+      "z": 1536
+    },
+    {
+      "count": 129,
+      "file": "districts/-3_4.json",
+      "x": -1536,
+      "z": 2048
+    },
+    {
+      "count": 104,
+      "file": "districts/-2_0.json",
+      "x": -1024,
+      "z": 0
+    },
+    {
+      "count": 93,
+      "file": "districts/-2_1.json",
+      "x": -1024,
+      "z": 512
+    },
+    {
+      "count": 126,
+      "file": "districts/-2_2.json",
+      "x": -1024,
+      "z": 1024
+    },
+    {
+      "count": 134,
+      "file": "districts/-2_3.json",
+      "x": -1024,
+      "z": 1536
+    },
+    {
+      "count": 114,
+      "file": "districts/-2_4.json",
+      "x": -1024,
+      "z": 2048
+    },
+    {
+      "count": 60,
+      "file": "districts/-1_0.json",
+      "x": -512,
+      "z": 0
+    },
+    {
+      "count": 32,
+      "file": "districts/-1_1.json",
+      "x": -512,
+      "z": 512
+    },
+    {
+      "count": 108,
+      "file": "districts/-1_2.json",
+      "x": -512,
+      "z": 1024
+    },
+    {
+      "count": 119,
+      "file": "districts/-1_3.json",
+      "x": -512,
+      "z": 1536
+    },
+    {
+      "count": 119,
+      "file": "districts/-1_4.json",
+      "x": -512,
+      "z": 2048
+    },
+    {
+      "count": 46,
+      "file": "districts/0_0.json",
+      "x": 0,
+      "z": 0
+    },
+    {
+      "count": 42,
+      "file": "districts/0_1.json",
+      "x": 0,
+      "z": 512
+    },
+    {
+      "count": 116,
+      "file": "districts/0_2.json",
+      "x": 0,
+      "z": 1024
+    },
+    {
+      "count": 134,
+      "file": "districts/0_3.json",
+      "x": 0,
+      "z": 1536
+    },
+    {
+      "count": 114,
+      "file": "districts/0_4.json",
+      "x": 0,
+      "z": 2048
+    },
+    {
+      "count": 113,
+      "file": "districts/1_0.json",
+      "x": 512,
+      "z": 0
+    },
+    {
+      "count": 101,
+      "file": "districts/1_1.json",
+      "x": 512,
+      "z": 512
+    },
+    {
+      "count": 121,
+      "file": "districts/1_2.json",
+      "x": 512,
+      "z": 1024
+    },
+    {
+      "count": 119,
+      "file": "districts/1_3.json",
+      "x": 512,
+      "z": 1536
+    },
+    {
+      "count": 114,
+      "file": "districts/1_4.json",
+      "x": 512,
+      "z": 2048
+    },
+    {
+      "count": 134,
+      "file": "districts/2_0.json",
+      "x": 1024,
+      "z": 0
+    },
+    {
+      "count": 124,
+      "file": "districts/2_1.json",
+      "x": 1024,
+      "z": 512
+    },
+    {
+      "count": 124,
+      "file": "districts/2_2.json",
+      "x": 1024,
+      "z": 1024
+    },
+    {
+      "count": 119,
+      "file": "districts/2_3.json",
+      "x": 1024,
+      "z": 1536
+    },
+    {
+      "count": 119,
+      "file": "districts/2_4.json",
+      "x": 1024,
+      "z": 2048
+    },
+    {
+      "count": 124,
+      "file": "districts/3_0.json",
+      "x": 1536,
+      "z": 0
+    },
+    {
+      "count": 124,
+      "file": "districts/3_1.json",
+      "x": 1536,
+      "z": 512
+    },
+    {
+      "count": 104,
+      "file": "districts/3_2.json",
+      "x": 1536,
+      "z": 1024
+    },
+    {
+      "count": 119,
+      "file": "districts/3_3.json",
+      "x": 1536,
+      "z": 1536
+    },
+    {
+      "count": 119,
+      "file": "districts/3_4.json",
+      "x": 1536,
+      "z": 2048
+    }
+  ],
+  "files": {
+    "NOTICE.txt": {
+      "bytes": 386,
+      "sha256": "9f47e890758ba2d0d88f5c38580e60b0765617ccb7c3f5d3ce3e1a044d38087e"
+    },
+    "bridge/cables-detail.glb": {
+      "bytes": 191912,
+      "sha256": "e57796a409c1607a19851389e213317c59030f74c0d73ed13cf00ced010b6b91"
+    },
+    "bridge/cables-silhouette.glb": {
+      "bytes": 138636,
+      "sha256": "e88cf39bbe7de1dcfb2f2e0c40de8118a400fd754ba3c015d4c637ee2b09cc5a"
+    },
+    "bridge/cables-structure.glb": {
+      "bytes": 169312,
+      "sha256": "ba60d8ef9317e811c208d81a555c7dda682798d45757b21b9a4f506aee7d8e6d"
+    },
+    "bridge/deck-detail.glb": {
+      "bytes": 277672,
+      "sha256": "2b2e67b275f00754109a4ecf517ea4fd888632052b93e58d2e5747b00dc58687"
+    },
+    "bridge/deck-silhouette.glb": {
+      "bytes": 3304,
+      "sha256": "6a1cc604c5c7122067d033b26f884325487b9e2881575480b27887b3a3b23735"
+    },
+    "bridge/deck-structure.glb": {
+      "bytes": 145436,
+      "sha256": "46bd5ea703f7094b5505d010bac4bd8348d305e252ef9f310e5271f3c78431a7"
+    },
+    "bridge/foundation-detail.glb": {
+      "bytes": 14372,
+      "sha256": "701541c8cd22abbc25edaa155346eedcbee5ce39b22094bcc48d79100622b5ba"
+    },
+    "bridge/foundation-silhouette.glb": {
+      "bytes": 6768,
+      "sha256": "f7ab96c54a03ba6db43a3ff028729c4d5a39c69211601198dacdb81f8dd797c3"
+    },
+    "bridge/foundation-structure.glb": {
+      "bytes": 9036,
+      "sha256": "8762b3d57017ea309b61ac675b579f04d085dcd6529422df6d84d541c0d852d7"
+    },
+    "bridge/lighting-detail.glb": {
+      "bytes": 87956,
+      "sha256": "06bf66197d6d1de1ab777118a5bcad37525f3126b3c416d916e0ecbcdbc3c6c1"
+    },
+    "bridge/lighting-silhouette.glb": {
+      "bytes": 22344,
+      "sha256": "eed0d92b8fb53d772976b024964f8998ae119eb1c315d0deafc8121a77b7a03d"
+    },
+    "bridge/lighting-structure.glb": {
+      "bytes": 38720,
+      "sha256": "cc1bbd48fcc125791411158191c20aede8b51091e841a27bd9aacb420775391a"
+    },
+    "bridge/tower-detail.glb": {
+      "bytes": 67652,
+      "sha256": "5b3a627e78152c7ce0fb919de5c5272cd698b56454f27c9d0df19f2be3637dfd"
+    },
+    "bridge/tower-silhouette.glb": {
+      "bytes": 12536,
+      "sha256": "9347abd5b2ff25064aea804b36daec4e46de9c85a4c311082a54ccf6dd49ff17"
+    },
+    "bridge/tower-structure.glb": {
+      "bytes": 19196,
+      "sha256": "8fa287c46a70ff2032656821217e6f8831c736fc19110fb4122977c48451989b"
+    },
+    "districts/-1_0.json": {
+      "bytes": 1627,
+      "sha256": "b8484ad7288f7d1e279f105afa80437433cdcc834694d9f77a72f509b2a85e56"
+    },
+    "districts/-1_1.json": {
+      "bytes": 887,
+      "sha256": "6e66914b89569ac85ed92b4fff07650531ed0c8ad09352e45267cb96e92a5916"
+    },
+    "districts/-1_2.json": {
+      "bytes": 3073,
+      "sha256": "671423cccdd4222d3d8cf719a71856119b0214c2459a80a6f818f61f78fd02b9"
+    },
+    "districts/-1_3.json": {
+      "bytes": 3401,
+      "sha256": "f2416ab747ea4271718ad2d68f6c9d834b67d77d70d1da8a2f8df96fcc8119ba"
+    },
+    "districts/-1_4.json": {
+      "bytes": 3386,
+      "sha256": "d7d33d8f406584ff31539e5dcaf19e2033b2faaedee9d5561957dc2cc84d2776"
+    },
+    "districts/-2_0.json": {
+      "bytes": 2863,
+      "sha256": "57d4c4860e5b782f5e03aaf18a03e465eb3c94e2afb593abfc8943489c28a8ca"
+    },
+    "districts/-2_1.json": {
+      "bytes": 2578,
+      "sha256": "1e3b596a056165256bd059521c44955cb26549f9b2cc1b2fc3bda1b11f30d47f"
+    },
+    "districts/-2_2.json": {
+      "bytes": 3613,
+      "sha256": "b885b3f6dc0ea4d63d326a8ef84f71c66b34218e735bde042a67c1bb46e8fb02"
+    },
+    "districts/-2_3.json": {
+      "bytes": 3842,
+      "sha256": "198e89d00c84e4303ddc9ae1d15a92a35afe323dadde43f69d705e64c19019a7"
+    },
+    "districts/-2_4.json": {
+      "bytes": 3272,
+      "sha256": "ebf364fc80ea467cf772e6a97c7d885c63cff2e6e8398101e46f5cb1236ce971"
+    },
+    "districts/-3_0.json": {
+      "bytes": 3953,
+      "sha256": "c66771254373cb7479fc764fc54abc71f766f1fe91ea82f853064e2078a0175c"
+    },
+    "districts/-3_1.json": {
+      "bytes": 3415,
+      "sha256": "2db506cd2b935d6f84a18d37c2f0a987c24fc4c9833b4281bee73db1803e6a28"
+    },
+    "districts/-3_2.json": {
+      "bytes": 3987,
+      "sha256": "2bc8832bbbd801e24f35035bf9b7ccdf52a02698ff9efb7f17c310e084502ed2"
+    },
+    "districts/-3_3.json": {
+      "bytes": 3538,
+      "sha256": "9309bbddd623b464253a070cad50074ed1eacea0e7b73bfc3a48820b3f704e53"
+    },
+    "districts/-3_4.json": {
+      "bytes": 3835,
+      "sha256": "24ac0ec27c80b95f9bc13fbf8c921675b5f1f1cfde255fac0c90c9542c4bb21c"
+    },
+    "districts/-4_0.json": {
+      "bytes": 3260,
+      "sha256": "0ebc02da0e0a7f9ca7c974a48995177b4d4b22818f61b22002f1413f49f38c76"
+    },
+    "districts/-4_1.json": {
+      "bytes": 3274,
+      "sha256": "d562fbd8207f00af2291e76b65f0e97a13d07200a8300de61b796a711ddf8d68"
+    },
+    "districts/-4_2.json": {
+      "bytes": 3686,
+      "sha256": "ec1f944eb335e93ab8299eca910b5f83b6691d0579af8d5329329db6eeb4115e"
+    },
+    "districts/-4_3.json": {
+      "bytes": 3683,
+      "sha256": "1a0be5ae0211637e4c5dfc94316da335cdcc3daad4591f2626b3954781a33fd1"
+    },
+    "districts/-4_4.json": {
+      "bytes": 3840,
+      "sha256": "6e06c1540add529968906d64a158b3e485f2f2290cc32b06d4ad0829cff89b98"
+    },
+    "districts/0_0.json": {
+      "bytes": 1195,
+      "sha256": "0d5c2240738d4926ee1806250e09c4cff3394bbf5eca4e06cf569993aa80da78"
+    },
+    "districts/0_1.json": {
+      "bytes": 1124,
+      "sha256": "b07db612f994b0e2e11b511a5bca41a189b48a06f5d55f900b74e255e4002935"
+    },
+    "districts/0_2.json": {
+      "bytes": 3189,
+      "sha256": "a8528906d243e0744fcb3f4109810b79aca58f719e905d8fd0b659f9f6c6a10e"
+    },
+    "districts/0_3.json": {
+      "bytes": 3657,
+      "sha256": "1e0f1943e437c2c914eb2898e5c2d495c86392b8c8ba6eec7986e9f4e3f2910f"
+    },
+    "districts/0_4.json": {
+      "bytes": 3138,
+      "sha256": "affedd62c70db56accab6b2aa17bfe781342b2def28ab9f9ff3f0971ce41756f"
+    },
+    "districts/1_0.json": {
+      "bytes": 2996,
+      "sha256": "2e35654e7c146baa246e3ee37119b38ac5d0b11b039c38263492076538c17147"
+    },
+    "districts/1_1.json": {
+      "bytes": 2706,
+      "sha256": "7a283309e2f6060c228b4e508ecc99f358d4aa43526dda0494006c11370d843c"
+    },
+    "districts/1_2.json": {
+      "bytes": 3356,
+      "sha256": "54fdcbbc773d97bb154530a18b9b6b8a4ab037f942109b34cc35eb2b8f466a48"
+    },
+    "districts/1_3.json": {
+      "bytes": 3296,
+      "sha256": "925418de62ad7101c508a95b5521381028f5cd10e21ec939d846f0d221dbb32b"
+    },
+    "districts/1_4.json": {
+      "bytes": 3156,
+      "sha256": "20f19114b5663eab44814c7e56e713533ac66140b18aabce8e7357fb2ec3b16f"
+    },
+    "districts/2_0.json": {
+      "bytes": 3676,
+      "sha256": "2c74eb27969637f5bff13f4fe61bba31ada841c3cd3cce68abdfe448433c296c"
+    },
+    "districts/2_1.json": {
+      "bytes": 3440,
+      "sha256": "3c1a4500449f59963ac56b8164feabe1eeebf9270cdc25f962fe12023715d176"
+    },
+    "districts/2_2.json": {
+      "bytes": 3557,
+      "sha256": "03b0151ab045304fae07a433ee04cbc29dd50dda0af85ef5aaede237ff1ab3bf"
+    },
+    "districts/2_3.json": {
+      "bytes": 3410,
+      "sha256": "e08a93b220f874f4fa2af2f6050ac1462f4d0ffc0650ef0beaed52a37bdc9fd5"
+    },
+    "districts/2_4.json": {
+      "bytes": 3423,
+      "sha256": "122f363299afa7d8e3c78ae7568ccc3a78d184a37ed49e1c4501c09ca0ea6c5f"
+    },
+    "districts/3_0.json": {
+      "bytes": 3400,
+      "sha256": "a0ab42255a54656824f09c1b30969769d1a93c006ab6589067c9949097bde890"
+    },
+    "districts/3_1.json": {
+      "bytes": 3434,
+      "sha256": "cc840634c1dc9043d0b1452125511d2a5e9d9de61ff613cc16354b5829888a9b"
+    },
+    "districts/3_2.json": {
+      "bytes": 2987,
+      "sha256": "92f4ccb2010ef555316427c6c92b5d27f9b960940ce86ba84bec64e4c2ea7f8a"
+    },
+    "districts/3_3.json": {
+      "bytes": 3417,
+      "sha256": "6ab0521a759de421437a21c4f1101a9a472cdefc1c150d3be171a6ba6748e0c1"
+    },
+    "districts/3_4.json": {
+      "bytes": 3419,
+      "sha256": "5ea50bcc00098eaf5d4d7c34456270b63c8f69a7021723c5cb4d9c05c3f6d389"
+    },
+    "landmarks/bank-detail.glb": {
+      "bytes": 40432,
+      "sha256": "f4a82aa0f1e0a858a7b37c2e6600108a2bdfa330a6c0efec61b0dab49c7121c0"
+    },
+    "landmarks/bank-silhouette.glb": {
+      "bytes": 4880,
+      "sha256": "0d83324722364c85fe28f2f26114ecb08322f33a1d8caff181fbf6a0d014ae12"
+    },
+    "landmarks/bank-structure.glb": {
+      "bytes": 21796,
+      "sha256": "1c3af7c9a3a270ceaa4e52665787f240e4bf6f248af460c6365e6ac8d23fda66"
+    },
+    "landmarks/library-detail.glb": {
+      "bytes": 43512,
+      "sha256": "20e71f0deac9edc5655c39ddd3c45f254159468682085baf94ad9ae9ac75aa50"
+    },
+    "landmarks/library-silhouette.glb": {
+      "bytes": 10000,
+      "sha256": "45626fb4169e2f3a001e090d7e35ca811fc653ae3eb27fdc4b451611e4a3aba5"
+    },
+    "landmarks/library-structure.glb": {
+      "bytes": 27496,
+      "sha256": "043216d758c14a09f7549d03fe17fbca0a82becff161fad625909266b721f421"
+    },
+    "landmarks/meridian-detail.glb": {
+      "bytes": 33944,
+      "sha256": "0eb0ac69b12bc3c5fa4bce18d679679ee434beaa4a8e792ec4f73a37d0c30d93"
+    },
+    "landmarks/meridian-silhouette.glb": {
+      "bytes": 5436,
+      "sha256": "3c52acc21ee321b511cc53249a7f1fc42115f07f4520f14a568ad5c06d8a326f"
+    },
+    "landmarks/meridian-structure.glb": {
+      "bytes": 17400,
+      "sha256": "982cee8e42e2f25494658a4980bd4183c2b66821b6054cf53271d575c6d34854"
+    },
+    "landmarks/pacific-detail.glb": {
+      "bytes": 30152,
+      "sha256": "f173c433e01be2c819ebf394a7cc57b7eeee6a4489a0d262f879f3c0ddf49e5c"
+    },
+    "landmarks/pacific-silhouette.glb": {
+      "bytes": 5412,
+      "sha256": "71f2021ef20a88329751a18b0e442f380a8b0a8dc1ce9a6c28114c69fd5b2769"
+    },
+    "landmarks/pacific-structure.glb": {
+      "bytes": 15732,
+      "sha256": "ea398247c934e91382496628f281b73df96db698cd5810ea60c065638b222c0f"
+    },
+    "landmarks/wilshire-detail.glb": {
+      "bytes": 38596,
+      "sha256": "1eda2d182854ecd46f13844cf85c6386c3adf157197ff0d93481ae2886ae739f"
+    },
+    "landmarks/wilshire-silhouette.glb": {
+      "bytes": 15500,
+      "sha256": "8ceddc40673f4c849c1b25ce10df4ec2537c1f43c94b3563c1b31229f853c464"
+    },
+    "landmarks/wilshire-structure.glb": {
+      "bytes": 22720,
+      "sha256": "d12316ae7a3239f2e6d01e451e863d23f4dc0de39af2364383bd8a8db4ba2587"
+    },
+    "marine/buoy-detail.glb": {
+      "bytes": 8168,
+      "sha256": "6ead64f5187172e3cce5dd0f3e5f73f370bdebcaf61a9c058f8acc1243c8a6a3"
+    },
+    "marine/buoy-silhouette.glb": {
+      "bytes": 6132,
+      "sha256": "f96a8142bef085be12f057f0d6860591665507073d60ffebba3c5ed2fc8f06d7"
+    },
+    "marine/buoy-structure.glb": {
+      "bytes": 7676,
+      "sha256": "284d63ca54871daebe5e8d3566c95084aad120bc051e03f9e073719df4c42081"
+    },
+    "marine/cargo-detail.glb": {
+      "bytes": 25308,
+      "sha256": "65e5f61d30c6bc8860df7cfc57be4cb57f135f3193f80340219376525aacac36"
+    },
+    "marine/cargo-silhouette.glb": {
+      "bytes": 8720,
+      "sha256": "5ed8f1767fe93318ea678ac37624ef26e64f70e3f251e928f4bc43598c6ce56c"
+    },
+    "marine/cargo-structure.glb": {
+      "bytes": 25308,
+      "sha256": "65e5f61d30c6bc8860df7cfc57be4cb57f135f3193f80340219376525aacac36"
+    },
+    "marine/launch-detail.glb": {
+      "bytes": 31636,
+      "sha256": "c88e2b467fbd3db7561722aff73fefce53234a129cc877d36054ab5f4529d4d5"
+    },
+    "marine/launch-silhouette.glb": {
+      "bytes": 8316,
+      "sha256": "e1787f822b4fd0cc640e49f09304eec6e455f3fa08b4a62fbba71faaf86b2ce9"
+    },
+    "marine/launch-structure.glb": {
+      "bytes": 23808,
+      "sha256": "fbcf613ea0a32f54377d95fc58c735cd728e02df879e6fbe1aeae0e70014aef6"
+    },
+    "marine/pontoon-detail.glb": {
+      "bytes": 12104,
+      "sha256": "690acc8e53813470fbf54f5a458850ae8d5ff4225f90ed7a051d70b2061e669b"
+    },
+    "marine/pontoon-silhouette.glb": {
+      "bytes": 2084,
+      "sha256": "77b0ca76da8437de9208b667491b59065a5467d261640e685d34c58e0ae6c520"
+    },
+    "marine/pontoon-structure.glb": {
+      "bytes": 11616,
+      "sha256": "3fbfc1af37d16b4f9f8a3af65d33c38496ead38ae19f880f9bd17a2d8060d36b"
+    },
+    "marine/tug-detail.glb": {
+      "bytes": 26040,
+      "sha256": "e975752138ff6eb29f363d9faf7ee5c2c187143636f1c07e9c9e3bf534025a3f"
+    },
+    "marine/tug-silhouette.glb": {
+      "bytes": 9416,
+      "sha256": "0470edd73a8b89047fb3526fc33dab9effefb89f5d98285c9d644da1d39ae2a5"
+    },
+    "marine/tug-structure.glb": {
+      "bytes": 26040,
+      "sha256": "e975752138ff6eb29f363d9faf7ee5c2c187143636f1c07e9c9e3bf534025a3f"
+    },
+    "marine/yacht-detail.glb": {
+      "bytes": 20396,
+      "sha256": "602e8a780f4e41c6bbf861b1558a6662712ce46c17a80ff1020a5b264567be16"
+    },
+    "marine/yacht-silhouette.glb": {
+      "bytes": 8800,
+      "sha256": "bcb49dd3b97be08bed9724f34d48696cecd01fe69fa11c4cf53513613b1dc7ea"
+    },
+    "marine/yacht-structure.glb": {
+      "bytes": 20396,
+      "sha256": "602e8a780f4e41c6bbf861b1558a6662712ce46c17a80ff1020a5b264567be16"
+    },
+    "previews/overview.webp": {
+      "bytes": 347298,
+      "sha256": "c35230d8179743e00af1b9c106c850492055553d16453687bbe7e6d8c8edd05c"
+    },
+    "traffic/sedan-detail.glb": {
+      "bytes": 9324,
+      "sha256": "62b7078539df1b57f964465124ef09f9d9766958f24612a6c1dd076513d4d0a9"
+    },
+    "traffic/sedan-silhouette.glb": {
+      "bytes": 2956,
+      "sha256": "6830216c9a6100f17a00f65dd3df63c69f4545a86b28735fe30700cdbc71a9c9"
+    },
+    "traffic/sedan-structure.glb": {
+      "bytes": 7164,
+      "sha256": "7e9c5ac1ea1537b69030e269d44601e1876ec83062ee76be77ddf505aaeaa4d2"
+    },
+    "traffic/signal-detail.glb": {
+      "bytes": 4392,
+      "sha256": "72039c976c0562c46f279225aad33a5129be0a5cc848e2dc1291b36f67aeef14"
+    },
+    "traffic/signal-silhouette.glb": {
+      "bytes": 2024,
+      "sha256": "e1b9e6e4e458071017da1534a19ff02ba6af738ccb8e071b8de2733677496ab2"
+    },
+    "traffic/signal-structure.glb": {
+      "bytes": 2868,
+      "sha256": "e12cef178f5722f03ad224e025c13cd94dbd3523b895408b6a1c5b43f258f3b2"
+    },
+    "traffic/suv-detail.glb": {
+      "bytes": 9308,
+      "sha256": "ba1c1a44201a260c3f5cbed0843186073f4147a25dbdaddc2e85aed6e758b618"
+    },
+    "traffic/suv-silhouette.glb": {
+      "bytes": 2952,
+      "sha256": "2deba6036376a54d0b953d01be32f3dd44b2e0c26849a7b59daae56cb8876b0c"
+    },
+    "traffic/suv-structure.glb": {
+      "bytes": 7156,
+      "sha256": "46e979a5bcdb5f2ca6807beac8c1824f2b439c129483fa21bcfffc66d4e1c5a9"
+    },
+    "traffic/taxi-detail.glb": {
+      "bytes": 10012,
+      "sha256": "9286f61dc31b8126bffacf4422acd3c48bf344586d0b38fd4a5fbeb4dc0f5d77"
+    },
+    "traffic/taxi-silhouette.glb": {
+      "bytes": 2956,
+      "sha256": "3335f01c40b5397eb29ab9a49cf97bfa43c3e0debe9d9abe816c63510157c2f8"
+    },
+    "traffic/taxi-structure.glb": {
+      "bytes": 7840,
+      "sha256": "fa525df9df7a74733b1fb0c1b7883d95440e5b820ae29b18964b62b2fa5a685a"
+    },
+    "traffic/truck-detail.glb": {
+      "bytes": 9396,
+      "sha256": "c850ee3a2b604e26152d2b75ba4f9d2889c72a41437505c3db1c8bcde55d129d"
+    },
+    "traffic/truck-silhouette.glb": {
+      "bytes": 3168,
+      "sha256": "03a10cfd9a01af6830ef55132da902354422c97fe2c24618012feb7996e1cb5b"
+    },
+    "traffic/truck-structure.glb": {
+      "bytes": 7332,
+      "sha256": "ae5e947c340b74aac86347b104540d7d4c38020cd3aa217310ba1285740735ea"
+    }
+  },
+  "props": {
+    "buoy": [
+      "marine/buoy-silhouette.glb",
+      "marine/buoy-structure.glb",
+      "marine/buoy-detail.glb"
+    ],
+    "cargo": [
+      "marine/cargo-silhouette.glb",
+      "marine/cargo-structure.glb",
+      "marine/cargo-detail.glb"
+    ],
+    "launch": [
+      "marine/launch-silhouette.glb",
+      "marine/launch-structure.glb",
+      "marine/launch-detail.glb"
+    ],
+    "pontoon": [
+      "marine/pontoon-silhouette.glb",
+      "marine/pontoon-structure.glb",
+      "marine/pontoon-detail.glb"
+    ],
+    "sedan": [
+      "traffic/sedan-silhouette.glb",
+      "traffic/sedan-structure.glb",
+      "traffic/sedan-detail.glb"
+    ],
+    "signal": [
+      "traffic/signal-silhouette.glb",
+      "traffic/signal-structure.glb",
+      "traffic/signal-detail.glb"
+    ],
+    "suv": [
+      "traffic/suv-silhouette.glb",
+      "traffic/suv-structure.glb",
+      "traffic/suv-detail.glb"
+    ],
+    "taxi": [
+      "traffic/taxi-silhouette.glb",
+      "traffic/taxi-structure.glb",
+      "traffic/taxi-detail.glb"
+    ],
+    "truck": [
+      "traffic/truck-silhouette.glb",
+      "traffic/truck-structure.glb",
+      "traffic/truck-detail.glb"
+    ],
+    "tug": [
+      "marine/tug-silhouette.glb",
+      "marine/tug-structure.glb",
+      "marine/tug-detail.glb"
+    ],
+    "yacht": [
+      "marine/yacht-silhouette.glb",
+      "marine/yacht-structure.glb",
+      "marine/yacht-detail.glb"
+    ]
+  },
+  "version": 1,
+  "world": {
+    "axes": "east, up, south",
+    "blockSize": 128,
+    "bridge": {
+      "deck": 66,
+      "end": 1620,
+      "origin": [
+        0,
+        0,
+        -985
+      ],
+      "span": 960,
+      "tower": 256,
+      "yaw": 0.19
+    },
+    "districtSize": 512,
+    "film": {
+      "bloom": 0.051,
+      "grain": 0.014,
+      "rain": 0.1,
+      "vignette": 0.39
+    },
+    "ground": 4,
+    "lighting": {
+      "bridgeLampSpacing": 36,
+      "bridgeWarningSpacing": 120,
+      "quaySpacing": 76,
+      "seed": 295,
+      "streetLampSpacing": 32
+    },
+    "marine": {
+      "berths": [
+        [
+          13,
+          -49
+        ],
+        [
+          -63,
+          -49
+        ],
+        [
+          89,
+          -49
+        ],
+        [
+          241,
+          -49
+        ],
+        [
+          -215,
+          -49
+        ]
+      ],
+      "buoys": [
+        [
+          -30,
+          -125
+        ],
+        [
+          46,
+          -125
+        ],
+        [
+          -90,
+          -402
+        ],
+        [
+          124,
+          -432
+        ],
+        [
+          -117,
+          -827
+        ],
+        [
+          117,
+          -827
+        ],
+        [
+          -111,
+          -1160
+        ],
+        [
+          113,
+          -1160
+        ]
+      ],
+      "propulsion": {
+        "brake": 2.1,
+        "drag": 0.018,
+        "reverse": 3.1,
+        "rudder": 1.05,
+        "thrust": 5.8
+      },
+      "routes": [
+        {
+          "kind": "tug",
+          "path": [
+            [
+              -664,
+              -426
+            ],
+            [
+              -366,
+              -547
+            ],
+            [
+              244,
+              -533
+            ],
+            [
+              549,
+              -378
+            ],
+            [
+              120,
+              -261
+            ],
+            [
+              -340,
+              -268
+            ]
+          ],
+          "phase": 0.21,
+          "speed": 4.5
+        },
+        {
+          "kind": "yacht",
+          "path": [
+            [
+              -165,
+              -1376
+            ],
+            [
+              170,
+              -1190
+            ],
+            [
+              192,
+              -697
+            ],
+            [
+              9,
+              -593
+            ],
+            [
+              -164,
+              -807
+            ]
+          ],
+          "phase": 0.52,
+          "speed": 7.2
+        },
+        {
+          "kind": "cargo",
+          "path": [
+            [
+              -340,
+              -1296
+            ],
+            [
+              -52,
+              -1505
+            ],
+            [
+              455,
+              -1512
+            ],
+            [
+              703,
+              -1058
+            ],
+            [
+              630,
+              -665
+            ],
+            [
+              296,
+              -492
+            ],
+            [
+              -38,
+              -662
+            ]
+          ],
+          "phase": 0.74,
+          "speed": 3.8
+        }
+      ],
+      "waves": [
+        [
+          0.105,
+          0.21,
+          0.15,
+          1.61
+        ],
+        [
+          0.065,
+          -0.36,
+          0.29,
+          2.14
+        ],
+        [
+          0.039,
+          0.53,
+          -0.55,
+          2.78
+        ]
+      ]
+    },
+    "plots": [
+      {
+        "asset": "wilshire",
+        "d": 65,
+        "h": 286,
+        "w": 74,
+        "x": 192,
+        "z": 448
+      },
+      {
+        "asset": "library",
+        "d": 76,
+        "h": 255,
+        "w": 80,
+        "x": -320,
+        "z": 320
+      },
+      {
+        "asset": "pacific",
+        "d": 80,
+        "h": 160,
+        "w": 69,
+        "x": -64,
+        "z": 576
+      },
+      {
+        "asset": "bank",
+        "d": 72,
+        "h": 218,
+        "w": 76,
+        "x": 320,
+        "z": 704
+      },
+      {
+        "asset": "meridian",
+        "d": 64,
+        "h": 189,
+        "w": 80,
+        "x": -192,
+        "z": 832
+      }
+    ],
+    "seed": 470823,
+    "terrain": {
+      "distantBuildings": 390,
+      "horizonLayers": 4,
+      "portSeed": 311,
+      "ridgeDistance": 3190,
+      "ridgeSpacing": 1080
+    },
+    "traffic": {
+      "bridgeCarsPerLane": 106,
+      "cityCarsPerLane": 14,
+      "cityLength": 1728,
+      "seed": 2917
+    },
+    "units": "m"
+  }
+}

@@ -1,0 +1,5 @@
+*.blend[0-9]*
+*.blend@
+*.tmp
+.cache/
+09_review/captures/

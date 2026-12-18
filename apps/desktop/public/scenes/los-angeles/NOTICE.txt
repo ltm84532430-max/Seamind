@@ -1,0 +1,6 @@
+Seamind — Los Angeles • Fog Harbor
+An original, compressed, cinematic layout. Not a geographic survey.
+Bridge structure inspired by Vincent Thomas Bridge, Caltrans CA12-2149, fig. 1.1.
+Downtown silhouette inspired by AC Martin's Wilshire Grand Center.
+Geometry, facade patterns, lighting and terrain generated for this scene.
+No external imagery or streaming services are required.

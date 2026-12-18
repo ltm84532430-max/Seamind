@@ -16,7 +16,8 @@ import {
   type DitherSceneConfig,
 } from './seamind-dither-engine';
 import { SeamindDitherWorld } from './SeamindDitherWorld';
-import { SeamindRio3DWorld } from './SeamindRio3DWorld';
+import { isWorld, worlds } from './scenes/core/registry';
+import { Scene3DWorld } from './scenes/core/Scene3DWorld';
 
 export interface SeamindAsciiWorldProps {
   preset: AsciiScenePreset;
@@ -136,7 +137,7 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
       !active ||
       preset === 'minimal' ||
       preset === 'dither-etching' ||
-      preset === 'dither-rio-3d' ||
+      isWorld(preset) ||
       !host ||
       !canvas ||
       !fallback
@@ -435,9 +436,11 @@ export const SeamindAsciiWorld = memo(function SeamindAsciiWorld({
   }, [preset, active]);
 
   if (preset === 'minimal') return null;
-  if (preset === 'dither-rio-3d') {
+  if (isWorld(preset)) {
     return (
-      <SeamindRio3DWorld
+      <Scene3DWorld
+        key={preset}
+        world={worlds[preset]}
         active={active}
         config={ditherConfig ?? DEFAULT_DITHER_CONFIG}
         readPalette={readWorldPalette}

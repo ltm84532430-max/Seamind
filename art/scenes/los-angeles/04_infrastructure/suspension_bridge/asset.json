@@ -1,0 +1,6 @@
+{
+ "parts": ["foundation","tower","deck","cables","lighting"],
+ "assembly": "bridge_assembly.blend",
+ "origin": "main span centre at water level",
+ "lod": ["silhouette","structure","detail"]
+}

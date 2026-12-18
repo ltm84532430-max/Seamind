@@ -3520,11 +3520,18 @@
   background-image: url('/rio/night.webp');
 }
 
+.ag-la-3d-world {
+  background: #192632 center / cover no-repeat
+    url('/scenes/los-angeles/previews/overview.webp');
+}
+
+.ag-la-3d-world .ag-ascii-world-canvas,
 .ag-rio-3d-world .ag-ascii-world-canvas {
   opacity: 0;
   transition: opacity 180ms ease;
 }
 
+.ag-la-3d-world[data-ready] .ag-ascii-world-canvas,
 .ag-rio-3d-world[data-ready] .ag-ascii-world-canvas {
   opacity: 1;
 }

@@ -84,6 +84,7 @@ describe('seamind-ascii-scene full-bleed sunset & leaping whale engine', () => {
   it('supports book-horizon preset, light/dark sunset palettes, and horizon waves', () => {
     expect(ASCII_SCENE_OPTIONS.map((o) => o.id)).toEqual([
       'dither-rio-3d',
+      'los-angeles-3d',
       'dither-etching',
       'sunset-whale',
       'book-horizon',

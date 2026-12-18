@@ -20,6 +20,7 @@ import {
 
 export type AsciiScenePreset =
   | 'dither-rio-3d'
+  | 'los-angeles-3d'
   | 'dither-etching'
   | 'sunset-whale'
   | 'book-horizon'
@@ -45,6 +46,11 @@ export const ASCII_SCENE_OPTIONS: ReadonlyArray<{
     id: 'dither-rio-3d',
     label: '里约 3D',
     hint: '可缩放 3D 里约山海 · 大气晨昏光影与高精度 LOD 建模',
+  },
+  {
+    id: 'los-angeles-3d',
+    label: '洛杉矶 3D',
+    hint: '雾港夜景 · 悬索桥、城市灯火与雨后街道',
   },
   {
     id: 'dither-etching',
@@ -2366,6 +2372,7 @@ export function readStoredAsciiScenePreset(): AsciiScenePreset {
     const raw = window.localStorage.getItem(ASCII_SCENE_STORAGE_KEY);
     if (
       raw === 'dither-rio-3d' ||
+      raw === 'los-angeles-3d' ||
       raw === 'dither-etching' ||
       raw === 'sunset-whale' ||
       raw === 'book-horizon' ||

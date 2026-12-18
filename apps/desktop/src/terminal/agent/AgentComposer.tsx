@@ -47,6 +47,7 @@ import {
   ASCII_SCENE_OPTIONS,
   type AsciiScenePreset,
 } from './seamind-ascii-scene';
+import { isWorld } from './scenes/core/registry';
 import { readCustomDitherFileAsDataUrl } from './seamind-dither-assets';
 import type { DitherSceneConfig } from './seamind-dither-engine';
 
@@ -860,13 +861,13 @@ export const AgentComposer = memo(function AgentComposer({
                   {!compact && asciiScenePreset && onSelectAsciiScenePreset && (
                     <div className="ag-more-menu-section">
                       <div className="ag-more-menu-heading">
-                        <span>ASCII 背景氛围</span>
+                        <span>背景氛围</span>
                         <span className="ag-more-menu-kbd">SEA</span>
                       </div>
                       <div
                         className="ag-more-scene-row"
                         role="radiogroup"
-                        aria-label="选择 ASCII 背景氛围"
+                        aria-label="选择 背景氛围"
                       >
                         {ASCII_SCENE_OPTIONS.map((opt) => {
                           const isCurrent = asciiScenePreset === opt.id;
@@ -886,7 +887,7 @@ export const AgentComposer = memo(function AgentComposer({
                         })}
                       </div>
                       {(asciiScenePreset === 'dither-etching' ||
-                        asciiScenePreset === 'dither-rio-3d') &&
+                        isWorld(asciiScenePreset)) &&
                         ditherConfig &&
                         onUpdateDitherConfig && (
                           <div className="ag-more-dither-controls">
@@ -942,9 +943,7 @@ export const AgentComposer = memo(function AgentComposer({
                             )}
                             <div className="ag-more-dither-row">
                               <span className="ag-more-dither-label">
-                                {asciiScenePreset === 'dither-rio-3d'
-                                  ? '画质'
-                                  : '颗粒'}
+                                {isWorld(asciiScenePreset) ? '画质' : '颗粒'}
                               </span>
                               <div className="ag-more-dither-pills">
                                 {([1, 2, 3] as const).map((g) => (
@@ -956,7 +955,7 @@ export const AgentComposer = memo(function AgentComposer({
                                       onUpdateDitherConfig({ grainSize: g })
                                     }
                                   >
-                                    {asciiScenePreset === 'dither-rio-3d'
+                                    {isWorld(asciiScenePreset)
                                       ? g === 1
                                         ? '高'
                                         : g === 2
@@ -973,9 +972,7 @@ export const AgentComposer = memo(function AgentComposer({
                             </div>
                             <div className="ag-more-dither-row">
                               <span className="ag-more-dither-label">
-                                {asciiScenePreset === 'dither-rio-3d'
-                                  ? '光影'
-                                  : '配色'}
+                                {isWorld(asciiScenePreset) ? '光影' : '配色'}
                               </span>
                               <div className="ag-more-dither-pills">
                                 <button
@@ -987,8 +984,10 @@ export const AgentComposer = memo(function AgentComposer({
                                     })
                                   }
                                 >
-                                  {asciiScenePreset === 'dither-rio-3d'
-                                    ? '晨曦'
+                                  {isWorld(asciiScenePreset)
+                                    ? asciiScenePreset === 'los-angeles-3d'
+                                      ? '蓝调'
+                                      : '晨曦'
                                     : '版画绿'}
                                 </button>
                                 <button
@@ -1000,8 +999,10 @@ export const AgentComposer = memo(function AgentComposer({
                                     })
                                   }
                                 >
-                                  {asciiScenePreset === 'dither-rio-3d'
-                                    ? '暮光'
+                                  {isWorld(asciiScenePreset)
+                                    ? asciiScenePreset === 'los-angeles-3d'
+                                      ? '深夜'
+                                      : '暮光'
                                     : '青蓝'}
                                 </button>
                                 <button
@@ -1011,7 +1012,7 @@ export const AgentComposer = memo(function AgentComposer({
                                     onUpdateDitherConfig({ colorMode: 'theme' })
                                   }
                                 >
-                                  {asciiScenePreset === 'dither-rio-3d'
+                                  {isWorld(asciiScenePreset)
                                     ? '随主题'
                                     : '主题'}
                                 </button>
@@ -1019,9 +1020,7 @@ export const AgentComposer = memo(function AgentComposer({
                             </div>
                             <div className="ag-more-dither-row">
                               <span className="ag-more-dither-label">
-                                {asciiScenePreset === 'dither-rio-3d'
-                                  ? '光动'
-                                  : '抖动'}
+                                {isWorld(asciiScenePreset) ? '光动' : '抖动'}
                               </span>
                               <div className="ag-more-dither-pills">
                                 <button

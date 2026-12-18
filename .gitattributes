@@ -8,4 +8,7 @@
 *.icns binary
 *.woff binary
 *.woff2 binary
+*.blend binary
+*.glb binary
+*.webp binary
 *.ttf binary

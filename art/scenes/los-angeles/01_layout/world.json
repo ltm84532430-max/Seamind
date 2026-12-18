@@ -1,0 +1,16 @@
+{
+  "units": "m",
+  "axes": "east, up, south",
+  "seed": 470823,
+  "districtSize": 512,
+  "blockSize": 128,
+  "ground": 4,
+  "bridge": { "origin": [0,0,-985], "yaw": 0.19, "span": 960, "deck": 66, "tower": 256, "end": 1620 },
+  "plots": [
+    {"asset": "wilshire", "x": 192, "z": 448, "h": 286, "w": 74, "d": 65},
+    {"asset": "library", "x": -320, "z": 320, "h": 255, "w": 80, "d": 76},
+    {"asset": "pacific", "x": -64, "z": 576, "h": 160, "w": 69, "d": 80},
+    {"asset": "bank", "x": 320, "z": 704, "h": 218, "w": 76, "d": 72},
+    {"asset": "meridian", "x": -192, "z": 832, "h": 189, "w": 80, "d": 64}
+  ]
+}
