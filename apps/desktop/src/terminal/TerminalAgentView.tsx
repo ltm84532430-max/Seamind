@@ -1,3 +1,4 @@
+import { FrameBatch } from '../performance/scheduler/interaction-scheduler';
 import { agentToolDefinitionsFor } from '../agent/tools/registry';
 import { createDevelopmentEvidence } from '../development/development-evidence';
 import { readDevelopmentContext } from '../development/development-context';
@@ -318,6 +319,26 @@ export const TerminalAgentView = forwardRef<
     cliRunId?: string;
     abortController?: AbortController;
   } | null>(null);
+  const streamBatch = useMemo(
+    () =>
+      new FrameBatch<{
+        id: string;
+        apply: (turn: AgentTurnRecord) => AgentTurnRecord;
+      }>((events) => {
+        setTurns((prev) => {
+          const next = prev.slice();
+          let index = next.length - 1;
+          for (const event of events) {
+            if (next[index]?.id !== event.id)
+              index = next.findIndex((turn) => turn.id === event.id);
+            if (index >= 0) next[index] = event.apply(next[index]);
+          }
+          return next;
+        });
+      }),
+    [],
+  );
+  useEffect(() => streamBatch.clear, [streamBatch]);
   const cancelledTurnsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -545,30 +566,35 @@ export const TerminalAgentView = forwardRef<
     void listen<CliAgentStreamEvent>('seamind-cli-agent-event', (event) => {
       if (!alive) return;
       const payload = event.payload;
-      setTurns((prev) =>
-        prev.map((turn) => {
-          if (turn.cliRunId !== payload.runId) return turn;
-          if (cancelledTurnsRef.current.has(turn.id)) return turn;
-          return applyCliStreamEventSafe(turn, payload);
-        }),
-      );
+      const run = activeRunRef.current;
+      if (
+        !run ||
+        run.cliRunId !== payload.runId ||
+        cancelledTurnsRef.current.has(run.turnId)
+      )
+        return;
+      streamBatch.add({
+        id: run.turnId,
+        apply: (turn) => applyCliStreamEventSafe(turn, payload),
+      });
     })
       .then((fn) => {
-        unlisten = fn;
+        if (alive) unlisten = fn;
+        else fn();
       })
       .catch(() => undefined);
     return () => {
       alive = false;
       unlisten?.();
     };
-  }, []);
+  }, [streamBatch]);
 
   // Smart stick-to-bottom auto-scroll during streaming / new turns
   useEffect(() => {
     const host = scrollHostRef.current;
-    if (!host || !stickToBottomRef.current) return;
+    if (!active || !host || !stickToBottomRef.current) return;
     host.scrollTop = host.scrollHeight;
-  }, [turns]);
+  }, [turns, active]);
 
   const handleStreamScroll = useCallback(() => {
     const host = scrollHostRef.current;
@@ -966,6 +992,7 @@ export const TerminalAgentView = forwardRef<
   const handleCancelActive = useCallback(async () => {
     const activeRun = activeRunRef.current;
     if (!activeRun) return;
+    streamBatch.flush();
     cancelledTurnsRef.current.add(activeRun.turnId);
     activeRunRef.current = null;
 
@@ -997,7 +1024,7 @@ export const TerminalAgentView = forwardRef<
     );
     setIsBusy(false);
     onStatusChange?.('ready', '已取消执行');
-  }, [onStatusChange]);
+  }, [onStatusChange, streamBatch]);
 
   const handleSubmit = useCallback(
     async (explicitPrompt?: string) => {
@@ -1263,6 +1290,7 @@ export const TerminalAgentView = forwardRef<
             model: selectedCliModel || null,
           });
 
+          streamBatch.flush();
           const userCancelled = cancelledTurnsRef.current.has(turnId);
           const outcome = resolveCliRunOutcome(res, userCancelled);
           const finalReply = res.reply.trim();
@@ -1459,16 +1487,15 @@ export const TerminalAgentView = forwardRef<
           signal: abortController?.signal,
           onEvent: (event: AgentCallEvent) => {
             if (cancelledTurnsRef.current.has(turnId)) return;
-            setTurns((prev) =>
-              prev.map((t) =>
-                t.id === turnId
-                  ? applyApiEventSafe(t, event, engineConfig.model)
-                  : t,
-              ),
-            );
+            streamBatch.add({
+              id: turnId,
+              apply: (turn) =>
+                applyApiEventSafe(turn, event, engineConfig.model),
+            });
           },
         });
 
+        streamBatch.flush();
         if (cancelledTurnsRef.current.has(turnId)) return;
 
         if (localProvider) developmentHistory.current = sessionRes.history;
@@ -1544,6 +1571,7 @@ export const TerminalAgentView = forwardRef<
         );
         onStatusChange?.('ready', engineLabel);
       } catch (err) {
+        streamBatch.flush();
         const cancelled =
           cancelledTurnsRef.current.has(turnId) ||
           isAgentSessionCancelledError(err);
@@ -1601,6 +1629,7 @@ export const TerminalAgentView = forwardRef<
       activeCliEngine,
       analysisContext,
       appendLocalSystemTurn,
+      streamBatch,
       bridge,
       cliEngines,
       cliModelsByEngine,
@@ -1627,6 +1656,22 @@ export const TerminalAgentView = forwardRef<
     void handleSubmit(prompt);
   }, [handleSubmit, historyState]);
 
+  const submitRef = useRef(handleSubmit);
+  submitRef.current = handleSubmit;
+  const rerun = useCallback(
+    (prompt: string) => void submitRef.current(prompt),
+    [],
+  );
+  const runCode = useCallback(
+    (lang: TerminalCodeLabLanguage, code: string) =>
+      paneAccessor?.pushToCodeLab(lang, code, true),
+    [paneAccessor],
+  );
+  const sendCommand = useCallback(
+    (cmd: string, execute?: boolean, paneNumber?: number) =>
+      paneAccessor?.sendToShellPane(cmd, execute, paneNumber),
+    [paneAccessor],
+  );
   const handleSaveTurnNote = useCallback(
     async (turn: AgentTurnRecord): Promise<boolean> => {
       if (!turn.reply.trim()) return false;
@@ -2223,24 +2268,12 @@ export const TerminalAgentView = forwardRef<
                           isBusy={isBusy}
                           traceExpanded={traceExpanded}
                           onToggleTrace={handleToggleTrace}
-                          onRunInCodeLab={
-                            paneAccessor
-                              ? (lang, code) =>
-                                  paneAccessor.pushToCodeLab(lang, code, true)
-                              : undefined
-                          }
+                          onRunInCodeLab={paneAccessor ? runCode : undefined}
                           onSendToTerminal={
-                            paneAccessor
-                              ? (cmd, execute, paneNumber) =>
-                                  paneAccessor.sendToShellPane(
-                                    cmd,
-                                    execute,
-                                    paneNumber,
-                                  )
-                              : undefined
+                            paneAccessor ? sendCommand : undefined
                           }
                           onSaveTurnNote={handleSaveTurnNote}
-                          onRerunPrompt={(prompt) => void handleSubmit(prompt)}
+                          onRerunPrompt={rerun}
                           onResolveTerminalProposal={
                             handleResolveTerminalProposal
                           }

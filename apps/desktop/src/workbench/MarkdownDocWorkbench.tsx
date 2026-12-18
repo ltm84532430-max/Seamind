@@ -1006,8 +1006,8 @@ export default function MarkdownDocWorkbench({
   }, [onOpenYouTubeLink, document.title]);
 
   const headings = useMemo(
-    () => extractMarkdownHeadings(document.source),
-    [document.source],
+    () => extractMarkdownHeadings(previewMarkdown),
+    [previewMarkdown],
   );
 
   const outlineFrameworkItems = useMemo(() => {
@@ -1020,7 +1020,7 @@ export default function MarkdownDocWorkbench({
     }
     // Fallback when a document has no # ATX headings: extract top-level/nested list items
     // or bold section lines so the document's structural framework is always displayed.
-    const lines = document.source.split(/\r?\n/);
+    const lines = previewMarkdown.split(/\r?\n/);
     const fallback: Array<
       MarkdownHeading & { isHeading: boolean; headingIndex: number }
     > = [];
@@ -1078,7 +1078,7 @@ export default function MarkdownDocWorkbench({
       }
     }
     return fallback;
-  }, [document.source, headings]);
+  }, [previewMarkdown, headings]);
 
   const updatePassiveOutlineLine = useCallback((nextLine: number) => {
     latestOutlineLineRef.current = nextLine;
@@ -1167,8 +1167,8 @@ export default function MarkdownDocWorkbench({
   }, []);
 
   const footnotes = useMemo(
-    () => parseMarkdownFootnotes(document.source).footnotes,
-    [document.source],
+    () => parseMarkdownFootnotes(previewMarkdown).footnotes,
+    [previewMarkdown],
   );
 
   const knowledgeLinks = useMemo(
@@ -1176,7 +1176,7 @@ export default function MarkdownDocWorkbench({
       computeDocumentKnowledgeLinks({
         currentPath: document.relativePath,
         currentTitle: document.title,
-        source: document.source,
+        source: previewMarkdown,
         tags: document.tags,
         category: document.category,
         documents: documents ?? [],
@@ -1184,7 +1184,7 @@ export default function MarkdownDocWorkbench({
     [
       document.relativePath,
       document.title,
-      document.source,
+      previewMarkdown,
       document.tags,
       document.category,
       documents,

@@ -1,3 +1,4 @@
+import { useLayoutPreview } from '../performance/scheduler/interaction-scheduler';
 import {
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -31,7 +32,10 @@ export function useShellResizeControls({
   const terminalWidth = useTerminalDockStore((s) => s.terminalWidth);
   const setTerminalWidth = useTerminalDockStore((s) => s.setTerminalWidth);
 
-  const universalSplitDragRef = useRef(false);
+  const universalSplitDragRef = useRef<DOMRect | undefined>(undefined);
+  const splitPreview = useLayoutPreview(appShellRef);
+  const heightPreview = useLayoutPreview(appShellRef);
+  const widthPreview = useLayoutPreview(appShellRef);
   const terminalResizeRef = useRef<{
     pointerId: number;
     startY: number;
@@ -47,7 +51,8 @@ export function useShellResizeControls({
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
     event.preventDefault();
-    universalSplitDragRef.current = true;
+    universalSplitDragRef.current =
+      appShellRef.current?.getBoundingClientRect();
     setIsSplitDragging(true);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -56,24 +61,24 @@ export function useShellResizeControls({
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
     if (!universalSplitDragRef.current) return;
-    const bounds = appShellRef.current?.getBoundingClientRect();
+    const bounds = universalSplitDragRef.current;
     if (!bounds) return;
     const availableWidth = Math.max(1, bounds.width - 4);
     const nextRatio = Math.min(
       0.8,
       Math.max(0.2, (event.clientX - bounds.left) / availableWidth),
     );
-    setUniversalSplitRatio(nextRatio, false);
+    splitPreview.update({ key: '--universal-split-ratio', value: nextRatio });
   };
 
   const onUniversalSplitPointerUp = (
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
     if (!universalSplitDragRef.current) return;
-    universalSplitDragRef.current = false;
+    universalSplitDragRef.current = undefined;
     setIsSplitDragging(false);
     setUniversalSplitRatio(
-      useWorkspaceStore.getState().universalSplitRatio,
+      splitPreview.finish()?.value ?? universalSplitRatio,
       true,
     );
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -119,10 +124,13 @@ export function useShellResizeControls({
   ) => {
     const drag = terminalResizeRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    setTerminalHeight(
-      clampTerminalHeight(drag.startHeight + drag.startY - event.clientY),
-      false,
-    );
+    heightPreview.update({
+      key: '--terminal-height',
+      unit: 'px',
+      value: clampTerminalHeight(
+        drag.startHeight + drag.startY - event.clientY,
+      ),
+    });
   };
 
   const onTerminalResizePointerUp = (
@@ -130,7 +138,10 @@ export function useShellResizeControls({
   ) => {
     if (terminalResizeRef.current?.pointerId !== event.pointerId) return;
     terminalResizeRef.current = null;
-    setTerminalHeight(clampTerminalHeight(terminalHeight), true);
+    setTerminalHeight(
+      heightPreview.finish()?.value ?? clampTerminalHeight(terminalHeight),
+      true,
+    );
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -177,10 +188,12 @@ export function useShellResizeControls({
   ) => {
     const drag = terminalWidthDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    setTerminalWidth(
-      clampTerminalWidth(drag.width + drag.x - event.clientX),
-      false,
-    );
+    widthPreview.update({
+      key: '--terminal-width',
+      alias: '--terminal-side-width',
+      unit: 'px',
+      value: clampTerminalWidth(drag.width + drag.x - event.clientX),
+    });
   };
 
   const onTerminalWidthPointerUp = (
@@ -188,7 +201,7 @@ export function useShellResizeControls({
   ) => {
     if (terminalWidthDragRef.current?.pointerId !== event.pointerId) return;
     terminalWidthDragRef.current = null;
-    setTerminalWidth(terminalWidth, true);
+    setTerminalWidth(widthPreview.finish()?.value ?? terminalWidth, true);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }

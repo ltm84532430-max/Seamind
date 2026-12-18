@@ -1,3 +1,8 @@
+import {
+  useLayoutPreview,
+  latestFrame,
+  watchInteractions,
+} from '../performance/scheduler/interaction-scheduler';
 import { useWorkspaceRuntime } from '../performance/lifecycle/use-workspace-runtime';
 import { stripDeletedNoteWikilinks } from '../knowledge/document-backlinks';
 import { mindmapBranchOptions } from '../mindmap/map-style-colors';
@@ -507,11 +512,16 @@ export function useAppController(options?: {
     (s) => s.terminalFeedArticleTitle,
   );
   const terminalHeight = useTerminalDockStore((s) => s.terminalHeight);
+  useEffect(watchInteractions, []);
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   useEffect(() => {
-    const onResize = () => setViewportWidth(window.innerWidth);
+    const resize = latestFrame<number>(setViewportWidth);
+    const onResize = () => resize.update(window.innerWidth);
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    return () => {
+      resize.cancel();
+      window.removeEventListener('resize', onResize);
+    };
   }, []);
   const terminalDock = useTerminalDockStore((s) => s.terminalDock);
   const setTerminalDock = useTerminalDockStore((s) => s.setTerminalDock);
@@ -1182,7 +1192,6 @@ export function useAppController(options?: {
     activeWorkspace,
     effectiveSecondaryWorkspace,
     universalSplitActive,
-    universalSplitRatio,
     navRailExpanded,
     isWorkspaceVisible,
     readerSplitActive,
@@ -7134,7 +7143,11 @@ export function useAppController(options?: {
     }
     return 0.34;
   });
-  const knowledgeSplitDragRef = useRef<boolean>(false);
+  const knowledgeSplitDragRef = useRef<DOMRect | undefined>(undefined);
+  const readerDragBounds = useRef<DOMRect | undefined>(undefined);
+  const drawerHeight = useRef(0);
+  const knowledgePreview = useLayoutPreview(appShellRef);
+  const readerPreview = useLayoutPreview(appShellRef);
 
   const persistKnowledgeSplitRatio = (isGalaxy: boolean, ratio: number) => {
     try {
@@ -7153,7 +7166,8 @@ export function useAppController(options?: {
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
     event.preventDefault();
-    knowledgeSplitDragRef.current = true;
+    knowledgeSplitDragRef.current =
+      appShellRef.current?.getBoundingClientRect();
     setIsSplitDragging(true);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -7162,7 +7176,7 @@ export function useAppController(options?: {
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
     if (!knowledgeSplitDragRef.current) return;
-    const bounds = appShellRef.current?.getBoundingClientRect();
+    const bounds = knowledgeSplitDragRef.current;
     if (!bounds) return;
     const availableWidth = Math.max(
       1,
@@ -7174,23 +7188,27 @@ export function useAppController(options?: {
       maxRatio,
       Math.max(minRatio, (event.clientX - bounds.left) / availableWidth),
     );
-    if (galaxyViewActive) {
-      setReaderGalaxyRatio(nextRatio);
-    } else {
-      setReaderKnowledgeRatio(nextRatio);
-    }
+    knowledgePreview.update({
+      key: galaxyViewActive
+        ? '--reader-galaxy-wide-ratio'
+        : '--reader-knowledge-wide-ratio',
+      value: nextRatio,
+    });
   };
 
   const onReaderKnowledgePointerUp = (
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
     if (!knowledgeSplitDragRef.current) return;
-    knowledgeSplitDragRef.current = false;
+    knowledgeSplitDragRef.current = undefined;
     setIsSplitDragging(false);
-    persistKnowledgeSplitRatio(
-      galaxyViewActive,
-      galaxyViewActive ? readerGalaxyRatio : readerKnowledgeRatio,
-    );
+    const next = knowledgePreview.finish();
+    if (next) {
+      const galaxy = next.key === '--reader-galaxy-wide-ratio';
+      if (galaxy) setReaderGalaxyRatio(next.value);
+      else setReaderKnowledgeRatio(next.value);
+      persistKnowledgeSplitRatio(galaxy, next.value);
+    }
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -7240,6 +7258,11 @@ export function useAppController(options?: {
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
     event.preventDefault();
+    readerDragBounds.current = appShellRef.current?.getBoundingClientRect();
+    drawerHeight.current =
+      appShellRef.current
+        ?.querySelector(':scope > .seamind-terminal-drawer')
+        ?.getBoundingClientRect().height ?? 0;
     splitLayoutDragRef.current = window.innerWidth > 1100 ? 'wide' : 'narrow';
     setIsSplitDragging(true);
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -7249,7 +7272,7 @@ export function useAppController(options?: {
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
     const mode = splitLayoutDragRef.current;
-    const bounds = appShellRef.current?.getBoundingClientRect();
+    const bounds = readerDragBounds.current;
     if (!mode || !bounds) return;
     if (mode === 'wide') {
       const availableWidth = Math.max(
@@ -7260,22 +7283,26 @@ export function useAppController(options?: {
         0.65,
         Math.max(0.32, (event.clientX - bounds.left) / availableWidth),
       );
-      setReaderSplitLayout((current) => ({ ...current, wideRatio: ratio }));
+      readerPreview.update({ key: '--reader-split-wide-ratio', value: ratio });
       return;
     }
-    const terminalHeight =
-      appShellRef.current
-        ?.querySelector(':scope > .seamind-terminal-drawer')
-        ?.getBoundingClientRect().height ?? 0;
+    const terminalHeight = drawerHeight.current;
     const available = Math.max(1, bounds.height - 52 - 29 - 8 - terminalHeight);
     const ratio = Math.min(
       0.65,
       Math.max(0.25, (event.clientY - bounds.top - 52) / available),
     );
-    setReaderSplitLayout((current) => ({ ...current, narrowRatio: ratio }));
+    readerPreview.update({ key: '--reader-split-narrow-ratio', value: ratio });
   };
 
   const onReaderSplitPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const mode = splitLayoutDragRef.current;
+    const next = readerPreview.finish();
+    if (next && mode)
+      setReaderSplitLayout((current) => ({
+        ...current,
+        [mode === 'wide' ? 'wideRatio' : 'narrowRatio']: next.value,
+      }));
     splitLayoutDragRef.current = null;
     setIsSplitDragging(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId))
@@ -7881,7 +7908,7 @@ export function useAppController(options?: {
     '--terminal-height': `${terminalHeight}px`,
     '--terminal-width': `${terminalWidth}px`,
     '--terminal-side-width': `${terminalSideWidth}px`,
-    '--knowledge-sidebar-column': `${activeWorkspace === 'mindmap' ? (libraryCollapsed ? 42 : knowledgeSidebarWidth) : knowledgeSidebarCollapsed ? 42 : knowledgeSidebarWidth}px`,
+    '--knowledge-sidebar-column': `var(--sidebar-preview, ${activeWorkspace === 'mindmap' ? (libraryCollapsed ? 42 : knowledgeSidebarWidth) : knowledgeSidebarCollapsed ? 42 : knowledgeSidebarWidth}px)`,
     '--seamind-media-min-w': `${mindmapMediaBounds.minWidth}px`,
     '--seamind-media-max-w': `${mindmapMediaBounds.maxWidth}px`,
     '--seamind-media-max-h': `${mindmapMediaBounds.maxHeight}px`,

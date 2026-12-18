@@ -1,3 +1,5 @@
+import { useLayoutEffect } from 'react';
+import { latestFrame } from '../performance/scheduler/interaction-scheduler';
 import {
   useCallback,
   useEffect,
@@ -1590,6 +1592,27 @@ export default function KnowledgeWorkspace({
     }
   };
 
+  const previewWidth = useMemo(
+    () =>
+      latestFrame<number>((width) => {
+        workspaceRef.current?.style.setProperty(
+          '--sidebar-preview',
+          width + 'px',
+        );
+        workspaceRef.current
+          ?.closest<HTMLElement>('.app-shell')
+          ?.style.setProperty('--sidebar-preview', width + 'px');
+      }),
+    [],
+  );
+  const clearPreview = useCallback(() => {
+    previewWidth.cancel();
+    workspaceRef.current?.style.removeProperty('--sidebar-preview');
+    workspaceRef.current
+      ?.closest<HTMLElement>('.app-shell')
+      ?.style.removeProperty('--sidebar-preview');
+  }, [previewWidth]);
+  useLayoutEffect(() => clearPreview, [clearPreview]);
   // Pointer-capture resize handlers with zero stale closures
   const handleResizerPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1611,25 +1634,29 @@ export default function KnowledgeWorkspace({
     (event: ReactPointerEvent<HTMLDivElement>) => {
       const drag = dragStateRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
-      const hostWidth =
-        workspaceRef.current?.getBoundingClientRect().width ?? workspaceWidth;
+      const hostWidth = workspaceWidth;
       const nextWidth = clampSidebarWidth(
         drag.startWidth + (event.clientX - drag.startX),
         hostWidth > 0 ? hostWidth : undefined,
       );
       drag.latestWidth = nextWidth;
-      setSidebarWidth(nextWidth);
+      previewWidth.update(nextWidth);
     },
-    [workspaceWidth],
+    [workspaceWidth, previewWidth],
   );
 
-  const finishResize = useCallback((pointerId: number) => {
-    const drag = dragStateRef.current;
-    if (!drag || drag.pointerId !== pointerId) return;
-    dragStateRef.current = null;
-    setIsResizing(false);
-    persistSidebarWidth(drag.latestWidth);
-  }, []);
+  const finishResize = useCallback(
+    (pointerId: number) => {
+      const drag = dragStateRef.current;
+      if (!drag || drag.pointerId !== pointerId) return;
+      dragStateRef.current = null;
+      setIsResizing(false);
+      clearPreview();
+      setSidebarWidth(drag.latestWidth);
+      persistSidebarWidth(drag.latestWidth);
+    },
+    [clearPreview],
+  );
 
   const resetSidebarWidth = useCallback(() => {
     setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
@@ -2234,7 +2261,7 @@ export default function KnowledgeWorkspace({
       style={{
         gridTemplateColumns: sidebarCollapsed
           ? '42px minmax(0, 1fr)'
-          : `${effectiveSidebarWidth}px minmax(0, 1fr)`,
+          : `var(--sidebar-preview, ${effectiveSidebarWidth}px) minmax(0, 1fr)`,
       }}
     >
       {sidebarCollapsed ? (

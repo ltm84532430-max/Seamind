@@ -394,6 +394,7 @@ export const AgentComposer = memo(function AgentComposer({
     Math.max(compact ? 1 : 2, inputText.split('\n').length),
   );
 
+  const resizeRef = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (!compact || !input) return;
@@ -407,7 +408,7 @@ export const AgentComposer = memo(function AgentComposer({
       input.style.height = `${Math.min(max, Math.max(min, height))}px`;
       input.style.overflowY = height > max ? 'auto' : 'hidden';
     };
-    resize();
+    resizeRef.current = resize;
     let width = input.clientWidth;
     const observer = new ResizeObserver(() => {
       const nextWidth = input.clientWidth;
@@ -418,10 +419,14 @@ export const AgentComposer = memo(function AgentComposer({
     });
     observer.observe(input);
     return () => {
+      resizeRef.current = null;
       observer.disconnect();
       input.style.removeProperty('height');
       input.style.removeProperty('overflow-y');
     };
+  }, [compact, inputRef]);
+  useLayoutEffect(() => {
+    resizeRef.current?.();
   }, [compact, inputText, inputRef]);
 
   const handleInsertHashTrigger = () => {

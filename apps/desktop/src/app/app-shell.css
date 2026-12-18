@@ -576,3 +576,16 @@
   z-index: -1 !important;
   overflow: hidden !important;
 }
+
+/* Keep glyphs, selection and focus outlines at their original resolution. */
+:root[data-seamind-interacting]
+  :is(
+    .ebook-book-card,
+    .wb-node,
+    .feed-article-row,
+    .book-galaxy-stat-pill,
+    .ag-turn
+  ) {
+  box-shadow: none !important;
+  transition: none !important;
+}
