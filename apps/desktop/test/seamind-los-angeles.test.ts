@@ -35,7 +35,7 @@ const { world } = manifest;
 
 describe('Los Angeles offline production pack', () => {
   it('lists every file, keeps runtime assets local, and fits the initial budget', () => {
-    expect(manifest.version).toBe(1);
+    expect(manifest.version).toBe(2);
     const files = readdirSync(dir, {
       recursive: true,
       encoding: 'utf8',
@@ -100,7 +100,7 @@ describe('Los Angeles offline production pack', () => {
       ),
     );
     let total = 0;
-    expect(manifest.districts.length).toBe(40);
+    expect(manifest.districts.length).toBe(72);
     for (const tile of manifest.districts) {
       const records: Building[] = JSON.parse(read(tile.file).toString());
       expect(records).toHaveLength(tile.count);

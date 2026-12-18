@@ -57,16 +57,34 @@ async function review() {
       window.engine = engine;
       return views.map(([id]) => id);
     });
+    if (process.argv.includes('--flight')) {
+      const { recordFlight } = await import('./flight-review.mjs');
+      try {
+        await recordFlight(page, root);
+      } finally {
+        await page.evaluate(() => window.engine.dispose());
+      }
+      if (errors.length) throw Error(errors.join('\n'));
+      return;
+    }
     mkdirSync(art, { recursive: true });
     mkdirSync(runtime, { recursive: true });
-    for (const id of [...views, 'drive']) {
+    for (const id of [...views, 'drive', 'drone']) {
       await page.evaluate((id) => {
-        if (id === 'drive') {
-          if (!window.engine.setMode('drive'))
-            throw new Error('Launch unavailable');
+        if (id === 'drive' || id === 'drone') {
+          if (!window.engine.setMode(id)) throw new Error(id + ' unavailable');
         } else window.engine.focusPreset(id);
         window.paint();
       }, id);
+      if (id === 'drone' || id === 'drive') {
+        // Allow budgeted streaming to finish at a fixed simulation time.
+        await page.evaluate(async () => {
+          for (let i = 0; i < 26; i++) {
+            await new Promise(requestAnimationFrame);
+            window.paint();
+          }
+        });
+      }
       await page.waitForLoadState('networkidle');
       const data = await page.evaluate(() => {
         window.paint();

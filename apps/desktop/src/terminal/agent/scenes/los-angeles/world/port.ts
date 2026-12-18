@@ -41,6 +41,7 @@ export function waterfront(env: Environment, city: City) {
         rows.length,
       );
       rows.forEach((m, i) => mesh.setMatrixAt(i, m));
+      mesh.name = mat;
       group.add(mesh);
     }
     batch.clear();
@@ -50,21 +51,65 @@ export function waterfront(env: Environment, city: City) {
   apron.position.set(...b.origin);
   port.add(apron);
   for (const s of [-1, 1]) {
-    box('Roof', s * 2400, -3, 30, 2220, 14, 1170);
-    box('Concrete', s * 2110, 31, 0, 1110, 62, 62);
+    box('Apron', s * 2400, -3, 30, 2220, 14, 1170);
+    for (const z of [506, 514])
+      box('Alloy', s * 1680, 4.09, z, 754, 0.18, 0.45);
+    for (let k = 0; k < 32; k++) {
+      const x = s * (1301 + k * 23);
+      box('Wire', x, 1.8, 615.54, 2.8, 4.6, 1.1);
+      box('Amber', x, 4.38, 612, 0.68, 0.72, 0.68);
+    }
+    box('Concrete', s * 1617, 31, 0, 7, 62, 39);
     for (let i = 0; i < 230; i++) {
       const x = s * (1320 + r() * 1960),
         z = r() * 840 - 420;
-      if (Math.abs(z) < 62) continue;
+      if (Math.abs(z) < 62 || Math.abs(x) < 2200) continue;
       box(i % 4 ? 'Roof' : 'Concrete', x, 9, z, 40, 10 + r() * 9, 28);
       box('Amber', x, 16, z + 14, 0.68, 0.8, 1);
     }
     for (let i = 0; i < 5; i++) {
       const x = s * (1360 + i * 124);
-      box('Steel', x, 42, 510, 7, 76, 11);
+      for (const side of [-1, 1]) {
+        box('Steel', x + side * 13, 32, 510, 2.6, 56, 4.4, side * 0.16);
+        box('Alloy', x + side * 17, 5, 510, 7, 2, 8);
+        box('Amber', x + side * 17, 6.2, 510, 3, 0.42, 0.52);
+        box('Steel', x + side * 8, 73, 510, 2.15, 23, 3, -side * 0.25);
+      }
+      box('Steel', x, 28, 510, 27, 2.2, 4);
+      box('Alloy', x, 55, 510, 27, 2.4, 4);
+      box('Concrete', x - s * 44, 57, 510, 18, 6, 7);
+      box('Glass', x + s * 18, 58, 510, 5, 5, 6);
       box('Steel', x, 62, 510, 131, 4, 7);
-      box('Alloy', x, 71, 510, 97, 2, 2, 0.42 * s);
-      box('Red', x + 45 * s, 91, 510, 2, 2, 2);
+      for (const dz of [-3, 3]) {
+        for (const dx of [-48, 22, 57]) {
+          const run = dx - Math.sign(dx) * 5;
+          box(
+            'Alloy',
+            x + s * (dx - run / 2),
+            74,
+            510 + dz,
+            Math.hypot(run, 20),
+            0.45,
+            0.45,
+            Math.atan(-20 / run) * s,
+          );
+        }
+        for (let bay = -10; bay < 10; bay++) {
+          box(
+            'Alloy',
+            x + bay * 6 + 3,
+            65.5,
+            510 + dz,
+            6.7,
+            0.42,
+            0.42,
+            bay % 2 ? 0.465 : -0.465,
+          );
+        }
+        box('Steel', x, 67, 510 + dz, 122, 0.54, 0.55);
+        box('Red', x + 5 * s, 84.5, 510 + dz, 0.94, 0.94, 0.94);
+        box('Pearl', x + 60 * s, 63, 510 + dz, 0.89, 1.3, 0.89);
+      }
       box('Hoist', x + 28 * s, 59, 510, 6, 2, 6);
       for (const dz of [-1.4, 1.4])
         box('Hoist', x + 28 * s, 47, 510 + dz, 0.27, 22, 0.27);
@@ -86,7 +131,7 @@ export function waterfront(env: Environment, city: City) {
   }
   flush(apron);
   box('Concrete', 0, 1, 0, 4096, 6, 5);
-  for (let i = -24; i <= 24; i++) {
+  for (const i of city.world.plan.piers) {
     const x = city.world.lighting.quaySpacing * i;
     box('Quay', x, 2, -35, 17, 5, 78);
     box('Steel', x, 5, -72, 0.24, 1, 0.24);
@@ -107,22 +152,6 @@ export function waterfront(env: Environment, city: City) {
         box('Amber', edge - side * 0.85, 5.39, z, 0.45, 0.105, 0.45);
       }
     }
-  }
-  box('Roof', 0, 0, -2070, 6200, 6, 660);
-  // Distant harbour skyline: stable silhouettes behind the navigation channel.
-  for (let i = 0; i < city.world.terrain.distantBuildings; i++) {
-    const x = r() * 6200 - 3100,
-      z = -1780 - r() * 300,
-      h = 8 + r() ** 4 * 139;
-    box(
-      i % 3 ? 'Smoke' : 'Glass',
-      x,
-      h * 0.5,
-      z,
-      11 + r() * 28,
-      h,
-      15 + r() * 21,
-    );
   }
   for (let x = -640; x <= 640; x += 128)
     for (let z = 16; z < 1280; z += city.world.lighting.streetLampSpacing) {
@@ -163,10 +192,13 @@ export function waterfront(env: Environment, city: City) {
     }
   for (const list of [trunks, leaves]) {
     const palm = new InstancedMesh(
-      new CylinderGeometry(0.16, 0.55, 1, 5),
+      list === leaves
+        ? new CylinderGeometry(0.015, 0.28, 1, 7, 7)
+        : new CylinderGeometry(0.29, 0.52, 1, 9),
       cityMaterial(env, list === trunks ? 'Roof' : 'Palm'),
       list.length,
     );
+    if (list === leaves) palm.name = 'Palm';
     list.forEach((m, i) => palm.setMatrixAt(i, m));
     port.add(palm);
   }

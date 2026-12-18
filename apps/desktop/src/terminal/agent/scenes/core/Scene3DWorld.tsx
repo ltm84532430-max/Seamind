@@ -3,9 +3,12 @@ import { THEME_PALETTE_CHANGED_EVENT } from '../../../../ui/theme-engine';
 import type { AsciiWorldPalette } from '../../seamind-ascii-scene';
 import type { DitherSceneConfig } from '../../seamind-dither-engine';
 import { SeamindDitherWorld } from '../../SeamindDitherWorld';
+import { DroneHud } from '../los-angeles/drone/DroneHud';
+import { flightControls } from '../los-angeles/drone/input';
 import { BoatHud, sailingKeys } from '../los-angeles/marine/BoatHud';
 import type {
   BoatTelemetry,
+  DroneTelemetry,
   SceneMode,
   WorldDefinition,
   WorldHandle,
@@ -62,11 +65,19 @@ export const Scene3DWorld = memo(function Scene3DWorld({
   const [ready, setReady] = useState(false);
   const [mode, setMode] = useState<SceneMode>('view');
   const [reduced, setReduced] = useState(false);
+  const [drone, setDrone] = useState<DroneTelemetry>();
+  const [hidden, setHidden] = useState(false);
+  const [locked, setLocked] = useState(false);
   const [boat, setBoat] = useState<BoatTelemetry>();
   const modeRef = useRef<SceneMode>('view');
   const hud = useRef<HTMLDivElement>(null);
   const changeMode = useCallback((next: SceneMode) => {
     if (modeRef.current === next || !engineRef.current?.setMode?.(next)) return;
+    if (next === 'drone') {
+      setDrone(engineRef.current.flight?.());
+      setHidden(false);
+      setLocked(false);
+    }
     modeRef.current = next;
     setMode(next);
     requestRenderRef.current?.();
@@ -76,18 +87,35 @@ export const Scene3DWorld = memo(function Scene3DWorld({
   }, [config.animated, mode, reduced, changeMode]);
   useEffect(() => {
     const stage = hostRef.current?.parentElement;
-    if (!stage || mode !== 'drive' || !active || webglFailed) return;
+    if (
+      !stage ||
+      (mode !== 'drive' && mode !== 'drone') ||
+      !active ||
+      webglFailed
+    )
+      return;
     const composer = stage.querySelector<HTMLElement>(
       '.ag-composer-region textarea,textarea.ag-composer-region,.ag-composer-region [contenteditable=true]',
     );
-    stage.dataset.harborDrive = 'true';
+    stage.dataset.harborDrive = mode;
+    const unbind =
+      mode === 'drone' && engineRef.current
+        ? flightControls(
+            stage,
+            engineRef.current,
+            () => changeMode('view'),
+            () => setHidden((h) => !h),
+            setLocked,
+          )
+        : undefined;
     hud.current?.focus({ preventScroll: true });
     return () => {
+      unbind?.();
       delete stage.dataset.harborDrive;
       if (stage.isConnected && document.hasFocus())
         composer?.focus({ preventScroll: true });
     };
-  }, [mode, active, webglFailed]);
+  }, [mode, active, webglFailed, changeMode]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -171,6 +199,7 @@ export const Scene3DWorld = memo(function Scene3DWorld({
       }
       if (
         modeRef.current === 'drive' ||
+        modeRef.current === 'drone' ||
         (!motionQuery.matches && configRef.current.animated)
       )
         sceneTime += Math.min(100, now - lastFrame) * 0.001;
@@ -199,6 +228,10 @@ export const Scene3DWorld = memo(function Scene3DWorld({
         console.error('3D render failed', error);
         fail();
         return;
+      }
+      if (modeRef.current === 'drone' && now - lastHud >= 70) {
+        setDrone(engine.flight?.());
+        lastHud = now;
       }
       if (modeRef.current === 'drive' && now - lastHud >= 90) {
         setBoat(engine.telemetry?.());
@@ -247,7 +280,7 @@ export const Scene3DWorld = memo(function Scene3DWorld({
       if (event.button !== 0 || !engine) return;
       const el = event.target as HTMLElement | null;
       if (el?.closest(INTERACTIVE_SELECTOR)) return;
-      if (modeRef.current === 'drive') {
+      if (modeRef.current === 'drive' || modeRef.current === 'drone') {
         event.preventDefault();
         hud.current?.focus({ preventScroll: true });
       }
@@ -260,7 +293,7 @@ export const Scene3DWorld = memo(function Scene3DWorld({
     };
 
     const onPointerMove = (event: PointerEvent) => {
-      if (!dragState) return;
+      if (!dragState || document.pointerLockElement === stage) return;
       const rect = host.getBoundingClientRect();
       if (dragState && dragState.id === event.pointerId && engine) {
         const dx = event.clientX - dragState.x;
@@ -310,7 +343,7 @@ export const Scene3DWorld = memo(function Scene3DWorld({
     const onDoubleClick = (event: MouseEvent) => {
       const el = event.target as HTMLElement | null;
       if (el?.closest(INTERACTIVE_SELECTOR) || !engine) return;
-      if (modeRef.current === 'drive') return;
+      if (modeRef.current === 'drive' || modeRef.current === 'drone') return;
       changeMode('view');
       engine.focusPreset('overview');
       world.writeView?.('overview');
@@ -506,7 +539,7 @@ export const Scene3DWorld = memo(function Scene3DWorld({
       requestRenderRef.current?.();
       return;
     }
-    if (modeRef.current === 'drive')
+    if (modeRef.current === 'drive' || modeRef.current === 'drone')
       hud.current?.focus({ preventScroll: true });
     setWeatherState(next);
     world.writeWeather(next);
@@ -528,21 +561,24 @@ export const Scene3DWorld = memo(function Scene3DWorld({
       </div>
       <div
         className="ag-rio-hud"
+        style={mode === 'drone' && hidden ? { display: 'none' } : undefined}
         role="group"
         aria-label={world.label + ' 3D 视角与天气'}
         title={
-          mode === 'drive'
-            ? '滚轮调整跟随距离 · 拖拽环顾'
-            : '滚轮缩放 · 拖拽环绕 · 双击复位'
+          mode === 'drone'
+            ? '点击锁定视角 · 滚轮调整焦距 · Esc 退出'
+            : mode === 'drive'
+              ? '滚轮调整跟随距离 · 拖拽环顾'
+              : '滚轮缩放 · 拖拽环绕 · 双击复位'
         }
       >
-        {mode === 'drive' ? (
+        {mode === 'drive' || mode === 'drone' ? (
           <button
             className="ag-rio-hud-btn"
             type="button"
             onClick={() => changeMode('view')}
           >
-            退出驾驶
+            {mode === 'drone' ? '退出飞行' : '退出驾驶'}
           </button>
         ) : (
           world.views.map(([id, label]) => (
@@ -572,7 +608,7 @@ export const Scene3DWorld = memo(function Scene3DWorld({
             {opt.label}
           </button>
         ))}
-        {world.id === 'la' && mode !== 'drive' && (
+        {world.id === 'la' && mode !== 'drive' && mode !== 'drone' && (
           <>
             <span className="ag-rio-hud-sep" aria-hidden="true" />
             <button
@@ -604,9 +640,31 @@ export const Scene3DWorld = memo(function Scene3DWorld({
             >
               驾驶
             </button>
+            <button
+              type="button"
+              className="ag-rio-hud-btn"
+              disabled={!ready || !engineRef.current?.flightMap}
+              title={
+                ready && !engineRef.current?.flightMap
+                  ? '飞行碰撞数据不可用'
+                  : '第一人称自由飞行 · Esc 返回'
+              }
+              onClick={() => changeMode('drone')}
+            >
+              无人机
+            </button>
           </>
         )}
       </div>
+      {mode === 'drone' && drone && engineRef.current?.flightMap && (
+        <DroneHud
+          hud={hud}
+          data={drone}
+          map={engineRef.current.flightMap}
+          hidden={hidden}
+          locked={locked}
+        />
+      )}
       {mode === 'drive' && boat && <BoatHud hud={hud} boat={boat} />}
     </>
   );

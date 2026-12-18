@@ -6,6 +6,26 @@ const facade =
   common +
   `
 varying vec3 P,N;
+#ifdef YARD
+varying vec2 dock;
+vec3 apron(vec3 n,float light){
+ vec2 uv=vec2(abs(dock.x),dock.y);
+ vec2 lane=abs(mod(uv-vec2(1360.,161.),vec2(87.,37.))-vec2(43.5,18.5));
+ vec2 aa=max(vec2(.001),fwidth(uv));
+ vec2 lines=1.-smoothstep(vec2(.12),vec2(.12)+aa,abs(lane-vec2(3.,7.)));
+ lines*=min(vec2(1.),.25/aa);
+ float wet=climate.z*noise2(uv*.13);
+ vec3 c=vec3(.115,.133,.154)*light*climate.w*(.79+noise2(uv*.7)*.26+wet*.25);
+ if(n.y<.5)return c*.7;
+ float markings=max(lines.x,lines.y)*(1.-smoothstep(442.,444.,uv.y))*smoothstep(120.,122.,uv.y);
+ c+=vec3(.52,.39,.18)*markings*climate.w;
+ float quay=abs(uv.y-607.);
+ c+=step(quay,1.3)*mix(vec3(.02),vec3(.68,.43,.11),step(.5,fract((uv.x+uv.y)*.19)));
+ vec2 pole=vec2(mod(uv.x-1317.,87.)-43.5,mod(uv.y-67.,148.)-74.);
+ float glow=exp(-.0016*dot(pole,pole))*step(67.,uv.y)*step(uv.x,2013.);
+ return c+vec3(.29,.206,.115)*glow*(.63+.44*wet);
+}
+#endif
 #ifdef BLOCK
 varying vec3 V;
 #else
@@ -61,6 +81,9 @@ void main(){
  vec3 n=normalize(N);float type=floor(V.x+.5);float seed=floor(V.y+.5);
  float light=.48+.35*max(0.,dot(n,vec3(-.42,.76,.48)))+.12*n.z;
  vec3 c;
+ #ifdef YARD
+ c=apron(n,light);
+ #else
  if(type<6. && n.y<.5){
   c=curtains(type,seed,n);
  }else if(type<7.){
@@ -71,7 +94,12 @@ void main(){
   c*=light*climate.w;
   if(type==9.)c+=vec3(.46,.165,.055)*pow(max(0.,1.-abs(P.y-31.)/120.),3.)*(.42+.4*n.z);
  }else {
-  if(type>13.5){
+  if(type>19.5)c=vec3(.07,.157,.118)*(.8+.44*n.y)*climate.w;
+  else if(type>18.5)c=vec3(.64,.56,.4)*climate.w;
+  else if(type>17.5)c=vec3(.102,.12,.141)*light*climate.w*(.85+.35*noise2(P.xz*4.))+climate.z*vec3(.02,.026,.039);
+  else if(type>16.5)c=mix(vec3(.045,.105,.079),vec3(.165,.18,.15),noise2(P.xz*.066))*climate.w*(.55+.73*noise2(P.xz*.54));
+  else if(type>14.5)c=(type<15.5?vec3(.65,.21,.096):vec3(.094,.36,.46))*light*climate.w*(.84+.16*sin((P.x+P.z)*31.)*(1.-smoothstep(.02,.15,fwidth(P.x+P.z))));
+  else if(type>13.5){
     vec2 uv=vec2(P.z+P.x*step(.5,abs(n.z)),n.y>.5?P.x:P.y);
     float salt=noise2(uv*3.)*.34+noise2(uv*.67)*.53+noise2(uv*22.)*.13;
     float seams=smoothstep(.0,.022,abs(fract(uv.x/6.)-.5));
@@ -82,6 +110,7 @@ void main(){
   }else c=type<12.?vec3(1.,.76,.51):type<13.?vec3(1.,.067,.026):vec3(.86,.9,1.);
  }
  if(type==12.) c*=.76+.24*smoothstep(-.4,.6,sin(clock*2.4+P.y*.42+P.z*.003));
+ #endif
  gl_FragColor=vec4(air(c,P),1.);
 }
 `;
@@ -91,8 +120,13 @@ const codes: Record<string, number> = {
   Pale: 1,
   Roof: 6,
   Quay: 14,
+  Rust: 15,
+  Freight: 16,
+  Hillside: 17,
+  Asphalt: 18,
+  Mark: 19,
   Hoist: 9,
-  Palm: 10,
+  Palm: 20,
   Alloy: 7,
   Concrete: 8,
   Steel: 9,
@@ -104,13 +138,15 @@ const codes: Record<string, number> = {
 export function cityMaterial(env: Environment, mat?: string, seed = 10) {
   return new ShaderMaterial({
     defines:
-      mat === 'Palm'
-        ? { PALM: 1 }
-        : mat === 'Hoist'
-          ? { HOIST: 1 }
-          : mat
-            ? {}
-            : { BLOCK: 1 },
+      mat === 'Apron'
+        ? { YARD: 1 }
+        : mat === 'Palm'
+          ? { PALM: 1 }
+          : mat === 'Hoist'
+            ? { HOIST: 1 }
+            : mat
+              ? {}
+              : { BLOCK: 1 },
     uniforms: {
       ...env,
       style: { value: new Vector3(codes[mat ?? ''] ?? 6, seed, 0) },

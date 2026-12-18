@@ -41,10 +41,20 @@ export interface MarineConfig {
     path: [number, number][];
   }[];
 }
+export interface Road {
+  kind: 'avenue' | 'boulevard' | 'motorway' | 'ramp' | 'hills';
+  points: XYZ[];
+}
+export interface Plan {
+  piers: number[];
+  coast: [number, number][];
+  routes: Road[];
+}
 export interface City {
   props: Record<string, [string, string, string]>;
   version: number;
   world: {
+    plan: Plan;
     marine: MarineConfig;
     terrain: {
       horizonLayers: number;
@@ -67,7 +77,14 @@ export interface City {
       cityCarsPerLane: number;
     };
     film: { vignette: number; grain: number; bloom: number; rain: number };
-    plots: { x: number; z: number; h: number; asset: string }[];
+    plots: {
+      x: number;
+      z: number;
+      w: number;
+      d: number;
+      h: number;
+      asset: string;
+    }[];
     ground: number;
     bridge: Bridge;
     blockSize: number;

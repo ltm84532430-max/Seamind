@@ -1,0 +1,136 @@
+.ag-flight {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  outline: none;
+  pointer-events: none;
+  color: #f4fafb;
+  font:
+    12px/1.4 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  container-type: inline-size;
+}
+.ag-flight > div {
+  position: absolute;
+}
+.ag-flight-mode,
+.ag-flight-rose,
+.ag-flight-stats,
+.ag-flight-guide,
+.ag-flight-alert {
+  background: #081924de;
+  border: 1px solid #d2f9ff42;
+  border-radius: 7px;
+  padding: 6px 11px;
+  white-space: nowrap;
+}
+.ag-flight-mode {
+  left: 14px;
+  top: 12px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.ag-flight-mode i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #75edc8;
+}
+.ag-flight-mode small {
+  color: #91dccb;
+  letter-spacing: 1px;
+}
+.ag-flight-mark,
+.ag-flight-rose,
+.ag-flight-guide,
+.ag-flight-alert {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.ag-flight-mark {
+  width: 46px;
+  top: calc(50% - 11px);
+  filter: drop-shadow(0 1px 1px #13212c);
+}
+.ag-flight-rose {
+  top: 60px;
+  letter-spacing: 1px;
+}
+.ag-flight-rose:after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  border: 5px solid transparent;
+  border-top-color: #75edc8;
+  transform: translateX(-50%);
+}
+.ag-flight-rose b,
+.ag-flight-stats b {
+  font-size: 15px;
+  color: #fff;
+}
+.ag-flight-stats {
+  right: 16px;
+  bottom: 67px;
+  display: grid;
+  gap: 4px;
+  text-align: right;
+  color: #c0d5dc;
+}
+.ag-flight-stats span {
+  display: grid;
+  grid-template-columns: 30px 55px 28px;
+  align-items: baseline;
+  text-align: left;
+}
+.ag-flight-stats b {
+  text-align: right;
+  margin-right: 5px;
+}
+.ag-flight-map {
+  left: 16px;
+  bottom: 67px;
+  width: clamp(106px, 14cqw, 166px);
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2px solid #d4fcfc96;
+  background: #142736;
+}
+.ag-flight-map svg {
+  display: block;
+  width: 100%;
+}
+.ag-flight-map b {
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  transform: translateX(-50%);
+  font-size: 11px;
+}
+.ag-flight-guide {
+  bottom: 14px;
+  max-width: calc(100% - 60px);
+  font-size: 11px;
+  white-space: normal;
+  text-align: center;
+}
+.ag-flight-alert {
+  top: calc(50% + 26px);
+  color: #ffbf89;
+}
+@container (max-width:660px) {
+  .ag-flight-mode {
+    top: 58px;
+  }
+  .ag-flight-stats,
+  .ag-flight-map {
+    bottom: 90px;
+  }
+  .ag-flight-rose {
+    top: 103px;
+  }
+}

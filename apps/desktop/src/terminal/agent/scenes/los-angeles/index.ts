@@ -9,6 +9,10 @@ import {
 } from 'three';
 import type { WorldHandle } from '../core/contracts';
 import { read, release } from '../core/resource-manager';
+import { Flight } from './drone/flight';
+import type { Airspace } from './collision/airspace';
+import { chart } from './districts/plan';
+import { landscape } from './districts/landscape';
 import { Director } from './cameras/director';
 import { fleet } from './marine/fleet';
 import { shower } from './effects/rain';
@@ -36,7 +40,14 @@ export async function createHarbor(
   const city: City = JSON.parse(
     new TextDecoder().decode(await read(base + 'manifest.json', signal)),
   );
-  if (city.version !== 1) throw new Error('Unknown harbor package');
+  if (city.version !== 2 && city.version !== 1)
+    throw new Error('Unknown harbor package');
+  if (city.version === 1)
+    city.world.plan = {
+      piers: Array.from({ length: 49 }, (_, i) => i - 24),
+      coast: [],
+      routes: [],
+    };
   signal.throwIfAborted();
   const gl = new WebGLRenderer({ canvas, powerPreference: 'high-performance' });
   const world = new Scene(),
@@ -44,6 +55,7 @@ export async function createHarbor(
     camera = rig.camera.clone(),
     mirror = new PerspectiveCamera();
   const director = new Director();
+  let air: Airspace | undefined, flight: Flight | undefined;
   let main: Awaited<ReturnType<typeof mainStreet>> | undefined;
   let sim: HarborPhysics | undefined,
     boats: Awaited<ReturnType<typeof fleet>> | undefined;
@@ -84,6 +96,9 @@ export async function createHarbor(
   function dispose() {
     if (disposed) return;
     disposed = true;
+    air?.dispose();
+    air = undefined;
+    flight = undefined;
     sim?.dispose();
     sim = undefined;
     stream.dispose();
@@ -96,12 +111,15 @@ export async function createHarbor(
   }
   try {
     horizon(world, env, city.world);
+    const port = waterfront(env, city),
+      districts = city.version === 2 ? landscape(city, env) : new Scene();
     world.add(
       rain,
       ocean,
       street,
       lights(env, city),
-      waterfront(env, city),
+      port,
+      districts,
       exposure(city.world.bridge, env),
       traffic(env, city.world),
     );
@@ -115,6 +133,22 @@ export async function createHarbor(
       signal.throwIfAborted();
       boats = await fleet(city, env, signal, sim);
       world.add(boats.root);
+      if (city.version === 2)
+        try {
+          const { Airspace } = await import('./collision/airspace');
+          signal.throwIfAborted();
+          air = new Airspace(city, env, sim);
+          air.traffic = main.sim;
+          air.addScenery(port);
+          air.addScenery(districts);
+          stream.connect(air);
+          flight = new Flight(air);
+        } catch (error) {
+          air?.dispose();
+          air = undefined;
+          signal.throwIfAborted();
+          console.warn('Flight data unavailable', error);
+        }
     } catch (error) {
       sim?.dispose();
       sim = undefined;
@@ -124,6 +158,13 @@ export async function createHarbor(
         error,
       );
     }
+    signal.throwIfAborted();
+    // Link shaders while the offline preview is still visible. Compile against
+    // the same output color spaces as the scene and final screen passes.
+    gl.setRenderTarget(frame);
+    const scenery = gl.compileAsync(world, camera);
+    gl.setRenderTarget(null);
+    await Promise.all([scenery, gl.compileAsync(post.scene, post.camera)]);
     signal.throwIfAborted();
   } catch (error) {
     dispose();
@@ -172,7 +213,8 @@ export async function createHarbor(
       previous = now;
       const seconds = paused ? 0 : Math.max(0, Math.min(0.1, time - lastTime));
       lastTime = time;
-      const live = config.animated || director.mode === 'drive';
+      const flying = director.mode === 'drone';
+      const live = config.animated || director.mode === 'drive' || flying;
       const goal = atmosphere(
         weather,
         config.colorMode === 'cobalt' ||
@@ -196,9 +238,19 @@ export async function createHarbor(
       if (director.mode === 'view') {
         rig.update(config.animated ? dt : 1);
         camera.copy(rig.camera);
+      } else if (flying && flight) {
+        stream.prepare(flight.position, flight.velocity);
+        flight.advance(seconds, !config.animated);
+        flight.camera(camera);
       } else director.update(camera, seconds, sim, !config.animated);
       rain.visible = false;
-      stream.update(camera, size.y, quality, live && director.mode !== 'view');
+      stream.update(
+        camera,
+        size.y,
+        quality,
+        live && director.mode !== 'view',
+        flying,
+      );
       // The two surfaces share an approximation in low-power mode.
       ocean.visible = street.visible = false;
       reflect(0, reflection);
@@ -221,7 +273,16 @@ export async function createHarbor(
         director.mode === 'cruise' && quality === 1 ? director.focus : 0;
       gl.render(post.scene, post.camera);
     },
+    flightMap: flight ? chart(city) : undefined,
+    flight: flight ? () => flight!.telemetry() : undefined,
+    droneInput(key, down) {
+      if (!paused && director.mode === 'drone') flight?.input(key, down);
+    },
+    hover: () => flight?.hover(),
     setMode(mode) {
+      if (mode === 'drone' && !flight) return false;
+      if (mode === 'drone') flight?.reset();
+      if (director.mode === 'drone') flight?.hover();
       if (mode === 'drive' && !sim) return false;
       if (director.mode === 'cruise' && mode !== 'cruise') rig.adopt(camera);
       if (director.mode === 'drive') {
@@ -236,14 +297,25 @@ export async function createHarbor(
     },
     pause(state) {
       paused = state;
-      if (state) sim?.keys.clear();
+      if (state) {
+        sim?.keys.clear();
+        flight?.hover();
+      }
     },
     telemetry: sim ? () => sim!.telemetry() : undefined,
     focusPreset: (id) => rig.focus(id),
     orbitBy: (x, y) =>
-      director.mode === 'drive' ? director.orbit(x, y) : rig.orbit(x, y),
+      director.mode === 'drone'
+        ? flight?.look(x, y)
+        : director.mode === 'drive'
+          ? director.orbit(x, y)
+          : rig.orbit(x, y),
     zoomBy: (d) =>
-      director.mode === 'drive' ? director.zoom(d) : rig.magnify(d),
+      director.mode === 'drone'
+        ? flight?.zoom(d)
+        : director.mode === 'drive'
+          ? director.zoom(d)
+          : rig.magnify(d),
     setWeather: (id) => {
       weather = id;
       transition = true;

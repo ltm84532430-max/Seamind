@@ -60,9 +60,9 @@ export function avenue(
  }`,
   });
   const road = new Mesh(
-    new PlaneGeometry(4096, 2560).rotateX(-Math.PI / 2),
+    new PlaneGeometry(6144, 3072).rotateX(-Math.PI / 2),
     mat,
   );
-  road.position.set(0, height, 1280);
+  road.position.set(0, height, 1536);
   return road;
 }

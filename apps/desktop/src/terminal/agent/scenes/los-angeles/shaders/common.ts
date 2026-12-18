@@ -28,6 +28,9 @@ export const vertex = `
 uniform float clock,wind;
 #endif
 varying vec3 P,N;
+#ifdef YARD
+varying vec2 dock;
+#endif
 #ifdef BLOCK
 attribute vec3 info;
 varying vec3 V;
@@ -36,9 +39,14 @@ void main(){
  mat4 transform=modelMatrix;
  #ifdef USE_INSTANCING
  transform=transform*instanceMatrix;
+ #ifdef YARD
+ dock=(instanceMatrix*vec4(position,1.)).xz;
+ #endif
  #endif
  vec4 pos=transform*vec4(position,1.);
  #ifdef PALM
+ float lengthAlong=position.y+.5;
+ pos.y+=sin(lengthAlong*3.14159)*.83-.48*lengthAlong;
  float gust=sin(clock*1.82+pos.z*.097)+.4*sin(clock*3.42+pos.x);
  pos.xyz+=vec3(.24,.12,.07)*gust*wind*(position.y+.5);
  #endif

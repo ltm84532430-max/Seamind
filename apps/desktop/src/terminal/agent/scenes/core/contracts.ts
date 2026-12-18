@@ -1,7 +1,7 @@
 import type { AsciiWorldPalette } from '../../seamind-ascii-scene';
 import type { DitherSceneConfig } from '../../seamind-dither-engine';
 
-export type SceneMode = 'view' | 'cruise' | 'drive';
+export type SceneMode = 'view' | 'cruise' | 'drive' | 'drone';
 export type BoatTelemetry = {
   knots: number;
   heading: number;
@@ -12,7 +12,30 @@ export type BoatTelemetry = {
   impact: number;
   throttle: number;
 };
+export interface DroneTelemetry {
+  x: number;
+  z: number;
+  altitude: number;
+  speed: number;
+  heading: number;
+  distance: number;
+  fov: number;
+  alert: string;
+  district: string;
+}
+export interface FlightMap {
+  landmarks: number[][][];
+  home: [number, number];
+  roads: number[][][];
+  routeCount: number;
+  coast: number[][];
+  bridge: number[][];
+}
 export interface WorldHandle {
+  flightMap?: FlightMap;
+  droneInput?(key: string, down: boolean): void;
+  flight?(): DroneTelemetry;
+  hover?(): void;
   setMode?(mode: SceneMode): boolean;
   driveInput?(key: string, down: boolean): void;
   pause?(paused: boolean): void;

@@ -15,13 +15,31 @@
 | 06_materials | palette.json 定义建模初始材质。运行时根据 Blender 材质名分配玻璃、钢结构和灯光着色器，详见 materials/facade.ts |
 | 07_lighting | harbor.json 决定路灯、警示灯和码头间距。调整结构尺寸时也要检查已建模的灯座和主缆位置 |
 | 08_vfx | film.json 调整辉光、雨丝、暗角和颗粒强度。天气在 weather/state.ts，机位在 cameras/rig.ts |
-| 09_review | 四个非默认机位和[小艇驾驶](09_review/drive.webp)的实际 WebGL 审片图。默认机位直接复用安装包中的回退图 |
+| 09_review | 四个非默认机位、[小艇驾驶](09_review/drive.webp)与[无人机](09_review/drone.webp)的实际 WebGL 审片图。默认机位直接复用安装包中的回退图 |
+| 11_districts | [city.json](11_districts/city.json) 定义海岸折线、栈桥和道路控制点。道路在 roads/arteries.ts 生成，港区、坡地和步道由 districts/landscape.ts 与 world/port.ts 组装 |
 
 ## 观景和驾驶
 
 在无对话的 Agent 页面选「洛杉矶 3D」。默认保持机位。开启动画后可点「巡航」进入 100 秒循环，拖动画面或滚轮缩放即可接管。系统开启减少动态效果时停用巡航。
 
 点「驾驶」临时收起输入区域。用 W / S 或上下键推进、倒航，用 A / D 或左右键转向，空格制动。拖动可环顾，滚轮调整跟随距离。仪表箭头指向最近泊位，航向以北为 0°。船身与泊位近似平行、速度低于 3.6 节、距泊位不足 7.5 米且在浮桥外侧时，等「可停靠」亮起后按 E 辅助系泊。再按 E 或推进键离开。R 回初始泊位，Esc 回观景并恢复草稿。驾驶和巡航状态不跨会话保存。
+
+## 第一人称无人机
+
+在「洛杉矶 3D」点「无人机」，从金融中心上空起飞。沿正北方向飞过主街到达滨水步道，穿过主跨后右转可沿桥前往东侧港区。场景采用约 6 × 6 公里的虚构海湾布局，保留五个原有机位。航图北向朝上，空心圈标记起点。
+
+| 操作 | 效果 |
+|---|---|
+| W / S、A / D | 水平前后、左右移动，默认 12 米/秒。俯仰只改变构图 |
+| Q / E | 下降、上升，默认 8 米/秒 |
+| Shift / Ctrl | 水平加速到 35 米/秒、慢飞到 2 米/秒 |
+| 点击画面、拖动、滚轮 | 锁定鼠标后转向，也可以直接拖动环顾。滚轮调整视场角 25° 至 90° |
+| 空格 / R | 立即悬停、直接回到初始位置和朝向 |
+| H / Esc | 显隐仪表、退出并恢复输入草稿 |
+
+- 高度上限为海拔 650 米，离地读数通过向下查询地形、水面和静态结构获得。窗口失焦会悬停。飞行轨迹不跨会话保存。
+- 空中避障独立于小艇的航道边界。桥梁和地标使用中等细节的三角网格，楼宇和港区用简化碰撞体，车船按当前位置检测。高速移动使用球体扫掠，接近障碍减速，斜向接触时沿表面滑动。
+- 主城划分为 72 个 512 米街区。沿飞行方向预读 3.5 秒，未就绪的街区限制进入。修改道路控制点后运行 `--layout-only` 同步导出街区和清单，检查生成脚本的道路留空范围。
 
 ## 动态与物理
 
@@ -60,7 +78,9 @@ $build = 'tools/scenes/los-angeles/build.py'
 ```powershell
 node tools/scenes/los-angeles/review.mjs
 & $blender -b --factory-startup --python-exit-code 1 -P $build -- --layout-only
-corepack pnpm@9.15.9 --filter @markmap/desktop exec vitest run test/harbor-physics.test.ts test/seamind-los-angeles.test.ts test/seamind-rio-3d.test.ts test/seamind-ascii-world.test.ts test/seamind-dither-engine.test.ts
+corepack pnpm@9.15.9 --filter @markmap/desktop exec vitest run test/harbor-flight.test.ts test/harbor-physics.test.ts test/seamind-los-angeles.test.ts test/seamind-rio-3d.test.ts test/seamind-ascii-world.test.ts test/seamind-dither-engine.test.ts
 ```
+
+安装 FFmpeg 并将其加入 PATH 后，可用 `node tools/scenes/los-angeles/review.mjs --flight` 复现主街、桥底、桥塔、港区与高空回望的航线。输出 `output/playwright/harbor-flight.mp4` 为 1280 × 832、24 帧/秒，150 秒模拟时间压缩至约 47 秒。录制采用固定步长，不用于衡量交互帧率。
 
 审片按同一时间点渲染，实际视口为 1680 × 1092。运行包可脱机加载。街区由固定种子和地块坐标确定，手工建筑的保留地块不会被程序建筑覆盖。

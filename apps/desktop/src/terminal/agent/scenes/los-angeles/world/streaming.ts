@@ -11,6 +11,7 @@ import {
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import type { Airspace } from '../collision/airspace';
 import { blockGeometry } from '../architecture/blocks';
 import { cityMaterial } from '../materials/facade';
 import type { Environment } from '../weather/state';
@@ -22,9 +23,40 @@ type Tile = {
   geometry?: Mesh;
   buildings?: Building[];
   pending?: Promise<void>;
+  retryAt?: number;
   tier: number;
 };
 export class Streaming {
+  private air?: Airspace;
+  private ahead = new Vector3();
+  connect(air: Airspace) {
+    for (const entry of this.levels.values()) air.addScenery(entry.object);
+    this.air = air;
+  }
+  prepare(position: Vector3, velocity: Vector3) {
+    this.ahead.copy(position).addScaledVector(velocity, 3.5);
+    this.ahead.y = 0;
+    for (const [file, tile] of this.tiles) {
+      if (tile.bounds.distanceToPoint(this.ahead) > 560) continue;
+      if (tile.buildings) this.air?.district(file, tile.buildings);
+      else this.prefetch(file, tile);
+    }
+  }
+  private prefetch(file: string, tile: Tile) {
+    if (tile.pending || performance.now() < (tile.retryAt ?? 0)) return;
+    // Keep flight fenced off while the local file is unavailable. A transient
+    // failure must not leave a rejected promise for the next observation view.
+    void this.load(file, tile).catch(() => {
+      tile.pending = undefined;
+      tile.retryAt = performance.now() + 2000;
+    });
+  }
+  private load(file: string, tile: Tile) {
+    tile.pending = read(base + file, this.signal).then((bytes) => {
+      tile.buildings = JSON.parse(new TextDecoder().decode(bytes));
+    });
+    return tile.pending;
+  }
   private loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   private tiles = new Map<string, Tile>();
   private levels = new Map<string, { object: Object3D; tier: number }>();
@@ -102,6 +134,7 @@ export class Streaming {
     scale: number,
     quality: number,
     budgeted = false,
+    flying = false,
   ) {
     this.frustum.setFromProjectionMatrix(
       this.projection.multiplyMatrices(
@@ -114,7 +147,7 @@ export class Streaming {
     const deadline = performance.now() + 2.5;
     for (const [file, tile] of this.tiles) {
       const dist = tile.bounds.distanceToPoint(camera.position);
-      if (!this.frustum.intersectsBox(tile.bounds)) {
+      if (!this.frustum.intersectsBox(tile.bounds) && (!flying || dist > 400)) {
         if (tile.geometry && dist > 850) {
           tile.geometry.removeFromParent();
           tile.geometry.geometry.dispose();
@@ -124,11 +157,8 @@ export class Streaming {
         continue;
       }
       if (!tile.buildings) {
-        if (!tile.pending)
-          tile.pending = read(base + file, this.signal).then((bytes) => {
-            tile.buildings = JSON.parse(new TextDecoder().decode(bytes));
-          });
-        jobs.push(tile.pending);
+        if (!flying) jobs.push(tile.pending ?? this.load(file, tile));
+        else this.prefetch(file, tile);
         continue;
       }
       const tier = Math.min(
@@ -162,10 +192,11 @@ export class Streaming {
     height: number,
     quality: number,
     budgeted = false,
+    flying = false,
   ) {
     if (this.fault) throw this.fault;
     const scale = (height * camera.projectionMatrix.elements[5]) / 2;
-    const jobs = this.districts(camera, scale, quality, budgeted);
+    const jobs = this.districts(camera, scale, quality, budgeted, flying);
     const { bridge, plots } = this.city.world;
     for (const [name, entry] of this.levels) {
       if (budgeted && this.pending.size >= 2) break;

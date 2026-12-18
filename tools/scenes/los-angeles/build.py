@@ -19,7 +19,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "common/blender_export")]
 from architecture import landmark
 from bridge import bridge
 from marine import FLEET, PAINT, sculpt
-from generate_districts import districts
+from generate_districts import districts, sample_route
 
 world = json.loads((ART / "01_layout/world.json").read_text())
 palette = json.loads((ART / "06_materials/palette.json").read_text())
@@ -161,6 +161,7 @@ def main():
     )
     if not args.asset:
         for key, file in {
+            "plan": "11_districts/city.json",
             "terrain": "02_environment/terrain.json",
             "traffic": "05_props/traffic.json",
             "marine": "05_props/marine.json",
@@ -168,6 +169,9 @@ def main():
             "film": "08_vfx/film.json",
         }.items():
             world[key] = json.loads((ART / file).read_text())
+        for road in world["plan"]["routes"]:
+            road["points"] = sample_route(road)
+        data["version"] = 2
         data["world"] = world
         data["districts"] = districts(world, OUT)
     if not args.layout_only:

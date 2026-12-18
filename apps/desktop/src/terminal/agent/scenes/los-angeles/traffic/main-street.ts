@@ -174,5 +174,5 @@ export async function mainStreet(
       model.instanceMatrix.needsUpdate = true;
   }
   update(0);
-  return { root, update };
+  return { root, update, sim };
 }

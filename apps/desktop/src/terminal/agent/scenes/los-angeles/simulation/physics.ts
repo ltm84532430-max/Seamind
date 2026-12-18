@@ -58,8 +58,23 @@ export class HarborPhysics {
       );
     }
     fixed(this.world, 0, 25, 4300, 55);
+    const coast = city.world.plan.coast;
+    for (let i = 1; i < coast.length; i++) {
+      const [x, z] = coast[i - 1],
+        [u, v] = coast[i];
+      if (z === 0 && v === 0) continue;
+      fixed(
+        this.world,
+        (u + x) * 0.5,
+        (z + v) * 0.5,
+        1,
+        Math.hypot(u - x, v - z) + 0.2,
+        Math.atan2(u - x, v - z),
+        4.1,
+      );
+    }
     fixed(this.world, 0, -1790, 4500, 100);
-    for (let i = -24; i <= 24; i++)
+    for (const i of city.world.plan.piers)
       fixed(this.world, i * lighting.quaySpacing, -35, 17, 78);
     for (const [x, z] of marine.berths)
       fixed(this.world, x - 3.6, z, 2.5, 12, 0, 1);
