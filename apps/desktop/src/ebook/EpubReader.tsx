@@ -1,3 +1,4 @@
+import { useWorkspacePhase } from '../performance/lifecycle/use-workspace-runtime';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import ReaderHeader from './ReaderHeader';
@@ -883,7 +884,10 @@ export default function EpubReader({
   }, [annotations, selection.progressKey]);
 
   // Active reading duration heartbeat (15s flush, 90s idle cutoff, pauses when hidden)
+  const viewActive = useWorkspacePhase('reader') === 'active';
   useEffect(() => {
+    if (!viewActive) return;
+
     const activeKey = selection.progressKey;
     if (!activeKey) return undefined;
 
@@ -938,7 +942,7 @@ export default function EpubReader({
       window.removeEventListener('wheel', markActive);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [selection.progressKey]);
+  }, [viewActive, selection.progressKey]);
 
   useEffect(() => {
     const main = stageRef.current?.parentElement;

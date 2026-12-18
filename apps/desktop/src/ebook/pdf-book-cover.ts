@@ -1,3 +1,5 @@
+import { WeightedLru } from '../performance/memory/weighted-lru';
+import { budget, stringBytes } from '../performance/memory/cache-budget';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { libraryApi } from '../library/library-api';
 import type { PdfBookDocument } from '../library/library';
@@ -18,7 +20,11 @@ let databasePromise: Promise<IDBDatabase> | null = null;
 let activeRenders = 0;
 const renderQueue: Array<() => void> = [];
 const inFlight = new Map<string, Promise<string | null>>();
-const sessionCovers = new Map<string, string>();
+const sessionCovers = new WeightedLru<string, string>(
+  budget.covers,
+  stringBytes,
+  MAX_SESSION_COVERS,
+);
 
 function bookKey(rootPath: string, relativePath: string) {
   return `${rootPath}\u0000${relativePath}`;
@@ -29,11 +35,7 @@ function bookSignature(book: PdfBookDocument) {
 }
 
 function rememberCover(key: string, dataUrl: string) {
-  sessionCovers.delete(key);
   sessionCovers.set(key, dataUrl);
-  if (sessionCovers.size > MAX_SESSION_COVERS) {
-    sessionCovers.delete(sessionCovers.keys().next().value!);
-  }
 }
 
 function openDatabase(): Promise<IDBDatabase> {

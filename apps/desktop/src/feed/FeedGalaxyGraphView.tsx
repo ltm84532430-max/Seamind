@@ -346,11 +346,12 @@ export function FeedGalaxyGraphView({
   const reheatSimulation = useCallback(
     (alpha = 0.32) => {
       revision.current++;
+      if (stop()) rafRef.current = null;
       if (!physicsRef.current) return;
       physicsRef.current.alpha = Math.max(physicsRef.current.alpha, alpha);
       startSimulation();
     },
-    [startSimulation],
+    [stop, startSimulation],
   );
 
   useEffect(() => {
@@ -511,6 +512,7 @@ export function FeedGalaxyGraphView({
 
   const handleResetView = () => {
     const state = createGalaxyPhysicsState(graph);
+    if (stop()) rafRef.current = null;
     physicsRef.current = state;
     syncPositions(state);
     startSimulation();

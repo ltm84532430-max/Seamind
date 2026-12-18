@@ -517,10 +517,23 @@ export function useAppController(options?: {
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   useEffect(() => {
     const resize = latestFrame<number>(setViewportWidth);
-    const onResize = () => resize.update(window.innerWidth);
+    // Native CSS handles continuous sizing. Re-render the shell only at a
+    // docking breakpoint or once the burst settles for gesture hit testing.
+    const tier = (w: number) =>
+      w >= 1400 ? 3 : w >= 1250 ? 2 : w >= 1080 ? 1 : 0;
+    let previous = tier(window.innerWidth);
+    let timer: number | undefined;
+    const onResize = () => {
+      const next = tier(window.innerWidth);
+      window.clearTimeout(timer);
+      if (next !== previous) resize.update(window.innerWidth);
+      previous = next;
+      timer = window.setTimeout(() => resize.update(window.innerWidth), 140);
+    };
     window.addEventListener('resize', onResize);
     return () => {
       resize.cancel();
+      window.clearTimeout(timer);
       window.removeEventListener('resize', onResize);
     };
   }, []);
@@ -7917,7 +7930,12 @@ export function useAppController(options?: {
     '--lg-app-bottom-pct': `${logicGraphDock.splitBottomPct}%`,
     '--terminal-height': `${terminalHeight}px`,
     '--terminal-width': `${terminalWidth}px`,
-    '--terminal-side-width': `${terminalSideWidth}px`,
+    '--terminal-side-width':
+      readerSplitActive || readerKnowledgeActive
+        ? 'min(var(--terminal-width), max(300px, 100vw - 880px))'
+        : isKnowledgeSurface
+          ? 'min(var(--terminal-width), max(320px, 100vw - 680px))'
+          : 'var(--terminal-width)',
     '--knowledge-sidebar-column': `var(--sidebar-preview, ${activeWorkspace === 'mindmap' ? (libraryCollapsed ? 42 : knowledgeSidebarWidth) : knowledgeSidebarCollapsed ? 42 : knowledgeSidebarWidth}px)`,
     '--seamind-media-min-w': `${mindmapMediaBounds.minWidth}px`,
     '--seamind-media-max-w': `${mindmapMediaBounds.maxWidth}px`,

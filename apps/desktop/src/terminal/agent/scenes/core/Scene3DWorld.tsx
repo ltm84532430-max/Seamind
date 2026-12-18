@@ -1,3 +1,5 @@
+import { afterInteraction } from '../../../../performance/scheduler/interaction-scheduler';
+import { frames } from '../../../../performance/scheduler/frame-scheduler';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { THEME_PALETTE_CHANGED_EVENT } from '../../../../ui/theme-engine';
 import type { AsciiWorldPalette } from '../../seamind-ascii-scene';
@@ -155,7 +157,7 @@ export const Scene3DWorld = memo(function Scene3DWorld({
 
     const stopLoop = () => {
       if (raf) {
-        window.cancelAnimationFrame(raf);
+        frames.cancel(raf);
         raf = 0;
       }
     };
@@ -170,7 +172,7 @@ export const Scene3DWorld = memo(function Scene3DWorld({
 
     const schedule = () => {
       if (!disposed && !raf && !document.hidden && !paused) {
-        raf = window.requestAnimationFrame(tick);
+        raf = frames.request(null, tick, 2);
       }
     };
 
@@ -179,6 +181,7 @@ export const Scene3DWorld = memo(function Scene3DWorld({
       schedule();
     };
 
+    const unsubscribe = afterInteraction(() => requestRenderRef.current?.());
     const tick = (now: number) => {
       raf = 0;
       if (disposed || document.hidden || !engine) return;
@@ -405,7 +408,15 @@ export const Scene3DWorld = memo(function Scene3DWorld({
 
     canvas.addEventListener('webglcontextlost', fail);
     motionQuery.addEventListener('change', syncPalette);
-    const ro = new ResizeObserver(syncSize);
+    // The canvas already fills its host with CSS. Reallocate WebGL
+    // attachments only once after a burst of native resize events.
+    let resizeTimer: number | undefined;
+    const ro = new ResizeObserver(() => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        if (!disposed) syncSize();
+      }, 120);
+    });
     ro.observe(host);
 
     const shell = host.closest<HTMLElement>('.app-shell[data-theme]');
@@ -469,8 +480,10 @@ export const Scene3DWorld = memo(function Scene3DWorld({
       controller.abort();
       canvas.removeEventListener('webglcontextlost', fail);
       motionQuery.removeEventListener('change', syncPalette);
+      unsubscribe();
       stopLoop();
       if (typingTimer) window.clearTimeout(typingTimer);
+      window.clearTimeout(resizeTimer);
       ro.disconnect();
       themeObserver.disconnect();
       window.removeEventListener(THEME_PALETTE_CHANGED_EVENT, syncPalette);

@@ -1,3 +1,4 @@
+import { useWorkspacePhase } from '../performance/lifecycle/use-workspace-runtime';
 import {
   useCallback,
   useEffect,
@@ -322,13 +323,16 @@ export default function PlayerWorkspace({
     void reloadOverview();
   }, [reloadOverview]);
 
+  const viewActive = useWorkspacePhase('player') === 'active';
   useEffect(() => {
+    if (!viewActive) return;
+    setNow(Math.floor(Date.now() / 1000));
     const timer = window.setInterval(
       () => setNow(Math.floor(Date.now() / 1000)),
       60_000,
     );
     return () => window.clearInterval(timer);
-  }, []);
+  }, [viewActive]);
   useEffect(
     () => () => {
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);

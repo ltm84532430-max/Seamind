@@ -190,7 +190,6 @@ export function useShellResizeControls({
     if (!drag || drag.pointerId !== event.pointerId) return;
     widthPreview.update({
       key: '--terminal-width',
-      alias: '--terminal-side-width',
       unit: 'px',
       value: clampTerminalWidth(drag.width + drag.x - event.clientX),
     });

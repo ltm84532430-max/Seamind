@@ -1,4 +1,4 @@
-import { frames } from '../../performance/scheduler/frame-scheduler';
+import { bindViewport } from '../../performance/scheduler/demand-frame';
 import { useWorkspacePhase } from '../../performance/lifecycle/use-workspace-runtime';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -1982,6 +1982,11 @@ export function MathSceneGraphViewport({
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const phase = useWorkspacePhase('math');
+  const invalidateRef = useRef<(() => void) | null>(null);
+  // Props, projected labels and selection may change without moving the camera.
+  useEffect(() => {
+    invalidateRef.current?.();
+  });
   const released = phase === 'suspended' || phase === 'evicted';
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -2098,6 +2103,7 @@ export function MathSceneGraphViewport({
   // Trigger smooth camera glide when StoryDeck keyframe changes
   useEffect(() => {
     if (!cameraKeyframe) return;
+    invalidateRef.current?.();
     desiredCamPosRef.current = new THREE.Vector3(...cameraKeyframe.position);
     desiredCamTargetRef.current = new THREE.Vector3(...cameraKeyframe.target);
   }, [cameraKeyframe]);
@@ -2832,9 +2838,7 @@ export function MathSceneGraphViewport({
     );
     const planeTmpVec = new THREE.Vector3();
 
-    let rafId = 0;
     const animate = () => {
-      rafId = frames.request('math', animate);
       const in2dFloat = isFloat642dMode();
       const vw = host.clientWidth;
       const vh = host.clientHeight;
@@ -3183,10 +3187,15 @@ export function MathSceneGraphViewport({
           }
         }
       }
+      return in2dFloat
+        ? cam2dRef.current.animating
+        : Boolean(desiredCamPosRef.current || desiredCamTargetRef.current);
     };
-    rafId = frames.request('math', animate);
-
+    const loop = bindViewport(host, animate);
+    invalidateRef.current = loop.invalidate;
+    controls.addEventListener('change', loop.invalidate);
     const ro = new ResizeObserver(() => {
+      loop.invalidate();
       const rw = Math.max(1, host.clientWidth);
       const rh = Math.max(1, host.clientHeight);
       const curDpr = renderer.getPixelRatio();
@@ -3216,7 +3225,9 @@ export function MathSceneGraphViewport({
     ro.observe(host);
 
     return () => {
-      frames.cancel(rafId);
+      controls.removeEventListener('change', loop.invalidate);
+      invalidateRef.current = null;
+      loop.dispose();
       ro.disconnect();
       controls.removeEventListener('start', handleControlStart);
       renderer.domElement.removeEventListener('wheel', onWheel);
@@ -3230,6 +3241,7 @@ export function MathSceneGraphViewport({
       disposeObject3D(contentGroup);
       disposeObject3D(scaleGizmoGroup);
       renderer.dispose();
+      renderer.forceContextLoss();
       renderer.domElement.remove();
       rendererRef.current = null;
       sceneRef.current = null;
@@ -3411,6 +3423,7 @@ export function MathSceneGraphViewport({
       if (is3d) {
         controls.enableRotate = true;
         controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+        invalidateRef.current?.();
         desiredCamPosRef.current = new THREE.Vector3(
           extent * 1.25,
           extent * 0.95,
@@ -3425,6 +3438,7 @@ export function MathSceneGraphViewport({
         c2.cy = 0;
         c2.halfH = Math.max(1, extent * 0.85);
         c2.animating = false;
+        invalidateRef.current?.();
         desiredCamPosRef.current = new THREE.Vector3(0, 0, extent * 2.15);
         desiredCamTargetRef.current = new THREE.Vector3(0, 0, 0);
       }
@@ -3442,6 +3456,7 @@ export function MathSceneGraphViewport({
         Math.min(FLOAT64_MAX_HALF_H, baseHalfH * factor),
       );
       c2.animating = true;
+      invalidateRef.current?.();
       return;
     }
     const camera = cameraRef.current;
@@ -3453,6 +3468,7 @@ export function MathSceneGraphViewport({
     const nextDist = Math.max(0.0005, Math.min(500000, curDist * factor));
     offset.multiplyScalar(nextDist / curDist);
     desiredCamTargetRef.current = controls.target.clone();
+    invalidateRef.current?.();
     desiredCamPosRef.current = controls.target.clone().add(offset);
   };
 
@@ -3463,6 +3479,7 @@ export function MathSceneGraphViewport({
       c2.targetCy = 0;
       c2.targetHalfH = Math.max(1, extent * 0.85);
       c2.animating = true;
+      invalidateRef.current?.();
       setActiveCamPreset('front');
       return;
     }
@@ -3476,10 +3493,13 @@ export function MathSceneGraphViewport({
       setActiveCamPreset(preset);
     }
     if (!is3d || preset === 'front') {
+      invalidateRef.current?.();
       desiredCamPosRef.current = new THREE.Vector3(0, 0, extent * 2.15);
     } else if (preset === 'top') {
+      invalidateRef.current?.();
       desiredCamPosRef.current = new THREE.Vector3(0.01, extent * 2.1, 0.01);
     } else {
+      invalidateRef.current?.();
       desiredCamPosRef.current = new THREE.Vector3(
         extent * 1.25,
         extent * 0.95,
@@ -3512,6 +3532,7 @@ export function MathSceneGraphViewport({
     if (!camera || !controls || !is3d) return;
     setActiveCamPreset(null);
     desiredCamTargetRef.current = controls.target.clone();
+    invalidateRef.current?.();
     desiredCamPosRef.current = computeSnapCameraPosition(
       camera.position,
       controls.target,

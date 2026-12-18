@@ -1,3 +1,4 @@
+import { useWorkspacePhase } from '../performance/lifecycle/use-workspace-runtime';
 import { useEffect, useRef, useState } from 'react';
 import { feedApi } from './feed-api';
 import {
@@ -247,10 +248,13 @@ export function FeedHomeView({
   const savedLayouts = useRef(new Map<string, FeedHomeLayout>());
   const localDay = now.toDateString();
 
+  const viewActive = useWorkspacePhase('feed') === 'active';
   useEffect(() => {
+    if (!viewActive) return;
+    setNow(new Date());
     const timer = window.setInterval(() => setNow(new Date()), 15_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [viewActive]);
 
   useEffect(() => {
     let active = true;

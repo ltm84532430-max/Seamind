@@ -1,3 +1,5 @@
+import { budget } from '../../../../performance/memory/cache-budget';
+import { isInteracting } from '../../../../performance/scheduler/interaction-scheduler';
 import {
   DepthTexture,
   PerspectiveCamera,
@@ -185,6 +187,8 @@ export async function createHarbor(
       const ratio = Math.min(
         window.devicePixelRatio || 1,
         Math.sqrt([0, 3800000, 2073600, 950000][q] / (w * h)),
+        // Reserve room for color, depth, MSAA, post and reflection targets.
+        Math.sqrt(budget.gpu / (w * h * (q === 1 ? 72 : q === 2 ? 48 : 32))),
       );
       const width = Math.max(1, Math.floor(w * ratio)),
         height = Math.max(1, Math.floor(h * ratio));
@@ -254,18 +258,21 @@ export async function createHarbor(
       // The two surfaces share an approximation in low-power mode.
       ocean.visible = street.visible = false;
       reflect(0, reflection);
+      // Keep the water aligned with the live camera. Share its reflection
+      // with wet streets only while the user is manipulating the view.
+      const shared = quality === 3 || isInteracting();
+      street.material.uniforms.reflection.value = shared
+        ? reflection.texture
+        : pavement.texture;
       // From the bay, the street plane is entirely behind a north-facing chase camera.
       camera.getWorldDirection(look);
       const halfFov = Math.atan(
         Math.tan((camera.fov * Math.PI) / 360) * Math.hypot(1, camera.aspect),
       );
-      if (
-        quality !== 3 &&
-        (camera.position.z >= 0 || look.z > -Math.sin(halfFov))
-      )
+      if (!shared && (camera.position.z >= 0 || look.z > -Math.sin(halfFov)))
         reflect(ground, pavement);
       ocean.visible = street.visible = true;
-      rain.visible = climate.y > 0.01 && quality !== 3;
+      rain.visible = climate.y > 0.01 && !shared;
       gl.setRenderTarget(frame);
       gl.render(world, camera);
       gl.setRenderTarget(null);

@@ -592,7 +592,7 @@ export default function BrowserWorkspace({
 
   // Element Picker polling loop while active
   useEffect(() => {
-    if (!pickerActive || !isDesktop || !activeTab?.mounted) return;
+    if (!active || !pickerActive || !isDesktop || !activeTab?.mounted) return;
     const tabId = activeTab.id;
     let stopped = false;
 
@@ -637,6 +637,7 @@ export default function BrowserWorkspace({
       window.clearInterval(timer);
     };
   }, [
+    active,
     pickerActive,
     isDesktop,
     activeTab?.id,

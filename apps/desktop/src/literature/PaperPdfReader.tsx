@@ -1,3 +1,10 @@
+import { WeightedLru } from '../performance/memory/weighted-lru';
+import {
+  budget,
+  stringBytes,
+  pdfRenderRadius,
+} from '../performance/memory/cache-budget';
+import { useWorkspacePhase } from '../performance/lifecycle/use-workspace-runtime';
 import React, {
   useCallback,
   useEffect,
@@ -162,6 +169,8 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   onSendSelectionToCodeLab,
 }) => {
   const isBook = Boolean(book);
+  const phase = useWorkspacePhase(isBook ? 'reader' : 'literature');
+  const suspended = phase === 'suspended' || phase === 'evicted';
   const readerId = paper?.id ?? `book:${rootPath}:${book?.relativePath}`;
   const readerTitle = paper?.title ?? book?.title ?? 'PDF';
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
@@ -279,7 +288,18 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   const translationCancelRef = useRef(false);
   const preferencesReadyRef = useRef(false);
   const searchRequestRef = useRef(0);
-  const pageTextCacheRef = useRef(new Map<number, string>());
+  const pageTextCacheRef = useRef(
+    new WeightedLru<number, string>(budget.text, stringBytes),
+  );
+  useEffect(() => {
+    if (phase === 'evicted') pageTextCacheRef.current.clear();
+  }, [phase]);
+  const radius = pdfRenderRadius(
+    basePageSize.width,
+    basePageSize.height,
+    scale,
+    window.devicePixelRatio || 1,
+  );
   const scrollFrameRef = useRef<number | null>(null);
   const progressTimerRef = useRef<number | null>(null);
   const wheelAccumRef = useRef(0);
@@ -737,7 +757,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   );
 
   useEffect(() => {
-    if (!pdf || loading) return;
+    if (!pdf || loading || phase !== 'active') return;
     if (translationDisplayMode === 'off' && sidebarTab !== 'translation')
       return;
     const priorityPages =
@@ -750,6 +770,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
       void ensurePageLayoutAndCache(pg);
     }
   }, [
+    phase,
     effectiveMode,
     ensurePageLayoutAndCache,
     loading,
@@ -2121,8 +2142,9 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                       activeAnnotationId={activeAnnotationId}
                       lazy={effectiveMode === 'scroll'}
                       shouldRender={
-                        effectiveMode !== 'scroll' ||
-                        Math.abs(number - pageNumber) <= 3
+                        !suspended &&
+                        (effectiveMode !== 'scroll' ||
+                          Math.abs(number - pageNumber) <= radius)
                       }
                       baseSize={basePageSize}
                       onSizeMeasured={

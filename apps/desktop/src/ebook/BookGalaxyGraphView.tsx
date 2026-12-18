@@ -316,12 +316,13 @@ export function BookGalaxyGraphView({
   const reheatSimulation = useCallback(
     (alpha = 0.45) => {
       revision.current++;
+      if (stop()) rafRef.current = null;
       const state = physicsRef.current;
       if (!state) return;
       state.alpha = Math.max(state.alpha, alpha);
       startSimulationLoop();
     },
-    [startSimulationLoop],
+    [stop, startSimulationLoop],
   );
 
   // Reheat when physics sliders or visibility filters change
@@ -542,6 +543,7 @@ export function BookGalaxyGraphView({
 
   const handleResetView = () => {
     const state = createGalaxyPhysicsState(graph);
+    if (stop()) rafRef.current = null;
     physicsRef.current = state;
     syncPositionsFromPhysics(state);
     startSimulationLoop();

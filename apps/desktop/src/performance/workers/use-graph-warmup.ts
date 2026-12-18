@@ -26,10 +26,17 @@ const warmed = new WeakSet<object>();
 export function useGraphWarmup() {
   const cancel = useRef<(() => void) | null>(null);
   const stop = useCallback(() => {
-    cancel.current?.();
+    const pending = cancel.current;
     cancel.current = null;
+    pending?.();
+    return Boolean(pending);
   }, []);
-  useEffect(() => stop, [stop]);
+  useEffect(
+    () => () => {
+      stop();
+    },
+    [stop],
+  );
   const begin = useCallback(
     (task: Warmup, resume: (result?: Warmup['state']) => void) => {
       if (task.state.bodyList.length < 500 || warmed.has(task.state))
@@ -42,9 +49,17 @@ export function useGraphWarmup() {
       )
         return false;
       stop();
-      cancel.current = pool.submit(task, (result) =>
-        resume(result as Warmup['state'] | undefined),
-      );
+      // A module worker returns a structured clone. Mark that identity too,
+      // or every subsequent tick would re-submit the warmed state forever.
+      let completed = false;
+      const abort = pool.submit(task, (result) => {
+        completed = true;
+        cancel.current = null;
+        const state = result as Warmup['state'] | undefined;
+        if (state) warmed.add(state);
+        resume(state);
+      });
+      if (!completed) cancel.current = abort;
       return true;
     },
     [stop],

@@ -1,4 +1,4 @@
-import { frames } from '../../performance/scheduler/frame-scheduler';
+import { bindViewport } from '../../performance/scheduler/demand-frame';
 import { useWorkspacePhase } from '../../performance/lifecycle/use-workspace-runtime';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -2232,6 +2232,11 @@ export function ThreeMathViewport({
     useState<AxisStretchScale>(DEFAULT_AXIS_STRETCH);
 
   const phase = useWorkspacePhase('math');
+  const invalidateRef = useRef<(() => void) | null>(null);
+  // Props, projected labels and selection may change without moving the camera.
+  useEffect(() => {
+    invalidateRef.current?.();
+  });
   const released = phase === 'suspended' || phase === 'evicted';
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -2495,9 +2500,7 @@ export function ThreeMathViewport({
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
     const screenTmp = { x: 0, y: 0, visible: false };
-    let rafId = 0;
     const animate = () => {
-      rafId = frames.request('math', animate);
       if (desiredCamPosRef.current) {
         camera.position.lerp(desiredCamPosRef.current, 0.14);
         if (camera.position.distanceTo(desiredCamPosRef.current) < 0.03) {
@@ -2589,10 +2592,13 @@ export function ThreeMathViewport({
           }
         }
       }
+      return Boolean(desiredCamPosRef.current);
     };
-    rafId = frames.request('math', animate);
-
+    const loop = bindViewport(host, animate);
+    invalidateRef.current = loop.invalidate;
+    controls.addEventListener('change', loop.invalidate);
     const ro = new ResizeObserver(() => {
+      loop.invalidate();
       const w = Math.max(1, host.clientWidth);
       const h = Math.max(1, host.clientHeight);
       camera.aspect = w / h;
@@ -2602,7 +2608,9 @@ export function ThreeMathViewport({
     ro.observe(host);
 
     return () => {
-      frames.cancel(rafId);
+      controls.removeEventListener('change', loop.invalidate);
+      invalidateRef.current = null;
+      loop.dispose();
       ro.disconnect();
       controls.removeEventListener('start', handleControlStart);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
@@ -2612,6 +2620,7 @@ export function ThreeMathViewport({
       disposeObject3D(contentGroup);
       disposeObject3D(scaleGizmoGroup);
       renderer.dispose();
+      renderer.forceContextLoss();
       renderer.domElement.remove();
       rendererRef.current = null;
       threeSceneRef.current = null;
@@ -2765,6 +2774,7 @@ export function ThreeMathViewport({
         // Smooth camera glide when step extent grows or shrinks cleanly
         lastStepExtentRef.current = extent;
         if (is2d) {
+          invalidateRef.current?.();
           desiredCamPosRef.current = new THREE.Vector3(
             cam.position.x,
             cam.position.y,
@@ -2777,6 +2787,7 @@ export function ThreeMathViewport({
             4.1 * scale3d,
             6.0 * scale3d,
           );
+          invalidateRef.current?.();
           desiredCamPosRef.current = ctrl.target
             .clone()
             .addScaledVector(dir, targetDist);
@@ -2805,6 +2816,7 @@ export function ThreeMathViewport({
     const camera = cameraRef.current;
     const controls = controlsRef.current;
     if (!camera || !controls || !is3dScene) return;
+    invalidateRef.current?.();
     desiredCamPosRef.current = computeSnapCameraPosition(
       camera.position,
       controls.target,

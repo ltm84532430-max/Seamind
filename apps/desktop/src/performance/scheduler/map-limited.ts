@@ -1,3 +1,4 @@
+import { idleTurn } from './idle-queue';
 export async function mapLimited<T, R>(
   items: readonly T[],
   limit: number,
@@ -10,6 +11,7 @@ export async function mapLimited<T, R>(
     while (!cancelled() && cursor < items.length) {
       const index = cursor++;
       result[index] = await run(items[index]);
+      if (items.length > 16 && cursor < items.length) await idleTurn();
     }
   }
   await Promise.all(

@@ -1,3 +1,5 @@
+import { WeightedLru } from '../../../performance/memory/weighted-lru';
+import { budget } from '../../../performance/memory/cache-budget';
 import { cppLanguage } from '@codemirror/lang-cpp';
 import { pythonLanguage } from '@codemirror/lang-python';
 import {
@@ -1973,7 +1975,11 @@ export interface BuildStaticLogicGraphOptions {
 }
 
 const CELL_AST_CACHE_MAX = 128;
-const cellAstCache = new Map<string, CellAnalysisOutput>();
+const cellAstCache = new WeightedLru<string, CellAnalysisOutput>(
+  budget.graph,
+  (result) => 512 + result.nodes.length * 1024 + result.edges.length * 384,
+  CELL_AST_CACHE_MAX,
+);
 
 export function clearStaticAnalyzerCache(): void {
   cellAstCache.clear();
@@ -2034,9 +2040,6 @@ function analyzeCellCached(
 
   const hit = cellAstCache.get(key);
   if (hit) {
-    // Refresh LRU recency
-    cellAstCache.delete(key);
-    cellAstCache.set(key, hit);
     return cloneCellOutputWithContext(
       hit,
       cellIndex,
@@ -2063,10 +2066,6 @@ function analyzeCellCached(
     fresh = analyzeRCell(cell, cellIndex, color);
   }
 
-  if (cellAstCache.size >= CELL_AST_CACHE_MAX) {
-    const oldestKey = cellAstCache.keys().next().value;
-    if (oldestKey !== undefined) cellAstCache.delete(oldestKey);
-  }
   cellAstCache.set(key, fresh);
   return cloneCellOutputWithContext(
     fresh,

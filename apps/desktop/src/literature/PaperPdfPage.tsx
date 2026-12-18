@@ -150,7 +150,7 @@ export const PaperPdfPage: React.FC<PaperPdfPageProps> = ({
       cancelled = true;
       renderTask?.cancel();
       textLayer?.cancel();
-      if (lazy && canvas) {
+      if (canvas) {
         canvas.width = 0;
         canvas.height = 0;
         textLayerContainer.replaceChildren();

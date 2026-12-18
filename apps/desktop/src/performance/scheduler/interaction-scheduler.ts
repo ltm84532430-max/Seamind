@@ -68,16 +68,13 @@ export function useLayoutPreview(root: RefObject<HTMLElement | null>) {
           key,
           value,
           unit = '',
-          alias,
         }: {
           key: string;
           value: number;
           unit?: string;
-          alias?: string;
         }) => {
           const style = root.current?.style;
           style?.setProperty(key, value + unit);
-          if (alias) style?.setProperty(alias, value + unit);
         },
       ),
     [root],
@@ -86,14 +83,23 @@ export function useLayoutPreview(root: RefObject<HTMLElement | null>) {
   return preview;
 }
 
+const settled = new Set<() => void>();
+export function afterInteraction(fn: () => void) {
+  settled.add(fn);
+  return () => {
+    settled.delete(fn);
+  };
+}
 let interacting = false;
 export const isInteracting = () => interacting;
 export function watchInteractions() {
   const root = document.documentElement;
   let timer: number | undefined;
   const settle = () => {
+    if (!interacting) return;
     interacting = false;
     delete root.dataset.seamindInteracting;
+    for (const fn of settled) fn();
   };
   const mark = (event: Event) => {
     if (event.type === 'pointermove' && !(event as PointerEvent).buttons)

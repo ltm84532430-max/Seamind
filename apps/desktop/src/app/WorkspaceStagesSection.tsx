@@ -4,6 +4,10 @@ import type {
 } from '../knowledge/document-video';
 import {
   lazy,
+  memo,
+  useLayoutEffect,
+  useCallback,
+  useRef,
   Suspense,
   useEffect,
   useState,
@@ -61,21 +65,31 @@ import type { ActiveWorkspace } from './app-storage';
 type KnowledgeSplitHook = ReturnType<typeof useKnowledgeSplitWorkspace>;
 type ActiveDocHook = ReturnType<typeof useActiveDocument>;
 
+// Preserve callback identity across unrelated shell renders while using
+// the current document and workspace for actions performed later.
+function useAction<A extends unknown[], R>(callback: (...args: A) => R) {
+  const current = useRef(callback);
+  useLayoutEffect(() => {
+    current.current = callback;
+  }, [callback]);
+  return useCallback((...args: A) => current.current(...args), []);
+}
+const noEntries: never[] = [];
 const PlayerWorkspace = lazy(() => import('../player/PlayerWorkspace'));
-const TaskWorkspace = lazy(() => import('../tasks/TaskWorkspace'));
+const TaskWorkspace = memo(lazy(() => import('../tasks/TaskWorkspace')));
 const LiteratureWorkspace = lazy(
   () => import('../literature/LiteratureWorkspace'),
 );
-const FeedWorkspace = lazy(() => import('../feed/FeedWorkspace'));
+const FeedWorkspace = memo(lazy(() => import('../feed/FeedWorkspace')));
 const BrowserWorkspace = lazy(() => import('../browser/BrowserWorkspace'));
-const DevelopmentWorkspace = lazy(
-  () => import('../development/DevelopmentWorkspace'),
+const DevelopmentWorkspace = memo(
+  lazy(() => import('../development/DevelopmentWorkspace')),
 );
-const WhiteboardWorkspace = lazy(
-  () => import('../whiteboard/WhiteboardWorkspace'),
+const WhiteboardWorkspace = memo(
+  lazy(() => import('../whiteboard/WhiteboardWorkspace')),
 );
-const MathStudioWorkspace = lazy(
-  () => import('../math/presentation/MathStudioWorkspace'),
+const MathStudioWorkspace = memo(
+  lazy(() => import('../math/presentation/MathStudioWorkspace')),
 );
 const LabWorkspace = lazy(() =>
   import('../terminal/FocusedWorkspaces').then((m) => ({
@@ -319,6 +333,42 @@ export function WorkspaceStagesSection({
     (s) => s.setTerminalFeedArticleTitle,
   );
 
+  const clearWhiteboardFocusAction = useAction(onClearWhiteboardFocus);
+  const openWhiteboardEntityRefAction = useAction(onOpenWhiteboardEntityRef);
+  const clearFeedFocusArticleAction = useAction(onClearFeedFocusArticle);
+  const openTaskResourceAction = useAction(onOpenTaskResource);
+  const clearTaskCreateRequestAction = useAction(onClearTaskCreateRequest);
+  const clearTaskOpenIdAction = useAction(onClearTaskOpenId);
+  const setSaveMessageAction = useAction(onSetSaveMessage);
+  const exportWhiteboard = useAction((md: string, title: string) =>
+    onOpenGeneratedMindmap({
+      title: title.trim() || '白板思维导图',
+      markdown: md,
+      categoryFallback: '白板导图',
+      mapType: '白板导图',
+      tags: '白板, 导图',
+      statusMessage: '已从白板生成思维导图草稿',
+    }),
+  );
+  const exportFeed = useAction((md: string, title: string) =>
+    onOpenGeneratedMindmap({
+      title: title.trim() || '博客导图',
+      markdown: md,
+      categoryFallback: '未分类',
+      mapType: '博客导图',
+      tags: 'RSS, 博客, 导图',
+      statusMessage: '已从博客文章生成思维导图草稿',
+    }),
+  );
+  const selectArticle = useAction((id: string | null, title: string) => {
+    feedSelectedArticleIdRef.current = id;
+    setTerminalFeedArticleTitle(title);
+  });
+  const analyzeArticle = useAction((id: string) => {
+    feedSelectedArticleIdRef.current = id;
+    setTerminalDock('right', true);
+    setTerminalOpen(true);
+  });
   const universalSplitActive = Boolean(effectiveSecondary);
   const slotClass = (ws: ActiveWorkspace) => {
     if (!universalSplitActive) return '';
@@ -361,7 +411,7 @@ export function WorkspaceStagesSection({
         <ExamCenterWorkspace
           active={isVisible('exams')}
           provider={providerSettings}
-          books={librarySnapshot?.books ?? []}
+          books={librarySnapshot?.books ?? noEntries}
           libraryRoot={librarySnapshot?.rootPath ?? ''}
           bookFilter={examBookFilter}
           onBookFilterChange={setExamBookFilter}
@@ -620,9 +670,9 @@ export function WorkspaceStagesSection({
               pendingHabitCount={pendingHabitCount}
               createRequest={taskCreateRequest}
               openTaskId={taskOpenId}
-              onOpenTaskHandled={onClearTaskOpenId}
-              onCreateRequestHandled={onClearTaskCreateRequest}
-              onOpenResource={onOpenTaskResource}
+              onOpenTaskHandled={clearTaskOpenIdAction}
+              onCreateRequestHandled={clearTaskCreateRequestAction}
+              onOpenResource={openTaskResourceAction}
             />
           </Suspense>
         )}
@@ -691,26 +741,10 @@ export function WorkspaceStagesSection({
               provider={providerSettings}
               externalRevision={feedExternalRevision}
               focusArticleRequest={feedFocusArticleRequest}
-              onFocusArticleRequestHandled={onClearFeedFocusArticle}
-              onSelectedArticleChange={(id, title) => {
-                feedSelectedArticleIdRef.current = id;
-                setTerminalFeedArticleTitle(title);
-              }}
-              onAnalyzeArticle={(id) => {
-                feedSelectedArticleIdRef.current = id;
-                setTerminalDock('right', true);
-                setTerminalOpen(true);
-              }}
-              onOpenMindmap={(md, title) =>
-                onOpenGeneratedMindmap({
-                  title: title.trim() || '博客导图',
-                  markdown: md,
-                  categoryFallback: '未分类',
-                  mapType: '博客导图',
-                  tags: 'RSS, 博客, 导图',
-                  statusMessage: '已从博客文章生成思维导图草稿',
-                })
-              }
+              onFocusArticleRequestHandled={clearFeedFocusArticleAction}
+              onSelectedArticleChange={selectArticle}
+              onAnalyzeArticle={analyzeArticle}
+              onOpenMindmap={exportFeed}
             />
           </Suspense>
         )}
@@ -821,22 +855,13 @@ export function WorkspaceStagesSection({
             <WhiteboardWorkspace
               active={isVisible('whiteboard')}
               theme={theme}
-              documents={librarySnapshot?.documents ?? []}
-              books={librarySnapshot?.books ?? []}
-              pdfBooks={librarySnapshot?.pdfBooks ?? []}
+              documents={librarySnapshot?.documents ?? noEntries}
+              books={librarySnapshot?.books ?? noEntries}
+              pdfBooks={librarySnapshot?.pdfBooks ?? noEntries}
               focusRequest={whiteboardFocusRequest}
-              onFocusRequestHandled={onClearWhiteboardFocus}
-              onOpenEntityRef={onOpenWhiteboardEntityRef}
-              onExportMindmap={(md, title) =>
-                onOpenGeneratedMindmap({
-                  title: title.trim() || '白板思维导图',
-                  markdown: md,
-                  categoryFallback: '白板导图',
-                  mapType: '白板导图',
-                  tags: '白板, 导图',
-                  statusMessage: '已从白板生成思维导图草稿',
-                })
-              }
+              onFocusRequestHandled={clearWhiteboardFocusAction}
+              onOpenEntityRef={openWhiteboardEntityRefAction}
+              onExportMindmap={exportWhiteboard}
             />
           </Suspense>
         )}
@@ -854,7 +879,7 @@ export function WorkspaceStagesSection({
             <MathStudioWorkspace
               active={isVisible('math')}
               theme={theme}
-              onNotify={onSetSaveMessage}
+              onNotify={setSaveMessageAction}
             />
           </Suspense>
         )}

@@ -1,3 +1,4 @@
+import { useWorkspacePhase } from '../../performance/lifecycle/use-workspace-runtime';
 import { frames } from '../../performance/scheduler/frame-scheduler';
 import {
   type CSSProperties,
@@ -916,9 +917,14 @@ export default function MathStudioWorkspace({
     [mutateActiveDoc, sceneObjects],
   );
 
+  const playbackActive = useWorkspacePhase('math') === 'active' && active;
   // Playback timers
   useEffect(() => {
-    if (!active || !linAlgPlaying || activeDoc.domain !== 'linear-algebra')
+    if (
+      !playbackActive ||
+      !linAlgPlaying ||
+      activeDoc.domain !== 'linear-algebra'
+    )
       return;
     const timer = window.setInterval(() => {
       updateMathExperiment(activeDoc.id, (prev) => {
@@ -933,10 +939,11 @@ export default function MathStudioWorkspace({
       });
     }, 40);
     return () => window.clearInterval(timer);
-  }, [active, linAlgPlaying, activeDoc.domain, activeDoc.id]);
+  }, [playbackActive, linAlgPlaying, activeDoc.domain, activeDoc.id]);
 
   useEffect(() => {
-    if (!active || !gradPlaying || activeDoc.domain !== 'gradient-3d') return;
+    if (!playbackActive || !gradPlaying || activeDoc.domain !== 'gradient-3d')
+      return;
     const timer = window.setInterval(() => {
       updateMathExperiment(activeDoc.id, (prev) => {
         const maxS = prev.gradient3d.steps;
@@ -951,11 +958,11 @@ export default function MathStudioWorkspace({
       });
     }, 85);
     return () => window.clearInterval(timer);
-  }, [active, gradPlaying, activeDoc.domain, activeDoc.id]);
+  }, [playbackActive, gradPlaying, activeDoc.domain, activeDoc.id]);
 
   useEffect(() => {
     if (
-      !active ||
+      !playbackActive ||
       !graphPlaying ||
       activeDoc.domain !== 'graph-theory' ||
       !graphResult
@@ -976,11 +983,17 @@ export default function MathStudioWorkspace({
       });
     }, 700);
     return () => window.clearInterval(timer);
-  }, [active, graphPlaying, activeDoc.domain, activeDoc.id, graphResult]);
+  }, [
+    playbackActive,
+    graphPlaying,
+    activeDoc.domain,
+    activeDoc.id,
+    graphResult,
+  ]);
 
   useEffect(() => {
     if (
-      !active ||
+      !playbackActive ||
       !cltPlaying ||
       activeDoc.domain !== 'probability' ||
       !isCltMode
@@ -997,7 +1010,7 @@ export default function MathStudioWorkspace({
       });
     }, 260);
     return () => window.clearInterval(timer);
-  }, [active, cltPlaying, activeDoc.domain, activeDoc.id, isCltMode]);
+  }, [playbackActive, cltPlaying, activeDoc.domain, activeDoc.id, isCltMode]);
 
   const handleRunPython = useCallback(async () => {
     setPyRunning(true);
