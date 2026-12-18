@@ -1,3 +1,4 @@
+import { useWorkspaceRuntime } from '../performance/lifecycle/use-workspace-runtime';
 import { stripDeletedNoteWikilinks } from '../knowledge/document-backlinks';
 import { mindmapBranchOptions } from '../mindmap/map-style-colors';
 import {
@@ -649,6 +650,13 @@ export function useAppController(options?: {
       !isWorkspaceDetached(ws) &&
       (activeWorkspace === ws || effectiveSecondaryWorkspace === ws),
     [activeWorkspace, effectiveSecondaryWorkspace, isWorkspaceDetached],
+  );
+  useWorkspaceRuntime(
+    isWorkspaceVisible(activeWorkspace) ? activeWorkspace : null,
+    effectiveSecondaryWorkspace &&
+      isWorkspaceVisible(effectiveSecondaryWorkspace)
+      ? effectiveSecondaryWorkspace
+      : null,
   );
   const getWorkspaceSplitSlotClass = (ws: ActiveWorkspace) => {
     if (!universalSplitActive) return '';
@@ -8072,6 +8080,8 @@ export function useAppController(options?: {
   };
 
   const workspaceStagesProps: WorkspaceStagesSectionProps = {
+    isVisible: isWorkspaceVisible,
+    effectiveSecondary: effectiveSecondaryWorkspace,
     librarySnapshot,
     catalogDocuments,
     libraryError,

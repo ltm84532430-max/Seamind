@@ -160,3 +160,12 @@ async function bootstrapApp() {
 }
 
 void bootstrapApp();
+
+if (import.meta.env.DEV) {
+  void import('./performance/metrics/performance-report').then(
+    ({ installPerformanceReport }) => {
+      const uninstall = installPerformanceReport();
+      import.meta.hot?.dispose(uninstall);
+    },
+  );
+}

@@ -1,3 +1,4 @@
+import { frames } from '../performance/scheduler/frame-scheduler';
 import {
   useCallback,
   useEffect,
@@ -342,13 +343,13 @@ export default function LearningPathStarMapView({
       );
       syncPositionsFromPhysics(state);
       if (keepRunning) {
-        rafRef.current = requestAnimationFrame(tick);
+        rafRef.current = frames.request(embedded ? 'lab' : 'player', tick);
       } else {
         rafRef.current = null;
       }
     };
-    rafRef.current = requestAnimationFrame(tick);
-  }, [syncPositionsFromPhysics]);
+    rafRef.current = frames.request(embedded ? 'lab' : 'player', tick);
+  }, [embedded, syncPositionsFromPhysics]);
 
   useEffect(() => {
     const state = createPathStarPhysicsState(starGraph);
@@ -365,7 +366,7 @@ export default function LearningPathStarMapView({
 
     return () => {
       if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
+        frames.cancel(rafRef.current);
         rafRef.current = null;
       }
     };

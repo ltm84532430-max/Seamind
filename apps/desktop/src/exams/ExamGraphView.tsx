@@ -1,3 +1,4 @@
+import { frames } from '../performance/scheduler/frame-scheduler';
 import {
   useCallback,
   useEffect,
@@ -258,12 +259,12 @@ export function ExamGraphView({
         syncPositionsToReact(state);
       }
       if (moved || hasPinned) {
-        animFrameRef.current = window.requestAnimationFrame(tick);
+        animFrameRef.current = frames.request('exams', tick);
       } else {
         animFrameRef.current = null;
       }
     };
-    animFrameRef.current = window.requestAnimationFrame(tick);
+    animFrameRef.current = frames.request('exams', tick);
   }, [syncPositionsToReact, visibleNodeIds]);
 
   const reheatSimulation = useCallback(
@@ -293,7 +294,7 @@ export function ExamGraphView({
 
     return () => {
       if (animFrameRef.current !== null) {
-        window.cancelAnimationFrame(animFrameRef.current);
+        frames.cancel(animFrameRef.current);
         animFrameRef.current = null;
       }
     };

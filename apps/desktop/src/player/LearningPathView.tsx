@@ -1,3 +1,4 @@
+import { WorkspaceVisual } from '../performance/lifecycle/WorkspaceVisual';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, MouseEvent, WheelEvent } from 'react';
 import '../ebook/book-galaxy-view.css';
@@ -1699,27 +1700,29 @@ export default function LearningPathView({
             onWheel={handleWheel}
           >
             {canvasMode === 'constellation' ? (
-              <LearningPathStarMapView
-                detail={detail}
-                layout={layout}
-                selectedNodeId={selectedNodeId}
-                focusRequest={starFocusRequest}
-                onSelectNode={(id) => {
-                  setSelectedNodeId(id);
-                  setCopilotOpen(false);
-                }}
-                onPlayNode={playNode}
-                onEditNode={(nodeId) => {
-                  const item = layout.nodes.find(
-                    (n) => n.node.nodeId === nodeId,
-                  );
-                  if (item) openEditNodeModal(item);
-                }}
-                onAddChildNode={(parentId) =>
-                  openAddNodeModal(parentId, 'video')
-                }
-                onDeleteNode={(nodeId) => void deleteNode(nodeId)}
-              />
+              <WorkspaceVisual id="player">
+                <LearningPathStarMapView
+                  detail={detail}
+                  layout={layout}
+                  selectedNodeId={selectedNodeId}
+                  focusRequest={starFocusRequest}
+                  onSelectNode={(id) => {
+                    setSelectedNodeId(id);
+                    setCopilotOpen(false);
+                  }}
+                  onPlayNode={playNode}
+                  onEditNode={(nodeId) => {
+                    const item = layout.nodes.find(
+                      (n) => n.node.nodeId === nodeId,
+                    );
+                    if (item) openEditNodeModal(item);
+                  }}
+                  onAddChildNode={(parentId) =>
+                    openAddNodeModal(parentId, 'video')
+                  }
+                  onDeleteNode={(nodeId) => void deleteNode(nodeId)}
+                />
+              </WorkspaceVisual>
             ) : canvasMode === 'overview' ? (
               <div className="lp-overview" aria-label="路径阶段总览">
                 <div className="lp-overview-heading">

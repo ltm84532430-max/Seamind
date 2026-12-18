@@ -1,3 +1,5 @@
+import { frames } from '../../performance/scheduler/frame-scheduler';
+import { useWorkspacePhase } from '../../performance/lifecycle/use-workspace-runtime';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -2229,6 +2231,8 @@ export function ThreeMathViewport({
   const [axisScale, setAxisScale] =
     useState<AxisStretchScale>(DEFAULT_AXIS_STRETCH);
 
+  const phase = useWorkspacePhase('math');
+  const released = phase === 'suspended' || phase === 'evicted';
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const contentGroupRef = useRef<THREE.Group | null>(null);
@@ -2263,6 +2267,7 @@ export function ThreeMathViewport({
 
   // Initialize persistent Three.js context + Metallic Studio Environment once
   useEffect(() => {
+    if (released) return;
     const host = hostRef.current;
     if (!host) return;
     let renderer: THREE.WebGLRenderer;
@@ -2492,7 +2497,7 @@ export function ThreeMathViewport({
     const screenTmp = { x: 0, y: 0, visible: false };
     let rafId = 0;
     const animate = () => {
-      rafId = requestAnimationFrame(animate);
+      rafId = frames.request('math', animate);
       if (desiredCamPosRef.current) {
         camera.position.lerp(desiredCamPosRef.current, 0.14);
         if (camera.position.distanceTo(desiredCamPosRef.current) < 0.03) {
@@ -2585,7 +2590,7 @@ export function ThreeMathViewport({
         }
       }
     };
-    animate();
+    rafId = frames.request('math', animate);
 
     const ro = new ResizeObserver(() => {
       const w = Math.max(1, host.clientWidth);
@@ -2597,7 +2602,7 @@ export function ThreeMathViewport({
     ro.observe(host);
 
     return () => {
-      cancelAnimationFrame(rafId);
+      frames.cancel(rafId);
       ro.disconnect();
       controls.removeEventListener('start', handleControlStart);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
@@ -2615,7 +2620,7 @@ export function ThreeMathViewport({
       contentGroupRef.current = null;
       scaleGizmoHitsRef.current = [];
     };
-  }, []);
+  }, [released]);
 
   const getSceneExtent = (
     targetScene: ThreeMathScenePayload,
@@ -2778,7 +2783,7 @@ export function ThreeMathViewport({
         }
       }
     }
-  }, [scene, dark]);
+  }, [scene, dark, released]);
 
   const handleGizmoOrbitDelta = (deltaX: number, deltaY: number) => {
     const camera = cameraRef.current;

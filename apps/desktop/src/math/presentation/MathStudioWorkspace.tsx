@@ -1,3 +1,4 @@
+import { frames } from '../../performance/scheduler/frame-scheduler';
 import {
   type CSSProperties,
   type DragEvent as ReactDragEvent,
@@ -612,13 +613,13 @@ export default function MathStudioWorkspace({
         raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
       setProcessTau(Number(eased.toFixed(3)));
       if (raw < 1) {
-        rafId = requestAnimationFrame(tick);
+        rafId = frames.request('math', tick);
       } else {
         setProcessTau(1);
       }
     };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    rafId = frames.request('math', tick);
+    return () => frames.cancel(rafId);
   }, [
     morphTrigger,
     currentProcessStep?.index,
@@ -917,7 +918,8 @@ export default function MathStudioWorkspace({
 
   // Playback timers
   useEffect(() => {
-    if (!linAlgPlaying || activeDoc.domain !== 'linear-algebra') return;
+    if (!active || !linAlgPlaying || activeDoc.domain !== 'linear-algebra')
+      return;
     const timer = window.setInterval(() => {
       updateMathExperiment(activeDoc.id, (prev) => {
         const nextT =
@@ -931,10 +933,10 @@ export default function MathStudioWorkspace({
       });
     }, 40);
     return () => window.clearInterval(timer);
-  }, [linAlgPlaying, activeDoc.domain, activeDoc.id]);
+  }, [active, linAlgPlaying, activeDoc.domain, activeDoc.id]);
 
   useEffect(() => {
-    if (!gradPlaying || activeDoc.domain !== 'gradient-3d') return;
+    if (!active || !gradPlaying || activeDoc.domain !== 'gradient-3d') return;
     const timer = window.setInterval(() => {
       updateMathExperiment(activeDoc.id, (prev) => {
         const maxS = prev.gradient3d.steps;
@@ -949,10 +951,15 @@ export default function MathStudioWorkspace({
       });
     }, 85);
     return () => window.clearInterval(timer);
-  }, [gradPlaying, activeDoc.domain, activeDoc.id]);
+  }, [active, gradPlaying, activeDoc.domain, activeDoc.id]);
 
   useEffect(() => {
-    if (!graphPlaying || activeDoc.domain !== 'graph-theory' || !graphResult) {
+    if (
+      !active ||
+      !graphPlaying ||
+      activeDoc.domain !== 'graph-theory' ||
+      !graphResult
+    ) {
       return;
     }
     const maxIdx = Math.max(0, graphResult.frames.length - 1);
@@ -969,10 +976,16 @@ export default function MathStudioWorkspace({
       });
     }, 700);
     return () => window.clearInterval(timer);
-  }, [graphPlaying, activeDoc.domain, activeDoc.id, graphResult]);
+  }, [active, graphPlaying, activeDoc.domain, activeDoc.id, graphResult]);
 
   useEffect(() => {
-    if (!cltPlaying || activeDoc.domain !== 'probability' || !isCltMode) return;
+    if (
+      !active ||
+      !cltPlaying ||
+      activeDoc.domain !== 'probability' ||
+      !isCltMode
+    )
+      return;
     const timer = window.setInterval(() => {
       updateMathExperiment(activeDoc.id, (prev) => {
         const curN = prev.probability.cltSampleSize ?? 1;
@@ -984,7 +997,7 @@ export default function MathStudioWorkspace({
       });
     }, 260);
     return () => window.clearInterval(timer);
-  }, [cltPlaying, activeDoc.domain, activeDoc.id, isCltMode]);
+  }, [active, cltPlaying, activeDoc.domain, activeDoc.id, isCltMode]);
 
   const handleRunPython = useCallback(async () => {
     setPyRunning(true);

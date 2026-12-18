@@ -1,3 +1,4 @@
+import { WorkspaceVisual } from '../performance/lifecycle/WorkspaceVisual';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { feedApi } from './feed-api';
 import { readFeedHomeRules } from './feed-home-model';
@@ -1422,40 +1423,42 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
         />
 
         {isGalaxyOpen && (
-          <FeedGalaxyGraphView
-            categories={overview?.categories ?? []}
-            channels={overview?.channels ?? []}
-            loadChannelArticles={loadGalaxyChannelArticles}
-            onPlayAudio={(article) => {
-              setView('list');
-              handlePlayAudio(article);
-              setIsGalaxyOpen(false);
-            }}
-            onClose={() => setIsGalaxyOpen(false)}
-            onSelectCategory={(category) => {
-              directArticleId.current = null;
-              setFocusReading(false);
-              setView('list');
-              setSelectedChannelId(null);
-              setSelectedCategory(category);
-              setFilterMode('all');
-              setIsGalaxyOpen(false);
-            }}
-            onSelectChannel={(channelId) => {
-              directArticleId.current = null;
-              setFocusReading(false);
-              setView('list');
-              setSelectedCategory(null);
-              setSelectedChannelId(channelId);
-              setFilterMode('all');
-              setIsGalaxyOpen(false);
-            }}
-            onSelectArticle={(article) => {
-              setView('list');
-              void handleSelectArticle(article, true);
-              setIsGalaxyOpen(false);
-            }}
-          />
+          <WorkspaceVisual id="feed">
+            <FeedGalaxyGraphView
+              categories={overview?.categories ?? []}
+              channels={overview?.channels ?? []}
+              loadChannelArticles={loadGalaxyChannelArticles}
+              onPlayAudio={(article) => {
+                setView('list');
+                handlePlayAudio(article);
+                setIsGalaxyOpen(false);
+              }}
+              onClose={() => setIsGalaxyOpen(false)}
+              onSelectCategory={(category) => {
+                directArticleId.current = null;
+                setFocusReading(false);
+                setView('list');
+                setSelectedChannelId(null);
+                setSelectedCategory(category);
+                setFilterMode('all');
+                setIsGalaxyOpen(false);
+              }}
+              onSelectChannel={(channelId) => {
+                directArticleId.current = null;
+                setFocusReading(false);
+                setView('list');
+                setSelectedCategory(null);
+                setSelectedChannelId(channelId);
+                setFilterMode('all');
+                setIsGalaxyOpen(false);
+              }}
+              onSelectArticle={(article) => {
+                setView('list');
+                void handleSelectArticle(article, true);
+                setIsGalaxyOpen(false);
+              }}
+            />
+          </WorkspaceVisual>
         )}
         {showShortcuts && (
           <dialog

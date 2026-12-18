@@ -1,3 +1,4 @@
+import { WorkspaceVisual } from '../performance/lifecycle/WorkspaceVisual';
 import type { OpenDocumentVideo } from '../knowledge/document-video';
 import {
   lazy,
@@ -372,13 +373,15 @@ export function BookReaderSplitDocks({
           epubReader &&
           librarySnapshot &&
           bookGalaxyGraph ? (
-            <BookGalaxyGraphView
-              graph={bookGalaxyGraph}
-              currentChapterHref={currentEpubChapter?.chapterHref}
-              theme={theme}
-              onSelectNode={onSelectGalaxyNode}
-              onSwitchToEditor={onCloseGalaxyView}
-            />
+            <WorkspaceVisual id="reader">
+              <BookGalaxyGraphView
+                graph={bookGalaxyGraph}
+                currentChapterHref={currentEpubChapter?.chapterHref}
+                theme={theme}
+                onSelectNode={onSelectGalaxyNode}
+                onSwitchToEditor={onCloseGalaxyView}
+              />
+            </WorkspaceVisual>
           ) : activeDocument ? (
             <DocumentWorkbench
               document={activeDocument}

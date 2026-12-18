@@ -1,3 +1,4 @@
+import { frames } from '../performance/scheduler/frame-scheduler';
 import {
   useCallback,
   useEffect,
@@ -312,10 +313,10 @@ export function FeedGalaxyGraphView({
       ) {
         syncPositions(state);
       }
-      if (keepRunning) rafRef.current = requestAnimationFrame(tick);
+      if (keepRunning) rafRef.current = frames.request('feed', tick);
       else rafRef.current = null;
     };
-    rafRef.current = requestAnimationFrame(tick);
+    rafRef.current = frames.request('feed', tick);
   }, [syncPositions]);
 
   const reheatSimulation = useCallback(
@@ -351,7 +352,7 @@ export function FeedGalaxyGraphView({
     startSimulation();
     return () => {
       if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
+        frames.cancel(rafRef.current);
         rafRef.current = null;
       }
     };

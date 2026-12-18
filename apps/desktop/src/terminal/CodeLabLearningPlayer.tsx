@@ -1,3 +1,4 @@
+import { WorkspaceVisual } from '../performance/lifecycle/WorkspaceVisual';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { playerApi } from '../player/player-api';
 import {
@@ -286,15 +287,17 @@ export function CodeLabLearningPlayer({ active }: { active: boolean }) {
             />
           ) : detail && layout ? (
             <div className="codelab-learning-map">
-              <LearningPathStarMapView
-                key={detail.summary.pathId}
-                embedded
-                detail={detail}
-                layout={layout}
-                selectedNodeId={selectedId}
-                onSelectNode={setSelectedId}
-                onPlayNode={(node) => void playNode(node)}
-              />
+              <WorkspaceVisual id="lab">
+                <LearningPathStarMapView
+                  key={detail.summary.pathId}
+                  embedded
+                  detail={detail}
+                  layout={layout}
+                  selectedNodeId={selectedId}
+                  onSelectNode={setSelectedId}
+                  onPlayNode={(node) => void playNode(node)}
+                />
+              </WorkspaceVisual>
             </div>
           ) : loading ? (
             <p className="codelab-learning-message">正在绘制星图…</p>

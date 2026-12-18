@@ -1,3 +1,4 @@
+import { WorkspaceVisual } from '../performance/lifecycle/WorkspaceVisual';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EpubBookDocument } from '../library/library';
 import { findStoredCoverByBookKey } from '../ebook/ebook-storage';
@@ -489,19 +490,23 @@ export default function ExamCenterWorkspace({
               )}
             </div>
             {viewMode === 'graph' && visible.length ? (
-              <ExamGraphView
-                mode={bookFilter ? 'book' : 'library'}
-                bookKey={graphBookKey}
-                bookTitle={graphBookTitle}
-                coverDataUrl={graphCover}
-                items={visible}
-                selectedId={selected?.exam.id ?? null}
-                externalQuery={query}
-                onSelectExam={select}
-                onOpenExam={open}
-                onOpenBook={graphBook ? () => onOpenBook(graphBook) : undefined}
-                onSelectBookFilter={onBookFilterChange}
-              />
+              <WorkspaceVisual id="exams">
+                <ExamGraphView
+                  mode={bookFilter ? 'book' : 'library'}
+                  bookKey={graphBookKey}
+                  bookTitle={graphBookTitle}
+                  coverDataUrl={graphCover}
+                  items={visible}
+                  selectedId={selected?.exam.id ?? null}
+                  externalQuery={query}
+                  onSelectExam={select}
+                  onOpenExam={open}
+                  onOpenBook={
+                    graphBook ? () => onOpenBook(graphBook) : undefined
+                  }
+                  onSelectBookFilter={onBookFilterChange}
+                />
+              </WorkspaceVisual>
             ) : !visible.length ? (
               <div className="exam-center-empty">
                 <h2>{exams.length ? '没有匹配的试卷' : '还没有试卷'}</h2>

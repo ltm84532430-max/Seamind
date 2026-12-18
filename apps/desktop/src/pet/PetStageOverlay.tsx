@@ -1,3 +1,4 @@
+import { frames } from '../performance/scheduler/frame-scheduler';
 import {
   useCallback,
   useEffect,
@@ -632,16 +633,20 @@ export default function PetStageOverlay({
     syncRenderSnapshots();
   }, [chaseSignal, syncRenderSnapshots]);
 
-  // Unified 60fps Dual-Pet Physics + Social Choreography Loop
+  // Unified 30fps Dual-Pet Physics + Social Choreography Loop
   useEffect(() => {
     let rafId = 0;
     let lastTs = performance.now();
     let uiSyncAccum = 0;
 
     const tick = (now: number) => {
+      if (now - lastTs < 32) {
+        rafId = frames.request(null, tick, 2);
+        return;
+      }
       if (document.hidden) {
         lastTs = now;
-        rafId = window.requestAnimationFrame(tick);
+        rafId = frames.request(null, tick, 2);
         return;
       }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
@@ -699,12 +704,12 @@ export default function PetStageOverlay({
         uiSyncAccum = 0;
         syncRenderSnapshots();
       }
-      rafId = window.requestAnimationFrame(tick);
+      rafId = frames.request(null, tick, 2);
     };
 
     applyTransformsToDom();
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    rafId = frames.request(null, tick, 2);
+    return () => frames.cancel(rafId);
   }, [
     applyTransformsToDom,
     catSession.isBusyRef,

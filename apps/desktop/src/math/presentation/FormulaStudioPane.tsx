@@ -1,3 +1,4 @@
+import { useWorkspacePhase } from '../../performance/lifecycle/use-workspace-runtime';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
 import type {
@@ -165,9 +166,10 @@ export function FormulaStudioPane({
     );
   }, [freeParamNames, params]);
 
+  const awake = useWorkspacePhase('math') === 'active';
   // Smooth parameter playback loop supporting oscillate / loop / once & variable speed
   useEffect(() => {
-    if (!playingParam) return;
+    if (!awake || !playingParam) return;
     const timer = window.setInterval(() => {
       const target = syncedParams.find((p) => p.name === playingParam);
       if (!target) {
@@ -204,7 +206,7 @@ export function FormulaStudioPane({
       );
     }, 36);
     return () => window.clearInterval(timer);
-  }, [playingParam, syncedParams, onChangeParams]);
+  }, [awake, playingParam, syncedParams, onChangeParams]);
 
   const editingObj =
     objects.find((o) => o.id === editingId) ?? objects[0] ?? null;

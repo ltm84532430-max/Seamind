@@ -39,10 +39,7 @@ import type {
 } from '../player/transcript/export';
 import { usePreferencesStore } from '../stores/use-preferences-store';
 import { useTerminalDockStore } from '../stores/use-terminal-dock-store';
-import {
-  selectEffectiveSecondaryWorkspace,
-  useWorkspaceStore,
-} from '../stores/use-workspace-store';
+import { useWorkspaceStore } from '../stores/use-workspace-store';
 import type { TaskCreateRequest } from '../tasks/TaskWorkspace';
 import type { TaskResource } from '../tasks/types';
 import type { CodeLabSourceOrigin } from '../terminal/terminal-codelab-model';
@@ -106,6 +103,8 @@ export interface OpenGeneratedMindmapInput {
 }
 
 export interface WorkspaceStagesSectionProps {
+  isVisible: (workspace: ActiveWorkspace) => boolean;
+  effectiveSecondary: ActiveWorkspace | null;
   librarySnapshot: LibrarySnapshot | null;
   catalogDocuments: MapDocument[];
   libraryError: string;
@@ -210,6 +209,8 @@ export interface WorkspaceStagesSectionProps {
 }
 
 export function WorkspaceStagesSection({
+  isVisible,
+  effectiveSecondary,
   librarySnapshot,
   catalogDocuments,
   libraryError,
@@ -293,8 +294,6 @@ export function WorkspaceStagesSection({
     title: string;
   } | null>(null);
   const opened = useWorkspaceStore((s) => s.opened);
-  const universalSplitOpen = useWorkspaceStore((s) => s.universalSplitOpen);
-  const secondaryWorkspace = useWorkspaceStore((s) => s.secondaryWorkspace);
   const universalSplitRatio = useWorkspaceStore((s) => s.universalSplitRatio);
   const focusedSplitSlot = useWorkspaceStore((s) => s.focusedSplitSlot);
   const setFocusedSplitSlot = useWorkspaceStore((s) => s.setFocusedSplitSlot);
@@ -320,14 +319,7 @@ export function WorkspaceStagesSection({
     (s) => s.setTerminalFeedArticleTitle,
   );
 
-  const effectiveSecondary = selectEffectiveSecondaryWorkspace({
-    universalSplitOpen,
-    activeWorkspace,
-    secondaryWorkspace,
-  });
   const universalSplitActive = Boolean(effectiveSecondary);
-  const isVisible = (ws: ActiveWorkspace) =>
-    activeWorkspace === ws || effectiveSecondary === ws;
   const slotClass = (ws: ActiveWorkspace) => {
     if (!universalSplitActive) return '';
     if (activeWorkspace === ws) {

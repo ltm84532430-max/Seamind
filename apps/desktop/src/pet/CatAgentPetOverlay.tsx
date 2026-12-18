@@ -1,3 +1,4 @@
+import { frames } from '../performance/scheduler/frame-scheduler';
 import { agentToolDefinitionsFor } from '../agent/tools/registry';
 import { createDevelopmentEvidence } from '../development/development-evidence';
 import { readDevelopmentContext } from '../development/development-context';
@@ -366,9 +367,13 @@ export default function CatAgentPetOverlay({
     let uiSyncAccum = 0;
 
     const tick = (now: number) => {
+      if (now - lastTs < 32) {
+        rafId = frames.request(null, tick, 2);
+        return;
+      }
       if (document.hidden) {
         lastTs = now;
-        rafId = window.requestAnimationFrame(tick);
+        rafId = frames.request(null, tick, 2);
         return;
       }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
@@ -387,12 +392,12 @@ export default function CatAgentPetOverlay({
         syncRenderSnapshot();
       }
 
-      rafId = window.requestAnimationFrame(tick);
+      rafId = frames.request(null, tick, 2);
     };
 
     applyTransformToDom();
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    rafId = frames.request(null, tick, 2);
+    return () => frames.cancel(rafId);
   }, [applyTransformToDom, syncRenderSnapshot]);
 
   // Close bubble / context menu on outside click or Escape

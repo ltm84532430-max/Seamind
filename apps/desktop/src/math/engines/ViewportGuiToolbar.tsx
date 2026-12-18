@@ -1,3 +1,4 @@
+import { frames } from '../../performance/scheduler/frame-scheduler';
 import { useEffect, useRef, useState } from 'react';
 import type {
   MathCoordSpace,
@@ -62,10 +63,10 @@ export function ViewportGuiToolbar({
         bendDirRef.current = 1;
       }
       onChangeView({ ...cur, bend: Number(nextBend.toFixed(3)) });
-      rafId = window.requestAnimationFrame(tick);
+      rafId = frames.request('math', tick);
     };
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    rafId = frames.request('math', tick);
+    return () => frames.cancel(rafId);
   }, [bendPlaying, isBendable, onChangeView]);
 
   const handleSpaceChange = (space: MathCoordSpace) => {

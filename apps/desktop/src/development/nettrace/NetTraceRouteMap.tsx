@@ -1,3 +1,4 @@
+import { frames } from '../../performance/scheduler/frame-scheduler';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildMapNodes,
@@ -516,7 +517,7 @@ export function NetTraceRouteMap({
 
     const drawFrame = (now: number) => {
       if (animate && !trace.paused && now - lastFrame < 33) {
-        rafId = requestAnimationFrame(drawFrame);
+        rafId = frames.request('development', drawFrame);
         return;
       }
       lastFrame = now;
@@ -592,19 +593,19 @@ export function NetTraceRouteMap({
       ctx.restore();
 
       if (animate && !trace.paused) {
-        rafId = requestAnimationFrame(drawFrame);
+        rafId = frames.request('development', drawFrame);
       }
     };
 
     startT = performance.now();
-    rafId = requestAnimationFrame(drawFrame);
+    rafId = frames.request('development', drawFrame);
     const ro = new ResizeObserver(() => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(drawFrame);
+      frames.cancel(rafId);
+      rafId = frames.request('development', drawFrame);
     });
     ro.observe(stage);
     return () => {
-      cancelAnimationFrame(rafId);
+      frames.cancel(rafId);
       ro.disconnect();
     };
   }, [trace, allNodes, fitNodes, zoom, pan, selectedTtl, animate, fullscreen]);

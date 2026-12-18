@@ -2168,7 +2168,7 @@ export const TerminalAgentView = forwardRef<
           {!compact && (
             <SeamindAsciiWorld
               preset={asciiScenePreset}
-              active={turns.length === 0}
+              active={active && turns.length === 0}
               ditherConfig={ditherConfig}
             />
           )}

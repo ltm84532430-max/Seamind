@@ -1,3 +1,5 @@
+import { frames } from '../../performance/scheduler/frame-scheduler';
+import { useWorkspacePhase } from '../../performance/lifecycle/use-workspace-runtime';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -1979,6 +1981,8 @@ export function MathSceneGraphViewport({
 
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const phase = useWorkspacePhase('math');
+  const released = phase === 'suspended' || phase === 'evicted';
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const worldScaleGroupRef = useRef<THREE.Group | null>(null);
@@ -2100,6 +2104,7 @@ export function MathSceneGraphViewport({
 
   // Persistent WebGL2 renderer & interaction handlers
   useEffect(() => {
+    if (released) return;
     const host = hostRef.current;
     if (!host) return;
     let renderer: THREE.WebGLRenderer;
@@ -2829,7 +2834,7 @@ export function MathSceneGraphViewport({
 
     let rafId = 0;
     const animate = () => {
-      rafId = window.requestAnimationFrame(animate);
+      rafId = frames.request('math', animate);
       const in2dFloat = isFloat642dMode();
       const vw = host.clientWidth;
       const vh = host.clientHeight;
@@ -3179,7 +3184,7 @@ export function MathSceneGraphViewport({
         }
       }
     };
-    animate();
+    rafId = frames.request('math', animate);
 
     const ro = new ResizeObserver(() => {
       const rw = Math.max(1, host.clientWidth);
@@ -3211,7 +3216,7 @@ export function MathSceneGraphViewport({
     ro.observe(host);
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      frames.cancel(rafId);
       ro.disconnect();
       controls.removeEventListener('start', handleControlStart);
       renderer.domElement.removeEventListener('wheel', onWheel);
@@ -3236,7 +3241,7 @@ export function MathSceneGraphViewport({
       contentGroupRef.current = null;
       scaleGizmoHitsRef.current = [];
     };
-  }, []);
+  }, [released]);
 
   // Fast-path uniform update for Bend & ClipPlane (ZERO geometry rebuild!)
   useEffect(() => {
@@ -3275,6 +3280,7 @@ export function MathSceneGraphViewport({
       });
     }
   }, [
+    released,
     view.bend,
     view.space,
     view.clipPlane.enabled,
@@ -3423,7 +3429,7 @@ export function MathSceneGraphViewport({
         desiredCamTargetRef.current = new THREE.Vector3(0, 0, 0);
       }
     }
-  }, [evaluatedScene, gridSignature, is3d, extent, dark]);
+  }, [evaluatedScene, gridSignature, is3d, extent, dark, released]);
 
   const zoomViewportBy = (factor: number) => {
     if (!is3d && view.space === 'cartesian-2d') {
