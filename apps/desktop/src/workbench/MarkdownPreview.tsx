@@ -19,6 +19,9 @@ import type {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { KnowledgeRelationshipGraph } from '../knowledge/KnowledgeRelationshipGraph';
+import { DocumentHtmlEmbedCard } from '../knowledge/DocumentHtmlEmbedCard';
+import { extractHtmlCardFromElement } from '../knowledge/document-html-embed';
+import type { HtmlCardDefinition } from '../app/app-style-utils';
 import { WikilinkHoverPreview } from '../knowledge/WikilinkHoverPreview';
 import {
   parseInlineGraphConfig,
@@ -62,6 +65,10 @@ import {
   useDocumentVideoDrag,
   type RelocateDocumentVideo,
 } from './use-document-video-drag';
+import {
+  useDocumentHtmlDrag,
+  type RelocateDocumentHtml,
+} from './use-document-html-drag';
 import {
   isTauriDesktopRuntime,
   resolveExternalImageUrl,
@@ -140,6 +147,7 @@ interface MarkdownPreviewProps {
   onOpenYouTubeLink?: (videoId: string, startSeconds: number) => void;
   onOpenDocumentVideo?: OpenDocumentVideo;
   onRelocateDocumentVideo?: RelocateDocumentVideo;
+  onRelocateDocumentHtml?: RelocateDocumentHtml;
   onRunInTerminal?: CodeBlockHandlers['onRunInTerminal'];
   onOpenCodeBlockEditor?: CodeBlockHandlers['onOpenCodeBlockEditor'];
   onAddCodeFootnote?: CodeBlockHandlers['onAddCodeFootnote'];
@@ -178,6 +186,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       onOpenYouTubeLink,
       onOpenDocumentVideo,
       onRelocateDocumentVideo,
+      onRelocateDocumentHtml,
       onRunInTerminal,
       onOpenCodeBlockEditor,
       onAddCodeFootnote,
@@ -265,30 +274,53 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
         mediaDocumentPath && html.includes('seamind-media:'),
       );
       const hasImages = html.includes('<img');
-      if (!hasMedia && !hasImages) return { __html: html };
+      const hasHtmlCards = html.includes('data-seamind-card="html"');
+      if (!hasMedia && !hasImages && !hasHtmlCards) return { __html: html };
       const parsed = new DOMParser().parseFromString(html, 'text/html');
-      parsed.querySelectorAll('img[src]').forEach((image) => {
-        const rawSrc = image.getAttribute('src') ?? '';
-        if (hasMedia) {
-          const mediaId = mediaIdFromSource(rawSrc);
-          if (mediaId) {
-            image.setAttribute('data-seamind-media-id', mediaId);
-            image.removeAttribute('src');
-            return;
+      if (hasMedia || hasImages) {
+        parsed.querySelectorAll('img[src]').forEach((image) => {
+          const rawSrc = image.getAttribute('src') ?? '';
+          if (hasMedia) {
+            const mediaId = mediaIdFromSource(rawSrc);
+            if (mediaId) {
+              image.setAttribute('data-seamind-media-id', mediaId);
+              image.removeAttribute('src');
+              return;
+            }
           }
-        }
-        if (/^https?:\/\//i.test(rawSrc.trim())) {
-          image.setAttribute('referrerpolicy', 'no-referrer');
-          image.setAttribute('loading', 'lazy');
-          image.setAttribute('decoding', 'async');
-          image.setAttribute('data-external-src', rawSrc.trim());
-        }
-      });
+          if (/^https?:\/\//i.test(rawSrc.trim())) {
+            image.setAttribute('referrerpolicy', 'no-referrer');
+            image.setAttribute('loading', 'lazy');
+            image.setAttribute('decoding', 'async');
+            image.setAttribute('data-external-src', rawSrc.trim());
+          }
+        });
+      }
+      if (hasHtmlCards) {
+        parsed
+          .querySelectorAll<HTMLElement>('[data-seamind-card="html"]')
+          .forEach((el) => {
+            const host = parsed.createElement('div');
+            host.className = 'seamind-doc-html-host';
+            for (const attr of Array.from(el.attributes)) {
+              if (attr.name.startsWith('data-')) {
+                host.setAttribute(attr.name, attr.value);
+              }
+            }
+            if (!host.getAttribute('data-seamind-title') && el.textContent) {
+              host.setAttribute('data-seamind-title', el.textContent.trim());
+            }
+            el.replaceWith(host);
+          });
+      }
       return { __html: parsed.body.innerHTML };
     }, [html, mediaDocumentPath]);
 
     const [inlineGraphs, setInlineGraphs] = useState<
       Array<{ host: HTMLElement; config: InlineGraphConfig | null }>
+    >([]);
+    const [inlineHtmlEmbeds, setInlineHtmlEmbeds] = useState<
+      Array<{ host: HTMLElement; card: HtmlCardDefinition }>
     >([]);
     useLayoutEffect(() => {
       const blocks = Array.from(
@@ -314,6 +346,23 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
           return { host, config };
         }),
       );
+
+      const htmlHosts = Array.from(
+        rootRef.current?.querySelectorAll<HTMLElement>(
+          '.seamind-doc-html-host[data-seamind-card="html"]',
+        ) ?? [],
+      );
+      const nextHtmlEmbeds: Array<{
+        host: HTMLElement;
+        card: HtmlCardDefinition;
+      }> = [];
+      for (const host of htmlHosts) {
+        const card = extractHtmlCardFromElement(host);
+        if (card) {
+          nextHtmlEmbeds.push({ host, card });
+        }
+      }
+      setInlineHtmlEmbeds(nextHtmlEmbeds);
     }, [isPaginated, markup]);
 
     // ─── Paginated Reflow & Anchor Lock Engine ─────────────────────────────
@@ -1352,6 +1401,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     };
 
     useDocumentVideoDrag(rootRef, markup, isPaginated, onRelocateDocumentVideo);
+    useDocumentHtmlDrag(rootRef, markup, isPaginated, onRelocateDocumentHtml);
 
     const handleClick = (event: ReactMouseEvent<HTMLElement>) => {
       const target = event.target;
@@ -1795,6 +1845,17 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
             ),
             host,
             index,
+          ),
+        )}
+
+        {inlineHtmlEmbeds.map(({ host, card }, index) =>
+          createPortal(
+            <DocumentHtmlEmbedCard
+              card={card}
+              documentRelativePath={mediaDocumentPath}
+            />,
+            host,
+            `doc-html-embed-${card.assetId}-${index}`,
           ),
         )}
 

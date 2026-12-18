@@ -130,6 +130,80 @@
   color: var(--ui-ink-muted);
 }
 
+.kb-graph-mode-scope-tip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 3px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-muted);
+  font-size: 11px;
+}
+
+.kb-graph-mode-fullscreen-link {
+  padding: 1px 6px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 2px;
+  background: var(--ui-surface-card);
+  color: var(--ui-accent-ink);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kb-graph-mode-fullscreen-link:hover {
+  border-color: var(--ui-accent-solid);
+}
+
+.kb-pane-switcher-graph-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.kb-pane-switcher-graph-btn {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 3px;
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.kb-pane-switcher-graph-btn:hover {
+  border-color: var(--ui-accent-solid);
+  color: var(--ui-accent-ink);
+}
+
+.kb-pane-switcher-graph-btn.is-selected {
+  border-color: var(--ui-accent-solid);
+  background: color-mix(
+    in srgb,
+    var(--ui-accent-solid) 12%,
+    var(--ui-surface-card)
+  );
+  color: var(--ui-accent-ink);
+  font-weight: 640;
+}
+
+.kb-pane-graph-host {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 /* Main Prerequisite Galaxy 2-Column Layout (Compact inner galaxy sidebar beside unchanged doc sidebar) */
 .pg-workspace {
   display: grid;
@@ -162,7 +236,7 @@
 
 .pg-sidebar {
   position: relative;
-  z-index: 6;
+  z-index: 30;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -544,9 +618,17 @@
 /* Sidebar FAB (inherits exact .knowledge-fab-btn surface/bevel/theme from knowledge-workspace.css) */
 .pg-sb-fab-wrap {
   position: absolute;
+  left: 10px;
   right: 12px;
   bottom: 12px;
-  z-index: 20;
+  z-index: 30;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.pg-sb-fab-btn {
+  pointer-events: auto;
 }
 
 .pg-sb-fab-btn.is-open .pg-sb-fab-plus {
@@ -559,17 +641,20 @@
 
 .pg-sb-fab-popover {
   position: absolute;
-  right: 0;
-  bottom: 40px;
-  width: 218px;
-  padding: 8px;
+  left: 0;
+  bottom: 42px;
+  width: 256px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  padding: 10px;
   border: 1px solid var(--ui-border-default);
   border-radius: 4px;
   background: var(--ui-surface-elevated, var(--ui-surface-card));
   box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.36);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
+  pointer-events: auto;
 }
 
 .pg-sb-fab-context {

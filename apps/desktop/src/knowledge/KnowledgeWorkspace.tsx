@@ -669,6 +669,9 @@ export default function KnowledgeWorkspace({
   const [graphMode, setGraphModeState] = useState<KnowledgeGraphMode>(
     readKnowledgeGraphMode,
   );
+  const [paneGraphModes, setPaneGraphModes] = useState<
+    Partial<Record<number, KnowledgeGraphMode>>
+  >({});
   const [graphMenuOpen, setGraphMenuOpen] = useState(false);
   const graphMenuRef = useRef<HTMLDivElement>(null);
   const setGraphMode = useCallback((next: KnowledgeGraphMode) => {
@@ -679,6 +682,73 @@ export default function KnowledgeWorkspace({
       // Ignore storage quota / privacy mode failures.
     }
   }, []);
+  const clearPaneGraph = useCallback((paneIdx: number) => {
+    setPaneGraphModes((prev) => {
+      if (prev[paneIdx] === undefined) return prev;
+      const next = { ...prev };
+      delete next[paneIdx];
+      return next;
+    });
+  }, []);
+  const openGraphInWorkspace = useCallback(
+    (mode: KnowledgeGraphMode) => {
+      setGraphMode(mode);
+      setGraphMenuOpen(false);
+      const curState = split.splitState;
+      const curVisibleCount = visibleKnowledgePaneCount(curState.splitMode);
+      const curStageZoomed =
+        curState.zoomedPaneIndex !== null && curVisibleCount > 1;
+      const curHasDocStage = Boolean(
+        rootPath && curState.tabs.length > 0 && !curState.showHomeOverview,
+      );
+      if (curVisibleCount > 1 && !curStageZoomed && curHasDocStage) {
+        // Stay inside split-pane layout: mount the graph directly in the focused pane (P1/P2/...)
+        setGraphOpen(false);
+        setPaneGraphModes((prev) => ({
+          ...prev,
+          [split.safeFocusedPaneIndex]: mode,
+        }));
+      } else {
+        setPaneGraphModes({});
+        setGraphOpen(true);
+      }
+    },
+    [rootPath, setGraphMode, setGraphOpen, split],
+  );
+  const handleSwitchSplitLayout = useCallback(
+    (nextMode: KnowledgeSplitMode) => {
+      const nextCount = visibleKnowledgePaneCount(nextMode);
+      if (graphOpen && nextCount > 1 && split.splitState.tabs.length > 0) {
+        // Transition seamlessly from full-screen graph into split view (graph in P1, doc in P2)
+        setGraphOpen(false);
+        setPaneGraphModes({ 0: graphMode });
+        split.showOverview(false);
+        split.switchLayout(nextMode);
+        return;
+      }
+      if (nextMode === 'single') {
+        const activePaneGraph =
+          paneGraphModes[split.safeFocusedPaneIndex] ?? paneGraphModes[0];
+        if (activePaneGraph) {
+          setGraphMode(activePaneGraph);
+          setGraphOpen(true);
+        }
+        setPaneGraphModes({});
+        split.switchLayout('single');
+        return;
+      }
+      setPaneGraphModes((prev) => {
+        const pruned: Partial<Record<number, KnowledgeGraphMode>> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          const idx = Number(k);
+          if (idx < nextCount && v) pruned[idx] = v;
+        }
+        return pruned;
+      });
+      split.switchLayout(nextMode);
+    },
+    [graphMode, graphOpen, paneGraphModes, setGraphMode, setGraphOpen, split],
+  );
   useEffect(() => {
     if (!graphMenuOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
@@ -706,11 +776,16 @@ export default function KnowledgeWorkspace({
   const onOpenNote = useCallback(
     (note: MapDocument, options?: OpenKnowledgeNoteOptions) => {
       setGraphOpen(false);
+      const targetPane = options?.targetPaneIndex ?? split.safeFocusedPaneIndex;
+      clearPaneGraph(targetPane);
       openNote(note, options);
     },
-    [openNote, setGraphOpen],
+    [clearPaneGraph, openNote, setGraphOpen, split.safeFocusedPaneIndex],
   );
-  const openGraphTarget = (target: RelationshipTarget) => {
+  const openGraphTarget = (
+    target: RelationshipTarget,
+    sourcePaneIdx?: number,
+  ) => {
     const normalizedTarget = normalizeKnowledgePath(target.path);
     const doc = documents.find(
       (item) =>
@@ -720,6 +795,28 @@ export default function KnowledgeWorkspace({
     if (!doc) return;
     if (doc.kind === 'mindmap') {
       workbench.onOpenAsMindmap?.(doc.relativePath);
+      return;
+    }
+    const curVisibleCount = visibleKnowledgePaneCount(
+      split.splitState.splitMode,
+    );
+    if (sourcePaneIdx !== undefined && curVisibleCount > 1) {
+      // Keep the split-pane graph open and open the linked doc in an adjacent pane!
+      const siblingIdx = Array.from(
+        { length: curVisibleCount },
+        (_, i) => i,
+      ).find((i) => i !== sourcePaneIdx && !paneGraphModes[i]);
+      const fallbackIdx = Array.from(
+        { length: curVisibleCount },
+        (_, i) => i,
+      ).find((i) => i !== sourcePaneIdx);
+      const targetPaneIndex = siblingIdx ?? fallbackIdx ?? sourcePaneIdx;
+      clearPaneGraph(targetPaneIndex);
+      openNote(doc, {
+        location: target.location,
+        targetPaneIndex,
+        focusExistingPane: true,
+      });
       return;
     }
     onOpenNote(doc, { location: target.location, focusExistingPane: true });
@@ -2862,159 +2959,214 @@ export default function KnowledgeWorkspace({
               <span>概览</span>
             </button>
             <div className="kb-graph-menu-anchor" ref={graphMenuRef}>
-              <button
-                type="button"
-                className={`kb-overview-tab-btn kb-relationship-tab${graphOpen ? ' is-active' : ''}${graphMenuOpen ? ' is-menu-open' : ''}`}
-                aria-haspopup="menu"
-                aria-expanded={graphMenuOpen}
-                aria-controls={
-                  graphOpen ? 'knowledge-relationship-graph' : undefined
-                }
-                title="选择关系图谱视图（文件星图 / 知识前置星系）"
-                onClick={() => setGraphMenuOpen((prev) => !prev)}
-              >
-                <WorkspaceNavIcon name="relations" />
-                <span>
-                  {graphOpen
-                    ? graphMode === 'prerequisite'
-                      ? '关系图谱 · 前置星系'
-                      : '关系图谱 · 文件星图'
-                    : '关系图谱'}
-                </span>
-                <span className="kb-graph-tab-caret" aria-hidden="true">
-                  ▾
-                </span>
-              </button>
+              {(() => {
+                const focusedGraphMode =
+                  visibleCount > 1 && hasDocStage && !graphOpen
+                    ? (paneGraphModes[split.safeFocusedPaneIndex] ?? null)
+                    : null;
+                const activeGraphIndicator = graphOpen
+                  ? graphMode
+                  : focusedGraphMode;
+                const isGraphTabHighlighted = Boolean(activeGraphIndicator);
+                const splitModeTargetHint =
+                  visibleCount > 1 && !isStageZoomed && hasDocStage
+                    ? `在当前分栏 P${split.safeFocusedPaneIndex + 1} 打开`
+                    : null;
 
-              {graphMenuOpen && (
-                <div
-                  className="kb-graph-mode-popover"
-                  role="menu"
-                  aria-label="选择关系图谱视图"
-                >
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={graphOpen && graphMode === 'vault'}
-                    className={`kb-graph-mode-card${graphOpen && graphMode === 'vault' ? ' is-selected' : ''}`}
-                    onClick={() => {
-                      setGraphMode('vault');
-                      setGraphOpen(true);
-                      setGraphMenuOpen(false);
-                    }}
-                  >
-                    <span
-                      className="kb-graph-mode-card-icon is-vault"
-                      aria-hidden="true"
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className={`kb-overview-tab-btn kb-relationship-tab${isGraphTabHighlighted ? ' is-active' : ''}${graphMenuOpen ? ' is-menu-open' : ''}`}
+                      aria-haspopup="menu"
+                      aria-expanded={graphMenuOpen}
+                      aria-controls={
+                        graphOpen ? 'knowledge-relationship-graph' : undefined
+                      }
+                      title={
+                        splitModeTargetHint
+                          ? `选择关系图谱视图（${splitModeTargetHint}，保持分屏对照）`
+                          : '选择关系图谱视图（文件星图 / 知识前置星系）'
+                      }
+                      onClick={() => setGraphMenuOpen((prev) => !prev)}
                     >
-                      <svg viewBox="0 0 20 20" fill="none">
-                        <circle cx="10" cy="10" r="2.6" fill="currentColor" />
-                        <circle
-                          cx="4.2"
-                          cy="5.2"
-                          r="1.7"
-                          fill="currentColor"
-                          opacity="0.8"
-                        />
-                        <circle
-                          cx="15.8"
-                          cy="5.8"
-                          r="1.7"
-                          fill="currentColor"
-                          opacity="0.8"
-                        />
-                        <circle
-                          cx="5.2"
-                          cy="15.2"
-                          r="1.7"
-                          fill="currentColor"
-                          opacity="0.8"
-                        />
-                        <circle
-                          cx="15.2"
-                          cy="14.8"
-                          r="1.7"
-                          fill="currentColor"
-                          opacity="0.8"
-                        />
-                        <path
-                          d="M8.1 8.4L5.4 6.2M11.9 8.5L14.5 6.7M8.3 11.7L6.3 14M11.8 11.6L14 13.7"
-                          stroke="currentColor"
-                          strokeWidth="1.2"
-                          opacity="0.65"
-                        />
-                      </svg>
-                    </span>
-                    <span className="kb-graph-mode-card-body">
-                      <span className="kb-graph-mode-card-head">
-                        <strong>文件星图</strong>
-                        {graphOpen && graphMode === 'vault' && (
-                          <span className="kb-graph-mode-card-badge">当前</span>
-                        )}
+                      <WorkspaceNavIcon name="relations" />
+                      <span>
+                        {activeGraphIndicator
+                          ? activeGraphIndicator === 'prerequisite'
+                            ? focusedGraphMode
+                              ? `P${split.safeFocusedPaneIndex + 1} · 前置星系`
+                              : '关系图谱 · 前置星系'
+                            : focusedGraphMode
+                              ? `P${split.safeFocusedPaneIndex + 1} · 文件星图`
+                              : '关系图谱 · 文件星图'
+                          : '关系图谱'}
                       </span>
-                      <span className="kb-graph-mode-card-desc">
-                        基于文档双链、标签与小记自动映射的知识库关系网
+                      <span className="kb-graph-tab-caret" aria-hidden="true">
+                        ▾
                       </span>
-                    </span>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={graphOpen && graphMode === 'prerequisite'}
-                    className={`kb-graph-mode-card${graphOpen && graphMode === 'prerequisite' ? ' is-selected' : ''}`}
-                    onClick={() => {
-                      setGraphMode('prerequisite');
-                      setGraphOpen(true);
-                      setGraphMenuOpen(false);
-                    }}
-                  >
-                    <span
-                      className="kb-graph-mode-card-icon is-prereq"
-                      aria-hidden="true"
-                    >
-                      <svg viewBox="0 0 20 20" fill="none">
-                        <circle
-                          cx="10"
-                          cy="10"
-                          r="7.5"
-                          stroke="currentColor"
-                          strokeWidth="1"
-                          strokeDasharray="2.2 2.2"
-                          opacity="0.45"
-                        />
-                        <circle cx="10" cy="10" r="2.7" fill="currentColor" />
-                        <circle cx="5.2" cy="7.2" r="1.8" fill="#3b82f6" />
-                        <polygon
-                          points="10,14.8 12,16.8 10,18.8 8,16.8"
-                          fill="#10b981"
-                        />
-                        <polygon
-                          points="15.2,4.4 17,5.4 17,7.4 15.2,8.4 13.4,7.4 13.4,5.4"
-                          fill="#f59e0b"
-                        />
-                        <path
-                          d="M7.6 8.8L6.6 8.1M12.2 8.4L13.7 7.2M10 12.7L10 14.8"
-                          stroke="currentColor"
-                          strokeWidth="1.2"
-                          opacity="0.7"
-                        />
-                      </svg>
-                    </span>
-                    <span className="kb-graph-mode-card-body">
-                      <span className="kb-graph-mode-card-head">
-                        <strong>知识前置星系</strong>
-                        {graphOpen && graphMode === 'prerequisite' && (
-                          <span className="kb-graph-mode-card-badge">当前</span>
+                    {graphMenuOpen && (
+                      <div
+                        className="kb-graph-mode-popover"
+                        role="menu"
+                        aria-label="选择关系图谱视图"
+                      >
+                        {splitModeTargetHint && (
+                          <div className="kb-graph-mode-scope-tip">
+                            <span>{splitModeTargetHint}（保持分屏）</span>
+                            <button
+                              type="button"
+                              className="kb-graph-mode-fullscreen-link"
+                              onClick={() => {
+                                setGraphMenuOpen(false);
+                                setPaneGraphModes({});
+                                setGraphOpen(true);
+                              }}
+                            >
+                              大屏全览
+                            </button>
+                          </div>
                         )}
-                      </span>
-                      <span className="kb-graph-mode-card-desc">
-                        以学科为中心拆解理论 / 底层常识 / 应用，并反向绑定文档
-                      </span>
-                    </span>
-                  </button>
-                </div>
-              )}
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={activeGraphIndicator === 'vault'}
+                          className={`kb-graph-mode-card${activeGraphIndicator === 'vault' ? ' is-selected' : ''}`}
+                          onClick={() => openGraphInWorkspace('vault')}
+                        >
+                          <span
+                            className="kb-graph-mode-card-icon is-vault"
+                            aria-hidden="true"
+                          >
+                            <svg viewBox="0 0 20 20" fill="none">
+                              <circle
+                                cx="10"
+                                cy="10"
+                                r="2.6"
+                                fill="currentColor"
+                              />
+                              <circle
+                                cx="4.2"
+                                cy="5.2"
+                                r="1.7"
+                                fill="currentColor"
+                                opacity="0.8"
+                              />
+                              <circle
+                                cx="15.8"
+                                cy="5.8"
+                                r="1.7"
+                                fill="currentColor"
+                                opacity="0.8"
+                              />
+                              <circle
+                                cx="5.2"
+                                cy="15.2"
+                                r="1.7"
+                                fill="currentColor"
+                                opacity="0.8"
+                              />
+                              <circle
+                                cx="15.2"
+                                cy="14.8"
+                                r="1.7"
+                                fill="currentColor"
+                                opacity="0.8"
+                              />
+                              <path
+                                d="M8.1 8.4L5.4 6.2M11.9 8.5L14.5 6.7M8.3 11.7L6.3 14M11.8 11.6L14 13.7"
+                                stroke="currentColor"
+                                strokeWidth="1.2"
+                                opacity="0.65"
+                              />
+                            </svg>
+                          </span>
+                          <span className="kb-graph-mode-card-body">
+                            <span className="kb-graph-mode-card-head">
+                              <strong>文件星图</strong>
+                              {activeGraphIndicator === 'vault' && (
+                                <span className="kb-graph-mode-card-badge">
+                                  当前
+                                </span>
+                              )}
+                            </span>
+                            <span className="kb-graph-mode-card-desc">
+                              基于文档双链、标签与小记自动映射的知识库关系网
+                            </span>
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={activeGraphIndicator === 'prerequisite'}
+                          className={`kb-graph-mode-card${activeGraphIndicator === 'prerequisite' ? ' is-selected' : ''}`}
+                          onClick={() => openGraphInWorkspace('prerequisite')}
+                        >
+                          <span
+                            className="kb-graph-mode-card-icon is-prereq"
+                            aria-hidden="true"
+                          >
+                            <svg viewBox="0 0 20 20" fill="none">
+                              <circle
+                                cx="10"
+                                cy="10"
+                                r="7.5"
+                                stroke="currentColor"
+                                strokeWidth="1"
+                                strokeDasharray="2.2 2.2"
+                                opacity="0.45"
+                              />
+                              <circle
+                                cx="10"
+                                cy="10"
+                                r="2.7"
+                                fill="currentColor"
+                              />
+                              <circle
+                                cx="5.2"
+                                cy="7.2"
+                                r="1.8"
+                                fill="#4a88d8"
+                              />
+                              <polygon
+                                points="10,14.8 12,16.8 10,18.8 8,16.8"
+                                fill="#19a278"
+                              />
+                              <polygon
+                                points="15.2,4.4 17,5.4 17,7.4 15.2,8.4 13.4,7.4 13.4,5.4"
+                                fill="#d4902a"
+                              />
+                              <path
+                                d="M7.6 8.8L6.6 8.1M12.2 8.4L13.7 7.2M10 12.7L10 14.8"
+                                stroke="currentColor"
+                                strokeWidth="1.2"
+                                opacity="0.7"
+                              />
+                            </svg>
+                          </span>
+                          <span className="kb-graph-mode-card-body">
+                            <span className="kb-graph-mode-card-head">
+                              <strong>知识前置星系</strong>
+                              {activeGraphIndicator === 'prerequisite' && (
+                                <span className="kb-graph-mode-card-badge">
+                                  当前
+                                </span>
+                              )}
+                            </span>
+                            <span className="kb-graph-mode-card-desc">
+                              以学科为中心拆解理论 / 底层常识 /
+                              应用，并反向绑定文档
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
 
             <div className="kb-tab-strip" role="tablist" aria-label="文档标签">
@@ -3023,13 +3175,16 @@ export default function KnowledgeWorkspace({
                 const dirty = doc ? isDirty(doc) : false;
                 const paneSlots = activePanePaths.reduce<number[]>(
                   (acc, p, slotIdx) => {
-                    if (p === tab.path) acc.push(slotIdx);
+                    if (p === tab.path && !paneGraphModes[slotIdx]) {
+                      acc.push(slotIdx);
+                    }
                     return acc;
                   },
                   [],
                 );
                 const isFocusedTab =
                   !graphOpen &&
+                  !paneGraphModes[split.safeFocusedPaneIndex] &&
                   !splitState.showHomeOverview &&
                   split.focusedPath === tab.path;
                 const isSplitTab =
@@ -3095,6 +3250,7 @@ export default function KnowledgeWorkspace({
                           split.focusPane(paneSlots[0]);
                           return;
                         }
+                        clearPaneGraph(split.safeFocusedPaneIndex);
                         split.assignTab(split.safeFocusedPaneIndex, tab.path);
                       }}
                     >
@@ -3165,7 +3321,7 @@ export default function KnowledgeWorkspace({
                     aria-pressed={
                       !isStageZoomed && splitState.splitMode === mode
                     }
-                    onClick={() => split.switchLayout(mode)}
+                    onClick={() => handleSwitchSplitLayout(mode)}
                   >
                     <SplitLayoutIcon mode={mode} />
                   </button>
@@ -3258,18 +3414,24 @@ export default function KnowledgeWorkspace({
                   {showPaneHeaders &&
                     visiblePaneIndices.map((paneIdx) => {
                       const panePath = activePanePaths[paneIdx] ?? null;
-                      const paneDoc = panePath
-                        ? (split.documentsByPath[panePath] ?? null)
-                        : null;
+                      const paneGraph = paneGraphModes[paneIdx] ?? null;
+                      const paneDoc =
+                        !paneGraph && panePath
+                          ? (split.documentsByPath[panePath] ?? null)
+                          : null;
                       const isPaneFocused =
                         paneIdx === split.safeFocusedPaneIndex;
                       const paneDirty = paneDoc ? isDirty(paneDoc) : false;
                       const switcherOpen = openSwitcherPane === paneIdx;
                       const activePaneTitle =
-                        paneDoc?.title ??
-                        splitState.tabs.find((t) => t.path === panePath)
-                          ?.title ??
-                        '选择文档…';
+                        paneGraph === 'prerequisite'
+                          ? '知识前置星系'
+                          : paneGraph === 'vault'
+                            ? '文件星图'
+                            : (paneDoc?.title ??
+                              splitState.tabs.find((t) => t.path === panePath)
+                                ?.title ??
+                              '选择文档…');
 
                       return (
                         <div
@@ -3327,8 +3489,38 @@ export default function KnowledgeWorkspace({
                                   }
                                 >
                                   <div className="kb-pane-switcher-head">
-                                    <span>切换窗格 P{paneIdx + 1} 文档</span>
+                                    <span>切换窗格 P{paneIdx + 1} 内容</span>
                                     <span>{splitState.tabs.length} 篇已开</span>
+                                  </div>
+                                  <div className="kb-pane-switcher-graph-row">
+                                    <button
+                                      type="button"
+                                      className={`kb-pane-switcher-graph-btn${paneGraph === 'vault' ? ' is-selected' : ''}`}
+                                      onClick={() => {
+                                        setGraphMode('vault');
+                                        setPaneGraphModes((prev) => ({
+                                          ...prev,
+                                          [paneIdx]: 'vault',
+                                        }));
+                                        setOpenSwitcherPane(null);
+                                      }}
+                                    >
+                                      文件星图
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`kb-pane-switcher-graph-btn${paneGraph === 'prerequisite' ? ' is-selected' : ''}`}
+                                      onClick={() => {
+                                        setGraphMode('prerequisite');
+                                        setPaneGraphModes((prev) => ({
+                                          ...prev,
+                                          [paneIdx]: 'prerequisite',
+                                        }));
+                                        setOpenSwitcherPane(null);
+                                      }}
+                                    >
+                                      知识前置星系
+                                    </button>
                                   </div>
                                   <div className="kb-pane-switcher-list">
                                     {splitState.tabs.map((tab) => {
@@ -3337,7 +3529,8 @@ export default function KnowledgeWorkspace({
                                       const itemDirty = doc
                                         ? isDirty(doc)
                                         : false;
-                                      const isCurrent = panePath === tab.path;
+                                      const isCurrent =
+                                        !paneGraph && panePath === tab.path;
                                       const otherSlots = activePanePaths.reduce<
                                         number[]
                                       >((acc, p, slotIdx) => {
@@ -3357,6 +3550,7 @@ export default function KnowledgeWorkspace({
                                           aria-selected={isCurrent}
                                           className={`kb-pane-switcher-option${isCurrent ? ' is-selected' : ''}`}
                                           onClick={() => {
+                                            clearPaneGraph(paneIdx);
                                             split.assignTab(paneIdx, tab.path);
                                             setOpenSwitcherPane(null);
                                           }}
@@ -3389,12 +3583,13 @@ export default function KnowledgeWorkspace({
                                       );
                                     })}
                                   </div>
-                                  {panePath && (
+                                  {(panePath || paneGraph) && (
                                     <div className="kb-pane-switcher-footer">
                                       <button
                                         type="button"
                                         className="kb-pane-switcher-clear"
                                         onClick={() => {
+                                          clearPaneGraph(paneIdx);
                                           split.assignTab(paneIdx, null);
                                           setOpenSwitcherPane(null);
                                         }}
@@ -3439,10 +3634,23 @@ export default function KnowledgeWorkspace({
                             <button
                               type="button"
                               className="kb-pane-mini-btn is-close"
-                              title="关闭此分屏窗格（文档继续保留在顶部标签栏）"
-                              aria-label={`关闭窗格 ${paneIdx + 1}`}
+                              title={
+                                paneGraph && panePath
+                                  ? '退出此窗格的关系图谱，返回原文档'
+                                  : '关闭此分屏窗格（文档继续保留在顶部标签栏）'
+                              }
+                              aria-label={
+                                paneGraph && panePath
+                                  ? `关闭窗格 ${paneIdx + 1} 关系图谱`
+                                  : `关闭窗格 ${paneIdx + 1}`
+                              }
                               onClick={(event) => {
                                 event.stopPropagation();
+                                if (paneGraph && panePath) {
+                                  clearPaneGraph(paneIdx);
+                                  return;
+                                }
+                                clearPaneGraph(paneIdx);
                                 split.closePaneSlot(paneIdx);
                               }}
                             >
@@ -3455,9 +3663,11 @@ export default function KnowledgeWorkspace({
 
                   {visiblePaneIndices.map((paneIdx) => {
                     const panePath = activePanePaths[paneIdx] ?? null;
-                    const paneDoc = panePath
-                      ? (split.documentsByPath[panePath] ?? null)
-                      : null;
+                    const paneGraph = paneGraphModes[paneIdx] ?? null;
+                    const paneDoc =
+                      !paneGraph && panePath
+                        ? (split.documentsByPath[panePath] ?? null)
+                        : null;
                     const isPaneFocused =
                       paneIdx === split.safeFocusedPaneIndex;
                     const controlledViewMode = showPaneHeaders
@@ -3468,13 +3678,45 @@ export default function KnowledgeWorkspace({
                     return (
                       <div
                         key={`kb-pane-${paneIdx}`}
-                        className={`kb-pane-body kb-pane-${paneIdx}${isPaneFocused ? ' is-focused' : ''}`}
+                        className={`kb-pane-body kb-pane-${paneIdx}${isPaneFocused ? ' is-focused' : ''}${paneGraph ? ' is-graph-pane' : ''}`}
                         style={{
                           gridArea: isStageZoomed ? 'pane0' : `pane${paneIdx}`,
                         }}
                         onMouseDownCapture={() => split.focusPane(paneIdx)}
                       >
-                        {paneDoc ? (
+                        {paneGraph && rootPath ? (
+                          <div className="kb-pane-graph-host">
+                            {paneGraph === 'vault' ? (
+                              <KnowledgeRelationshipGraph
+                                key={`${rootPath}-pane-${paneIdx}`}
+                                focusedPath={activeDocument?.relativePath}
+                                active={active && !graphOpen}
+                                renderMarkdownPreview={
+                                  workbench.renderMarkdownPreview
+                                }
+                                onOpen={(target) =>
+                                  openGraphTarget(target, paneIdx)
+                                }
+                              />
+                            ) : (
+                              <PrerequisiteGalaxyWorkspace
+                                active={active && !graphOpen}
+                                rootPath={rootPath}
+                                documents={documents}
+                                openDocuments={split.documentsByPath}
+                                renderMarkdownPreview={
+                                  workbench.renderMarkdownPreview
+                                }
+                                compactDefault={
+                                  visibleCount > 1 && !isStageZoomed
+                                }
+                                onOpenDocument={(docPath) =>
+                                  openGraphTarget({ path: docPath }, paneIdx)
+                                }
+                              />
+                            )}
+                          </div>
+                        ) : paneDoc ? (
                           <DocumentWorkbench
                             document={paneDoc}
                             dirty={isDirty(paneDoc)}

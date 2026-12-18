@@ -64,6 +64,7 @@ export interface LibraryPanelProps {
   onCreateDocument: (folder?: string) => void;
   onCreateWithAi: () => void;
   onImportEpub: () => void;
+  onImportXmind?: (folder?: string) => void;
   onOpenBook: (book: EpubBookDocument) => void;
   onOpenPlantUmlFile: (file: PlantUmlDocument) => void;
   onDeletePlantUmlFile: (file: PlantUmlDocument) => void;
@@ -448,6 +449,7 @@ export default function LibraryPanel({
   onCreateDocument,
   onCreateWithAi,
   onImportEpub,
+  onImportXmind,
   onOpenBook,
   onOpenPlantUmlFile,
   onDeletePlantUmlFile,
@@ -1716,6 +1718,21 @@ export default function LibraryPanel({
                             >
                               EPUB 转导图
                             </button>
+                            {onImportXmind && (
+                              <button
+                                type="button"
+                                className="knowledge-fab-template-chip"
+                                title={`支持单个或批量导入 .xmind 文件到「${effectiveFolder}」`}
+                                onClick={() => {
+                                  setFabMenuOpen(false);
+                                  onImportXmind(
+                                    effectiveSelectedFolder || undefined,
+                                  );
+                                }}
+                              >
+                                导入 XMind
+                              </button>
+                            )}
                             {showDocumentCreation && (
                               <button
                                 type="button"
@@ -2057,6 +2074,22 @@ export default function LibraryPanel({
               <MindmapNoteIcon />
               <span>在此新建导图</span>
             </button>
+            {onImportXmind && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const targetPath = folderContextMenu.path;
+                  setFolderContextMenu(null);
+                  setSelectedFolder(targetPath);
+                  expandFolderAncestors(targetPath);
+                  onImportXmind(targetPath);
+                }}
+              >
+                <MindmapNoteIcon />
+                <span>导入 XMind 到此文件夹…</span>
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"

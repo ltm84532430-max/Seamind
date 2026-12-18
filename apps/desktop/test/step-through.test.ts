@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { detectStepStructures } from '../src/terminal/step-through/detectors/structure-detector';
 import {
@@ -22,6 +23,11 @@ import {
   PY_TRACE_END_MARKER,
   PY_TRACE_START_MARKER,
 } from '../src/terminal/step-through/tracers/python-tracer';
+import {
+  clampStageZoom,
+  computeFitStageZoom,
+  computeWheelZoomViewport,
+} from '../src/terminal/step-through/presentation/useStageZoomPan';
 
 describe('Step-Through Runtime Visualizer (Python + JavaScript + 8 Structure Views + Guess Mode)', () => {
   it('traces JavaScript aliasing with exact WeakMap heap identity and stdout deltas', () => {
@@ -220,6 +226,162 @@ describe('Step-Through Runtime Visualizer (Python + JavaScript + 8 Structure Vie
     });
   });
 
+  it('inflates deduplicated heapPool entries and classifies truncated Python tracer output', () => {
+    const script = buildPythonTracerScript({
+      combinedSource: 'stocks = {"600000": 10.82}\nsys.exit(0)\n',
+      maxJsonBytes: 256_000,
+    });
+    expect(script).toContain('__heap_pool');
+    expect(script).toContain('except SystemExit as e:');
+
+    const poolStdout = [
+      PY_TRACE_START_MARKER,
+      JSON.stringify({
+        heapPool: [
+          {
+            id: 'h1',
+            kind: 'dict',
+            typeName: 'dict',
+            entries: [
+              {
+                key: '600000',
+                keyRepr: "'600000'",
+                value: { kind: 'float', value: 10.82 },
+              },
+            ],
+            totalLength: 1,
+          },
+        ],
+        steps: [
+          {
+            index: 0,
+            event: 'step',
+            line: 1,
+            funcName: 'Globals',
+            callId: 'root',
+            stackDepth: 0,
+            frames: [
+              {
+                id: 'root',
+                callId: 'root',
+                name: 'Globals',
+                depth: 0,
+                isActive: true,
+                locals: { stocks: { kind: 'ref', heapId: 'h1' } },
+                localOrder: ['stocks'],
+              },
+            ],
+            heap: { h1: 0 },
+            stdoutDelta: '',
+            stdoutAll: '',
+          },
+          {
+            index: 1,
+            event: 'finish',
+            line: 2,
+            funcName: 'Globals',
+            callId: 'root',
+            stackDepth: 0,
+            frames: [
+              {
+                id: 'root',
+                callId: 'root',
+                name: 'Globals',
+                depth: 0,
+                isActive: true,
+                locals: { stocks: { kind: 'ref', heapId: 'h1' } },
+                localOrder: ['stocks'],
+              },
+            ],
+            heap: { h1: 0 },
+            stdoutDelta: '',
+            stdoutAll: '',
+          },
+        ],
+        truncated: false,
+        error: null,
+      }),
+      PY_TRACE_END_MARKER,
+    ].join('\n');
+
+    const inflated = parsePythonTraceOutput(poolStdout, {
+      source: 'stocks = {"600000": 10.82}',
+      harness: '',
+      combinedSource: 'stocks = {"600000": 10.82}',
+      userLineCount: 1,
+      maxSteps: 3000,
+      durationMs: 18,
+    });
+    expect(inflated.steps.length).toBe(2);
+    expect(inflated.steps[0].heap.h1).toBe(inflated.steps[1].heap.h1);
+    expect(inflated.steps[1].heap.h1?.kind).toBe('dict');
+
+    expect(() =>
+      parsePythonTraceOutput(`${PY_TRACE_START_MARKER}\n{"steps":[`, {
+        source: '',
+        harness: '',
+        combinedSource: '',
+        userLineCount: 1,
+        maxSteps: 3000,
+        durationMs: 5,
+      }),
+    ).toThrow(/传输中被截断/);
+  });
+
+  it('executes real Python binary search over 28 stocks under compact heapPool budget', () => {
+    const pyCheck = spawnSync('python', ['--version'], { encoding: 'utf8' });
+    if (pyCheck.status !== 0) return;
+
+    const entries = Array.from(
+      { length: 28 },
+      (_, i) => `  "${600000 + i}": ${(10 + i * 1.25).toFixed(2)}`,
+    ).join(',\n');
+    const source = [
+      'stocks = {',
+      entries,
+      '}',
+      'data = sorted(stocks.items())',
+      'target = "600020"',
+      'left, right = 0, len(data) - 1',
+      'count = 0',
+      'result = None',
+      'while left <= right:',
+      '    mid = (left + right) // 2',
+      '    count += 1',
+      '    if data[mid][0] == target:',
+      '        result = data[mid][1]',
+      '        break',
+      '    elif data[mid][0] < target:',
+      '        left = mid + 1',
+      '    else:',
+      '        right = mid - 1',
+      'print("final:", result, count)',
+    ].join('\n');
+
+    const script = buildPythonTracerScript({ combinedSource: source });
+    const execRes = spawnSync('python', ['-'], {
+      input: script,
+      encoding: 'utf8',
+    });
+    expect(execRes.status).toBe(0);
+    // Compact heapPool serialization keeps the full trace well below 60 KB too
+    expect(execRes.stdout.length).toBeLessThan(60_000);
+
+    const trace = parsePythonTraceOutput(execRes.stdout, {
+      source,
+      harness: '',
+      combinedSource: source,
+      userLineCount: source.split('\n').length,
+      maxSteps: 3000,
+      durationMs: 10,
+    });
+    expect(trace.error).toBeUndefined();
+    expect(trace.truncated).toBe(false);
+    expect(trace.steps.length).toBeGreaterThan(15);
+    const lastStep = trace.steps[trace.steps.length - 1];
+    expect(lastStep.stdoutAll.trim()).toBe('final: 35.0 2');
+  });
+
   it('traces C pointers (&x, *p), arrays, printf output, and all 13 C examples cleanly', () => {
     const ptrEx = getStepThroughExample('aliasing', 'c')!;
     const ptrTrace = runCCppStepTrace({ language: 'c', source: ptrEx.code });
@@ -335,5 +497,38 @@ describe('Step-Through Runtime Visualizer (Python + JavaScript + 8 Structure Vie
     });
     expect(infLoop.truncated).toBe(true);
     expect(infLoop.steps.length).toBe(60);
+  });
+
+  it('computes cursor-anchored Ctrl+Wheel zoom and fit-to-view stage scales', () => {
+    expect(clampStageZoom(0.05)).toBe(0.25);
+    expect(clampStageZoom(5)).toBe(2.5);
+    expect(clampStageZoom(Number.NaN)).toBe(1);
+
+    // Zooming out anchored at cursor (300, 200) keeps world coordinate invariant when scroll stays >= 0
+    const zoomedOut = computeWheelZoomViewport({
+      prevZoom: 1,
+      deltaY: 120,
+      ctrlKey: true,
+      scrollLeft: 400,
+      scrollTop: 300,
+      cursorLocalX: 300,
+      cursorLocalY: 200,
+    });
+    expect(zoomedOut.zoom).toBeLessThan(1);
+    const worldXBefore = (400 + 300) / 1;
+    const worldYBefore = (300 + 200) / 1;
+    const worldXAfter = (zoomedOut.scrollLeft + 300) / zoomedOut.zoom;
+    const worldYAfter = (zoomedOut.scrollTop + 200) / zoomedOut.zoom;
+    expect(Math.abs(worldXAfter - worldXBefore)).toBeLessThan(0.5);
+    expect(Math.abs(worldYAfter - worldYBefore)).toBeLessThan(0.5);
+
+    // Fit large 1600x1200 stage into 800x600 viewport -> ~0.4875; never upscales small content past 1.0
+    const fitLarge = computeFitStageZoom(
+      { w: 800, h: 600 },
+      { w: 1600, h: 1200 },
+    );
+    expect(fitLarge).toBeLessThan(0.5);
+    expect(fitLarge).toBeGreaterThanOrEqual(0.25);
+    expect(computeFitStageZoom({ w: 800, h: 600 }, { w: 400, h: 300 })).toBe(1);
   });
 });

@@ -39,6 +39,10 @@ export function useDocumentVideoDrag(
     let suppressClick = false;
     let suppressTimer = 0;
 
+    const getContentRoot = (): HTMLElement =>
+      root.querySelector<HTMLElement>(':scope > .markdown-rendered-prose') ??
+      root;
+
     const clearTarget = () => {
       target?.block.removeAttribute('data-video-drop');
       target = undefined;
@@ -47,10 +51,11 @@ export function useDocumentVideoDrag(
     const findTarget = () => {
       clearTarget();
       if (!drag) return;
+      const contentRoot = getContentRoot();
       const hit = root.ownerDocument.elementFromPoint(drag.x, drag.y);
-      if (!hit || hit === root || !root.contains(hit)) return;
-      let block = hit;
-      while (block.parentElement && block.parentElement !== root) {
+      if (!hit || hit === contentRoot || !contentRoot.contains(hit)) return;
+      let block: Element = hit;
+      while (block.parentElement && block.parentElement !== contentRoot) {
         block = block.parentElement;
       }
       if (block.contains(drag.card)) return;
@@ -113,7 +118,11 @@ export function useDocumentVideoDrag(
         timer: window.setTimeout(() => {
           if (drag !== pending || !card.isConnected) return;
           pending.active = true;
-          root.setPointerCapture(pending.pointer);
+          try {
+            root.setPointerCapture(pending.pointer);
+          } catch {
+            // Optional; window listeners still receive pointer events.
+          }
           root.classList.add('is-document-video-dragging');
           card.setAttribute('data-video-dragging', '');
           scroll();

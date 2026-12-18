@@ -28,6 +28,13 @@ export interface ImportedHtmlAsset {
   title: string;
 }
 
+export interface ImportXmindResult {
+  importedDocuments: MapDocument[];
+  fileCount: number;
+  sheetCount: number;
+  warnings: string[];
+}
+
 /** The desktop library commands. UI components never build Tauri command names. */
 export const libraryApi = {
   status: () => invoke<LibrarySnapshot>('library_status'),
@@ -85,6 +92,7 @@ export const libraryApi = {
   importHtmlAsset: (args: {
     documentRelativePath: string;
     sourcePath: string;
+    singleFile?: boolean;
   }) => invoke<ImportedHtmlAsset>('import_html_asset', args),
   saveGeneratedHtmlAssets: (args: {
     documentRelativePath: string;
@@ -117,6 +125,8 @@ export const libraryApi = {
     invoke<void>('open_exported_html_in_browser', args),
   parseExcelWorkbook: (args: { filePath: string }) =>
     invoke<ParsedExcelWorkbook>('parse_excel_workbook', args),
+  importXmindFiles: (args: { filePaths: string[]; category?: string }) =>
+    invoke<ImportXmindResult>('import_xmind_files', args),
   saveMindmapTableAsset: (args: {
     documentRelativePath: string;
     tableJson: string;

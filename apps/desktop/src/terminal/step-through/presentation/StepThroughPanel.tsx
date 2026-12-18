@@ -106,6 +106,8 @@ export const StepThroughPanel = memo(function StepThroughPanel({
   const [editingCode, setEditingCode] = useState(false);
 
   const [activeTab, setActiveTab] = useState<'memory' | 'call-tree'>('memory');
+  const [memoryZoom, setMemoryZoom] = useState(1);
+  const [callTreeZoom, setCallTreeZoom] = useState(1);
   const [trace, setTrace] = useState<StepThroughTrace | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [running, setRunning] = useState(false);
@@ -732,6 +734,8 @@ export const StepThroughPanel = memo(function StepThroughPanel({
               callTree={trace.callTree}
               currentStep={currentStep}
               currentStepIndex={stepIndex}
+              initialZoom={callTreeZoom}
+              onZoomChange={setCallTreeZoom}
               onJumpToStep={(idx) => {
                 setPlaying(false);
                 setGuessPrompt(null);
@@ -745,6 +749,8 @@ export const StepThroughPanel = memo(function StepThroughPanel({
               detectedStructures={detectedStructures}
               viewOverrides={viewOverrides}
               language={trace.language}
+              initialZoom={memoryZoom}
+              onZoomChange={setMemoryZoom}
               onSelectStructureView={(heapId, kind) =>
                 setViewOverrides((prev) => ({ ...prev, [heapId]: kind }))
               }

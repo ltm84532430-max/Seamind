@@ -266,6 +266,10 @@ export function isEpubPath(path: string): boolean {
   return path.trim().toLowerCase().endsWith('.epub');
 }
 
+export function isXmindPath(path: string): boolean {
+  return path.trim().toLowerCase().endsWith('.xmind');
+}
+
 export function isPdfPath(path: string): boolean {
   return path.trim().toLowerCase().endsWith('.pdf');
 }

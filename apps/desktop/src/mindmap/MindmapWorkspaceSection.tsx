@@ -231,6 +231,7 @@ export interface MindmapWorkspaceSectionProps {
   onCreateDocument: (folder?: string) => void;
   onCreateWithAi: () => void;
   onImportEpub: () => void;
+  onImportXmind: (folder?: string) => void;
   onCreateCategory: (category: string) => Promise<boolean>;
   onRenameFolder: (path: string, newName: string) => Promise<boolean>;
   onOpenDocument: (
@@ -379,6 +380,7 @@ export function MindmapWorkspaceSection(props: MindmapWorkspaceSectionProps) {
     onCreateDocument,
     onCreateWithAi,
     onImportEpub,
+    onImportXmind,
     onCreateCategory,
     onRenameFolder,
     onOpenDocument,
@@ -472,6 +474,7 @@ export function MindmapWorkspaceSection(props: MindmapWorkspaceSectionProps) {
         onCreateDocument={onCreateDocument}
         onCreateWithAi={onCreateWithAi}
         onImportEpub={onImportEpub}
+        onImportXmind={onImportXmind}
         onToggleEpubSummary={setSummarizeEpubOnImport}
         onCreateCategory={onCreateCategory}
         onRenameFolder={onRenameFolder}

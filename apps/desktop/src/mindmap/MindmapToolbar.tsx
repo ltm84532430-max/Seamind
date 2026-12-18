@@ -50,6 +50,7 @@ type ToolbarProps = Pick<
   | 'bookMindmapBusy'
   | 'onRefreshBookMindmap'
   | 'onOpenHtmlExportDialog'
+  | 'onImportXmind'
   | 'theme'
 > & { showStructure: boolean; onToggleStructure: () => void };
 
@@ -178,6 +179,7 @@ export function MindmapToolbar(props: ToolbarProps) {
     bookMindmapBusy,
     onRefreshBookMindmap,
     onOpenHtmlExportDialog,
+    onImportXmind,
     theme,
     showStructure,
     onToggleStructure,
@@ -491,6 +493,12 @@ export function MindmapToolbar(props: ToolbarProps) {
             onOpenHtmlExportDialog,
             false,
             <ToolIcon path="M8 2v8m-3-3 3 3 3-3M2 10v3h12v-3" />,
+          )}
+          {command(
+            '导入 XMind',
+            () => onImportXmind(),
+            false,
+            <ToolIcon path="M8 10V2m-3 3 3-3 3 3M2 10v3h12v-3" />,
           )}
           <details>
             <summary>

@@ -1599,9 +1599,12 @@ def _run_code(code, params=None, profile=False):
             })
         _ACTIVE_COLLECTOR = None
         _ACTIVE_PROFILE = None
+    _stdout_val = out_buf.getvalue()
+    # 分步执行追踪器通过边界标记回传完整 JSON；仅在存在追踪标记时放宽 stdout 上限，普通单元格仍保持 60KB 保护
+    _stdout_limit = 8_000_000 if '<<<SEAMIND_ST_JSON_START>>>' in _stdout_val else 60_000
     return {
         'ok': ok,
-        'stdout': out_buf.getvalue()[:60000],
+        'stdout': _stdout_val[:_stdout_limit],
         'stderr': err_buf.getvalue()[:30000],
         'resultText': result_text,
         'images': collector['images'],

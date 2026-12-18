@@ -45,6 +45,8 @@ export interface PrerequisiteGalaxyWorkspaceProps {
   openDocuments?: OpenKnowledgeDocuments;
   renderMarkdownPreview: (markdown: string) => { html: string; source: string };
   onOpenDocument: (docPath: string) => void;
+  /** When mounted inside a narrow split pane, collapse the inner galaxy sidebar by default for canvas space */
+  compactDefault?: boolean;
 }
 
 export function PrerequisiteGalaxyWorkspace({
@@ -54,10 +56,18 @@ export function PrerequisiteGalaxyWorkspace({
   openDocuments,
   renderMarkdownPreview,
   onOpenDocument,
+  compactDefault = false,
 }: PrerequisiteGalaxyWorkspaceProps) {
   const vault = usePrereqGalaxyVault();
   const { sources: vaultSources } = useVaultGraph(active);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(compactDefault);
+  const prevCompactRef = useRef(compactDefault);
+  useEffect(() => {
+    if (prevCompactRef.current !== compactDefault) {
+      prevCompactRef.current = compactDefault;
+      setSidebarCollapsed(compactDefault);
+    }
+  }, [compactDefault]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [focusNodeNonce, setFocusNodeNonce] = useState<{
     nodeId: string;

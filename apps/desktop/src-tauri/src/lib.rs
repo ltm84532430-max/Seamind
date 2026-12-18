@@ -73,6 +73,8 @@ mod mindmap_export;
 mod java_runtime;
 #[path = "mindmap/plantuml.rs"]
 mod plantuml;
+#[path = "mindmap/xmind.rs"]
+mod xmind;
 
 #[path = "player/player.rs"]
 mod player;
@@ -165,6 +167,7 @@ pub fn run() {
             list_provider_models,
             generate_mindmap,
             excel::parse_excel_workbook,
+            xmind::import_xmind_files,
             mindmap_export::write_exported_mindmap_html,
             mindmap_export::open_exported_html_in_browser,
             plantuml::render_plantuml,

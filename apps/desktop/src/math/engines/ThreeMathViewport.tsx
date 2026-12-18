@@ -26,6 +26,20 @@ import {
   type HudSceneAnchors,
   type HudVertexAnchor,
 } from './three-hud-labels';
+import {
+  axisStretchToWorldScale,
+  BlenderViewportGizmo,
+  buildInSceneScaleGizmo,
+  clampAxisStretch,
+  computeOrbitDeltaPosition,
+  computeSnapCameraPosition,
+  DEFAULT_AXIS_STRETCH,
+  type AxisStretchScale,
+  type GizmoAxisId,
+  type GizmoAxisKey,
+  type GizmoInteractMode,
+  type InSceneScaleGizmoHandleMeta,
+} from './BlenderViewportGizmo';
 
 export type ThreeMathScenePayload =
   | {
@@ -2211,6 +2225,9 @@ export function ThreeMathViewport({
   });
   const [pinnedVertexId, setPinnedVertexId] = useState<string | null>(null);
   const [hoveredVertexId, setHoveredVertexId] = useState<string | null>(null);
+  const [gizmoMode, setGizmoMode] = useState<GizmoInteractMode>('rotate');
+  const [axisScale, setAxisScale] =
+    useState<AxisStretchScale>(DEFAULT_AXIS_STRETCH);
 
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -2218,6 +2235,17 @@ export function ThreeMathViewport({
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const threeSceneRef = useRef<THREE.Scene | null>(null);
   const pickTargetsRef = useRef<THREE.Object3D[]>([]);
+  const scaleGizmoHitsRef = useRef<THREE.Object3D[]>([]);
+  const gizmoSyncRef = useRef<((q: THREE.Quaternion) => void) | null>(null);
+  const gizmoModeRef = useRef<GizmoInteractMode>('rotate');
+  const axisScaleRef = useRef<AxisStretchScale>(DEFAULT_AXIS_STRETCH);
+  const is3dScene =
+    scene.kind === 'linear-algebra'
+      ? scene.config.dimension === 3
+      : scene.kind === 'matrix-process'
+        ? scene.geometry.dimension === 3
+        : true;
+  const is3dSceneRef = useRef<boolean>(is3dScene);
   const hudAnchorsRef = useRef<HudSceneAnchors>(hudAnchors);
   const pinnedVertexIdRef = useRef<string | null>(null);
   const hoveredVertexIdRef = useRef<string | null>(null);
@@ -2226,6 +2254,9 @@ export function ThreeMathViewport({
   const lastStepExtentRef = useRef<number>(4);
 
   const dark = theme !== 'light';
+  gizmoModeRef.current = gizmoMode;
+  axisScaleRef.current = axisScale;
+  is3dSceneRef.current = is3dScene;
   hudAnchorsRef.current = hudAnchors;
   pinnedVertexIdRef.current = pinnedVertexId;
   hoveredVertexIdRef.current = hoveredVertexId;
@@ -2287,16 +2318,32 @@ export function ThreeMathViewport({
     const contentGroup = new THREE.Group();
     threeScene.add(contentGroup);
 
+    const { group: scaleGizmoGroup, hitTargets: scaleGizmoHits } =
+      buildInSceneScaleGizmo('z-up');
+    scaleGizmoGroup.visible = false;
+    threeScene.add(scaleGizmoGroup);
+
     rendererRef.current = renderer;
     threeSceneRef.current = threeScene;
     cameraRef.current = camera;
     controlsRef.current = controls;
     contentGroupRef.current = contentGroup;
+    scaleGizmoHitsRef.current = scaleGizmoHits;
 
-    // Raycaster for precision vertex pin hover & click inspection
+    // Raycaster for precision vertex pin hover & click inspection + 3D Blender scale gizmo
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
+    const scaledAnchorScratch = new THREE.Vector3();
     let pointerDownPos: { x: number; y: number } | null = null;
+    let activeAxisStretch: {
+      axis: GizmoAxisKey;
+      screenDirX: number;
+      screenDirY: number;
+      startX: number;
+      startY: number;
+      startScale: number;
+      pointerId: number;
+    } | null = null;
 
     const pickVertex = (clientX: number, clientY: number): string | null => {
       const targets = pickTargetsRef.current;
@@ -2312,18 +2359,121 @@ export function ThreeMathViewport({
     };
 
     const onPointerMove = (ev: PointerEvent) => {
+      if (activeAxisStretch && activeAxisStretch.pointerId === ev.pointerId) {
+        const dx = ev.clientX - activeAxisStretch.startX;
+        const dy = ev.clientY - activeAxisStretch.startY;
+        const projPx =
+          dx * activeAxisStretch.screenDirX + dy * activeAxisStretch.screenDirY;
+        const nextVal = clampAxisStretch(
+          activeAxisStretch.startScale * Math.exp(projPx * 0.0085),
+        );
+        const nextScale: AxisStretchScale = {
+          ...axisScaleRef.current,
+          [activeAxisStretch.axis]: nextVal,
+        };
+        axisScaleRef.current = nextScale;
+        setAxisScale(nextScale);
+        renderer.domElement.style.cursor = 'ew-resize';
+        return;
+      }
+      if (
+        is3dSceneRef.current &&
+        gizmoModeRef.current === 'stretch' &&
+        scaleGizmoHitsRef.current.length > 0
+      ) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          pointerNdc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+          pointerNdc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+          raycaster.setFromCamera(pointerNdc, camera);
+          if (
+            raycaster.intersectObjects(scaleGizmoHitsRef.current, false)
+              .length > 0
+          ) {
+            renderer.domElement.style.cursor = 'grab';
+            return;
+          }
+        }
+      }
       const hit = pickVertex(ev.clientX, ev.clientY);
       renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
       setHoveredVertexId((prev) => (prev === hit ? prev : hit));
     };
 
     const onPointerDown = (ev: PointerEvent) => {
-      if (ev.button === 0) {
-        pointerDownPos = { x: ev.clientX, y: ev.clientY };
+      if (ev.button !== 0) return;
+      if (
+        is3dSceneRef.current &&
+        gizmoModeRef.current === 'stretch' &&
+        scaleGizmoHitsRef.current.length > 0
+      ) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          pointerNdc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+          pointerNdc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+          raycaster.setFromCamera(pointerNdc, camera);
+          const gHits = raycaster.intersectObjects(
+            scaleGizmoHitsRef.current,
+            false,
+          );
+          const gMeta = gHits[0]?.object.userData.scaleGizmoHandle as
+            InSceneScaleGizmoHandleMeta | undefined;
+          if (gMeta) {
+            const oScreen = { x: 0, y: 0, visible: false };
+            const tScreen = { x: 0, y: 0, visible: false };
+            projectToScreen(
+              new THREE.Vector3(0, 0, 0),
+              camera,
+              rect.width,
+              rect.height,
+              oScreen,
+            );
+            projectToScreen(
+              gMeta.worldDir.clone(),
+              camera,
+              rect.width,
+              rect.height,
+              tScreen,
+            );
+            const sdx = tScreen.x - oScreen.x;
+            const sdy = tScreen.y - oScreen.y;
+            const sLen = Math.hypot(sdx, sdy) || 1;
+            activeAxisStretch = {
+              axis: gMeta.axis,
+              screenDirX: sdx / sLen,
+              screenDirY: sdy / sLen,
+              startX: ev.clientX,
+              startY: ev.clientY,
+              startScale: axisScaleRef.current[gMeta.axis],
+              pointerId: ev.pointerId,
+            };
+            controls.enabled = false;
+            try {
+              renderer.domElement.setPointerCapture(ev.pointerId);
+            } catch {
+              // ignore
+            }
+            return;
+          }
+        }
       }
+      pointerDownPos = { x: ev.clientX, y: ev.clientY };
     };
 
     const onPointerUp = (ev: PointerEvent) => {
+      if (activeAxisStretch && activeAxisStretch.pointerId === ev.pointerId) {
+        activeAxisStretch = null;
+        controls.enabled = true;
+        renderer.domElement.style.cursor = 'grab';
+        try {
+          if (renderer.domElement.hasPointerCapture(ev.pointerId)) {
+            renderer.domElement.releasePointerCapture(ev.pointerId);
+          }
+        } catch {
+          // ignore
+        }
+        return;
+      }
       if (ev.button !== 0 || !pointerDownPos) return;
       const distMoved = Math.hypot(
         ev.clientX - pointerDownPos.x,
@@ -2351,13 +2501,32 @@ export function ThreeMathViewport({
         }
       }
       controls.update();
+
+      const camDist = camera.position.distanceTo(controls.target);
+      if (is3dSceneRef.current) {
+        const [sx, sy, sz] = axisStretchToWorldScale(
+          axisScaleRef.current,
+          'z-up',
+        );
+        contentGroup.scale.set(sx, sy, sz);
+        const showScaleGizmo = gizmoModeRef.current === 'stretch';
+        scaleGizmoGroup.visible = showScaleGizmo;
+        if (showScaleGizmo) {
+          scaleGizmoGroup.position.set(0, 0, 0);
+          scaleGizmoGroup.scale.setScalar(Math.max(0.15, camDist * 0.145));
+        }
+        gizmoSyncRef.current?.(camera.quaternion);
+      } else {
+        contentGroup.scale.set(1, 1, 1);
+        scaleGizmoGroup.visible = false;
+      }
+
       renderer.render(threeScene, camera);
 
       // Direct-DOM 60fps screen projection for crisp hairline ticks & LOD vertex pins
       const w = host.clientWidth;
       const h = host.clientHeight;
       const anchors = hudAnchorsRef.current;
-      const camDist = camera.position.distanceTo(controls.target);
       const isZoomedClose = camDist <= anchors.zoomRevealDist;
       const zoomFade = isZoomedClose
         ? Math.min(
@@ -2375,7 +2544,8 @@ export function ThreeMathViewport({
           const el = children[i] as HTMLElement | undefined;
           if (!el) continue;
           const tk = anchors.ticks[i]!;
-          projectToScreen(tk.worldPos, camera, w, h, screenTmp);
+          scaledAnchorScratch.copy(tk.worldPos).multiply(contentGroup.scale);
+          projectToScreen(scaledAnchorScratch, camera, w, h, screenTmp);
           if (!screenTmp.visible) {
             el.style.opacity = '0';
           } else {
@@ -2402,7 +2572,8 @@ export function ThreeMathViewport({
             el.style.pointerEvents = 'none';
             continue;
           }
-          projectToScreen(vx.worldPos, camera, w, h, screenTmp);
+          scaledAnchorScratch.copy(vx.worldPos).multiply(contentGroup.scale);
+          projectToScreen(scaledAnchorScratch, camera, w, h, screenTmp);
           if (!screenTmp.visible) {
             el.style.opacity = '0';
             el.style.pointerEvents = 'none';
@@ -2434,6 +2605,7 @@ export function ThreeMathViewport({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
       disposeObject3D(contentGroup);
+      disposeObject3D(scaleGizmoGroup);
       renderer.dispose();
       renderer.domElement.remove();
       rendererRef.current = null;
@@ -2441,6 +2613,7 @@ export function ThreeMathViewport({
       cameraRef.current = null;
       controlsRef.current = null;
       contentGroupRef.current = null;
+      scaleGizmoHitsRef.current = [];
     };
   }, []);
 
@@ -2607,6 +2780,34 @@ export function ThreeMathViewport({
     }
   }, [scene, dark]);
 
+  const handleGizmoOrbitDelta = (deltaX: number, deltaY: number) => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls || !is3dScene) return;
+    desiredCamPosRef.current = null;
+    const nextPos = computeOrbitDeltaPosition(
+      camera.position,
+      controls.target,
+      deltaX,
+      deltaY,
+    );
+    camera.position.copy(nextPos);
+    camera.lookAt(controls.target);
+    controls.update();
+  };
+
+  const handleGizmoSnapAxis = (axis: GizmoAxisId) => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls || !is3dScene) return;
+    desiredCamPosRef.current = computeSnapCameraPosition(
+      camera.position,
+      controls.target,
+      axis,
+      'z-up',
+    );
+  };
+
   if (webglError) {
     return (
       <div className="math-stage-fallback">
@@ -2732,6 +2933,21 @@ export function ThreeMathViewport({
             </span>
           )}
         </div>
+      )}
+
+      {is3dScene && (
+        <BlenderViewportGizmo
+          dark={dark}
+          convention="z-up"
+          mode={gizmoMode}
+          onChangeMode={setGizmoMode}
+          axisScale={axisScale}
+          onChangeAxisScale={setAxisScale}
+          onResetAxisScale={() => setAxisScale(DEFAULT_AXIS_STRETCH)}
+          onOrbitDelta={handleGizmoOrbitDelta}
+          onSnapAxis={handleGizmoSnapAxis}
+          syncRef={gizmoSyncRef}
+        />
       )}
 
       {scene.kind === 'gradient-3d' && onScrubGradStep && (

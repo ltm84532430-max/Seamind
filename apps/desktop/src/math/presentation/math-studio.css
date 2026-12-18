@@ -5717,3 +5717,193 @@
   font-size: 11px;
   color: var(--ms-muted);
 }
+
+/* ==========================================================================
+   Blender-Style 3D Orientation Sphere & X/Y/Z Axis Stretch Gizmo
+   ========================================================================== */
+
+.math-blender-gizmo {
+  position: absolute;
+  top: 52px;
+  right: 12px;
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  user-select: none;
+  pointer-events: auto;
+}
+
+.math-blender-sphere-wrap {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.math-blender-sphere-canvas {
+  display: block;
+  width: 104px;
+  height: 104px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.math-blender-sphere-canvas:active {
+  cursor: grabbing;
+}
+
+.math-blender-gizmo.is-stretch-mode .math-blender-sphere-canvas {
+  cursor: move;
+}
+
+.math-blender-live-badge {
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--ms-line);
+  border-radius: 3px;
+  background: var(--ms-surface);
+  color: var(--ms-ink);
+  font: 600 10.5px/1.2 var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.math-blender-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  flex: 0 0 6px;
+}
+
+.math-blender-mode-bar {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--ms-line);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ms-surface) 92%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.math-blender-mode-btn {
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ms-muted);
+  font-size: 10.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.math-blender-mode-btn:hover {
+  color: var(--ms-ink);
+  background: var(--ms-hover);
+}
+
+.math-blender-mode-btn.is-active {
+  background: var(--ms-accent);
+  color: var(--ui-accent-solid-on, #ffffff);
+  font-weight: 620;
+}
+
+.math-blender-scale-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  width: 96px;
+  padding: 4px;
+  border: 1px solid var(--ms-line);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ms-surface) 92%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.math-blender-axis-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--ms-line);
+  border-radius: 2px;
+  background: var(--ms-subtle);
+  color: var(--ms-ink);
+  font: 550 10.5px/1 var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  cursor: ew-resize;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.math-blender-axis-chip:hover,
+.math-blender-axis-chip.is-dragging {
+  background: var(--ms-hover);
+}
+
+.math-blender-axis-chip.is-x {
+  border-left: 2.5px solid #e04852;
+}
+
+.math-blender-axis-chip.is-y {
+  border-left: 2.5px solid #2ea86a;
+}
+
+.math-blender-axis-chip.is-z {
+  border-left: 2.5px solid #3a7fe8;
+}
+
+.math-blender-axis-key {
+  font-weight: 700;
+}
+
+.math-blender-axis-chip.is-x .math-blender-axis-key {
+  color: #e04852;
+}
+
+.math-blender-axis-chip.is-y .math-blender-axis-key {
+  color: #2ea86a;
+}
+
+.math-blender-axis-chip.is-z .math-blender-axis-key {
+  color: #3a7fe8;
+}
+
+.math-blender-axis-val {
+  color: var(--ms-ink);
+}
+
+.math-blender-reset-btn {
+  height: 19px;
+  padding: 0 6px;
+  border: 1px solid var(--ms-line);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ms-muted);
+  font: 600 10px/1 var(--ui-font-mono, monospace);
+  cursor: pointer;
+}
+
+.math-blender-reset-btn:hover {
+  border-color: var(--ms-accent);
+  color: var(--ms-accent);
+}

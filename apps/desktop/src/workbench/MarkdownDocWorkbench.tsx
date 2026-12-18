@@ -50,6 +50,11 @@ import {
 } from '../knowledge/document-memo-store';
 import DocumentStudyProperty from './DocumentStudyProperty';
 import DocumentVideoDialog from './DocumentVideoDialog';
+import DocumentHtmlImportDialog from './DocumentHtmlImportDialog';
+import {
+  insertHtmlEmbedIntoMarkdown,
+  moveDocumentHtmlEmbed,
+} from '../knowledge/document-html-embed';
 import { MarkdownReadingSettings } from './MarkdownReadingSettings';
 import { WorkspaceMenu } from '../components/WorkspaceMenu';
 import { exportMarkdownPdf } from './markdown-pdf';
@@ -485,6 +490,7 @@ export default function MarkdownDocWorkbench({
   const [addingTag, setAddingTag] = useState(false);
   const [tagDraft, setTagDraft] = useState('');
   const [videoDialogOpen, setVideoDialogOpen] = useState(false);
+  const [htmlDialogOpen, setHtmlDialogOpen] = useState(false);
   const [editorSelection, setEditorSelection] =
     useState<MarkdownSelection | null>(null);
   const [extractingSubnote, setExtractingSubnote] = useState(false);
@@ -1365,6 +1371,21 @@ export default function MarkdownDocWorkbench({
     if (!showPreview) switchViewMode('read');
   };
 
+  const insertHtmlEmbed = (blockMarkdown: string) => {
+    const editor = showEditor ? editorRef.current : null;
+    const current = editor?.getValue() ?? sourceRef.current;
+    const cursorOffset =
+      showEditor && editorSelection ? editorSelection.to : null;
+    const next = insertHtmlEmbedIntoMarkdown(
+      current,
+      blockMarkdown,
+      cursorOffset,
+    );
+    if (editor) editor.applyDocument(next);
+    else onSourceChange(next);
+    if (!showPreview) switchViewMode('read');
+  };
+
   const editPreviewSelection = (base: string, next: string) => {
     if (sourceRef.current !== base) return false;
     const editor = showEditor ? editorRef.current : null;
@@ -1472,6 +1493,28 @@ export default function MarkdownDocWorkbench({
     if (current !== previewMarkdown) return;
     if (editor && editor.getValue() !== current.replace(/\r\n/g, '\n')) return;
     const next = moveDocumentVideo(current, from, to, url, title);
+    if (next === current) return;
+    if (editor) editor.applyDocument(next);
+    else onSourceChange(next);
+  };
+
+  const relocateHtmlEmbed = (
+    fromStart: number,
+    fromEnd: number,
+    toLine: number,
+    assetId: string,
+  ) => {
+    const editor = showEditor ? editorRef.current : null;
+    const current = sourceRef.current;
+    if (current !== previewMarkdown) return;
+    if (editor && editor.getValue() !== current.replace(/\r\n/g, '\n')) return;
+    const next = moveDocumentHtmlEmbed(
+      current,
+      fromStart,
+      fromEnd,
+      toLine,
+      assetId,
+    );
     if (next === current) return;
     if (editor) editor.applyDocument(next);
     else onSourceChange(next);
@@ -2350,6 +2393,14 @@ export default function MarkdownDocWorkbench({
                 <button
                   type="button"
                   role="menuitem"
+                  disabled={!document.relativePath}
+                  onClick={() => setHtmlDialogOpen(true)}
+                >
+                  嵌入本地 HTML
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   onClick={() => {
                     const editor = showEditor ? editorRef.current : null;
                     const next =
@@ -2388,6 +2439,17 @@ export default function MarkdownDocWorkbench({
             <DocumentVideoDialog
               onInsert={insertVideo}
               onClose={() => setVideoDialogOpen(false)}
+            />
+          )}
+          {htmlDialogOpen && document.relativePath && (
+            <DocumentHtmlImportDialog
+              documentRelativePath={document.relativePath}
+              onEnsureSaved={async () => {
+                if (dirty) onSave();
+                return Boolean(document.relativePath);
+              }}
+              onInsert={insertHtmlEmbed}
+              onClose={() => setHtmlDialogOpen(false)}
             />
           )}
           {readingFullscreen && (
@@ -2584,6 +2646,7 @@ export default function MarkdownDocWorkbench({
               onOpenYouTubeLink={handleOpenYouTubeFromPreview}
               onOpenDocumentVideo={onOpenDocumentVideo}
               onRelocateDocumentVideo={relocateVideo}
+              onRelocateDocumentHtml={relocateHtmlEmbed}
               onRunInTerminal={onRunInTerminal}
               onEditFootnote={openEditFootnoteComposer}
               onActiveHeadingChange={handlePreviewActiveHeadingChange}

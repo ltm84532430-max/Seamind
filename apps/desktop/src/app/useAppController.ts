@@ -277,6 +277,7 @@ import {
   readRecoverableDraft,
   readNodeSpacing,
   isEpubPath,
+  isXmindPath,
   isPdfPath,
   classifyBookDrop,
   normalizeLibraryPath,
@@ -1254,7 +1255,10 @@ export function useAppController(options?: {
         const card = parseHtmlCardDefinition(token.content);
         if (!card)
           return '<pre><code>HTML 卡片声明无效，请重新导入 HTML 文件。</code></pre>\n';
-        return `<h6 data-seamind-card="html" data-seamind-asset-id="${escapeHtmlText(card.assetId)}" data-seamind-entry-path="${escapeHtmlText(card.entryPath)}" data-seamind-title="${escapeHtmlText(card.title)}" data-seamind-width="${card.width}" data-seamind-height="${card.height}">${escapeHtmlText(card.title)}</h6>\n`;
+        const sourceLinesAttr = token.map
+          ? ` data-seamind-source-lines="${token.map[0]}:${token.map[1]}"`
+          : '';
+        return `<h6 data-seamind-card="html" data-seamind-asset-id="${escapeHtmlText(card.assetId)}" data-seamind-entry-path="${escapeHtmlText(card.entryPath)}" data-seamind-title="${escapeHtmlText(card.title)}" data-seamind-width="${card.width}" data-seamind-height="${card.height}"${sourceLinesAttr}>${escapeHtmlText(card.title)}</h6>\n`;
       }
       return defaultFenceRenderer
         ? defaultFenceRenderer(tokens, index, options, env, renderer)
@@ -3702,9 +3706,81 @@ export function useAppController(options?: {
     await importEpubPath(epubPaths[0], epubPaths.length, includeAiSummary);
   };
 
+  const importXmindPaths = async (paths: string[], targetFolder?: string) => {
+    const xmindPaths = paths.filter(isXmindPath);
+    if (xmindPaths.length === 0) {
+      setLibraryError('请选择至少一个 .xmind 思维导图文件。');
+      return;
+    }
+    if (!librarySnapshotRef.current?.rootPath) {
+      setLibraryError('请先选择文件库目录，再导入 XMind 文件。');
+      return;
+    }
+    if (libraryBusy || epubImportInFlightRef.current) {
+      setLibraryError('文件库正在处理其他操作，请稍后再导入 XMind。');
+      return;
+    }
+    if (!(await prepareForEpubImport())) return;
+
+    const category =
+      (typeof targetFolder === 'string' && targetFolder.trim()) ||
+      categoryFilter ||
+      '未分类';
+
+    setLibraryBusy(true);
+    setLibraryError('');
+    setSaveMessage(`正在解析 ${xmindPaths.length} 个 XMind 文件…`);
+    try {
+      const result = await libraryApi.importXmindFiles({
+        filePaths: xmindPaths,
+        category,
+      });
+      await loadLibrary(false);
+      if (result.importedDocuments[0]) {
+        await openMap(result.importedDocuments[0]);
+      }
+      setActiveWorkspace('mindmap');
+      const warnSuffix = result.warnings[0]
+        ? `（提示：${result.warnings[0]}）`
+        : '';
+      setSaveMessage(
+        `已从 ${result.fileCount} 个 XMind 文件导入 ${result.sheetCount} 份导图到「${category}」${warnSuffix}`,
+      );
+    } catch (error) {
+      setLibraryError(errorMessage(error, '导入 XMind 文件失败'));
+      setSaveMessage('XMind 导入失败');
+    } finally {
+      setLibraryBusy(false);
+    }
+  };
+
+  const importXmind = async (targetFolder?: string) => {
+    try {
+      const selected = await openDialog({
+        multiple: true,
+        title: '导入 XMind 思维导图（支持多选）',
+        filters: [{ name: 'XMind 思维导图', extensions: ['xmind'] }],
+      });
+      const paths = Array.isArray(selected)
+        ? selected.filter((p): p is string => typeof p === 'string')
+        : typeof selected === 'string'
+          ? [selected]
+          : [];
+      if (paths.length === 0) return;
+      await importXmindPaths(paths, targetFolder);
+    } catch (error) {
+      setLibraryError(errorMessage(error, '选择 XMind 文件失败'));
+    }
+  };
+
   epubDropHandlerRef.current = (paths) => {
     if (classifyBookDrop(paths, activeWorkspace === 'reader') === 'books') {
       bookShelfDropHandlerRef.current(paths);
+      return;
+    }
+    const xmindPaths = paths.filter(isXmindPath);
+    if (xmindPaths.length > 0 && !paths.some(isEpubPath)) {
+      void importXmindPaths(xmindPaths);
       return;
     }
     const excelPath = paths.find(isExcelFilePath);
@@ -7951,6 +8027,7 @@ export function useAppController(options?: {
       setGenerationDialogOpen(true);
     },
     onImportEpub: () => void importEpub(),
+    onImportXmind: (folder) => void importXmind(folder),
     onCreateCategory: createMindmapCategory,
     onRenameFolder: renameLibraryFolder,
     onOpenDocument: (document) => void openMap(document),

@@ -1520,12 +1520,13 @@ pub fn import_html_asset(
     app: AppHandle,
     document_relative_path: String,
     source_path: String,
+    single_file: Option<bool>,
 ) -> Result<ImportedHtmlAsset, String> {
     let root = require_root(&app)?;
     let document_relative = validate_markdown_path(&document_relative_path)?;
     let document_path = ensure_existing_inside_root(&root, &root.join(&document_relative))?;
     let document_markdown = fs::read_to_string(&document_path)
-        .map_err(|error| format!("无法读取当前思维导图：{error}"))?;
+        .map_err(|error| format!("无法读取当前文档：{error}"))?;
     let document_id = metadata_from_markdown(&document_markdown)
         .map(|metadata| metadata.id)
         .filter(|id| !id.trim().is_empty())
@@ -1554,8 +1555,11 @@ pub fn import_html_asset(
     let canonical_root = root
         .canonicalize()
         .map_err(|error| format!("无法读取文件库目录：{error}"))?;
-    if source_root.starts_with(&canonical_root) || canonical_root.starts_with(&source_root) {
-        return Err("请从文件库目录之外选择 HTML 文件，避免重复导入文件库内容。".to_string());
+    let is_single_file = single_file.unwrap_or(false);
+    if !is_single_file
+        && (source_root.starts_with(&canonical_root) || canonical_root.starts_with(&source_root))
+    {
+        return Err("整目录导入时请从文件库目录之外选择 HTML 文件，或改用「单文件导入」。".to_string());
     }
     let entry_path = PathBuf::from(
         selected_path
@@ -1570,21 +1574,35 @@ pub fn import_html_asset(
         .join(asset_owner_directory_name(&document_id))
         .join(asset_id.to_string());
     let bundle_directory = create_directory_inside_root(&root, &bundle_relative)?;
-    let mut copy_state = HtmlBundleCopyState::default();
-    if let Err(error) = copy_html_bundle_directory(
-        &source_root,
-        &source_root,
-        &bundle_relative,
-        &root,
-        &entry_path,
-        &mut copy_state,
-    ) {
-        let _ = fs::remove_dir_all(&bundle_directory);
-        return Err(error);
-    }
-    if !copy_state.entry_copied {
-        let _ = fs::remove_dir_all(&bundle_directory);
-        return Err("没有成功复制 HTML 入口文件。".to_string());
+
+    if is_single_file {
+        let max_single_bytes: u64 = 25 * 1024 * 1024;
+        if selected_metadata.len() > max_single_bytes {
+            let _ = fs::remove_dir_all(&bundle_directory);
+            return Err("单个 HTML 文件大小不能超过 25 MB。".to_string());
+        }
+        let destination_file = bundle_directory.join(&entry_path);
+        if let Err(error) = fs::copy(&selected_path, &destination_file) {
+            let _ = fs::remove_dir_all(&bundle_directory);
+            return Err(format!("无法复制所选 HTML 文件：{error}"));
+        }
+    } else {
+        let mut copy_state = HtmlBundleCopyState::default();
+        if let Err(error) = copy_html_bundle_directory(
+            &source_root,
+            &source_root,
+            &bundle_relative,
+            &root,
+            &entry_path,
+            &mut copy_state,
+        ) {
+            let _ = fs::remove_dir_all(&bundle_directory);
+            return Err(error);
+        }
+        if !copy_state.entry_copied {
+            let _ = fs::remove_dir_all(&bundle_directory);
+            return Err("没有成功复制 HTML 入口文件。".to_string());
+        }
     }
 
     let file_stem = entry_path
@@ -2123,6 +2141,20 @@ pub async fn import_document_media(
         return Err("图片为空或超过 10 MB。".to_string());
     }
     persist_document_media(&root, &media_relative, &bytes, source_url.as_deref())
+}
+
+pub(crate) fn persist_embedded_media_for_document(
+    root: &Path,
+    document_id: &str,
+    bytes: &[u8],
+) -> Result<DocumentMediaAsset, String> {
+    if bytes.is_empty() || bytes.len() > MAX_DOCUMENT_MEDIA_BYTES {
+        return Err("图片为空或超过 10 MB。".to_string());
+    }
+    let media_relative = Path::new("assets")
+        .join(asset_owner_directory_name(document_id))
+        .join("media");
+    persist_document_media(root, &media_relative, bytes, None)
 }
 
 fn persist_document_media(

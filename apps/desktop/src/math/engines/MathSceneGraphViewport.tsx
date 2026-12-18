@@ -33,6 +33,20 @@ import {
   type HudAxisTick,
   type HudVertexAnchor,
 } from './three-hud-labels';
+import {
+  axisStretchToWorldScale,
+  BlenderViewportGizmo,
+  buildInSceneScaleGizmo,
+  clampAxisStretch,
+  computeOrbitDeltaPosition,
+  computeSnapCameraPosition,
+  DEFAULT_AXIS_STRETCH,
+  type AxisStretchScale,
+  type GizmoAxisId,
+  type GizmoAxisKey,
+  type GizmoInteractMode,
+  type InSceneScaleGizmoHandleMeta,
+} from './BlenderViewportGizmo';
 
 export interface SceneDragHandleUpdate {
   objectId: string;
@@ -1967,9 +1981,19 @@ export function MathSceneGraphViewport({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+  const worldScaleGroupRef = useRef<THREE.Group | null>(null);
   const gridGroupRef = useRef<THREE.Group | null>(null);
   const dynamicCurvesGroupRef = useRef<THREE.Group | null>(null);
   const contentGroupRef = useRef<THREE.Group | null>(null);
+  const scaleGizmoHitsRef = useRef<THREE.Object3D[]>([]);
+  const gizmoSyncRef = useRef<((q: THREE.Quaternion) => void) | null>(null);
+  const [gizmoMode, setGizmoMode] = useState<GizmoInteractMode>('rotate');
+  const [axisScale, setAxisScale] =
+    useState<AxisStretchScale>(DEFAULT_AXIS_STRETCH);
+  const gizmoModeRef = useRef<GizmoInteractMode>('rotate');
+  const axisScaleRef = useRef<AxisStretchScale>(DEFAULT_AXIS_STRETCH);
+  gizmoModeRef.current = gizmoMode;
+  axisScaleRef.current = axisScale;
   const resolutionRef = useRef(new THREE.Vector2(1024, 768));
   const lastGridKeyRef = useRef<string>('');
   const gridAnchorRef = useRef<Float64Norm2d | null>(null);
@@ -2128,27 +2152,47 @@ export function MathSceneGraphViewport({
     keyLight.position.set(8, 12, 9);
     threeScene.add(ambient, keyLight);
 
+    const worldScaleGroup = new THREE.Group();
     const gridGroup = new THREE.Group();
     const dynamicCurvesGroup = new THREE.Group();
     const contentGroup = new THREE.Group();
-    threeScene.add(gridGroup, dynamicCurvesGroup, contentGroup);
+    worldScaleGroup.add(gridGroup, dynamicCurvesGroup, contentGroup);
+    threeScene.add(worldScaleGroup);
+
+    // In-scene 3D Blender X/Y/Z Scale Gizmo (shown when gizmoMode === 'stretch' in 3D)
+    const { group: scaleGizmoGroup, hitTargets: scaleGizmoHits } =
+      buildInSceneScaleGizmo('z-up');
+    scaleGizmoGroup.visible = false;
+    threeScene.add(scaleGizmoGroup);
 
     rendererRef.current = renderer;
     sceneRef.current = threeScene;
     cameraRef.current = camera;
     controlsRef.current = controls;
+    worldScaleGroupRef.current = worldScaleGroup;
     gridGroupRef.current = gridGroup;
     dynamicCurvesGroupRef.current = dynamicCurvesGroup;
     contentGroupRef.current = contentGroup;
+    scaleGizmoHitsRef.current = scaleGizmoHits;
 
-    // Raycaster for Vertex Click/Hover, Direct Handle Dragging, and Math Probe
+    // Raycaster for Vertex Click/Hover, Direct Handle Dragging, 3D Axis Stretch Gizmo, and Math Probe
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     const dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
     const intersectPt = new THREE.Vector3();
+    const scaledAnchorScratch = new THREE.Vector3();
     const projScratch = { x: 0, y: 0, visible: false };
     let downPt: { x: number; y: number } | null = null;
     let activeDrag: DraggableHandleMeta | null = null;
+    let activeAxisStretch: {
+      axis: GizmoAxisKey;
+      screenDirX: number;
+      screenDirY: number;
+      startX: number;
+      startY: number;
+      startScale: number;
+      pointerId: number;
+    } | null = null;
     let pan2dLast: { x: number; y: number; pointerId: number } | null = null;
 
     const isFloat642dMode = () =>
@@ -2196,6 +2240,62 @@ export function MathSceneGraphViewport({
       const rect = updateNdc(ev);
       if (!rect) return;
       raycaster.setFromCamera(pointerNdc, camera);
+
+      // In-Scene 3D Blender Axis Stretch Gizmo Drag (takes precedence in 3D stretch mode)
+      if (
+        ev.button === 0 &&
+        evalSceneRef.current.is3d &&
+        gizmoModeRef.current === 'stretch' &&
+        scaleGizmoHitsRef.current.length > 0
+      ) {
+        const gHits = raycaster.intersectObjects(
+          scaleGizmoHitsRef.current,
+          false,
+        );
+        const gMeta = gHits[0]?.object.userData.scaleGizmoHandle as
+          InSceneScaleGizmoHandleMeta | undefined;
+        if (gMeta) {
+          const originScreen = { x: 0, y: 0, visible: false };
+          const tipScreen = { x: 0, y: 0, visible: false };
+          projectToScreen(
+            new THREE.Vector3(0, 0, 0),
+            camera,
+            rect.width,
+            rect.height,
+            originScreen,
+          );
+          projectToScreen(
+            gMeta.worldDir.clone(),
+            camera,
+            rect.width,
+            rect.height,
+            tipScreen,
+          );
+          const sdx = tipScreen.x - originScreen.x;
+          const sdy = tipScreen.y - originScreen.y;
+          const sLen = Math.hypot(sdx, sdy) || 1;
+          const startScale = axisScaleRef.current[gMeta.axis];
+          activeAxisStretch = {
+            axis: gMeta.axis,
+            screenDirX: sdx / sLen,
+            screenDirY: sdy / sLen,
+            startX: ev.clientX,
+            startY: ev.clientY,
+            startScale,
+            pointerId: ev.pointerId,
+          };
+          controls.enabled = false;
+          setActiveDragLabel(
+            `拉伸 ${gMeta.axis.toUpperCase()} 轴 (${startScale.toFixed(2)}×)`,
+          );
+          try {
+            renderer.domElement.setPointerCapture(ev.pointerId);
+          } catch {
+            // ignore
+          }
+          return;
+        }
+      }
 
       // Direct Manipulation Drag Mode (takes precedence over pan on left button)
       if (
@@ -2259,6 +2359,27 @@ export function MathSceneGraphViewport({
         return;
       }
 
+      if (activeAxisStretch && activeAxisStretch.pointerId === ev.pointerId) {
+        const dx = ev.clientX - activeAxisStretch.startX;
+        const dy = ev.clientY - activeAxisStretch.startY;
+        const projPx =
+          dx * activeAxisStretch.screenDirX + dy * activeAxisStretch.screenDirY;
+        const nextVal = clampAxisStretch(
+          activeAxisStretch.startScale * Math.exp(projPx * 0.0085),
+        );
+        const nextScale: AxisStretchScale = {
+          ...axisScaleRef.current,
+          [activeAxisStretch.axis]: nextVal,
+        };
+        axisScaleRef.current = nextScale;
+        setAxisScale(nextScale);
+        setActiveDragLabel(
+          `拉伸 ${activeAxisStretch.axis.toUpperCase()} 轴 (${nextVal.toFixed(2)}×)`,
+        );
+        renderer.domElement.style.cursor = 'ew-resize';
+        return;
+      }
+
       raycaster.setFromCamera(pointerNdc, camera);
 
       if (activeDrag) {
@@ -2283,6 +2404,13 @@ export function MathSceneGraphViewport({
           return;
         }
         if (raycaster.ray.intersectPlane(dragPlane, intersectPt)) {
+          if (evalSceneRef.current.is3d) {
+            intersectPt.set(
+              intersectPt.x / Math.max(0.05, worldScaleGroup.scale.x),
+              intersectPt.y / Math.max(0.05, worldScaleGroup.scale.y),
+              intersectPt.z / Math.max(0.05, worldScaleGroup.scale.z),
+            );
+          }
           let [mx, my, mz] = worldToMath(
             intersectPt,
             evalSceneRef.current.is3d,
@@ -2369,6 +2497,22 @@ export function MathSceneGraphViewport({
         setProbeScreen(null);
       }
 
+      // In-scene Blender scale gizmo hover cursor hint
+      if (
+        evalSceneRef.current.is3d &&
+        gizmoModeRef.current === 'stretch' &&
+        scaleGizmoHitsRef.current.length > 0
+      ) {
+        const gHits = raycaster.intersectObjects(
+          scaleGizmoHitsRef.current,
+          false,
+        );
+        if (gHits.length > 0) {
+          renderer.domElement.style.cursor = 'grab';
+          return;
+        }
+      }
+
       // Vertex pin hover check
       const targets =
         toolModeRef.current === 'drag'
@@ -2390,6 +2534,21 @@ export function MathSceneGraphViewport({
     };
 
     const onPointerUp = (ev: PointerEvent) => {
+      if (activeAxisStretch && activeAxisStretch.pointerId === ev.pointerId) {
+        activeAxisStretch = null;
+        controls.enabled = !isFloat642dMode();
+        setActiveDragLabel(null);
+        renderer.domElement.style.cursor = '';
+        try {
+          if (renderer.domElement.hasPointerCapture(ev.pointerId)) {
+            renderer.domElement.releasePointerCapture(ev.pointerId);
+          }
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
       if (pan2dLast && pan2dLast.pointerId === ev.pointerId) {
         pan2dLast = null;
         renderer.domElement.style.cursor = '';
@@ -2882,6 +3041,25 @@ export function MathSceneGraphViewport({
         });
       }
 
+      // Apply live Blender X/Y/Z axis stretch scale and sync 3D gizmo + orientation sphere
+      if (evalSceneRef.current.is3d) {
+        const [sx, sy, sz] = axisStretchToWorldScale(
+          axisScaleRef.current,
+          'z-up',
+        );
+        worldScaleGroup.scale.set(sx, sy, sz);
+        const showScaleGizmo = gizmoModeRef.current === 'stretch';
+        scaleGizmoGroup.visible = showScaleGizmo;
+        if (showScaleGizmo) {
+          scaleGizmoGroup.position.set(0, 0, 0);
+          scaleGizmoGroup.scale.setScalar(Math.max(0.12, camDist * 0.145));
+        }
+        gizmoSyncRef.current?.(camera.quaternion);
+      } else {
+        worldScaleGroup.scale.set(1, 1, 1);
+        scaleGizmoGroup.visible = false;
+      }
+
       renderer.render(threeScene, camera);
 
       // 60fps direct-DOM screen-space HUD projection (Float64 exact in 2D, perspective in 3D)
@@ -2901,7 +3079,8 @@ export function MathSceneGraphViewport({
             projScratch.visible =
               Number.isFinite(projScratch.x) && Number.isFinite(projScratch.y);
           } else {
-            projectToScreen(wp, camera, vw, vh, projScratch);
+            scaledAnchorScratch.copy(wp).multiply(worldScaleGroup.scale);
+            projectToScreen(scaledAnchorScratch, camera, vw, vh, projScratch);
           }
         };
 
@@ -3044,15 +3223,18 @@ export function MathSceneGraphViewport({
       disposeObject3D(gridGroup);
       disposeObject3D(dynamicCurvesGroup);
       disposeObject3D(contentGroup);
+      disposeObject3D(scaleGizmoGroup);
       renderer.dispose();
       renderer.domElement.remove();
       rendererRef.current = null;
       sceneRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
+      worldScaleGroupRef.current = null;
       gridGroupRef.current = null;
       dynamicCurvesGroupRef.current = null;
       contentGroupRef.current = null;
+      scaleGizmoHitsRef.current = [];
     };
   }, []);
 
@@ -3283,6 +3465,7 @@ export function MathSceneGraphViewport({
     desiredCamTargetRef.current = new THREE.Vector3(0, 0, 0);
     if (preset === 'reset') {
       setActiveCamPreset(is3d ? 'iso' : 'front');
+      setAxisScale(DEFAULT_AXIS_STRETCH);
     } else {
       setActiveCamPreset(preset);
     }
@@ -3297,6 +3480,38 @@ export function MathSceneGraphViewport({
         extent * 1.35,
       );
     }
+  };
+
+  const handleGizmoOrbitDelta = (deltaX: number, deltaY: number) => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls || !is3d) return;
+    desiredCamPosRef.current = null;
+    desiredCamTargetRef.current = null;
+    setActiveCamPreset(null);
+    const nextPos = computeOrbitDeltaPosition(
+      camera.position,
+      controls.target,
+      deltaX,
+      deltaY,
+    );
+    camera.position.copy(nextPos);
+    camera.lookAt(controls.target);
+    controls.update();
+  };
+
+  const handleGizmoSnapAxis = (axis: GizmoAxisId) => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls || !is3d) return;
+    setActiveCamPreset(null);
+    desiredCamTargetRef.current = controls.target.clone();
+    desiredCamPosRef.current = computeSnapCameraPosition(
+      camera.position,
+      controls.target,
+      axis,
+      'z-up',
+    );
   };
 
   if (webglError) {
@@ -3426,6 +3641,22 @@ export function MathSceneGraphViewport({
         </div>
         {toolbarSlot}
       </div>
+
+      {/* Blender-Style 3D Orientation Sphere & X/Y/Z Axis Stretch Gizmo */}
+      {is3d && (
+        <BlenderViewportGizmo
+          dark={dark}
+          convention="z-up"
+          mode={gizmoMode}
+          onChangeMode={setGizmoMode}
+          axisScale={axisScale}
+          onChangeAxisScale={setAxisScale}
+          onResetAxisScale={() => setAxisScale(DEFAULT_AXIS_STRETCH)}
+          onOrbitDelta={handleGizmoOrbitDelta}
+          onSnapAxis={handleGizmoSnapAxis}
+          syncRef={gizmoSyncRef}
+        />
+      )}
 
       {/* GeoGebra-style Floating Bottom-Right Zoom & Reset Controls */}
       <div
