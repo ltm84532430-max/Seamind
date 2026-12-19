@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import type { AtlasSnapshot } from './atlas/graph';
 
 export interface ArchitectureMeta {
   engine: string;
@@ -122,6 +123,8 @@ export const PROJECT_NODE_ID = 'project';
 export const ARCHITECTURE_PAGE_SIZE = 72;
 
 export const architectureApi = {
+  atlas: (root: string) =>
+    invoke<AtlasSnapshot>('development_graph_atlas', { root }),
   status: (root: string) =>
     invoke<ArchitectureMeta | null>('development_graph_status', { root }),
   index: (

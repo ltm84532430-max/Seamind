@@ -35,9 +35,10 @@ export function DevelopmentAnalysis({ active = true }: { active?: boolean }) {
   const visible = publicDevelopmentContext(snapshot);
   const label = [
     visible?.project,
-    visible?.graph?.runtimeLink
-      ? `${visible.graph.runtimeLink.source} → ${visible.graph.runtimeLink.target}`
-      : (visible?.graph?.runtimeNode?.name ?? visible?.graph?.node?.name),
+    visible?.graph?.atlas?.title ??
+      (visible?.graph?.runtimeLink
+        ? `${visible.graph.runtimeLink.source} → ${visible.graph.runtimeLink.target}`
+        : (visible?.graph?.runtimeNode?.name ?? visible?.graph?.node?.name)),
     visible?.runId?.slice(0, 8),
     visible?.notebookTitle,
   ]
@@ -90,9 +91,11 @@ export function DevelopmentAnalysis({ active = true }: { active?: boolean }) {
         systemPromptOverride: DEVELOPMENT_ANALYSIS_RULES,
         prompt:
           prompt.trim() ||
-          (snapshot.runId
-            ? '按已记录指标找出最慢环节、数据库与计算的区别，并说明证据边界。'
-            : '解释当前代码结构、调用方向和可能影响的模块，给出源码证据。'),
+          (snapshot.graph?.atlas
+            ? '面向刚接手此项目的人解释当前板块的职责、主要入口、与上下游的协作及修改影响。用工具核对代表性源码，给出文件和行号，区分事实、图谱描述与推断。'
+            : snapshot.runId
+              ? '按已记录指标找出最慢环节、数据库与计算的区别，并说明证据边界。'
+              : '解释当前代码结构、调用方向和可能影响的模块，给出源码证据。'),
         contextMessages: [
           {
             role: 'system',
@@ -169,7 +172,11 @@ export function DevelopmentAnalysis({ active = true }: { active?: boolean }) {
         rows={3}
         value={prompt}
         onChange={(event) => setPrompt(event.target.value)}
-        placeholder="例如，这次运行主要慢在数据库还是计算？"
+        placeholder={
+          visible?.graph?.atlas
+            ? '例如，修改这个板块时，先读哪些文件？会影响哪些调用方？'
+            : '例如，这次运行主要慢在数据库还是计算？'
+        }
       />
       <div className="dev-toolbar">
         <button

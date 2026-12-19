@@ -1,3 +1,4 @@
+import { AtlasIcon } from './architecture/ArchitectureIcon';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useWorkspaceStore } from '../stores/use-workspace-store';
@@ -747,15 +748,21 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
     }
   }
 
+  const [architectureBar, setArchitectureBar] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const inArchitecture = section === 'architecture';
   return (
-    <div className="dev-workbench">
-      <header className="dev-header">
-        <div>
-          <h1>开发工作台</h1>
-          <p>代码参考、架构星图、运行追踪与网络路径诊断</p>
-        </div>
-        <div className="dev-header-actions">
-          {section !== 'architecture' && (
+    <div
+      className={'dev-workbench' + (inArchitecture ? ' is-architecture' : '')}
+    >
+      {!inArchitecture && (
+        <header className="dev-header">
+          <div>
+            <h1>开发工作台</h1>
+            <p>代码参考、项目架构、运行追踪与网络路径诊断</p>
+          </div>
+          <div className="dev-header-actions">
             <button
               type="button"
               aria-pressed={showAnalysis}
@@ -763,76 +770,87 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
             >
               本地 AI
             </button>
-          )}
-          <button onClick={() => void action(importReport)} disabled={busy}>
-            导入报告
-          </button>
-          <button
-            className="dev-accent"
-            onClick={() => void action(chooseFolder)}
-            disabled={busy}
-          >
-            选择代码目录
-          </button>
-        </div>
-      </header>
-      <nav className="dev-tabs" aria-label="开发视图">
-        {(
-          [
-            { id: 'code', label: '代码参考' },
-            { id: 'architecture', label: '架构星图' },
-            { id: 'runs', label: '运行记录' },
-            { id: 'compare', label: '行为对比' },
-            { id: 'nettrace', label: '网络追踪' },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            aria-current={section === tab.id ? 'page' : undefined}
-            onClick={() => {
-              if (tab.id === 'architecture') {
-                showArchitecture(
-                  section === 'code' && view.kind === 'project'
-                    ? view.root
-                    : undefined,
-                );
-              } else if (tab.id === 'nettrace') {
-                setNettraceOpened(true);
-                setSection('nettrace');
-              } else {
-                setSection(tab.id);
-              }
-            }}
-          >
-            {tab.label}
-            {tab.id === 'runs' && runs.length ? (
-              <span>{runs.length}</span>
-            ) : null}
-            {tab.id === 'nettrace' && nettraceSummary?.targetCount ? (
-              <span>{nettraceSummary.targetCount}</span>
-            ) : null}
-          </button>
-        ))}
-        {recording && (
-          <span className="dev-recording" role="status">
-            {notebookProgress || '正在录制'}
-          </span>
-        )}
-        {recording &&
-          (notebookProgress.startsWith('已录制') ||
-            notebookProgress.startsWith('正在运行第')) && (
-            <button
-              type="button"
-              onClick={() => {
-                if (getCodeLabLiveBridge()?.stopNotebookProfile?.())
-                  setNotebookProgress('正在停止录制…');
-              }}
-              title="取消当前可取消的查询，或在当前单元格完成后停止"
-            >
-              停止录制
+            <button onClick={() => void action(importReport)} disabled={busy}>
+              导入报告
             </button>
+            <button
+              className="dev-accent"
+              onClick={() => void action(chooseFolder)}
+              disabled={busy}
+            >
+              选择代码目录
+            </button>
+          </div>
+        </header>
+      )}
+      <div className={inArchitecture ? 'arch-mainbar' : 'dev-regular-nav'}>
+        {inArchitecture && (
+          <strong className="arch-title">
+            <AtlasIcon name="screen" />
+            开发
+          </strong>
+        )}
+        <nav className="dev-tabs" aria-label="开发视图">
+          {(
+            [
+              { id: 'code', label: '代码参考' },
+              { id: 'architecture', label: '项目架构' },
+              { id: 'runs', label: '运行记录' },
+              { id: 'compare', label: '行为对比' },
+              { id: 'nettrace', label: '网络追踪' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              aria-current={section === tab.id ? 'page' : undefined}
+              onClick={() => {
+                if (tab.id === 'architecture') {
+                  showArchitecture(
+                    section === 'code' && view.kind === 'project'
+                      ? view.root
+                      : undefined,
+                  );
+                } else if (tab.id === 'nettrace') {
+                  setNettraceOpened(true);
+                  setSection('nettrace');
+                } else {
+                  setSection(tab.id);
+                }
+              }}
+            >
+              {tab.label}
+              {tab.id === 'runs' && runs.length ? (
+                <span>{runs.length}</span>
+              ) : null}
+              {tab.id === 'nettrace' && nettraceSummary?.targetCount ? (
+                <span>{nettraceSummary.targetCount}</span>
+              ) : null}
+            </button>
+          ))}
+          {recording && (
+            <span className="dev-recording" role="status">
+              {notebookProgress || '正在录制'}
+            </span>
           )}
-      </nav>
+          {recording &&
+            (notebookProgress.startsWith('已录制') ||
+              notebookProgress.startsWith('正在运行第')) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (getCodeLabLiveBridge()?.stopNotebookProfile?.())
+                    setNotebookProgress('正在停止录制…');
+                }}
+                title="取消当前可取消的查询，或在当前单元格完成后停止"
+              >
+                停止录制
+              </button>
+            )}
+        </nav>
+        {inArchitecture && (
+          <div ref={setArchitectureBar} className="arch-actions" />
+        )}
+      </div>
       {(message || error) && (
         <div
           role={error ? 'alert' : 'status'}
@@ -869,9 +887,12 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
         <section
           className="dev-body architecture-stage"
           hidden={section !== 'architecture'}
-          aria-label="项目架构星图"
+          aria-label="项目架构"
         >
           <ArchitectureWorkspace
+            actionHost={architectureBar}
+            onImportReport={() => void action(importReport)}
+            disabled={busy}
             active={active && section === 'architecture'}
             root={architectureRoot || projectRoot}
             roots={roots}

@@ -33,7 +33,7 @@ interface SourceLocation {
   hash?: string | null;
 }
 
-function SourceView({
+export function SourceView({
   root,
   location,
 }: {

@@ -45,6 +45,15 @@ export interface DevelopmentContext {
     link: ArchitectureLink | null;
     filter: RuntimeFilter;
     runtimeOnly: boolean;
+    atlas?: {
+      title: string;
+      summary: string;
+      origin: string;
+      members: string[];
+      dependencies: string[];
+      consumers: string[];
+      evidence: string[];
+    };
     runtimeNode?: RuntimeHotspot;
     runtimeLink?: SelectedRuntimeLink;
   };

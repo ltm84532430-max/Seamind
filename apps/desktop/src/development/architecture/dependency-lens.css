@@ -1,0 +1,177 @@
+.dependency-lens {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--arch-rail);
+  overflow: auto;
+  flex: 1;
+}
+.lens-board {
+  display: grid;
+  grid-template-columns: 38% 24% 38%;
+  padding: 12px 2.5% 24px;
+  min-height: 460px;
+  min-width: 630px;
+  flex: 1;
+}
+.lens-lane,
+.lens-center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  position: relative;
+  justify-content: center;
+  padding-top: 42px;
+  --signal: var(--wire-out);
+}
+.lens-lane.incoming {
+  --signal: var(--wire-in);
+}
+.lens-board header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 78%;
+  height: 36px;
+  border-bottom: 1px solid var(--arch-line);
+  color: var(--signal);
+}
+.lens-board header div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font: 11px var(--mono, monospace);
+}
+.lens-board header button {
+  padding: 2px 5px;
+  min-height: 20px;
+  background: var(--panel);
+  border-color: var(--arch-line);
+}
+.lens-board header small {
+  font: 12px var(--mono, monospace);
+}
+.lens-lane.outgoing header {
+  left: 22%;
+}
+.lens-center header {
+  width: 100%;
+  font-weight: 650;
+}
+.lens-tracks {
+  min-height: 0;
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  flex: 1;
+  justify-content: center;
+}
+.lens-tracks p {
+  color: var(--arch-muted);
+  text-align: center;
+}
+.lens-track {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  color: var(--signal);
+}
+.lens-track svg {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 22%;
+  height: 100%;
+  pointer-events: none;
+  stroke-width: 1.4;
+}
+.outgoing .lens-track svg {
+  left: 0;
+  transform: scaleX(-1);
+}
+.outgoing .lens-track {
+  justify-content: end;
+}
+.lens-track:is(.highlighted, :focus-within) svg {
+  stroke-width: 2.6;
+}
+.lens-node {
+  display: flex;
+  width: 78%;
+  background: var(--panel);
+  border: 1px solid var(--arch-line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.lens-track:is(.highlighted, :focus-within) .lens-node {
+  border-color: var(--signal);
+}
+.lens-node button {
+  display: block;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  min-width: 0;
+  border-radius: 0;
+}
+.lens-node .lens-select {
+  flex: 1;
+  padding: 7px 11px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--arch-blue);
+}
+.lens-select :is(b, small) {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.lens-select small {
+  color: var(--arch-muted);
+  font-size: 11px;
+  margin-top: 3px;
+}
+.lens-node .lens-evidence {
+  border-left: 1px solid var(--arch-line);
+  padding: 4px 9px;
+}
+.outgoing .lens-evidence {
+  order: -1;
+  border-left: 0;
+  border-right: 1px solid var(--arch-line);
+}
+.lens-core {
+  border: 1px solid var(--accent);
+  background: var(--panel);
+  border-radius: 3px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.lens-core h3 {
+  padding: 13px;
+  background: var(--arch-wash);
+  overflow-wrap: anywhere;
+  color: var(--accent);
+  font-size: 15px;
+}
+.lens-core p {
+  padding: 12px;
+  max-height: 150px;
+  overflow: auto;
+  color: var(--arch-muted);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.lens-core :is(button, select) {
+  margin: 0 11px 12px;
+  min-width: 0;
+  color: var(--accent);
+}

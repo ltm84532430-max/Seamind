@@ -576,6 +576,8 @@ export function ArchitectureGalaxy({
                 tabIndex={0}
                 aria-label={`${node.name}${node.children ? `，${node.children} 项` : ''}`}
                 onPointerDown={(event) => start(event, node)}
+                onFocus={() => setHover(node.id)}
+                onBlur={() => setHover(null)}
                 onPointerEnter={() => setHover(node.id)}
                 onPointerLeave={() => setHover(null)}
                 onKeyDown={(event) => {
@@ -616,9 +618,17 @@ export function ArchitectureGalaxy({
                     <circle r="2" className="architecture-node-has-children" />
                   )
                 )}
-                <text y={r + 15} className="architecture-node-label">
-                  {label(node.name)}
-                </text>
+                {(centre ||
+                  selected === node.id ||
+                  hover === node.id ||
+                  (!faded &&
+                    (camera.zoom >= 0.78 ||
+                      nodes.length <= 22 ||
+                      nearby?.has(node.id)))) && (
+                  <text y={r + 15} className="architecture-node-label">
+                    {label(node.name)}
+                  </text>
+                )}
                 {observedCount > 0 && (
                   <text y={-(r + 9)} className="architecture-runtime-count">
                     {observedCount.toLocaleString()}×

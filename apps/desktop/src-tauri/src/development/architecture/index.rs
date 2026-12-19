@@ -42,6 +42,8 @@ fn include_entry(entry: &ignore::DirEntry) -> bool {
         name.as_ref(),
         ".git"
             | ".seamind"
+            | ".ua"
+            | ".understand-anything"
             | ".venv"
             | "venv"
             | "node_modules"

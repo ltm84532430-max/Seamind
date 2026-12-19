@@ -1,0 +1,606 @@
+/* Keep workbench colors tied to the active Seamind theme. */
+.dev-regular-nav {
+  display: contents;
+}
+.dev-workbench.is-architecture,
+.architecture-workbench {
+  --arch-steel: color-mix(in srgb, #8499ad 22%, var(--panel));
+  --arch-rail: color-mix(in srgb, #869cb4 12%, var(--panel));
+  --arch-paper: color-mix(in srgb, #91a3b6 5%, var(--panel));
+  --arch-line: color-mix(in srgb, #8299ab 36%, var(--line));
+  --arch-muted: color-mix(in srgb, #57718e 52%, var(--ink));
+  --arch-wash: color-mix(in srgb, var(--accent) 11%, var(--panel));
+  --wire-in: color-mix(in srgb, #4082ce 78%, var(--ink));
+  --wire-out: var(--accent);
+  --arch-blue: color-mix(in srgb, #37628c 19%, var(--ink));
+  color: var(--arch-blue);
+  background: var(--panel);
+}
+.dev-workbench.is-architecture :is(button, input, select) {
+  border-radius: 3px;
+}
+.arch-mainbar,
+.arch-title,
+.arch-actions,
+.arch-index,
+.arch-extra,
+.arch-mainbar .dev-tabs,
+.architecture-controls,
+.arch-trigger,
+.arch-update,
+.arch-side-toggle,
+.architecture-view-switch,
+.architecture-view-switch button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  min-width: 0;
+}
+.arch-mainbar,
+.architecture-header {
+  min-height: 46px;
+  padding: 0 14px;
+  gap: 16px;
+  flex: none;
+  background: var(--arch-steel);
+  border-bottom: 1px solid var(--arch-line);
+}
+.arch-title {
+  padding-right: 16px;
+  border-right: 1px solid var(--arch-line);
+  font-size: 15px;
+  flex: none;
+}
+.arch-title svg {
+  color: var(--accent);
+}
+.arch-mainbar .dev-tabs {
+  padding: 0;
+  gap: 0;
+  border: none;
+  overflow: auto hidden;
+  flex: 1;
+  align-self: stretch;
+  background: transparent;
+}
+.dev-workbench .arch-mainbar .dev-tabs button {
+  height: 100%;
+  padding: 0 13px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--arch-muted);
+  font-weight: 500;
+  flex: none;
+}
+.dev-workbench
+  .arch-mainbar
+  .dev-tabs
+  button:is([aria-current='page'], :hover) {
+  color: var(--accent);
+  background: var(--arch-paper);
+  border-bottom-color: var(--accent);
+  font-weight: 650;
+}
+.arch-actions,
+.architecture-controls {
+  margin-left: auto;
+  flex: none;
+}
+.arch-menu {
+  position: relative;
+  flex: none;
+}
+.dev-workbench
+  :is(.arch-trigger, .arch-side-toggle, .arch-update, .arch-switch-layout) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 30px;
+  gap: 6px;
+  background: var(--panel);
+  color: var(--arch-blue);
+  border: 1px solid var(--arch-line);
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+.arch-trigger b {
+  font-weight: 550;
+  max-width: 145px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.dev-workbench
+  :is(.architecture-controls > .arch-menu, .arch-extra, .atlas-tabs)
+  .arch-trigger,
+.dev-workbench .arch-side-toggle {
+  background: transparent;
+  border-color: transparent;
+}
+.dev-workbench
+  :is(
+    .arch-trigger[aria-expanded='true'],
+    .has-filter > .arch-trigger,
+    .arch-side-toggle[aria-expanded='true'],
+    .arch-trigger:hover,
+    .arch-side-toggle:hover,
+    .arch-update:hover
+  ) {
+  background: var(--arch-wash);
+  color: var(--accent);
+}
+.arch-index {
+  gap: 0;
+  border-left: 1px solid var(--arch-line);
+  padding-left: 12px;
+}
+.arch-index:has(.arch-menu) > .arch-update {
+  border-radius: 3px 0 0 3px;
+}
+.arch-index .arch-trigger {
+  margin-left: -1px;
+  border-radius: 0 3px 3px 0;
+}
+.dev-workbench .arch-index .has-filter .arch-trigger {
+  color: var(--arch-muted);
+  background: var(--panel);
+}
+.arch-popup {
+  position: absolute;
+  top: calc(100% + 5px);
+  z-index: 30;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 180px;
+  width: max-content;
+  max-width: min(310px, 76vw);
+  max-height: 55vh;
+  border: 1px solid var(--arch-line);
+  background: var(--panel);
+  padding: 5px;
+  overflow: auto;
+  white-space: normal;
+  color: var(--arch-blue);
+}
+.arch-popup.align-start {
+  left: 0;
+  right: auto;
+}
+.arch-popup select,
+.arch-popup .architecture-trace-select {
+  max-width: 100%;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+.arch-popup :is(strong, p, label) {
+  padding: 6px 8px;
+}
+.arch-popup label {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.arch-popup .architecture-summary {
+  gap: 6px 10px;
+  white-space: normal;
+  padding: 8px;
+}
+.arch-popup .architecture-summary strong {
+  padding: 0;
+}
+.arch-path {
+  font: 11px/1.6 var(--mono, monospace);
+  color: var(--arch-muted);
+  overflow-wrap: anywhere;
+}
+.dev-workbench .arch-popup button {
+  text-align: left;
+  padding: 6px 9px;
+  border: 0;
+  background: transparent;
+  color: var(--arch-blue);
+  font-size: 12px;
+}
+.dev-workbench
+  .arch-popup
+  :is(label:hover, button:hover, button[aria-pressed='true']) {
+  color: var(--accent);
+  background: var(--arch-wash);
+}
+.architecture-workbench :is(.architecture-tools, .atlas-nav) {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  min-height: 46px;
+  padding: 7px 14px;
+  background: var(--arch-paper);
+  border-bottom: 1px solid var(--arch-line);
+  flex-wrap: nowrap;
+}
+.architecture-view-switch {
+  gap: 0;
+  flex: none;
+  padding-right: 12px;
+  border-right: 1px solid var(--arch-line);
+}
+.dev-workbench .architecture-view-switch button {
+  min-height: 30px;
+  border: 1px solid var(--arch-line);
+  border-radius: 0;
+  gap: 5px;
+  color: var(--arch-muted);
+  padding: 4px 10px;
+  background: var(--panel);
+}
+.dev-workbench .architecture-view-switch button:first-child {
+  border-radius: 3px 0 0 3px;
+}
+.dev-workbench .architecture-view-switch button:last-child {
+  border-radius: 0 3px 3px 0;
+}
+.dev-workbench .architecture-view-switch button + button {
+  margin-left: -1px;
+}
+.dev-workbench
+  .architecture-view-switch
+  button:is(:hover, [aria-pressed='true']) {
+  background: var(--arch-wash);
+  color: var(--accent);
+  font-weight: 650;
+}
+.architecture-workbench .architecture-breadcrumb {
+  padding: 0;
+  border: none;
+  flex: 1;
+  min-width: 44px;
+}
+.architecture-tools .arch-tool-spacer {
+  margin-left: auto;
+}
+.architecture-workbench :is(.architecture-search, .atlas-search) {
+  position: relative;
+  min-width: 100px;
+  flex: 0 1 282px;
+}
+.dev-workbench .atlas-search input,
+.dev-workbench .architecture-search input {
+  border-color: var(--arch-line);
+  padding: 4px 8px 4px 31px;
+  min-height: 30px;
+  min-width: 0;
+  width: 100%;
+  background: var(--panel);
+}
+.architecture-search > svg,
+.atlas-search > svg {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--arch-muted);
+}
+.dev-workbench .atlas-nav .atlas-guide-button {
+  min-height: 30px;
+  flex: none;
+  background: var(--ui-accent-solid, var(--accent));
+  color: var(--ui-accent-solid-on, #fff);
+  border: 0;
+  padding: 5px 10px;
+}
+.dev-workbench .atlas-nav > button:first-of-type,
+.dev-workbench .architecture-back {
+  border: 0;
+  background: transparent;
+}
+.architecture-workbench :is(.architecture-body, .atlas-body) {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  position: relative;
+}
+.architecture-body > :first-child,
+.atlas-body > :first-child {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.arch-inspector {
+  display: flex;
+  position: relative;
+  flex: none;
+  min-width: 0;
+  max-width: min(490px, 86%);
+  border-left: 1px solid var(--arch-line);
+  background: var(--panel);
+}
+.arch-inspector[hidden] {
+  display: none;
+}
+.arch-resize {
+  position: absolute;
+  left: -4px;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  touch-action: none;
+  cursor: col-resize;
+  z-index: 4;
+}
+.arch-resize:is(:hover, :active, :focus-visible)::after {
+  content: '';
+  display: block;
+  margin-left: 3px;
+  height: 100%;
+  width: 2px;
+  background: var(--accent);
+}
+.arch-inspector :is(.atlas-detail-host, .atlas-detail, .architecture-side) {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  background: var(--panel);
+}
+.arch-inspector :is(.architecture-side-tabs, .atlas-tabs) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px;
+  min-height: 36px;
+  background: var(--arch-paper);
+  border-block: 1px solid var(--arch-line);
+}
+.dev-workbench
+  .arch-inspector
+  :is(.architecture-side-tabs, .atlas-tabs)
+  > button {
+  min-height: 34px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  font-weight: 500;
+  color: var(--arch-muted);
+  padding: 3px 9px;
+}
+.dev-workbench
+  .arch-inspector
+  :is(.architecture-side-tabs, .atlas-tabs)
+  > button:is(:hover, [aria-pressed='true']) {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 650;
+}
+.arch-inspector .arch-menu {
+  margin-left: auto;
+}
+.arch-inspector .arch-popup {
+  max-height: 32vh;
+}
+.arch-inspector .architecture-side-tabs {
+  flex-wrap: wrap;
+}
+.arch-inspector .architecture-side-tabs > button {
+  white-space: nowrap;
+}
+.arch-inspector .architecture-side-history {
+  min-width: 0;
+}
+@container development (max-width:1050px) {
+  .arch-mainbar,
+  .architecture-workbench :is(.architecture-tools, .atlas-nav) {
+    padding-inline: 8px;
+    gap: 5px;
+  }
+  .arch-mainbar .arch-title {
+    display: none;
+  }
+  .dev-workbench .arch-mainbar .dev-tabs button {
+    padding-inline: 8px;
+  }
+  .arch-trigger b {
+    max-width: 90px;
+  }
+  .dev-workbench .architecture-view-switch button {
+    padding-inline: 7px;
+  }
+  .architecture-view-switch svg,
+  .arch-menu .arch-trigger > span {
+    display: none;
+  }
+}
+@container development (max-width:940px) {
+  .arch-inspector {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 4;
+    max-width: min(490px, 77%);
+  }
+}
+@container development (max-width:720px) {
+  .arch-mainbar {
+    flex-wrap: wrap;
+    gap: 2px;
+    padding-block: 3px;
+  }
+  .arch-mainbar .dev-tabs {
+    flex: 0 0 100%;
+    height: 32px;
+  }
+  .architecture-workbench :is(.architecture-tools, .atlas-nav) {
+    flex-wrap: wrap;
+  }
+  .architecture-workbench :is(.architecture-search, .atlas-search) {
+    flex: 1;
+    min-width: 135px;
+  }
+  .architecture-view-switch {
+    padding-right: 4px;
+  }
+  .architecture-workbench :is(.architecture-breadcrumb, .atlas-nav nav) {
+    flex: 1 0 34%;
+  }
+  .arch-index {
+    padding-left: 4px;
+  }
+  .architecture-controls {
+    gap: 2px;
+  }
+  .arch-popup {
+    max-width: min(240px, 55vw);
+  }
+  .architecture-controls > .arch-menu > .arch-popup {
+    right: auto;
+    left: 0;
+  }
+  .atlas-hits {
+    right: auto;
+    left: 0;
+  }
+}
+
+.dev-workbench .atlas-nav .atlas-guide-button:hover {
+  background: var(--ui-accent-solid-hover, var(--accent));
+}
+.arch-inspector .atlas-selected h3 {
+  font-size: 17px;
+}
+.arch-inspector .is-guided .atlas-selected p {
+  display: none;
+}
+.arch-inspector .is-guided .atlas-selected {
+  padding-block: 9px;
+}
+.arch-inspector .is-guided .atlas-measures {
+  margin-top: 3px;
+}
+.arch-inspector .is-guided .atlas-selected h3 {
+  margin: 1px 0;
+  font-size: 15px;
+}
+.arch-inspector .architecture-inspector h3 {
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.arch-inspector .architecture-relation-tabs {
+  gap: 0;
+  border-bottom: 1px solid var(--arch-line);
+}
+.arch-inspector .architecture-relation-tabs button {
+  background: transparent;
+  border: none;
+  min-height: 29px;
+  color: var(--arch-muted);
+  padding: 3px 6px;
+  font-size: 11px;
+}
+.arch-inspector .architecture-relation-tabs button[aria-pressed='true'] {
+  border-bottom: 2px solid var(--accent);
+  color: var(--accent);
+}
+.arch-inspector .architecture-inspector .dev-muted {
+  line-height: 1.65;
+}
+.arch-inspector .architecture-source .dev-code {
+  max-height: none;
+}
+.architecture-workbench .architecture-canvas {
+  background: var(--arch-rail);
+}
+.architecture-canvas-controls button {
+  background: var(--panel);
+  border-color: var(--arch-line);
+}
+@container development (max-width:540px) {
+  .arch-title,
+  .arch-mainbar .arch-trigger b {
+    display: none;
+  }
+  .architecture-workbench :is(.architecture-tools, .atlas-nav) {
+    gap: 4px;
+  }
+  .atlas-nav nav,
+  .architecture-tools .architecture-breadcrumb {
+    min-width: 0;
+  }
+  .dev-workbench .arch-trigger {
+    padding-inline: 5px;
+  }
+  .arch-popup {
+    max-width: min(225px, 55vw);
+  }
+  .architecture-workbench .atlas-search .atlas-hits {
+    width: min(340px, 80cqw);
+  }
+  .dev-workbench .atlas-nav .atlas-guide-button {
+    padding-inline: 6px;
+  }
+}
+
+.dev-workbench .architecture-search-results button[aria-selected='true'] {
+  color: var(--accent);
+  background: var(--arch-wash);
+}
+.architecture-search-results {
+  min-width: min(320px, 72cqw);
+  inset-inline: auto 0;
+}
+.arch-extra .arch-progress {
+  max-width: 140px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.arch-inspector .architecture-side-tabs {
+  flex-shrink: 0;
+}
+@container development (max-width:720px) {
+  .architecture-search-results {
+    inset-inline: 0 auto;
+  }
+}
+
+.arch-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 380px;
+  text-align: center;
+  line-height: 1.75;
+  color: var(--arch-muted);
+}
+.arch-start > svg {
+  color: var(--accent);
+  width: 32px;
+  height: 32px;
+}
+.arch-start > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.dev-workbench :is(.arch-start, .atlas-empty) h3 {
+  color: var(--arch-blue);
+  font-size: 16px;
+}
+.architecture-body > .dev-empty.dev-centered {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--arch-paper);
+}

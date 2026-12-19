@@ -1,3 +1,4 @@
+mod atlas;
 mod cpg;
 mod index;
 mod overlay;
@@ -18,6 +19,7 @@ use std::sync::{
 use tauri::{ipc::Channel, AppHandle};
 use uuid::Uuid;
 
+pub use atlas::*;
 pub use cpg::*;
 pub use overlay::*;
 

@@ -202,11 +202,81 @@ fn scans_a_real_project_and_reads_its_stored_graph() {
     let db = store::open_reader(&cache).unwrap();
     let slice = store::read_slice(&db, ROOT_ID, 0).unwrap();
     assert!(slice.nodes.len() > 2);
+    let atlas = atlas::build(&root, &cache).unwrap();
+    if let Some(output) = std::env::var_os("SEAMIND_VERIFY_ATLAS_OUTPUT") {
+        let file = fs::File::create_new(output).unwrap();
+        serde_json::to_writer(file, &atlas).unwrap();
+    }
     println!(
         "indexed in {:?}: {}. Cache {} bytes, root links {}",
         started.elapsed(),
         serde_json::to_string(&index.meta).unwrap(),
         fs::metadata(&cache).unwrap().len(),
         slice.links.len()
+    );
+}
+
+#[test]
+fn atlas_connects_files_across_pages_and_attaches_existing_semantic_graphs() {
+    let workspace = fixture();
+    let root = workspace.0.join("project");
+    for i in 0..80 {
+        workspace.file(&format!("project/a{i}/index.ts"), "export const one = 1;");
+    }
+    workspace.file(
+        "project/.understand-anything/knowledge-graph.json",
+        "legacy",
+    );
+    workspace.file("project/.ua/knowledge-graph.json", "current");
+    workspace.file("project/.ua/domain-graph.json", "domains");
+    workspace.file(
+        "project/apps/web/src/ipc.ts",
+        "export function load(){ return invoke('list_notes'); }",
+    );
+    workspace.file(
+        "project/native/lib.rs",
+        "#[tauri::command]\npub fn list_notes() {}",
+    );
+    let cache = workspace.0.join("atlas.sqlite");
+    let cancel = AtomicBool::new(false);
+    let index = index::scan(&root, "Demo".into(), BTreeMap::new(), &cancel, &|_| {}).unwrap();
+    store::write_index(&cache, &index, &cancel).unwrap();
+    let data = serde_json::to_value(atlas::build(&root, &cache).unwrap()).unwrap();
+    let files = data["files"].as_array().unwrap();
+    assert_eq!(files.len(), index.meta.file_count);
+    assert!(files.len() > 80);
+    assert!(files
+        .iter()
+        .all(|f| !f["path"].as_str().unwrap().contains("graph.json")));
+    assert_eq!(data["graphs"][0][1], "current");
+    assert_eq!(data["graphs"][1][1], "domains");
+    let edges = data["edges"].as_array().unwrap();
+    assert!(edges.iter().any(|edge| edge["kind"] == "call"
+        && edge["line"] == 3
+        && files[edge["from"].as_u64().unwrap() as usize]["path"] == "apps/web/src/start.ts"));
+    assert!(edges.iter().any(|edge| edge["kind"] == "ipc"
+        && edge["label"] == "list_notes"
+        && edge["inferred"] == true));
+    workspace.file("project/apps/web/src/ipc.ts", "export const nothing = 1;");
+    let changed = serde_json::to_value(atlas::build(&root, &cache).unwrap()).unwrap();
+    assert!(changed["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["kind"] != "ipc"));
+}
+
+#[test]
+fn atlas_reads_legacy_graph_before_indexing() {
+    let workspace = Workspace::temporary();
+    workspace.file(".understand-anything/knowledge-graph.json", "{}");
+    let data = serde_json::to_value(
+        atlas::build(&workspace.0, &workspace.0.join("missing.sqlite")).unwrap(),
+    )
+    .unwrap();
+    assert!(data["indexedAt"].is_null());
+    assert_eq!(
+        data["graphs"][0][0],
+        ".understand-anything/knowledge-graph.json"
     );
 }

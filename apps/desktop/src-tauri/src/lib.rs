@@ -252,6 +252,7 @@ pub fn run() {
             development::development_save_notebook_run,
             development::development_git_history,
             development::development_git_commit,
+            development::development_graph_atlas,
             development::development_graph_status,
             development::development_graph_index,
             development::development_graph_cancel,
