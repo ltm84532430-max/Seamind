@@ -566,7 +566,8 @@
   opacity: 0.8;
 }
 .workbench-preview-pane.is-centered-paper .markdown-rendered-preview {
-  padding: 36px clamp(28px, 7vw, 72px) 96px;
+  --kb-preview-top: 36px;
+  padding: var(--kb-preview-top) clamp(28px, 7vw, 72px) 96px;
 }
 .workbench-preview-pane.is-centered-paper .markdown-rendered-preview > * {
   max-width: 760px;

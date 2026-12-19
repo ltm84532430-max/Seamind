@@ -29,7 +29,7 @@ interface SelectionAnchorBlock {
 
 const markNames = Object.keys(marks) as MarkdownMark[];
 const generatedText =
-  'a, code, pre, svg, button, .katex, .seamind-footnotes, [contenteditable="true"]';
+  'a, code, pre, svg, button, .kb-article-code, .katex, .seamind-footnotes, [contenteditable="true"]';
 
 function occurrences(haystack: string, needle: string): number[] {
   const offsets: number[] = [];

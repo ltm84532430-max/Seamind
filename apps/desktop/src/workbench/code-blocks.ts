@@ -41,6 +41,8 @@ import {
   findMarkdownCodeFences,
   type MarkdownCodeFence,
 } from './markdown-code-block';
+import { mountArticleCode, type ArticleCodeLayout } from './article-code';
+import { indexCodeFootnotes } from './article-code-model';
 import { attachReadableCodeWorkspace } from './readable-code-workspace';
 import type { MapDocument } from '../library/library';
 
@@ -141,6 +143,7 @@ export interface CodeBlockSourceRange {
 }
 
 export interface CodeBlockHydrationOptions {
+  articleCode?: ArticleCodeLayout;
   mode?: 'mindmap' | 'markdown-preview';
   cwd?: string | null;
   documentRelativePath?: string;
@@ -328,7 +331,43 @@ function decorateReadableCodeBlock(
   options?: CodeBlockHydrationOptions,
   handlers?: CodeBlockHandlers,
   sourceFence?: MarkdownCodeFence,
+  articleNotes?: ReturnType<typeof indexCodeFootnotes>,
 ): void {
+  const lineRange = pre.dataset.lines?.split(',').map(Number);
+  const sourceRange =
+    lineRange?.length === 2 && lineRange.every(Number.isFinite)
+      ? { lineIndex: lineRange[0]!, endLineIndex: lineRange[1]! }
+      : undefined;
+  const matchingFence =
+    sourceFence ??
+    (markdownSource
+      ? codeFenceForPreview(markdownSource, sourceRange, source)
+      : null);
+  const canonicalSource = matchingFence?.code ?? source;
+  const range = matchingFence
+    ? {
+        lineIndex: matchingFence.lineIndex,
+        endLineIndex: matchingFence.endLineIndex,
+      }
+    : undefined;
+  if (options?.articleCode && handlers) {
+    dispose(
+      mountArticleCode({
+        pre,
+        source: matchingFence?.code ?? source.replace(/\n$/, ''),
+        language,
+        info: matchingFence?.info ?? language,
+        range,
+        layout: options.articleCode,
+        notes: articleNotes,
+        handlers,
+        documents: options.documents,
+        documentRelativePath: options.documentRelativePath,
+      }),
+    );
+    return;
+  }
+
   const panel = createPanel('CODE', 'text-code');
   const heading = panel.querySelector<HTMLElement>(
     '.seamind-code-panel-heading',
@@ -340,7 +379,6 @@ function decorateReadableCodeBlock(
   copyButton.type = 'button';
   copyButton.textContent = '复制';
   copyButton.setAttribute('aria-label', '复制代码块');
-  let canonicalSource = source;
   const copy = async () => {
     let copied = false;
     try {
@@ -368,17 +406,6 @@ function decorateReadableCodeBlock(
   copyButton.addEventListener('click', copy);
   heading.append(copyButton);
 
-  const lineRange = pre.dataset.lines?.split(',').map(Number);
-  const sourceRange =
-    lineRange?.length === 2 && lineRange.every(Number.isFinite)
-      ? { lineIndex: lineRange[0]!, endLineIndex: lineRange[1]! }
-      : undefined;
-  const matchingFence =
-    sourceFence ??
-    (markdownSource
-      ? codeFenceForPreview(markdownSource, sourceRange, source)
-      : null);
-  canonicalSource = matchingFence?.code ?? source;
   let editButton: HTMLButtonElement | null = null;
   let edit: (() => void) | null = null;
   if (onOpenEditor && matchingFence) {
@@ -386,11 +413,7 @@ function decorateReadableCodeBlock(
     editButton.type = 'button';
     editButton.textContent = '编辑';
     editButton.setAttribute('aria-label', '编辑代码块');
-    edit = () =>
-      onOpenEditor(language, source, {
-        lineIndex: matchingFence.lineIndex,
-        endLineIndex: matchingFence.endLineIndex,
-      });
+    edit = () => onOpenEditor(language, source, range);
     editButton.addEventListener('click', edit);
     heading.append(editButton);
   }
@@ -409,12 +432,7 @@ function decorateReadableCodeBlock(
     markdownSource,
     documentRelativePath: options?.documentRelativePath,
     documents: options?.documents,
-    sourceRange: matchingFence
-      ? {
-          lineIndex: matchingFence.lineIndex,
-          endLineIndex: matchingFence.endLineIndex,
-        }
-      : undefined,
+    sourceRange: range,
     onOpenWikilink: handlers?.onOpenWikilink,
     onEditFootnote: handlers?.onEditFootnote,
     onAddCodeFootnote: handlers?.onAddCodeFootnote,
@@ -1714,6 +1732,10 @@ export async function hydrateCodeBlocks(
     !isMindmapMode && options.markdownSource
       ? findMarkdownCodeFences(options.markdownSource)
       : [];
+  const articleNotes =
+    !isMindmapMode && options.articleCode && previewFences.length
+      ? indexCodeFootnotes(options.markdownSource ?? '')
+      : undefined;
   const usedPreviewFences = new Set<number>();
   for (const code of codeNodes) {
     if (signal.aborted || cleaned) break;
@@ -1776,6 +1798,7 @@ export async function hydrateCodeBlocks(
         options,
         handlers,
         fenceIndex >= 0 ? previewFences[fenceIndex] : undefined,
+        articleNotes,
       );
       continue;
     }

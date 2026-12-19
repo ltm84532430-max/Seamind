@@ -102,6 +102,84 @@ function makeButton(label: string, title?: string): HTMLButtonElement {
   return button;
 }
 
+export async function loadCodeBacklinks(
+  rail: HTMLElement,
+  documents: readonly MapDocument[],
+  documentRelativePath: string | undefined,
+  blockId: string,
+  onOpen: (target: string) => void,
+  isActive: () => boolean,
+) {
+  const current = documents.find(
+    (item) => item.relativePath === documentRelativePath,
+  );
+  if (!current) return;
+  const section = document.createElement('section');
+  section.className = 'seamind-code-annotation-section';
+  const title = document.createElement('strong');
+  title.textContent = '反向链接 · 搜索中';
+  section.append(title);
+  rail.append(section);
+  const candidates = documents.filter(
+    (item) => item.kind === 'doc' && item.relativePath !== current.relativePath,
+  );
+  let count = 0;
+  for (let index = 0; index < candidates.length; index += 4) {
+    if (!isActive()) return;
+    const group = candidates.slice(index, index + 4);
+    const opened = await Promise.allSettled(
+      group.map((item) =>
+        libraryApi.openDocument({ relativePath: item.relativePath }),
+      ),
+    );
+    if (!isActive()) return;
+    opened.forEach((result, offset) => {
+      if (result.status !== 'fulfilled') return;
+      const item = group[offset];
+      let inFence = false;
+      const lines = result.value.markdown.split(/\r?\n/);
+      for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+        const line = lines[lineIndex];
+        const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+        const targets =
+          fence && !inFence
+            ? readCodeBlockMeta(fence[2]).links
+            : !inFence
+              ? Array.from(
+                  line.matchAll(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g),
+                  (match) => match[1],
+                )
+              : [];
+        if (fence) inFence = !inFence;
+        const hit = targets.find(
+          (target) =>
+            findWikilinkTarget(target, documents)?.relativePath ===
+            current.relativePath,
+        );
+        if (!hit) continue;
+        count += 1;
+        const button = makeButton(`${item.title} · L${lineIndex + 1}`);
+        button.className = 'seamind-code-doc-link';
+        button.title = item.relativePath;
+        button.addEventListener('click', () => {
+          onOpen(item.title);
+        });
+        const path = document.createElement('small');
+        path.textContent = `${item.relativePath}${blockId && hit.includes(`#code-${blockId}`) ? ' · 指向此代码块' : ''}`;
+        section.append(button, path);
+        break;
+      }
+    });
+    title.textContent = `反向链接 ${count} · ${Math.min(index + 4, candidates.length)}/${candidates.length}`;
+  }
+  title.textContent = `反向链接 ${count}`;
+  if (!count) {
+    const empty = document.createElement('span');
+    empty.textContent = '暂无其他笔记引用本文档';
+    section.append(empty);
+  }
+}
+
 export function attachReadableCodeWorkspace({
   panel,
   pre,
@@ -364,81 +442,6 @@ export function attachReadableCodeWorkspace({
     activeDialog?.remove();
     activeDialog = null;
   };
-  const loadBacklinks = async (
-    rail: HTMLElement,
-    dialog: HTMLDialogElement,
-  ) => {
-    const current = documents.find(
-      (item) => item.relativePath === documentRelativePath,
-    );
-    if (!current) return;
-    const section = document.createElement('section');
-    section.className = 'seamind-code-annotation-section';
-    const title = document.createElement('strong');
-    title.textContent = '反向链接 · 搜索中';
-    section.append(title);
-    rail.append(section);
-    const candidates = documents.filter(
-      (item) =>
-        item.kind === 'doc' && item.relativePath !== current.relativePath,
-    );
-    let count = 0;
-    for (let index = 0; index < candidates.length; index += 4) {
-      if (activeDialog !== dialog) return;
-      const group = candidates.slice(index, index + 4);
-      const opened = await Promise.allSettled(
-        group.map((item) =>
-          libraryApi.openDocument({ relativePath: item.relativePath }),
-        ),
-      );
-      if (activeDialog !== dialog) return;
-      opened.forEach((result, offset) => {
-        if (result.status !== 'fulfilled') return;
-        const item = group[offset];
-        let inFence = false;
-        const lines = result.value.markdown.split(/\r?\n/);
-        for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-          const line = lines[lineIndex];
-          const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-          const targets =
-            fence && !inFence
-              ? readCodeBlockMeta(fence[2]).links
-              : !inFence
-                ? Array.from(
-                    line.matchAll(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g),
-                    (match) => match[1],
-                  )
-                : [];
-          if (fence) inFence = !inFence;
-          const hit = targets.find(
-            (target) =>
-              findWikilinkTarget(target, documents)?.relativePath ===
-              current.relativePath,
-          );
-          if (!hit) continue;
-          count += 1;
-          const button = makeButton(`${item.title} · L${lineIndex + 1}`);
-          button.className = 'seamind-code-doc-link';
-          button.title = item.relativePath;
-          button.addEventListener('click', () => {
-            closeDialog();
-            onOpenWikilink?.(item.title, { split: true });
-          });
-          const path = document.createElement('small');
-          path.textContent = `${item.relativePath}${meta.id && hit.includes(`#code-${meta.id}`) ? ' · 指向此代码块' : ''}`;
-          section.append(button, path);
-          break;
-        }
-      });
-      title.textContent = `反向链接 ${count} · ${Math.min(index + 4, candidates.length)}/${candidates.length}`;
-    }
-    title.textContent = `反向链接 ${count}`;
-    if (!count) {
-      const empty = document.createElement('span');
-      empty.textContent = '暂无其他笔记引用本文档';
-      section.append(empty);
-    }
-  };
   expand.addEventListener('click', () => {
     if (activeDialog) return;
     const dialog = document.createElement('dialog');
@@ -465,7 +468,17 @@ export function attachReadableCodeWorkspace({
     (document.querySelector('.app-shell') ?? document.body).append(dialog);
     activeDialog = dialog;
     dialog.showModal();
-    void loadBacklinks(rail, dialog);
+    void loadCodeBacklinks(
+      rail,
+      documents,
+      documentRelativePath,
+      meta.id,
+      (target) => {
+        closeDialog();
+        onOpenWikilink?.(target, { split: true });
+      },
+      () => activeDialog === dialog,
+    );
   });
   dispose(() => {
     window.cancelAnimationFrame(overflowRaf);

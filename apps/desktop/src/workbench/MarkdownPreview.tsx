@@ -116,6 +116,7 @@ export interface MarkdownPreviewHandle {
 }
 
 interface MarkdownPreviewProps {
+  articleCode?: boolean;
   html: string;
   source: string;
   selectionSource?: string;
@@ -188,6 +189,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       onRelocateDocumentVideo,
       onRelocateDocumentHtml,
       onRunInTerminal,
+      articleCode,
       onOpenCodeBlockEditor,
       onAddCodeFootnote,
       onEditFootnote,
@@ -643,70 +645,6 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       onOpenWikilink,
     };
 
-    useEffect(() => {
-      const root = rootRef.current;
-      const minimapHost = minimapHostRef.current;
-      if (!root) return;
-      const controller = new AbortController();
-      let disposed = false;
-      let cleanup = () => {};
-      const minimap =
-        !isPaginated && !hideMinimap && minimapHost
-          ? createMarkdownPreviewMinimap(source, root, minimapHost)
-          : null;
-      void hydrateCodeBlocks(
-        root,
-        theme,
-        controller.signal,
-        {
-          onCodeChange: (...args) =>
-            handlersRef.current.onCodeChange?.(...args),
-          onOpenPlantUmlEditor: (...args) =>
-            handlersRef.current.onOpenPlantUmlEditor?.(...args),
-          onRunInTerminal: (...args) =>
-            handlersRef.current.onRunInTerminal?.(...args),
-          onOpenCodeBlockEditor: (...args) =>
-            handlersRef.current.onOpenCodeBlockEditor?.(...args),
-          onAddCodeFootnote: (...args) =>
-            handlersRef.current.onAddCodeFootnote?.(...args),
-          onEditFootnote: (...args) =>
-            handlersRef.current.onEditFootnote?.(...args),
-          onOpenWikilink: (...args) =>
-            handlersRef.current.onOpenWikilink?.(...args),
-        },
-        {
-          mode: 'markdown-preview',
-          documentRelativePath: mediaDocumentPath,
-          markdownSource: source,
-          documents,
-        },
-      ).then((release) => {
-        if (disposed) {
-          release();
-        } else {
-          cleanup = release;
-          if (isPaginated) {
-            schedulePaginationReflow(true);
-          }
-        }
-      });
-      return () => {
-        disposed = true;
-        controller.abort();
-        cleanup();
-        minimap?.destroy();
-      };
-    }, [
-      markup,
-      source,
-      theme,
-      hideMinimap,
-      isPaginated,
-      mediaDocumentPath,
-      documents,
-      schedulePaginationReflow,
-    ]);
-
     const scrollAndFlashElement = useCallback(
       (el: Element | null, flashClass = 'is-footnote-flash') => {
         const scroller = rootRef.current;
@@ -753,6 +691,79 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       },
       [goToBookPage, isPaginated],
     );
+
+    useEffect(() => {
+      const root = rootRef.current;
+      const minimapHost = minimapHostRef.current;
+      if (!root) return;
+      const controller = new AbortController();
+      let disposed = false;
+      let cleanup = () => {};
+      const minimap =
+        !isPaginated && !hideMinimap && minimapHost
+          ? createMarkdownPreviewMinimap(source, root, minimapHost)
+          : null;
+      void hydrateCodeBlocks(
+        root,
+        theme,
+        controller.signal,
+        {
+          onCodeChange: (...args) =>
+            handlersRef.current.onCodeChange?.(...args),
+          onOpenPlantUmlEditor: (...args) =>
+            handlersRef.current.onOpenPlantUmlEditor?.(...args),
+          onRunInTerminal: (...args) =>
+            handlersRef.current.onRunInTerminal?.(...args),
+          onOpenCodeBlockEditor: (...args) =>
+            handlersRef.current.onOpenCodeBlockEditor?.(...args),
+          onAddCodeFootnote: (...args) =>
+            handlersRef.current.onAddCodeFootnote?.(...args),
+          onEditFootnote: (...args) =>
+            handlersRef.current.onEditFootnote?.(...args),
+          onOpenWikilink: (...args) =>
+            handlersRef.current.onOpenWikilink?.(...args),
+        },
+        {
+          mode: 'markdown-preview',
+          articleCode: articleCode
+            ? {
+                paginated: isPaginated,
+                onLayout: () => schedulePaginationReflow(true),
+                revealLine: scrollAndFlashElement,
+              }
+            : undefined,
+          documentRelativePath: mediaDocumentPath,
+          markdownSource: source,
+          documents,
+        },
+      ).then((release) => {
+        if (disposed) {
+          release();
+        } else {
+          cleanup = release;
+          if (isPaginated) {
+            schedulePaginationReflow(true);
+          }
+        }
+      });
+      return () => {
+        disposed = true;
+        controller.abort();
+        cleanup();
+        minimap?.destroy();
+      };
+    }, [
+      articleCode,
+      scrollAndFlashElement,
+      markup,
+      source,
+      theme,
+      hideMinimap,
+      isPaginated,
+      mediaDocumentPath,
+      documents,
+      schedulePaginationReflow,
+    ]);
 
     const handledLocation = useRef<number | null>(null);
     useEffect(() => {

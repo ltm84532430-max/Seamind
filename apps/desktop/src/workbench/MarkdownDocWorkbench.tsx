@@ -2616,6 +2616,7 @@ export default function MarkdownDocWorkbench({
               </div>
             )}
             <MarkdownPreview
+              articleCode
               ref={previewRef}
               html={preview.html}
               source={preview.source}
