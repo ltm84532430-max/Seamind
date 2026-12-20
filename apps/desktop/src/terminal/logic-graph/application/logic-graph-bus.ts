@@ -364,12 +364,31 @@ export function setLogicGraphFocusedNode(nodeId: string | null): void {
   setDockState((prev) => ({ ...prev, focusedNodeId: nodeId }));
 }
 
+type SelectionListener = (
+  tab: string,
+  cell: string,
+  start: number,
+  end: number,
+) => void;
+const selectionListeners = new Set<SelectionListener>();
+export function subscribeStepSelection(fn: SelectionListener) {
+  selectionListeners.add(fn);
+  return () => {
+    selectionListeners.delete(fn);
+  };
+}
+
 export function reportCodeCursorPosition(
   tabId: string,
   cellId: string,
   line: number,
+  selection?: readonly [number, number],
 ): void {
   if (!dockState.open || dockState.tabId !== tabId) return;
+  if (selection && dockState.panelMode === 'step-through') {
+    for (const fn of selectionListeners)
+      fn(tabId, cellId, selection[0], selection[1]);
+  }
   if (
     dockState.activeCursorCellId === cellId &&
     dockState.activeCursorLine === line

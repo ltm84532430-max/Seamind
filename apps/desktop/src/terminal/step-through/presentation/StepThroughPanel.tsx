@@ -1,6 +1,18 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { CodeLogicAnchorCellInput } from '../../logic-graph/domain/types';
-import { dispatchLocateCodeAnchor } from '../../logic-graph/application/logic-graph-bus';
+import {
+  dispatchLocateCodeAnchor,
+  subscribeStepSelection,
+} from '../../logic-graph/application/logic-graph-bus';
 import { detectStepStructures } from '../detectors/structure-detector';
 import {
   buildStepNarration,
@@ -32,9 +44,27 @@ import {
   type GuessPromptState,
   type PlaybackSpeed,
 } from './TimelineBar';
+import type { ProviderSettings } from '../../../app/app-storage';
+import type { TutorFocus } from '../tutor/domain/inspection';
+import { focusHeapId } from '../tutor/domain/inspection';
+import {
+  usePanelWidth,
+  useStoredWidth,
+  SplitGrip,
+} from '../tutor/presentation/layout';
 import './step-through.css';
+import '../tutor/presentation/step-tutor.css';
+
+const StepTutorPanel = lazy(async () => ({
+  default: (await import('../tutor/presentation/StepTutorPanel'))
+    .StepTutorPanel,
+}));
 
 export interface StepThroughPanelProps {
+  provider?: ProviderSettings;
+  tutorOpen?: boolean;
+  onTutorOpen?: (open: boolean) => void;
+  maximized?: boolean;
   tabId: string;
   ownerPrefix: string | null;
   cells: readonly CodeLogicAnchorCellInput[];
@@ -67,6 +97,10 @@ export const StepThroughPanel = memo(function StepThroughPanel({
   cells,
   activeCursorCellId,
   scopeCellId,
+  provider,
+  tutorOpen = false,
+  onTutorOpen,
+  maximized = false,
 }: StepThroughPanelProps) {
   // Resolve the active traceable cell (Python / C / C++) from the CodeLab editor
   const activeEditorCell = useMemo(() => {
@@ -102,7 +136,19 @@ export const StepThroughPanel = memo(function StepThroughPanel({
   const [harness, setHarness] = useState<string>('');
   const [stdinText, setStdinText] = useState<string>('');
   const [harnessOpen, setHarnessOpen] = useState(false);
-  const [codePaneOpen, setCodePaneOpen] = useState(true);
+  const [tutorMounted, setTutorMounted] = useState(tutorOpen);
+  useEffect(() => {
+    if (tutorOpen) setTutorMounted(true);
+  }, [tutorOpen]);
+  const [codeOverride, setCodeOverride] = useState<boolean | null>(null);
+  const [focus, setFocus] = useState<TutorFocus | null>(null);
+  const [pinned, setPinned] = useState(false);
+  const [locateTarget, setLocateTarget] = useState<{ id: string } | null>(null);
+  const [tracedInput, setTracedInput] = useState('');
+  const [tracedSource, setTracedSource] = useState('');
+  const runId = useRef(0);
+  const [codeWidth, setCodeWidth] = useStoredWidth('codeWidth', 0);
+  const [tutorWidth, setTutorWidth] = useStoredWidth('width', 380);
   const [editingCode, setEditingCode] = useState(false);
 
   const [activeTab, setActiveTab] = useState<'memory' | 'call-tree'>('memory');
@@ -132,9 +178,44 @@ export const StepThroughPanel = memo(function StepThroughPanel({
       ? activeEditorCell.source
       : scratchCode;
 
+  const sourceIdentity =
+    sourceMode === 'editor' && editorLang === language
+      ? 'cell:' + activeEditorCell?.id
+      : 'scratch';
+  const panelWidth = usePanelWidth(containerRef, true);
+  const duplicate = tutorOpen && !maximized && sourceIdentity !== 'scratch';
+  const codePaneOpen = codeOverride ?? !duplicate;
+  const overlay = tutorOpen && panelWidth < (codePaneOpen ? 1000 : 760);
+  const tutorMax = Math.max(
+    320,
+    Math.min(640, panelWidth - (codePaneOpen ? 660 : 440)),
+  );
+  const actualTutorWidth = overlay
+    ? Math.min(panelWidth, Math.max(320, Math.min(640, tutorWidth)))
+    : Math.min(tutorMax, Math.max(320, tutorWidth));
+  const availableWidth =
+    panelWidth - (tutorOpen && !overlay ? actualTutorWidth : 0);
+  const codeMax = Math.max(220, Math.min(820, availableWidth - 400));
+  const actualCodeWidth = Math.round(
+    Math.min(
+      codeMax,
+      Math.max(
+        220,
+        codeWidth ||
+          Math.min(
+            maximized ? 620 : 440,
+            panelWidth * (maximized ? 0.26 : 0.38),
+          ),
+      ),
+    ),
+  );
+  useEffect(() => setCodeOverride(null), [duplicate, sourceMode, maximized]);
+
   const isStale =
     trace !== null &&
-    (trace.source !== effectiveSource ||
+    (tracedInput !== stdinText ||
+      tracedSource !== sourceIdentity ||
+      trace.source !== effectiveSource ||
       trace.harness !== harness.trim() ||
       trace.language !== language);
 
@@ -167,6 +248,8 @@ export const StepThroughPanel = memo(function StepThroughPanel({
   // Sync active execution line back to CodeLabEditor whenever tracing the editor's live cell
   useEffect(() => {
     if (
+      isStale ||
+      sourceIdentity === 'scratch' ||
       sourceMode !== 'editor' ||
       !activeEditorCell ||
       !ownerPrefix ||
@@ -193,6 +276,8 @@ export const StepThroughPanel = memo(function StepThroughPanel({
     });
   }, [
     activeEditorCell,
+    isStale,
+    sourceIdentity,
     currentStep,
     ownerPrefix,
     sourceMode,
@@ -207,6 +292,7 @@ export const StepThroughPanel = memo(function StepThroughPanel({
       code?: string;
       harnessText?: string;
       stdin?: string;
+      identity?: string;
     }) => {
       const targetLang = overrideArgs?.lang ?? language;
       const targetCode = overrideArgs?.code ?? effectiveSource;
@@ -220,6 +306,7 @@ export const StepThroughPanel = memo(function StepThroughPanel({
         return;
       }
 
+      const request = ++runId.current;
       setRunning(true);
       setRunError(null);
       setPlaying(false);
@@ -246,6 +333,12 @@ export const StepThroughPanel = memo(function StepThroughPanel({
                   harness: targetHarness,
                   stdin: targetStdin,
                 });
+        if (request !== runId.current) return;
+        setTracedInput(targetStdin);
+        setTracedSource(overrideArgs?.identity ?? sourceIdentity);
+        setFocus(null);
+        setPinned(false);
+        setLocateTarget(null);
         setTrace(result);
         setStepIndex(0);
         setViewOverrides({});
@@ -255,16 +348,18 @@ export const StepThroughPanel = memo(function StepThroughPanel({
           );
         }
       } catch (err) {
+        if (request !== runId.current) return;
+        setTrace(null);
         setRunError(
           err instanceof Error
             ? err.message
             : '执行追踪失败，请检查代码语法或运行环境。',
         );
       } finally {
-        setRunning(false);
+        if (request === runId.current) setRunning(false);
       }
     },
-    [effectiveSource, harness, language, stdinText],
+    [effectiveSource, harness, language, stdinText, sourceIdentity],
   );
 
   // Auto-run an initial trace on first mount for instant-local languages (JS / C / C++)
@@ -331,8 +426,9 @@ export const StepThroughPanel = memo(function StepThroughPanel({
     void handleRunTrace({
       lang: targetLang,
       code: spec.code,
-      harnessText: spec.harness,
-      stdin: spec.stdin,
+      identity: 'scratch',
+      harnessText: spec.harness ?? '',
+      stdin: spec.stdin ?? '',
     });
   };
 
@@ -352,6 +448,7 @@ export const StepThroughPanel = memo(function StepThroughPanel({
         void handleRunTrace({
           lang: nextLang,
           code: activeEditorCell.source,
+          identity: 'cell:' + activeEditorCell.id,
           harnessText: '',
         });
       }
@@ -404,6 +501,12 @@ export const StepThroughPanel = memo(function StepThroughPanel({
 
   // Keyboard shortcuts when panel is focused
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (
+      e.defaultPrevented ||
+      (e.target instanceof Element &&
+        e.target.closest('button,[role="separator"],.stt-panel'))
+    )
+      return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (!trace || trace.steps.length === 0) return;
@@ -453,6 +556,122 @@ export const StepThroughPanel = memo(function StepThroughPanel({
     [effectiveSource, trace?.combinedSource],
   );
 
+  const selectFocus = useCallback((target: TutorFocus | null) => {
+    setLocateTarget(null);
+    setFocus((prev) =>
+      prev?.kind === 'lines' &&
+      target?.kind === 'lines' &&
+      prev.start === target.start &&
+      prev.end === target.end
+        ? prev
+        : target,
+    );
+    setPinned(false);
+    if (target) setPlaying(false);
+  }, []);
+  const editorId = activeEditorCell?.id;
+  useEffect(() => {
+    if (
+      !tutorOpen ||
+      isStale ||
+      sourceIdentity === 'scratch' ||
+      !trace ||
+      pinned
+    )
+      return;
+    return subscribeStepSelection((tab, cell, start, end) => {
+      if (tab === tabId && cell === editorId && end <= trace.userLineCount)
+        selectFocus({ kind: 'lines', start, end });
+    });
+  }, [
+    editorId,
+    isStale,
+    pinned,
+    selectFocus,
+    sourceIdentity,
+    tabId,
+    trace,
+    tutorOpen,
+  ]);
+  const priorStep = useRef(stepIndex);
+  useEffect(() => {
+    if (priorStep.current === stepIndex) return;
+    priorStep.current = stepIndex;
+    if (!pinned) setFocus(null);
+    setLocateTarget(null);
+  }, [stepIndex, pinned]);
+  const jump = (target: number) => {
+    if (!trace?.steps[target]) return;
+    if (focus && focus.kind !== 'lines') setPinned(true);
+    setPlaying(false);
+    setGuessPrompt(null);
+    setStepIndex(target);
+  };
+  const inspect = (id: string) => {
+    setActiveTab('memory');
+    setPlaying(false);
+    setLocateTarget({ id });
+    setFocus({ kind: 'object', id });
+    setPinned(true);
+  };
+  const locate = (start: number, end = start) => {
+    if (!trace || isStale || start < 1 || end > displayLines.length) return;
+    selectFocus({ kind: 'lines', start, end });
+    const external =
+      sourceIdentity !== 'scratch' &&
+      ownerPrefix &&
+      editorId &&
+      end <= trace.userLineCount;
+    if (external && ownerPrefix && editorId)
+      dispatchLocateCodeAnchor({
+        tabId,
+        ownerPrefix,
+        cellId: editorId,
+        startLine: start,
+        endLine: end,
+        mode: 'selected',
+        label: '助教 · L' + start,
+        focusEditor: false,
+        scroll: true,
+      });
+    if (!external || maximized) setCodeOverride(true);
+    requestAnimationFrame(() =>
+      containerRef.current
+        ?.querySelector('[data-step-line="' + start + '"]')
+        ?.scrollIntoView({ block: 'center', inline: 'nearest' }),
+    );
+  };
+  const chooseCode = (line: number) => {
+    if (!tutorOpen || !trace || isStale) return;
+    const selection = window.getSelection();
+    const readLine = (node: Node | null | undefined) => {
+      const el = node instanceof Element ? node : node?.parentElement;
+      const row = el?.closest<HTMLElement>('[data-step-line]');
+      return row && containerRef.current?.contains(row)
+        ? Number(row.dataset.stepLine)
+        : line;
+    };
+    const a = readLine(selection?.anchorNode),
+      b = readLine(selection?.focusNode);
+    selectFocus({
+      kind: 'lines',
+      start: Math.min(line, a, b),
+      end: Math.max(line, a, b),
+    });
+  };
+  const output = (
+    <div className="st-output-box">
+      <div className="st-output-head">输出 (Output)</div>
+      <pre
+        className={'st-output-pre' + (diff.stdoutChanged ? ' is-mutated' : '')}
+        translate="no"
+      >
+        {currentStep?.stdoutAll || '暂无输出'}
+      </pre>
+    </div>
+  );
+  const activeFocus = tutorOpen && !isStale ? focus : null;
+
   return (
     <div
       ref={containerRef}
@@ -487,6 +706,7 @@ export const StepThroughPanel = memo(function StepThroughPanel({
                 void handleRunTrace({
                   lang: language,
                   code: activeEditorCell.source,
+                  identity: 'cell:' + activeEditorCell.id,
                 });
               }}
             >
@@ -523,7 +743,7 @@ export const StepThroughPanel = memo(function StepThroughPanel({
             type="button"
             className={`st-btn${codePaneOpen ? ' is-active' : ''}`}
             title="展开或收起同步代码与断点栏"
-            onClick={() => setCodePaneOpen((v) => !v)}
+            onClick={() => setCodeOverride(!codePaneOpen)}
           >
             代码栏
           </button>
@@ -622,88 +842,106 @@ export const StepThroughPanel = memo(function StepThroughPanel({
       )}
 
       {/* Main Split Workspace: Code/Breakpoints/Output + Memory/CallTree Stage */}
-      <div className="st-workspace">
+      <div className={'st-workspace' + (tutorOpen ? ' with-tutor' : '')}>
         {codePaneOpen && (
-          <aside className="st-code-pane" aria-label="同步步进代码与输出">
-            <div className="st-code-pane-head">
-              <span>
-                {sourceMode === 'editor' && editorLang === language
-                  ? `同步自编辑器当前 ${LANGUAGE_LABELS[language]} 单元格`
-                  : `步进代码 (${LANGUAGE_LABELS[language]})`}
-              </span>
-              {sourceMode === 'scratch' && (
-                <button
-                  type="button"
-                  className="st-mini-link"
-                  onClick={() => setEditingCode((v) => !v)}
-                >
-                  {editingCode ? '完成编辑' : '编辑代码'}
-                </button>
-              )}
-            </div>
-
-            {editingCode && sourceMode === 'scratch' ? (
-              <textarea
-                className="st-code-editor-area"
-                spellCheck={false}
-                value={scratchCode}
-                onChange={(e) => setScratchCode(e.target.value)}
-              />
-            ) : (
-              <div className="st-code-lines" translate="no">
-                {displayLines.map((lineText, idx) => {
-                  const lineNo = idx + 1;
-                  const isNext =
-                    currentStep !== undefined &&
-                    currentStep.event !== 'finish' &&
-                    currentStep.line === lineNo;
-                  const isPrev =
-                    currentStep !== undefined &&
-                    currentStep.prevLine === lineNo;
-                  const isErr =
-                    currentStep?.event === 'exception' &&
-                    currentStep.error?.line === lineNo;
-                  const hasBp = breakpoints.has(lineNo);
-
-                  return (
-                    <div
-                      key={lineNo}
-                      className={`st-code-line${isErr ? ' is-error' : isNext ? ' is-next' : isPrev ? ' is-prev' : ''}`}
-                    >
-                      <button
-                        type="button"
-                        className={`st-gutter-btn${hasBp ? ' has-bp' : ''}`}
-                        title={hasBp ? '移除断点' : '点击设置断点'}
-                        onClick={() => handleToggleBreakpoint(lineNo)}
-                      >
-                        <span className="st-gutter-marker">
-                          {hasBp ? '●' : isNext ? '▶' : isPrev ? '▷' : ''}
-                        </span>
-                        <span className="st-gutter-num">{lineNo}</span>
-                      </button>
-                      <code className="st-code-text">{lineText || ' '}</code>
-                    </div>
-                  );
-                })}
+          <>
+            <aside
+              className="st-code-pane"
+              style={{ width: actualCodeWidth, maxWidth: codeMax }}
+              aria-label="同步步进代码与输出"
+            >
+              <div className="st-code-pane-head">
+                <span>
+                  {sourceMode === 'editor' && editorLang === language
+                    ? `同步自编辑器当前 ${LANGUAGE_LABELS[language]} 单元格`
+                    : `步进代码 (${LANGUAGE_LABELS[language]})`}
+                </span>
+                {sourceMode === 'scratch' && (
+                  <button
+                    type="button"
+                    className="st-mini-link"
+                    onClick={() => setEditingCode((v) => !v)}
+                  >
+                    {editingCode ? '完成编辑' : '编辑代码'}
+                  </button>
+                )}
               </div>
-            )}
 
-            <div className="st-code-legend">
-              <span>▶ 即将执行</span>
-              <span>▷ 刚执行完</span>
-              <span>● 点击行号设断点</span>
-            </div>
+              {editingCode && sourceMode === 'scratch' ? (
+                <textarea
+                  className="st-code-editor-area"
+                  spellCheck={false}
+                  value={scratchCode}
+                  onChange={(e) => setScratchCode(e.target.value)}
+                />
+              ) : (
+                <div className="st-code-lines" translate="no">
+                  {displayLines.map((lineText, idx) => {
+                    const lineNo = idx + 1;
+                    const isNext =
+                      currentStep !== undefined &&
+                      currentStep.event !== 'finish' &&
+                      currentStep.line === lineNo;
+                    const isPrev =
+                      currentStep !== undefined &&
+                      currentStep.prevLine === lineNo;
+                    const isErr =
+                      currentStep?.event === 'exception' &&
+                      currentStep.error?.line === lineNo;
+                    const hasBp = breakpoints.has(lineNo);
 
-            <div className="st-output-box">
-              <div className="st-output-head">输出 (Output)</div>
-              <pre
-                className={`st-output-pre${diff.stdoutChanged ? ' is-mutated' : ''}`}
-                translate="no"
-              >
-                {currentStep?.stdoutAll ? currentStep.stdoutAll : '暂无输出'}
-              </pre>
-            </div>
-          </aside>
+                    return (
+                      <div
+                        key={lineNo}
+                        data-step-line={lineNo}
+                        data-inspecting={
+                          (activeFocus?.kind === 'lines' &&
+                            lineNo >= activeFocus.start &&
+                            lineNo <= activeFocus.end) ||
+                          undefined
+                        }
+                        className={`st-code-line${isErr ? ' is-error' : isNext ? ' is-next' : isPrev ? ' is-prev' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className={`st-gutter-btn${hasBp ? ' has-bp' : ''}`}
+                          title={hasBp ? '移除断点' : '点击设置断点'}
+                          onClick={() => handleToggleBreakpoint(lineNo)}
+                        >
+                          <span className="st-gutter-marker">
+                            {hasBp ? '●' : isNext ? '▶' : isPrev ? '▷' : ''}
+                          </span>
+                          <span className="st-gutter-num">{lineNo}</span>
+                        </button>
+                        <code
+                          className="st-code-text"
+                          onMouseUp={(e) => {
+                            if (e.button === 0) chooseCode(lineNo);
+                          }}
+                        >
+                          {lineText || ' '}
+                        </code>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="st-code-legend">
+                <span>▶ 即将执行</span>
+                <span>▷ 刚执行完</span>
+                <span>● 点击行号设断点</span>
+              </div>
+
+              {output}
+            </aside>
+            <SplitGrip
+              value={actualCodeWidth}
+              min={220}
+              max={codeMax}
+              onChange={setCodeWidth}
+            />
+          </>
         )}
 
         <main className="st-stage-main">
@@ -737,6 +975,7 @@ export const StepThroughPanel = memo(function StepThroughPanel({
               initialZoom={callTreeZoom}
               onZoomChange={setCallTreeZoom}
               onJumpToStep={(idx) => {
+                selectFocus(null);
                 setPlaying(false);
                 setGuessPrompt(null);
                 setStepIndex(idx);
@@ -744,6 +983,14 @@ export const StepThroughPanel = memo(function StepThroughPanel({
             />
           ) : (
             <MemoryStage
+              onInspect={tutorOpen && !isStale ? selectFocus : undefined}
+              inspectId={
+                activeFocus ? focusHeapId(currentStep, activeFocus) : undefined
+              }
+              inspectVariable={
+                activeFocus?.kind === 'variable' ? activeFocus : undefined
+              }
+              locateTarget={tutorOpen ? locateTarget : null}
               step={currentStep}
               diff={diff}
               detectedStructures={detectedStructures}
@@ -763,7 +1010,51 @@ export const StepThroughPanel = memo(function StepThroughPanel({
               {currentStep.error.line} 行）
             </div>
           )}
+          {!codePaneOpen && output}
         </main>
+        {tutorOpen && !overlay && (
+          <SplitGrip
+            right
+            value={actualTutorWidth}
+            min={320}
+            max={tutorMax}
+            onChange={setTutorWidth}
+          />
+        )}
+        {(tutorOpen || tutorMounted) && (
+          <Suspense
+            fallback={
+              <div className="stt-loading" role="status">
+                正在加载助教…
+              </div>
+            }
+          >
+            <StepTutorPanel
+              open={tutorOpen}
+              width={actualTutorWidth}
+              overlay={overlay}
+              close={() => onTutorOpen?.(false)}
+              trace={trace}
+              index={stepIndex}
+              lines={displayLines}
+              provider={provider}
+              playing={playing}
+              running={running}
+              stale={isStale}
+              guessing={guessMode}
+              atBreakpoint={!!currentStep && breakpoints.has(currentStep.line)}
+              diff={diff}
+              detected={detectedStructures}
+              focus={focus}
+              pinned={pinned}
+              pin={() => setPinned((v) => !v)}
+              select={selectFocus}
+              locate={locate}
+              jump={jump}
+              inspect={inspect}
+            />
+          </Suspense>
+        )}
       </div>
 
       {/* Bottom Narration + Call-Depth Flamegraph Timeline + Playback & Guess Mode */}

@@ -20,10 +20,15 @@ import {
   type StructureViewKind,
   type TraceStep,
 } from '../domain/types';
+import type { TutorFocus } from '../tutor/domain/inspection';
 import { StructureCard } from './StructureCard';
 import { StageZoomHud, useStageZoomPan } from './useStageZoomPan';
 
 export interface MemoryStageProps {
+  onInspect?: (focus: TutorFocus) => void;
+  inspectId?: string;
+  inspectVariable?: Extract<TutorFocus, { kind: 'variable' }>;
+  locateTarget?: { id: string } | null;
   step: TraceStep;
   diff: StepDiffSummary;
   detectedStructures: Record<string, DetectedStructure>;
@@ -36,6 +41,8 @@ export interface MemoryStageProps {
 
 interface ArrowSegment {
   id: string;
+  target: string;
+  via: string;
   d: string;
   isHeapToHeap: boolean;
 }
@@ -49,6 +56,10 @@ export const MemoryStage = memo(function MemoryStage({
   initialZoom,
   onZoomChange,
   onSelectStructureView,
+  onInspect,
+  inspectId,
+  inspectVariable,
+  locateTarget,
 }: MemoryStageProps) {
   const shellRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -115,9 +126,11 @@ export const MemoryStage = memo(function MemoryStage({
       }
     }
 
-    const ids = Object.keys(step.heap).filter((id) => !absorbed.has(id));
+    const ids = Object.keys(step.heap).filter(
+      (id) => id === inspectId || !absorbed.has(id),
+    );
     return { visibleHeapIds: ids, effectiveViews: views };
-  }, [detectedStructures, step.heap, viewOverrides]);
+  }, [detectedStructures, step.heap, viewOverrides, inspectId]);
 
   // Measure DOM ports -> Heap cards in unscaled local coordinates (immune to CSS scale zoom)
   const recomputeArrows = useCallback(() => {
@@ -166,7 +179,22 @@ export const MemoryStage = memo(function MemoryStage({
           const targetRight = (targetRect.right - baseRect.left) / scale + 3;
           d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${bulge.toFixed(1)} ${y1.toFixed(1)}, ${bulge.toFixed(1)} ${y2.toFixed(1)}, ${targetRight.toFixed(1)} ${y2.toFixed(1)}`;
         }
-        nextArrows.push({ id: `${portId}->${targetId}`, d, isHeapToHeap });
+        const source =
+          portEl.closest<HTMLElement>('[data-heap-card]')?.dataset.heapCard;
+        const via = source
+          ? '#' +
+            source +
+            ' → ' +
+            portId.slice(source.length + 1).replace(/^[^:]+:/, '')
+          : (portEl.closest('.st-var-row')?.querySelector('.st-var-name')
+              ?.textContent ?? '返回值');
+        nextArrows.push({
+          target: targetId,
+          via,
+          id: `${portId}->${targetId}`,
+          d,
+          isHeapToHeap,
+        });
       });
 
     setArrows(nextArrows);
@@ -184,6 +212,18 @@ export const MemoryStage = memo(function MemoryStage({
     };
   }, [recomputeArrows, step, effectiveViews]);
 
+  useLayoutEffect(() => {
+    if (!inspectId || !onInspect) return;
+    const el = Array.from(
+      innerRef.current?.querySelectorAll<HTMLElement>('[data-heap-card]') ?? [],
+    ).find((card) => card.dataset.heapCard === inspectId);
+    if (!el) return;
+    el.setAttribute('data-inspecting', 'true');
+    if (locateTarget?.id === inspectId)
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    return () => el.removeAttribute('data-inspecting');
+  }, [inspectId, onInspect, locateTarget, effectiveViews]);
+
   return (
     <div ref={shellRef} className="st-stage-zoom-shell" translate="no">
       <div
@@ -196,8 +236,43 @@ export const MemoryStage = memo(function MemoryStage({
       >
         <div className="st-zoom-sizer" style={zoomPan.sizerStyle}>
           <div
-            className="st-memory-inner"
+            className={'st-memory-inner' + (onInspect ? ' st-inspectable' : '')}
             ref={innerRef}
+            onClick={
+              onInspect
+                ? (e) => {
+                    const el = e.target;
+                    if (
+                      !(el instanceof Element) ||
+                      el.closest('button,select,input')
+                    )
+                      return;
+                    const row = el.closest<HTMLElement>('[data-tutor-name]');
+                    if (row?.dataset.tutorFrame && row.dataset.tutorName) {
+                      onInspect({
+                        kind: 'variable',
+                        frame: row.dataset.tutorFrame,
+                        name: row.dataset.tutorName,
+                      });
+                      return;
+                    }
+                    const port = el.closest('[data-target-heap]');
+                    const card = el.closest<HTMLElement>('[data-heap-card]');
+                    const id =
+                      port?.getAttribute('data-target-heap') ??
+                      card?.dataset.heapCard;
+                    if (id)
+                      onInspect({
+                        kind: 'object',
+                        id,
+                        via:
+                          port && card
+                            ? '对象 #' + card.dataset.heapCard
+                            : undefined,
+                      });
+                  }
+                : undefined
+            }
             style={{
               ...zoomPan.contentTransformStyle,
               width:
@@ -233,6 +308,17 @@ export const MemoryStage = memo(function MemoryStage({
                 <path
                   key={a.id}
                   d={a.d}
+                  onClick={
+                    onInspect
+                      ? () =>
+                          onInspect({
+                            kind: 'object',
+                            id: a.target,
+                            via: a.via,
+                          })
+                      : undefined
+                  }
+                  data-inspecting={inspectId === a.target || undefined}
                   className={`st-arrow-path${a.isHeapToHeap ? ' is-heap-ref' : ''}`}
                   markerEnd="url(#st-ptr-arrowhead)"
                 />
@@ -282,9 +368,35 @@ export const MemoryStage = memo(function MemoryStage({
                           return (
                             <div
                               key={varName}
+                              data-tutor-frame={frame.id}
+                              data-tutor-name={varName}
+                              data-inspecting={
+                                (inspectVariable?.frame === frame.id &&
+                                  inspectVariable?.name === varName) ||
+                                undefined
+                              }
                               className={`st-var-row${isChanged ? ' is-mutated' : ''}`}
                             >
-                              <span className="st-var-name">{varName}</span>
+                              <span
+                                className="st-var-name"
+                                role={onInspect ? 'button' : undefined}
+                                tabIndex={onInspect ? 0 : undefined}
+                                onKeyDown={(e) => {
+                                  if (
+                                    onInspect &&
+                                    (e.key === 'Enter' || e.key === ' ')
+                                  ) {
+                                    e.preventDefault();
+                                    onInspect({
+                                      kind: 'variable',
+                                      frame: frame.id,
+                                      name: varName,
+                                    });
+                                  }
+                                }}
+                              >
+                                {varName}
+                              </span>
                               <span className="st-var-val">
                                 {val?.kind === 'ref' ? (
                                   <span className="st-ref-cell">

@@ -4615,8 +4615,8 @@ export const TerminalCodeLabView = forwardRef<
   );
 
   const handleCursorLineChange = useCallback(
-    (cellId: string, line: number) => {
-      reportCodeCursorPosition(tab.id, cellId, line);
+    (cellId: string, line: number, selection?: readonly [number, number]) => {
+      reportCodeCursorPosition(tab.id, cellId, line, selection);
     },
     [tab.id],
   );

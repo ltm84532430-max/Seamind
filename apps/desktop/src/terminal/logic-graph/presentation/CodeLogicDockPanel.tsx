@@ -33,6 +33,10 @@ import {
   getLogicGraphByOwnerKey,
   saveLogicGraph,
 } from '../persistence/logic-graph-store';
+import {
+  readPreference,
+  savePreference,
+} from '../../step-through/tutor/presentation/layout';
 import { StepThroughPanel } from '../../step-through/presentation/StepThroughPanel';
 import { CodeLogicGraphCanvas } from './CodeLogicGraphCanvas';
 import './code-logic-graph.css';
@@ -287,6 +291,13 @@ export function CodeLogicDockPanel({
   embeddedInFocus = false,
 }: CodeLogicDockPanelProps) {
   const dock = useLogicGraphDockState();
+  const [tutorOpen, setTutorOpen] = useState(
+    () => readPreference('open', 0) === 1,
+  );
+  const changeTutor = useCallback((open: boolean) => {
+    setTutorOpen(open);
+    savePreference('open', open ? 1 : 0);
+  }, []);
   const [searchQuery, setSearchQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<CodeLogicNodeKind | 'all'>(
     'all',
@@ -785,14 +796,26 @@ export function CodeLogicDockPanel({
 
         <div className="lg-dock-actions">
           {isStepThroughMode ? (
-            <button
-              type="button"
-              className="lg-tool-btn"
-              title={dock.maximized ? '还原停靠尺寸' : '全屏放大全览'}
-              onClick={toggleLogicGraphMaximized}
-            >
-              <span>{dock.maximized ? '还原' : '全屏'}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className={'lg-tool-btn' + (tutorOpen ? ' is-active' : '')}
+                aria-label="Agent 算法助教"
+                aria-expanded={tutorOpen}
+                onClick={() => changeTutor(!tutorOpen)}
+                title="打开或收起算法助教"
+              >
+                <IconSparkle /> Agent 助教
+              </button>
+              <button
+                type="button"
+                className="lg-tool-btn"
+                title={dock.maximized ? '还原停靠尺寸' : '全屏放大全览'}
+                onClick={toggleLogicGraphMaximized}
+              >
+                <span>{dock.maximized ? '还原' : '全屏'}</span>
+              </button>
+            </>
           ) : aiBusy ? (
             <button
               type="button"
@@ -1007,6 +1030,11 @@ export function CodeLogicDockPanel({
       {/* Step-Through Mode (Visualization #2) vs Logic Graph Mode (Visualization #1) */}
       {isStepThroughMode ? (
         <StepThroughPanel
+          key={dock.tabId + ':' + dock.ownerKey}
+          provider={provider}
+          tutorOpen={tutorOpen}
+          onTutorOpen={changeTutor}
+          maximized={dock.maximized}
           tabId={dock.tabId}
           ownerPrefix={dock.ownerPrefix}
           cells={dock.cells}

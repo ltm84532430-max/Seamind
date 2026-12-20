@@ -277,7 +277,11 @@ export interface CodeLabCellRowProps {
     mode?: 'selected' | 'hover';
     scroll?: boolean;
   } | null;
-  onCursorLineChange?: (cellId: string, line: number) => void;
+  onCursorLineChange?: (
+    cellId: string,
+    line: number,
+    selection?: readonly [number, number],
+  ) => void;
   onClearOutputs: (cellId: string) => void;
   onZoomImage: (src: string) => void;
   onPinOutput: (cellId: string) => void;

@@ -489,7 +489,11 @@ export interface CodeLabEditorProps {
     mode?: 'selected' | 'hover';
     scroll?: boolean;
   } | null;
-  onCursorLineChange?: (cellId: string, line: number) => void;
+  onCursorLineChange?: (
+    cellId: string,
+    line: number,
+    selection?: readonly [number, number],
+  ) => void;
 }
 
 export const CodeLabEditor = memo(function CodeLabEditor({
@@ -635,9 +639,16 @@ export const CodeLabEditor = memo(function CodeLabEditor({
               const lineNo = update.state.doc.lineAt(
                 update.state.selection.main.head,
               ).number;
+              const range = update.state.selection.main;
               callbacksRef.current.onCursorLineChange(
                 callbacksRef.current.cellId,
                 lineNo,
+                update.view.hasFocus && !update.docChanged && !range.empty
+                  ? [
+                      update.state.doc.lineAt(range.from).number,
+                      update.state.doc.lineAt(range.to - 1).number,
+                    ]
+                  : undefined,
               );
             }
             if (!update.docChanged) return;
