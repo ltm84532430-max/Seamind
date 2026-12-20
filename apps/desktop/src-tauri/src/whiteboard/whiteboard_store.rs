@@ -282,6 +282,7 @@ pub fn whiteboard_save(
     category: String,
     content_json: String,
     links: Vec<WhiteboardLinkInput>,
+    expected_updated_at: Option<i64>,
 ) -> Result<WhiteboardSummary, String> {
     let mut conn = open_db(&app)?;
     let existing = read_summary_by_id(&conn, &id)?;
@@ -295,7 +296,7 @@ pub fn whiteboard_save(
     } else {
         category.trim().to_string()
     };
-    let ts = now_ms();
+    let ts = now_ms().max(existing.updated_at.saturating_add(1));
     let (node_count, edge_count, stroke_count) = persistence::validate_scene(&content_json, &id)?;
 
     let target_path = PathBuf::from(&existing.file_path);
@@ -305,13 +306,17 @@ pub fn whiteboard_save(
     let tx = conn
         .transaction()
         .map_err(|e| format!("开启白板保存事务失败：{e}"))?;
-    tx.execute(
+    // Check the revision in the same write transaction, before replacing the file.
+    let changed = tx.execute(
         "UPDATE whiteboards
          SET title = ?2, category = ?3, node_count = ?4, edge_count = ?5, stroke_count = ?6, updated_at = ?7
-         WHERE id = ?1",
-        params![id, clean_title, clean_cat, node_count, edge_count, stroke_count, ts],
+         WHERE id = ?1 AND (?8 IS NULL OR updated_at = ?8)",
+        params![id, clean_title, clean_cat, node_count, edge_count, stroke_count, ts, expected_updated_at],
     )
     .map_err(|e| format!("更新白板元数据失败：{e}"))?;
+    if changed == 0 {
+        return Err("白板已被其他窗口修改，请重新打开并检查版本，或恢复为副本。".into());
+    }
 
     tx.execute(
         "DELETE FROM whiteboard_links WHERE board_id = ?1",

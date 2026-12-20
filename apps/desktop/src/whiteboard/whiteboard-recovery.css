@@ -1,0 +1,80 @@
+.wb-workspace .wb-history-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--wb-text-muted);
+}
+.wb-history-trigger span {
+  color: var(--wb-accent);
+}
+.wb-history-panel {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  width: min(370px, calc(100vw - 16px));
+  max-height: min(560px, calc(100vh - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--wb-border-strong);
+  background: var(--wb-surface);
+  color: var(--wb-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.wb-history-panel header,
+.wb-history-panel footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  background: var(--wb-surface-2);
+}
+.wb-history-panel header {
+  border-bottom: 1px solid var(--wb-border);
+}
+.wb-history-panel footer {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  border-top: 1px solid var(--wb-border);
+}
+.wb-history-panel select {
+  width: calc(100% - 24px);
+  margin: 10px 12px 0;
+  background: var(--wb-surface);
+  color: inherit;
+  padding: 5px;
+  border: 1px solid var(--wb-border);
+}
+.wb-history-info,
+.wb-history-changes,
+.wb-history-panel p {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  margin: 0;
+}
+.wb-history-panel small {
+  display: block;
+  font-size: 11px;
+  color: var(--wb-text-muted);
+}
+.wb-history-changes {
+  max-height: 220px;
+  overflow: auto;
+  border-top: 1px solid var(--wb-border);
+}
+.wb-history-changes > div {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  padding-block: 4px;
+  border-top: 1px solid var(--wb-border);
+}
+.wb-history-changes > div > span {
+  color: var(--wb-accent);
+}

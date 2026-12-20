@@ -34,6 +34,7 @@ export const whiteboardApi = {
     category: string,
     contentJson: string,
     links: WhiteboardLinkInput[],
+    expectedUpdatedAt?: number,
   ): Promise<WhiteboardSummary> {
     return invoke<WhiteboardSummary>('whiteboard_save', {
       id,
@@ -41,6 +42,7 @@ export const whiteboardApi = {
       category,
       contentJson,
       links,
+      expectedUpdatedAt,
     });
   },
 

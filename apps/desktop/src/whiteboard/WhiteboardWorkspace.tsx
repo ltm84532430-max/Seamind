@@ -3,6 +3,7 @@ import { latestFrame } from '../performance/scheduler/interaction-scheduler';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useId,
   useRef,
@@ -26,6 +27,9 @@ import { playerApi } from '../player/player-api';
 import type { VideoItem } from '../player/types';
 import { useSidebarCollapseShortcut } from '../components/WorkspaceSidebarRail';
 import { browserApi, isTauriDesktopRuntime } from '../browser/browser-api';
+import { WhiteboardViews, clampZoom, fitWhiteboard } from './whiteboard-view';
+import { boardChanges } from './whiteboard-recovery';
+import { WhiteboardRecovery } from './WhiteboardRecovery';
 import { WhiteboardFileMenu } from './WhiteboardFileMenu';
 import {
   extractWhiteboardLinks,
@@ -140,7 +144,8 @@ import {
   type WhiteboardArrangeAction,
 } from './whiteboard-editing';
 import {
-  readWhiteboardDraft,
+  collectWhiteboardDrafts,
+  deferWhiteboardDraft,
   removeWhiteboardDraft,
   writeWhiteboardDraft,
   listWhiteboardLibrary,
@@ -235,10 +240,6 @@ function downloadWhiteboardFile(blob: Blob, filename: string) {
   link.download = filename;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function clampZoom(z: number): number {
-  return Math.max(0.25, Math.min(2.5, z));
 }
 
 function isEditableEventTarget(target: EventTarget | null): boolean {
@@ -436,10 +437,14 @@ export default function WhiteboardWorkspace({
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>(
     'saved',
   );
+  const [pendingDrafts, setPendingDrafts] = useState<WhiteboardDraft[]>([]);
+  const [restoring, setRestoring] = useState(false);
+  const restoringRef = useRef(false);
+  const [views] = useState(() => new WhiteboardViews());
+  // A manual import still has its own explicit preview. Local drafts never block editing.
   const [recovery, setRecovery] = useState<{
     scene: WhiteboardDocument;
     canReplace: boolean;
-    token?: string;
     external?: boolean;
     notices?: string[];
   } | null>(null);
@@ -570,6 +575,11 @@ export default function WhiteboardWorkspace({
   const dirtyRef = useRef(false);
   const saveQueueRef = useRef(new WhiteboardSaveQueue());
   const saveRevisionRef = useRef(0);
+  const savingRef = useRef<{
+    id: string;
+    revision: number;
+    result: Promise<boolean>;
+  } | null>(null);
   const loadRequestRef = useRef(0);
   const failedLoadRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
@@ -638,9 +648,10 @@ export default function WhiteboardWorkspace({
     | null
   >(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     docRef.current = doc;
-  }, [doc]);
+    if (doc) views.remember(doc.viewport);
+  }, [doc, views]);
   useEffect(() => {
     if (!active) {
       setInsertSection(null);
@@ -755,6 +766,7 @@ export default function WhiteboardWorkspace({
     (scene: WhiteboardDocument, revision: number): WhiteboardDraft => ({
       boardId: scene.id,
       baseUpdatedAt: savedUpdatedAtRef.current,
+      savedAt: Date.now(),
       token: `${draftSessionRef.current}:${revision}`,
       scene,
     }),
@@ -774,12 +786,37 @@ export default function WhiteboardWorkspace({
     setCanvasPath([]);
   }, []);
 
+  const openCanvasView = useCallback(
+    (root: WhiteboardDocument, reset = false) => {
+      resetCanvasNavigation();
+      const remembered = views.begin(root.id, reset);
+      const path =
+        whiteboardCanvasTrail(root, remembered).length === remembered.length
+          ? remembered
+          : [];
+      canvasNavigation.current = path.length ? { root, path } : null;
+      setCanvasPath(path);
+      const current = views.open(
+        readWhiteboardCanvas(root, path),
+        path,
+        viewportRef.current,
+      );
+      docRef.current = current;
+      setDoc(current);
+      return current;
+    },
+    [resetCanvasNavigation, views],
+  );
+
   const flushSaveNow = useCallback(
     async (targetDoc?: WhiteboardDocument | null): Promise<boolean> => {
       const activeBoard = targetDoc ?? docRef.current;
-      if (!activeBoard) return true;
+      if (!activeBoard || !dirtyRef.current) return true;
+      const revision = saveRevisionRef.current;
+      const saving = savingRef.current;
+      if (saving?.id === activeBoard.id && saving.revision === revision)
+        return saving.result;
       const current = wholeBoard(activeBoard);
-      if (waitingForRecoveryRef.current && !dirtyRef.current) return true;
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -788,12 +825,11 @@ export default function WhiteboardWorkspace({
         window.clearTimeout(draftTimerRef.current);
         draftTimerRef.current = null;
       }
-      setSaveState('saving');
+      if (mountedRef.current) setSaveState('saving');
       const links = extractWhiteboardLinks(current, documentsRef.current);
-      const revision = saveRevisionRef.current;
       const draft = checkpoint(current, revision);
       const staged = writeWhiteboardDraft(draft).catch(() => undefined);
-      return saveQueueRef.current.run(async () => {
+      const result = saveQueueRef.current.run(async () => {
         try {
           const summary = await whiteboardApi.save(
             current.id,
@@ -801,13 +837,15 @@ export default function WhiteboardWorkspace({
             current.category || '默认白板',
             JSON.stringify(current),
             links,
+            savedUpdatedAtRef.current,
           );
-          void staged
+          if (docRef.current?.id === current.id)
+            savedUpdatedAtRef.current = summary.updatedAt;
+          await staged
             .then(() => removeWhiteboardDraft(current.id, draft.token))
             .catch(() => undefined);
           if (!mountedRef.current) return true;
           if (docRef.current?.id === current.id) {
-            savedUpdatedAtRef.current = summary.updatedAt;
             // Acknowledging an older snapshot must never clear newer pending edits.
             const clean = saveRevisionRef.current === revision;
             dirtyRef.current = !clean;
@@ -830,6 +868,12 @@ export default function WhiteboardWorkspace({
           return false;
         }
       });
+      savingRef.current = { id: current.id, revision, result };
+      try {
+        return await result;
+      } finally {
+        if (savingRef.current?.result === result) savingRef.current = null;
+      }
     },
     [checkpoint, wholeBoard],
   );
@@ -872,44 +916,61 @@ export default function WhiteboardWorkspace({
         if (request !== loadRequestRef.current || dirtyRef.current) return null;
         const record = await whiteboardApi.load(boardId);
         const parsed = parseWhiteboardDocument(record);
-        const draft = await readWhiteboardDraft(boardId).catch(() => undefined);
+        let historyError = '';
+        const drafts = await collectWhiteboardDrafts(boardId).catch(() => {
+          historyError = '暂时无法读取本地草稿，已保留原有数据。';
+          return [];
+        });
         if (
           request !== loadRequestRef.current ||
           !mountedRef.current ||
           dirtyRef.current
         )
           return null;
-        const alreadySaved =
-          draft && JSON.stringify(draft.scene) === record.contentJson;
-        waitingForRecoveryRef.current = Boolean(draft && !alreadySaved);
-        resetCanvasNavigation();
-        docRef.current = parsed;
+        const pending: WhiteboardDraft[] = [];
+        for (const draft of drafts) {
+          try {
+            if (
+              draft.boardId !== boardId ||
+              draft.scene.id !== boardId ||
+              !draft.token
+            )
+              throw new Error('Invalid draft');
+            if (!boardChanges(parsed, draft.scene).length) {
+              void removeWhiteboardDraft(boardId, draft.token).catch(
+                () => undefined,
+              );
+            } else {
+              pending.push(draft);
+            }
+          } catch {
+            historyError = '有一份草稿无法解析，已保留原始草稿。';
+          }
+        }
+        setPendingDrafts(
+          pending.sort(
+            (a, b) =>
+              (b.savedAt ?? b.scene.updatedAt) -
+              (a.savedAt ?? a.scene.updatedAt),
+          ),
+        );
+        waitingForRecoveryRef.current = false;
         savedUpdatedAtRef.current = record.summary.updatedAt;
-        setDoc(parsed);
+        setBoards((list) =>
+          list.map((item) => (item.id === boardId ? record.summary : item)),
+        );
+        const current = openCanvasView(parsed);
         setSelectedNodeIds([]);
         setSelectedEdgeId(null);
         setAutoFocusNodeId(null);
         setUndoStack([]);
         setRedoStack([]);
         setSaveState('saved');
-        setBoardError(null);
+        setBoardError(historyError || null);
         failedLoadRef.current = null;
         dirtyRef.current = false;
-        setRecovery(
-          draft && !alreadySaved
-            ? {
-                scene: draft.scene,
-                canReplace: draft.baseUpdatedAt === record.summary.updatedAt,
-                token: draft.token,
-              }
-            : null,
-        );
-        if (draft && alreadySaved) {
-          void removeWhiteboardDraft(boardId, draft.token).catch(
-            () => undefined,
-          );
-        }
-        return parsed;
+        setRecovery(null);
+        return current;
       } catch (error) {
         if (request === loadRequestRef.current) {
           failedLoadRef.current = boardId;
@@ -920,7 +981,7 @@ export default function WhiteboardWorkspace({
         if (request === loadRequestRef.current) setLoadingBoard(false);
       }
     },
-    [flushSaveNow, resetCanvasNavigation],
+    [flushSaveNow, openCanvasView],
   );
 
   const createNewBoard = useCallback(
@@ -942,11 +1003,10 @@ export default function WhiteboardWorkspace({
           ...prev.filter((b) => b.id !== record.summary.id),
         ]);
         if (request !== loadRequestRef.current || !mountedRef.current) return;
-        resetCanvasNavigation();
-        docRef.current = parsed;
+        setPendingDrafts([]);
         waitingForRecoveryRef.current = false;
         savedUpdatedAtRef.current = record.summary.updatedAt;
-        setDoc(parsed);
+        openCanvasView(parsed);
         setSelectedNodeIds([]);
         setSelectedEdgeId(null);
         setAutoFocusNodeId(null);
@@ -963,23 +1023,25 @@ export default function WhiteboardWorkspace({
         if (request === loadRequestRef.current) setLoadingBoard(false);
       }
     },
-    [flushSaveNow, resetCanvasNavigation],
+    [flushSaveNow, openCanvasView],
   );
 
   const deleteBoard = useCallback(
     async (boardId: string) => {
       try {
-        if (saveTimerRef.current !== null) {
+        if (docRef.current?.id === boardId && saveTimerRef.current !== null) {
           window.clearTimeout(saveTimerRef.current);
           saveTimerRef.current = null;
         }
         await saveQueueRef.current.run(() => whiteboardApi.delete(boardId));
+        views.forget(boardId);
         void removeWhiteboardDraft(boardId).catch(() => undefined);
         const remaining = boards.filter((b) => b.id !== boardId);
         setBoards(remaining);
         setPendingDelete(null);
         if (docRef.current?.id === boardId) {
           dirtyRef.current = false;
+          setPendingDrafts([]);
           resetCanvasNavigation();
           docRef.current = null;
           setDoc(null);
@@ -990,7 +1052,7 @@ export default function WhiteboardWorkspace({
         setBoardError(String(error));
       }
     },
-    [boards, createNewBoard, openBoardById, resetCanvasNavigation],
+    [boards, createNewBoard, openBoardById, resetCanvasNavigation, views],
   );
 
   const retryBoardOperation = useCallback(async () => {
@@ -1049,22 +1111,19 @@ export default function WhiteboardWorkspace({
     createNewBoard,
   ]);
 
-  // Flush pending autosave on unmount
+  // Flush before the workbench parks this workspace, even if it stays mounted.
   useEffect(() => {
-    return () => {
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-      }
-      if (draftTimerRef.current !== null) {
-        window.clearTimeout(draftTimerRef.current);
-      }
-      if (dirtyRef.current && docRef.current) {
-        const current = docRef.current;
-        const draft = checkpoint(wholeBoard(current), saveRevisionRef.current);
-        void writeWhiteboardDraft(draft).catch(() => undefined);
-      }
+    const flush = () => {
+      views.flush();
+      if (dirtyRef.current) void flushSaveNow();
     };
-  }, [checkpoint, wholeBoard]);
+    if (!active) flush();
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [active, flushSaveNow, views]);
 
   // ─── Document Mutation + Undo/Redo Helpers ────────────────────────────────
 
@@ -1084,7 +1143,8 @@ export default function WhiteboardWorkspace({
       recordHistory = true,
     ) => {
       const previous = docRef.current;
-      if (!previous || waitingForRecoveryRef.current) return;
+      if (!previous || restoringRef.current || waitingForRecoveryRef.current)
+        return;
       const updated = updater(previous);
       if (updated === previous) return;
       if (recordHistory) pushHistorySnapshot(previous);
@@ -1165,36 +1225,45 @@ export default function WhiteboardWorkspace({
       updater: (
         vp: WhiteboardDocument['viewport'],
       ) => WhiteboardDocument['viewport'],
+      fitted = false,
     ) => {
       const current = docRef.current;
       if (!current) return;
       const next = { ...current, viewport: updater(current.viewport) };
+      views.remember(next.viewport, fitted);
       docRef.current = next;
       setDoc(next);
-      scheduleAutosave();
     },
-    [scheduleAutosave],
+    [views],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = viewportRef.current;
-    if (!element) return;
-    let previous: { width: number; height: number } | undefined;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
+    if (!element || !active) return;
+    let reopening = true;
+    const resize = () => {
+      const width = element.clientWidth,
+        height = element.clientHeight;
       if (!width || !height) return;
-      if (previous) {
-        const dx = (width - previous.width) / 2;
-        const dy = (height - previous.height) / 2;
-        if (dx || dy)
-          setViewport((vp) => ({ ...vp, x: vp.x + dx, y: vp.y + dy }));
+      const size = { width, height };
+      const current = docRef.current;
+      if (current) {
+        const next = views.resize(current, size, reopening);
+        reopening = false;
+        if (next !== current) {
+          docRef.current = next;
+          setDoc(next);
+        }
       }
-      previous = { width, height };
-      setViewportSize(previous);
-    });
+      setViewportSize((prev) =>
+        prev.width === width && prev.height === height ? prev : size,
+      );
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [setViewport]);
+  }, [active, views, doc?.id]);
 
   const zoomAtCenter = useCallback(
     (factor: number) => {
@@ -1219,28 +1288,7 @@ export default function WhiteboardWorkspace({
       const current = docRef.current;
       const rect = viewportRef.current?.getBoundingClientRect();
       if (!current || !rect) return;
-      const hidden = hiddenMindmapNodes(current.nodes, current.edges);
-      const bounds = computeContentBounds(
-        current.nodes.filter(
-          (n) => !hidden.has(n.id) && (!ids || ids.includes(n.id)),
-        ),
-        ids ? [] : current.strokes,
-      );
-      if (!bounds) {
-        setViewport(() => ({ x: 0, y: 0, zoom: 1 }));
-        return;
-      }
-      const pad = 72;
-      const scaleX = (rect.width - pad * 2) / Math.max(1, bounds.width);
-      const scaleY = (rect.height - pad * 2) / Math.max(1, bounds.height);
-      const nextZoom = clampZoom(Math.min(1.15, Math.min(scaleX, scaleY)));
-      const centerX = bounds.x + bounds.width / 2;
-      const centerY = bounds.y + bounds.height / 2;
-      setViewport(() => ({
-        zoom: nextZoom,
-        x: rect.width / 2 - centerX * nextZoom,
-        y: rect.height / 2 - centerY * nextZoom,
-      }));
+      setViewport(() => fitWhiteboard(current, rect, ids), !ids);
     },
     [setViewport],
   );
@@ -1331,7 +1379,11 @@ export default function WhiteboardWorkspace({
         redo: createdFrom ? [] : ui.redo,
       });
       const session = canvasSessions.current.get(toKey);
-      const target = readWhiteboardCanvas(root, path);
+      const target = views.open(
+        readWhiteboardCanvas(root, path),
+        path,
+        viewportRef.current,
+      );
       canvasNavigation.current = path.length ? { root, path } : null;
       const selection =
         session?.selection ??
@@ -1363,7 +1415,7 @@ export default function WhiteboardWorkspace({
       if (focusId) centerOnNode(target, focusId, true);
       viewportRef.current?.focus({ preventScroll: true });
     },
-    [centerOnNode, wholeBoard],
+    [centerOnNode, wholeBoard, views],
   );
 
   const handleDrillDown = useCallback(
@@ -2440,6 +2492,7 @@ export default function WhiteboardWorkspace({
         if (e.buttons === 0) {
           dragFrame.finish();
           gestureRef.current = null;
+          if (g.historyPushed) scheduleAutosave();
           setIsDraggingNode(false);
           return;
         }
@@ -2479,6 +2532,7 @@ export default function WhiteboardWorkspace({
           g.historyPushed = true;
           setIsDraggingNode(true);
         }
+        if (!g.historyPushed) return;
         dragFrame.update((prev) =>
           prev
             ? {
@@ -2681,7 +2735,7 @@ export default function WhiteboardWorkspace({
         );
       }
     },
-    [dragFrame, clientToWorld, pushHistorySnapshot],
+    [dragFrame, clientToWorld, pushHistorySnapshot, scheduleAutosave],
   );
 
   const handleViewportPointerUp = useCallback(
@@ -2697,7 +2751,6 @@ export default function WhiteboardWorkspace({
 
       if (g.kind === 'pan') {
         setIsPanning(false);
-        scheduleAutosave();
         return;
       }
 
@@ -3237,7 +3290,7 @@ export default function WhiteboardWorkspace({
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (restoringRef.current || e.isComposing || e.keyCode === 229) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void flushSaveNow();
@@ -3417,6 +3470,125 @@ export default function WhiteboardWorkspace({
 
   // ─── Exports ──────────────────────────────────────────────────────────────
 
+  async function deferDraft(draft: WhiteboardDraft) {
+    try {
+      await deferWhiteboardDraft(draft.boardId, draft.token);
+      setPendingDrafts((items) =>
+        items.map((item) =>
+          item.token === draft.token ? { ...item, deferred: true } : item,
+        ),
+      );
+    } catch {
+      setBoardError('未能记住忽略操作，草稿仍保留在本地。');
+    }
+  }
+
+  async function restoreDraft(
+    draft: WhiteboardDraft,
+    copy: boolean,
+    preserveCurrent = false,
+  ) {
+    if (
+      restoringRef.current ||
+      loadingBoard ||
+      docRef.current?.id !== draft.boardId
+    )
+      return;
+    if (
+      !copy &&
+      (dirtyRef.current || draft.baseUpdatedAt !== savedUpdatedAtRef.current)
+    ) {
+      setBoardError('当前白板已有其他修改，请恢复为副本。');
+      return;
+    }
+    restoringRef.current = true;
+    setRestoring(true);
+    const request = loadRequestRef.current;
+    const revision = saveRevisionRef.current;
+    try {
+      const scene = parseWhiteboardBackup(JSON.stringify(draft.scene));
+      // Persist the selected snapshot before replacing any in-memory document.
+      // A failed write leaves the active canvas, its undo stack and the archive intact.
+      const target = copy
+        ? (
+            await whiteboardApi.create(
+              scene.title + '（恢复副本）',
+              scene.category,
+            )
+          ).summary
+        : null;
+      const next = {
+        ...scene,
+        id: target?.id ?? draft.boardId,
+        title: target?.title ?? scene.title,
+        updatedAt: Date.now(),
+      };
+      const summary = await saveQueueRef.current.run(() =>
+        whiteboardApi.save(
+          next.id,
+          next.title.trim() || '未命名白板',
+          next.category || '默认白板',
+          JSON.stringify(next),
+          extractWhiteboardLinks(next, documentsRef.current),
+          target?.updatedAt ?? draft.baseUpdatedAt,
+        ),
+      );
+      let warning = '';
+      try {
+        await removeWhiteboardDraft(draft.boardId, draft.token);
+      } catch {
+        warning = '已保存恢复结果，本地旧草稿暂未清理。';
+      }
+      if (!mountedRef.current) return;
+      setBoards((previous) => [
+        summary,
+        ...previous.filter((b) => b.id !== summary.id),
+      ]);
+      setPendingDrafts((items) =>
+        items.filter((item) => item.token !== draft.token),
+      );
+      if (
+        request !== loadRequestRef.current ||
+        docRef.current?.id !== draft.boardId
+      )
+        return;
+      if (
+        copy &&
+        dirtyRef.current &&
+        (!preserveCurrent || revision !== saveRevisionRef.current)
+      ) {
+        // Do not switch away from an unsaved board, even if its save has failed.
+        setBoardError('已创建恢复副本，当前白板仍有未保存的修改。');
+        return;
+      }
+      if (copy) setPendingDrafts([]);
+      dirtyRef.current = false;
+      savedUpdatedAtRef.current = summary.updatedAt;
+      openCanvasView(
+        {
+          ...next,
+          title: summary.title,
+          category: summary.category,
+          updatedAt: summary.updatedAt,
+        },
+        true,
+      );
+      setUndoStack([]);
+      setRedoStack([]);
+      setSelectedNodeIds([]);
+      setSelectedEdgeId(null);
+      setAutoFocusNodeId(null);
+      setSaveState('saved');
+      setBoardError(warning || null);
+    } catch (error) {
+      if (mountedRef.current)
+        setBoardError('未能恢复，已保留原草稿。' + String(error));
+    } finally {
+      restoringRef.current = false;
+      if (mountedRef.current) setRestoring(false);
+    }
+  }
+
   async function openRecoveryFile(file: File) {
     const current = docRef.current;
     try {
@@ -3465,22 +3637,15 @@ export default function WhiteboardWorkspace({
       updatedAt: Date.now(),
     };
     waitingForRecoveryRef.current = false;
-    resetCanvasNavigation();
+    openCanvasView(next, true);
     setRecovery(null);
     setUndoStack([]);
     setRedoStack([]);
     setSelectedNodeIds([]);
     setSelectedEdgeId(null);
-    docRef.current = next;
-    setDoc(next);
     scheduleAutosave();
-    const saved = await flushSaveNow(next);
+    const saved = await flushSaveNow(docRef.current);
     if (saved && recovery.external) fitContentToView();
-    if (saved && asCopy && recovery.token) {
-      void removeWhiteboardDraft(recovery.scene.id, recovery.token).catch(
-        () => undefined,
-      );
-    }
   }
 
   const handleExportMindmapClick = useCallback(() => {
@@ -3953,6 +4118,7 @@ export default function WhiteboardWorkspace({
   return (
     <div
       className="wb-workspace"
+      inert={restoring}
       data-theme={theme}
       onCopy={copySelection}
       onPaste={pasteSelection}
@@ -3974,19 +4140,43 @@ export default function WhiteboardWorkspace({
               scheduleAutosave();
             }}
           />
-          <span
-            className={`wb-save-pill is-${saveState}`}
-            role="status"
-            aria-live="polite"
-          >
-            {loadingBoard
-              ? '加载中…'
-              : saveState === 'saving'
-                ? '保存中…'
-                : saveState === 'error'
-                  ? '保存失败'
-                  : '已保存'}
-          </span>
+          {(!pendingDrafts.some((draft) => !draft.deferred) ||
+            saveState !== 'saved' ||
+            loadingBoard ||
+            restoring ||
+            recovery) && (
+            <span
+              className={`wb-save-pill is-${saveState}`}
+              role="status"
+              aria-live="polite"
+            >
+              {restoring
+                ? '恢复中…'
+                : loadingBoard
+                  ? '加载中…'
+                  : saveState === 'saving'
+                    ? '保存中…'
+                    : saveState === 'error'
+                      ? '保存失败'
+                      : '已保存'}
+            </span>
+          )}
+          {active &&
+            doc &&
+            rootBoard &&
+            pendingDrafts.length > 0 &&
+            !recovery && (
+              <WhiteboardRecovery
+                key={doc.id}
+                drafts={pendingDrafts}
+                current={rootBoard}
+                savedAt={boards.find((b) => b.id === doc.id)?.updatedAt}
+                clean={saveState === 'saved'}
+                busy={loadingBoard || restoring}
+                onDefer={deferDraft}
+                onRestore={restoreDraft}
+              />
+            )}
         </div>
 
         <div
@@ -4401,6 +4591,21 @@ export default function WhiteboardWorkspace({
           <button type="button" onClick={() => void retryBoardOperation()}>
             重试
           </button>
+          {rootBoard && saveState === 'error' && (
+            <button
+              type="button"
+              disabled={loadingBoard || restoring}
+              onClick={() =>
+                void restoreDraft(
+                  checkpoint(rootBoard, saveRevisionRef.current),
+                  true,
+                  true,
+                )
+              }
+            >
+              将当前修改另存为副本
+            </button>
+          )}
           {doc && saveState === 'error' && (
             <button
               type="button"
@@ -4540,6 +4745,8 @@ export default function WhiteboardWorkspace({
           onPointerMove={handleViewportPointerMove}
           onPointerUp={handleViewportPointerUp}
           onPointerCancel={() => {
+            const gesture = gestureRef.current;
+            dragFrame.finish();
             gestureRef.current = null;
             setIsPanning(false);
             setIsDraggingNode(false);
@@ -4548,7 +4755,12 @@ export default function WhiteboardWorkspace({
             setLassoPoints(null);
             setLiveStroke(null);
             setConnectDraft(null);
-            if (docRef.current) scheduleAutosave();
+            if (
+              gesture &&
+              (('historyPushed' in gesture && gesture.historyPushed) ||
+                (gesture.kind === 'erase' && gesture.erasedAny))
+            )
+              scheduleAutosave();
           }}
           onDoubleClick={(e) => {
             if (e.target !== e.currentTarget) return;
