@@ -6,6 +6,7 @@ export interface AtlasSnapshot {
     path: string;
     lines: number;
     symbols: [string, number][];
+    imports?: [string, number][];
     description: string;
   }[];
   edges: {

@@ -19,26 +19,8 @@ import {
   type Direction,
 } from './atlas-layout';
 import { DependencyLens, type LensItem } from '../DependencyLens';
-const glyphFor = (t: Topic) =>
-  /流程|领域|step/.test(t.kind)
-    ? 'flow'
-    : t.concept
-      ? 'file'
-      : /入口|界面/.test(t.name)
-        ? 'screen'
-        : /阅读/.test(t.name)
-          ? 'book'
-          : /数据|存储/.test(t.name)
-            ? 'db'
-            : /工程|测试/.test(t.name)
-              ? 'check'
-              : /智能|开发/.test(t.name)
-                ? 'code'
-                : /知识/.test(t.name)
-                  ? 'graph'
-                  : t.parent
-                    ? 'box'
-                    : 'layers';
+import { TechnologyStrip, TopicIcon } from './TopicIcon';
+
 export function AtlasCanvas({
   layered,
   stats,
@@ -116,6 +98,7 @@ export function AtlasCanvas({
       return {
         id: peer.key,
         label: peer.name,
+        icon: <TopicIcon topic={peer} />,
         detail:
           edge.count +
           ' 处 · ' +
@@ -134,6 +117,7 @@ export function AtlasCanvas({
       <DependencyLens
         key={selected + direction}
         title={t.name}
+        icon={<TopicIcon topic={t} />}
         detail={t.summary}
         action={t.children.length ? () => enter(t) : undefined}
         actionLabel="展开图谱"
@@ -296,6 +280,9 @@ export function AtlasCanvas({
               className="atlas-lane"
               style={{ left: head.x, width }}
             >
+              <AtlasIcon
+                name={index === 0 ? 'layout' : index === 1 ? 'flow' : 'server'}
+              />
               <small>0{index + 1}</small>
               {head.text}
             </div>
@@ -330,7 +317,7 @@ export function AtlasCanvas({
                 }}
               >
                 <span className="atlas-card-head">
-                  <AtlasIcon name={glyphFor(t)} />
+                  <TopicIcon topic={t} />
                   <b>{t.name}</b>
                   <small>
                     {t.files >= 1 && !t.concept
@@ -352,7 +339,10 @@ export function AtlasCanvas({
                     : '节点'}
                   <span>{atlas.inbound.get(t.key)?.length ?? 0} 入</span>
                   <span>{atlas.outbound.get(t.key)?.length ?? 0} 出</span>
-                  {t.children.length > 0 && <span aria-hidden="true">›</span>}
+                  <span className="atlas-card-tools">
+                    <TechnologyStrip topic={t} />
+                    {t.children.length > 0 && <span aria-hidden="true">›</span>}
+                  </span>
                 </span>
               </button>
             );

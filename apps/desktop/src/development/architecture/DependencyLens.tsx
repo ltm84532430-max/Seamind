@@ -10,6 +10,7 @@ import './dependency-lens.css';
 export interface LensItem {
   id: string;
   label: string;
+  icon?: ReactNode;
   detail: string;
   inferred?: boolean;
   select: () => void;
@@ -97,7 +98,10 @@ function Lane({
                   title={item.label + ' · ' + item.detail}
                   onClick={item.select}
                 >
-                  <b>{item.label}</b>
+                  <b>
+                    {item.icon}
+                    {item.label}
+                  </b>
                   <small>{item.detail}</small>
                 </button>
                 {item.inspect && (
@@ -120,6 +124,7 @@ function Lane({
 }
 
 export function DependencyLens({
+  icon,
   title,
   detail,
   action,
@@ -131,6 +136,7 @@ export function DependencyLens({
   footer,
   picker,
 }: {
+  icon?: ReactNode;
   title: string;
   detail: string;
   action?: () => void;
@@ -148,7 +154,7 @@ export function DependencyLens({
         <Lane title={leftTitle} items={left} incoming />
         <section className="lens-center">
           <header>
-            <AtlasIcon name={picker ? 'code' : 'layers'} />
+            {icon ?? <AtlasIcon name={picker ? 'code' : 'layers'} />}
             当前焦点
           </header>
           <div className="lens-core">

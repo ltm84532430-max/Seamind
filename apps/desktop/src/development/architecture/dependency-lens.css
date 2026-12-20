@@ -81,7 +81,7 @@
   align-items: center;
   color: var(--signal);
 }
-.lens-track svg {
+.lens-track > svg {
   position: absolute;
   right: 0;
   top: 0;
@@ -90,14 +90,14 @@
   pointer-events: none;
   stroke-width: 1.4;
 }
-.outgoing .lens-track svg {
+.outgoing .lens-track > svg {
   left: 0;
   transform: scaleX(-1);
 }
 .outgoing .lens-track {
   justify-content: end;
 }
-.lens-track:is(.highlighted, :focus-within) svg {
+.lens-track:is(.highlighted, :focus-within) > svg {
   stroke-width: 2.6;
 }
 .lens-node {
@@ -124,13 +124,19 @@
   padding: 7px 11px;
   text-align: left;
   font-size: 13px;
-  color: var(--arch-blue);
+  color: var(--ink);
 }
 .lens-select :is(b, small) {
   display: block;
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;
+}
+.lens-select b > :is(svg, img) {
+  display: inline-block;
+  vertical-align: -3px;
+  margin-right: 6px;
+  color: var(--arch-muted);
 }
 .lens-select small {
   color: var(--arch-muted);

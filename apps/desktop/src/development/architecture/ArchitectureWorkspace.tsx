@@ -1,5 +1,4 @@
 import { SymbolFocus } from './DependencyLens';
-import { createPortal } from 'react-dom';
 import {
   ArchMenu,
   ArchPanel,
@@ -22,7 +21,6 @@ import {
   summarizeRuntime,
 } from '../runtime-analysis';
 import { readTrace } from '../trace-model';
-import { DevelopmentAnalysis } from '../DevelopmentAnalysis';
 import { ProjectAtlas } from './atlas/ProjectAtlas';
 import { ArchitectureGalaxy } from './ArchitectureGalaxy';
 import { ArchitectureLayeredView } from './ArchitectureLayeredView';
@@ -111,7 +109,8 @@ interface WorkspaceProps {
   onRootChange: (root: string) => void;
   runs: DevelopmentRun[];
   active?: boolean;
-  actionHost?: HTMLDivElement | null;
+  onOpenAnalysis: () => void;
+  onIndexingChange: (pending: boolean) => void;
   onChooseFolder: () => void;
   onImportReport?: () => void;
   disabled?: boolean;
@@ -122,14 +121,14 @@ function ArchitectureProject({
   onRootChange,
   runs,
   active = true,
-  actionHost,
+  onOpenAnalysis,
+  onIndexingChange,
   onChooseFolder,
   onImportReport,
   disabled,
 }: WorkspaceProps) {
   const pane = usePanelState();
   const [focusMode, setFocusMode] = useState(true);
-  const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
   const [meta, setMeta] = useState<ArchitectureMeta | null | undefined>(() =>
     root ? undefined : null,
   );
@@ -145,7 +144,7 @@ function ArchitectureProject({
   }>({ current: overview, history: [] });
   const [link, setLink] = useState<ArchitectureLink | null>(null);
   const [rightPanel, setRightPanel] = useState<
-    'node' | 'git' | 'runtime' | 'ai' | null
+    'node' | 'git' | 'runtime' | null
   >(null);
   const [graphViewMode, setGraphViewMode] = useState<
     'atlas' | 'galaxy' | 'layered' | 'flow'
@@ -362,6 +361,14 @@ function ArchitectureProject({
     showRuntime,
   ]);
 
+  // The folder picker in the shared header must respect an active index job.
+  const indexing = Boolean(job);
+  useEffect(() => {
+    if (!indexing) return;
+    onIndexingChange(true);
+    return () => onIndexingChange(false);
+  }, [indexing, onIndexingChange]);
+
   async function index() {
     if (jobId.current) return;
     const id = crypto.randomUUID();
@@ -494,15 +501,7 @@ function ArchitectureProject({
     setLink(next);
     if (next) revealNode();
   }
-  const panel =
-    rightPanel ??
-    (showRuntime
-      ? 'runtime'
-      : !root
-        ? 'ai'
-        : link || (inspected && inspected.kind !== 'project')
-          ? 'node'
-          : 'node');
+  const panel = rightPanel ?? (showRuntime ? 'runtime' : 'node');
   const showGit = panel === 'git';
   useEffect(() => {
     if (!active || showAtlas) return;
@@ -607,19 +606,19 @@ function ArchitectureProject({
     </>
   );
   const issues = (meta?.skippedCount ?? 0) + (meta?.syntaxErrors ?? 0);
-  const controls = (
+  const controls = root && (
     <div className="architecture-controls">
       <ArchMenu
-        label="项目与报告"
+        label="切换项目"
         trigger={
           <>
             <AtlasIcon name="folder" />
-            <b title={root}>{root ? projectName(root) : '选择项目'}</b>
+            <b title={root}>{projectName(root)}</b>
             <AtlasIcon name="down" />
           </>
         }
       >
-        {root && <p className="arch-path">{root}</p>}
+        <p className="arch-path">{root}</p>
         {roots.length > 0 && (
           <select
             aria-label="星图的本地项目"
@@ -627,7 +626,6 @@ function ArchitectureProject({
             disabled={Boolean(job)}
             onChange={(e) => onRootChange(e.target.value)}
           >
-            {!root && <option value="">仅查看运行记录</option>}
             {roots.map((path) => (
               <option key={path} value={path}>
                 {projectName(path)}
@@ -635,91 +633,75 @@ function ArchitectureProject({
             ))}
           </select>
         )}
-        <button disabled={disabled || Boolean(job)} onClick={onChooseFolder}>
-          选择代码目录
-        </button>
-        {onImportReport && (
-          <button disabled={disabled} onClick={onImportReport}>
-            导入报告
+      </ArchMenu>
+      <div className="arch-index">
+        {job ? (
+          <button
+            type="button"
+            onClick={() =>
+              void architectureApi
+                .cancel(job.id)
+                .catch((error: unknown) => setError(String(error)))
+            }
+          >
+            取消索引
+          </button>
+        ) : (
+          <button
+            className="arch-update"
+            type="button"
+            onClick={() => void index()}
+            title={meta ? '更新索引' : '分析项目'}
+            aria-label={meta ? '更新索引' : '分析项目'}
+          >
+            <AtlasIcon name="refresh" />
+            <span>{meta ? '更新索引' : '分析项目'}</span>
           </button>
         )}
-      </ArchMenu>
-      {root && (
-        <div className="arch-index">
-          {' '}
-          {job ? (
-            <button
-              type="button"
-              onClick={() =>
-                void architectureApi
-                  .cancel(job.id)
-                  .catch((error: unknown) => setError(String(error)))
-              }
-            >
-              取消索引
-            </button>
-          ) : (
-            <button
-              className="arch-update"
-              type="button"
-              onClick={() => void index()}
-              disabled={!root}
-            >
-              <AtlasIcon name="refresh" />
-              {meta ? '更新索引' : '分析项目'}
-            </button>
-          )}
-          {meta && (
-            <ArchMenu
-              label="索引与诊断"
-              active={issues > 0 || meta.truncated}
-              trigger={
-                <>
-                  {(issues > 0 || meta.truncated) && (
-                    <>
-                      <AtlasIcon name="alert" />
-                      {issues || '截断'}
-                    </>
-                  )}
-                  <AtlasIcon name="down" />
-                </>
-              }
-            >
-              <strong>索引与诊断</strong>
-              {meta && <Summary meta={meta} />}
-              {meta &&
-                (meta.truncated ||
-                  meta.skippedCount > 0 ||
-                  meta.syntaxErrors > 0) && (
-                  <p className="architecture-coverage dev-muted">
-                    {[
-                      meta.truncated ? '索引达到扫描或事件上限' : null,
-                      meta.skippedCount
-                        ? `${number(meta.skippedCount)} 项无法读取或解析`
-                        : null,
-                      meta.syntaxErrors
-                        ? `${number(meta.syntaxErrors)} 个文件包含语法错误`
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
+        {meta && (
+          <ArchMenu
+            label="索引与诊断"
+            active={issues > 0 || meta.truncated}
+            trigger={
+              <>
+                {(issues > 0 || meta.truncated) && (
+                  <>
+                    <AtlasIcon name="alert" />
+                    {issues || '截断'}
+                  </>
                 )}
-            </ArchMenu>
-          )}
-        </div>
-      )}
-      {showAtlas && <div ref={setToolsHost} className="arch-extra" />}
+                <AtlasIcon name="down" />
+              </>
+            }
+          >
+            <strong>索引与诊断</strong>
+            {meta && <Summary meta={meta} />}
+            {meta &&
+              (meta.truncated ||
+                meta.skippedCount > 0 ||
+                meta.syntaxErrors > 0) && (
+                <p className="architecture-coverage dev-muted">
+                  {[
+                    meta.truncated ? '索引达到扫描或事件上限' : null,
+                    meta.skippedCount
+                      ? `${number(meta.skippedCount)} 项无法读取或解析`
+                      : null,
+                    meta.syntaxErrors
+                      ? `${number(meta.syntaxErrors)} 个文件包含语法错误`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
+          </ArchMenu>
+        )}
+      </div>
     </div>
   );
   return (
     <PanelState.Provider value={pane}>
       <div className="architecture-workbench" ref={pane.workspace}>
-        {actionHost ? (
-          createPortal(controls, actionHost)
-        ) : (
-          <div className="architecture-header">{controls}</div>
-        )}
         {job && (
           <div className="architecture-job" role="status">
             <progress />
@@ -752,7 +734,8 @@ function ArchitectureProject({
             <ProjectAtlas
               views={views}
               layered={graphViewMode === 'flow'}
-              toolsHost={toolsHost}
+              controls={controls}
+              onOpenAnalysis={onOpenAnalysis}
               key={root + ':' + version}
               root={root}
               active={active && showAtlas}
@@ -1028,6 +1011,7 @@ function ArchitectureProject({
                   </select>
                 </ArchMenu>
               )}
+              {controls}
               <PanelToggle />
             </div>
             {trace && (
@@ -1209,10 +1193,10 @@ function ArchitectureProject({
                     )}
                     <ArchMenu
                       label="侧栏工具"
-                      active={showGit || panel === 'ai'}
+                      active={showGit}
                       trigger={
                         <>
-                          {showGit ? 'Git' : panel === 'ai' ? 'AI' : ''}
+                          {showGit ? 'Git' : ''}
                           <AtlasIcon name="more" />
                         </>
                       }
@@ -1225,12 +1209,7 @@ function ArchitectureProject({
                           Git 记录
                         </button>
                       )}
-                      <button
-                        aria-pressed={panel === 'ai'}
-                        onClick={() => setRightPanel('ai')}
-                      >
-                        本地 AI
-                      </button>
+                      <button onClick={onOpenAnalysis}>本地 AI</button>
                     </ArchMenu>
                   </div>
                   {panel === 'node' &&
@@ -1278,14 +1257,6 @@ function ArchitectureProject({
                         {currentRecording?.error ?? '正在读取运行证据…'}
                       </p>
                     ))}
-                  <div
-                    className="architecture-side-history"
-                    hidden={panel !== 'ai'}
-                  >
-                    <DevelopmentAnalysis
-                      active={panel === 'ai' && active && !pane.hidden}
-                    />
-                  </div>
                   <div className="architecture-side-history" hidden={!showGit}>
                     <ArchitectureGitHistory
                       root={root}

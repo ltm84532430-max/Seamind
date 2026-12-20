@@ -1,7 +1,6 @@
 import { ArchMenu } from '../ArchitectureChrome';
 import { ArchitectureGitHistory } from '../ArchitectureGitHistory';
 import { useMemo, useState } from 'react';
-import { DevelopmentAnalysis } from '../../DevelopmentAnalysis';
 import { SourceView } from '../ArchitectureInspector';
 import {
   affectedTopics,
@@ -12,13 +11,14 @@ import {
   type Connection,
 } from './atlas-model';
 import { AtlasIcon } from '../ArchitectureIcon';
+import { TechnologyDetails, TopicIcon } from './TopicIcon';
 
 const tabs = {
   about: '职责',
   edges: '关系',
   impact: '影响',
 };
-type Tab = keyof typeof tabs | 'ai' | 'git';
+type Tab = keyof typeof tabs | 'git';
 export interface AtlasFocus {
   id: string;
   edge?: Connection;
@@ -45,6 +45,7 @@ function MoreRows<T>({
 }
 
 export function AtlasDetail({
+  onOpenAnalysis,
   root,
   atlas,
   topic,
@@ -62,6 +63,7 @@ export function AtlasDetail({
   enter: (t: Topic) => void;
   location: AtlasFocus;
   onFile: (path: string) => void;
+  onOpenAnalysis: () => void;
   active: boolean;
   indexed: (path: string) => boolean;
 }) {
@@ -99,6 +101,7 @@ export function AtlasDetail({
     return (
       <div key={id} className="atlas-relation">
         <button onClick={() => select(id)} title={item(id).name}>
+          <TopicIcon topic={item(id)} />
           {item(id).name}
         </button>
         <button title="查看关系证据" onClick={() => setEvidence(edge)}>
@@ -115,9 +118,7 @@ export function AtlasDetail({
         onClick={() => select(t.key)}
         title={t.concept?.filePath ?? t.name}
       >
-        <AtlasIcon
-          name={t.kind === '流程' ? 'flow' : t.concept ? 'file' : 'box'}
-        />
+        <TopicIcon topic={t} />
         <span>
           <b>{t.name}</b>
           <small>{t.concept?.filePath ?? t.summary}</small>
@@ -134,7 +135,10 @@ export function AtlasDetail({
           {topic.parent ? item(topic.parent).name : atlas.graph.project.name} /{' '}
           {topicLabels.get(topic.kind) ?? topic.kind}
         </div>
-        <h3>{topic.name}</h3>
+        <h3>
+          <TopicIcon topic={topic} />
+          <span>{topic.name}</span>
+        </h3>
         <p>{topic.summary || '图谱没有提供该节点的职责说明。'}</p>
         <div className="atlas-measures">
           <span>
@@ -162,27 +166,25 @@ export function AtlasDetail({
         ))}
         <ArchMenu
           label="侧栏工具"
-          active={tab === 'ai' || tab === 'git'}
+          active={tab === 'git'}
           trigger={
             <>
-              {tab === 'ai' ? 'AI' : tab === 'git' ? 'Git' : ''}
+              {tab === 'git' ? 'Git' : ''}
               <AtlasIcon name="more" />
             </>
           }
         >
-          {(['git', 'ai'] as const).map((id) => (
-            <button
-              key={id}
-              aria-pressed={id === tab}
-              onClick={() => {
-                setTab(id);
-                setSource(null);
-                setEvidence(undefined);
-              }}
-            >
-              {id === 'ai' ? '本地 AI' : 'Git 记录'}
-            </button>
-          ))}
+          <button
+            aria-pressed={tab === 'git'}
+            onClick={() => {
+              setTab('git');
+              setSource(null);
+              setEvidence(undefined);
+            }}
+          >
+            Git 记录
+          </button>
+          <button onClick={onOpenAnalysis}>本地 AI</button>
         </ArchMenu>
       </div>
       {tab === 'git' && !source ? (
@@ -197,8 +199,6 @@ export function AtlasDetail({
             }}
           />
         </div>
-      ) : tab === 'ai' && !source ? (
-        <DevelopmentAnalysis active={active} />
       ) : (
         <div
           className="atlas-scroll"
@@ -286,9 +286,11 @@ export function AtlasDetail({
                   ))}
                 </>
               ) : null}
+              <TechnologyDetails topic={topic} viewSource={viewSource} />
               {topic.children.length > 0 && (
                 <details open>
                   <summary>
+                    <AtlasIcon name="down" />
                     {topic.kind === '领域'
                       ? '业务流程'
                       : topic.kind === '流程'
@@ -309,7 +311,10 @@ export function AtlasDetail({
               )}
               {first && !path && (
                 <details open>
-                  <summary>建议阅读 · {Math.min(3, entries.length)}</summary>
+                  <summary>
+                    <AtlasIcon name="down" />
+                    建议阅读 · {Math.min(3, entries.length)}
+                  </summary>
                   {entries.slice(0, 3).map((t) => (
                     <button
                       key={t.key}
@@ -322,7 +327,7 @@ export function AtlasDetail({
                         )
                       }
                     >
-                      <AtlasIcon name="file" />
+                      <TopicIcon topic={t} />
                       <span>
                         <b>{t.name}</b>
                         <small>{t.concept!.filePath}</small>
@@ -334,7 +339,10 @@ export function AtlasDetail({
               )}
               {!path && outgoing.length > 0 && (
                 <details open>
-                  <summary>主要依赖 · {Math.min(3, outgoing.length)}</summary>
+                  <summary>
+                    <AtlasIcon name="down" />
+                    主要依赖 · {Math.min(3, outgoing.length)}
+                  </summary>
                   {outgoing.slice(0, 3).map((edge) => (
                     <button
                       className="atlas-row"
@@ -344,6 +352,7 @@ export function AtlasDetail({
                         setEvidence(edge);
                       }}
                     >
+                      <TopicIcon topic={item(edge.to)} />
                       <b>{item(edge.to).name}</b>
                       <small>{edge.count} 处 ›</small>
                     </button>
@@ -452,6 +461,7 @@ export function AtlasDetail({
                       className="atlas-path"
                       onClick={() => select(id)}
                     >
+                      <TopicIcon topic={item(id)} />
                       {chain.map((k) => item(k).name).join(' → ')}
                       {chain.at(-1) !== topic.key ? ' …' : ''}
                     </button>

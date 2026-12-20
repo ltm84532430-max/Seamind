@@ -1,30 +1,20 @@
 /* Keep workbench colors tied to the active Seamind theme. */
-.dev-regular-nav {
-  display: contents;
-}
-.dev-workbench.is-architecture,
 .architecture-workbench {
-  --arch-steel: color-mix(in srgb, #8499ad 22%, var(--panel));
-  --arch-rail: color-mix(in srgb, #869cb4 12%, var(--panel));
-  --arch-paper: color-mix(in srgb, #91a3b6 5%, var(--panel));
-  --arch-line: color-mix(in srgb, #8299ab 36%, var(--line));
-  --arch-muted: color-mix(in srgb, #57718e 52%, var(--ink));
+  --arch-steel: color-mix(in srgb, #8499ad 14%, var(--panel));
+  --arch-rail: color-mix(in srgb, #869cb4 7%, var(--panel));
+  --arch-line: color-mix(in srgb, #8299ab 22%, var(--line));
+  --arch-muted: color-mix(in srgb, var(--muted) 76%, var(--ink));
   --arch-wash: color-mix(in srgb, var(--accent) 11%, var(--panel));
   --wire-in: color-mix(in srgb, #4082ce 78%, var(--ink));
   --wire-out: var(--accent);
-  --arch-blue: color-mix(in srgb, #37628c 19%, var(--ink));
-  color: var(--arch-blue);
+  color: var(--ink);
   background: var(--panel);
 }
-.dev-workbench.is-architecture :is(button, input, select) {
+.architecture-workbench :is(button, input, select) {
   border-radius: 3px;
 }
-.arch-mainbar,
-.arch-title,
-.arch-actions,
 .arch-index,
 .arch-extra,
-.arch-mainbar .dev-tabs,
 .architecture-controls,
 .arch-trigger,
 .arch-update,
@@ -37,57 +27,12 @@
   white-space: nowrap;
   min-width: 0;
 }
-.arch-mainbar,
-.architecture-header {
-  min-height: 46px;
-  padding: 0 14px;
-  gap: 16px;
-  flex: none;
-  background: var(--arch-steel);
-  border-bottom: 1px solid var(--arch-line);
-}
-.arch-title {
-  padding-right: 16px;
-  border-right: 1px solid var(--arch-line);
-  font-size: 15px;
+.architecture-controls,
+.arch-extra {
   flex: none;
 }
-.arch-title svg {
-  color: var(--accent);
-}
-.arch-mainbar .dev-tabs {
-  padding: 0;
-  gap: 0;
-  border: none;
-  overflow: auto hidden;
-  flex: 1;
-  align-self: stretch;
-  background: transparent;
-}
-.dev-workbench .arch-mainbar .dev-tabs button {
-  height: 100%;
-  padding: 0 13px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: none;
-  color: var(--arch-muted);
-  font-weight: 500;
-  flex: none;
-}
-.dev-workbench
-  .arch-mainbar
-  .dev-tabs
-  button:is([aria-current='page'], :hover) {
-  color: var(--accent);
-  background: var(--arch-paper);
-  border-bottom-color: var(--accent);
-  font-weight: 650;
-}
-.arch-actions,
-.architecture-controls {
-  margin-left: auto;
-  flex: none;
+.architecture-controls .arch-trigger b {
+  min-width: 0;
 }
 .arch-menu {
   position: relative;
@@ -101,7 +46,7 @@
   min-height: 30px;
   gap: 6px;
   background: var(--panel);
-  color: var(--arch-blue);
+  color: var(--ink);
   border: 1px solid var(--arch-line);
   padding: 4px 8px;
   white-space: nowrap;
@@ -164,7 +109,7 @@
   padding: 5px;
   overflow: auto;
   white-space: normal;
-  color: var(--arch-blue);
+  color: var(--ink);
 }
 .arch-popup.align-start {
   left: 0;
@@ -204,7 +149,7 @@
   padding: 6px 9px;
   border: 0;
   background: transparent;
-  color: var(--arch-blue);
+  color: var(--ink);
   font-size: 12px;
 }
 .dev-workbench
@@ -220,7 +165,7 @@
   gap: 8px;
   min-height: 46px;
   padding: 7px 14px;
-  background: var(--arch-paper);
+  background: var(--panel);
   border-bottom: 1px solid var(--arch-line);
   flex-wrap: nowrap;
 }
@@ -261,13 +206,13 @@
   flex: 1;
   min-width: 44px;
 }
-.architecture-tools .arch-tool-spacer {
+.arch-tool-spacer {
   margin-left: auto;
 }
 .architecture-workbench :is(.architecture-search, .atlas-search) {
   position: relative;
   min-width: 100px;
-  flex: 0 1 282px;
+  flex: 0 1 clamp(155px, 19cqw, 282px);
 }
 .dev-workbench .atlas-search input,
 .dev-workbench .architecture-search input {
@@ -358,7 +303,7 @@
   gap: 2px;
   padding: 0 10px;
   min-height: 36px;
-  background: var(--arch-paper);
+  background: var(--panel);
   border-block: 1px solid var(--arch-line);
 }
 .dev-workbench
@@ -397,20 +342,27 @@
 .arch-inspector .architecture-side-history {
   min-width: 0;
 }
+@container development (max-width:1210px) {
+  .arch-trigger b {
+    max-width: 88px;
+  }
+  .arch-index {
+    padding-left: 6px;
+  }
+  .architecture-view-switch {
+    padding-right: 6px;
+  }
+  .arch-update span {
+    display: none;
+  }
+}
 @container development (max-width:1050px) {
-  .arch-mainbar,
   .architecture-workbench :is(.architecture-tools, .atlas-nav) {
     padding-inline: 8px;
     gap: 5px;
   }
-  .arch-mainbar .arch-title {
+  .architecture-controls .arch-trigger b {
     display: none;
-  }
-  .dev-workbench .arch-mainbar .dev-tabs button {
-    padding-inline: 8px;
-  }
-  .arch-trigger b {
-    max-width: 90px;
   }
   .dev-workbench .architecture-view-switch button {
     padding-inline: 7px;
@@ -428,19 +380,18 @@
     max-width: min(490px, 77%);
   }
 }
-@container development (max-width:720px) {
-  .arch-mainbar {
-    flex-wrap: wrap;
-    gap: 2px;
-    padding-block: 3px;
-  }
-  .arch-mainbar .dev-tabs {
-    flex: 0 0 100%;
-    height: 32px;
-  }
+@container development (max-width:920px) {
   .architecture-workbench :is(.architecture-tools, .atlas-nav) {
     flex-wrap: wrap;
   }
+  .arch-index {
+    padding-left: 3px;
+  }
+  .architecture-controls {
+    gap: 3px;
+  }
+}
+@container development (max-width:720px) {
   .architecture-workbench :is(.architecture-search, .atlas-search) {
     flex: 1;
     min-width: 135px;
@@ -451,18 +402,8 @@
   .architecture-workbench :is(.architecture-breadcrumb, .atlas-nav nav) {
     flex: 1 0 34%;
   }
-  .arch-index {
-    padding-left: 4px;
-  }
-  .architecture-controls {
-    gap: 2px;
-  }
   .arch-popup {
     max-width: min(240px, 55vw);
-  }
-  .architecture-controls > .arch-menu > .arch-popup {
-    right: auto;
-    left: 0;
   }
   .atlas-hits {
     right: auto;
@@ -524,10 +465,6 @@
   border-color: var(--arch-line);
 }
 @container development (max-width:540px) {
-  .arch-title,
-  .arch-mainbar .arch-trigger b {
-    display: none;
-  }
   .architecture-workbench :is(.architecture-tools, .atlas-nav) {
     gap: 4px;
   }
@@ -558,7 +495,7 @@
   inset-inline: auto 0;
 }
 .arch-extra .arch-progress {
-  max-width: 140px;
+  max-width: min(140px, 11cqw);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -595,12 +532,12 @@
   flex-wrap: wrap;
 }
 .dev-workbench :is(.arch-start, .atlas-empty) h3 {
-  color: var(--arch-blue);
+  color: var(--ink);
   font-size: 16px;
 }
 .architecture-body > .dev-empty.dev-centered {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--arch-paper);
+  background: var(--panel);
 }

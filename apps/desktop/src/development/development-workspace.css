@@ -10,10 +10,18 @@
   color: var(--ink);
   font-size: 12px;
 }
+.dev-workbench-content {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
 .dev-local-drawer {
   position: absolute;
-  z-index: 4;
-  inset: 90px 0 0 auto;
+  z-index: 10;
+  inset: 0 0 0 auto;
   display: flex;
   width: min(440px, 100%);
   border-inline-start: 1px solid var(--line);
@@ -43,10 +51,8 @@
   white-space: pre-wrap;
 }
 
-.dev-header,
 .dev-panel-heading,
 .dev-toolbar,
-.dev-header-actions,
 .dev-category-heading,
 .dev-field-row {
   display: flex;
@@ -55,29 +61,16 @@
   gap: 8px;
 }
 
-.dev-header,
 .dev-panel-heading,
 .dev-category-heading {
   justify-content: space-between;
 }
-
-.dev-header {
-  flex: 0 0 auto;
-  padding: 13px 18px;
-  border-bottom: 1px solid var(--line);
-}
-
-.dev-workbench h1,
 .dev-workbench h2,
 .dev-workbench h3,
 .dev-workbench p {
   margin: 0;
 }
 
-.dev-workbench h1 {
-  font-size: 17px;
-  font-weight: 680;
-}
 .dev-workbench h2 {
   font-size: 14px;
   font-weight: 670;
@@ -86,7 +79,6 @@
   font-size: 13px;
   font-weight: 650;
 }
-.dev-header p,
 .dev-panel-heading p {
   margin-top: 3px;
   color: var(--muted);
@@ -137,14 +129,27 @@
   color: var(--accent);
 }
 
+.dev-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+  min-height: 36px;
+  padding-inline: 12px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* Only the tabs scroll. Keep the add menu clear of the scroll container. */
 .dev-tabs {
   display: flex;
-  min-height: 36px;
-  flex: 0 0 auto;
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
   align-items: stretch;
   gap: 10px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  white-space: nowrap;
 }
 
 .dev-tabs button {
@@ -166,10 +171,65 @@
   font: 10px var(--mono, monospace);
 }
 .dev-recording {
-  align-self: center;
-  margin-inline-start: auto;
+  min-width: 0;
+  max-width: min(30cqw, 360px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--accent);
   font-size: 11px;
+}
+.dev-topbar .dev-stop-recording {
+  min-height: 24px;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+.dev-quick-actions {
+  --arch-line: var(--line);
+  --arch-wash: color-mix(in srgb, var(--accent) 9%, var(--panel));
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.dev-quick-actions :is(.dev-analysis-toggle, .arch-trigger) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 7px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.dev-quick-actions .arch-trigger {
+  width: 28px;
+  padding: 0;
+  color: var(--ink);
+}
+.dev-quick-actions .arch-trigger svg {
+  width: 18px;
+  height: 18px;
+}
+.dev-quick-actions
+  :is(.dev-analysis-toggle, .arch-trigger):is(:hover, [aria-expanded='true']) {
+  background: var(--arch-wash);
+  color: var(--accent);
+}
+.dev-quick-actions .arch-popup {
+  min-width: 166px;
+  top: calc(100% + 4px);
+}
+.dev-quick-actions .arch-popup button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+}
+.dev-quick-actions .arch-popup svg {
+  flex: none;
 }
 
 .dev-body {
@@ -392,40 +452,8 @@
   padding: 8px;
   overflow-wrap: anywhere;
 }
-.dev-profile-phases {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.dev-profile-phases > div {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 5px 8px;
-  border: 1px solid var(--line);
-}
-.dev-profile-phases span {
-  color: var(--muted);
-  font-size: 11px;
-}
-.dev-profile-phases strong {
-  font-variant-numeric: tabular-nums;
-}
 .dev-profile-cell .dev-code {
   max-height: 320px;
-}
-.dev-notebook-timeline {
-  position: relative;
-  min-width: 90px;
-  height: 6px;
-  overflow: hidden;
-  background: var(--line);
-}
-.dev-notebook-timeline > span {
-  position: absolute;
-  min-width: 1px;
-  height: 100%;
-  background: var(--accent);
 }
 
 .dev-code {
@@ -470,7 +498,7 @@
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.dev-workbench > .dev-message {
+.dev-workbench-content > .dev-message {
   margin: 6px 10px 0;
 }
 .dev-negative {
@@ -706,6 +734,23 @@
 }
 
 @container development (max-width: 620px) {
+  .dev-topbar {
+    gap: 4px;
+    padding-inline: 5px;
+  }
+  .dev-tabs {
+    gap: 2px;
+  }
+  .dev-tabs button {
+    padding-inline: 6px;
+  }
+  .dev-quick-actions .dev-analysis-toggle {
+    width: 28px;
+    padding: 0;
+  }
+  .dev-analysis-toggle span {
+    display: none;
+  }
   .dev-code-body {
     grid-template-columns: minmax(125px, 33%) minmax(0, 1fr);
     grid-template-rows: minmax(155px, 43%) minmax(0, 1fr);
@@ -722,12 +767,5 @@
   }
   .dev-metrics > div:nth-child(-n + 2) {
     border-bottom: 1px solid var(--line);
-  }
-  .dev-header {
-    padding: 8px;
-  }
-  .dev-header-actions {
-    flex-wrap: wrap;
-    justify-content: end;
   }
 }

@@ -12,6 +12,7 @@ import {
 } from './NotebookRunPanel';
 import { notebookError } from '../terminal/codelab-performance';
 import { CodePreview } from './CodePreview';
+import { DevelopmentFileIcon } from './DevelopmentFileIcon';
 
 export const TRACE_TOOL_LABEL: Record<DevelopmentRun['tool'], string> = {
   viztracer: 'VizTracer',
@@ -229,7 +230,15 @@ export function TraceRunPanel({
     <main className="dev-main">
       <div className="dev-panel-heading">
         <div>
-          <h2>{run.title}</h2>
+          <h2 title={run.title}>
+            {run.tool === 'notebook' && (
+              <DevelopmentFileIcon
+                name="notebook.ipynb"
+                className="dev-profile-icon"
+              />
+            )}
+            {run.title}
+          </h2>
           <p>
             {TRACE_TOOL_LABEL[run.tool]}
             {run.toolVersion ? ` ${run.toolVersion}` : ''} ·{' '}

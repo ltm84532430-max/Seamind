@@ -7,6 +7,11 @@ import {
   type Layer,
 } from './graph';
 import { localGraph } from './local-graph';
+import {
+  groupTechnologies,
+  nodeTechnologies,
+  type TechnologyUse,
+} from './technologies';
 
 export interface Topic {
   key: string;
@@ -17,6 +22,7 @@ export interface Topic {
   children: string[];
   members: string[];
   files: number;
+  technologies: TechnologyUse[];
   concept?: Concept;
   search: string;
 }
@@ -105,12 +111,16 @@ function domainLayers(doc: GraphInput): Layer[] {
     });
 }
 
-export function buildAtlas(input: GraphInput): Atlas {
+export function buildAtlas(
+  input: GraphInput,
+  detect: (node: Concept) => TechnologyUse[] = nodeTechnologies,
+): Atlas {
   const { nodes, edges } = input.graph;
   const topics = new Map<string, Topic>(),
     roots: string[] = [];
   const owners = new Map<string, string[]>();
   const byId = new Map(nodes.map((n) => [n.id, n]));
+  const technologyByNode = new Map(nodes.map((n) => [n.id, detect(n)]));
   const layers =
     input.source === 'domain'
       ? domainLayers(input)
@@ -162,6 +172,7 @@ export function buildAtlas(input: GraphInput): Atlas {
       if (!owners.has(id)) owners.set(id, []);
       owners.get(id)!.push(key);
     }
+    const technologies = groupTechnologies(members, technologyByNode);
     const topic: Topic = {
       key,
       name,
@@ -171,6 +182,7 @@ export function buildAtlas(input: GraphInput): Atlas {
       children: [],
       members,
       files: paths.size,
+      technologies,
       concept,
       search: [
         name,
@@ -180,6 +192,7 @@ export function buildAtlas(input: GraphInput): Atlas {
         ...(concept?.domainMeta?.businessRules ?? []),
         ...(concept?.domainMeta?.entities ?? []),
         ...(concept?.tags ?? []),
+        ...technologies.map((t) => t.name),
         ...(concept?.symbols?.map((s) => s[0]) ?? []),
       ]
         .filter(Boolean)
@@ -333,7 +346,16 @@ export function buildProject(snapshot: AtlasSnapshot, name: string) {
       warnings.push(origin + ' · ' + String(e).slice(0, 150));
     }
   }
-  if (snapshot.files.length) maps.push(buildAtlas(localGraph(snapshot, name)));
+  if (snapshot.files.length) {
+    const imports = new Map(
+      snapshot.files.map((file) => [file.path, file.imports]),
+    );
+    maps.push(
+      buildAtlas(localGraph(snapshot, name), (node) =>
+        nodeTechnologies(node, imports.get(node.filePath!) ?? []),
+      ),
+    );
+  }
   return { maps, warnings };
 }
 

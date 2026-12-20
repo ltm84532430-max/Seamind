@@ -19,6 +19,8 @@ struct AtlasFile {
     lines: usize,
     symbols: Vec<(String, usize)>,
     description: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    imports: Vec<(String, usize)>,
 }
 
 #[derive(Serialize)]
@@ -99,6 +101,34 @@ fn description(root: &Path, path: &str) -> Option<String> {
     Some(value.chars().take(240).collect())
 }
 
+// Keep package roots only. Relative paths and URLs are not package names.
+// An unresolved import never becomes a graph edge here.
+fn import_root<'a>(path: &str, label: &'a str) -> Option<&'a str> {
+    let root = if path.ends_with(".rs") {
+        label.trim_start_matches("::").split("::").next()?
+    } else if path.ends_with(".py") || path.ends_with(".pyi") {
+        label.split('.').next()?
+    } else if let Some(scoped) = label.strip_prefix('@') {
+        let (scope, rest) = scoped.split_once('/')?;
+        let package = rest.split('/').next()?;
+        &label[..scope.len() + package.len() + 2]
+    } else if label.starts_with("node:") {
+        return Some(if label == "node:sqlite" { label } else { "node:" });
+    } else {
+        label.split('/').next()?
+    };
+    if root.is_empty()
+        || root.len() > 80
+        || matches!(root, "crate" | "super" | "self" | "std")
+        || !root
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_@/".contains(&c))
+    {
+        return None;
+    }
+    Some(root)
+}
+
 fn read_index(root: &Path, db: &Connection, out: &mut ProjectAtlas) -> rusqlite::Result<()> {
     let mut ids = HashMap::new();
     let mut hashes = Vec::new();
@@ -116,7 +146,31 @@ fn read_index(root: &Path, db: &Connection, out: &mut ProjectAtlas) -> rusqlite:
             path,
             lines: row.get(1)?,
             symbols: vec![],
+            imports: vec![],
         });
+    }
+
+    let mut statement = db.prepare(
+        "SELECT path,label,line FROM edges WHERE kind='import' AND target IS NULL
+         AND length(label) BETWEEN 1 AND 512 AND substr(label,1,1) NOT IN ('.','/')",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let path: String = row.get(0)?;
+        let Some(&idx) = ids.get(&path) else {
+            continue;
+        };
+        let imports = &mut out.files[idx].imports;
+        if imports.len() >= 64 {
+            continue;
+        }
+        let label: String = row.get(1)?;
+        let Some(package) = import_root(&path, &label) else {
+            continue;
+        };
+        if !imports.iter().any(|(p, _)| p == package) {
+            imports.push((package.to_owned(), row.get(2)?));
+        }
     }
 
     let mut rust_symbols: HashMap<String, Vec<(usize, usize)>> = HashMap::new();

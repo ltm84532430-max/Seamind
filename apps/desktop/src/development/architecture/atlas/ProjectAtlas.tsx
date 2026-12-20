@@ -1,4 +1,3 @@
-import { createPortal } from 'react-dom';
 import {
   ArchMenu,
   PanelState,
@@ -31,6 +30,7 @@ import {
 } from './atlas-model';
 import { AtlasCanvas } from './AtlasCanvas';
 import { AtlasIcon } from '../ArchitectureIcon';
+import { TopicIcon } from './TopicIcon';
 import { AtlasDetail, type AtlasFocus } from './AtlasDetail';
 import {
   applyExplanations,
@@ -44,7 +44,8 @@ import './atlas.css';
 interface AtlasProps {
   views: ReactNode;
   layered: boolean;
-  toolsHost: HTMLDivElement | null;
+  controls: ReactNode;
+  onOpenAnalysis: () => void;
   root: string;
   active: boolean;
   meta: ArchitectureMeta | null | undefined;
@@ -136,6 +137,8 @@ function useAtlasSearch(
 
 function Explorer({
   views,
+  actions,
+  onOpenAnalysis,
   layered,
   stats,
   root,
@@ -143,9 +146,9 @@ function Explorer({
   atlas,
   base,
   onFile,
-}: { atlas: Atlas; base?: Atlas; stats: ReactNode } & Pick<
+}: { atlas: Atlas; base?: Atlas; stats: ReactNode; actions: ReactNode } & Pick<
   AtlasProps,
-  'root' | 'active' | 'onFile' | 'views' | 'layered'
+  'root' | 'active' | 'onFile' | 'views' | 'layered' | 'onOpenAnalysis'
 >) {
   const pane = useContext(PanelState);
   const [direction, setDirection] = useState<Direction>('both');
@@ -369,7 +372,7 @@ function Explorer({
           <AtlasIcon name="search" />
           <input
             type="search"
-            placeholder="搜索板块、职责、文件或符号"
+            placeholder="搜索板块、技术、文件或符号"
             aria-label="搜索架构"
             value={query}
             autoComplete="off"
@@ -417,6 +420,11 @@ function Explorer({
                   key={t.key}
                   onClick={() => visit(t.target)}
                 >
+                  {'source' in t.target ? (
+                    <AtlasIcon name="fn" />
+                  ) : (
+                    <TopicIcon topic={atlas.topics.get(t.target.id)!} />
+                  )}
                   <b>{t.title}</b>
                   <small>{t.subtitle}</small>
                 </button>
@@ -462,6 +470,7 @@ function Explorer({
             {step === null ? '架构导读' : pane.hidden ? '继续导读' : '退出导读'}
           </button>
         )}
+        {actions}
         <PanelToggle />
       </div>
       <div className="atlas-body">
@@ -517,6 +526,7 @@ function Explorer({
               </section>
             )}
             <AtlasDetail
+              onOpenAnalysis={onOpenAnalysis}
               key={
                 selected.key +
                 ':' +
@@ -752,79 +762,82 @@ export function ProjectAtlas(props: AtlasProps) {
 
   const actions = (
     <>
-      {progress && (
-        <button
-          className="arch-progress"
-          title={progress + ' · 取消'}
-          onClick={() => task.current?.abort()}
-        >
-          {progress} · 取消
-        </button>
-      )}
-      <ArchMenu label="图谱操作" trigger={<AtlasIcon name="more" />}>
-        {maps.length > 1 ? (
-          <select
-            value={index}
-            aria-label="切换图谱来源"
-            onChange={(e) => setIndex(Number(e.target.value))}
+      {props.controls}
+      <div className="arch-extra">
+        {progress && (
+          <button
+            className="arch-progress"
+            title={progress + ' · 取消'}
+            onClick={() => task.current?.abort()}
           >
-            {maps.map((m, i) => (
-              <option key={i} value={i}>
-                {title[m.source]} · {m.origin}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <strong>{atlas ? title[atlas.source] : '项目架构'}</strong>
+            {progress} · 取消
+          </button>
         )}
+        <ArchMenu label="图谱操作" trigger={<AtlasIcon name="more" />}>
+          {maps.length > 1 ? (
+            <select
+              value={index}
+              aria-label="切换图谱来源"
+              onChange={(e) => setIndex(Number(e.target.value))}
+            >
+              {maps.map((m, i) => (
+                <option key={i} value={i}>
+                  {title[m.source]} · {m.origin}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <strong>{atlas ? title[atlas.source] : '项目架构'}</strong>
+          )}
 
-        {atlas && (
-          <p className="arch-path">
-            {atlas.source === 'index'
-              ? '按目录、入口与索引关系归纳'
-              : atlas.source === 'model'
-                ? '本机模型归纳，关系来自当前索引'
-                : '外部图谱，请对照当前源码'}
-          </p>
-        )}
-        {base && local && !progress && (
+          {atlas && (
+            <p className="arch-path">
+              {atlas.source === 'index'
+                ? '按目录、入口与索引关系归纳'
+                : atlas.source === 'model'
+                  ? '本机模型归纳，关系来自当前索引'
+                  : '外部图谱，请对照当前源码'}
+            </p>
+          )}
+          {base && local && !progress && (
+            <button
+              disabled={busy || pending}
+              onClick={() => void analyze()}
+              title="用本机模型归纳职责，依赖关系来自当前索引"
+            >
+              AI 梳理架构
+            </button>
+          )}
           <button
-            disabled={busy || pending}
-            onClick={() => void analyze()}
-            title="用本机模型归纳职责，依赖关系来自当前索引"
+            disabled={pending || !!progress}
+            onClick={() => input.current?.click()}
+            title="打开 Understand-Anything 的 knowledge-graph.json 或 domain-graph.json"
           >
-            AI 梳理架构
+            {pending ? '正在导入…' : '导入图谱'}
           </button>
-        )}
-        <button
-          disabled={pending || !!progress}
-          onClick={() => input.current?.click()}
-          title="打开 Understand-Anything 的 knowledge-graph.json 或 domain-graph.json"
-        >
-          {pending ? '正在导入…' : '导入图谱'}
-        </button>
-        {atlas && (
+          {atlas && (
+            <button
+              onClick={() => exportGraph(atlas, meta)}
+              title="下载当前图谱的 Understand-Anything 兼容 JSON"
+            >
+              导出 JSON
+            </button>
+          )}
           <button
-            onClick={() => exportGraph(atlas, meta)}
-            title="下载当前图谱的 Understand-Anything 兼容 JSON"
+            disabled={!!progress || pending}
+            onClick={() => {
+              setGenerated(undefined);
+              setResult(undefined);
+              setIndex(0);
+              setReload((x) => x + 1);
+            }}
+            title="重新读取本地索引与 .ua 图谱"
+            aria-label="刷新架构总览"
           >
-            导出 JSON
+            重新读取图谱
           </button>
-        )}
-        <button
-          disabled={!!progress || pending}
-          onClick={() => {
-            setGenerated(undefined);
-            setResult(undefined);
-            setIndex(0);
-            setReload((x) => x + 1);
-          }}
-          title="重新读取本地索引与 .ua 图谱"
-          aria-label="刷新架构总览"
-        >
-          重新读取图谱
-        </button>
-      </ArchMenu>
+        </ArchMenu>
+      </div>
     </>
   );
   return (
@@ -842,8 +855,13 @@ export function ProjectAtlas(props: AtlasProps) {
         }}
       />
 
-      {props.toolsHost && createPortal(actions, props.toolsHost)}
-      {!atlas && <div className="atlas-nav">{props.views}</div>}
+      {!atlas && (
+        <div className="atlas-nav">
+          {props.views}
+          <div className="arch-tool-spacer" />
+          {actions}
+        </div>
+      )}
       {error && (
         <div className="architecture-message dev-negative" role="alert">
           {error.replace(/^Error: /, '')}
@@ -855,6 +873,7 @@ export function ProjectAtlas(props: AtlasProps) {
       )}
       {atlas ? (
         <Explorer
+          actions={actions}
           key={
             mapVersion +
             ':' +

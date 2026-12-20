@@ -1,4 +1,3 @@
-import { AtlasIcon } from './architecture/ArchitectureIcon';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useWorkspaceStore } from '../stores/use-workspace-store';
@@ -25,6 +24,8 @@ import type {
 import { CodePreview } from './CodePreview';
 import { DevelopmentFileIcon } from './DevelopmentFileIcon';
 import { NotebookReference } from './NotebookReference';
+import { ArchMenu } from './architecture/ArchitectureChrome';
+import { AtlasIcon } from './architecture/ArchitectureIcon';
 import { ArchitectureWorkspace } from './architecture/ArchitectureWorkspace';
 import {
   NetTraceWorkspace,
@@ -350,6 +351,7 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
   const openEditor = useWorkspaceStore((state) => state.setActiveWorkspace);
   const [section, setSection] = useState<Section>('code');
   const [showAnalysis, setShowAnalysis] = useState(false);
+  const [indexing, setIndexing] = useState(false);
   const [architectureOpened, setArchitectureOpened] = useState(false);
   const [architectureRoot, setArchitectureRoot] = useState('');
   const [nettraceOpened, setNettraceOpened] = useState(false);
@@ -748,48 +750,14 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
     }
   }
 
-  const [architectureBar, setArchitectureBar] = useState<HTMLDivElement | null>(
-    null,
-  );
-  const inArchitecture = section === 'architecture';
+  const folderDisabled = busy || (section === 'architecture' && indexing);
+  const openProject = () =>
+    void action(() => chooseFolder(section === 'architecture'));
+  const openReport = () => void action(importReport);
+
   return (
-    <div
-      className={'dev-workbench' + (inArchitecture ? ' is-architecture' : '')}
-    >
-      {!inArchitecture && (
-        <header className="dev-header">
-          <div>
-            <h1>开发工作台</h1>
-            <p>代码参考、项目架构、运行追踪与网络路径诊断</p>
-          </div>
-          <div className="dev-header-actions">
-            <button
-              type="button"
-              aria-pressed={showAnalysis}
-              onClick={() => setShowAnalysis((value) => !value)}
-            >
-              本地 AI
-            </button>
-            <button onClick={() => void action(importReport)} disabled={busy}>
-              导入报告
-            </button>
-            <button
-              className="dev-accent"
-              onClick={() => void action(chooseFolder)}
-              disabled={busy}
-            >
-              选择代码目录
-            </button>
-          </div>
-        </header>
-      )}
-      <div className={inArchitecture ? 'arch-mainbar' : 'dev-regular-nav'}>
-        {inArchitecture && (
-          <strong className="arch-title">
-            <AtlasIcon name="screen" />
-            开发
-          </strong>
-        )}
+    <div className="dev-workbench">
+      <header className="dev-topbar" aria-label="开发工作台">
         <nav className="dev-tabs" aria-label="开发视图">
           {(
             [
@@ -827,474 +795,526 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
               ) : null}
             </button>
           ))}
-          {recording && (
-            <span className="dev-recording" role="status">
-              {notebookProgress || '正在录制'}
-            </span>
-          )}
-          {recording &&
-            (notebookProgress.startsWith('已录制') ||
-              notebookProgress.startsWith('正在运行第')) && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (getCodeLabLiveBridge()?.stopNotebookProfile?.())
-                    setNotebookProgress('正在停止录制…');
-                }}
-                title="取消当前可取消的查询，或在当前单元格完成后停止"
-              >
-                停止录制
-              </button>
-            )}
         </nav>
-        {inArchitecture && (
-          <div ref={setArchitectureBar} className="arch-actions" />
-        )}
-      </div>
-      {(message || error) && (
-        <div
-          role={error ? 'alert' : 'status'}
-          className={`dev-message${error ? ' dev-negative' : ''}`}
-        >
-          {error || message}
-          <button
-            onClick={() => {
-              setError('');
-              setMessage('');
-            }}
-            aria-label="关闭消息"
+        {recording && (
+          <span
+            className="dev-recording"
+            role="status"
+            title={notebookProgress || '正在录制'}
           >
-            ×
-          </button>
-        </div>
-      )}
-      {unsavedReport && !recording && (
-        <div className="dev-message">
-          <span>录制已完成，等待写入本地运行记录。</span>
+            {notebookProgress || '正在录制'}
+          </span>
+        )}
+        {recording &&
+          (notebookProgress.startsWith('已录制') ||
+            notebookProgress.startsWith('正在运行第')) && (
+            <button
+              type="button"
+              className="dev-stop-recording"
+              onClick={() => {
+                if (getCodeLabLiveBridge()?.stopNotebookProfile?.())
+                  setNotebookProgress('正在停止录制…');
+              }}
+              title="取消当前可取消的查询，或在当前单元格完成后停止"
+            >
+              停止录制
+            </button>
+          )}
+        <div className="dev-quick-actions">
           <button
             type="button"
-            disabled={busy}
-            onClick={() =>
-              void action(() => saveNotebookRecording(unsavedReport))
-            }
+            className="dev-analysis-toggle"
+            aria-label="本地 AI"
+            title="本地 AI"
+            aria-expanded={showAnalysis}
+            onClick={() => setShowAnalysis((value) => !value)}
           >
-            重试保存
+            <AtlasIcon name="sparkles" />
+            <span>本地 AI</span>
           </button>
-        </div>
-      )}
-
-      {architectureOpened && (
-        <section
-          className="dev-body architecture-stage"
-          hidden={section !== 'architecture'}
-          aria-label="项目架构"
-        >
-          <ArchitectureWorkspace
-            actionHost={architectureBar}
-            onImportReport={() => void action(importReport)}
-            disabled={busy}
-            active={active && section === 'architecture'}
-            root={architectureRoot || projectRoot}
-            roots={roots}
-            onRootChange={setArchitectureRoot}
-            runs={runs}
-            onChooseFolder={() => void action(() => chooseFolder(true))}
-          />
-        </section>
-      )}
-
-      {nettraceOpened && (
-        <section
-          className="dev-body nettrace-stage"
-          hidden={section !== 'nettrace'}
-          aria-label="网络路径追踪与诊断"
-        >
-          <NetTraceWorkspace
-            active={active && section === 'nettrace'}
-            onContextChange={setNettraceSummary}
-          />
-        </section>
-      )}
-
-      {section === 'code' && (
-        <div className="dev-body dev-code-body">
-          <aside className="dev-sidebar" aria-label="代码来源">
-            <div className="dev-section-title">代码来源</div>
+          <ArchMenu
+            label="添加项目或导入报告"
+            trigger={<AtlasIcon name="plus" />}
+          >
             <button
-              className={`dev-side-row${view.kind === 'editor' ? ' is-current' : ''}`}
-              onClick={() => selectView({ kind: 'editor' })}
+              type="button"
+              onClick={openProject}
+              disabled={folderDisabled}
             >
-              <DevelopmentFileIcon name="notebook.ipynb" />
-              <span className="dev-entry-label">编辑器实验本</span>
+              <AtlasIcon name="folder" /> 选择代码目录
             </button>
-            <div className="dev-subhead">本地项目</div>
-            {roots.map((root) => (
-              <button
-                key={root}
-                className={`dev-side-row${view.kind === 'project' && view.root === root ? ' is-current' : ''}`}
-                title={root}
-                onClick={() => selectView({ kind: 'project', root })}
-              >
-                <DevelopmentFileIcon name={baseName(root)} kind="project" />
-                <span className="dev-entry-label">{baseName(root)}</span>
-              </button>
-            ))}
-            {!roots.length && <p className="dev-muted">尚未添加本地目录</p>}
-            <div className="dev-category-heading">
-              <span className="dev-subhead">参考分类</span>
-              <button
-                title="参考文件夹路径"
-                aria-label="复制参考文件夹路径"
-                disabled={!referenceRoot}
-                onClick={() =>
-                  void action(async () => {
-                    await navigator.clipboard.writeText(referenceRoot);
-                    setMessage('已复制参考文件夹路径。');
-                  })
-                }
-              >
-                复制路径
-              </button>
-            </div>
-            {categories.map((item) => (
-              <button
-                key={item.path}
-                className={`dev-side-row${view.kind === 'reference' && view.category === item.name ? ' is-current' : ''}`}
-                onClick={() =>
-                  selectView({ kind: 'reference', category: item.name })
-                }
-              >
-                <DevelopmentFileIcon name={item.name} kind="folder" />
-                <span className="dev-entry-label">{item.name}</span>
-              </button>
-            ))}
-            {categoryResult?.error && (
-              <p className="dev-negative">{categoryResult.error}</p>
-            )}
-            <form
-              className="dev-category-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void action(async () => {
-                  const name = newCategory.trim();
-                  await developmentApi.createCategory(name);
-                  setNewCategory('');
-                  setCategory(name);
-                  setRevision((n) => n + 1);
-                });
+            <button type="button" onClick={openReport} disabled={busy}>
+              <AtlasIcon name="import" /> 导入报告
+            </button>
+          </ArchMenu>
+        </div>
+      </header>
+      <div className="dev-workbench-content">
+        {(message || error) && (
+          <div
+            role={error ? 'alert' : 'status'}
+            className={`dev-message${error ? ' dev-negative' : ''}`}
+          >
+            {error || message}
+            <button
+              onClick={() => {
+                setError('');
+                setMessage('');
               }}
+              aria-label="关闭消息"
             >
-              <input
-                placeholder="新分类名称"
-                aria-label="新分类名称"
-                value={newCategory}
-                onChange={(event) => setNewCategory(event.target.value)}
-              />
-              <button type="submit" disabled={!newCategory.trim() || busy}>
-                新建
-              </button>
-            </form>
-          </aside>
+              ×
+            </button>
+          </div>
+        )}
+        {unsavedReport && !recording && (
+          <div className="dev-message">
+            <span>录制已完成，等待写入本地运行记录。</span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void action(() => saveNotebookRecording(unsavedReport))
+              }
+            >
+              重试保存
+            </button>
+          </div>
+        )}
 
-          <div className="dev-file-panel">
-            <div className="dev-panel-heading">
-              <div>
-                <h2>
-                  {view.kind === 'editor'
-                    ? '编辑器实验本'
-                    : view.kind === 'project'
-                      ? baseName(view.root)
-                      : view.category}
-                </h2>
-                <p title={directoryRoot}>
-                  {view.kind === 'editor'
-                    ? '当前和已保存的实验本'
-                    : directoryPath || directoryRoot}
-                </p>
-              </div>
-              <div className="dev-field-row">
-                {view.kind === 'project' && (
-                  <button
-                    type="button"
-                    onClick={() => showArchitecture(view.root)}
-                  >
-                    星图
-                  </button>
-                )}
+        {architectureOpened && (
+          <section
+            className="dev-body architecture-stage"
+            hidden={section !== 'architecture'}
+            aria-label="项目架构"
+          >
+            <ArchitectureWorkspace
+              onIndexingChange={setIndexing}
+              onOpenAnalysis={() => setShowAnalysis(true)}
+              onImportReport={openReport}
+              disabled={busy}
+              active={active && section === 'architecture'}
+              root={architectureRoot || projectRoot}
+              roots={roots}
+              onRootChange={setArchitectureRoot}
+              runs={runs}
+              onChooseFolder={openProject}
+            />
+          </section>
+        )}
+
+        {nettraceOpened && (
+          <section
+            className="dev-body nettrace-stage"
+            hidden={section !== 'nettrace'}
+            aria-label="网络路径追踪与诊断"
+          >
+            <NetTraceWorkspace
+              active={active && section === 'nettrace'}
+              onContextChange={setNettraceSummary}
+            />
+          </section>
+        )}
+
+        {section === 'code' && (
+          <div className="dev-body dev-code-body">
+            <aside className="dev-sidebar" aria-label="代码来源">
+              <div className="dev-section-title">代码来源</div>
+              <button
+                className={`dev-side-row${view.kind === 'editor' ? ' is-current' : ''}`}
+                onClick={() => selectView({ kind: 'editor' })}
+              >
+                <DevelopmentFileIcon name="notebook.ipynb" />
+                <span className="dev-entry-label">编辑器实验本</span>
+              </button>
+              <div className="dev-subhead">本地项目</div>
+              {roots.map((root) => (
                 <button
-                  aria-label="刷新代码列表"
-                  onClick={() => setRevision((n) => n + 1)}
+                  key={root}
+                  className={`dev-side-row${view.kind === 'project' && view.root === root ? ' is-current' : ''}`}
+                  title={root}
+                  onClick={() => selectView({ kind: 'project', root })}
                 >
-                  刷新
+                  <DevelopmentFileIcon name={baseName(root)} kind="project" />
+                  <span className="dev-entry-label">{baseName(root)}</span>
+                </button>
+              ))}
+              {!roots.length && (
+                <button
+                  className="dev-side-row"
+                  type="button"
+                  disabled={folderDisabled}
+                  onClick={openProject}
+                >
+                  <AtlasIcon name="folder" /> 选择代码目录
+                </button>
+              )}
+              <div className="dev-category-heading">
+                <span className="dev-subhead">参考分类</span>
+                <button
+                  title="参考文件夹路径"
+                  aria-label="复制参考文件夹路径"
+                  disabled={!referenceRoot}
+                  onClick={() =>
+                    void action(async () => {
+                      await navigator.clipboard.writeText(referenceRoot);
+                      setMessage('已复制参考文件夹路径。');
+                    })
+                  }
+                >
+                  复制路径
                 </button>
               </div>
-            </div>
-            {directory && (
-              <button
-                className="dev-parent"
-                onClick={() => {
-                  setDirectory(directory.split('/').slice(0, -1).join('/'));
-                  setSelected(undefined);
-                  setRecordOpen(false);
-                  setFilter('');
+              {categories.map((item) => (
+                <button
+                  key={item.path}
+                  className={`dev-side-row${view.kind === 'reference' && view.category === item.name ? ' is-current' : ''}`}
+                  onClick={() =>
+                    selectView({ kind: 'reference', category: item.name })
+                  }
+                >
+                  <DevelopmentFileIcon name={item.name} kind="folder" />
+                  <span className="dev-entry-label">{item.name}</span>
+                </button>
+              ))}
+              {categoryResult?.error && (
+                <p className="dev-negative">{categoryResult.error}</p>
+              )}
+              <form
+                className="dev-category-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void action(async () => {
+                    const name = newCategory.trim();
+                    await developmentApi.createCategory(name);
+                    setNewCategory('');
+                    setCategory(name);
+                    setRevision((n) => n + 1);
+                  });
                 }}
               >
-                ↑ 上一级
-              </button>
-            )}
-            <input
-              className="dev-search"
-              aria-label="筛选代码"
-              placeholder={
-                view.kind === 'editor'
-                  ? '筛选实验本、区块或语言'
-                  : '筛选当前目录'
-              }
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-            />
-            <div className="dev-file-list">
-              {view.kind === 'editor'
-                ? filteredEditors.map((item) => (
-                    <button
-                      key={item.id}
-                      className={`dev-file-row${editorNotebookId === item.id ? ' is-current' : ''}`}
-                      onClick={() => {
-                        setRecordOpen(false);
-                        setEditorNotebookId(item.id);
-                      }}
-                    >
-                      <DevelopmentFileIcon name="notebook.ipynb" />
-                      <span className="dev-entry-label">
-                        <strong>{item.title}</strong>
-                        <small>
-                          {item.context} · {item.cells.length} 格
-                        </small>
-                      </span>
-                    </button>
-                  ))
-                : filteredFiles.map((item) => (
-                    <button
-                      key={item.path}
-                      className={`dev-file-row${selected?.source.kind === 'file' && selected.source.path === item.path ? ' is-current' : ''}`}
-                      onClick={() => selectEntry(item)}
-                    >
-                      <DevelopmentFileIcon
-                        name={item.name}
-                        kind={item.directory ? 'folder' : 'file'}
-                      />
-                      <span className="dev-entry-label">
-                        <strong>{item.name}</strong>
-                        <small>
-                          {item.directory ? '目录' : sizeLabel(item.size)}
-                        </small>
-                      </span>
-                    </button>
-                  ))}
-              {view.kind === 'editor' && !filteredEditors.length && (
-                <div className="dev-empty">
-                  {query ? (
-                    '没有匹配的实验本。'
-                  ) : (
-                    <>
-                      <p>还没有可选实验本。</p>
-                      <button onClick={() => openEditor('lab')}>
-                        打开编辑器
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-              {view.kind !== 'editor' && directoryResult?.error && (
-                <p className="dev-message dev-negative">
-                  {directoryResult.error}
-                </p>
-              )}
-              {view.kind !== 'editor' &&
-                directoryResult?.listing &&
-                !filteredFiles.length && (
-                  <div className="dev-empty">当前视图没有可显示的文件。</div>
-                )}
-              {directoryResult?.listing?.truncated && (
-                <div className="dev-message">此目录仅显示前 1,500 项。</div>
-              )}
-            </div>
-          </div>
+                <input
+                  placeholder="新分类名称"
+                  aria-label="新分类名称"
+                  value={newCategory}
+                  onChange={(event) => setNewCategory(event.target.value)}
+                />
+                <button type="submit" disabled={!newCategory.trim() || busy}>
+                  新建
+                </button>
+              </form>
+            </aside>
 
-          <main className="dev-main dev-source-preview">
-            {!selectedItem ? (
-              <div className="dev-empty dev-centered">
-                选择代码文件或实验本进行预览。
-              </div>
-            ) : (
-              <>
-                <div className="dev-panel-heading">
-                  <div>
-                    <h2>{selectedItem.title}</h2>
-                    <p title={selectedItem.context}>{selectedItem.context}</p>
-                  </div>
-                  {editorNotebook ? (
+            <div className="dev-file-panel">
+              <div className="dev-panel-heading">
+                <div>
+                  <h2>
+                    {view.kind === 'editor'
+                      ? '编辑器实验本'
+                      : view.kind === 'project'
+                        ? baseName(view.root)
+                        : view.category}
+                  </h2>
+                  <p title={directoryRoot}>
+                    {view.kind === 'editor'
+                      ? '当前和已保存的实验本'
+                      : directoryPath || directoryRoot}
+                  </p>
+                </div>
+                <div className="dev-field-row">
+                  {view.kind === 'project' && (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (openCodeLabSourceNotebook(editorNotebook))
-                          openEditor('lab');
-                        else setError('实验本已关闭或移除，请刷新列表。');
-                      }}
+                      onClick={() => showArchitecture(view.root)}
                     >
-                      在编辑器打开
+                      星图
                     </button>
-                  ) : (
-                    !parsedNotebook && (
-                      <button
-                        className="dev-accent"
-                        onClick={() => setRecordOpen(true)}
-                        disabled={!canRecord || recording}
-                      >
-                        追踪运行
-                      </button>
-                    )
                   )}
-                </div>
-                <div className="dev-toolbar dev-reference-toolbar">
-                  <label htmlFor="dev-category">目标分类</label>
-                  <select
-                    id="dev-category"
-                    value={targetCategory}
-                    onChange={(event) => setCategory(event.target.value)}
-                  >
-                    {!categories.length && (
-                      <option value="">请先创建分类</option>
-                    )}
-                    {categories.map((item) => (
-                      <option key={item.path} value={item.name}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
                   <button
-                    disabled={
-                      !targetCategory ||
-                      busy ||
-                      (!editorNotebook && codeText == null)
-                    }
-                    onClick={() => void action(copySelection)}
+                    aria-label="刷新代码列表"
+                    onClick={() => setRevision((n) => n + 1)}
                   >
-                    复制到参考文件夹
+                    刷新
                   </button>
-                  {selected?.fromReference &&
-                    view.kind === 'reference' &&
-                    targetCategory &&
-                    targetCategory !== view.category && (
-                      <button
-                        disabled={busy || codeText == null}
-                        onClick={() =>
-                          void action(async () => {
-                            const path = await developmentApi.copyReference(
-                              targetCategory,
-                              selected.source,
-                              true,
-                            );
-                            setSelected(undefined);
-                            setRecordOpen(false);
-                            setRevision((n) => n + 1);
-                            setMessage(`已移动到 ${path}`);
-                          })
-                        }
-                      >
-                        移至分类
-                      </button>
-                    )}
                 </div>
-                {recordOpen && selected && (
-                  <RecordForm
-                    source={selected}
-                    defaultPython={locations?.localPython ?? ''}
-                    onClose={() => setRecordOpen(false)}
-                    onSubmit={record}
-                  />
-                )}
-                {notebook ? (
-                  <NotebookReference
-                    key={editorNotebook?.id ?? selected?.source.path}
-                    notebook={notebook}
-                    recording={recording || Boolean(unsavedReport)}
-                    onRecord={(groupId) => void recordNotebook(groupId)}
-                  />
-                ) : parsedNotebook?.error ? (
-                  <div role="alert" className="dev-message dev-negative">
-                    {parsedNotebook.error}
+              </div>
+              {directory && (
+                <button
+                  className="dev-parent"
+                  onClick={() => {
+                    setDirectory(directory.split('/').slice(0, -1).join('/'));
+                    setSelected(undefined);
+                    setRecordOpen(false);
+                    setFilter('');
+                  }}
+                >
+                  ↑ 上一级
+                </button>
+              )}
+              <input
+                className="dev-search"
+                aria-label="筛选代码"
+                placeholder={
+                  view.kind === 'editor'
+                    ? '筛选实验本、区块或语言'
+                    : '筛选当前目录'
+                }
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              />
+              <div className="dev-file-list">
+                {view.kind === 'editor'
+                  ? filteredEditors.map((item) => (
+                      <button
+                        key={item.id}
+                        className={`dev-file-row${editorNotebookId === item.id ? ' is-current' : ''}`}
+                        onClick={() => {
+                          setRecordOpen(false);
+                          setEditorNotebookId(item.id);
+                        }}
+                      >
+                        <DevelopmentFileIcon name="notebook.ipynb" />
+                        <span className="dev-entry-label">
+                          <strong>{item.title}</strong>
+                          <small>
+                            {item.context} · {item.cells.length} 格
+                          </small>
+                        </span>
+                      </button>
+                    ))
+                  : filteredFiles.map((item) => (
+                      <button
+                        key={item.path}
+                        className={`dev-file-row${selected?.source.kind === 'file' && selected.source.path === item.path ? ' is-current' : ''}`}
+                        onClick={() => selectEntry(item)}
+                      >
+                        <DevelopmentFileIcon
+                          name={item.name}
+                          kind={item.directory ? 'folder' : 'file'}
+                        />
+                        <span className="dev-entry-label">
+                          <strong>{item.name}</strong>
+                          <small>
+                            {item.directory ? '目录' : sizeLabel(item.size)}
+                          </small>
+                        </span>
+                      </button>
+                    ))}
+                {view.kind === 'editor' && !filteredEditors.length && (
+                  <div className="dev-empty">
+                    {query ? (
+                      '没有匹配的实验本。'
+                    ) : (
+                      <>
+                        <p>还没有可选实验本。</p>
+                        <button onClick={() => openEditor('lab')}>
+                          打开编辑器
+                        </button>
+                      </>
+                    )}
                   </div>
-                ) : codeText !== null && codeText !== undefined ? (
-                  <CodePreview text={codeText} />
-                ) : (
-                  <div
-                    className={`dev-empty${preview?.error && preview.source === selected?.source ? ' dev-negative' : ''}`}
-                  >
-                    {preview?.source === selected?.source && preview?.error
-                      ? preview.error
-                      : '正在读取源码…'}
-                  </div>
                 )}
-              </>
-            )}
-          </main>
-        </div>
-      )}
-
-      {section === 'runs' && (
-        <div className="dev-body dev-runs-body">
-          <aside className="dev-sidebar" aria-label="运行记录">
-            <div className="dev-section-title">运行记录</div>
-            {runs.map((run) => (
-              <button
-                className={`dev-history-row${chosenRun?.id === run.id ? ' is-current' : ''}`}
-                key={run.id}
-                onClick={() => setRunId(run.id)}
-                title={run.title}
-              >
-                <strong>{run.title}</strong>
-                <small>
-                  {TRACE_TOOL_LABEL[run.tool]} · {RUN_STATUS[run.status]} ·{' '}
-                  {formatRunDate(run.startedAt)}
-                </small>
-              </button>
-            ))}
-          </aside>
-          {chosenRun ? (
-            <TraceRunPanel
-              key={chosenRun.id}
-              run={chosenRun}
-              projectRoot={projectRoot}
-              onUseAsBaseline={() => {
-                useBaseline(chosenRun.id);
-                setSection('compare');
-              }}
-            />
-          ) : (
-            <div className="dev-empty dev-centered">
-              运行 Python 录制或导入现有报告。
+                {view.kind !== 'editor' && directoryResult?.error && (
+                  <p className="dev-message dev-negative">
+                    {directoryResult.error}
+                  </p>
+                )}
+                {view.kind !== 'editor' &&
+                  directoryResult?.listing &&
+                  !filteredFiles.length && (
+                    <div className="dev-empty">当前视图没有可显示的文件。</div>
+                  )}
+                {directoryResult?.listing?.truncated && (
+                  <div className="dev-message">此目录仅显示前 1,500 项。</div>
+                )}
+              </div>
             </div>
-          )}
-        </div>
-      )}
 
-      {section === 'compare' && (
-        <div className="dev-body dev-compare-body">
-          <TraceComparePanel
-            runs={runs}
-            baselineId={baseline}
-            targetId={target}
-            onBaseline={useBaseline}
-            onTarget={setTarget}
-          />
-        </div>
-      )}
-      {showAnalysis && section !== 'architecture' && (
-        <aside className="dev-local-drawer">
-          <DevelopmentAnalysis active={active} />
-        </aside>
-      )}
+            <main className="dev-main dev-source-preview">
+              {!selectedItem ? (
+                <div className="dev-empty dev-centered">
+                  选择代码文件或实验本进行预览。
+                </div>
+              ) : (
+                <>
+                  <div className="dev-panel-heading">
+                    <div>
+                      <h2>{selectedItem.title}</h2>
+                      <p title={selectedItem.context}>{selectedItem.context}</p>
+                    </div>
+                    {editorNotebook ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (openCodeLabSourceNotebook(editorNotebook))
+                            openEditor('lab');
+                          else setError('实验本已关闭或移除，请刷新列表。');
+                        }}
+                      >
+                        在编辑器打开
+                      </button>
+                    ) : (
+                      !parsedNotebook && (
+                        <button
+                          className="dev-accent"
+                          onClick={() => setRecordOpen(true)}
+                          disabled={!canRecord || recording}
+                        >
+                          追踪运行
+                        </button>
+                      )
+                    )}
+                  </div>
+                  <div className="dev-toolbar dev-reference-toolbar">
+                    <label htmlFor="dev-category">目标分类</label>
+                    <select
+                      id="dev-category"
+                      value={targetCategory}
+                      onChange={(event) => setCategory(event.target.value)}
+                    >
+                      {!categories.length && (
+                        <option value="">请先创建分类</option>
+                      )}
+                      {categories.map((item) => (
+                        <option key={item.path} value={item.name}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      disabled={
+                        !targetCategory ||
+                        busy ||
+                        (!editorNotebook && codeText == null)
+                      }
+                      onClick={() => void action(copySelection)}
+                    >
+                      复制到参考文件夹
+                    </button>
+                    {selected?.fromReference &&
+                      view.kind === 'reference' &&
+                      targetCategory &&
+                      targetCategory !== view.category && (
+                        <button
+                          disabled={busy || codeText == null}
+                          onClick={() =>
+                            void action(async () => {
+                              const path = await developmentApi.copyReference(
+                                targetCategory,
+                                selected.source,
+                                true,
+                              );
+                              setSelected(undefined);
+                              setRecordOpen(false);
+                              setRevision((n) => n + 1);
+                              setMessage(`已移动到 ${path}`);
+                            })
+                          }
+                        >
+                          移至分类
+                        </button>
+                      )}
+                  </div>
+                  {recordOpen && selected && (
+                    <RecordForm
+                      source={selected}
+                      defaultPython={locations?.localPython ?? ''}
+                      onClose={() => setRecordOpen(false)}
+                      onSubmit={record}
+                    />
+                  )}
+                  {notebook ? (
+                    <NotebookReference
+                      key={editorNotebook?.id ?? selected?.source.path}
+                      notebook={notebook}
+                      recording={recording || Boolean(unsavedReport)}
+                      onRecord={(groupId) => void recordNotebook(groupId)}
+                    />
+                  ) : parsedNotebook?.error ? (
+                    <div role="alert" className="dev-message dev-negative">
+                      {parsedNotebook.error}
+                    </div>
+                  ) : codeText !== null && codeText !== undefined ? (
+                    <CodePreview text={codeText} />
+                  ) : (
+                    <div
+                      className={`dev-empty${preview?.error && preview.source === selected?.source ? ' dev-negative' : ''}`}
+                    >
+                      {preview?.source === selected?.source && preview?.error
+                        ? preview.error
+                        : '正在读取源码…'}
+                    </div>
+                  )}
+                </>
+              )}
+            </main>
+          </div>
+        )}
+
+        {section === 'runs' && (
+          <div className="dev-body dev-runs-body">
+            <aside className="dev-sidebar" aria-label="运行记录">
+              <div className="dev-section-title">运行记录</div>
+              {runs.map((run) => (
+                <button
+                  className={`dev-history-row${chosenRun?.id === run.id ? ' is-current' : ''}`}
+                  key={run.id}
+                  onClick={() => setRunId(run.id)}
+                  title={run.title}
+                >
+                  <strong>{run.title}</strong>
+                  <small>
+                    {TRACE_TOOL_LABEL[run.tool]} · {RUN_STATUS[run.status]} ·{' '}
+                    {formatRunDate(run.startedAt)}
+                  </small>
+                </button>
+              ))}
+            </aside>
+            {chosenRun ? (
+              <TraceRunPanel
+                key={chosenRun.id}
+                run={chosenRun}
+                projectRoot={projectRoot}
+                onUseAsBaseline={() => {
+                  useBaseline(chosenRun.id);
+                  setSection('compare');
+                }}
+              />
+            ) : (
+              <div className="dev-empty dev-centered">
+                <div>
+                  <p>运行 Python 录制或导入现有报告。</p>
+                  <button
+                    type="button"
+                    className="dev-accent"
+                    disabled={busy}
+                    onClick={openReport}
+                  >
+                    导入报告
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {section === 'compare' && (
+          <div className="dev-body dev-compare-body">
+            <TraceComparePanel
+              runs={runs}
+              baselineId={baseline}
+              targetId={target}
+              onBaseline={useBaseline}
+              onTarget={setTarget}
+            />
+          </div>
+        )}
+        {showAnalysis && (
+          <aside className="dev-local-drawer" aria-label="本地 AI">
+            <DevelopmentAnalysis active={active} />
+          </aside>
+        )}
+      </div>
     </div>
   );
 }

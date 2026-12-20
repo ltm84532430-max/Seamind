@@ -85,26 +85,29 @@ export function applyExplanations(
     nodeIds: components.flatMap((m) => m.nodeIds),
     containerLabels: components,
   }));
-  return buildAtlas({
-    source: 'model',
-    origin: model,
-    warnings:
-      rows.length < modules.length
-        ? [modules.length - rows.length + ' 个模块沿用静态归纳']
-        : [],
-    graph: {
-      ...base.graph,
-      layers: groups,
-      tour: groups
-        .flatMap((g) => g.containerLabels)
-        .map((m, i) => ({
-          order: i + 1,
-          title: m.name,
-          description: m.summary,
-          nodeIds: m.nodeIds.slice(0, 3),
-        })),
+  return buildAtlas(
+    {
+      source: 'model',
+      origin: model,
+      warnings:
+        rows.length < modules.length
+          ? [modules.length - rows.length + ' 个模块沿用静态归纳']
+          : [],
+      graph: {
+        ...base.graph,
+        layers: groups,
+        tour: groups
+          .flatMap((g) => g.containerLabels)
+          .map((m, i) => ({
+            order: i + 1,
+            title: m.name,
+            description: m.summary,
+            nodeIds: m.nodeIds.slice(0, 3),
+          })),
+      },
     },
-  });
+    (node) => base.topics.get('n:' + node.id)?.technologies ?? [],
+  );
 }
 
 export async function explainArchitecture(

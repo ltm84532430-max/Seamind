@@ -10,7 +10,6 @@
   min-height: 0;
   flex-direction: column;
 }
-.architecture-header,
 .architecture-summary,
 .architecture-controls,
 .architecture-tools,
@@ -26,7 +25,6 @@
   padding: 7px 12px;
   border-bottom: 1px solid var(--line);
 }
-.architecture-header,
 .architecture-message {
   justify-content: space-between;
 }
