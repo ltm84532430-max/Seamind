@@ -80,7 +80,8 @@ describe('terminal agent /## protocol', () => {
     const known = new Set(agentToolCatalog.map((t) => t.name));
     for (const cmd of TERMINAL_SLASH_COMMANDS) {
       const selected = selectTerminalAgentToolNames(cmd.command, 'test');
-      expect(selected.length).toBeLessThanOrEqual(64);
+      // Matches MAX_AGENT_TOOLS = 96 in apps/desktop/src-tauri/src/lib.rs
+      expect(selected.length).toBeLessThanOrEqual(96);
       for (const name of selected) {
         expect(known.has(name)).toBe(true);
       }
