@@ -1082,7 +1082,7 @@ pub(crate) fn load_stored_api_key() -> Result<String, String> {
 
 fn chat_completion_client(local_only: bool) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(90))
+        .timeout(std::time::Duration::from_secs(120))
         .redirect(reqwest::redirect::Policy::none());
     if local_only {
         builder = builder.no_proxy().resolve("localhost", "127.0.0.1:0".parse().expect("valid loopback address"));
@@ -1322,7 +1322,12 @@ pub(crate) async fn request_formatted_chat_completion(
     .await
 }
 
-pub(crate) async fn request_formatted_chat_completion_with_tokens(
+pub(crate) struct ChatCompletionOutcome {
+    pub(crate) content: String,
+    pub(crate) finish_reason: Option<String>,
+}
+
+pub(crate) async fn request_formatted_chat_completion_detailed(
     base_url: &str,
     model: &str,
     system_prompt: &str,
@@ -1330,7 +1335,7 @@ pub(crate) async fn request_formatted_chat_completion_with_tokens(
     max_prompt_chars: usize,
     response_format: Option<&serde_json::Value>,
     max_tokens: Option<u32>,
-) -> Result<String, String> {
+) -> Result<ChatCompletionOutcome, String> {
     if user_content.chars().count() > max_prompt_chars {
         return Err("AI 请求内容超过长度上限。".to_string());
     }
@@ -1349,34 +1354,124 @@ pub(crate) async fn request_formatted_chat_completion_with_tokens(
         false,
     )
     .await?;
-    chat_message_text(body.pointer("/choices/0/message/content"))
+    let finish_reason = body
+        .pointer("/choices/0/finish_reason")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let content = chat_message_text(body.pointer("/choices/0/message/content"))
         .filter(|content| !content.trim().is_empty())
-        .ok_or_else(|| "AI 服务没有返回内容。".to_string())
+        .or_else(|| {
+            // Some reasoning models return JSON inside reasoning_content when content is empty.
+            let reasoning = chat_message_text(body.pointer("/choices/0/message/reasoning_content"))
+                .filter(|text| !text.trim().is_empty())?;
+            if reasoning.contains("\"questions\"") {
+                Some(reasoning)
+            } else {
+                None
+            }
+        });
+    match content {
+        Some(text) => Ok(ChatCompletionOutcome {
+            content: text,
+            finish_reason,
+        }),
+        None => {
+            if finish_reason.as_deref() == Some("length") {
+                Err("AI 模型在思考阶段耗尽了输出长度，未能输出正文 JSON（finish_reason=length）。".to_string())
+            } else {
+                Err("AI 服务没有返回内容。".to_string())
+            }
+        }
+    }
+}
+
+pub(crate) async fn request_formatted_chat_completion_with_tokens(
+    base_url: &str,
+    model: &str,
+    system_prompt: &str,
+    user_content: &str,
+    max_prompt_chars: usize,
+    response_format: Option<&serde_json::Value>,
+    max_tokens: Option<u32>,
+) -> Result<String, String> {
+    request_formatted_chat_completion_detailed(
+        base_url,
+        model,
+        system_prompt,
+        user_content,
+        max_prompt_chars,
+        response_format,
+        max_tokens,
+    )
+    .await
+    .map(|outcome| outcome.content)
 }
 
 pub(crate) fn strip_json_code_fence(content: &str) -> &str {
     let trimmed = content.trim();
-    if !trimmed.starts_with("```") || !trimmed.ends_with("```") {
+    if !trimmed.starts_with("```") {
         return trimmed;
     }
     let Some(line_end) = trimmed.find('\n') else {
         return trimmed;
     };
-    trimmed[line_end + 1..trimmed.len() - 3].trim()
+    let after_open = &trimmed[line_end + 1..];
+    if let Some(without_close) = after_open.strip_suffix("```") {
+        without_close.trim()
+    } else if let Some(close_idx) = after_open.rfind("\n```") {
+        after_open[..close_idx].trim()
+    } else {
+        // Truncated fenced JSON without closing ```
+        after_open.trim()
+    }
 }
 
-/// Extracts the outermost JSON object (`{ ... }`) from an LLM completion,
-/// tolerating markdown code fences and surrounding prose explanations.
+fn strip_leading_reasoning_block(content: &str) -> &str {
+    let trimmed = content.trim();
+    for (open_tag, close_tag) in [("<think>", "</think>"), ("<thought>", "</thought>")] {
+        if let Some(close_pos) = trimmed.rfind(close_tag) {
+            let after = trimmed[close_pos + close_tag.len()..].trim();
+            if !after.is_empty() {
+                return after;
+            }
+        } else if let Some(open_pos) = trimmed.find(open_tag) {
+            // Unclosed think block — only strip if JSON clearly starts after it.
+            let after = trimmed[open_pos + open_tag.len()..].trim();
+            if let Some(json_pos) = after.find("{\"questions\"") {
+                return after[json_pos..].trim();
+            }
+        }
+    }
+    trimmed
+}
+
+/// Extracts the outermost JSON object (`{ ... }`) or array (`[ ... ]`) from an LLM completion,
+/// tolerating `<think>` blocks, outer markdown code fences (even truncated), and surrounding prose,
+/// while NEVER slicing markdown code fences embedded inside JSON string fields.
 pub(crate) fn extract_json_object_str(content: &str) -> &str {
-    let unfenced = strip_json_code_fence(content);
-    let candidate = if let Some(fence_start) = unfenced.find("```") {
+    let without_think = strip_leading_reasoning_block(content);
+    let unfenced = strip_json_code_fence(without_think);
+    // Only scan for an outer markdown code fence when the response does not already start with JSON.
+    let candidate = if unfenced.starts_with('{') || unfenced.starts_with('[') {
+        unfenced
+    } else if let Some(fence_start) = unfenced.find("```") {
         let after_ticks = &unfenced[fence_start + 3..];
         if let Some(nl) = after_ticks.find('\n') {
             let inner = &after_ticks[nl + 1..];
-            if let Some(fence_end) = inner.find("```") {
-                inner[..fence_end].trim()
+            if let Some(fence_end) = inner.find("\n```").or_else(|| inner.rfind("```")) {
+                let block = inner[..fence_end].trim();
+                if block.starts_with('{') || block.starts_with('[') {
+                    block
+                } else {
+                    unfenced
+                }
             } else {
-                unfenced
+                let block = inner.trim();
+                if block.starts_with('{') || block.starts_with('[') {
+                    block
+                } else {
+                    unfenced
+                }
             }
         } else {
             unfenced
@@ -1386,8 +1481,13 @@ pub(crate) fn extract_json_object_str(content: &str) -> &str {
     };
 
     let bytes = candidate.as_bytes();
-    let Some(start) = bytes.iter().position(|&b| b == b'{') else {
-        return candidate;
+    let obj_pos = bytes.iter().position(|&b| b == b'{');
+    let arr_pos = bytes.iter().position(|&b| b == b'[');
+    let (start, open_ch, close_ch) = match (obj_pos, arr_pos) {
+        (Some(o), Some(a)) if a < o => (a, b'[', b']'),
+        (Some(o), _) => (o, b'{', b'}'),
+        (None, Some(a)) => (a, b'[', b']'),
+        (None, None) => return candidate,
     };
     let mut depth = 0usize;
     let mut in_string = false;
@@ -1403,16 +1503,15 @@ pub(crate) fn extract_json_object_str(content: &str) -> &str {
             }
             continue;
         }
-        match b {
-            b'"' => in_string = true,
-            b'{' => depth += 1,
-            b'}' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return candidate[start..=start + offset].trim();
-                }
+        if b == b'"' {
+            in_string = true;
+        } else if b == open_ch {
+            depth += 1;
+        } else if b == close_ch {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return candidate[start..=start + offset].trim();
             }
-            _ => {}
         }
     }
     candidate[start..].trim()

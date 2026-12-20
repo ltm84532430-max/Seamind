@@ -10,7 +10,13 @@ import {
 } from 'react';
 import {
   appendStrokePoint,
+  clampScratchpadZoom,
+  computeHandwritingWeight,
+  estimateTextStrokeBox,
+  filterHandwritingPoint,
+  finalizeHandwritingWeights,
   hitTestScratchpadStroke,
+  isStraightLineCandidate,
   loadExamScratchpad,
   resolveStrokeColor,
   roundCoord,
@@ -18,12 +24,15 @@ import {
   SCRATCHPAD_COLORS,
   SCRATCHPAD_WIDTHS,
   scratchpadPageKey,
+  snapLineEndpoint,
+  textStrokeFontSize,
   type ExamScratchpadBook,
   type ScratchpadDockMode,
   type ScratchpadPaperStyle,
   type ScratchpadScope,
   type ScratchpadStroke,
   type ScratchpadTool,
+  type ScratchpadViewport,
 } from './exam-scratchpad-store';
 import './exam-scratchpad.css';
 
@@ -44,6 +53,14 @@ export interface ExamScratchpadProps {
 }
 
 const MAX_HISTORY = 60;
+const HOLD_STRAIGHTEN_MS = 340;
+const DEFAULT_VIEWPORT: ScratchpadViewport = { x: 0, y: 0, zoom: 1 };
+
+interface SpineSample {
+  x: number;
+  y: number;
+  r: number;
+}
 
 function makeStrokeId(): string {
   return `st_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -55,18 +72,210 @@ function isDarkSurface(el: HTMLElement | null): boolean {
   return theme === 'dark' || theme === 'navy' || theme === 'purple';
 }
 
+function samplePenSpine(
+  pts: number[],
+  weights: number[] | undefined,
+  baseWidth: number,
+): SpineSample[] {
+  const count = Math.floor(pts.length / 2);
+  const weightAt = (idx: number): number => {
+    if (weights && idx < weights.length) return weights[idx];
+    return 0.94;
+  };
+  const baseRadius = Math.max(0.5, baseWidth * 0.52);
+
+  if (count === 0) return [];
+  if (count === 1) {
+    return [{ x: pts[0], y: pts[1], r: baseRadius * weightAt(0) }];
+  }
+  if (count === 2) {
+    const r0 = baseRadius * weightAt(0);
+    const r1 = baseRadius * weightAt(1);
+    return [
+      { x: pts[0], y: pts[1], r: r0 },
+      { x: pts[2], y: pts[3], r: r1 },
+    ];
+  }
+
+  const spine: SpineSample[] = [
+    { x: pts[0], y: pts[1], r: baseRadius * weightAt(0) },
+  ];
+
+  let prevX = pts[0];
+  let prevY = pts[1];
+  let prevR = baseRadius * weightAt(0);
+
+  for (let i = 1; i < count - 1; i += 1) {
+    const cx = pts[i * 2];
+    const cy = pts[i * 2 + 1];
+    const cr = baseRadius * weightAt(i);
+    const endX = (cx + pts[(i + 1) * 2]) * 0.5;
+    const endY = (cy + pts[(i + 1) * 2 + 1]) * 0.5;
+    const endR = (cr + baseRadius * weightAt(i + 1)) * 0.5;
+
+    const segDist =
+      Math.hypot(cx - prevX, cy - prevY) + Math.hypot(endX - cx, endY - cy);
+    const steps = segDist > 12 ? 4 : segDist > 5 ? 3 : 2;
+
+    for (let s = 1; s <= steps; s += 1) {
+      const t = s / steps;
+      const mt = 1 - t;
+      const sx = mt * mt * prevX + 2 * mt * t * cx + t * t * endX;
+      const sy = mt * mt * prevY + 2 * mt * t * cy + t * t * endY;
+      const sr = mt * mt * prevR + 2 * mt * t * cr + t * t * endR;
+      const last = spine[spine.length - 1];
+      if (Math.hypot(sx - last.x, sy - last.y) >= 0.35) {
+        spine.push({ x: sx, y: sy, r: sr });
+      }
+    }
+    prevX = endX;
+    prevY = endY;
+    prevR = endR;
+  }
+
+  const lastX = pts[(count - 1) * 2];
+  const lastY = pts[(count - 1) * 2 + 1];
+  const lastR = baseRadius * weightAt(count - 1);
+  if (
+    Math.hypot(
+      lastX - spine[spine.length - 1].x,
+      lastY - spine[spine.length - 1].y,
+    ) >= 0.25
+  ) {
+    spine.push({ x: lastX, y: lastY, r: lastR });
+  }
+  return spine;
+}
+
+/**
+ * Renders velocity-modulated calligraphic gel-pen strokes as a smooth filled variable-width ribbon.
+ */
+function drawCalligraphicPenStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: ScratchpadStroke,
+  inkColor: string,
+): void {
+  const spine = samplePenSpine(stroke.points, stroke.weights, stroke.width);
+  if (spine.length === 0) return;
+
+  ctx.save();
+  ctx.fillStyle = inkColor;
+
+  if (spine.length === 1) {
+    ctx.beginPath();
+    ctx.arc(spine[0].x, spine[0].y, Math.max(0.9, spine[0].r), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  const n = spine.length;
+  const leftX = new Float64Array(n);
+  const leftY = new Float64Array(n);
+  const rightX = new Float64Array(n);
+  const rightY = new Float64Array(n);
+
+  for (let i = 0; i < n; i += 1) {
+    const prev = spine[Math.max(0, i - 1)];
+    const next = spine[Math.min(n - 1, i + 1)];
+    let tx = next.x - prev.x;
+    let ty = next.y - prev.y;
+    const len = Math.hypot(tx, ty);
+    if (len < 0.001) {
+      tx = 1;
+      ty = 0;
+    } else {
+      tx /= len;
+      ty /= len;
+    }
+    const nx = -ty;
+    const ny = tx;
+    const r = Math.max(0.42, spine[i].r);
+    leftX[i] = spine[i].x + nx * r;
+    leftY[i] = spine[i].y + ny * r;
+    rightX[i] = spine[i].x - nx * r;
+    rightY[i] = spine[i].y - ny * r;
+  }
+
+  const first = spine[0];
+  const last = spine[n - 1];
+  const startAngle = Math.atan2(leftY[0] - first.y, leftX[0] - first.x);
+  const endAngle = Math.atan2(leftY[n - 1] - last.y, leftX[n - 1] - last.x);
+
+  ctx.beginPath();
+  ctx.moveTo(leftX[0], leftY[0]);
+  for (let i = 1; i < n; i += 1) {
+    ctx.lineTo(leftX[i], leftY[i]);
+  }
+  ctx.arc(
+    last.x,
+    last.y,
+    Math.max(0.42, last.r),
+    endAngle,
+    endAngle + Math.PI,
+    true,
+  );
+  for (let i = n - 1; i >= 0; i -= 1) {
+    ctx.lineTo(rightX[i], rightY[i]);
+  }
+  ctx.arc(
+    first.x,
+    first.y,
+    Math.max(0.42, first.r),
+    startAngle + Math.PI,
+    startAngle,
+    true,
+  );
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTextStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: ScratchpadStroke,
+  inkColor: string,
+): void {
+  const content = stroke.text;
+  if (!content) return;
+  const x = stroke.points[0] ?? 0;
+  const y = stroke.points[1] ?? 0;
+  const fontSize = textStrokeFontSize(stroke.width);
+  const lineHeight = fontSize * 1.45;
+  ctx.save();
+  ctx.fillStyle = inkColor;
+  ctx.font = `500 ${fontSize}px 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif`;
+  ctx.textBaseline = 'top';
+  const lines = content.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    ctx.fillText(lines[i], x, y + i * lineHeight);
+  }
+  ctx.restore();
+}
+
 function drawStrokeOnContext(
   ctx: CanvasRenderingContext2D,
   stroke: ScratchpadStroke,
   dark: boolean,
 ): void {
+  const inkColor = resolveStrokeColor(stroke.color, dark);
+  if (stroke.tool === 'text') {
+    drawTextStroke(ctx, stroke, inkColor);
+    return;
+  }
   const pts = stroke.points;
   if (pts.length < 2) return;
+
+  if (stroke.tool === 'pen') {
+    drawCalligraphicPenStroke(ctx, stroke, inkColor);
+    return;
+  }
+
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = resolveStrokeColor(stroke.color, dark);
-  ctx.fillStyle = ctx.strokeStyle;
+  ctx.strokeStyle = inkColor;
+  ctx.fillStyle = inkColor;
 
   if (stroke.tool === 'highlighter') {
     ctx.globalAlpha = dark ? 0.34 : 0.28;
@@ -93,7 +302,6 @@ function drawStrokeOnContext(
   if (stroke.tool === 'line' || pts.length === 4) {
     ctx.lineTo(pts[pts.length - 2], pts[pts.length - 1]);
   } else {
-    // Smooth quadratic midpoint Bezier curve for natural mouse handwriting.
     for (let i = 2; i < pts.length - 2; i += 2) {
       const midX = (pts[i] + pts[i + 2]) / 2;
       const midY = (pts[i + 1] + pts[i + 3]) / 2;
@@ -110,24 +318,30 @@ function drawBackgroundOnContext(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  panX: number,
-  panY: number,
+  vp: ScratchpadViewport,
   paper: ScratchpadPaperStyle,
   dark: boolean,
 ): void {
   if (paper === 'blank') return;
-  const step = paper === 'lined' ? 28 : 24;
-  const offsetX = ((panX % step) + step) % step;
-  const offsetY = ((panY % step) + step) % step;
+  const baseStep = paper === 'lined' ? 28 : 24;
+  let step = baseStep * vp.zoom;
+  // Keep grid readable when zoomed very far out or in.
+  while (step < 12) step *= 2;
+  while (step > 96) step /= 2;
+
+  const offsetX = ((vp.x % step) + step) % step;
+  const offsetY = ((vp.y % step) + step) % step;
 
   ctx.save();
   if (paper === 'dot') {
     ctx.fillStyle = dark
       ? 'rgba(226, 232, 240, 0.16)'
-      : 'rgba(71, 85, 105, 0.2)';
+      : 'rgba(71, 85, 105, 0.22)';
+    const dotSize = vp.zoom >= 1.5 ? 2 : 1.5;
+    const half = dotSize / 2;
     for (let x = offsetX; x < width; x += step) {
       for (let y = offsetY; y < height; y += step) {
-        ctx.fillRect(x - 0.75, y - 0.75, 1.5, 1.5);
+        ctx.fillRect(x - half, y - half, dotSize, dotSize);
       }
     }
   } else if (paper === 'grid') {
@@ -181,6 +395,7 @@ export function ExamScratchpad({
   const rootRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const textEditorRef = useRef<HTMLTextAreaElement>(null);
 
   const [book, setBook] = useState<ExamScratchpadBook>(() =>
     loadExamScratchpad(bookKey, examId),
@@ -189,8 +404,8 @@ export function ExamScratchpad({
   const [color, setColor] = useState<string>('ink');
   const [strokeWidth, setStrokeWidth] = useState<number>(2);
   const [spacePanning, setSpacePanning] = useState(false);
-  const [panByPage, setPanByPage] = useState<
-    Record<string, { x: number; y: number }>
+  const [viewportByPage, setViewportByPage] = useState<
+    Record<string, ScratchpadViewport>
   >({});
   const [historyByPage, setHistoryByPage] = useState<
     Record<string, { undo: ScratchpadStroke[][]; redo: ScratchpadStroke[][] }>
@@ -198,12 +413,19 @@ export function ExamScratchpad({
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [themeRevision, setThemeRevision] = useState(0);
   const [exportFeedback, setExportFeedback] = useState('');
+  const [snapToast, setSnapToast] = useState('');
+  const [textDraft, setTextDraft] = useState<{
+    wx: number;
+    wy: number;
+    value: string;
+  } | null>(null);
 
   // Reload saved scratchpad when switching exam.
   useEffect(() => {
     setBook(loadExamScratchpad(bookKey, examId));
     setHistoryByPage({});
-    setPanByPage({});
+    setViewportByPage({});
+    setTextDraft(null);
   }, [bookKey, examId]);
 
   // Persist book changes cleanly with a short debounce.
@@ -274,14 +496,18 @@ export function ExamScratchpad({
     () => book.pages[pageKey] ?? [],
     [book.pages, pageKey],
   );
-  const pan = panByPage[pageKey] ?? { x: 0, y: 0 };
+  const viewport = viewportByPage[pageKey] ?? DEFAULT_VIEWPORT;
   const pageHistory = historyByPage[pageKey] ?? { undo: [], redo: [] };
   const effectiveTool: ScratchpadTool = spacePanning ? 'pan' : tool;
 
   const liveStrokeRef = useRef<ScratchpadStroke | null>(null);
   const eraserCursorRef = useRef<{ x: number; y: number } | null>(null);
+  const holdStraightenTimerRef = useRef<number | undefined>(undefined);
+  const snapToastTimerRef = useRef<number | undefined>(undefined);
+  const lastSampleTimeRef = useRef<number>(0);
+  const lastScreenPtRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const gestureRef = useRef<
-    | { kind: 'draw'; pointerId: number }
+    | { kind: 'draw'; pointerId: number; snappedLine: boolean }
     | {
         kind: 'erase';
         pointerId: number;
@@ -301,8 +527,47 @@ export function ExamScratchpad({
 
   const strokesRef = useRef(strokes);
   strokesRef.current = strokes;
-  const panRef = useRef(pan);
-  panRef.current = pan;
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+
+  const clearHoldTimer = useCallback(() => {
+    if (holdStraightenTimerRef.current !== undefined) {
+      window.clearTimeout(holdStraightenTimerRef.current);
+      holdStraightenTimerRef.current = undefined;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearHoldTimer();
+      if (snapToastTimerRef.current !== undefined) {
+        window.clearTimeout(snapToastTimerRef.current);
+      }
+    };
+  }, [clearHoldTimer]);
+
+  const showSnapToast = useCallback((message: string) => {
+    setSnapToast(message);
+    if (snapToastTimerRef.current !== undefined) {
+      window.clearTimeout(snapToastTimerRef.current);
+    }
+    snapToastTimerRef.current = window.setTimeout(() => {
+      snapToastTimerRef.current = undefined;
+      setSnapToast('');
+    }, 950);
+  }, []);
+
+  // Focus inline text input whenever opened.
+  useEffect(() => {
+    if (textDraft) {
+      window.requestAnimationFrame(() => textEditorRef.current?.focus());
+    }
+  }, [textDraft?.wx, textDraft?.wy]);
+
+  // Clear inline text editor when page changes.
+  useEffect(() => {
+    setTextDraft(null);
+  }, [pageKey]);
 
   // Render HiDPI canvas.
   const renderCanvas = useCallback(() => {
@@ -319,6 +584,7 @@ export function ExamScratchpad({
     if (!ctx) return;
 
     const dark = isDarkSurface(rootRef.current);
+    const vp = viewportRef.current;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, stageSize.width, stageSize.height);
 
@@ -326,14 +592,14 @@ export function ExamScratchpad({
       ctx,
       stageSize.width,
       stageSize.height,
-      panRef.current.x,
-      panRef.current.y,
+      vp,
       paper,
       dark,
     );
 
     ctx.save();
-    ctx.translate(panRef.current.x, panRef.current.y);
+    ctx.translate(vp.x, vp.y);
+    ctx.scale(vp.zoom, vp.zoom);
     for (const stroke of strokesRef.current) {
       drawStrokeOnContext(ctx, stroke, dark);
     }
@@ -364,7 +630,51 @@ export function ExamScratchpad({
 
   useEffect(() => {
     renderCanvas();
-  }, [renderCanvas, strokes, pan.x, pan.y, themeRevision]);
+  }, [
+    renderCanvas,
+    strokes,
+    viewport.x,
+    viewport.y,
+    viewport.zoom,
+    themeRevision,
+  ]);
+
+  const setCurrentViewport = useCallback(
+    (updater: (prev: ScratchpadViewport) => ScratchpadViewport) => {
+      setViewportByPage((prev) => {
+        const curr = prev[pageKey] ?? DEFAULT_VIEWPORT;
+        const next = updater(curr);
+        viewportRef.current = next;
+        return { ...prev, [pageKey]: next };
+      });
+    },
+    [pageKey],
+  );
+
+  const zoomAtPoint = useCallback(
+    (factor: number, sx: number, sy: number) => {
+      setCurrentViewport((curr) => {
+        const nextZoom = clampScratchpadZoom(curr.zoom * factor);
+        if (nextZoom === curr.zoom) return curr;
+        const ratio = nextZoom / curr.zoom;
+        return {
+          x: Math.round((sx - (sx - curr.x) * ratio) * 10) / 10,
+          y: Math.round((sy - (sy - curr.y) * ratio) * 10) / 10,
+          zoom: nextZoom,
+        };
+      });
+    },
+    [setCurrentViewport],
+  );
+
+  const zoomAtCenter = useCallback(
+    (factor: number) => {
+      const cx = stageSize.width > 0 ? stageSize.width / 2 : 200;
+      const cy = stageSize.height > 0 ? stageSize.height / 2 : 200;
+      zoomAtPoint(factor, cx, cy);
+    },
+    [stageSize.width, stageSize.height, zoomAtPoint],
+  );
 
   const commitPageStrokes = useCallback(
     (nextStrokes: ScratchpadStroke[], previousSnapshot: ScratchpadStroke[]) => {
@@ -389,6 +699,22 @@ export function ExamScratchpad({
     },
     [pageKey],
   );
+
+  const commitTextDraft = useCallback(() => {
+    if (!textDraft) return;
+    const content = textDraft.value.replace(/\s+$/g, '');
+    setTextDraft(null);
+    if (!content.trim()) return;
+    const stroke: ScratchpadStroke = {
+      id: makeStrokeId(),
+      tool: 'text',
+      color,
+      width: strokeWidth,
+      points: [roundCoord(textDraft.wx), roundCoord(textDraft.wy)],
+      text: content,
+    };
+    commitPageStrokes([...strokesRef.current, stroke], strokesRef.current);
+  }, [textDraft, color, strokeWidth, commitPageStrokes]);
 
   const handleUndo = useCallback(() => {
     setHistoryByPage((prev) => {
@@ -439,13 +765,14 @@ export function ExamScratchpad({
   }, [pageKey]);
 
   const handleClearPage = useCallback(() => {
+    setTextDraft(null);
     if (strokesRef.current.length === 0) return;
     commitPageStrokes([], strokesRef.current);
   }, [commitPageStrokes]);
 
-  const handleResetPan = useCallback(() => {
-    setPanByPage((prev) => ({ ...prev, [pageKey]: { x: 0, y: 0 } }));
-  }, [pageKey]);
+  const handleResetView = useCallback(() => {
+    setCurrentViewport(() => ({ ...DEFAULT_VIEWPORT }));
+  }, [setCurrentViewport]);
 
   const handleExportPng = useCallback(() => {
     const current = strokesRef.current;
@@ -455,6 +782,14 @@ export function ExamScratchpad({
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const stroke of current) {
+      if (stroke.tool === 'text') {
+        const box = estimateTextStrokeBox(stroke);
+        if (box.x < minX) minX = box.x;
+        if (box.y < minY) minY = box.y;
+        if (box.x + box.width > maxX) maxX = box.x + box.width;
+        if (box.y + box.height > maxY) maxY = box.y + box.height;
+        continue;
+      }
       for (let i = 0; i < stroke.points.length; i += 2) {
         const px = stroke.points[i];
         const py = stroke.points[i + 1];
@@ -477,7 +812,14 @@ export function ExamScratchpad({
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
-    drawBackgroundOnContext(ctx, w, h, -minX + pad, -minY + pad, paper, false);
+    drawBackgroundOnContext(
+      ctx,
+      w,
+      h,
+      { x: -minX + pad, y: -minY + pad, zoom: 1 },
+      paper,
+      false,
+    );
     ctx.save();
     ctx.translate(-minX + pad, -minY + pad);
     for (const stroke of current) {
@@ -489,7 +831,7 @@ export function ExamScratchpad({
     a.href = url;
     a.download =
       scope === 'exam'
-        ? `exam-whiteboard.png`
+        ? 'exam-whiteboard.png'
         : `exam-q${String(questionNumber).padStart(2, '0')}-steps.png`;
     a.click();
     setExportFeedback('已导出');
@@ -501,15 +843,50 @@ export function ExamScratchpad({
     if (!rect) return { sx: 0, sy: 0, wx: 0, wy: 0 };
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
+    const vp = viewportRef.current;
     return {
       sx,
       sy,
-      wx: sx - panRef.current.x,
-      wy: sy - panRef.current.y,
+      wx: (sx - vp.x) / vp.zoom,
+      wy: (sy - vp.y) / vp.zoom,
     };
   };
 
+  const scheduleHoldStraighten = useCallback(() => {
+    clearHoldTimer();
+    holdStraightenTimerRef.current = window.setTimeout(() => {
+      holdStraightenTimerRef.current = undefined;
+      const gesture = gestureRef.current;
+      const live = liveStrokeRef.current;
+      if (
+        !gesture ||
+        gesture.kind !== 'draw' ||
+        gesture.snappedLine ||
+        !live ||
+        live.tool !== 'pen'
+      ) {
+        return;
+      }
+      const zoom = viewportRef.current.zoom;
+      if (!isStraightLineCandidate(live.points, zoom)) return;
+      const x0 = live.points[0];
+      const y0 = live.points[1];
+      const x1 = live.points[live.points.length - 2];
+      const y1 = live.points[live.points.length - 1];
+      const snapped = snapLineEndpoint(x0, y0, x1, y1, false, 6);
+      live.tool = 'line';
+      live.points = [x0, y0, snapped.x, snapped.y];
+      live.weights = undefined;
+      gesture.snappedLine = true;
+      showSnapToast('已自动拉直');
+      renderCanvas();
+    }, HOLD_STRAIGHTEN_MS);
+  }, [clearHoldTimer, renderCanvas, showSnapToast]);
+
   const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (textDraft) {
+      commitTextDraft();
+    }
     event.currentTarget.focus({ preventScroll: true });
     if (event.button === 1 || effectiveTool === 'pan') {
       event.preventDefault();
@@ -519,21 +896,28 @@ export function ExamScratchpad({
         pointerId: event.pointerId,
         startClientX: event.clientX,
         startClientY: event.clientY,
-        startPanX: panRef.current.x,
-        startPanY: panRef.current.y,
+        startPanX: viewportRef.current.x,
+        startPanY: viewportRef.current.y,
       };
       return;
     }
     if (event.button !== 0) return;
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
     const { sx, sy, wx, wy } = toCanvasLocal(event.clientX, event.clientY);
+
+    if (effectiveTool === 'text') {
+      setTextDraft({ wx: roundCoord(wx), wy: roundCoord(wy), value: '' });
+      return;
+    }
+
+    event.currentTarget.setPointerCapture(event.pointerId);
 
     if (effectiveTool === 'eraser') {
       eraserCursorRef.current = { x: sx, y: sy };
+      const eraserRadiusWorld = 11 / viewportRef.current.zoom;
       const snapshot = strokesRef.current;
       const filtered = snapshot.filter(
-        (stroke) => !hitTestScratchpadStroke(stroke, wx, wy),
+        (stroke) => !hitTestScratchpadStroke(stroke, wx, wy, eraserRadiusWorld),
       );
       const changed = filtered.length !== snapshot.length;
       gestureRef.current = {
@@ -560,14 +944,24 @@ export function ExamScratchpad({
         : 'pen';
     const rx = roundCoord(wx);
     const ry = roundCoord(wy);
+    lastSampleTimeRef.current = performance.now();
+    lastScreenPtRef.current = { x: sx, y: sy };
     liveStrokeRef.current = {
       id: makeStrokeId(),
       tool: drawTool,
       color,
       width: strokeWidth,
       points: [rx, ry, rx, ry],
+      weights: drawTool === 'pen' ? [0.92, 0.96] : undefined,
     };
-    gestureRef.current = { kind: 'draw', pointerId: event.pointerId };
+    gestureRef.current = {
+      kind: 'draw',
+      pointerId: event.pointerId,
+      snappedLine: drawTool === 'line',
+    };
+    if (drawTool === 'pen') {
+      scheduleHoldStraighten();
+    }
     renderCanvas();
   };
 
@@ -592,16 +986,16 @@ export function ExamScratchpad({
       const nextY = Math.round(
         gesture.startPanY + (event.clientY - gesture.startClientY),
       );
-      panRef.current = { x: nextX, y: nextY };
-      setPanByPage((prev) => ({ ...prev, [pageKey]: { x: nextX, y: nextY } }));
+      setCurrentViewport((curr) => ({ ...curr, x: nextX, y: nextY }));
       renderCanvas();
       return;
     }
 
     if (gesture.kind === 'erase') {
+      const eraserRadiusWorld = 11 / viewportRef.current.zoom;
       const current = strokesRef.current;
       const filtered = current.filter(
-        (stroke) => !hitTestScratchpadStroke(stroke, wx, wy),
+        (stroke) => !hitTestScratchpadStroke(stroke, wx, wy, eraserRadiusWorld),
       );
       if (filtered.length !== current.length) {
         gesture.changed = true;
@@ -618,27 +1012,53 @@ export function ExamScratchpad({
 
     const live = liveStrokeRef.current;
     if (!live) return;
+
     if (live.tool === 'line') {
-      let endX = roundCoord(wx);
-      let endY = roundCoord(wy);
-      // Shift constrains straight line to horizontal, vertical, or 45-degree angles.
-      if (event.shiftKey) {
-        const dx = endX - live.points[0];
-        const dy = endY - live.points[1];
-        const angle =
-          Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
-        const dist = Math.hypot(dx, dy);
-        endX = roundCoord(live.points[0] + Math.cos(angle) * dist);
-        endY = roundCoord(live.points[1] + Math.sin(angle) * dist);
+      const snapped = snapLineEndpoint(
+        live.points[0],
+        live.points[1],
+        wx,
+        wy,
+        event.shiftKey,
+        4.5,
+      );
+      live.points = [live.points[0], live.points[1], snapped.x, snapped.y];
+    } else if (live.tool === 'pen') {
+      const screenDelta = Math.hypot(
+        sx - lastScreenPtRef.current.x,
+        sy - lastScreenPtRef.current.y,
+      );
+      if (screenDelta > 2.5) {
+        lastScreenPtRef.current = { x: sx, y: sy };
+        scheduleHoldStraighten();
       }
-      live.points = [live.points[0], live.points[1], endX, endY];
+      const minDist = Math.max(0.85, 1.25 / viewportRef.current.zoom);
+      const filtered = filterHandwritingPoint(live.points, wx, wy, minDist);
+      if (!filtered) return;
+      const now = performance.now();
+      const dt = now - lastSampleTimeRef.current;
+      lastSampleTimeRef.current = now;
+      const prevX = live.points[live.points.length - 2];
+      const prevY = live.points[live.points.length - 1];
+      const dist = Math.hypot(filtered.x - prevX, filtered.y - prevY);
+      const weights = live.weights ?? [];
+      const prevWeight = weights.length ? weights[weights.length - 1] : 0.96;
+      const nextWeight = computeHandwritingWeight(dist, dt, prevWeight);
+      live.points = [...live.points, filtered.x, filtered.y];
+      live.weights = [...weights, nextWeight];
     } else {
-      live.points = appendStrokePoint(live.points, wx, wy);
+      live.points = appendStrokePoint(
+        live.points,
+        wx,
+        wy,
+        Math.max(1.0, 1.6 / viewportRef.current.zoom),
+      );
     }
     renderCanvas();
   };
 
   const finishGesture = (event?: ReactPointerEvent<HTMLCanvasElement>) => {
+    clearHoldTimer();
     const gesture = gestureRef.current;
     if (!gesture) return;
     if (event && gesture.pointerId !== event.pointerId) return;
@@ -650,6 +1070,9 @@ export function ExamScratchpad({
       const finished = liveStrokeRef.current;
       liveStrokeRef.current = null;
       if (finished && finished.points.length >= 2) {
+        if (finished.tool === 'pen' && finished.weights) {
+          finished.weights = finalizeHandwritingWeights(finished.weights);
+        }
         commitPageStrokes(
           [...strokesRef.current, finished],
           strokesRef.current,
@@ -671,27 +1094,43 @@ export function ExamScratchpad({
     }
   };
 
+  // Native non-passive wheel listener: Ctrl/Cmd + wheel zooms at cursor; plain wheel pans.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      const dx = event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX;
-      const dy = event.shiftKey && !event.deltaX ? 0 : event.deltaY;
-      const nextX = Math.round(panRef.current.x - dx);
-      const nextY = Math.round(panRef.current.y - dy);
-      panRef.current = { x: nextX, y: nextY };
-      setPanByPage((prev) => ({
-        ...prev,
-        [pageKey]: { x: nextX, y: nextY },
+      const rect = canvas.getBoundingClientRect();
+      const unit =
+        event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1;
+      if (event.ctrlKey || event.metaKey) {
+        const sx = event.clientX - rect.left;
+        const sy = event.clientY - rect.top;
+        const factor = Math.exp(-event.deltaY * unit * 0.0016);
+        zoomAtPoint(factor, sx, sy);
+        return;
+      }
+      const dx =
+        (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * unit;
+      const dy = (event.shiftKey && !event.deltaX ? 0 : event.deltaY) * unit;
+      setCurrentViewport((curr) => ({
+        ...curr,
+        x: Math.round(curr.x - dx),
+        y: Math.round(curr.y - dy),
       }));
     };
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => canvas.removeEventListener('wheel', onWheel);
-  }, [pageKey]);
+  }, [pageKey, setCurrentViewport, zoomAtPoint]);
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing) return;
+    if (
+      event.target instanceof HTMLElement &&
+      event.target.tagName === 'TEXTAREA'
+    ) {
+      return;
+    }
     const mod = event.ctrlKey || event.metaKey;
     const k = event.key.toLowerCase();
     if (mod && k === 'z') {
@@ -705,6 +1144,24 @@ export function ExamScratchpad({
       event.preventDefault();
       event.stopPropagation();
       handleRedo();
+      return;
+    }
+    if (mod && (k === '=' || k === '+')) {
+      event.preventDefault();
+      event.stopPropagation();
+      zoomAtCenter(1.18);
+      return;
+    }
+    if (mod && k === '-') {
+      event.preventDefault();
+      event.stopPropagation();
+      zoomAtCenter(0.85);
+      return;
+    }
+    if (mod && k === '0') {
+      event.preventDefault();
+      event.stopPropagation();
+      handleResetView();
       return;
     }
     if (event.code === 'Space' && !mod) {
@@ -726,6 +1183,10 @@ export function ExamScratchpad({
       event.preventDefault();
       event.stopPropagation();
       setTool('line');
+    } else if (k === 't') {
+      event.preventDefault();
+      event.stopPropagation();
+      setTool('text');
     } else if (k === 'e') {
       event.preventDefault();
       event.stopPropagation();
@@ -749,7 +1210,9 @@ export function ExamScratchpad({
   const examStrokeCount = (
     book.pages[scratchpadPageKey('exam', questionId)] ?? []
   ).length;
-  const isPanned = pan.x !== 0 || pan.y !== 0;
+  const isViewMoved =
+    viewport.x !== 0 || viewport.y !== 0 || Math.abs(viewport.zoom - 1) > 0.005;
+  const zoomPercent = Math.round(viewport.zoom * 100);
   const dark = isDarkSurface(rootRef.current);
 
   const cyclePaper = () => {
@@ -877,7 +1340,7 @@ export function ExamScratchpad({
             type="button"
             className={`exam-sp-tool${effectiveTool === 'pen' ? ' is-active' : ''}`}
             aria-pressed={effectiveTool === 'pen'}
-            title="手写画笔 (P)"
+            title="拟真手写画笔 (P，画完直线停顿 0.3 秒自动拉直)"
             onClick={() => setTool('pen')}
           >
             <svg
@@ -923,7 +1386,7 @@ export function ExamScratchpad({
             type="button"
             className={`exam-sp-tool${effectiveTool === 'line' ? ' is-active' : ''}`}
             aria-pressed={effectiveTool === 'line'}
-            title="直线 / 矩阵竖线 (L，按住 Shift 水平/垂直)"
+            title="直线 / 矩阵竖线 (L，自动微磁吸水平垂直，按住 Shift 锁定 45°)"
             onClick={() => setTool('line')}
           >
             <svg
@@ -942,9 +1405,30 @@ export function ExamScratchpad({
           </button>
           <button
             type="button"
+            className={`exam-sp-tool${effectiveTool === 'text' ? ' is-active' : ''}`}
+            aria-pressed={effectiveTool === 'text'}
+            title="点击画布输入文字或数字步骤 (T)"
+            onClick={() => setTool('text')}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.55"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M3.2 3.5h9.6M8 3.5v9M5.8 12.5h4.4" />
+            </svg>
+            <span>文字</span>
+          </button>
+          <button
+            type="button"
             className={`exam-sp-tool${effectiveTool === 'eraser' ? ' is-active' : ''}`}
             aria-pressed={effectiveTool === 'eraser'}
-            title="笔画橡皮，划过即擦除整笔 (E)"
+            title="笔画橡皮，划过即擦除整笔或文字 (E)"
             onClick={() => setTool('eraser')}
           >
             <svg
@@ -968,7 +1452,7 @@ export function ExamScratchpad({
             className={`exam-sp-tool is-icon${effectiveTool === 'pan' ? ' is-active' : ''}`}
             aria-pressed={effectiveTool === 'pan'}
             aria-label="抓手拖动画布"
-            title="抓手拖动画布 (H / 按住空格拖动 / 滚轮平移)"
+            title="抓手拖动画布 (H / 按住空格拖动 / 滚轮平移 / Ctrl+滚轮缩放)"
             onClick={() => setTool('pan')}
           >
             <svg
@@ -1039,6 +1523,38 @@ export function ExamScratchpad({
 
         <span className="exam-sp-sep" aria-hidden="true" />
 
+        {/* Zoom Controls */}
+        <div className="exam-sp-zoom" role="group" aria-label="白板缩放">
+          <button
+            type="button"
+            className="exam-sp-tool is-icon"
+            aria-label="缩小白板"
+            title="缩小 (Ctrl + 滚轮向下 / Ctrl+-)"
+            onClick={() => zoomAtCenter(0.85)}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="exam-sp-zoom-readout"
+            title="重置为 100% 并回到原点 (Ctrl+0)"
+            onClick={handleResetView}
+          >
+            {zoomPercent}%
+          </button>
+          <button
+            type="button"
+            className="exam-sp-tool is-icon"
+            aria-label="放大白板"
+            title="放大 (Ctrl + 滚轮向上 / Ctrl+=)"
+            onClick={() => zoomAtCenter(1.18)}
+          >
+            +
+          </button>
+        </div>
+
+        <span className="exam-sp-sep" aria-hidden="true" />
+
         {/* Paper Style & Actions */}
         <div className="exam-sp-group exam-sp-ops">
           <button
@@ -1069,14 +1585,14 @@ export function ExamScratchpad({
           >
             ↷
           </button>
-          {isPanned && (
+          {isViewMoved && (
             <button
               type="button"
               className="exam-sp-tool"
-              title="回到画布起点"
-              onClick={handleResetPan}
+              title="回到画布起点并重置 100% (Ctrl+0)"
+              onClick={handleResetView}
             >
-              回原点
+              复位
             </button>
           )}
           <button
@@ -1100,7 +1616,7 @@ export function ExamScratchpad({
         </div>
       </div>
 
-      {/* Interactive Infinite Scratchpad Canvas */}
+      {/* Interactive Infinite Zoomable Scratchpad Canvas */}
       <div ref={stageRef} className="exam-scratchpad-stage">
         <canvas
           ref={canvasRef}
@@ -1122,10 +1638,56 @@ export function ExamScratchpad({
             }
           }}
         />
-        {strokes.length === 0 && (
+        {textDraft && (
+          <textarea
+            ref={textEditorRef}
+            className="exam-scratchpad-text-input"
+            aria-label="输入草稿文字"
+            placeholder="输入步骤或数字… (Ctrl+Enter 完成)"
+            rows={2}
+            value={textDraft.value}
+            style={{
+              left: `${viewport.x + textDraft.wx * viewport.zoom}px`,
+              top: `${viewport.y + textDraft.wy * viewport.zoom}px`,
+              color: resolveStrokeColor(color, dark),
+              fontSize: `${Math.max(11, textStrokeFontSize(strokeWidth) * viewport.zoom)}px`,
+            }}
+            onChange={(event) =>
+              setTextDraft((prev) =>
+                prev ? { ...prev, value: event.target.value } : null,
+              )
+            }
+            onBlur={commitTextDraft}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setTextDraft(null);
+              } else if (
+                (event.ctrlKey || event.metaKey) &&
+                event.key === 'Enter'
+              ) {
+                event.preventDefault();
+                commitTextDraft();
+              }
+            }}
+          />
+        )}
+        {snapToast && (
+          <div
+            className="exam-scratchpad-toast"
+            role="status"
+            aria-live="polite"
+          >
+            {snapToast}
+          </div>
+        )}
+        {strokes.length === 0 && !textDraft && (
           <div className="exam-scratchpad-empty" aria-hidden="true">
-            <span>鼠标直接书写推导步骤</span>
-            <small>滚轮 / 空格拖动可向下延展 · L 画直线 · E 擦除整笔</small>
+            <span>鼠标直接书写推导步骤（拟真笔锋 + 停顿自动拉直）</span>
+            <small>
+              Ctrl + 滚轮缩放 · 滚轮/空格拖动平移 · L 直线 · T 文字 · E 擦除
+            </small>
           </div>
         )}
       </div>

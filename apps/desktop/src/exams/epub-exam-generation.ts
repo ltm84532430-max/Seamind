@@ -79,7 +79,8 @@ function splitCount(total: number, maxPerBatch: number): number[] {
 /**
  * Splits exam generation into focused, single-track, right-sized batches:
  * - Objective track: up to 5 questions / batch (compact choice/TF schema)
- * - Subjective track (comprehensive / engineering): up to 3 questions / batch
+ * - Subjective track (comprehensive / engineering): up to 2 questions / batch
+ *   (prevents long LaTeX proofs/derivations from hitting model output limits)
  * - Programming track: 1 question / batch (dedicated compile & test self-repair)
  *
  * Every source fragment is guaranteed to be assigned to at least one batch,
@@ -115,14 +116,14 @@ export function makeExamBatches(
       mix: { objective: n, comprehensive: 0, engineering: 0, cProgramming: 0 },
     });
   }
-  for (const n of splitCount(mix.comprehensive, 3)) {
+  for (const n of splitCount(mix.comprehensive, 2)) {
     planned.push({
       track: 'subjective',
       slots: n,
       mix: { objective: 0, comprehensive: n, engineering: 0, cProgramming: 0 },
     });
   }
-  for (const n of splitCount(mix.engineering, 3)) {
+  for (const n of splitCount(mix.engineering, 2)) {
     planned.push({
       track: 'subjective',
       slots: n,

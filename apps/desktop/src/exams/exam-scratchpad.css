@@ -328,6 +328,38 @@
   background: var(--ui-accent-ink, var(--exam-accent));
 }
 
+/* Zoom Readout Pill */
+.exam-sp-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.exam-sp-zoom-readout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 40px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-ink-secondary, var(--exam-body));
+  font: 600 10.5px/1 var(--ui-font-mono, Consolas, monospace);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.exam-sp-zoom-readout:hover {
+  background: var(--ui-surface-hover, var(--exam-hover));
+  color: var(--ui-ink-primary, var(--exam-ink));
+}
+
 /* --- Drawing Stage --- */
 .exam-scratchpad-stage {
   position: relative;
@@ -355,6 +387,10 @@
   cursor: crosshair;
 }
 
+.exam-scratchpad-canvas.tool-text {
+  cursor: text;
+}
+
 .exam-scratchpad-canvas.tool-eraser {
   cursor: none;
 }
@@ -365,6 +401,51 @@
 
 .exam-scratchpad-canvas.tool-pan:active {
   cursor: grabbing;
+}
+
+.exam-scratchpad-text-input {
+  position: absolute;
+  z-index: 5;
+  min-width: 150px;
+  max-width: min(360px, calc(100% - 24px));
+  padding: 3px 6px;
+  border: 1px dashed var(--ui-accent-ink, var(--exam-accent));
+  border-radius: 5px;
+  background: color-mix(
+    in srgb,
+    var(--ui-surface-canvas, var(--exam-surface)) 92%,
+    transparent
+  );
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+  font-weight: 500;
+  line-height: 1.45;
+  outline: none;
+  resize: both;
+  box-sizing: border-box;
+}
+
+.exam-scratchpad-toast {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--ui-accent-ink, var(--exam-accent)) 28%,
+      transparent
+    );
+  background: color-mix(
+    in srgb,
+    var(--ui-surface-card, var(--exam-surface)) 94%,
+    transparent
+  );
+  color: var(--ui-accent-ink, var(--exam-accent));
+  font: 600 11px/1.4 var(--ui-font, system-ui, sans-serif);
+  pointer-events: none;
 }
 
 .exam-scratchpad-empty {

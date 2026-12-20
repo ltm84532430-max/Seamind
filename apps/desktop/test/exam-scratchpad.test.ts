@@ -3,13 +3,19 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
   appendStrokePoint,
+  clampScratchpadZoom,
+  computeHandwritingWeight,
+  filterHandwritingPoint,
+  finalizeHandwritingWeights,
   hitTestScratchpadStroke,
+  isStraightLineCandidate,
   loadExamScratchpad,
   loadScratchpadPrefs,
   resolveStrokeColor,
   saveExamScratchpad,
   saveScratchpadPrefs,
   scratchpadPageKey,
+  snapLineEndpoint,
   type ScratchpadStroke,
 } from '../src/exams/exam-scratchpad-store';
 import { ExamScratchpad } from '../src/exams/ExamScratchpad';
@@ -130,7 +136,57 @@ describe('exam scratchpad store & rendering', () => {
     expect(plain).toContain('整卷白板');
     expect(plain).toContain('画笔');
     expect(plain).toContain('直线');
+    expect(plain).toContain('文字');
     expect(plain).toContain('橡皮');
+    expect(plain).toContain('100%');
     expect(plain).toContain('exam-scratchpad-canvas');
+  });
+
+  it('clamps zoom, smooths curves while preserving sharp digit corners, and snaps lines cleanly', () => {
+    expect(clampScratchpadZoom(0.1)).toBe(0.35);
+    expect(clampScratchpadZoom(5.2)).toBe(3);
+    expect(clampScratchpadZoom(1.45)).toBe(1.45);
+
+    // Gentle continuation applies EMA damping (< raw move)
+    const gentle = filterHandwritingPoint([0, 0, 10, 0], 20, 1);
+    expect(gentle).not.toBeNull();
+    expect(gentle!.x).toBeLessThan(18);
+    // Sharp 90-deg corner (like digit '7' or '4') preserves responsiveness (> 0.85 alpha)
+    const corner = filterHandwritingPoint([0, 0, 10, 0], 10, 12);
+    expect(corner).not.toBeNull();
+    expect(corner!.y).toBeGreaterThanOrEqual(10);
+
+    // Velocity-modulated weight is fuller when slow and sleeker when fast
+    const slowW = computeHandwritingWeight(2, 24, 0.9);
+    const fastW = computeHandwritingWeight(24, 12, 0.9);
+    expect(slowW).toBeGreaterThan(fastW);
+    const tapered = finalizeHandwritingWeights([0.95, 0.95, 0.95, 0.95]);
+    expect(tapered[3]).toBeLessThan(tapered[0]);
+
+    // Magnetic horizontal snap within 4.5 deg without Shift
+    expect(snapLineEndpoint(0, 10, 100, 14, false)).toEqual({ x: 100, y: 10 });
+    // Shift locks 45 deg
+    const diag = snapLineEndpoint(0, 0, 100, 88, true);
+    expect(Math.abs(diag.x - diag.y)).toBeLessThanOrEqual(1);
+
+    // Straight-line detector accepts near-straight strokes and rejects curved loops
+    expect(isStraightLineCandidate([0, 0, 20, 1, 45, 0, 70, 2, 95, 1])).toBe(
+      true,
+    );
+    expect(isStraightLineCandidate([0, 0, 25, 0, 25, 25, 0, 25, 2, 2])).toBe(
+      false,
+    );
+
+    // Text stroke hit testing
+    const textStroke: ScratchpadStroke = {
+      id: 't1',
+      tool: 'text',
+      color: 'ink',
+      width: 2,
+      points: [40, 60],
+      text: 'det(A) = 5',
+    };
+    expect(hitTestScratchpadStroke(textStroke, 55, 68, 8)).toBe(true);
+    expect(hitTestScratchpadStroke(textStroke, 240, 240, 8)).toBe(false);
   });
 });
