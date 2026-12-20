@@ -14,7 +14,13 @@ import {
 import { countPlanActiveTasks } from '../task-list-model';
 import { TASK_TAG_COLORS } from '../types';
 import type { LearningPlan, LearningTask, TaskTag } from '../types';
-import { IconBriefcase, IconClock, IconInbox, IconPlus } from './TaskIcons';
+import {
+  IconBriefcase,
+  IconClock,
+  IconFocus,
+  IconInbox,
+  IconPlus,
+} from './TaskIcons';
 
 interface Props {
   showRail: boolean;
@@ -45,6 +51,7 @@ interface Props {
   onCreateTag(title: string, color: string): Promise<boolean>;
   onDeleteTag(tag: TaskTag): void;
   onOpenQuickAdd(): void;
+  onOpenFocus(): void;
   onOpenImport(): void;
 }
 
@@ -77,6 +84,7 @@ export default function TaskSidebar({
   onCreateTag,
   onDeleteTag,
   onOpenQuickAdd,
+  onOpenFocus,
   onOpenImport,
 }: Props) {
   const [planOpen, setPlanOpen] = useState(false);
@@ -160,10 +168,17 @@ export default function TaskSidebar({
                   },
                   {
                     key: 'archived',
-                    label: `归档 (${archivedCount})`,
+                    label: `统计与归档 (${archivedCount})`,
                     active: !selectedTagId && planFilter === 'archived',
                     icon: <RailArchiveIcon />,
                     onClick: () => onSelectScope('archived'),
+                  },
+                  {
+                    key: 'focus-mode',
+                    label: '打开专注模式 (f)',
+                    active: false,
+                    icon: <IconFocus size={15} />,
+                    onClick: onOpenFocus,
                   },
                 ],
               },
@@ -296,13 +311,27 @@ export default function TaskSidebar({
           <button
             type="button"
             className={`t-nav-item${!selectedTagId && planFilter === 'archived' ? ' is-active' : ''}`}
+            title="专注热力图、电脑使用时长与归档任务"
             onClick={() => onSelectScope('archived')}
           >
             <span className="t-nav-item-label">
               <RailArchiveIcon />
-              <span>归档 &amp; 工时</span>
+              <span>统计 &amp; 归档</span>
             </span>
             <span className="t-nav-item-count">{archivedCount}</span>
+          </button>
+
+          <button
+            type="button"
+            className="t-nav-item t-nav-item-focus"
+            title="开启沉浸或方案B强锁定专注，自动记入热力图"
+            onClick={onOpenFocus}
+          >
+            <span className="t-nav-item-label">
+              <IconFocus size={14} />
+              <span>专注模式</span>
+            </span>
+            <span className="t-nav-item-count">f</span>
           </button>
 
           <div className="t-nav-section-head">

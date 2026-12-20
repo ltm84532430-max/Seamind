@@ -99,6 +99,8 @@ mod youtube_proxy;
 #[path = "player/youtube_transcript.rs"]
 mod youtube_transcript;
 
+#[path = "tasks/focus_activity.rs"]
+mod focus_activity;
 #[path = "tasks/learning_tasks.rs"]
 mod learning_tasks;
 
@@ -151,11 +153,14 @@ pub fn run() {
         .manage(paper_mineru::MineruState::default())
         .manage(literature::LocalPdfSelections::default())
         .manage(development::NetTraceState::default())
+        .manage(focus_activity::FocusActivityState::default())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.state::<agent_bridge::AgentBridgeState>()
                 .start(app.handle().clone())
                 .map_err(std::io::Error::other)?;
+            app.state::<focus_activity::FocusActivityState>()
+                .start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -412,6 +417,19 @@ pub fn run() {
             learning_tasks::learning_tasks_record_time_log,
             learning_tasks::learning_tasks_worklog,
             learning_tasks::learning_tasks_reorder,
+            focus_activity::focus_record_session,
+            focus_activity::focus_heatmap,
+            focus_activity::focus_lock_start,
+            focus_activity::focus_lock_stop,
+            focus_activity::focus_lock_status,
+            focus_activity::focus_set_session_active,
+            focus_activity::focus_whitelist_list,
+            focus_activity::focus_whitelist_save,
+            focus_activity::focus_whitelist_delete,
+            focus_activity::activity_usage_summary,
+            focus_activity::activity_tracker_status,
+            focus_activity::activity_tracker_save_settings,
+            focus_activity::activity_usage_clear,
             zlib_bridge::zlib_check_environment,
             zlib_bridge::zlib_get_profile,
             zlib_bridge::zlib_doctor,
@@ -571,6 +589,9 @@ pub fn run() {
                 app_handle.state::<r_lab::RKernelState>().close_all();
                 app_handle.state::<cli_agent::CliAgentState>().cancel_all();
                 app_handle.state::<development::NetTraceState>().shutdown();
+                app_handle
+                    .state::<focus_activity::FocusActivityState>()
+                    .shutdown(app_handle);
             }
         });
 }

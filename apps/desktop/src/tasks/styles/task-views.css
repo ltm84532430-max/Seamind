@@ -344,7 +344,26 @@
   padding: 0 6px 6px;
 }
 
-/* --- Worklog Upgrade --- */
+/* --- Worklog & Screen Time Analytics --- */
+.t-archive-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.task-worklog-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.t-worklog-exports {
+  display: inline-flex;
+  gap: 6px;
+}
+
 .t-worklog-tabs {
   display: inline-flex;
   padding: 2px;
@@ -424,11 +443,252 @@
   background: var(--ui-accent-primary);
 }
 
+.t-worklog-bar-fill.is-web {
+  background: var(--ui-viz-1);
+}
+
 .t-worklog-bar-val {
   text-align: right;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px;
   color: var(--ui-ink-muted);
+}
+
+/* --- PC Screen Time Panel (ActivityWatch / Tai Inspired) --- */
+.t-screentime-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.t-screentime-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.t-screentime-select {
+  height: 30px;
+  font-size: 12px;
+}
+
+.t-screentime-privacy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 8px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-muted);
+  font-size: 11.5px;
+}
+
+.t-screentime-live-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+  font-weight: 550;
+}
+
+.t-screentime-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.t-screentime-hint {
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+}
+
+.t-screentime-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+}
+
+.t-screentime-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.t-screentime-dot.is-active {
+  background: var(--ui-border-strong);
+}
+
+.t-screentime-dot.is-focus {
+  background: var(--ui-accent-primary);
+}
+
+.t-screentime-hourly {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 5px;
+  align-items: end;
+  height: 112px;
+  padding-top: 6px;
+}
+
+.t-screentime-hour-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+}
+
+.t-screentime-hour-track {
+  position: relative;
+  width: 100%;
+  flex: 1 1 0;
+  border-radius: 4px;
+  background: var(--ui-surface-subtle);
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+}
+
+.t-screentime-hour-active {
+  position: absolute;
+  inset: auto 0 0 0;
+  border-radius: 4px 4px 0 0;
+  background: var(--ui-border-strong);
+}
+
+.t-screentime-hour-focus {
+  position: absolute;
+  inset: auto 0 0 0;
+  border-radius: 4px 4px 0 0;
+  background: var(--ui-accent-primary);
+}
+
+.t-screentime-hour-label {
+  height: 14px;
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--ui-ink-muted);
+}
+
+.t-screentime-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.t-screentime-cat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 8px;
+  background: var(--ui-surface-subtle);
+  font-size: 12px;
+  color: var(--ui-ink-secondary);
+}
+
+.t-screentime-cat-chip strong {
+  color: var(--ui-ink-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.t-screentime-cat-pct {
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+}
+
+.t-screentime-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.t-screentime-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.t-screentime-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.t-screentime-row-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.t-screentime-row-name strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t-screentime-row-sub {
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t-screentime-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.t-screentime-wl-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 999px;
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-secondary);
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.t-screentime-wl-btn:hover {
+  border-color: var(--ui-accent-primary);
+  color: var(--ui-accent-ink);
+}
+
+.t-screentime-wl-btn.is-allowed {
+  border-color: var(--ui-accent-primary);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+}
+
+.t-screentime-row-title {
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 900px) {

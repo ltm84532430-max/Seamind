@@ -233,6 +233,7 @@ export default function TaskWorkspace({
 
   const activeTimer = useTaskTimerStore((s) => s.active);
   const focusOverlayOpen = useTaskTimerStore((s) => s.focusOverlayOpen);
+  const focusLockActive = useTaskTimerStore((s) => s.lockActive);
   const setFocusOverlayOpen = useTaskTimerStore((s) => s.setFocusOverlayOpen);
   const toggleTimerTask = useTaskTimerStore((s) => s.toggleTask);
   const startTimerTask = useTaskTimerStore((s) => s.startTask);
@@ -1331,7 +1332,7 @@ export default function TaskWorkspace({
     onEnterFocus: () => {
       const target = (kbdSelectedId && byId.get(kbdSelectedId)) || selected;
       if (target && !target.archivedAt) enterFocusForTask(target);
-      else if (activeTimer) setFocusOverlayOpen(true);
+      else setFocusOverlayOpen(true);
     },
     onGoToday: () => {
       setPlanFilter('today');
@@ -1600,7 +1601,7 @@ export default function TaskWorkspace({
       : planFilter === 'unplanned'
         ? '收集箱'
         : planFilter === 'archived'
-          ? '归档 & 工时'
+          ? '专注统计 & 归档'
           : (plansById.get(planFilter)?.title ?? '全部任务');
 
   const todayDueCount = snapshot.tasks.filter((t) => {
@@ -1661,6 +1662,10 @@ export default function TaskWorkspace({
           onCreateTag={createTag}
           onDeleteTag={(t) => void deleteTag(t)}
           onOpenQuickAdd={() => openQuickAdd(null)}
+          onOpenFocus={() => {
+            sidebar.closeOverlay();
+            setFocusOverlayOpen(true);
+          }}
           onOpenImport={() => void reviewExistingPlans()}
         />
 
@@ -1674,6 +1679,7 @@ export default function TaskWorkspace({
             sortBy={sortBy}
             cancelledCount={cancelledCount}
             activeTimer={activeTimer}
+            focusLockActive={focusLockActive}
             liveClockSec={
               activeTimer
                 ? computeSessionElapsedSeconds(activeTimer, timerNowMs)
@@ -1834,6 +1840,7 @@ export default function TaskWorkspace({
                 })
               }
               onOpenResource={(t, r) => void openResource(t, r)}
+              onOpenFocus={() => setFocusOverlayOpen(true)}
             />
           ) : view === 'matrix' ? (
             <TaskMatrixView
@@ -2031,11 +2038,22 @@ export default function TaskWorkspace({
           />
         )}
 
-        {focusOverlayOpen && activeTimer && (
+        {focusOverlayOpen && (
           <TaskFocusOverlay
-            task={byId.get(activeTimer.taskId) ?? null}
-            subtasks={childrenByTaskId.get(activeTimer.taskId) ?? []}
-            planTitle={activeTimer.planTitle}
+            task={
+              activeTimer && !activeTimer.isFreeFocus
+                ? (byId.get(activeTimer.taskId) ?? null)
+                : null
+            }
+            tasks={snapshot.tasks}
+            plans={snapshot.plans}
+            subtasks={
+              activeTimer && !activeTimer.isFreeFocus
+                ? (childrenByTaskId.get(activeTimer.taskId) ?? [])
+                : []
+            }
+            planTitle={activeTimer?.planTitle ?? null}
+            today={todayKey}
             onClose={() => setFocusOverlayOpen(false)}
             onToggleSubtask={toggleCompletion}
             onCompleteTask={(t) => void changeStatus(t, 'done')}

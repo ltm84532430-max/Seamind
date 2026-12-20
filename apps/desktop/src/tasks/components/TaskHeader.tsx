@@ -28,6 +28,7 @@ interface Props {
   sortBy: TaskSortBy;
   cancelledCount: number;
   activeTimer: ActiveTaskTimer | null;
+  focusLockActive?: boolean;
   liveClockSec: number;
   databaseConnected: boolean | null;
   connectionSummary: string;
@@ -69,6 +70,7 @@ export default function TaskHeader({
   sortBy,
   cancelledCount,
   activeTimer,
+  focusLockActive = false,
   liveClockSec,
   databaseConnected,
   connectionSummary,
@@ -187,6 +189,17 @@ export default function TaskHeader({
       <div className="t-header-right" ref={rightRef}>
         <button
           type="button"
+          className={`t-header-focus-btn${activeTimer || focusLockActive ? ' is-active' : ''}`}
+          title="打开专注模式（支持方案B 强锁定并自动记入专注热力图，快捷键 f）"
+          aria-label="打开专注模式"
+          onClick={onOpenFocus}
+        >
+          <IconFocus size={14} />
+          <span>{focusLockActive ? '锁定专注中' : '专注模式'}</span>
+        </button>
+
+        <button
+          type="button"
           className="t-icon-btn"
           title="快速添加 (Shift+A)"
           aria-label="快速添加任务"
@@ -195,23 +208,11 @@ export default function TaskHeader({
           <IconPlus size={16} />
         </button>
 
-        {activeTimer && (
-          <button
-            type="button"
-            className="t-icon-btn"
-            title="沉浸专注模式 (f)"
-            aria-label="打开沉浸专注模式"
-            onClick={onOpenFocus}
-          >
-            <IconFocus size={15} />
-          </button>
-        )}
-
         <button
           type="button"
           className="t-icon-btn"
-          title="归档与工时日志"
-          aria-label="查看工时日志"
+          title="专注热力图、电脑使用时长与归档"
+          aria-label="查看专注热力图与使用时长"
           onClick={onOpenWorklog}
         >
           <IconClock size={15} />

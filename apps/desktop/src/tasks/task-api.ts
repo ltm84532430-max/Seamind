@@ -1,5 +1,14 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
+  ActivityTrackerSettings,
+  ActivityTrackerStatus,
+  ActivityUsageSummary,
+  FocusHeatmapSummary,
+  FocusLockMode,
+  FocusLockStatus,
+  FocusSessionInput,
+  FocusSessionRecord,
+  FocusWhitelistItem,
   ImportPlan,
   ImportResult,
   Habit,
@@ -152,4 +161,45 @@ export const habitApi = {
     await invoke<void>('learning_tasks_habits_delete', { id });
     tasksChanged();
   },
+};
+
+export const focusApi = {
+  recordSession: async (input: FocusSessionInput) => {
+    const result = await invoke<FocusSessionRecord>('focus_record_session', {
+      input,
+    });
+    tasksChanged();
+    return result;
+  },
+  heatmap: (fromDate: string, toDate: string) =>
+    invoke<FocusHeatmapSummary>('focus_heatmap', { fromDate, toDate }),
+  startLock: (mode: FocusLockMode) =>
+    invoke<FocusLockStatus>('focus_lock_start', { mode }),
+  stopLock: () => invoke<FocusLockStatus>('focus_lock_stop'),
+  lockStatus: () => invoke<FocusLockStatus>('focus_lock_status'),
+  setSessionActive: (active: boolean) =>
+    invoke<void>('focus_set_session_active', { active }),
+  listWhitelist: () => invoke<FocusWhitelistItem[]>('focus_whitelist_list'),
+  saveWhitelist: (processName: string, displayName?: string | null) =>
+    invoke<FocusWhitelistItem>('focus_whitelist_save', {
+      processName,
+      displayName: displayName ?? null,
+    }),
+  deleteWhitelist: (processName: string) =>
+    invoke<void>('focus_whitelist_delete', { processName }),
+};
+
+export const activityApi = {
+  usageSummary: (fromDate: string, toDate: string) =>
+    invoke<ActivityUsageSummary>('activity_usage_summary', {
+      fromDate,
+      toDate,
+    }),
+  status: () => invoke<ActivityTrackerStatus>('activity_tracker_status'),
+  saveSettings: (settings: ActivityTrackerSettings) =>
+    invoke<ActivityTrackerSettings>('activity_tracker_save_settings', {
+      settings,
+    }),
+  clearUsage: (beforeDate?: string | null) =>
+    invoke<number>('activity_usage_clear', { beforeDate: beforeDate ?? null }),
 };

@@ -342,6 +342,39 @@
   min-width: 0;
 }
 
+.t-header-focus-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  margin-right: 4px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 999px;
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.t-header-focus-btn:hover {
+  border-color: var(--ui-accent-primary);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+}
+
+.t-header-focus-btn.is-active {
+  border-color: var(--ui-accent-solid);
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+}
+
 .t-header-divider {
   width: 1px;
   height: 18px;
@@ -491,6 +524,16 @@
   background: var(--ui-accent-soft);
   color: var(--ui-accent-ink);
   font-weight: 600;
+}
+
+.t-nav-item-focus {
+  color: var(--ui-accent-ink);
+  font-weight: 550;
+}
+
+.t-nav-item-focus:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
 }
 
 .t-nav-item-label {

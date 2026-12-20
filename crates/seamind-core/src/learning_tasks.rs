@@ -518,10 +518,10 @@ pub fn open_path(path: &Path) -> Result<Connection, String> {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(db_error)?;
-    if version > 2 {
+    if version > 3 {
         return Err(format!("Unsupported task database version: {version}"));
     }
-    if version < 2 {
+    if version < 3 {
         conn.execute_batch("BEGIN IMMEDIATE").map_err(db_error)?;
         let current_version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -600,6 +600,12 @@ pub fn open_path(path: &Path) -> Result<Connection, String> {
             )
             .map_err(db_error)?;
             conn.pragma_update(None, "user_version", 2)
+                .map_err(db_error)?;
+        }
+        if current_version < 3 {
+            conn.execute_batch(crate::focus_activity::SCHEMA_V3)
+                .map_err(db_error)?;
+            conn.pragma_update(None, "user_version", 3)
                 .map_err(db_error)?;
         }
         conn.execute_batch("COMMIT").map_err(db_error)?;
@@ -2432,7 +2438,7 @@ mod tests {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, 3);
         let title: String = conn
             .query_row("SELECT title FROM tasks WHERE id='legacy'", [], |row| {
                 row.get(0)

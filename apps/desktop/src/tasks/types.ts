@@ -31,6 +31,155 @@ export const TASK_TAG_COLORS: readonly {
 
 export type TimerMode = 'stopwatch' | 'pomodoro' | 'flowtime';
 
+export type FocusLockMode = 'off' | 'gentle' | 'strict';
+
+export interface FocusSessionInput {
+  taskId?: string | null;
+  timeLogId?: string | null;
+  title: string;
+  mode: TimerMode | 'free';
+  lockMode: FocusLockMode;
+  startedAt: number;
+  endedAt: number;
+  durationSeconds: number;
+  dateKey: string;
+  distractionCount?: number;
+  note?: string | null;
+}
+
+export interface FocusSessionRecord {
+  id: string;
+  taskId: string | null;
+  timeLogId: string | null;
+  title: string;
+  mode: string;
+  lockMode: FocusLockMode;
+  startedAt: number;
+  endedAt: number;
+  durationSeconds: number;
+  dateKey: string;
+  distractionCount: number;
+  note: string | null;
+}
+
+export interface FocusHeatmapDay {
+  dateKey: string;
+  durationSeconds: number;
+  sessionCount: number;
+  distractionCount: number;
+}
+
+export interface FocusHeatmapEntry {
+  id: string;
+  taskId: string | null;
+  title: string;
+  mode: string;
+  lockMode: string;
+  startedAt: number;
+  endedAt: number;
+  durationSeconds: number;
+  dateKey: string;
+  distractionCount: number;
+  note: string | null;
+}
+
+export interface FocusHeatmapSummary {
+  fromDate: string;
+  toDate: string;
+  totalSeconds: number;
+  totalSessions: number;
+  activeDays: number;
+  totalDistractions: number;
+  days: FocusHeatmapDay[];
+  entries: FocusHeatmapEntry[];
+}
+
+export interface FocusLockStatus {
+  active: boolean;
+  mode: FocusLockMode;
+  distractionCount: number;
+  lastDistractionApp: string | null;
+  lastDistractionTitle: string | null;
+  whitelistCount: number;
+}
+
+export interface FocusDistractionEvent {
+  appName: string;
+  processName: string;
+  windowTitle: string;
+  distractionCount: number;
+  mode: FocusLockMode;
+  refocused: boolean;
+}
+
+export interface FocusWhitelistItem {
+  processName: string;
+  displayName: string;
+  addedAt: number;
+}
+
+export interface ActivityAppItem {
+  processName: string;
+  appName: string;
+  category: string;
+  categoryLabel: string;
+  durationSeconds: number;
+  focusDurationSeconds: number;
+  switchCount: number;
+  lastTitle: string | null;
+}
+
+export interface ActivityWebItem {
+  domain: string;
+  siteTitle: string | null;
+  browser: string;
+  durationSeconds: number;
+  focusDurationSeconds: number;
+  visitCount: number;
+}
+
+export interface ActivityHourlyItem {
+  hour: number;
+  activeSeconds: number;
+  focusSeconds: number;
+}
+
+export interface ActivityCategoryItem {
+  category: string;
+  label: string;
+  durationSeconds: number;
+}
+
+export interface ActivityUsageSummary {
+  fromDate: string;
+  toDate: string;
+  totalActiveSeconds: number;
+  totalFocusSeconds: number;
+  totalAppCount: number;
+  totalSiteCount: number;
+  apps: ActivityAppItem[];
+  websites: ActivityWebItem[];
+  hourly: ActivityHourlyItem[];
+  categories: ActivityCategoryItem[];
+}
+
+export interface ActivityTrackerSettings {
+  trackingEnabled: boolean;
+  idleThresholdSeconds: number;
+  trackBrowserUrls: boolean;
+}
+
+export interface ActivityTrackerStatus {
+  settings: ActivityTrackerSettings;
+  isRunning: boolean;
+  isIdle: boolean;
+  currentApp: string | null;
+  currentProcess: string | null;
+  currentDomain: string | null;
+  currentTitle: string | null;
+  sampleIntervalSeconds: number;
+}
+
 export interface TaskTag {
   id: string;
   title: string;

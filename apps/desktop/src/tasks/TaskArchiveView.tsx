@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { downloadTextFile } from '../player/download';
 import { formatCalendarDay, shiftedDateByDays } from './calendar-model';
-import { taskApi } from './task-api';
+import { formatFocusDuration } from './focus-heatmap-model';
+import { focusApi, taskApi, TASKS_CHANGED_EVENT } from './task-api';
 import TaskArchiveActivity from './TaskArchiveActivity';
 import { formatTimestamp } from './task-list-model';
 import type { ArchiveGroup } from './task-list-model';
+import TaskScreenTimePanel from './TaskScreenTimePanel';
 import { TASK_RESOURCE_LABELS } from './types';
 import type {
+  FocusHeatmapSummary,
   LearningPlan,
   LearningTask,
   TaskResource,
@@ -28,16 +31,7 @@ interface Props {
   onOpenTask(id: string, opener: HTMLElement): void;
   onRestore(task: LearningTask): void;
   onOpenResource(task: LearningTask, resource: TaskResource): void;
-}
-
-function formatDurationHuman(seconds: number): string {
-  const safe = Math.max(0, Math.round(seconds));
-  const h = Math.floor(safe / 3600);
-  const m = Math.floor((safe % 3600) / 60);
-  if (h > 0 && m > 0) return `${h}h ${m}m`;
-  if (h > 0) return `${h}h`;
-  if (m > 0) return `${m}m`;
-  return `${safe}s`;
+  onOpenFocus(): void;
 }
 
 export default function TaskArchiveView({
@@ -54,32 +48,52 @@ export default function TaskArchiveView({
   onOpenTask,
   onRestore,
   onOpenResource,
+  onOpenFocus,
 }: Props) {
-  const [tab, setTab] = useState<'worklog' | 'archived'>('archived');
+  const [tab, setTab] = useState<'worklog' | 'screen-time' | 'archived'>(
+    'worklog',
+  );
   const [rangeDays, setRangeDays] = useState<7 | 14 | 30>(7);
   const [worklog, setWorklog] = useState<WorklogSummary | null>(null);
+  const [focusPeriod, setFocusPeriod] = useState<FocusHeatmapSummary | null>(
+    null,
+  );
   const [worklogError, setWorklogError] = useState('');
 
   const fromDate = shiftedDateByDays(today, -(rangeDays - 1));
 
   useEffect(() => {
     let active = true;
-    setWorklogError('');
-    void taskApi
-      .worklog(fromDate, today)
-      .then((res) => {
-        if (active) setWorklog(res);
-      })
-      .catch((err) => {
-        if (active) setWorklogError(String(err));
-      });
+    const load = () => {
+      setWorklogError('');
+      void Promise.all([
+        taskApi.worklog(fromDate, today),
+        focusApi.heatmap(fromDate, today).catch(() => null),
+      ])
+        .then(([wl, fp]) => {
+          if (!active) return;
+          setWorklog(wl);
+          setFocusPeriod(fp);
+        })
+        .catch((err) => {
+          if (active) setWorklogError(String(err));
+        });
+    };
+    load();
+    window.addEventListener(TASKS_CHANGED_EVENT, load);
     return () => {
       active = false;
+      window.removeEventListener(TASKS_CHANGED_EVENT, load);
     };
   }, [fromDate, today, tasks.length]);
 
   const todaySeconds =
-    worklog?.daily.find((d) => d.dateKey === today)?.durationSeconds ?? 0;
+    focusPeriod?.days.find((d) => d.dateKey === today)?.durationSeconds ??
+    worklog?.daily.find((d) => d.dateKey === today)?.durationSeconds ??
+    0;
+  const periodSeconds = focusPeriod?.totalSeconds ?? worklog?.totalSeconds ?? 0;
+  const periodSessions =
+    focusPeriod?.totalSessions ?? worklog?.totalSessions ?? 0;
   const accuracy =
     worklog && worklog.estimatedMinutesTotal > 0
       ? Math.round(
@@ -90,39 +104,44 @@ export default function TaskArchiveView({
       : null;
 
   const exportCsv = () => {
-    if (!worklog) return;
+    const entries = focusPeriod?.entries ?? [];
+    if (!worklog && entries.length === 0) return;
     const rows = [
       [
         'date',
-        'task_id',
+        'title',
         'mode',
+        'lock_mode',
         'duration_seconds',
+        'distractions',
         'started_at',
         'note',
       ].join(','),
-      ...worklog.logs.map((log) =>
+      ...entries.map((entry) =>
         [
-          log.dateKey,
-          log.taskId,
-          log.mode,
-          String(log.durationSeconds),
-          String(log.startedAt),
-          `"${(log.note ?? '').replace(/"/g, '""')}"`,
+          entry.dateKey,
+          `"${entry.title.replace(/"/g, '""')}"`,
+          entry.mode,
+          entry.lockMode,
+          String(entry.durationSeconds),
+          String(entry.distractionCount),
+          String(entry.startedAt),
+          `"${(entry.note ?? '').replace(/"/g, '""')}"`,
         ].join(','),
       ),
     ];
     downloadTextFile(
-      `seamind-worklog-${fromDate}-${today}.csv`,
+      `seamind-focus-worklog-${fromDate}-${today}.csv`,
       rows.join('\n'),
       'text/csv;charset=utf-8',
     );
   };
 
   const exportJson = () => {
-    if (!worklog) return;
+    if (!worklog && !focusPeriod) return;
     downloadTextFile(
-      `seamind-worklog-${fromDate}-${today}.json`,
-      JSON.stringify(worklog, null, 2),
+      `seamind-focus-worklog-${fromDate}-${today}.json`,
+      JSON.stringify({ worklog, focus: focusPeriod }, null, 2),
       'application/json;charset=utf-8',
     );
   };
@@ -133,9 +152,16 @@ export default function TaskArchiveView({
     0,
   );
 
+  const dailyBars = focusPeriod?.days.length
+    ? focusPeriod.days.map((d) => ({
+        dateKey: d.dateKey,
+        durationSeconds: d.durationSeconds,
+      }))
+    : (worklog?.daily ?? []);
+
   const maxDaily = Math.max(
     1,
-    ...(worklog?.daily.map((d) => d.durationSeconds) ?? [1]),
+    ...(dailyBars.map((d) => d.durationSeconds) ?? [1]),
   );
   const maxPlan = Math.max(
     1,
@@ -148,208 +174,239 @@ export default function TaskArchiveView({
 
   return (
     <div className="task-archive-view">
-      <div className="t-worklog-tabs" role="tablist" aria-label="复盘模式">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'archived'}
-          className={tab === 'archived' ? 'is-active' : undefined}
-          onClick={() => setTab('archived')}
-        >
-          已完成归档 ({tasks.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'worklog'}
-          className={tab === 'worklog' ? 'is-active' : undefined}
-          onClick={() => setTab('worklog')}
-        >
-          工时日志 Worklog
+      <div className="t-archive-topbar">
+        <div className="t-worklog-tabs" role="tablist" aria-label="复盘模式">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'worklog'}
+            className={tab === 'worklog' ? 'is-active' : undefined}
+            onClick={() => setTab('worklog')}
+          >
+            专注热力图 &amp; 工时
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'screen-time'}
+            className={tab === 'screen-time' ? 'is-active' : undefined}
+            onClick={() => setTab('screen-time')}
+          >
+            电脑使用时长
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'archived'}
+            className={tab === 'archived' ? 'is-active' : undefined}
+            onClick={() => setTab('archived')}
+          >
+            已完成归档 ({tasks.length})
+          </button>
+        </div>
+
+        <button type="button" className="t-btn-primary" onClick={onOpenFocus}>
+          进入专注模式
         </button>
       </div>
 
-      <dl className="task-archive-metrics" aria-label="归档与工时概览">
-        <div>
-          <dt>今日专注</dt>
-          <dd>
-            {formatDurationHuman(todaySeconds)} <span>累计</span>
-          </dd>
-        </div>
-        <div>
-          <dt>近 {rangeDays} 日专注</dt>
-          <dd>
-            {formatDurationHuman(worklog?.totalSeconds ?? 0)}{' '}
-            <span>{worklog?.totalSessions ?? 0} 次</span>
-          </dd>
-        </div>
-        <div>
-          <dt>预估偏差比</dt>
-          <dd>
-            {accuracy != null ? `${accuracy}%` : '—'} <span>实耗 / 预估</span>
-          </dd>
-        </div>
-        <div>
-          <dt>已归档任务</dt>
-          <dd>
-            {tasks.length.toLocaleString('zh-CN')} <span>项任务</span>
-          </dd>
-        </div>
-      </dl>
+      {tab === 'screen-time' ? (
+        <TaskScreenTimePanel today={today} />
+      ) : tab === 'worklog' ? (
+        <>
+          <dl className="task-archive-metrics" aria-label="专注与工时概览">
+            <div>
+              <dt>今日专注</dt>
+              <dd>
+                {formatFocusDuration(todaySeconds)} <span>累计</span>
+              </dd>
+            </div>
+            <div>
+              <dt>近 {rangeDays} 日专注</dt>
+              <dd>
+                {formatFocusDuration(periodSeconds)}{' '}
+                <span>{periodSessions} 次会话</span>
+              </dd>
+            </div>
+            <div>
+              <dt>预估偏差比</dt>
+              <dd>
+                {accuracy != null ? `${accuracy}%` : '—'}{' '}
+                <span>实耗 / 预估</span>
+              </dd>
+            </div>
+            <div>
+              <dt>已归档任务</dt>
+              <dd>
+                {tasks.length.toLocaleString('zh-CN')} <span>项任务</span>
+              </dd>
+            </div>
+          </dl>
 
-      {tab === 'worklog' ? (
-        <section
-          className="task-worklog-panel"
-          style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
-          aria-label="工时统计面板"
-        >
-          <div className="t-planner-toolbar">
-            <div className="t-planner-nav">
-              {([7, 14, 30] as const).map((days) => (
+          <TaskArchiveActivity
+            groups={groups}
+            today={today}
+            archiveDate={archiveDate}
+            defaultSource="focus"
+            onArchiveDate={onArchiveDate}
+          />
+
+          <section className="task-worklog-panel" aria-label="工时统计面板">
+            <div className="t-planner-toolbar">
+              <div className="t-planner-nav">
+                {([7, 14, 30] as const).map((days) => (
+                  <button
+                    key={days}
+                    type="button"
+                    className={rangeDays === days ? 't-btn-primary' : 't-btn'}
+                    onClick={() => setRangeDays(days)}
+                  >
+                    近 {days} 天
+                  </button>
+                ))}
+                <span className="t-planner-range">
+                  {fromDate} 至 {today}
+                </span>
+              </div>
+              <div className="t-worklog-exports">
                 <button
-                  key={days}
                   type="button"
-                  className={rangeDays === days ? 't-btn-primary' : 't-btn'}
-                  onClick={() => setRangeDays(days)}
+                  className="t-btn"
+                  disabled={periodSessions === 0}
+                  onClick={exportCsv}
                 >
-                  近 {days} 天
+                  导出 CSV
                 </button>
-              ))}
-              <span className="t-planner-range">
-                {fromDate} 至 {today}
-              </span>
+                <button
+                  type="button"
+                  className="t-btn"
+                  disabled={periodSessions === 0}
+                  onClick={exportJson}
+                >
+                  导出 JSON
+                </button>
+              </div>
             </div>
-            <div style={{ display: 'inline-flex', gap: 6 }}>
-              <button
-                type="button"
-                className="t-btn"
-                disabled={!worklog || worklog.logs.length === 0}
-                onClick={exportCsv}
-              >
-                导出 CSV
-              </button>
-              <button
-                type="button"
-                className="t-btn"
-                disabled={!worklog || worklog.logs.length === 0}
-                onClick={exportJson}
-              >
-                导出 JSON
-              </button>
+
+            {worklogError && (
+              <p className="t-notice is-error" role="alert">
+                读取工时日志失败：{worklogError}
+              </p>
+            )}
+
+            <div className="t-worklog-grid">
+              <article className="t-worklog-card">
+                <h3>按日期专注分布</h3>
+                {dailyBars.length ? (
+                  dailyBars.map((d) => (
+                    <div key={d.dateKey} className="t-worklog-bar-row">
+                      <span className="t-worklog-bar-label">{d.dateKey}</span>
+                      <div className="t-worklog-bar-track">
+                        <div
+                          className="t-worklog-bar-fill"
+                          style={{
+                            width: `${Math.max(4, Math.round((d.durationSeconds / maxDaily) * 100))}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="t-worklog-bar-val">
+                        {formatFocusDuration(d.durationSeconds)}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <p className="task-muted">
+                    所选周期暂无专注记录，点击右上角「进入专注模式」开始第一轮专注。
+                  </p>
+                )}
+              </article>
+
+              <article className="t-worklog-card">
+                <h3>按计划分布</h3>
+                {worklog?.byPlan.length ? (
+                  worklog.byPlan.map((b) => (
+                    <div key={b.key} className="t-worklog-bar-row">
+                      <span className="t-worklog-bar-label" title={b.label}>
+                        {b.label}
+                      </span>
+                      <div className="t-worklog-bar-track">
+                        <div
+                          className="t-worklog-bar-fill"
+                          style={{
+                            width: `${Math.max(4, Math.round((b.durationSeconds / maxPlan) * 100))}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="t-worklog-bar-val">
+                        {formatFocusDuration(b.durationSeconds)}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <p className="task-muted">暂无计划工时数据。</p>
+                )}
+              </article>
+
+              <article className="t-worklog-card">
+                <h3>按标签分布</h3>
+                {worklog?.byTag.length ? (
+                  worklog.byTag.map((b) => (
+                    <div key={b.key} className="t-worklog-bar-row">
+                      <span className="t-worklog-bar-label" title={b.label}>
+                        #{b.label}
+                      </span>
+                      <div className="t-worklog-bar-track">
+                        <div
+                          className="t-worklog-bar-fill"
+                          style={{
+                            width: `${Math.max(4, Math.round((b.durationSeconds / maxTag) * 100))}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="t-worklog-bar-val">
+                        {formatFocusDuration(b.durationSeconds)}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <p className="task-muted">暂无标签工时数据。</p>
+                )}
+              </article>
+
+              <article className="t-worklog-card">
+                <h3>最近专注流水 ({focusPeriod?.entries.length ?? 0})</h3>
+                {focusPeriod?.entries.length ? (
+                  focusPeriod.entries.slice(0, 8).map((entry) => (
+                    <div key={entry.id} className="t-worklog-bar-row">
+                      <span className="t-worklog-bar-label">
+                        {entry.dateKey} · {entry.mode}
+                      </span>
+                      <span className="t-worklog-bar-label" title={entry.title}>
+                        {entry.title}
+                        {entry.lockMode === 'strict' ? ' [强锁]' : ''}
+                      </span>
+                      <span className="t-worklog-bar-val">
+                        {formatFocusDuration(entry.durationSeconds)}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <p className="task-muted">
+                    点击顶栏「专注」或任务 ▶
+                    开始记录，每次结束都会自动写入热力图。
+                  </p>
+                )}
+              </article>
             </div>
-          </div>
-
-          {worklogError && (
-            <p className="task-error" role="alert">
-              读取工时日志失败：{worklogError}
-            </p>
-          )}
-
-          <div className="t-worklog-grid">
-            <article className="t-worklog-card">
-              <h3>按日期分布</h3>
-              {worklog?.daily.length ? (
-                worklog.daily.map((d) => (
-                  <div key={d.dateKey} className="t-worklog-bar-row">
-                    <span className="t-worklog-bar-label">{d.dateKey}</span>
-                    <div className="t-worklog-bar-track">
-                      <div
-                        className="t-worklog-bar-fill"
-                        style={{
-                          width: `${Math.max(4, Math.round((d.durationSeconds / maxDaily) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="t-worklog-bar-val">
-                      {formatDurationHuman(d.durationSeconds)}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <p className="task-muted">所选周期暂无计时记录。</p>
-              )}
-            </article>
-
-            <article className="t-worklog-card">
-              <h3>按计划分布</h3>
-              {worklog?.byPlan.length ? (
-                worklog.byPlan.map((b) => (
-                  <div key={b.key} className="t-worklog-bar-row">
-                    <span className="t-worklog-bar-label" title={b.label}>
-                      {b.label}
-                    </span>
-                    <div className="t-worklog-bar-track">
-                      <div
-                        className="t-worklog-bar-fill"
-                        style={{
-                          width: `${Math.max(4, Math.round((b.durationSeconds / maxPlan) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="t-worklog-bar-val">
-                      {formatDurationHuman(b.durationSeconds)}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <p className="task-muted">暂无计划工时数据。</p>
-              )}
-            </article>
-
-            <article className="t-worklog-card">
-              <h3>按标签分布</h3>
-              {worklog?.byTag.length ? (
-                worklog.byTag.map((b) => (
-                  <div key={b.key} className="t-worklog-bar-row">
-                    <span className="t-worklog-bar-label" title={b.label}>
-                      #{b.label}
-                    </span>
-                    <div className="t-worklog-bar-track">
-                      <div
-                        className="t-worklog-bar-fill"
-                        style={{
-                          width: `${Math.max(4, Math.round((b.durationSeconds / maxTag) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="t-worklog-bar-val">
-                      {formatDurationHuman(b.durationSeconds)}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <p className="task-muted">暂无标签工时数据。</p>
-              )}
-            </article>
-
-            <article className="t-worklog-card">
-              <h3>最近会话流水 ({worklog?.logs.length ?? 0})</h3>
-              {worklog?.logs.length ? (
-                worklog.logs.slice(0, 8).map((log) => (
-                  <div key={log.id} className="t-worklog-bar-row">
-                    <span className="t-worklog-bar-label">
-                      {log.dateKey} · {log.mode}
-                    </span>
-                    <span className="t-worklog-bar-label">
-                      {log.note || '专注计时'}
-                    </span>
-                    <span className="t-worklog-bar-val">
-                      {formatDurationHuman(log.durationSeconds)}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <p className="task-muted">点击任意任务的 ▶ 开始记录工时。</p>
-              )}
-            </article>
-          </div>
-        </section>
+          </section>
+        </>
       ) : (
         <>
           <TaskArchiveActivity
             groups={groups}
             today={today}
             archiveDate={archiveDate}
+            defaultSource="archive"
             onArchiveDate={onArchiveDate}
           />
 

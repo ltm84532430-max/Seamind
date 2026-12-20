@@ -63,9 +63,16 @@ export function GlobalTimerBar() {
       <button
         type="button"
         className="global-timer-title"
-        title={`点击跳转到任务：${active.taskTitle}`}
+        title={
+          active.isFreeFocus
+            ? `打开专注模式：${active.taskTitle}`
+            : `点击跳转到任务：${active.taskTitle}`
+        }
         onClick={() =>
-          dispatchTimerAction({ action: 'open-task', taskId: active.taskId })
+          dispatchTimerAction({
+            action: active.isFreeFocus ? 'open-focus' : 'open-task',
+            taskId: active.taskId,
+          })
         }
       >
         {active.taskTitle}
