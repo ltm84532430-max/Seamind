@@ -27,7 +27,10 @@ function taskTimestampMs(timestamp: number): number {
 }
 
 export function todayTaskGroup(
-  task: Pick<LearningTask, 'status' | 'dueDate' | 'archivedAt' | 'completedAt'>,
+  task: Pick<
+    LearningTask,
+    'status' | 'dueDate' | 'scheduledDate' | 'archivedAt' | 'completedAt'
+  >,
   today: string,
 ): 'overdue' | 'due' | 'completed' | null {
   if (task.archivedAt != null || task.status === 'cancelled') return null;
@@ -37,9 +40,15 @@ export function todayTaskGroup(
       ? 'completed'
       : null;
   }
-  if (!task.dueDate || !parseDateKey(task.dueDate) || task.dueDate > today)
-    return null;
-  return task.dueDate === today ? 'due' : 'overdue';
+  const due = task.dueDate && parseDateKey(task.dueDate) ? task.dueDate : null;
+  const scheduled =
+    task.scheduledDate && parseDateKey(task.scheduledDate)
+      ? task.scheduledDate
+      : null;
+  if (due && due < today) return 'overdue';
+  if (due === today || scheduled === today) return 'due';
+  if (scheduled && scheduled < today) return 'overdue';
+  return null;
 }
 
 export const TASK_PRIORITY_LABELS: Record<number, string> = {
@@ -136,6 +145,8 @@ export type TaskResourceDraft = {
   chapterHref: string;
   videoInput: string;
   startSeconds: string;
+  refPath: string;
+  refTitle: string;
   targetUnit: ResourceTargetUnit;
   targetValue: string;
   manualValue: string;
@@ -161,6 +172,14 @@ export function resourceDraft(
     chapterHref: resource?.kind === 'ebook' ? (resource.href ?? '') : '',
     videoInput: resource?.kind === 'youtube' ? resource.resourceId : '',
     startSeconds: String(resource?.startSeconds ?? 0),
+    refPath:
+      resource && resource.kind !== 'ebook' && resource.kind !== 'youtube'
+        ? (resource.relativePath ?? resource.resourceId)
+        : '',
+    refTitle:
+      resource && resource.kind !== 'ebook' && resource.kind !== 'youtube'
+        ? resource.title
+        : '',
     targetUnit: resource?.targetUnit ?? '',
     targetValue:
       resource?.targetValue == null ? '' : String(resource.targetValue),
@@ -225,7 +244,9 @@ export function writeCollapsedTaskState(
   }
 }
 
-export function writeTaskView(view: 'board' | 'list' | 'calendar'): void {
+export type TaskViewMode = 'list' | 'board' | 'planner' | 'calendar' | 'matrix';
+
+export function writeTaskView(view: TaskViewMode): void {
   try {
     localStorage.setItem(TASK_VIEW_KEY, view);
   } catch {
@@ -238,6 +259,35 @@ export interface TaskTreeEntry {
   depth: number;
   hasChildren: boolean;
   context: boolean;
+}
+
+/** Include the undated descendants of today's tasks without changing their dates. */
+export function withUndatedChildren(
+  tasks: readonly LearningTask[],
+  childrenById: ReadonlyMap<string, readonly LearningTask[]>,
+  include: boolean,
+) {
+  const nested = [...tasks];
+  const contextIds = new Set<string>();
+  if (include) {
+    const seen = new Set(tasks.map((task) => task.id));
+    for (const parent of nested) {
+      for (const child of childrenById.get(parent.id) ?? []) {
+        if (
+          child.dueDate ||
+          child.scheduledDate ||
+          child.status === 'done' ||
+          child.status === 'cancelled' ||
+          seen.has(child.id)
+        )
+          continue;
+        seen.add(child.id);
+        contextIds.add(child.id);
+        nested.push(child);
+      }
+    }
+  }
+  return { nested, contextIds };
 }
 
 export function buildTaskTreeEntries(
@@ -328,10 +378,15 @@ export function readCollapsedTaskState() {
   }
 }
 
-export function readTaskView(): 'board' | 'list' | 'calendar' {
+export function readTaskView(): TaskViewMode {
   try {
     const stored = localStorage.getItem(TASK_VIEW_KEY);
-    return stored === 'board' || stored === 'calendar' ? stored : 'list';
+    return stored === 'board' ||
+      stored === 'calendar' ||
+      stored === 'planner' ||
+      stored === 'matrix'
+      ? stored
+      : 'list';
   } catch {
     return 'list';
   }
@@ -341,12 +396,16 @@ export function blankTask(
   planId: string | null,
   resource?: TaskResource,
 ): TaskInput {
+  const prefix =
+    resource?.kind === 'ebook'
+      ? '阅读'
+      : resource?.kind === 'youtube'
+        ? '观看'
+        : resource?.kind === 'literature'
+          ? '精读'
+          : '处理';
   return {
-    title: resource
-      ? resource.kind === 'ebook'
-        ? `阅读 ${resource.title}`
-        : `观看 ${resource.title}`
-      : '',
+    title: resource ? `${prefix} ${resource.title}` : '',
     status: 'todo',
     priority: 0,
     position: Date.now(),
@@ -354,6 +413,12 @@ export function blankTask(
     planId,
     resources: resource ? [resource] : [],
     prerequisiteIds: [],
+    tagIds: [],
+    estimateMinutes: null,
+    scheduledDate: null,
+    scheduledStartMinute: null,
+    isUrgent: false,
+    isImportant: false,
   };
 }
 
@@ -516,6 +581,24 @@ export function resourceProgress(
   watch: Record<string, WatchState | null | 'error'>,
   compact = false,
 ): string {
+  if (
+    resource.kind === 'doc' ||
+    resource.kind === 'mindmap' ||
+    resource.kind === 'math' ||
+    resource.kind === 'literature' ||
+    resource.kind === 'codelab'
+  ) {
+    const labels: Record<string, string> = {
+      doc: '知识库文档',
+      mindmap: '思维导图',
+      math: '数学工坊',
+      literature: '论文',
+      codelab: 'CodeLab',
+    };
+    return compact
+      ? labels[resource.kind]
+      : `${labels[resource.kind]} · 点击打开`;
+  }
   if (resource.kind === 'youtube') {
     const state = watch[resource.resourceId];
     if (state === undefined)

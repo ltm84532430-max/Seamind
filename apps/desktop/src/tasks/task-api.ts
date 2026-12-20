@@ -11,7 +11,13 @@ import type {
   LearningTask,
   PlanInput,
   TaskInput,
+  TaskOrderUpdate,
   TaskSnapshot,
+  TaskTag,
+  TaskTagInput,
+  TimeLog,
+  TimeLogInput,
+  WorklogSummary,
 } from './types';
 
 export const TASKS_CHANGED_EVENT = 'seamind:tasks-changed';
@@ -85,6 +91,28 @@ export const taskApi = {
   },
   archiveTask: async (id: string) => {
     await invoke<void>('learning_tasks_archive_task', { id });
+    tasksChanged();
+  },
+  saveTag: async (input: TaskTagInput) => {
+    const result = await invoke<TaskTag>('learning_tasks_save_tag', { input });
+    tasksChanged();
+    return result;
+  },
+  deleteTag: async (id: string) => {
+    await invoke<void>('learning_tasks_delete_tag', { id });
+    tasksChanged();
+  },
+  recordTimeLog: async (input: TimeLogInput) => {
+    const result = await invoke<TimeLog>('learning_tasks_record_time_log', {
+      input,
+    });
+    tasksChanged();
+    return result;
+  },
+  worklog: (fromDate: string, toDate: string) =>
+    invoke<WorklogSummary>('learning_tasks_worklog', { fromDate, toDate }),
+  reorder: async (updates: TaskOrderUpdate[]) => {
+    await invoke<void>('learning_tasks_reorder', { updates });
     tasksChanged();
   },
 };

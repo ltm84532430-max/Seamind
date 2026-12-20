@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { formatCalendarDay, parseDateKey } from './calendar-model';
 import { habitDateOrdinal } from './habit-list-model';
 import type { DailyHabitStats } from './habit-statistics-model';
+import './styles/habit-views.css';
 
 const WEEKDAY_LABELS = ['一', '', '三', '', '五', '', '日'];
 const KEY_OFFSETS: Record<string, number> = {

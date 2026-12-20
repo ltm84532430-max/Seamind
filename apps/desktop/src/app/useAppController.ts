@@ -3949,6 +3949,35 @@ export function useAppController(options?: {
       }
       return opened;
     }
+    if (resource.kind === 'doc') {
+      const targetPath = resource.relativePath || resource.resourceId;
+      const openedDoc = await libraryApi.openDocument({
+        relativePath: targetPath,
+      });
+      openKnowledgeWorkspaceNote(openedDoc.document);
+      return true;
+    }
+    if (resource.kind === 'mindmap') {
+      const targetPath = resource.relativePath || resource.resourceId;
+      const opened = await openMap(
+        { relativePath: targetPath, kind: 'doc' },
+        { asMindmap: true },
+      );
+      if (opened) setActiveWorkspace('mindmap');
+      return opened;
+    }
+    if (resource.kind === 'math') {
+      setActiveWorkspace('math');
+      return true;
+    }
+    if (resource.kind === 'literature') {
+      setActiveWorkspace('literature');
+      return true;
+    }
+    if (resource.kind === 'codelab') {
+      setActiveWorkspace('terminal');
+      return true;
+    }
     taskRequestIdRef.current += 1;
     setPlayerOpenTaskVideoRequest({
       id: taskRequestIdRef.current,

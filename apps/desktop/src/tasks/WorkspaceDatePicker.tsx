@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import {
   CALENDAR_WEEKDAYS,
   formatCalendarDay,
@@ -23,6 +23,7 @@ export default function WorkspaceDatePicker({
   today,
   label,
   display,
+  triggerIcon,
   emptyLabel = '设置日期',
   clearable = false,
   presets = true,
@@ -33,6 +34,7 @@ export default function WorkspaceDatePicker({
   today: string;
   label: string;
   display?: string;
+  triggerIcon?: ReactNode;
   emptyLabel?: string;
   clearable?: boolean;
   presets?: boolean;
@@ -138,8 +140,9 @@ export default function WorkspaceDatePicker({
           setOpen(true);
         }}
       >
+        {triggerIcon}
         <span>{shown}</span>
-        <span aria-hidden="true">⌄</span>
+        {!triggerIcon && <span aria-hidden="true">⌄</span>}
       </button>
       <div
         ref={panelRef}

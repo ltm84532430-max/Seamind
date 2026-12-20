@@ -2,7 +2,7 @@ use rusqlite::Connection;
 use seamind_core::learning_tasks::{
     self as core, Habit, HabitCategory, HabitCategoryInput, HabitInput, HabitOccurrenceInput,
     HabitSnapshot, ImportPlan, ImportResult, PlanInput, SyncImportRequest, Task, TaskInput,
-    TaskSnapshot,
+    TaskOrderUpdate, TaskSnapshot, TaskTag, TaskTagInput, TimeLog, TimeLogInput, WorklogSummary,
 };
 use tauri::{AppHandle, Manager};
 
@@ -134,4 +134,39 @@ pub fn learning_tasks_unarchive_task(app: AppHandle, id: String) -> Result<(), S
 #[tauri::command(async)]
 pub fn learning_tasks_archive_task(app: AppHandle, id: String) -> Result<(), String> {
     core::archive_task_by_id(&open(&app)?, &id, core::now())
+}
+
+#[tauri::command(async)]
+pub fn learning_tasks_save_tag(app: AppHandle, input: TaskTagInput) -> Result<TaskTag, String> {
+    core::save_tag(&open(&app)?, &input, core::now())
+}
+
+#[tauri::command(async)]
+pub fn learning_tasks_delete_tag(app: AppHandle, id: String) -> Result<(), String> {
+    core::delete_tag(&open(&app)?, &id)
+}
+
+#[tauri::command(async)]
+pub fn learning_tasks_record_time_log(
+    app: AppHandle,
+    input: TimeLogInput,
+) -> Result<TimeLog, String> {
+    core::record_time_log(&open(&app)?, &input, core::now())
+}
+
+#[tauri::command(async)]
+pub fn learning_tasks_worklog(
+    app: AppHandle,
+    from_date: String,
+    to_date: String,
+) -> Result<WorklogSummary, String> {
+    core::query_worklog(&open(&app)?, &from_date, &to_date)
+}
+
+#[tauri::command(async)]
+pub fn learning_tasks_reorder(
+    app: AppHandle,
+    updates: Vec<TaskOrderUpdate>,
+) -> Result<(), String> {
+    core::reorder_tasks(&open(&app)?, &updates, core::now())
 }

@@ -4,6 +4,7 @@
   > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
     .lab-workspace-stage,
     .math-workspace-stage,
+    .task-workspace-stage,
     .slim-utility-bar,
     .standalone-ws-bar
   ),
@@ -11,6 +12,7 @@
   > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
     .lab-workspace-stage,
     .math-workspace-stage,
+    .task-workspace-stage,
     .slim-utility-bar,
     .standalone-ws-bar
   )
@@ -19,6 +21,7 @@
   > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
     .lab-workspace-stage,
     .math-workspace-stage,
+    .task-workspace-stage,
     .slim-utility-bar,
     .standalone-ws-bar
   )
@@ -27,6 +30,7 @@
   > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
     .lab-workspace-stage,
     .math-workspace-stage,
+    .task-workspace-stage,
     .slim-utility-bar,
     .standalone-ws-bar
   )
@@ -39,6 +43,7 @@
 .app-shell .sync-state b,
 .app-shell .hint-dot,
 .app-shell .status-indicator,
+.app-shell .global-timer-dot,
 .app-shell .model-dot,
 .app-shell .agent-action-status,
 .app-shell .spinner,

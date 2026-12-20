@@ -17,11 +17,19 @@
 
 .task-archive-metrics {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   flex: 0 0 auto;
   margin: 0;
-  border: 1px solid var(--line);
-  background: var(--archive-surface);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 10px;
+  background: var(--ui-surface-card);
+  overflow: hidden;
+}
+
+@container task-archive (max-width: 680px) {
+  .task-archive-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .task-archive-metrics > div {

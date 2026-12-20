@@ -1,7 +1,109 @@
 export type TaskStatus = 'todo' | 'doing' | 'done' | 'cancelled';
 
+export type TaskResourceKind =
+  'ebook' | 'youtube' | 'doc' | 'mindmap' | 'math' | 'literature' | 'codelab';
+
+export const TASK_RESOURCE_LABELS: Record<TaskResourceKind, string> = {
+  ebook: '电子书',
+  youtube: 'YouTube',
+  doc: '知识库文档',
+  mindmap: '思维导图',
+  math: '数学工坊',
+  literature: '论文',
+  codelab: 'CodeLab',
+};
+
+export type TaskTagColor =
+  'accent' | 'teal' | 'amber' | 'coral' | 'violet' | 'green' | 'slate';
+
+export const TASK_TAG_COLORS: readonly {
+  id: TaskTagColor;
+  label: string;
+}[] = [
+  { id: 'accent', label: '品牌' },
+  { id: 'teal', label: '青绿' },
+  { id: 'amber', label: '琥珀' },
+  { id: 'coral', label: '珊瑚' },
+  { id: 'violet', label: '紫罗兰' },
+  { id: 'green', label: '森绿' },
+  { id: 'slate', label: '岩灰' },
+];
+
+export type TimerMode = 'stopwatch' | 'pomodoro' | 'flowtime';
+
+export interface TaskTag {
+  id: string;
+  title: string;
+  color: TaskTagColor | string;
+  position: number;
+  createdAt: number;
+}
+
+export interface TaskTagInput {
+  id?: string | null;
+  title: string;
+  color?: string | null;
+  position?: number;
+}
+
+export interface TimeLogInput {
+  taskId: string;
+  startedAt: number;
+  endedAt: number;
+  durationSeconds: number;
+  mode: TimerMode | 'manual';
+  dateKey: string;
+  note?: string | null;
+}
+
+export interface TimeLog {
+  id: string;
+  taskId: string;
+  startedAt: number;
+  endedAt: number;
+  durationSeconds: number;
+  mode: TimerMode | 'manual';
+  dateKey: string;
+  note: string | null;
+}
+
+export interface WorklogBucket {
+  key: string;
+  label: string;
+  durationSeconds: number;
+  sessionCount: number;
+  color: string | null;
+}
+
+export interface WorklogDailyBucket {
+  dateKey: string;
+  durationSeconds: number;
+  sessionCount: number;
+}
+
+export interface WorklogSummary {
+  fromDate: string;
+  toDate: string;
+  totalSeconds: number;
+  totalSessions: number;
+  estimatedMinutesTotal: number;
+  trackedEstimateSeconds: number;
+  daily: WorklogDailyBucket[];
+  byPlan: WorklogBucket[];
+  byTag: WorklogBucket[];
+  logs: TimeLog[];
+}
+
+export interface TaskOrderUpdate {
+  id: string;
+  position: number;
+  updateSchedule?: boolean;
+  scheduledDate?: string | null;
+  scheduledStartMinute?: number | null;
+}
+
 export interface TaskResource {
-  kind: 'ebook' | 'youtube';
+  kind: TaskResourceKind;
   resourceId: string;
   title: string;
   rootPath?: string | null;
@@ -38,6 +140,15 @@ export interface LearningTask {
   optional: boolean;
   resources: TaskResource[];
   prerequisiteIds: string[];
+  tagIds?: string[];
+  estimateMinutes?: number | null;
+  timeSpentSeconds?: number;
+  scheduledDate?: string | null;
+  scheduledStartMinute?: number | null;
+  isUrgent?: boolean;
+  isImportant?: boolean;
+  recurrenceRule?: string | null;
+  externalRefJson?: string | null;
   originKey: string | null;
   revision: number;
   createdAt: number;
@@ -72,6 +183,14 @@ export interface TaskInput {
   optional: boolean;
   resources: TaskResource[];
   prerequisiteIds: string[];
+  tagIds?: string[];
+  estimateMinutes?: number | null;
+  scheduledDate?: string | null;
+  scheduledStartMinute?: number | null;
+  isUrgent?: boolean;
+  isImportant?: boolean;
+  recurrenceRule?: string | null;
+  externalRefJson?: string | null;
   originKey?: string | null;
   expectedRevision?: number | null;
   completedAt?: number | null;
@@ -89,6 +208,7 @@ export interface TaskSnapshot {
   plans: LearningPlan[];
   tasks: LearningTask[];
   sources: PlanSource[];
+  tags?: TaskTag[];
 }
 
 export type HabitOccurrenceStatus = 'done' | 'skipped';
@@ -175,6 +295,14 @@ export function editTask(task: LearningTask): TaskInput {
     optional: task.optional,
     resources: task.resources,
     prerequisiteIds: task.prerequisiteIds,
+    tagIds: task.tagIds ?? [],
+    estimateMinutes: task.estimateMinutes ?? null,
+    scheduledDate: task.scheduledDate ?? null,
+    scheduledStartMinute: task.scheduledStartMinute ?? null,
+    isUrgent: Boolean(task.isUrgent),
+    isImportant: Boolean(task.isImportant),
+    recurrenceRule: task.recurrenceRule ?? null,
+    externalRefJson: task.externalRefJson ?? null,
     originKey: task.originKey,
     expectedRevision: task.revision,
     completedAt: task.completedAt,

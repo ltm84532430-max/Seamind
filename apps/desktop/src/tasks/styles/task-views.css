@@ -1,0 +1,444 @@
+/* ==========================================================================
+   Task Views — Airy Rounded Panels, Section Headers, Matrix, Board, Planner
+   100% flat CSS (zero rule nesting) · strictly Seamind semantic tokens.
+   ========================================================================== */
+
+/* --- Unified Panel Section Header (Title · Duration · Count · +) --- */
+.t-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px 8px;
+  min-height: 40px;
+  flex-shrink: 0;
+}
+
+.t-section-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.t-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ui-ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.t-section-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ui-ink-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.t-section-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.t-section-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.t-section-add:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+/* --- Scrollable View Surface --- */
+.t-scroll-surface {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.t-panel {
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 10px;
+  background: var(--ui-surface-card);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.t-panel-list {
+  display: flex;
+  flex-direction: column;
+  padding: 0 8px 6px;
+}
+
+.t-panel-empty {
+  padding: 20px 14px;
+  font-size: 12px;
+  color: var(--ui-ink-muted);
+  text-align: center;
+}
+
+/* --- List & Today (Centered Calm Reading Width) --- */
+.t-list-container {
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* --- Eisenhower Matrix (1:1 Reference Layout) --- */
+.t-matrix {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 16px 20px 20px;
+  overflow: hidden;
+}
+
+.t-matrix-quadrant {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 12px;
+  background: var(--ui-surface-card);
+  overflow: hidden;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.t-matrix-quadrant.is-drop-over {
+  border-color: var(--ui-accent-primary);
+  background: var(--ui-accent-soft);
+}
+
+.t-matrix-items {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* --- Kanban Board --- */
+.t-board {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(260px, 1fr));
+  gap: 14px;
+  padding: 16px 20px 20px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.t-board.has-cancelled {
+  grid-template-columns: repeat(4, minmax(240px, 1fr));
+}
+
+.t-board-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 12px;
+  background: var(--ui-surface-card);
+  overflow: hidden;
+}
+
+.t-board-col.is-drop-over {
+  border-color: var(--ui-accent-primary);
+  background: var(--ui-accent-soft);
+}
+
+.t-board-items {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px 8px;
+  display: flex;
+  flex-direction: column;
+}
+
+.t-board-items .t-card,
+.t-planner-list .t-card {
+  padding: 7px 10px;
+  gap: 8px;
+}
+
+.t-board-items .t-card-ops {
+  right: 36px;
+}
+
+/* --- Planner Multi-Day View --- */
+.t-planner {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 18px 18px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.t-planner-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.t-planner-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.t-planner-range {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-ink-primary);
+  margin: 0 4px;
+}
+
+.t-planner-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.t-planner-backlog {
+  width: 264px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 12px;
+  background: var(--ui-surface-card);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.t-planner-backlog.is-collapsed {
+  width: 38px;
+  align-items: center;
+  padding: 10px 0;
+}
+
+.t-planner-days {
+  flex: 1 1 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(236px, 1fr));
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 4px;
+}
+
+.t-planner-day {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 12px;
+  background: var(--ui-surface-card);
+  overflow: hidden;
+}
+
+.t-planner-day.is-today {
+  border-color: var(--ui-accent-primary);
+}
+
+.t-planner-day.is-drop-over,
+.t-planner-backlog.is-drop-over {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent-primary);
+}
+
+.t-planner-cap-wrap {
+  padding: 0 14px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.t-planner-cap-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--ui-ink-muted);
+}
+
+.t-planner-cap-meta.is-over {
+  color: var(--ui-danger);
+  font-weight: 600;
+}
+
+.t-planner-cap-track {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--ui-surface-subtle);
+  overflow: hidden;
+}
+
+.t-planner-cap-fill {
+  height: 100%;
+  background: var(--ui-accent-primary);
+  border-radius: 999px;
+}
+
+.t-planner-cap-fill.is-over {
+  background: var(--ui-danger);
+}
+
+.t-planner-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px 6px;
+}
+
+/* --- Worklog Upgrade --- */
+.t-worklog-tabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--ui-surface-subtle);
+  border: 1px solid var(--ui-border-subtle);
+  align-self: flex-start;
+}
+
+.t-worklog-tabs button {
+  height: 28px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.t-worklog-tabs button.is-active {
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-weight: 600;
+  box-shadow: var(--ui-shadow-sm);
+}
+
+.t-worklog-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.t-worklog-card {
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 10px;
+  background: var(--ui-surface-card);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.t-worklog-card h3 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ui-ink-primary);
+}
+
+.t-worklog-bar-row {
+  display: grid;
+  grid-template-columns: 96px 1fr 64px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.t-worklog-bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-ink-secondary);
+}
+
+.t-worklog-bar-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ui-surface-subtle);
+  overflow: hidden;
+}
+
+.t-worklog-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ui-accent-primary);
+}
+
+.t-worklog-bar-val {
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+}
+
+@media (max-width: 900px) {
+  .t-matrix {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    overflow-y: auto;
+  }
+
+  .t-worklog-grid {
+    grid-template-columns: 1fr;
+  }
+}

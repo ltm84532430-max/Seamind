@@ -8,6 +8,10 @@ import {
 } from '../agent/tools/terminal-bridge';
 import type { AgentCallEvent, AgentChatMessage } from '../agent/types';
 import {
+  TASK_TIMER_EVENT,
+  type TaskTimerBroadcastDetail,
+} from '../stores/use-task-timer-store';
+import {
   habitApi,
   RESOURCE_PROGRESS_EVENT,
   taskApi,
@@ -198,12 +202,35 @@ export function useDogMentorSession({
     const onTaskEvent = () => {
       void refreshTasksAndHabits();
     };
+    const onTimerEvent = (event: Event) => {
+      const detail = (event as CustomEvent<TaskTimerBroadcastDetail>).detail;
+      if (!detail) return;
+      if (detail.type === 'started') {
+        onStatusChange('reading', {
+          whisper: detail.taskTitle
+            ? `专注「${detail.taskTitle}」，哈吉汪陪你一起汪~`
+            : '开始专注学习啦，哈吉汪陪着你！',
+        });
+      } else if (detail.type === 'phase-complete') {
+        if (detail.phase === 'short-break' || detail.phase === 'long-break') {
+          onStatusChange('praise', {
+            whisper: `这一轮完成啦！起身休息 ${detail.suggestedBreakMinutes ?? 5} 分钟吧~`,
+          });
+        } else {
+          onStatusChange('reading', {
+            whisper: '休息结束，新一轮专注开始！',
+          });
+        }
+      }
+    };
     window.addEventListener(TASKS_CHANGED_EVENT, onTaskEvent);
     window.addEventListener(RESOURCE_PROGRESS_EVENT, onTaskEvent);
+    window.addEventListener(TASK_TIMER_EVENT, onTimerEvent);
     const pollId = window.setInterval(onTaskEvent, 90_000);
     return () => {
       window.removeEventListener(TASKS_CHANGED_EVENT, onTaskEvent);
       window.removeEventListener(RESOURCE_PROGRESS_EVENT, onTaskEvent);
+      window.removeEventListener(TASK_TIMER_EVENT, onTimerEvent);
       window.clearInterval(pollId);
     };
   }, [enabled, refreshTasksAndHabits]);

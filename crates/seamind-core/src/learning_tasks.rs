@@ -84,6 +84,34 @@ CREATE TABLE IF NOT EXISTS habit_occurrences (
 CREATE INDEX IF NOT EXISTS idx_habit_occurrences_due_date ON habit_occurrences(due_date, habit_id);
 "#;
 
+const SCHEMA_V2: &str = r#"
+CREATE TABLE IF NOT EXISTS task_tags (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL UNIQUE,
+    color TEXT NOT NULL DEFAULT 'accent',
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS task_tag_links (
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    tag_id TEXT NOT NULL REFERENCES task_tags(id) ON DELETE CASCADE,
+    PRIMARY KEY(task_id, tag_id)
+);
+CREATE INDEX IF NOT EXISTS idx_task_tag_links_tag ON task_tag_links(tag_id);
+CREATE TABLE IF NOT EXISTS time_logs (
+    id TEXT PRIMARY KEY NOT NULL,
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER NOT NULL,
+    duration_seconds INTEGER NOT NULL CHECK(duration_seconds > 0),
+    mode TEXT NOT NULL CHECK(mode IN ('stopwatch', 'pomodoro', 'flowtime', 'manual')),
+    date_key TEXT NOT NULL,
+    note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_time_logs_date ON time_logs(date_key, task_id);
+CREATE INDEX IF NOT EXISTS idx_time_logs_task ON time_logs(task_id, started_at);
+"#;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskResource {
@@ -125,6 +153,95 @@ pub struct Plan {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TaskTag {
+    pub id: String,
+    pub title: String,
+    pub color: String,
+    pub position: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskTagInput {
+    pub id: Option<String>,
+    pub title: String,
+    pub color: Option<String>,
+    #[serde(default)]
+    pub position: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeLogInput {
+    pub task_id: String,
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub duration_seconds: i64,
+    pub mode: String,
+    pub date_key: String,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeLog {
+    pub id: String,
+    pub task_id: String,
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub duration_seconds: i64,
+    pub mode: String,
+    pub date_key: String,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorklogBucket {
+    pub key: String,
+    pub label: String,
+    pub duration_seconds: i64,
+    pub session_count: usize,
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorklogDailyBucket {
+    pub date_key: String,
+    pub duration_seconds: i64,
+    pub session_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorklogSummary {
+    pub from_date: String,
+    pub to_date: String,
+    pub total_seconds: i64,
+    pub total_sessions: usize,
+    pub estimated_minutes_total: i64,
+    pub tracked_estimate_seconds: i64,
+    pub daily: Vec<WorklogDailyBucket>,
+    pub by_plan: Vec<WorklogBucket>,
+    pub by_tag: Vec<WorklogBucket>,
+    pub logs: Vec<TimeLog>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskOrderUpdate {
+    pub id: String,
+    pub position: i64,
+    #[serde(default)]
+    pub update_schedule: bool,
+    pub scheduled_date: Option<String>,
+    pub scheduled_start_minute: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskInput {
     pub id: Option<String>,
     pub plan_id: Option<String>,
@@ -140,6 +257,22 @@ pub struct TaskInput {
     pub resources: Vec<TaskResource>,
     #[serde(default)]
     pub prerequisite_ids: Vec<String>,
+    #[serde(default)]
+    pub tag_ids: Vec<String>,
+    #[serde(default)]
+    pub estimate_minutes: Option<i64>,
+    #[serde(default)]
+    pub scheduled_date: Option<String>,
+    #[serde(default)]
+    pub scheduled_start_minute: Option<i64>,
+    #[serde(default)]
+    pub is_urgent: bool,
+    #[serde(default)]
+    pub is_important: bool,
+    #[serde(default)]
+    pub recurrence_rule: Option<String>,
+    #[serde(default)]
+    pub external_ref_json: Option<String>,
     pub origin_key: Option<String>,
     pub expected_revision: Option<i64>,
     pub completed_at: Option<i64>,
@@ -161,6 +294,24 @@ pub struct Task {
     pub optional: bool,
     pub resources: Vec<TaskResource>,
     pub prerequisite_ids: Vec<String>,
+    #[serde(default)]
+    pub tag_ids: Vec<String>,
+    #[serde(default)]
+    pub estimate_minutes: Option<i64>,
+    #[serde(default)]
+    pub time_spent_seconds: i64,
+    #[serde(default)]
+    pub scheduled_date: Option<String>,
+    #[serde(default)]
+    pub scheduled_start_minute: Option<i64>,
+    #[serde(default)]
+    pub is_urgent: bool,
+    #[serde(default)]
+    pub is_important: bool,
+    #[serde(default)]
+    pub recurrence_rule: Option<String>,
+    #[serde(default)]
+    pub external_ref_json: Option<String>,
     pub origin_key: Option<String>,
     pub revision: i64,
     pub created_at: i64,
@@ -191,6 +342,8 @@ pub struct TaskSnapshot {
     pub tasks: Vec<Task>,
     #[serde(default)]
     pub sources: Vec<PlanSource>,
+    #[serde(default)]
+    pub tags: Vec<TaskTag>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -365,10 +518,10 @@ pub fn open_path(path: &Path) -> Result<Connection, String> {
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(db_error)?;
-    if version > 1 {
+    if version > 2 {
         return Err(format!("Unsupported task database version: {version}"));
     }
-    if version == 0 {
+    if version < 2 {
         conn.execute_batch("BEGIN IMMEDIATE").map_err(db_error)?;
         let current_version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -420,7 +573,33 @@ pub fn open_path(path: &Path) -> Result<Connection, String> {
             for plan_id in plan_ids {
                 normalize_plan_source_order(&conn, &plan_id)?;
             }
-            conn.pragma_update(None, "user_version", 1)
+        }
+        if current_version < 2 {
+            ensure_column(&conn, "tasks", "estimate_minutes", "INTEGER")?;
+            ensure_column(
+                &conn,
+                "tasks",
+                "time_spent_seconds",
+                "INTEGER NOT NULL DEFAULT 0",
+            )?;
+            ensure_column(&conn, "tasks", "scheduled_date", "TEXT")?;
+            ensure_column(&conn, "tasks", "scheduled_start_minute", "INTEGER")?;
+            ensure_column(&conn, "tasks", "is_urgent", "INTEGER NOT NULL DEFAULT 0")?;
+            ensure_column(
+                &conn,
+                "tasks",
+                "is_important",
+                "INTEGER NOT NULL DEFAULT 0",
+            )?;
+            ensure_column(&conn, "tasks", "recurrence_rule", "TEXT")?;
+            ensure_column(&conn, "tasks", "external_ref_json", "TEXT")?;
+            conn.execute_batch(SCHEMA_V2).map_err(db_error)?;
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_tasks_scheduled ON tasks(scheduled_date, scheduled_start_minute)",
+                [],
+            )
+            .map_err(db_error)?;
+            conn.pragma_update(None, "user_version", 2)
                 .map_err(db_error)?;
         }
         conn.execute_batch("COMMIT").map_err(db_error)?;
@@ -564,7 +743,10 @@ fn validate_resources(resources: &[TaskResource]) -> Result<String, String> {
         return Err("一个任务最多关联 20 个资源。".to_string());
     }
     for resource in resources {
-        if !matches!(resource.kind.as_str(), "ebook" | "youtube")
+        if !matches!(
+            resource.kind.as_str(),
+            "ebook" | "youtube" | "doc" | "mindmap" | "math" | "literature" | "codelab"
+        )
             || resource.resource_id.trim().is_empty()
             || resource.resource_id.len() > 2048
             || resource.title.chars().count() > 500
@@ -667,6 +849,21 @@ fn write_task(conn: &Connection, input: &TaskInput, timestamp: i64) -> Result<St
     }
     let note = clean_optional(&input.note, 4000)?;
     let due_date = validate_due_date(&input.due_date)?;
+    let scheduled_date = validate_due_date(&input.scheduled_date)?;
+    let estimate_minutes = match input.estimate_minutes {
+        Some(minutes) if !(1..=1440 * 7).contains(&minutes) => {
+            return Err("预估时长需在 1 分钟到 7 天之间。".to_string());
+        }
+        other => other,
+    };
+    let scheduled_start_minute = match input.scheduled_start_minute {
+        Some(minute) if !(0..1440).contains(&minute) => {
+            return Err("排期开始时间需在 00:00 到 23:59 之间。".to_string());
+        }
+        other => other,
+    };
+    let recurrence_rule = clean_optional(&input.recurrence_rule, 128)?;
+    let external_ref_json = clean_optional(&input.external_ref_json, 4096)?;
     let origin = clean_optional(&input.origin_key, 4096)?;
     let resources = validate_resources(&input.resources)?;
     for reference in [&input.plan_id, &input.parent_id].into_iter().flatten() {
@@ -694,15 +891,42 @@ fn write_task(conn: &Connection, input: &TaskInput, timestamp: i64) -> Result<St
     };
     let archived_at = input.archived_at;
     conn.execute(
-        "INSERT INTO tasks(id,plan_id,parent_id,title,note,status,priority,due_date,position,optional,resources_json,origin_key,revision,created_at,updated_at,completed_at,archived_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1,?13,?13,?14,?15)
+        "INSERT INTO tasks(id,plan_id,parent_id,title,note,status,priority,due_date,position,optional,resources_json,origin_key,revision,created_at,updated_at,completed_at,archived_at,estimate_minutes,scheduled_date,scheduled_start_minute,is_urgent,is_important,recurrence_rule,external_ref_json)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1,?13,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)
          ON CONFLICT(id) DO UPDATE SET plan_id=excluded.plan_id,parent_id=excluded.parent_id,title=excluded.title,
            note=excluded.note,status=excluded.status,priority=excluded.priority,due_date=excluded.due_date,
            position=excluded.position,optional=excluded.optional,resources_json=excluded.resources_json,
+           estimate_minutes=excluded.estimate_minutes,scheduled_date=excluded.scheduled_date,
+           scheduled_start_minute=excluded.scheduled_start_minute,is_urgent=excluded.is_urgent,
+           is_important=excluded.is_important,recurrence_rule=excluded.recurrence_rule,
+           external_ref_json=excluded.external_ref_json,
            revision=tasks.revision+1,updated_at=excluded.updated_at,
            completed_at=excluded.completed_at,
            archived_at=excluded.archived_at",
-        params![id,input.plan_id,input.parent_id,title,note,input.status,input.priority,due_date,input.position,i64::from(input.optional),resources,origin,timestamp,completed_at,archived_at],
+        params![
+            id,
+            input.plan_id,
+            input.parent_id,
+            title,
+            note,
+            input.status,
+            input.priority,
+            due_date,
+            input.position,
+            i64::from(input.optional),
+            resources,
+            origin,
+            timestamp,
+            completed_at,
+            archived_at,
+            estimate_minutes,
+            scheduled_date,
+            scheduled_start_minute,
+            i64::from(input.is_urgent),
+            i64::from(input.is_important),
+            recurrence_rule,
+            external_ref_json
+        ],
     ).map_err(db_error)?;
     conn.execute(
         "DELETE FROM task_dependencies WHERE task_id=?1",
@@ -718,6 +942,21 @@ fn write_task(conn: &Connection, input: &TaskInput, timestamp: i64) -> Result<St
             conn.execute(
                 "INSERT INTO task_dependencies(task_id,prerequisite_id) VALUES (?1,?2)",
                 params![id, prerequisite],
+            )
+            .map_err(db_error)?;
+        }
+    }
+    conn.execute("DELETE FROM task_tag_links WHERE task_id=?1", params![id])
+        .map_err(db_error)?;
+    let mut seen_tags = HashSet::new();
+    for tag_id in &input.tag_ids {
+        if !valid_id(tag_id) {
+            return Err("任务标签编号无效。".to_string());
+        }
+        if seen_tags.insert(tag_id) {
+            conn.execute(
+                "INSERT OR IGNORE INTO task_tag_links(task_id,tag_id) VALUES (?1,?2)",
+                params![id, tag_id],
             )
             .map_err(db_error)?;
         }
@@ -800,7 +1039,7 @@ pub fn snapshot(conn: &Connection) -> Result<TaskSnapshot, String> {
         .map_err(db_error)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_error)?;
-    let mut stmt = conn.prepare("SELECT id,plan_id,parent_id,title,note,status,priority,due_date,position,optional,resources_json,origin_key,revision,created_at,updated_at,completed_at,archived_at,source_key,source_present FROM tasks ORDER BY position,created_at,id").map_err(db_error)?;
+    let mut stmt = conn.prepare("SELECT id,plan_id,parent_id,title,note,status,priority,due_date,position,optional,resources_json,origin_key,revision,created_at,updated_at,completed_at,archived_at,source_key,source_present,estimate_minutes,time_spent_seconds,scheduled_date,scheduled_start_minute,is_urgent,is_important,recurrence_rule,external_ref_json FROM tasks ORDER BY position,created_at,id").map_err(db_error)?;
     let mut tasks = stmt
         .query_map([], |row| {
             let resources: String = row.get(10)?;
@@ -823,6 +1062,15 @@ pub fn snapshot(conn: &Connection) -> Result<TaskSnapshot, String> {
                     )
                 })?,
                 prerequisite_ids: Vec::new(),
+                tag_ids: Vec::new(),
+                estimate_minutes: row.get(19)?,
+                time_spent_seconds: row.get::<_, Option<i64>>(20)?.unwrap_or(0),
+                scheduled_date: row.get(21)?,
+                scheduled_start_minute: row.get(22)?,
+                is_urgent: row.get::<_, Option<i64>>(23)?.unwrap_or(0) != 0,
+                is_important: row.get::<_, Option<i64>>(24)?.unwrap_or(0) != 0,
+                recurrence_rule: row.get(25)?,
+                external_ref_json: row.get(26)?,
                 origin_key: row.get(11)?,
                 revision: row.get(12)?,
                 created_at: row.get(13)?,
@@ -837,13 +1085,35 @@ pub fn snapshot(conn: &Connection) -> Result<TaskSnapshot, String> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_error)?;
     let mut dep = conn.prepare("SELECT prerequisite_id FROM task_dependencies WHERE task_id=?1 ORDER BY prerequisite_id").map_err(db_error)?;
+    let mut tag_link = conn.prepare("SELECT tag_id FROM task_tag_links WHERE task_id=?1 ORDER BY tag_id").map_err(db_error)?;
     for task in &mut tasks {
         task.prerequisite_ids = dep
             .query_map(params![task.id], |row| row.get(0))
             .map_err(db_error)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db_error)?;
+        task.tag_ids = tag_link
+            .query_map(params![task.id], |row| row.get(0))
+            .map_err(db_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_error)?;
     }
+    let mut tag_stmt = conn
+        .prepare("SELECT id,title,color,position,created_at FROM task_tags ORDER BY position,title,id")
+        .map_err(db_error)?;
+    let tags = tag_stmt
+        .query_map([], |row| {
+            Ok(TaskTag {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                color: row.get(2)?,
+                position: row.get(3)?,
+                created_at: row.get(4)?,
+            })
+        })
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)?;
     let mut stmt = conn
         .prepare(
             "SELECT s.source_key,s.plan_id,s.source_kind,s.title,s.last_synced_at,s.sort_order,
@@ -874,6 +1144,7 @@ pub fn snapshot(conn: &Connection) -> Result<TaskSnapshot, String> {
         plans,
         tasks,
         sources,
+        tags,
     })
 }
 
@@ -1801,6 +2072,310 @@ pub fn delete_task(conn: &Connection, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn save_tag(conn: &Connection, input: &TaskTagInput, timestamp: i64) -> Result<TaskTag, String> {
+    let title = input.title.trim();
+    if title.is_empty() || title.chars().count() > 40 {
+        return Err("标签名称需为 1 到 40 个字符。".to_string());
+    }
+    let id = input
+        .id
+        .clone()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    if !valid_id(&id) {
+        return Err("标签编号无效。".to_string());
+    }
+    let color = input
+        .color
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| {
+            matches!(
+                *value,
+                "accent" | "teal" | "amber" | "coral" | "violet" | "green" | "slate"
+            )
+        })
+        .unwrap_or("accent")
+        .to_string();
+    conn.execute(
+        "INSERT INTO task_tags(id,title,color,position,created_at) VALUES (?1,?2,?3,?4,?5)
+         ON CONFLICT(id) DO UPDATE SET title=excluded.title,color=excluded.color,position=excluded.position",
+        params![id, title, color, input.position, timestamp],
+    )
+    .map_err(db_error)?;
+    conn.query_row(
+        "SELECT id,title,color,position,created_at FROM task_tags WHERE id=?1",
+        params![id],
+        |row| {
+            Ok(TaskTag {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                color: row.get(2)?,
+                position: row.get(3)?,
+                created_at: row.get(4)?,
+            })
+        },
+    )
+    .map_err(db_error)
+}
+
+pub fn delete_tag(conn: &Connection, id: &str) -> Result<(), String> {
+    if !valid_id(id) {
+        return Err("标签编号无效。".to_string());
+    }
+    conn.execute("DELETE FROM task_tags WHERE id=?1", params![id])
+        .map_err(db_error)?;
+    Ok(())
+}
+
+pub fn record_time_log(
+    conn: &Connection,
+    input: &TimeLogInput,
+    timestamp: i64,
+) -> Result<TimeLog, String> {
+    if !valid_id(&input.task_id) {
+        return Err("任务编号无效。".to_string());
+    }
+    if input.duration_seconds <= 0 || input.duration_seconds > 24 * 3600 {
+        return Err("单次计时时长需在 1 秒到 24 小时之间。".to_string());
+    }
+    if !matches!(
+        input.mode.as_str(),
+        "stopwatch" | "pomodoro" | "flowtime" | "manual"
+    ) {
+        return Err("计时模式无效。".to_string());
+    }
+    let date_key = validate_due_date(&Some(input.date_key.clone()))?
+        .ok_or_else(|| "计时日期不能为空。".to_string())?;
+    let note = clean_optional(&input.note, 500)?;
+    let id = Uuid::new_v4().to_string();
+    let tx = conn.unchecked_transaction().map_err(db_error)?;
+    let exists: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)",
+            params![input.task_id],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    if !exists {
+        return Err("目标任务不存在。".to_string());
+    }
+    tx.execute(
+        "INSERT INTO time_logs(id,task_id,started_at,ended_at,duration_seconds,mode,date_key,note)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![
+            id,
+            input.task_id,
+            input.started_at,
+            input.ended_at.max(input.started_at),
+            input.duration_seconds,
+            input.mode,
+            date_key,
+            note
+        ],
+    )
+    .map_err(db_error)?;
+    tx.execute(
+        "UPDATE tasks SET time_spent_seconds=time_spent_seconds+?1, updated_at=?2 WHERE id=?3",
+        params![input.duration_seconds, timestamp, input.task_id],
+    )
+    .map_err(db_error)?;
+    tx.commit().map_err(db_error)?;
+    Ok(TimeLog {
+        id,
+        task_id: input.task_id.clone(),
+        started_at: input.started_at,
+        ended_at: input.ended_at.max(input.started_at),
+        duration_seconds: input.duration_seconds,
+        mode: input.mode.clone(),
+        date_key,
+        note,
+    })
+}
+
+pub fn query_worklog(
+    conn: &Connection,
+    from_date: &str,
+    to_date: &str,
+) -> Result<WorklogSummary, String> {
+    let from = validate_due_date(&Some(from_date.to_string()))?
+        .ok_or_else(|| "起始日期不能为空。".to_string())?;
+    let to = validate_due_date(&Some(to_date.to_string()))?
+        .ok_or_else(|| "结束日期不能为空。".to_string())?;
+    if to < from {
+        return Err("结束日期不能早于起始日期。".to_string());
+    }
+    let snap = snapshot(conn)?;
+    let plan_map: HashMap<&str, &Plan> =
+        snap.plans.iter().map(|p| (p.id.as_str(), p)).collect();
+    let tag_map: HashMap<&str, &TaskTag> =
+        snap.tags.iter().map(|t| (t.id.as_str(), t)).collect();
+    let task_map: HashMap<&str, &Task> =
+        snap.tasks.iter().map(|t| (t.id.as_str(), t)).collect();
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT id,task_id,started_at,ended_at,duration_seconds,mode,date_key,note
+             FROM time_logs WHERE date_key>=?1 AND date_key<=?2
+             ORDER BY date_key DESC, started_at DESC",
+        )
+        .map_err(db_error)?;
+    let logs = stmt
+        .query_map(params![from, to], |row| {
+            Ok(TimeLog {
+                id: row.get(0)?,
+                task_id: row.get(1)?,
+                started_at: row.get(2)?,
+                ended_at: row.get(3)?,
+                duration_seconds: row.get(4)?,
+                mode: row.get(5)?,
+                date_key: row.get(6)?,
+                note: row.get(7)?,
+            })
+        })
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)?;
+
+    let mut daily_map: HashMap<String, (i64, usize)> = HashMap::new();
+    let mut plan_buckets: HashMap<String, (String, i64, usize)> = HashMap::new();
+    let mut tag_buckets: HashMap<String, (String, Option<String>, i64, usize)> = HashMap::new();
+    let mut seen_tasks: HashSet<&str> = HashSet::new();
+    let mut total_seconds = 0i64;
+
+    for log in &logs {
+        total_seconds += log.duration_seconds;
+        seen_tasks.insert(log.task_id.as_str());
+        let d_entry = daily_map.entry(log.date_key.clone()).or_insert((0, 0));
+        d_entry.0 += log.duration_seconds;
+        d_entry.1 += 1;
+
+        if let Some(task) = task_map.get(log.task_id.as_str()) {
+            let (plan_key, plan_label) = match task.plan_id.as_deref() {
+                Some(pid) => (
+                    pid.to_string(),
+                    plan_map
+                        .get(pid)
+                        .map(|p| p.title.clone())
+                        .unwrap_or_else(|| "收集箱".to_string()),
+                ),
+                None => ("inbox".to_string(), "收集箱".to_string()),
+            };
+            let p_entry = plan_buckets
+                .entry(plan_key)
+                .or_insert((plan_label, 0, 0));
+            p_entry.1 += log.duration_seconds;
+            p_entry.2 += 1;
+
+            for tag_id in &task.tag_ids {
+                if let Some(tag) = tag_map.get(tag_id.as_str()) {
+                    let t_entry = tag_buckets.entry(tag.id.clone()).or_insert((
+                        tag.title.clone(),
+                        Some(tag.color.clone()),
+                        0,
+                        0,
+                    ));
+                    t_entry.2 += log.duration_seconds;
+                    t_entry.3 += 1;
+                }
+            }
+        }
+    }
+
+    let mut estimated_minutes_total = 0i64;
+    let mut tracked_estimate_seconds = 0i64;
+    for task_id in seen_tasks {
+        if let Some(task) = task_map.get(task_id) {
+            if let Some(est) = task.estimate_minutes {
+                estimated_minutes_total += est;
+                tracked_estimate_seconds += task.time_spent_seconds;
+            }
+        }
+    }
+
+    let mut daily: Vec<WorklogDailyBucket> = daily_map
+        .into_iter()
+        .map(|(date_key, (duration_seconds, session_count))| WorklogDailyBucket {
+            date_key,
+            duration_seconds,
+            session_count,
+        })
+        .collect();
+    daily.sort_by(|a, b| a.date_key.cmp(&b.date_key));
+
+    let mut by_plan: Vec<WorklogBucket> = plan_buckets
+        .into_iter()
+        .map(|(key, (label, duration_seconds, session_count))| WorklogBucket {
+            key,
+            label,
+            duration_seconds,
+            session_count,
+            color: None,
+        })
+        .collect();
+    by_plan.sort_by(|a, b| b.duration_seconds.cmp(&a.duration_seconds));
+
+    let mut by_tag: Vec<WorklogBucket> = tag_buckets
+        .into_iter()
+        .map(|(key, (label, color, duration_seconds, session_count))| WorklogBucket {
+            key,
+            label,
+            duration_seconds,
+            session_count,
+            color,
+        })
+        .collect();
+    by_tag.sort_by(|a, b| b.duration_seconds.cmp(&a.duration_seconds));
+
+    Ok(WorklogSummary {
+        from_date: from,
+        to_date: to,
+        total_seconds,
+        total_sessions: logs.len(),
+        estimated_minutes_total,
+        tracked_estimate_seconds,
+        daily,
+        by_plan,
+        by_tag,
+        logs,
+    })
+}
+
+pub fn reorder_tasks(
+    conn: &Connection,
+    updates: &[TaskOrderUpdate],
+    timestamp: i64,
+) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(db_error)?;
+    for item in updates {
+        if !valid_id(&item.id) {
+            return Err("任务编号无效。".to_string());
+        }
+        if item.update_schedule {
+            let scheduled_date = validate_due_date(&item.scheduled_date)?;
+            let start_min = match item.scheduled_start_minute {
+                Some(m) if !(0..1440).contains(&m) => {
+                    return Err("排期开始时间需在 00:00 到 23:59 之间。".to_string());
+                }
+                other => other,
+            };
+            tx.execute(
+                "UPDATE tasks SET position=?1, scheduled_date=?2, scheduled_start_minute=?3, updated_at=?4, revision=revision+1 WHERE id=?5",
+                params![item.position, scheduled_date, start_min, timestamp, item.id],
+            )
+            .map_err(db_error)?;
+        } else {
+            tx.execute(
+                "UPDATE tasks SET position=?1, updated_at=?2, revision=revision+1 WHERE id=?3",
+                params![item.position, timestamp, item.id],
+            )
+            .map_err(db_error)?;
+        }
+    }
+    tx.commit().map_err(db_error)?;
+    Ok(())
+}
+
 pub fn archive_done(
     conn: &Connection,
     plan_id: Option<&str>,
@@ -1882,6 +2457,14 @@ mod tests {
             optional: false,
             resources: vec![],
             prerequisite_ids: vec![],
+            tag_ids: vec![],
+            estimate_minutes: None,
+            scheduled_date: None,
+            scheduled_start_minute: None,
+            is_urgent: false,
+            is_important: false,
+            recurrence_rule: None,
+            external_ref_json: None,
             origin_key: None,
             expected_revision: None,
             completed_at: None,
@@ -2103,5 +2686,84 @@ mod tests {
         let after = habit_snapshot(&conn, "2026-11-01", "2026-11-30").unwrap();
         assert!(after.habits.is_empty());
         assert!(after.occurrences.is_empty());
+    }
+
+    #[test]
+    fn v2_tags_time_logs_worklog_and_reorder_work() {
+        let conn = db();
+        let tag = save_tag(
+            &conn,
+            &TaskTagInput {
+                id: None,
+                title: "线性代数".into(),
+                color: Some("teal".into()),
+                position: 0,
+            },
+            1,
+        )
+        .unwrap();
+
+        let mut t = task("math-1");
+        t.title = "精读特征值".into();
+        t.tag_ids = vec![tag.id.clone()];
+        t.estimate_minutes = Some(60);
+        t.scheduled_date = Some("2026-12-20".into());
+        t.scheduled_start_minute = Some(540);
+        t.is_important = true;
+        save_task(&conn, &t, 10).unwrap();
+
+        let log = record_time_log(
+            &conn,
+            &TimeLogInput {
+                task_id: "math-1".into(),
+                started_at: 1000,
+                ended_at: 2500,
+                duration_seconds: 1500,
+                mode: "pomodoro".into(),
+                date_key: "2026-12-20".into(),
+                note: Some("完成第一轮推导".into()),
+            },
+            2500,
+        )
+        .unwrap();
+        assert_eq!(log.duration_seconds, 1500);
+
+        let snap = snapshot(&conn).unwrap();
+        assert_eq!(snap.tags.len(), 1);
+        let saved = snap.tasks.iter().find(|item| item.id == "math-1").unwrap();
+        assert_eq!(saved.time_spent_seconds, 1500);
+        assert_eq!(saved.estimate_minutes, Some(60));
+        assert_eq!(saved.scheduled_start_minute, Some(540));
+        assert_eq!(saved.tag_ids, vec![tag.id.clone()]);
+        assert!(saved.is_important);
+
+        let wl = query_worklog(&conn, "2026-12-01", "2026-12-31").unwrap();
+        assert_eq!(wl.total_seconds, 1500);
+        assert_eq!(wl.total_sessions, 1);
+        assert_eq!(wl.estimated_minutes_total, 60);
+        assert_eq!(wl.by_tag[0].label, "线性代数");
+        assert_eq!(wl.by_plan[0].label, "收集箱");
+
+        reorder_tasks(
+            &conn,
+            &[TaskOrderUpdate {
+                id: "math-1".into(),
+                position: 5,
+                update_schedule: true,
+                scheduled_date: Some("2026-12-21".into()),
+                scheduled_start_minute: Some(600),
+            }],
+            3000,
+        )
+        .unwrap();
+        let moved = snapshot(&conn).unwrap().tasks.remove(0);
+        assert_eq!(moved.position, 5);
+        assert_eq!(moved.scheduled_date.as_deref(), Some("2026-12-21"));
+        assert_eq!(moved.scheduled_start_minute, Some(600));
+
+        delete_tag(&conn, &tag.id).unwrap();
+        let after = snapshot(&conn).unwrap();
+        assert!(after.tags.is_empty());
+        assert!(after.tasks[0].tag_ids.is_empty());
     }
 }

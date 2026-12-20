@@ -191,7 +191,112 @@
 }
 
 .task-week-hours .task-week-hour {
-  min-height: 40px;
+  min-height: 44px;
+}
+
+.task-week-timeline-wrap {
+  position: relative;
+}
+
+.task-week-timeline-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: var(--task-week-gutter-width) repeat(7, minmax(0, 1fr));
+  pointer-events: none;
+}
+
+.task-week-timeline-col {
+  position: relative;
+  min-width: 0;
+}
+
+.task-week-slot-cell {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.task-week-slot-cell.is-drop-over {
+  background: var(--ui-accent-soft);
+}
+
+.task-week-now-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--ui-danger);
+  z-index: 4;
+  pointer-events: none;
+}
+
+.task-week-timebox {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  border-radius: 4px;
+  border: 1px solid var(--ui-accent-ring);
+  border-left: 3px solid var(--ui-accent-primary);
+  background: var(--ui-accent-soft);
+  color: var(--ui-ink-primary);
+  padding: 2px 5px 8px;
+  font-size: 11px;
+  line-height: 1.25;
+  overflow: hidden;
+  pointer-events: auto;
+  cursor: grab;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.task-week-timebox.is-done {
+  opacity: 0.6;
+  border-left-color: var(--ui-success);
+}
+
+.task-week-timebox.is-priority-3 {
+  border-left-color: var(--ui-danger);
+}
+
+.task-week-timebox.is-priority-2 {
+  border-left-color: var(--ui-warning);
+}
+
+.task-week-timebox-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: var(--ui-ink-primary);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.task-week-timebox-meta {
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--ui-ink-muted);
+}
+
+.task-week-timebox-resize {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 7px;
+  cursor: ns-resize;
+}
+
+.task-week-timebox-resize:hover {
+  background: var(--ui-accent-ring);
 }
 
 .task-week-hour > .is-selected,

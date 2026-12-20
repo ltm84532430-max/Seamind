@@ -1,0 +1,670 @@
+/* ==========================================================================
+   Task Design System — Base Shell, 52px Single Header, Sidebar & Primitives
+   100% flat CSS (zero rule nesting) · strictly Seamind semantic tokens.
+   Zero bare-tag global resets so child components never fight specificity.
+   ========================================================================== */
+
+/* --- Explicit Low-Specificity UI Primitives --- */
+.t-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 6px;
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.t-btn:hover:not(:disabled) {
+  background: var(--ui-surface-hover);
+  border-color: var(--ui-border-strong);
+}
+
+.t-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.t-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-accent-solid);
+  border-radius: 6px;
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.t-btn-primary:hover:not(:disabled) {
+  background: var(--ui-accent-solid-hover);
+  border-color: var(--ui-accent-solid-hover);
+}
+
+.t-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.t-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-danger);
+  border-radius: 6px;
+  background: var(--ui-danger);
+  color: var(--ui-ink-inverse);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.t-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.t-btn-ghost:hover:not(:disabled) {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.t-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.t-icon-btn:hover:not(:disabled) {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.t-icon-btn.is-active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+}
+
+.t-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.t-field {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 6px;
+  background: var(--ui-surface-input);
+  color: var(--ui-ink-primary);
+  font-size: 12.5px;
+  outline: none;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.t-field:focus {
+  border-color: var(--ui-accent-primary);
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
+}
+
+.t-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 6px;
+  background: var(--ui-surface-input);
+  color: var(--ui-ink-primary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.t-textarea:focus {
+  border-color: var(--ui-accent-primary);
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
+}
+
+/* --- Task App Shell --- */
+.task-app {
+  background: var(--ui-surface-app);
+  color: var(--ui-ink-primary);
+}
+
+.task-app-main {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ui-surface-app);
+}
+
+/* --- Single Calm 52px Top Header (Super Productivity Inspired) --- */
+.t-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 18px;
+  flex: 0 0 52px;
+  background: var(--ui-surface-app);
+  border-bottom: 1px solid var(--ui-border-subtle);
+  position: relative;
+  z-index: 12;
+}
+
+.t-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.t-header-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ui-ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t-header-view-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--ui-surface-subtle);
+  border: 1px solid var(--ui-border-subtle);
+  flex-shrink: 0;
+}
+
+.t-header-view-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.t-header-view-btn:hover {
+  color: var(--ui-ink-primary);
+}
+
+.t-header-view-btn.is-active {
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-weight: 600;
+  box-shadow: var(--ui-shadow-sm);
+}
+
+/* Centered Circular Timer Focal Control */
+.t-header-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.t-header-timer-fab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+  box-shadow: var(--ui-shadow-sm);
+  cursor: pointer;
+  transition:
+    transform 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.t-header-timer-fab:hover {
+  transform: scale(1.04);
+  background: var(--ui-accent-solid-hover);
+}
+
+.t-header-timer-fab.is-running {
+  background: var(--ui-romance);
+  color: var(--ui-ink-inverse);
+}
+
+.t-header-timer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  max-width: 190px;
+  cursor: pointer;
+}
+
+.t-header-timer-chip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ui-font);
+  color: var(--ui-ink-primary);
+}
+
+.t-header-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.t-header-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--ui-border-subtle);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+
+.t-header-popover-anchor {
+  position: relative;
+}
+
+.t-header-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 248px;
+  padding: 12px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 10px;
+  background: var(--ui-surface-elevated);
+  box-shadow: var(--ui-shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.t-popover-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+}
+
+.t-popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ui-ink-secondary);
+}
+
+.t-popover-action {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.t-popover-action:hover {
+  background: var(--ui-surface-hover);
+}
+
+/* --- Calm Sidebar --- */
+.t-sidebar {
+  display: flex;
+  flex: 0 0 218px;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px 8px;
+  border-right: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-sidebar);
+  overflow-y: auto;
+  gap: 2px;
+}
+
+.t-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px 8px;
+}
+
+.t-sidebar-brand {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ui-ink-primary);
+}
+
+.t-sidebar-mode-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--ui-surface-subtle);
+  border: 1px solid var(--ui-border-subtle);
+  margin: 0 2px 8px;
+}
+
+.t-sidebar-mode-seg button {
+  flex: 1;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.t-sidebar-mode-seg button.is-active {
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-weight: 600;
+  box-shadow: var(--ui-shadow-sm);
+}
+
+.t-nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.1s ease,
+    color 0.1s ease;
+}
+
+.t-nav-item:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.t-nav-item.is-active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+}
+
+.t-nav-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t-nav-item-count {
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.t-nav-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 6px 4px 9px;
+}
+
+.t-nav-section-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ui-ink-muted);
+}
+
+.t-nav-row {
+  display: flex;
+  align-items: center;
+  position: relative;
+  border-radius: 6px;
+}
+
+.t-nav-row-actions {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  background: var(--ui-surface-sidebar);
+  border-radius: 4px;
+  transition: opacity 0.1s ease;
+}
+
+.t-nav-row:hover .t-nav-row-actions,
+.t-nav-row:focus-within .t-nav-row-actions {
+  opacity: 1;
+}
+
+.t-sidebar-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 4px;
+}
+
+.t-sidebar-inline-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.t-sidebar-footer {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* --- Semantic Tag Dots & Swatches --- */
+.t-tag-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--ui-accent-primary);
+}
+
+.t-tag-dot.is-teal {
+  background: var(--ui-viz-1);
+}
+
+.t-tag-dot.is-amber {
+  background: var(--ui-viz-3);
+}
+
+.t-tag-dot.is-coral {
+  background: var(--ui-viz-4);
+}
+
+.t-tag-dot.is-violet {
+  background: var(--ui-viz-5);
+}
+
+.t-tag-dot.is-green {
+  background: var(--ui-viz-6);
+}
+
+.t-tag-dot.is-slate {
+  background: var(--ui-ink-muted);
+}
+
+.t-tag-colors {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.t-tag-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.t-tag-swatch.is-selected {
+  border-color: var(--ui-ink-primary);
+}
+
+/* --- Compact Notices --- */
+.t-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 18px 0;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.t-notice.is-error {
+  border-color: var(--ui-danger-border);
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
+}
+
+.t-notice-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.t-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 48px 20px;
+  color: var(--ui-ink-muted);
+  font-size: 13px;
+  text-align: center;
+}

@@ -40,7 +40,13 @@ function linePath(
     .join(' ');
 }
 
-function HabitTrendChart({ days }: { days: DailyHabitStats[] }) {
+function HabitTrendChart({
+  days,
+  onSelectDate,
+}: {
+  days: DailyHabitStats[];
+  onSelectDate(date: string): void;
+}) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState(0);
   useEffect(() => {
@@ -57,11 +63,11 @@ function HabitTrendChart({ days }: { days: DailyHabitStats[] }) {
     return () => observer.disconnect();
   }, []);
   const width = Math.max(640, days.length * 4, containerWidth);
-  const height = 220;
-  const left = 42;
+  const height = 200;
+  const left = 40;
   const right = 14;
   const top = 14;
-  const bottom = 30;
+  const bottom = 28;
   const plotWidth = width - left - right;
   const plotHeight = height - top - bottom;
   const maxValue = Math.max(
@@ -119,21 +125,36 @@ function HabitTrendChart({ days }: { days: DailyHabitStats[] }) {
             d={linePath(days, 'skipped', xFor, yFor)}
           />
         )}
-        {days.map((day, index) => (
-          <g key={day.date} className="habit-trend-point">
-            <title>
-              {`${fullDate(day.date)} · 完成 ${day.done} 次 · 跳过 ${day.skipped} 次`}
-            </title>
-            {day.done > 0 && (
-              <circle
-                className="is-done"
-                cx={xFor(index)}
-                cy={yFor(day.done)}
-                r="2.5"
-              />
-            )}
-          </g>
-        ))}
+        {days.map((day, index) => {
+          const active = day.done > 0 || day.skipped > 0;
+          return (
+            <g
+              key={day.date}
+              className={`habit-trend-point${active ? ' is-clickable' : ''}`}
+              onClick={active ? () => onSelectDate(day.date) : undefined}
+            >
+              <title>
+                {`${fullDate(day.date)} · 完成 ${day.done} 次 · 跳过 ${day.skipped} 次${active ? '（点击查看当天）' : ''}`}
+              </title>
+              {active && (
+                <circle
+                  className="is-hit"
+                  cx={xFor(index)}
+                  cy={yFor(day.done > 0 ? day.done : day.skipped)}
+                  r="8"
+                />
+              )}
+              {day.done > 0 && (
+                <circle
+                  className="is-done"
+                  cx={xFor(index)}
+                  cy={yFor(day.done)}
+                  r="2.5"
+                />
+              )}
+            </g>
+          );
+        })}
         {xTicks.map((tick) => (
           <text
             className="habit-chart-date"
@@ -286,8 +307,12 @@ export default function HabitStatistics({
       }),
     [selectedHabits, selectedOccurrences, fromDate, today],
   );
-  const recordedDays = useMemo(
-    () => days.filter((day) => day.done + day.skipped > 0),
+  const recordedDaysDesc = useMemo(
+    () =>
+      days
+        .filter((day) => day.done + day.skipped > 0)
+        .slice()
+        .reverse(),
     [days],
   );
   const habitsWithRecords = new Set(
@@ -306,11 +331,12 @@ export default function HabitStatistics({
 
   return (
     <section className="habit-stats-view" aria-label="习惯打卡统计">
-      <div className="habit-stats-toolbar">
-        <div className="habit-stats-scope">
-          <label>
-            习惯
+      <div className="habit-stats-inner">
+        <div className="habit-stats-toolbar">
+          <div className="habit-stats-scope">
             <select
+              className="t-field"
+              aria-label="选择统计习惯"
               value={habitFilter}
               onChange={(event) => setHabitFilter(event.target.value)}
             >
@@ -322,179 +348,200 @@ export default function HabitStatistics({
                 </option>
               ))}
             </select>
-          </label>
-          <div
-            className="habit-stats-period"
-            role="group"
-            aria-label="统计时间范围"
-          >
-            {PERIODS.map((period) => (
-              <button
-                type="button"
-                className={periodDays === period ? 'is-active' : ''}
-                key={period}
-                onClick={() => setPeriodDays(period)}
-              >
-                近 {period} 天
-              </button>
-            ))}
+            <div
+              className="t-header-view-switcher"
+              role="group"
+              aria-label="统计时间范围"
+            >
+              {PERIODS.map((period) => (
+                <button
+                  type="button"
+                  className={`t-header-view-btn${periodDays === period ? ' is-active' : ''}`}
+                  key={period}
+                  onClick={() => setPeriodDays(period)}
+                >
+                  近 {period} 天
+                </button>
+              ))}
+            </div>
           </div>
+          <span className="habit-stats-range">
+            {fromDate} — {today}
+          </span>
         </div>
-        <span className="habit-stats-range">
-          {fromDate} — {today}
-        </span>
-      </div>
 
-      {error && (
-        <div className="habit-stats-error" role="alert">
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new Event(TASKS_CHANGED_EVENT))}
-          >
-            重试
-          </button>
+        {error && (
+          <div className="t-notice is-error" role="alert" style={{ margin: 0 }}>
+            <span>{error}</span>
+            <button
+              type="button"
+              className="t-btn-ghost"
+              onClick={() =>
+                window.dispatchEvent(new Event(TASKS_CHANGED_EVENT))
+              }
+            >
+              重试
+            </button>
+          </div>
+        )}
+
+        <div className="habit-stats-cards">
+          <article className="habit-stats-metric">
+            <span className="habit-stats-metric-label">完成打卡</span>
+            <div className="habit-stats-metric-val">
+              <strong>{activeSnapshot ? totals.done : '—'}</strong>
+              <small>次</small>
+            </div>
+            <span className="habit-stats-metric-sub">
+              {activeSnapshot ? `覆盖 ${totals.completedDays} 天` : '—'}
+            </span>
+          </article>
+
+          <article className="habit-stats-metric">
+            <span className="habit-stats-metric-label">计划完成率</span>
+            <div className="habit-stats-metric-val">
+              <strong>
+                {activeSnapshot && streakAndRate.completionRate != null
+                  ? `${streakAndRate.completionRate}%`
+                  : '—'}
+              </strong>
+            </div>
+            <span className="habit-stats-metric-sub">
+              {activeSnapshot && streakAndRate.scheduledCount > 0
+                ? `${streakAndRate.completedScheduledCount} / ${streakAndRate.scheduledCount} 应打卡`
+                : '暂无计划打卡'}
+            </span>
+          </article>
+
+          <article className="habit-stats-metric">
+            <span className="habit-stats-metric-label">当前连续</span>
+            <div className="habit-stats-metric-val">
+              <strong>
+                {activeSnapshot ? streakAndRate.currentStreak : '—'}
+              </strong>
+              <small>天</small>
+            </div>
+            <span className="habit-stats-metric-sub">
+              {activeSnapshot ? `最长连续 ${streakAndRate.bestStreak} 天` : '—'}
+            </span>
+          </article>
+
+          <article className="habit-stats-metric">
+            <span className="habit-stats-metric-label">跳过记录</span>
+            <div className="habit-stats-metric-val">
+              <strong>{activeSnapshot ? totals.skipped : '—'}</strong>
+              <small>次</small>
+            </div>
+            <span className="habit-stats-metric-sub">
+              {activeSnapshot ? `有记录习惯 ${habitsWithRecords} 项` : '—'}
+            </span>
+          </article>
         </div>
-      )}
 
-      <div className="habit-stats-cards">
-        <article>
-          <span>完成打卡</span>
-          <strong>{activeSnapshot ? totals.done : '—'}</strong>
-          <small>次</small>
-        </article>
-        <article>
-          <span>当前连续</span>
-          <strong>{activeSnapshot ? streakAndRate.currentStreak : '—'}</strong>
-          <small>天</small>
-        </article>
-        <article>
-          <span>最长连续</span>
-          <strong>{activeSnapshot ? streakAndRate.bestStreak : '—'}</strong>
-          <small>天</small>
-        </article>
-        <article>
-          <span>计划完成率</span>
-          <strong>
-            {activeSnapshot && streakAndRate.completionRate != null
-              ? `${streakAndRate.completionRate}%`
-              : '—'}
-          </strong>
-          <small>
-            {activeSnapshot && streakAndRate.scheduledCount > 0
-              ? `${streakAndRate.completedScheduledCount}/${streakAndRate.scheduledCount}`
-              : '应打卡'}
-          </small>
-        </article>
-        <article>
-          <span>跳过记录</span>
-          <strong>{activeSnapshot ? totals.skipped : '—'}</strong>
-          <small>次</small>
-        </article>
-        <article>
-          <span>完成日期</span>
-          <strong>{activeSnapshot ? totals.completedDays : '—'}</strong>
-          <small>天</small>
-        </article>
-        <article>
-          <span>有记录的习惯</span>
-          <strong>{activeSnapshot ? habitsWithRecords : '—'}</strong>
-          <small>项</small>
-        </article>
-      </div>
-      {focusedHabit?.note && (
-        <p className="habit-stats-habit-note">备注：{focusedHabit.note}</p>
-      )}
+        {focusedHabit?.note && (
+          <p className="habit-stats-note">备注：{focusedHabit.note}</p>
+        )}
 
-      {!activeSnapshot ? (
-        <div className="habit-stats-empty">
-          {error
-            ? '当前时段的统计记录暂不可用。'
-            : loading
-              ? '正在载入统计记录…'
-              : '当前时段没有统计记录。'}
-        </div>
-      ) : (
-        <>
-          <section className="habit-stats-panel">
-            <header>
-              <div>
-                <strong>每日打卡趋势</strong>
-                <span>打卡次数 / 日</span>
-              </div>
-              <div className="habit-stats-legend">
-                <span className="is-done">已完成</span>
-                <span className="is-skipped">已跳过</span>
-              </div>
-            </header>
-            <HabitTrendChart days={days} />
-          </section>
+        {!activeSnapshot ? (
+          <div className="t-empty-state">
+            {error
+              ? '当前时段的统计记录暂不可用。'
+              : loading
+                ? '正在载入统计记录…'
+                : '当前时段没有统计记录。'}
+          </div>
+        ) : (
+          <>
+            <section className="habit-stats-panel">
+              <header className="habit-stats-panel-head">
+                <div className="habit-stats-panel-title">
+                  <strong>每日打卡趋势</strong>
+                  <span>点击数据点可跳转至当天</span>
+                </div>
+                <div className="habit-stats-legend">
+                  <span className="is-done">已完成</span>
+                  <span className="is-skipped">已跳过</span>
+                </div>
+              </header>
+              <HabitTrendChart days={days} onSelectDate={onSelectDate} />
+            </section>
 
-          <section className="habit-stats-panel habit-heatmap-panel">
-            <header>
-              <div>
-                <strong>打卡热力图</strong>
-                <span>点击日期查看当天习惯</span>
-              </div>
-              <div
-                className="habit-heatmap-scale"
-                aria-label="完成打卡次数图例"
-              >
-                <span>少</span>
-                {[0, 1, 2, 3, 4].map((level) => (
+            <section className="habit-stats-panel">
+              <header className="habit-stats-panel-head">
+                <div className="habit-stats-panel-title">
+                  <strong>打卡热力图</strong>
+                  <span>点击日期查看当天习惯</span>
+                </div>
+                <div
+                  className="habit-heatmap-scale"
+                  aria-label="完成打卡次数图例"
+                >
+                  <span>少</span>
+                  {[0, 1, 2, 3, 4].map((level) => (
+                    <i
+                      key={level}
+                      className={`habit-heatmap-cell level-${level}`}
+                    />
+                  ))}
                   <i
-                    key={level}
-                    className={`habit-heatmap-cell level-${level}`}
+                    className="habit-heatmap-cell is-skipped"
+                    title="仅有跳过记录"
                   />
-                ))}
-                <i
-                  className="habit-heatmap-cell is-skipped"
-                  title="仅有跳过记录"
-                />
-                <span>多</span>
-              </div>
-            </header>
-            <ActivityHeatmap
-              days={days}
-              label="?????????"
-              describe={({ done, skipped }) => `?? ${done} ? ? ?? ${skipped} ?`}
-              onSelectDate={onSelectDate}
-            />
-          </section>
+                  <span>多</span>
+                </div>
+              </header>
+              <ActivityHeatmap
+                days={days}
+                label="习惯打卡热力图"
+                describe={({ done, skipped }) =>
+                  `完成 ${done} 次 · 跳过 ${skipped} 次`
+                }
+                onSelectDate={onSelectDate}
+              />
+            </section>
 
-          <details className="habit-stats-records">
-            <summary>查看每日记录 · {totals.recordedDays} 天</summary>
-            {recordedDays.length ? (
-              <div className="habit-stats-records-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">日期</th>
-                      <th scope="col">完成</th>
-                      <th scope="col">跳过</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {recordedDays.map((day) => (
-                      <tr key={day.date}>
-                        <th scope="row">{fullDate(day.date)}</th>
-                        <td>{day.done}</td>
-                        <td>{day.skipped}</td>
+            <details className="habit-stats-records">
+              <summary>查看每日记录 · {totals.recordedDays} 天</summary>
+              {recordedDaysDesc.length ? (
+                <div className="habit-stats-records-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col">日期</th>
+                        <th scope="col">完成</th>
+                        <th scope="col">跳过</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p>所选时段没有打卡记录。</p>
-            )}
-          </details>
+                    </thead>
+                    <tbody>
+                      {recordedDaysDesc.map((day) => (
+                        <tr key={day.date}>
+                          <th scope="row">
+                            <button
+                              type="button"
+                              className="habit-stats-date-btn"
+                              onClick={() => onSelectDate(day.date)}
+                            >
+                              {fullDate(day.date)}
+                            </button>
+                          </th>
+                          <td>{day.done}</td>
+                          <td>{day.skipped}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="t-panel-empty">所选时段没有打卡记录。</p>
+              )}
+            </details>
 
-          <p className="habit-stats-note">
-            完成日期仅计入实际完成的日期；跳过单独统计。未打卡日期不推断为遗漏。
-          </p>
-        </>
-      )}
+            <p className="habit-stats-note">
+              完成日期仅计入实际完成的日期；跳过单独统计。未打卡日期不推断为遗漏。
+            </p>
+          </>
+        )}
+      </div>
     </section>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import { useTaskTimerStore } from '../stores/use-task-timer-store';
 import { TASKS_CHANGED_EVENT, taskApi } from './task-api';
-import type { LearningTask, TaskStatus } from './types';
+import type { LearningTask, TaskResourceKind, TaskStatus } from './types';
 
 const labels: Record<TaskStatus, string> = {
   todo: '未开始',
@@ -16,12 +17,15 @@ export default function ResourceTaskLinks({
   bookId,
   onOpenTask,
 }: {
-  kind: 'ebook' | 'youtube';
+  kind: TaskResourceKind;
   identity: string;
   bookId?: string;
   onOpenTask(id: string): void;
 }) {
   const [tasks, setTasks] = useState<LearningTask[]>([]);
+  const activeTimer = useTaskTimerStore((s) => s.active);
+  const toggleTask = useTaskTimerStore((s) => s.toggleTask);
+
   useEffect(() => {
     let active = true;
     const load = () => {
@@ -37,7 +41,8 @@ export default function ResourceTaskLinks({
                     (kind === 'ebook'
                       ? (bookId && resource.bookId === bookId) ||
                         resource.progressKey === identity
-                      : resource.resourceId === identity),
+                      : resource.resourceId === identity ||
+                        resource.relativePath === identity),
                 ),
               ),
             );
@@ -52,15 +57,43 @@ export default function ResourceTaskLinks({
       active = false;
       window.removeEventListener(TASKS_CHANGED_EVENT, load);
     };
-  }, [identity, kind]);
+  }, [bookId, identity, kind]);
 
   if (!tasks.length) return null;
+  const firstActive =
+    tasks.find((t) => t.status !== 'done' && t.status !== 'cancelled') ??
+    tasks[0];
+  const isRunning =
+    activeTimer?.taskId === firstActive.id && activeTimer.running;
+
   return (
-    <label
+    <span
       className="resource-task-links"
       style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
     >
-      <span>关联任务</span>
+      <button
+        type="button"
+        title={
+          isRunning
+            ? `暂停计时：${firstActive.title}`
+            : `开始计时：${firstActive.title}`
+        }
+        onClick={() =>
+          void toggleTask({
+            taskId: firstActive.id,
+            taskTitle: firstActive.title,
+            estimateMinutes: firstActive.estimateMinutes ?? null,
+            baseSpentSeconds: firstActive.timeSpentSeconds ?? 0,
+          })
+        }
+        style={{
+          padding: '1px 5px',
+          fontSize: 11,
+          cursor: 'pointer',
+        }}
+      >
+        {isRunning ? '❚❚' : '▶'}
+      </button>
       <select
         aria-label="查看关联任务"
         value=""
@@ -69,13 +102,13 @@ export default function ResourceTaskLinks({
         }}
         style={{ maxWidth: 180 }}
       >
-        <option value="">{tasks.length} 项</option>
+        <option value="">关联任务 {tasks.length} 项</option>
         {tasks.map((task) => (
           <option key={task.id} value={task.id}>
             {labels[task.status]} · {task.title}
           </option>
         ))}
       </select>
-    </label>
+    </span>
   );
 }

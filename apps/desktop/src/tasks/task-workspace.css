@@ -54,33 +54,7 @@
   opacity: 0.5;
 }
 
-.task-workspace input:not([type='checkbox']),
-.task-workspace select,
-.task-workspace textarea {
-  box-sizing: border-box;
-  min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 0;
-  color: var(--ink);
-  background: var(--panel);
-}
-
-.task-workspace
-  button:where(
-    :not(
-      .task-filter,
-      .seamind-rail-button,
-      .seamind-rail-collapse-btn,
-      .task-sidebar-toggle
-    )
-  ) {
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: 0;
-  color: var(--ink);
-  background: var(--panel);
-}
+/* Bare-tag resets retired; task & habit workspaces use explicit .t-btn/.t-field primitives. */
 
 .task-workspace button.task-primary {
   min-height: 32px;

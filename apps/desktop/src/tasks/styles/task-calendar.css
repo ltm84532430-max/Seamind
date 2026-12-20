@@ -1,0 +1,614 @@
+/* ==========================================================================
+   Task Calendar, DatePicker Popover, Agenda & Shared Legacy Control Unification
+   Eliminates all native browser 3D bevels and aligns Calendar/DatePicker/Agenda
+   with the calm flat Super Productivity visual language + Seamind tokens.
+   100% flat CSS (zero rule nesting).
+   ========================================================================== */
+
+/* --- Calendar Top Navigation Bar --- */
+.task-app .task-planner-calendar {
+  background: var(--ui-surface-app);
+}
+
+.task-app .task-planner-calendar .task-calendar-topbar {
+  padding: 10px 18px;
+  background: var(--ui-surface-app);
+  border-bottom: 1px solid var(--ui-border-subtle);
+  gap: 10px;
+}
+
+.task-app .task-calendar-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.task-app .task-calendar-actions,
+.task-app .task-calendar-view-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-app button.task-calendar-nav-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.task-app button.task-calendar-nav-button:hover:not(:disabled) {
+  background: var(--ui-surface-hover);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink-primary);
+}
+
+.task-app button.task-calendar-nav-button.task-calendar-today {
+  border-color: var(--ui-border-default);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  margin: 0 4px 0 0;
+}
+
+.task-app
+  button.task-calendar-nav-button.task-calendar-today:hover:not(:disabled) {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-subtle);
+}
+
+.task-app button.task-calendar-nav-button[aria-pressed='true'],
+.task-app button.task-calendar-nav-button[aria-expanded='true'] {
+  border-color: var(--ui-accent-ring);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+}
+
+/* Segmented 周 / 月 / 年 switcher matching top header */
+.task-app .task-calendar-view-actions .task-workspace-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 8px;
+  background: var(--ui-surface-subtle);
+}
+
+.task-app .task-calendar-view-actions .task-workspace-switch button {
+  min-width: 34px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.task-app .task-calendar-view-actions .task-workspace-switch button + button {
+  border-left: 0;
+}
+
+.task-app .task-calendar-view-actions .task-workspace-switch button:hover {
+  color: var(--ui-ink-primary);
+}
+
+.task-app .task-calendar-view-actions .task-workspace-switch button.is-active {
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-weight: 600;
+  box-shadow: var(--ui-shadow-sm);
+}
+
+/* --- Calendar Grid Surface & Day Pills --- */
+.task-app .task-planner-calendar .task-calendar-grid-wrap,
+.task-app .task-week-board,
+.task-app .task-week-board-sticky,
+.task-app .task-week-gutter,
+.task-app .task-year-board {
+  background: var(--ui-surface-card);
+}
+
+.task-app .task-week-row,
+.task-app .task-week-row > :not(:first-child) {
+  border-color: var(--ui-border-subtle);
+}
+
+.task-app .task-planner-calendar button.task-calendar-day-number {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-ink-primary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.task-app .task-planner-calendar button.task-calendar-day-number:hover {
+  border-color: var(--ui-border-default);
+  background: var(--ui-surface-hover);
+}
+
+.task-app
+  .task-planner-calendar
+  button.task-calendar-day-number[aria-pressed='true'] {
+  border-color: var(--ui-accent-primary);
+  color: var(--ui-accent-ink);
+  background: var(--ui-accent-soft);
+}
+
+.task-app .task-planner-calendar button.task-calendar-day-number.is-today {
+  border-color: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+  background: var(--ui-accent-solid);
+  font-weight: 700;
+}
+
+.task-app button.task-calendar-day-add {
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  padding: 0;
+}
+
+.task-app button.task-calendar-day-add:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-accent-ink);
+  opacity: 1;
+}
+
+.task-app
+  .task-planner-calendar
+  .task-calendar-item.is-compact
+  button.task-calendar-item-open {
+  border: 0;
+  border-radius: 5px;
+  padding: 3px 6px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-primary);
+  font-size: 11.5px;
+}
+
+.task-app
+  .task-planner-calendar
+  .task-calendar-item.is-compact
+  button.task-calendar-item-open:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+}
+
+/* --- Calendar Right Agenda Sidebar --- */
+.task-app .task-calendar-agenda {
+  border-left: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+}
+
+.task-app .task-calendar-agenda-head {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.task-app button.task-panel-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 16px;
+}
+
+.task-app button.task-panel-close:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.task-app .task-agenda-actions {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.task-app .task-agenda-actions button {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.task-app .task-agenda-actions button:hover {
+  background: var(--ui-accent-soft);
+}
+
+.task-app .task-agenda-row {
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.task-app .task-agenda-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-app .task-agenda-row-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline-start: 26px;
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+}
+
+.task-app button.task-completion-toggle {
+  display: inline-flex;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.task-app .task-completion-toggle .task-check-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--ui-border-strong);
+  border-radius: 5px;
+  background: transparent;
+  color: transparent;
+  font-size: 11px;
+  line-height: 1;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.task-app .task-completion-toggle:hover:not(:disabled) .task-check-mark {
+  border-color: var(--ui-accent-primary);
+  color: var(--ui-accent-ink);
+}
+
+.task-app .task-completion-toggle.is-doing .task-check-mark {
+  border-color: var(--ui-accent-primary);
+  color: var(--ui-accent-ink);
+}
+
+.task-app button.task-completion-toggle.is-done .task-check-mark {
+  border-color: var(--ui-success);
+  background: var(--ui-success);
+  color: var(--ui-ink-inverse);
+}
+
+.task-app .task-agenda-completed-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border: 0;
+  border-top: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+}
+
+.task-app .task-agenda-completed-toggle:hover {
+  background: var(--ui-surface-hover);
+}
+
+/* --- WorkspaceDatePicker Trigger & Popover (Zero Windows 95 Bevels!) --- */
+.task-app button.workspace-date-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-primary);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.task-app .task-agenda-row-meta button.workspace-date-trigger,
+.task-app .t-drawer button.workspace-date-trigger,
+.task-app .t-modal button.workspace-date-trigger {
+  border-color: var(--ui-border-default);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-secondary);
+  font-size: 11.5px;
+}
+
+.task-app button.workspace-date-trigger:hover:not(:disabled),
+.task-app button.workspace-date-trigger[aria-expanded='true'] {
+  border-color: var(--ui-accent-primary);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+}
+
+.task-app .workspace-date-popover {
+  padding: 12px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 10px;
+  background: var(--ui-surface-elevated);
+  color: var(--ui-ink-primary);
+  box-shadow: var(--ui-shadow-md);
+}
+
+.task-app .workspace-date-entry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-app .workspace-date-entry input {
+  flex: 1 1 auto;
+  width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 6px;
+  background: var(--ui-surface-input);
+  color: var(--ui-ink-primary);
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  outline: none;
+}
+
+.task-app .workspace-date-entry input:focus {
+  border-color: var(--ui-accent-primary);
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
+}
+
+.task-app .workspace-date-entry button {
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--ui-accent-solid);
+  border-radius: 6px;
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.task-app .workspace-date-entry button:hover {
+  background: var(--ui-accent-solid-hover);
+  border-color: var(--ui-accent-solid-hover);
+}
+
+.task-app .workspace-date-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.task-app .workspace-date-presets button {
+  height: 27px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 6px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.task-app .workspace-date-presets button:hover {
+  border-color: var(--ui-border-default);
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.task-app .workspace-date-month {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-bottom: 4px;
+}
+
+.task-app .workspace-date-month strong {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ui-ink-primary);
+}
+
+.task-app .workspace-date-month button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 6px;
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-secondary);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.task-app .workspace-date-month button:hover {
+  background: var(--ui-surface-hover);
+  border-color: var(--ui-border-default);
+  color: var(--ui-ink-primary);
+}
+
+.task-app .workspace-date-grid button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.task-app .workspace-date-grid button.is-outside {
+  color: var(--ui-ink-muted);
+  opacity: 0.55;
+}
+
+.task-app .workspace-date-grid button:hover:not(:disabled) {
+  border-color: var(--ui-border-subtle);
+  background: var(--ui-surface-hover);
+}
+
+.task-app .workspace-date-grid button[aria-current='date'] {
+  border-color: var(--ui-accent-primary);
+  color: var(--ui-accent-ink);
+  font-weight: 650;
+}
+
+.task-app .workspace-date-grid button[aria-pressed='true'] {
+  border-color: var(--ui-accent-solid);
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+  font-weight: 650;
+}
+
+.task-app .workspace-date-grid button[aria-pressed='true']:hover {
+  background: var(--ui-accent-solid-hover);
+  color: var(--ui-accent-solid-on);
+}
+
+.task-app button.workspace-date-clear {
+  width: 100%;
+  height: 29px;
+  margin-top: 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 6px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.task-app button.workspace-date-clear:hover {
+  border-color: var(--ui-danger-border);
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
+}
+
+/* --- Archive & ConfirmDialog Flat Buttons --- */
+.task-app .task-archive-records {
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 10px;
+  background: var(--ui-surface-card);
+  overflow: hidden;
+}
+
+.task-app button.task-archive-resource-link {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.task-app button.task-archive-resource-link:hover {
+  border-color: var(--ui-border-subtle);
+  background: var(--ui-surface-hover);
+}
+
+.task-app :is(.task-archive-export-btn, .task-archive-unarchive-btn) {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 6px;
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.task-app
+  :is(.task-archive-export-btn, .task-archive-unarchive-btn):hover:not(
+    :disabled
+  ) {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-hover);
+}
+
+.task-app .task-confirm-modal {
+  border: 1px solid var(--ui-border-default);
+  border-radius: 12px;
+  background: var(--ui-surface-elevated);
+  box-shadow: var(--ui-shadow-lg);
+  overflow: hidden;
+}
+
+.task-app .task-confirm-modal button {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 6px;
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.task-app .task-confirm-modal button.task-primary {
+  border-color: var(--ui-accent-solid);
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+}
+
+.task-app .task-confirm-modal button.task-danger {
+  border-color: var(--ui-danger);
+  background: var(--ui-danger);
+  color: var(--ui-ink-inverse);
+}
+
+/* Also restore clean focus-visible ring without harsh square offset inside .task-app */
+.task-app :is(button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--ui-accent-ring);
+  outline-offset: 1px;
+}

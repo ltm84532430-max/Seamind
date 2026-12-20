@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { DragEvent, KeyboardEvent } from 'react';
+import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { LearningTask } from './types';
+import { useTaskPointerDrag } from './useTaskPointerDrag';
 import {
   CALENDAR_WEEKDAYS,
   computeCalendarCellVisibleCount,
@@ -14,6 +15,7 @@ import {
 } from './calendar-model';
 import { compareTasksBy, TASK_PRIORITY_LABELS } from './task-list-model';
 import type { TaskSortBy } from './task-list-model';
+import { formatMinuteOfDay, formatMinutesCompact } from './task-short-syntax';
 import WorkspaceCalendarNav from './WorkspaceCalendarNav';
 import type { CalendarMode } from './WorkspaceCalendarNav';
 import WorkspaceDatePicker from './WorkspaceDatePicker';
@@ -48,6 +50,7 @@ const HOURS = Array.from(
   { length: 24 },
   (_, hour) => `${String(hour).padStart(2, '0')}:00`,
 );
+const HOUR_ROW_PX = 44;
 const STATUS_MARKS = { todo: '', doing: '·', done: '✓', cancelled: '×' };
 
 function readCalendarState(): { date: string; mode: CalendarMode } {
@@ -77,6 +80,12 @@ interface CalendarProps {
   onCloseTask(): void;
   onCreateTask(date: string): void;
   onMoveTask(task: LearningTask, date: string | null): void;
+  onScheduleTimebox?(
+    task: LearningTask,
+    scheduledDate: string | null,
+    scheduledStartMinute: number | null,
+    estimateMinutes?: number | null,
+  ): void;
   onToggleTaskCompletion(task: LearningTask): void;
   busyTaskIds: ReadonlySet<string>;
   today: string;
@@ -92,15 +101,15 @@ interface AgendaProps {
   today: string;
   tasks: LearningTask[];
   busyTaskIds: ReadonlySet<string>;
-  dragActive: boolean;
   onClose(): void;
   onCreateTask(date: string): void;
   onOpenTask(id: string, opener: HTMLElement): void;
   onToggleTaskCompletion(task: LearningTask): void;
   onMoveTask(task: LearningTask, date: string | null): void;
-  onDragTask(event: DragEvent<HTMLElement>, task: LearningTask): void;
-  onDragEnd(): void;
-  onDropUndated(): void;
+  onStartPointerDrag(
+    event: ReactPointerEvent<HTMLElement>,
+    task: LearningTask,
+  ): void;
 }
 
 function CalendarAgenda({
@@ -110,15 +119,12 @@ function CalendarAgenda({
   today,
   tasks,
   busyTaskIds,
-  dragActive,
   onClose,
   onCreateTask,
   onOpenTask,
   onToggleTaskCompletion,
   onMoveTask,
-  onDragTask,
-  onDragEnd,
-  onDropUndated,
+  onStartPointerDrag,
 }: AgendaProps) {
   const [completedOpen, setCompletedOpen] = useState(false);
   const completedId = useId();
@@ -132,9 +138,8 @@ function CalendarAgenda({
       <article
         className={`task-agenda-row is-${task.status}`}
         key={task.id}
-        draggable={!busyTaskIds.has(task.id)}
-        onDragStart={(event) => onDragTask(event, task)}
-        onDragEnd={onDragEnd}
+        style={{ cursor: busyTaskIds.has(task.id) ? undefined : 'grab' }}
+        onPointerDown={(event) => onStartPointerDrag(event, task)}
       >
         <div className="task-agenda-row-main">
           <TaskCompletion
@@ -204,14 +209,7 @@ function CalendarAgenda({
       )}
       <div
         className="task-calendar-agenda-list task-agenda-rows"
-        onDragOver={(event) => {
-          if (dragActive && kind === 'undated') event.preventDefault();
-        }}
-        onDrop={(event) => {
-          if (!dragActive || kind !== 'undated') return;
-          event.preventDefault();
-          onDropUndated();
-        }}
+        data-drop-zone={kind === 'undated' ? 'cal-undated' : undefined}
       >
         {pending.length === 0 && (
           <p className="task-agenda-empty">
@@ -252,6 +250,7 @@ export default function TaskCalendar({
   onCloseTask,
   onCreateTask,
   onMoveTask,
+  onScheduleTimebox,
   onToggleTaskCompletion,
   busyTaskIds,
   today,
@@ -263,11 +262,121 @@ export default function TaskCalendar({
   const [selectedDate, setSelectedDate] = useState(saved.date);
   const [mode, setMode] = useState<CalendarMode>(saved.mode);
   const [agenda, setAgenda] = useState<Agenda | null>('date');
-  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [allDayExpanded, setAllDayExpanded] = useState(false);
+  const [resizingState, setResizingState] = useState<{
+    taskId: string;
+    startY: number;
+    baseMinutes: number;
+    previewMinutes: number;
+  } | null>(null);
+
+  const { draggingTaskId, activeDropZone, beginCardDrag, dragGhost } =
+    useTaskPointerDrag((task, dropZone, ctx) => {
+      if (dropZone === 'cal-undated') {
+        if (onScheduleTimebox) onScheduleTimebox(task, null, null);
+        else onMoveTask(task, null);
+        return;
+      }
+      if (dropZone.startsWith('cal-day:')) {
+        const date = dropZone.slice('cal-day:'.length);
+        if (parseDateKey(date)) {
+          if (task.scheduledStartMinute != null && onScheduleTimebox) {
+            onScheduleTimebox(task, date, null);
+          } else {
+            onMoveTask(task, date);
+          }
+        }
+        return;
+      }
+      if (dropZone.startsWith('cal-slot:')) {
+        const parts = dropZone.slice('cal-slot:'.length).split(':');
+        const date = parts[0];
+        const hourIndex = Number(parts[1]);
+        if (parseDateKey(date) && Number.isFinite(hourIndex)) {
+          const rect = ctx.zoneEl.getBoundingClientRect();
+          const ratio = Math.max(
+            0,
+            Math.min(0.99, (ctx.y - rect.top) / Math.max(1, rect.height)),
+          );
+          const quarter = Math.floor(ratio * 4) * 15;
+          const startMinute = hourIndex * 60 + quarter;
+          if (onScheduleTimebox) {
+            onScheduleTimebox(
+              task,
+              date,
+              startMinute,
+              task.estimateMinutes ?? 30,
+            );
+          } else {
+            onMoveTask(task, date);
+          }
+        }
+      }
+    });
+  const [nowMinutes, setNowMinutes] = useState(() => {
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  });
   const previousToday = useRef(today);
   const gridRef = useRef<HTMLDivElement>(null);
   const datesRef = useRef<HTMLDivElement>(null);
+  const didAutoScrollRef = useRef(false);
   const agendaId = useId();
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const d = new Date();
+      setNowMinutes(d.getHours() * 60 + d.getMinutes());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (mode !== 'week') {
+      didAutoScrollRef.current = false;
+      return;
+    }
+    if (didAutoScrollRef.current) return;
+    didAutoScrollRef.current = true;
+    requestAnimationFrame(() => {
+      const wrap = datesRef.current;
+      if (wrap) wrap.scrollTop = 8 * HOUR_ROW_PX;
+    });
+  }, [mode]);
+
+  useEffect(() => {
+    if (!resizingState) return;
+    const onMove = (event: PointerEvent) => {
+      const deltaY = event.clientY - resizingState.startY;
+      const deltaMin = Math.round(((deltaY / HOUR_ROW_PX) * 60) / 15) * 15;
+      const previewMinutes = Math.max(
+        15,
+        Math.min(720, resizingState.baseMinutes + deltaMin),
+      );
+      setResizingState((cur) => (cur ? { ...cur, previewMinutes } : null));
+    };
+    const onUp = () => {
+      const current = resizingState;
+      setResizingState(null);
+      if (onScheduleTimebox && current.previewMinutes !== current.baseMinutes) {
+        const task = tasks.find((t) => t.id === current.taskId);
+        if (task) {
+          onScheduleTimebox(
+            task,
+            task.scheduledDate ?? task.dueDate ?? selectedDate,
+            task.scheduledStartMinute ?? 8 * 60,
+            current.previewMinutes,
+          );
+        }
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [onScheduleTimebox, resizingState, selectedDate, tasks]);
   const { year, month } = parseDateKey(selectedDate)!;
   const cells = useMemo(
     () => (mode === 'week' ? weekGrid(selectedDate) : monthGrid(year, month)),
@@ -306,22 +415,30 @@ export default function TaskCalendar({
       setSelectedDate((date) => (date === previous ? today : date));
   }, [today]);
 
-  const { byDate, undated } = useMemo(() => {
+  const { byDate, timedByDate, undated } = useMemo(() => {
     const byDate = new Map<string, LearningTask[]>();
+    const timedByDate = new Map<string, LearningTask[]>();
     const undated: LearningTask[] = [];
     const sorted = [...tasks].sort((left, right) =>
       compareTasksBy(left, right, sortBy),
     );
     for (const task of sorted) {
-      if (!task.dueDate || !parseDateKey(task.dueDate)) {
+      const effectiveDate = task.scheduledDate || task.dueDate;
+      if (!effectiveDate || !parseDateKey(effectiveDate)) {
         undated.push(task);
         continue;
       }
-      const entries = byDate.get(task.dueDate) ?? [];
-      entries.push(task);
-      byDate.set(task.dueDate, entries);
+      if (task.scheduledStartMinute != null) {
+        const timed = timedByDate.get(effectiveDate) ?? [];
+        timed.push(task);
+        timedByDate.set(effectiveDate, timed);
+      } else {
+        const entries = byDate.get(effectiveDate) ?? [];
+        entries.push(task);
+        byDate.set(effectiveDate, entries);
+      }
     }
-    return { byDate, undated };
+    return { byDate, timedByDate, undated };
   }, [sortBy, tasks]);
 
   const openAgenda = (next: Agenda) => {
@@ -334,28 +451,10 @@ export default function TaskCalendar({
     openAgenda('date');
   };
   const moveTask = (task: LearningTask, date: string | null) => {
-    setDraggingId(null);
     if (task.dueDate !== date) onMoveTask(task, date);
   };
-  const dropOn = (date: string | null) => {
-    const task = tasks.find((entry) => entry.id === draggingId);
-    if (task) moveTask(task, date);
-  };
-  const dragTask = (event: DragEvent<HTMLElement>, task: LearningTask) => {
-    event.dataTransfer.setData('text/plain', task.id);
-    event.dataTransfer.effectAllowed = 'move';
-    setDraggingId(task.id);
-  };
-  const endDrag = () => setDraggingId(null);
   const dropProps = (date: string) => ({
-    onDragOver: (event: DragEvent<HTMLElement>) => {
-      if (draggingId && parseDateKey(date)) event.preventDefault();
-    },
-    onDrop: (event: DragEvent<HTMLElement>) => {
-      if (!draggingId || !parseDateKey(date)) return;
-      event.preventDefault();
-      dropOn(date);
-    },
+    'data-drop-zone': parseDateKey(date) ? `cal-day:${date}` : undefined,
   });
   const navigateDay = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -389,17 +488,30 @@ export default function TaskCalendar({
       {cell.day}
     </button>
   );
-  const renderItems = (date: string, max: number) => {
+  const renderItems = (
+    date: string,
+    max: number,
+    options?: { expandable?: boolean },
+  ) => {
     const entries = byDate.get(date) ?? [];
+    const expandedHere = Boolean(options?.expandable && allDayExpanded);
+    // Never replace a single remaining item with "+1 项" (takes the exact same vertical space).
+    const visibleCount = expandedHere
+      ? entries.length
+      : entries.length <= max + 1
+        ? entries.length
+        : max;
+    const hiddenCount = entries.length - visibleCount;
     return (
       <div className="task-calendar-day-items">
-        {entries.slice(0, max).map((task) => (
+        {entries.slice(0, visibleCount).map((task) => (
           <div
             key={task.id}
             className={`task-calendar-item is-compact is-${task.status}`}
-            draggable={!busyTaskIds.has(task.id)}
-            onDragStart={(event) => dragTask(event, task)}
-            onDragEnd={endDrag}
+            style={{ cursor: busyTaskIds.has(task.id) ? undefined : 'grab' }}
+            onPointerDown={(event) =>
+              beginCardDrag(event, task, busyTaskIds.has(task.id))
+            }
           >
             <button
               type="button"
@@ -419,13 +531,24 @@ export default function TaskCalendar({
             </button>
           </div>
         ))}
-        {entries.length > max && (
+        {hiddenCount > 0 && (
           <button
             type="button"
             className="task-calendar-more"
-            onClick={() => selectDate(date)}
+            onClick={() =>
+              options?.expandable ? setAllDayExpanded(true) : selectDate(date)
+            }
           >
-            +{entries.length - max} 项
+            +{hiddenCount} 项
+          </button>
+        )}
+        {expandedHere && entries.length > max + 1 && (
+          <button
+            type="button"
+            className="task-calendar-more"
+            onClick={() => setAllDayExpanded(false)}
+          >
+            收起
           </button>
         )}
       </div>
@@ -433,7 +556,12 @@ export default function TaskCalendar({
   };
   const agendaVisible = agenda !== null && !detailOpen;
   const agendaTasks =
-    agenda === 'undated' ? undated : (byDate.get(selectedDate) ?? []);
+    agenda === 'undated'
+      ? undated
+      : [
+          ...(timedByDate.get(selectedDate) ?? []),
+          ...(byDate.get(selectedDate) ?? []),
+        ];
 
   return (
     <section
@@ -521,25 +649,125 @@ export default function TaskCalendar({
                       className={`task-week-all-day-cell${cell.date === selectedDate ? ' is-selected' : ''}`}
                       {...dropProps(cell.date)}
                     >
-                      {renderItems(cell.date, 3)}
+                      {renderItems(cell.date, 8, { expandable: true })}
                     </div>
                   ))}
                 </div>
               </div>
-              <div className="task-week-hours" aria-hidden="true">
-                {HOURS.map((hour) => (
-                  <div className="task-week-row task-week-hour" key={hour}>
-                    <span className="task-week-gutter">{hour}</span>
-                    {cells.map((cell) => (
-                      <span
-                        className={
-                          cell.date === selectedDate ? 'is-selected' : ''
-                        }
-                        key={cell.date}
-                      />
-                    ))}
-                  </div>
-                ))}
+              <div className="task-week-timeline-wrap">
+                <div className="task-week-hours">
+                  {HOURS.map((hour, hourIndex) => (
+                    <div className="task-week-row task-week-hour" key={hour}>
+                      <span className="task-week-gutter">{hour}</span>
+                      {cells.map((cell) => {
+                        const zoneId = `cal-slot:${cell.date}:${hourIndex}`;
+                        return (
+                          <span
+                            key={cell.date}
+                            data-drop-zone={
+                              parseDateKey(cell.date) ? zoneId : undefined
+                            }
+                            className={`task-week-slot-cell${cell.date === selectedDate ? ' is-selected' : ''}${activeDropZone === zoneId ? ' is-drop-over' : ''}`}
+                          />
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+                <div className="task-week-timeline-overlay">
+                  <span aria-hidden="true" />
+                  {cells.map((cell) => {
+                    const timed = timedByDate.get(cell.date) ?? [];
+                    return (
+                      <div className="task-week-timeline-col" key={cell.date}>
+                        {cell.date === today && (
+                          <div
+                            className="task-week-now-line"
+                            style={{
+                              top: `${(nowMinutes / 60) * HOUR_ROW_PX}px`,
+                            }}
+                            aria-hidden="true"
+                          />
+                        )}
+                        {timed.map((task) => {
+                          const startMin = task.scheduledStartMinute ?? 0;
+                          const isResizing = resizingState?.taskId === task.id;
+                          const durMin = isResizing
+                            ? resizingState.previewMinutes
+                            : Math.max(15, task.estimateMinutes ?? 30);
+                          const topPx = (startMin / 60) * HOUR_ROW_PX;
+                          const heightPx = Math.max(
+                            20,
+                            (durMin / 60) * HOUR_ROW_PX,
+                          );
+                          const priorityClass =
+                            task.priority > 0
+                              ? ` is-priority-${task.priority}`
+                              : '';
+                          return (
+                            <div
+                              key={task.id}
+                              className={`task-week-timebox is-${task.status}${priorityClass}`}
+                              style={{
+                                top: `${topPx}px`,
+                                height: `${heightPx}px`,
+                              }}
+                              onPointerDown={(event) => {
+                                if (!isResizing) {
+                                  beginCardDrag(
+                                    event,
+                                    task,
+                                    busyTaskIds.has(task.id),
+                                  );
+                                }
+                              }}
+                            >
+                              <button
+                                type="button"
+                                className="task-week-timebox-title"
+                                data-task-open={task.id}
+                                title={task.title}
+                                onClick={(event) => {
+                                  setSelectedDate(cell.date);
+                                  onOpenTask(task.id, event.currentTarget);
+                                }}
+                              >
+                                {task.title}
+                              </button>
+                              <span className="task-week-timebox-meta">
+                                {formatMinuteOfDay(startMin)} ·{' '}
+                                {formatMinutesCompact(durMin)}
+                              </span>
+                              {onScheduleTimebox && (
+                                <span
+                                  className="task-week-timebox-resize"
+                                  role="separator"
+                                  aria-label="拖动调整预估时长"
+                                  onPointerDown={(event) => {
+                                    event.stopPropagation();
+                                    event.preventDefault();
+                                    setResizingState({
+                                      taskId: task.id,
+                                      startY: event.clientY,
+                                      baseMinutes: Math.max(
+                                        15,
+                                        task.estimateMinutes ?? 30,
+                                      ),
+                                      previewMinutes: Math.max(
+                                        15,
+                                        task.estimateMinutes ?? 30,
+                                      ),
+                                    });
+                                  }}
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           ) : mode === 'year' ? (
@@ -609,7 +837,7 @@ export default function TaskCalendar({
                 {cells.map((cell) => (
                   <div
                     key={cell.date}
-                    className={`task-calendar-day${!cell.inMonth ? ' is-outside' : ''}${cell.date === today ? ' is-today' : ''}${cell.date === selectedDate ? ' is-selected' : ''}${draggingId ? ' is-drop-target' : ''}`}
+                    className={`task-calendar-day${!cell.inMonth ? ' is-outside' : ''}${cell.date === today ? ' is-today' : ''}${cell.date === selectedDate ? ' is-selected' : ''}${draggingTaskId ? ' is-drop-target' : ''}`}
                     {...dropProps(cell.date)}
                     onClick={(event) => {
                       if (
@@ -658,18 +886,18 @@ export default function TaskCalendar({
             today={today}
             tasks={agendaTasks}
             busyTaskIds={busyTaskIds}
-            dragActive={draggingId !== null}
             onCreateTask={onCreateTask}
             onOpenTask={onOpenTask}
             onToggleTaskCompletion={onToggleTaskCompletion}
             onClose={() => setAgenda(null)}
             onMoveTask={moveTask}
-            onDragTask={dragTask}
-            onDragEnd={endDrag}
-            onDropUndated={() => dropOn(null)}
+            onStartPointerDrag={(event, task) =>
+              beginCardDrag(event, task, busyTaskIds.has(task.id))
+            }
           />
         )}
       </div>
+      {dragGhost}
     </section>
   );
 }

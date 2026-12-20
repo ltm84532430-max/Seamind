@@ -1,0 +1,587 @@
+/* Reserve space for row actions so hovering never covers the date or moves text. */
+.t-card {
+  position: relative;
+  container: task-card / inline-size;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-bottom-color: var(--ui-border-subtle);
+  border-radius: 0;
+  background: transparent;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.14s ease;
+}
+
+.t-card:hover,
+.t-card:focus-within {
+  background: var(--ui-surface-hover);
+}
+
+.t-card.is-selected {
+  background: var(--ui-surface-subtle);
+}
+
+.t-card.is-adding-subtask {
+  background: var(--ui-accent-soft);
+  border-bottom-color: transparent;
+}
+
+.t-card-branch[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+.t-card.is-kbd-selected:not(.is-adding-subtask) {
+  outline: 2px solid var(--ui-accent-ring);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
+/* Only the SINGLE actively timed task floats as a highlighted card */
+.t-card.is-timer-active {
+  margin: 3px 0;
+  border-radius: 8px;
+  border-color: var(--ui-romance-border);
+  background: var(--ui-romance-soft);
+  box-shadow: var(--ui-shadow-sm);
+}
+
+.t-card.is-timer-active:hover {
+  background: var(--ui-romance-soft);
+}
+
+.t-card.is-done {
+  opacity: 0.56;
+}
+
+.t-card.is-cancelled {
+  opacity: 0.45;
+}
+
+.t-card.is-draggable {
+  cursor: grab;
+  touch-action: none;
+}
+
+.t-card.is-dragging {
+  opacity: 0.32;
+}
+
+.t-drag-ghost {
+  position: fixed;
+  z-index: 1200;
+  pointer-events: none;
+  padding: 8px 12px;
+  border: 1px solid var(--ui-accent-primary);
+  border-radius: 8px;
+  background: var(--ui-surface-elevated);
+  color: var(--ui-ink-primary);
+  box-shadow: var(--ui-shadow-md);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.t-drag-ghost-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- Left Check / Active Play Indicator --- */
+.t-card-leading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.t-card-branch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+}
+
+.t-card-branch:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.t-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1.5px solid var(--ui-border-strong);
+  border-radius: 5px;
+  background: transparent;
+  color: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.t-check:hover:not(:disabled) {
+  border-color: var(--ui-accent-primary);
+  color: var(--ui-accent-ink);
+}
+
+.t-check.is-done {
+  border-color: var(--ui-success);
+  background: var(--ui-success);
+  color: var(--ui-ink-inverse);
+}
+
+.t-check.is-doing {
+  border-color: var(--ui-accent-primary);
+  color: var(--ui-accent-ink);
+}
+
+.t-check.is-priority-3 {
+  border-color: var(--ui-danger);
+}
+
+.t-check.is-priority-2 {
+  border-color: var(--ui-warning);
+}
+
+.t-check.is-timer {
+  border-radius: 999px;
+  border-color: var(--ui-romance);
+  background: var(--ui-surface-card);
+  color: var(--ui-romance);
+}
+
+/* --- Center Two-Row Content --- */
+.t-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.t-card-title-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-primary);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t-card.is-done .t-card-title-btn,
+.t-card.is-cancelled .t-card-title-btn {
+  text-decoration: line-through;
+  color: var(--ui-ink-muted);
+}
+
+.t-card-title-input {
+  width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-accent-primary);
+  border-radius: 5px;
+  background: var(--ui-surface-input);
+  color: var(--ui-ink-primary);
+  font-size: 13px;
+  outline: none;
+}
+
+.t-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  line-height: 1.3;
+}
+
+.t-card-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.t-card-meta-item svg {
+  flex: none;
+}
+
+.t-card-meta-item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t-card-meta-item.is-blocked {
+  color: var(--ui-warning);
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+/* Keep time, date and menu separated from the transient actions. */
+.t-card-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.t-card-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.t-card-time-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+
+.t-card-time-btn {
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 11.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.t-card-time-btn:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.t-card-time-btn.is-running {
+  color: var(--ui-romance);
+  font-weight: 700;
+}
+
+.t-card-time-input {
+  width: 54px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--ui-accent-primary);
+  border-radius: 4px;
+  background: var(--ui-surface-input);
+  color: var(--ui-ink-primary);
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  outline: none;
+}
+
+.t-card-subtask-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.t-card-subtask-meta:hover {
+  color: var(--ui-ink-primary);
+}
+
+.t-card-date-badge {
+  display: flex;
+  align-items: center;
+  color: var(--ui-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.t-card-date-badge.is-today {
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+}
+.t-card-date-badge.is-overdue {
+  color: var(--ui-danger);
+  font-weight: 600;
+}
+
+.task-app .t-card-date-badge button.workspace-date-trigger {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  min-width: 58px;
+  padding: 0 5px;
+  line-height: 1.2;
+  color: inherit;
+  font-size: 11.5px;
+  font-weight: inherit;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.t-card-date-badge .workspace-date-trigger span:last-child {
+  color: inherit;
+}
+
+.task-app
+  .t-card-date-badge
+  button.workspace-date-trigger:is(:hover, [aria-expanded='true']) {
+  background: var(--ui-surface-card);
+  border-color: var(--ui-border-default);
+}
+
+.t-card-ops {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-end: 4px;
+}
+
+.t-card-ops:empty {
+  display: none;
+}
+
+.t-card-op-btn,
+.task-app .t-card-end button.workspace-menu-trigger.is-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 11.5px;
+  line-height: 1;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.task-app .t-card-end button.workspace-menu-trigger.is-icon {
+  color: var(--ui-ink-muted);
+}
+
+.t-card-op-btn:hover:not(:disabled),
+.t-card-op-btn:focus-visible,
+.t-card-op-btn[aria-expanded='true'],
+.task-app
+  .t-card-end
+  button.workspace-menu-trigger.is-icon:is(:hover, [aria-expanded='true']) {
+  color: var(--ui-accent-ink);
+  background: var(--ui-accent-soft);
+}
+.t-card-op-btn.is-active {
+  color: var(--ui-romance);
+  background: var(--ui-romance-soft);
+}
+.t-card-op-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.t-card-time-btn[data-empty] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
+
+.t-card-end button:focus-visible,
+.t-subtask-controls button:focus-visible {
+  outline: 2px solid var(--ui-accent-ring);
+  outline-offset: -1px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .t-card-ops,
+  .t-card-time-btn[data-empty] {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.1s ease;
+  }
+
+  .t-card:is(:hover, :focus-within, .is-kbd-selected, .is-adding-subtask)
+    :is(.t-card-ops, .t-card-time-btn[data-empty]) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* Keep narrow Board / Planner / Matrix cards single-row & compact just like List. */
+@container task-card (max-width: 540px) {
+  .t-card-end {
+    gap: 4px;
+  }
+
+  .t-card-ops {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 4;
+    margin-inline-end: 0;
+    padding: 2px 3px;
+    border: 1px solid var(--ui-border-default);
+    border-radius: 7px;
+    background: var(--ui-surface-elevated);
+    box-shadow: var(--ui-shadow-sm);
+    gap: 1px;
+  }
+
+  .t-card-ops .t-card-op-btn {
+    height: 24px;
+    min-width: 24px;
+    padding: 0 5px;
+  }
+
+  .t-card-ops .t-card-op-btn[data-add-subtask] span {
+    display: none;
+  }
+
+  .t-card-right {
+    gap: 4px;
+  }
+
+  .t-card-time-btn[data-empty] {
+    display: none;
+  }
+
+  .task-app .t-card-date-badge button.workspace-date-trigger {
+    min-width: 0;
+    min-height: 24px;
+    padding: 0 4px;
+    gap: 3px;
+    font-size: 11px;
+  }
+}
+
+.t-panel-list {
+  container: task-list / inline-size;
+}
+
+.t-inline-subtask {
+  margin: 0 10px 8px var(--subtask-indent, 22px);
+  padding: 5px 0 0 12px;
+  position: relative;
+}
+.t-inline-subtask::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 0;
+  height: 23px;
+  width: 10px;
+  border-inline-start: 1px solid var(--ui-border-strong);
+  border-block-end: 1px solid var(--ui-border-strong);
+}
+.t-subtask-editor {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 5px 4px 9px;
+  border: 1px solid var(--ui-border-default);
+  border-radius: 5px;
+  background: var(--ui-surface-input);
+  color: var(--ui-ink-muted);
+}
+.t-subtask-editor:focus-within {
+  border-color: var(--ui-accent-primary);
+}
+.t-subtask-editor > svg {
+  flex: none;
+  color: var(--ui-accent-ink);
+}
+.task-app .t-subtask-editor input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-primary);
+  font-size: 12.5px;
+  outline: none;
+  box-shadow: none;
+}
+.t-subtask-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.t-subtask-controls :is(.t-btn-primary, .t-btn-ghost) {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.t-subtask-error {
+  margin: 4px 0 0;
+  color: var(--ui-danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@container task-list (max-width:420px) {
+  .t-inline-subtask {
+    margin-inline: 4px;
+    padding-inline-start: 0;
+  }
+  .t-inline-subtask::before {
+    display: none;
+  }
+  .t-subtask-editor {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .t-subtask-controls {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+}

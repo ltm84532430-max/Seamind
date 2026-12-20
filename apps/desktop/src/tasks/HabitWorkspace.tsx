@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
-import { habitApi, TASKS_CHANGED_EVENT } from './task-api';
-import HabitStatistics from './HabitStatistics';
+import { useSidebarCollapseShortcut } from '../components/WorkspaceSidebarRail';
+import {
+  CALENDAR_WEEKDAYS,
+  computeCalendarCellVisibleCount,
+  formatAgendaDay,
+  localToday,
+  monthGrid,
+  parseDateKey,
+  shiftedDateByDays,
+  weekGrid,
+} from './calendar-model';
+import { useConfirmDialog } from './ConfirmDialog';
 import {
   compareHabitsByCategory,
   countPendingDueHabits,
@@ -11,61 +21,45 @@ import {
   nextHabitDueOnOrAfter,
   normalizeHabitScope,
 } from './habit-list-model';
-import { useConfirmDialog } from './ConfirmDialog';
+import HabitStatistics from './HabitStatistics';
+import { habitApi, TASKS_CHANGED_EVENT } from './task-api';
 import {
-  RailClockIcon,
-  RailFolderIcon,
-  RailListIcon,
-  RailPlusIcon,
-  RailSunIcon,
-  SidebarCollapseButton,
-  useSidebarCollapseShortcut,
-  WorkspaceSidebarRail,
-} from '../components/WorkspaceSidebarRail';
+  readTaskSidebarCollapsed,
+  writeTaskSidebarCollapsed,
+} from './task-list-model';
 import type {
   Habit,
   HabitCategory,
-  HabitOccurrence,
   HabitOccurrenceStatus,
   HabitSnapshot,
 } from './types';
-import {
-  computeCalendarCellVisibleCount,
-  localToday,
-  CALENDAR_WEEKDAYS,
-  formatAgendaDay,
-  monthGrid,
-  parseDateKey,
-  shiftedDateByDays,
-  weekGrid,
-} from './calendar-model';
-import WorkspaceCalendarNav from './WorkspaceCalendarNav';
-import WorkspaceDatePicker from './WorkspaceDatePicker';
-import {
-  WorkspaceMenu,
-  WorkspaceNotice,
-  WorkspaceToolbar,
-} from './WorkspaceControls';
-import { useTaskSidebarLayout } from './useTaskSidebarLayout';
 import { useCalendarRowHeight } from './useCalendarRowHeight';
-import './habit-workspace.css';
+import { useHabitShortcuts } from './useHabitShortcuts';
+import { useTaskSidebarLayout } from './useTaskSidebarLayout';
+import WorkspaceCalendarNav from './WorkspaceCalendarNav';
+import HabitCard from './components/HabitCard';
+import HabitEditorModal from './components/HabitEditorModal';
+import type { HabitDraft } from './components/HabitEditorModal';
+import HabitHeader from './components/HabitHeader';
+import HabitInlineQuickAdd from './components/HabitInlineQuickAdd';
+import type { HabitQuickAddContext } from './components/HabitInlineQuickAdd';
+import HabitShortcutsModal from './components/HabitShortcutsModal';
+import HabitSidebar from './components/HabitSidebar';
+import type { HabitView } from './components/HabitSidebar';
+import TaskSectionHeader from './components/TaskSectionHeader';
+import './styles/habit-views.css';
 
-type HabitView = 'today' | 'calendar' | 'stats' | 'library';
+type HabitCalendarMode = 'month' | 'week';
 type HabitUiState = {
   category: string;
   view: HabitView;
   query: string;
-  calendarMode: 'month' | 'week';
+  calendarMode: HabitCalendarMode;
 };
-type HabitDraft = {
-  id: string | null;
-  title: string;
-  note: string;
-  categoryId: string;
-  repeatMode: 'daily' | 'interval';
-  intervalDays: number;
-  startDate: string;
-  active: boolean;
+type MarkUndoState = {
+  habitId: string;
+  date: string;
+  previousStatus: HabitOccurrenceStatus | null;
 };
 
 const EMPTY_SNAPSHOT: HabitSnapshot = {
@@ -74,24 +68,6 @@ const EMPTY_SNAPSHOT: HabitSnapshot = {
   occurrences: [],
 };
 const HABIT_UI_KEY = 'seamind:habit-ui:v1';
-const HABIT_SIDEBAR_COLLAPSED_KEY = 'seamind:habit-sidebar-collapsed:v1';
-type HabitCalendarMode = 'month' | 'week';
-
-function readHabitSidebarCollapsed(): boolean {
-  try {
-    return localStorage.getItem(HABIT_SIDEBAR_COLLAPSED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function writeHabitSidebarCollapsed(collapsed: boolean): void {
-  try {
-    localStorage.setItem(HABIT_SIDEBAR_COLLAPSED_KEY, collapsed ? '1' : '0');
-  } catch {
-    // Storage may be unavailable.
-  }
-}
 
 function readHabitUiState(): HabitUiState {
   const fallback: HabitUiState = {
@@ -111,8 +87,7 @@ function readHabitUiState(): HabitUiState {
           ? normalizeHabitScope(saved.scope)
           : fallback.view,
       query: typeof saved.query === 'string' ? saved.query : fallback.query,
-      calendarMode:
-        saved.calendarMode === 'week' ? ('week' as const) : ('month' as const),
+      calendarMode: saved.calendarMode === 'week' ? 'week' : 'month',
     };
   } catch {
     return fallback;
@@ -121,22 +96,6 @@ function readHabitUiState(): HabitUiState {
 
 function occurrenceKey(habitId: string, date: string) {
   return `${habitId}:${date}`;
-}
-
-function repeatLabel(intervalDays: number) {
-  return intervalDays === 1 ? '每天' : `每 ${intervalDays} 天`;
-}
-
-function formatDate(value: string) {
-  const parsed = parseDateKey(value);
-  return parsed ? `${parsed.month}月${parsed.day}日` : value;
-}
-
-function formatCompletionTime(timestamp: number) {
-  return new Date(timestamp * 1000).toLocaleTimeString('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 }
 
 function errorText(error: unknown) {
@@ -156,192 +115,6 @@ function habitDraft(habit?: Habit, defaultStartDate?: string): HabitDraft {
   };
 }
 
-function HabitCheckRow({
-  habit,
-  categoryName,
-  categoryColor,
-  occurrence,
-  canMark,
-  busy,
-  targeted,
-  onMark,
-}: {
-  habit: Habit;
-  categoryName: string;
-  categoryColor: string | null;
-  occurrence?: HabitOccurrence;
-  canMark: boolean;
-  busy: boolean;
-  targeted: boolean;
-  onMark(status: HabitOccurrenceStatus | null): void;
-}) {
-  const status = occurrence?.status;
-  const checkLabel =
-    status === 'done' ? '撤销打卡 ' + habit.title : '打卡 ' + habit.title;
-  const statusText =
-    status === 'done'
-      ? '已完成'
-      : status === 'skipped'
-        ? '已跳过'
-        : canMark
-          ? '待打卡'
-          : habit.active
-            ? '待到日期'
-            : '已暂停';
-
-  return (
-    <article
-      className={`habit-check-row${status === 'done' ? ' is-done' : ''}${status === 'skipped' ? ' is-skipped' : ''}${targeted ? ' is-targeted' : ''}${canMark ? '' : ' is-readonly'}`}
-      data-habit-agenda={habit.id}
-    >
-      <div className="habit-row-main">
-        <div className="habit-row-title-line">
-          <strong>{habit.title}</strong>
-          <span
-            className="habit-category-badge"
-            style={
-              categoryColor
-                ? { borderColor: categoryColor, color: categoryColor }
-                : undefined
-            }
-          >
-            {categoryName}
-          </span>
-        </div>
-        {habit.note && (
-          <p className="habit-row-note" title={habit.note}>
-            {habit.note}
-          </p>
-        )}
-        <div className="habit-row-meta">
-          <span
-            className={
-              'task-state-chip' + (status === 'done' ? ' is-done' : '')
-            }
-          >
-            {statusText}
-          </span>
-          <span>{repeatLabel(habit.intervalDays)}</span>
-          {status === 'done' && occurrence?.completedAt != null && (
-            <span>记录于 {formatCompletionTime(occurrence.completedAt)}</span>
-          )}
-        </div>
-      </div>
-      {canMark && (
-        <div className="habit-check-actions">
-          <button
-            type="button"
-            className={
-              'habit-record-action' + (status === 'done' ? ' is-done' : '')
-            }
-            aria-pressed={status === 'done'}
-            aria-label={checkLabel}
-            disabled={busy}
-            onClick={() => onMark(nextCheckStatus(status))}
-          >
-            {busy ? '保存中…' : status === 'done' ? '撤销打卡' : '打卡'}
-          </button>
-          <WorkspaceMenu label={`${habit.title}的更多操作`}>
-            {status !== 'skipped' && (
-              <button
-                type="button"
-                role="menuitem"
-                disabled={busy}
-                onClick={() => onMark('skipped')}
-              >
-                跳过
-              </button>
-            )}
-            {status != null && (
-              <button
-                type="button"
-                role="menuitem"
-                disabled={busy}
-                onClick={() => onMark(null)}
-              >
-                撤销
-              </button>
-            )}
-          </WorkspaceMenu>
-        </div>
-      )}
-    </article>
-  );
-}
-
-function HabitDefinitionRow({
-  habit,
-  categoryName,
-  categoryColor,
-  nextDue,
-  busy,
-  onEdit,
-  onSetActive,
-  onDelete,
-}: {
-  habit: Habit;
-  categoryName: string;
-  categoryColor: string | null;
-  nextDue: string;
-  busy: boolean;
-  onEdit(): void;
-  onSetActive(active: boolean): void;
-  onDelete(): void;
-}) {
-  return (
-    <article
-      className={`habit-definition-row${!habit.active ? ' is-paused' : ''}`}
-    >
-      <button type="button" className="habit-definition-open" onClick={onEdit}>
-        <span className="habit-row-title-line">
-          <strong>{habit.title}</strong>
-          <span
-            className="habit-category-badge"
-            style={
-              categoryColor
-                ? { borderColor: categoryColor, color: categoryColor }
-                : undefined
-            }
-          >
-            {categoryName}
-          </span>
-        </span>
-        {habit.note && (
-          <span className="habit-row-note" title={habit.note}>
-            {habit.note}
-          </span>
-        )}
-        <span className="habit-row-meta">
-          <span>{repeatLabel(habit.intervalDays)}</span>
-          <span>下次 {formatDate(nextDue)}</span>
-        </span>
-      </button>
-      <WorkspaceMenu label={habit.title + '的更多操作'}>
-        <button type="button" role="menuitem" disabled={busy} onClick={onEdit}>
-          编辑习惯
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          disabled={busy}
-          onClick={() => onSetActive(!habit.active)}
-        >
-          {habit.active ? '暂停' : '启用'}
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          className="workspace-menu-danger"
-          disabled={busy}
-          onClick={onDelete}
-        >
-          删除习惯
-        </button>
-      </WorkspaceMenu>
-    </article>
-  );
-}
-
 export default function HabitWorkspace({
   onShowTasks,
   active = true,
@@ -351,11 +124,14 @@ export default function HabitWorkspace({
   active?: boolean;
   compactSidebar?: boolean;
 }) {
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const quickAddInputRef = useRef<HTMLInputElement>(null);
   const [savedUi] = useState(readHabitUiState);
   const [today, setToday] = useState(() => localToday());
   const todayRef = useRef(today);
   const reloadRef = useRef<(() => Promise<void>) | null>(null);
   const snapshotRequestRef = useRef(0);
+
   const [selectedDate, setSelectedDate] = useState(today);
   const [categoryFilter, setCategoryFilter] = useState(savedUi.category);
   const [view, setView] = useState<HabitView>(savedUi.view);
@@ -365,6 +141,16 @@ export default function HabitWorkspace({
   );
   const [calendarPanelOpen, setCalendarPanelOpen] = useState(false);
   const [agendaFocusId, setAgendaFocusId] = useState<string | null>(null);
+  const [kbdSelectedId, setKbdSelectedId] = useState<string | null>(null);
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(
+    () => new Set(),
+  );
+
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddContext, setQuickAddContext] =
+    useState<HabitQuickAddContext | null>(null);
+  const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
+
   const [loadedSnapshot, setLoadedSnapshot] = useState<{
     data: HabitSnapshot;
     rangeStart: string;
@@ -376,6 +162,7 @@ export default function HabitWorkspace({
     loadedSnapshot != null &&
     (date === loadedSnapshot.today ||
       (date >= loadedSnapshot.rangeStart && date <= loadedSnapshot.rangeEnd));
+
   const [loading, setLoading] = useState(true);
   const [error, setErrorMessage] = useState('');
   const [markRetry, setMarkRetry] = useState<{
@@ -389,25 +176,23 @@ export default function HabitWorkspace({
   }, []);
 
   const [notice, setNotice] = useState('');
+  const [markUndo, setMarkUndo] = useState<MarkUndoState | null>(null);
   const [draft, setDraft] = useState<HabitDraft | null>(null);
   const [draftError, setDraftError] = useState('');
   const [saving, setSaving] = useState(false);
   const savingKeysRef = useRef(new Set<string>());
   const [savingKeys, setSavingKeys] = useState<Set<string>>(() => new Set());
-  const [newCategory, setNewCategory] = useState('');
   const [savingCategory, setSavingCategory] = useState(false);
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
-    readHabitSidebarCollapsed,
+    readTaskSidebarCollapsed,
   );
   const { askConfirm, confirmDialog } = useConfirmDialog();
-  const openDraftModal = useCallback((nextDraft: HabitDraft) => {
-    setDraftError('');
-    setDraft(nextDraft);
-  }, []);
+
   const toggleSidebarCollapsed = useCallback(() => {
     setSidebarCollapsed((current) => {
       const next = !current;
-      writeHabitSidebarCollapsed(next);
+      writeTaskSidebarCollapsed(next);
       return next;
     });
   }, []);
@@ -418,18 +203,55 @@ export default function HabitWorkspace({
     toggleSidebarCollapsed,
   );
   useSidebarCollapseShortcut(sidebar.toggle, active);
-  const selectView = (next: HabitView) => {
-    setView(next);
-    sidebar.closeOverlay();
-  };
-  const selectCategory = (id: string) => {
-    setCategoryFilter(id);
-    sidebar.closeOverlay();
-  };
-  const clearFilters = () => {
-    setQuery('');
-    setCategoryFilter('all');
-  };
+
+  const showNotice = useCallback(
+    (message: string, undo: MarkUndoState | null = null) => {
+      setNotice(message);
+      setMarkUndo(undo);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => {
+      setNotice('');
+      setMarkUndo(null);
+    }, 5_000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const openDraftModal = useCallback((nextDraft: HabitDraft) => {
+    setDraftError('');
+    setDraft(nextDraft);
+  }, []);
+
+  const openQuickAdd = useCallback(
+    (overrides?: Partial<HabitQuickAddContext>) => {
+      const defaultStart =
+        overrides?.startDate ??
+        (view === 'calendar' && selectedDate >= today ? selectedDate : today);
+      setQuickAddContext({
+        categoryId:
+          overrides?.categoryId ??
+          (categoryFilter === 'all' ? '' : categoryFilter),
+        startDate: defaultStart,
+        label: overrides?.label,
+      });
+      setQuickAddOpen(true);
+      requestAnimationFrame(() => quickAddInputRef.current?.focus());
+    },
+    [categoryFilter, selectedDate, today, view],
+  );
+
+  const toggleSection = useCallback((key: string) => {
+    setCollapsedSections((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
 
   const { year: calendarYear, month: calendarMonth } =
     parseDateKey(selectedDate)!;
@@ -447,6 +269,7 @@ export default function HabitWorkspace({
     cells.length / 7,
     !loading && view === 'calendar' && calendarMode === 'month',
   );
+
   useEffect(() => {
     try {
       sessionStorage.setItem(
@@ -459,12 +282,14 @@ export default function HabitWorkspace({
         }),
       );
     } catch {
-      // 禁用存储时仍保留当前工作台状态。
+      // ignore storage errors
     }
   }, [categoryFilter, view, query, calendarMode]);
+
   const validCells = cells.filter((cell) => parseDateKey(cell.date));
   const rangeStart = validCells[0]?.date ?? today;
   const rangeEnd = validCells.at(-1)?.date ?? today;
+
   const reload = useCallback(async () => {
     const requestId = ++snapshotRequestRef.current;
     try {
@@ -509,26 +334,18 @@ export default function HabitWorkspace({
 
   useEffect(() => {
     let midnightTimer = 0;
-    let clockCheckTimer = 0;
-    let resumeRefreshTimer = 0;
-
     const syncLocalDate = () => {
       const currentDate = localToday();
       const previousDate = todayRef.current;
       if (currentDate === previousDate) return false;
-
-      // 到期状态由本地日期计算；跨日只刷新快照，保留每一天独立的打卡历史。
       todayRef.current = currentDate;
       setToday(currentDate);
-      setSelectedDate((selected) =>
-        selected === previousDate ? currentDate : selected,
-      );
+      setSelectedDate((sel) => (sel === previousDate ? currentDate : sel));
       return true;
     };
-
-    const scheduleMidnightCheck = () => {
+    const scheduleMidnight = () => {
       const now = new Date();
-      const nextMidnight = new Date(
+      const next = new Date(
         now.getFullYear(),
         now.getMonth(),
         now.getDate() + 1,
@@ -536,42 +353,28 @@ export default function HabitWorkspace({
       midnightTimer = window.setTimeout(
         () => {
           syncLocalDate();
-          scheduleMidnightCheck();
+          scheduleMidnight();
         },
-        Math.max(1_000, nextMidnight.getTime() - now.getTime() + 50),
+        Math.max(1_000, next.getTime() - now.getTime() + 50),
       );
     };
-
-    const refreshOnReturn = () => {
-      if (document.visibilityState === 'hidden') return;
-      if (syncLocalDate()) return;
-      window.clearTimeout(resumeRefreshTimer);
-      resumeRefreshTimer = window.setTimeout(() => {
-        void reloadRef.current?.();
-      }, 150);
-    };
-
-    // 午夜定时器处理正常跨日；焦点/可见性事件处理休眠恢复，轮询兜底系统时钟调整。
-    scheduleMidnightCheck();
-    clockCheckTimer = window.setInterval(syncLocalDate, 30_000);
-    window.addEventListener('focus', refreshOnReturn);
-    window.addEventListener('pageshow', refreshOnReturn);
-    document.addEventListener('visibilitychange', refreshOnReturn);
-
+    scheduleMidnight();
+    const clockCheck = window.setInterval(syncLocalDate, 30_000);
+    window.addEventListener('focus', syncLocalDate);
     return () => {
       window.clearTimeout(midnightTimer);
-      window.clearInterval(clockCheckTimer);
-      window.clearTimeout(resumeRefreshTimer);
-      window.removeEventListener('focus', refreshOnReturn);
-      window.removeEventListener('pageshow', refreshOnReturn);
-      document.removeEventListener('visibilitychange', refreshOnReturn);
+      window.clearInterval(clockCheck);
+      window.removeEventListener('focus', syncLocalDate);
     };
   }, []);
 
   const categoriesById = useMemo(
-    () =>
-      new Map(snapshot.categories.map((category) => [category.id, category])),
+    () => new Map(snapshot.categories.map((c) => [c.id, c])),
     [snapshot.categories],
+  );
+  const habitsById = useMemo(
+    () => new Map(snapshot.habits.map((h) => [h.id, h])),
+    [snapshot.habits],
   );
   const occurrencesByKey = useMemo(
     () =>
@@ -583,71 +386,137 @@ export default function HabitWorkspace({
       ),
     [snapshot.occurrences],
   );
-  const activeHabits = useMemo(
+
+  const term = query.trim().toLocaleLowerCase();
+
+  // Search-only matched list (independent of categoryFilter) so sidebar badges stay consistent
+  const termMatchedHabits = useMemo(
     () =>
       snapshot.habits.filter(
         (habit) =>
-          habit.active &&
-          (categoryFilter === 'all' || habit.categoryId === categoryFilter),
+          !term ||
+          `${habit.title} ${habit.note ?? ''}`
+            .toLocaleLowerCase()
+            .includes(term),
       ),
-    [categoryFilter, snapshot.habits],
+    [snapshot.habits, term],
   );
-  const term = query.trim().toLocaleLowerCase();
-  const searchedHabits = snapshot.habits.filter(
-    (habit) =>
-      (categoryFilter === 'all' || habit.categoryId === categoryFilter) &&
-      (!term ||
-        `${habit.title} ${habit.note ?? ''}`
-          .toLocaleLowerCase()
-          .includes(term)),
+
+  const allTodayDueCount = useMemo(
+    () =>
+      termMatchedHabits.filter((h) => h.active && isHabitDueOn(h, today))
+        .length,
+    [termMatchedHabits, today],
   );
-  const searchedActiveHabits = activeHabits.filter(
-    (habit) =>
-      !term ||
-      `${habit.title} ${habit.note ?? ''}`.toLocaleLowerCase().includes(term),
+
+  const searchedHabits = useMemo(
+    () =>
+      termMatchedHabits.filter(
+        (habit) =>
+          categoryFilter === 'all' || habit.categoryId === categoryFilter,
+      ),
+    [categoryFilter, termMatchedHabits],
   );
-  const todayDue = searchedActiveHabits.filter((habit) =>
-    isHabitDueOn(habit, today),
+
+  const sortHabits = useCallback(
+    (habits: Habit[]) =>
+      [...habits].sort((l, r) =>
+        compareHabitsByCategory(snapshot.categories, l, r),
+      ),
+    [snapshot.categories],
   );
-  const todayDone = todayDue.filter(
-    (habit) =>
-      occurrencesByKey.get(occurrenceKey(habit.id, today))?.status === 'done',
+
+  const todayHabits = useMemo(
+    () =>
+      sortHabits(
+        searchedHabits.filter((h) => h.active && isHabitDueOn(h, today)),
+      ),
+    [searchedHabits, sortHabits, today],
+  );
+  const todayDone = todayHabits.filter(
+    (h) => occurrencesByKey.get(occurrenceKey(h.id, today))?.status === 'done',
   ).length;
   const todayPendingCount = useMemo(
     () => countPendingDueHabits(snapshot, today),
     [snapshot, today],
   );
-  const sortHabits = useCallback(
-    (habits: Habit[]) =>
-      [...habits].sort((left, right) =>
-        compareHabitsByCategory(snapshot.categories, left, right),
+  const todayPending = useMemo(
+    () =>
+      todayHabits.filter(
+        (h) => !occurrencesByKey.has(occurrenceKey(h.id, today)),
       ),
-    [snapshot.categories],
+    [todayHabits, occurrencesByKey, today],
   );
-  const todayHabits = sortHabits(todayDue);
-  const libraryActive = sortHabits(
-    searchedHabits.filter((habit) => habit.active),
+  const todayRecorded = useMemo(
+    () =>
+      todayHabits.filter((h) =>
+        occurrencesByKey.has(occurrenceKey(h.id, today)),
+      ),
+    [todayHabits, occurrencesByKey, today],
   );
-  const libraryPaused = sortHabits(
-    searchedHabits.filter((habit) => !habit.active),
+  const libraryActive = useMemo(
+    () => sortHabits(searchedHabits.filter((h) => h.active)),
+    [searchedHabits, sortHabits],
   );
-  const calendarHabits = searchedHabits;
+  const libraryPaused = useMemo(
+    () => sortHabits(searchedHabits.filter((h) => !h.active)),
+    [searchedHabits, sortHabits],
+  );
+
+  const visibleListHabitIds = useMemo(() => {
+    if (view === 'today') {
+      return [
+        ...(collapsedSections.has('today-pending')
+          ? []
+          : todayPending.map((h) => h.id)),
+        ...(collapsedSections.has('today-recorded')
+          ? []
+          : todayRecorded.map((h) => h.id)),
+      ];
+    }
+    if (view === 'library') {
+      return [
+        ...(collapsedSections.has('library-active')
+          ? []
+          : libraryActive.map((h) => h.id)),
+        ...(collapsedSections.has('library-paused')
+          ? []
+          : libraryPaused.map((h) => h.id)),
+      ];
+    }
+    return [];
+  }, [
+    view,
+    collapsedSections,
+    todayPending,
+    todayRecorded,
+    libraryActive,
+    libraryPaused,
+  ]);
+
   const hasHabitEntryOn = useCallback(
     (habit: Habit, date: string) =>
       (habit.active && isHabitDueOn(habit, date)) ||
       occurrencesByKey.has(occurrenceKey(habit.id, date)),
     [occurrencesByKey],
   );
-  const statisticsHabitIds = searchedHabits.map((habit) => habit.id);
-  const selectedDateHabits = sortHabits(
-    calendarHabits.filter((habit) => hasHabitEntryOn(habit, selectedDate)),
+  const selectedDateHabits = useMemo(
+    () =>
+      sortHabits(
+        searchedHabits.filter((h) => hasHabitEntryOn(h, selectedDate)),
+      ),
+    [searchedHabits, sortHabits, hasHabitEntryOn, selectedDate],
   );
-  const todayPending = todayHabits.filter(
-    (habit) => !occurrencesByKey.has(occurrenceKey(habit.id, today)),
+  const selectedDateDoneCount = useMemo(
+    () =>
+      selectedDateHabits.filter(
+        (h) =>
+          occurrencesByKey.get(occurrenceKey(h.id, selectedDate))?.status ===
+          'done',
+      ).length,
+    [selectedDateHabits, occurrencesByKey, selectedDate],
   );
-  const todayRecorded = todayHabits.filter((habit) =>
-    occurrencesByKey.has(occurrenceKey(habit.id, today)),
-  );
+
   const showAgenda = (date: string, habitId: string | null = null) => {
     if (!parseDateKey(date)) return;
     setSelectedDate(date);
@@ -659,10 +528,35 @@ export default function HabitWorkspace({
     if (!agendaFocusId || view !== 'calendar' || !calendarPanelOpen) return;
     agendaRef.current
       ?.querySelector<HTMLElement>(
-        '[data-habit-agenda="' + CSS.escape(agendaFocusId) + '"]',
+        `[data-habit-agenda="${CSS.escape(agendaFocusId)}"]`,
       )
       ?.scrollIntoView({ block: 'nearest' });
   }, [agendaFocusId, selectedDate, view, calendarPanelOpen]);
+
+  const handleQuickAddSubmit = async (input: {
+    title: string;
+    categoryId: string;
+    intervalDays: number;
+    startDate: string;
+  }): Promise<boolean> => {
+    setError('');
+    try {
+      await habitApi.save({
+        id: null,
+        title: input.title,
+        note: null,
+        categoryId: input.categoryId || null,
+        intervalDays: input.intervalDays,
+        startDate: input.startDate,
+        active: true,
+      });
+      showNotice(`已创建习惯「${input.title}」`);
+      return true;
+    } catch (reason) {
+      setError(errorText(reason));
+      return false;
+    }
+  };
 
   const saveDraft = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -680,11 +574,31 @@ export default function HabitWorkspace({
         active: draft.active,
       });
       setDraft(null);
-      setNotice(draft.id ? '习惯已更新。' : '习惯已创建。');
+      showNotice(draft.id ? '习惯已更新' : '习惯已创建');
     } catch (reason) {
       setDraftError(errorText(reason));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const renameHabit = async (habit: Habit, nextTitle: string) => {
+    const trimmed = nextTitle.trim();
+    if (!trimmed || trimmed === habit.title) return;
+    setError('');
+    try {
+      await habitApi.save({
+        id: habit.id,
+        title: trimmed,
+        note: habit.note,
+        categoryId: habit.categoryId,
+        intervalDays: habit.intervalDays,
+        startDate: habit.startDate,
+        active: habit.active,
+      });
+      showNotice(`已重命名为「${trimmed}」`);
+    } catch (reason) {
+      setError(errorText(reason));
     }
   };
 
@@ -699,8 +613,9 @@ export default function HabitWorkspace({
     setSaving(true);
     try {
       await habitApi.delete(habit.id);
-      setDraft((current) => (current?.id === habit.id ? null : current));
-      setNotice(`已删除习惯「${habit.title}」。`);
+      setDraft((cur) => (cur?.id === habit.id ? null : cur));
+      if (kbdSelectedId === habit.id) setKbdSelectedId(null);
+      showNotice(`已删除习惯「${habit.title}」`);
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -712,6 +627,7 @@ export default function HabitWorkspace({
     habit: Habit,
     dueDate: string,
     status: HabitOccurrenceStatus | null,
+    isUndo = false,
   ) => {
     const key = occurrenceKey(habit.id, dueDate);
     if (
@@ -722,18 +638,20 @@ export default function HabitWorkspace({
       savingKeysRef.current.has(key)
     )
       return;
+    const previousStatus = occurrencesByKey.get(key)?.status ?? null;
     savingKeysRef.current.add(key);
     setSavingKeys(new Set(savingKeysRef.current));
     setError('');
     try {
       await habitApi.setOccurrence({ habitId: habit.id, dueDate, status });
       await reloadRef.current?.();
-      setNotice(
+      showNotice(
         status === 'done'
-          ? '已打卡「' + habit.title + '」'
+          ? `已打卡「${habit.title}」`
           : status === 'skipped'
-            ? '已跳过「' + habit.title + '」'
-            : '已撤销「' + habit.title + '」的记录',
+            ? `已跳过「${habit.title}」`
+            : `已撤销「${habit.title}」记录`,
+        isUndo ? null : { habitId: habit.id, date: dueDate, previousStatus },
       );
     } catch (reason) {
       setError(errorText(reason));
@@ -744,24 +662,44 @@ export default function HabitWorkspace({
     }
   };
 
-  const setHabitActive = async (habit: Habit, active: boolean) => {
+  const setHabitActive = async (habit: Habit, isActive: boolean) => {
+    setError('');
     try {
-      await habitApi.setActive(habit.id, active);
+      await habitApi.setActive(habit.id, isActive);
+      showNotice(
+        isActive ? `已启用「${habit.title}」` : `已暂停「${habit.title}」`,
+      );
     } catch (reason) {
       setError(errorText(reason));
     }
   };
 
-  const createCategory = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!newCategory.trim() || savingCategory) return;
+  const createCategory = async (name: string): Promise<boolean> => {
     setSavingCategory(true);
     try {
-      const category = await habitApi.saveCategory({ name: newCategory });
-      setNewCategory('');
+      const category = await habitApi.saveCategory({ name });
       setCategoryFilter(category.id);
+      return true;
     } catch (reason) {
       setError(errorText(reason));
+      return false;
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const renameCategory = async (
+    category: HabitCategory,
+    name: string,
+  ): Promise<boolean> => {
+    if (category.isBuiltin) return false;
+    setSavingCategory(true);
+    try {
+      await habitApi.saveCategory({ id: category.id, name });
+      return true;
+    } catch (reason) {
+      setError(errorText(reason));
+      return false;
     } finally {
       setSavingCategory(false);
     }
@@ -771,7 +709,7 @@ export default function HabitWorkspace({
     if (category.isBuiltin) return;
     const confirmed = await askConfirm({
       title: '删除分类',
-      message: `删除“${category.name}”分类？原有习惯会保留在未分类中。`,
+      message: `删除「${category.name}」分类？原有习惯会保留在未分类中。`,
       confirmLabel: '删除',
       danger: true,
     });
@@ -788,11 +726,77 @@ export default function HabitWorkspace({
     (habit.categoryId && categoriesById.get(habit.categoryId)?.name) ||
     '未分类';
 
-  const renderCheckRow = (habit: Habit, date: string) => {
+  const openFullNewHabitModal = (seed?: {
+    title?: string;
+    categoryId?: string;
+    intervalDays?: number;
+    startDate?: string;
+  }) => {
+    const start =
+      seed?.startDate ??
+      (view === 'calendar' && selectedDate >= today ? selectedDate : today);
+    const interval = seed?.intervalDays ?? 1;
+    openDraftModal({
+      ...habitDraft(undefined, start),
+      title: seed?.title ?? '',
+      categoryId:
+        seed?.categoryId ?? (categoryFilter === 'all' ? '' : categoryFilter),
+      repeatMode: interval > 1 ? 'interval' : 'daily',
+      intervalDays: interval > 1 ? interval : 3,
+    });
+  };
+
+  useHabitShortcuts({
+    enabled: active && !draft && !shortcutsHelpOpen,
+    listNavigationEnabled: view === 'today' || view === 'library',
+    onFocusQuickAdd: () => {
+      if (quickAddOpen) setQuickAddOpen(false);
+      else openQuickAdd();
+    },
+    onMoveSelection: (delta) => {
+      const ids = visibleListHabitIds;
+      if (!ids.length) return;
+      const idx = kbdSelectedId ? ids.indexOf(kbdSelectedId) : -1;
+      const next =
+        idx < 0 ? 0 : Math.max(0, Math.min(ids.length - 1, idx + delta));
+      const targetId = ids[next];
+      setKbdSelectedId(targetId);
+      workspaceRef.current
+        ?.querySelector(`[data-habit-open="${CSS.escape(targetId)}"]`)
+        ?.scrollIntoView({ block: 'nearest' });
+    },
+    onEditSelected: () => {
+      const target = kbdSelectedId ? habitsById.get(kbdSelectedId) : null;
+      if (target) openDraftModal(habitDraft(target));
+    },
+    onToggleCheck: () => {
+      if (view !== 'today') return;
+      const target = kbdSelectedId ? habitsById.get(kbdSelectedId) : null;
+      if (!target || !target.active || !isHabitDueOn(target, today)) return;
+      const current = occurrencesByKey.get(
+        occurrenceKey(target.id, today),
+      )?.status;
+      void markOccurrence(target, today, nextCheckStatus(current));
+    },
+    onSkipSelected: () => {
+      if (view !== 'today') return;
+      const target = kbdSelectedId ? habitsById.get(kbdSelectedId) : null;
+      if (!target || !target.active || !isHabitDueOn(target, today)) return;
+      void markOccurrence(target, today, 'skipped');
+    },
+    onToggleActive: () => {
+      const target = kbdSelectedId ? habitsById.get(kbdSelectedId) : null;
+      if (target) void setHabitActive(target, !target.active);
+    },
+    onToggleHelp: () => setShortcutsHelpOpen((o) => !o),
+  });
+
+  const renderCheckCard = (habit: Habit, date: string) => {
     const key = occurrenceKey(habit.id, date);
     return (
-      <HabitCheckRow
+      <HabitCard
         key={key}
+        mode="check"
         habit={habit}
         categoryName={categoryNameOf(habit)}
         categoryColor={habitCategoryColor(
@@ -803,59 +807,38 @@ export default function HabitWorkspace({
         canMark={date <= today && habit.active && isHabitDueOn(habit, date)}
         busy={savingKeys.has(key)}
         targeted={agendaFocusId === habit.id && date === selectedDate}
+        kbdSelected={view === 'today' && kbdSelectedId === habit.id}
         onMark={(status) => void markOccurrence(habit, date, status)}
+        onEdit={() => openDraftModal(habitDraft(habit))}
+        onRenameTitle={(nextTitle) => void renameHabit(habit, nextTitle)}
+        onSetActive={(val) => void setHabitActive(habit, val)}
+        onDelete={() => void deleteHabit(habit)}
       />
     );
   };
 
-  const renderDefinitionRow = (habit: Habit) => (
-    <HabitDefinitionRow
+  const renderManageCard = (habit: Habit) => (
+    <HabitCard
       key={habit.id}
+      mode="manage"
       habit={habit}
       categoryName={categoryNameOf(habit)}
       categoryColor={habitCategoryColor(habit.categoryId, snapshot.categories)}
+      today={today}
       nextDue={nextHabitDueOnOrAfter(habit, today)}
       busy={saving}
+      kbdSelected={view === 'library' && kbdSelectedId === habit.id}
       onEdit={() => openDraftModal(habitDraft(habit))}
-      onSetActive={(active) => void setHabitActive(habit, active)}
+      onRenameTitle={(nextTitle) => void renameHabit(habit, nextTitle)}
+      onSetActive={(val) => void setHabitActive(habit, val)}
       onDelete={() => void deleteHabit(habit)}
     />
   );
 
-  const newHabit = () => {
-    const initial = habitDraft(
-      undefined,
-      view === 'calendar' && selectedDate >= today ? selectedDate : today,
-    );
-    openDraftModal({
-      ...initial,
-      categoryId: categoryFilter === 'all' ? '' : categoryFilter,
-    });
-  };
-  const navigationItems = [
-    {
-      key: 'today',
-      label: '今日打卡',
-      count: todayDue.length,
-      icon: <RailSunIcon />,
-    },
-    { key: 'calendar', label: '打卡日历', icon: <RailClockIcon /> },
-    { key: 'stats', label: '习惯统计', icon: <RailListIcon /> },
-    {
-      key: 'library',
-      label: '管理习惯',
-      count: searchedHabits.length,
-      icon: <RailFolderIcon />,
-    },
-  ] as const;
-  const categoryTitle =
-    categoryFilter === 'all'
-      ? '全部分类'
-      : (categoriesById.get(categoryFilter)?.name ?? '所选分类');
-
   return (
     <div
-      className="task-workspace habit-workspace"
+      ref={workspaceRef}
+      className="task-workspace task-app habit-workspace"
       onKeyDown={(event) => {
         if (
           event.key === 'Escape' &&
@@ -870,254 +853,169 @@ export default function HabitWorkspace({
         }
       }}
     >
-      {sidebar.showRail && (
-        <aside
-          className="task-sidebar habit-sidebar is-collapsed"
-          id="habit-sidebar-rail"
-          aria-label="习惯导航"
-        >
-          <WorkspaceSidebarRail
-            ariaLabel="已收起的习惯导航"
-            expandTitle="展开习惯侧栏 (快捷键 Ctrl+B)"
-            expandAriaLabel="展开习惯侧栏"
-            ariaControls="habit-sidebar"
-            headerHeight={48}
-            onExpand={sidebar.expand}
-            sections={[
-              {
-                key: 'views',
-                items: navigationItems.map((item) => ({
-                  ...item,
-                  active: view === item.key,
-                  dot: item.key === 'today' && todayPendingCount > 0,
-                  onClick: () => selectView(item.key),
-                })),
-              },
-              {
-                key: 'categories',
-                items: [
-                  {
-                    key: 'cat-all',
-                    label: '全部分类',
-                    active: categoryFilter === 'all',
-                    icon: <RailFolderIcon />,
-                    onClick: () => selectCategory('all'),
-                  },
-                  ...snapshot.categories.map((category) => {
-                    const count = snapshot.habits.filter(
-                      (habit) =>
-                        habit.categoryId === category.id &&
-                        (view === 'today'
-                          ? habit.active && isHabitDueOn(habit, today)
-                          : true) &&
-                        (!term ||
-                          `${habit.title} ${habit.note ?? ''}`
-                            .toLocaleLowerCase()
-                            .includes(term)),
-                    ).length;
-                    return {
-                      key: `cat:${category.id}`,
-                      label: `${category.name} (${count})`,
-                      active: categoryFilter === category.id,
-                      thumb: {
-                        name: category.name,
-                        shape: 'square' as const,
-                        tone: 'index' as const,
-                      },
-                      onClick: () => selectCategory(category.id),
-                    };
-                  }),
-                ],
-              },
-            ]}
-            footerItems={[
-              {
-                key: 'new-habit',
-                label: '新建习惯',
-                icon: <RailPlusIcon />,
-                onClick: newHabit,
-              },
-            ]}
-          />
-        </aside>
-      )}
-      {sidebar.overlay && (
-        <button
-          type="button"
-          className="task-sidebar-scrim"
-          tabIndex={-1}
-          aria-label="关闭习惯导航"
-          onClick={sidebar.closeOverlay}
-        />
-      )}
-      {sidebar.showSidebar && (
-        <aside
-          className={
-            'task-sidebar habit-sidebar' +
-            (sidebar.overlay ? ' is-overlay' : '')
-          }
-          id="habit-sidebar"
-          aria-label="习惯导航"
-        >
-          <header className="task-sidebar-heading">
-            <div className="task-sidebar-title">习惯</div>
-            <SidebarCollapseButton
-              collapsed={false}
-              title="收起习惯侧栏 (快捷键 Ctrl+B)"
-              ariaLabel="收起习惯侧栏"
-              ariaControls="habit-sidebar"
-              className="task-sidebar-toggle"
-              onClick={sidebar.toggle}
-            />
-          </header>
-          {navigationItems.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={
-                'task-filter' + (view === item.key ? ' is-active' : '')
-              }
-              aria-pressed={view === item.key}
-              onClick={() => selectView(item.key)}
-            >
-              <span>{item.label}</span>
-              {'count' in item && <span>{item.count}</span>}
-            </button>
-          ))}
-          <div className="habit-category-heading">
-            <span className="task-section-label">分类</span>
-            <button
-              type="button"
-              className="habit-category-reset"
-              disabled={categoryFilter === 'all'}
-              onClick={() => selectCategory('all')}
-            >
-              全部分类
-            </button>
-          </div>
-          <div className="task-plan-list habit-category-list">
-            {snapshot.categories.map((category) => {
-              const categoryColor = habitCategoryColor(
-                category.id,
-                snapshot.categories,
-              );
-              const count = snapshot.habits.filter(
-                (habit) =>
-                  habit.categoryId === category.id &&
-                  (view === 'today'
-                    ? habit.active && isHabitDueOn(habit, today)
-                    : true) &&
-                  (!term ||
-                    `${habit.title} ${habit.note ?? ''}`
-                      .toLocaleLowerCase()
-                      .includes(term)),
-              ).length;
-              return (
-                <div className="habit-category-row" key={category.id}>
-                  <button
-                    type="button"
-                    className={`task-filter${categoryFilter === category.id ? ' is-active' : ''}`}
-                    aria-pressed={categoryFilter === category.id}
-                    onClick={() => selectCategory(category.id)}
-                  >
-                    <span className="habit-category-name">
-                      <span
-                        className="habit-category-mark"
-                        style={
-                          categoryColor
-                            ? { backgroundColor: categoryColor }
-                            : undefined
-                        }
-                      />
-                      {category.name}
-                    </span>
-                    <span>{count}</span>
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </aside>
-      )}
+      <HabitSidebar
+        showRail={sidebar.showRail}
+        showSidebar={sidebar.showSidebar}
+        overlay={sidebar.overlay}
+        view={view}
+        categoryFilter={categoryFilter}
+        today={today}
+        term={term}
+        todayDueCount={allTodayDueCount}
+        todayPendingCount={todayPendingCount}
+        totalHabitCount={termMatchedHabits.length}
+        categories={snapshot.categories}
+        habits={snapshot.habits}
+        savingCategory={savingCategory}
+        onExpand={sidebar.expand}
+        onToggle={sidebar.toggle}
+        onCloseOverlay={sidebar.closeOverlay}
+        onShowTasks={onShowTasks}
+        onSelectView={(next) => {
+          setView(next);
+          sidebar.closeOverlay();
+        }}
+        onSelectCategory={(id) => {
+          setCategoryFilter(id);
+          sidebar.closeOverlay();
+        }}
+        onCreateCategory={createCategory}
+        onRenameCategory={renameCategory}
+        onDeleteCategory={(cat) => void deleteCategory(cat)}
+        onNewHabit={() => {
+          sidebar.closeOverlay();
+          openQuickAdd();
+        }}
+      />
 
-      <main className="task-main habit-main">
-        <WorkspaceToolbar
-          mode="habits"
-          pendingHabits={todayPendingCount}
-          onSwitch={onShowTasks}
+      <main className="task-app-main">
+        <HabitHeader
+          view={view}
           query={query}
+          todayDone={todayDone}
+          todayTotal={todayHabits.length}
+          onChangeView={setView}
           onQueryChange={setQuery}
-          onCreate={newHabit}
+          onToggleQuickAdd={() =>
+            quickAddOpen ? setQuickAddOpen(false) : openQuickAdd()
+          }
+          onOpenFullModal={() => openFullNewHabitModal()}
+          onOpenShortcuts={() => setShortcutsHelpOpen(true)}
+          onRefresh={() => void reload()}
         />
-        <div className="task-scope-bar habit-scope-bar">
-          <div className="task-scope-heading">
-            <h1>{navigationItems.find((item) => item.key === view)?.label}</h1>
-            <span>
-              {view === 'today'
-                ? [
-                    formatAgendaDay(today),
-                    categoryFilter !== 'all' ? categoryTitle : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')
-                : categoryTitle}
-            </span>
-          </div>
-          {view === 'today' && (
-            <div className="habit-today-progress">
-              <span aria-live="polite">
-                已打卡 {todayDone} / {todayDue.length}
-              </span>
-              {todayDue.length > 0 && (
-                <progress
-                  aria-label="今日习惯打卡进度"
-                  value={todayDone}
-                  max={todayDue.length}
-                />
-              )}
-            </div>
-          )}
-        </div>
 
-        <WorkspaceNotice
-          error
-          message={error}
-          onDismiss={() => setError('')}
-          action={
-            markRetry && hasLoadedDate(markRetry.date) ? (
+        {quickAddOpen && (
+          <HabitInlineQuickAdd
+            inputRef={quickAddInputRef}
+            categories={snapshot.categories}
+            today={today}
+            context={
+              quickAddContext ?? {
+                categoryId: categoryFilter === 'all' ? '' : categoryFilter,
+                startDate: today,
+              }
+            }
+            onSubmit={handleQuickAddSubmit}
+            onOpenFullModal={(seed) => {
+              setQuickAddOpen(false);
+              setQuickAddContext(null);
+              openFullNewHabitModal(seed);
+            }}
+            onClose={() => {
+              setQuickAddOpen(false);
+              setQuickAddContext(null);
+            }}
+          />
+        )}
+
+        {error && (
+          <div className="t-notice is-error" role="alert">
+            <span>{error}</span>
+            <div className="t-notice-actions">
               <button
                 type="button"
+                className="t-btn-ghost"
                 onClick={() => {
-                  const habit = snapshot.habits.find(
-                    (item) => item.id === markRetry.habitId,
-                  );
-                  if (habit)
-                    void markOccurrence(
-                      habit,
-                      markRetry.date,
-                      markRetry.status,
+                  if (markRetry && hasLoadedDate(markRetry.date)) {
+                    const habit = snapshot.habits.find(
+                      (h) => h.id === markRetry.habitId,
                     );
+                    if (habit) {
+                      void markOccurrence(
+                        habit,
+                        markRetry.date,
+                        markRetry.status,
+                      );
+                      return;
+                    }
+                  }
+                  void reload();
                 }}
               >
                 重试
               </button>
-            ) : (
-              <button type="button" onClick={() => void reload()}>
-                重试读取
+              <button
+                type="button"
+                className="t-btn-ghost"
+                onClick={() => setError('')}
+              >
+                关闭
               </button>
-            )
-          }
-        />
-        <WorkspaceNotice message={notice} onDismiss={() => setNotice('')} />
+            </div>
+          </div>
+        )}
+
+        {notice && (
+          <div className="t-notice" role="status">
+            <span>{notice}</span>
+            <div className="t-notice-actions">
+              {markUndo && (
+                <button
+                  type="button"
+                  className="t-btn-ghost"
+                  onClick={() => {
+                    const undo = markUndo;
+                    const habit = habitsById.get(undo.habitId);
+                    setMarkUndo(null);
+                    if (habit) {
+                      void markOccurrence(
+                        habit,
+                        undo.date,
+                        undo.previousStatus,
+                        true,
+                      );
+                    }
+                  }}
+                >
+                  撤销
+                </button>
+              )}
+              <button
+                type="button"
+                className="t-btn-ghost"
+                onClick={() => {
+                  setNotice('');
+                  setMarkUndo(null);
+                }}
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        )}
 
         {loading ? (
-          <div className="task-empty" role="status">
+          <div className="t-empty-state" role="status">
             正在加载习惯…
           </div>
         ) : !loadedSnapshot ? (
-          <div className="task-empty">
-            习惯数据暂未读取。{' '}
-            <button type="button" onClick={() => void reload()}>
+          <div className="t-empty-state">
+            <span>习惯数据暂未读取。</span>
+            <button
+              type="button"
+              className="t-btn"
+              onClick={() => void reload()}
+            >
               重试
             </button>
           </div>
@@ -1125,7 +1023,7 @@ export default function HabitWorkspace({
           <HabitStatistics
             today={today}
             categoryFilter={categoryFilter}
-            habitIds={statisticsHabitIds}
+            habitIds={searchedHabits.map((h) => h.id)}
             onSelectDate={(date) => {
               showAgenda(date);
               setView('calendar');
@@ -1133,10 +1031,7 @@ export default function HabitWorkspace({
           />
         ) : view === 'calendar' ? (
           <section
-            className={
-              'task-calendar habit-calendar' +
-              (calendarMode === 'week' ? ' is-week' : '')
-            }
+            className={`task-calendar task-planner-calendar habit-calendar${calendarMode === 'week' ? ' is-week' : ''}`}
             aria-label="习惯日历"
           >
             <WorkspaceCalendarNav<HabitCalendarMode>
@@ -1157,7 +1052,7 @@ export default function HabitWorkspace({
                   aria-expanded={calendarPanelOpen}
                   onClick={() => setCalendarPanelOpen((open) => !open)}
                 >
-                  {calendarPanelOpen ? '收起当天打卡' : '查看当天打卡'}
+                  {calendarPanelOpen ? '收起当天打卡' : '当天打卡'}
                 </button>
               }
             />
@@ -1181,15 +1076,28 @@ export default function HabitWorkspace({
                 >
                   {cells.map((cell) => {
                     const entries = sortHabits(
-                      calendarHabits.filter((habit) =>
-                        hasHabitEntryOn(habit, cell.date),
+                      searchedHabits.filter((h) =>
+                        hasHabitEntryOn(h, cell.date),
                       ),
                     );
-                    const visibleLimit = computeCalendarCellVisibleCount(
+                    const doneOnDay = entries.filter(
+                      (h) =>
+                        occurrencesByKey.get(occurrenceKey(h.id, cell.date))
+                          ?.status === 'done',
+                    ).length;
+                    const rawLimit = computeCalendarCellVisibleCount(
                       calendarMode,
                       calendarRowHeight,
                       entries.length,
                     );
+                    // Avoid redundant "+1 项"
+                    const visibleLimit =
+                      entries.length <= rawLimit + 1
+                        ? entries.length
+                        : rawLimit;
+                    const canAddOnDay =
+                      Boolean(parseDateKey(cell.date)) && cell.date >= today;
+
                     return (
                       <div
                         className={`task-calendar-day${calendarMode === 'month' && !cell.inMonth ? ' is-outside' : ''}${cell.date === today ? ' is-today' : ''}${cell.date === selectedDate ? ' is-selected' : ''}`}
@@ -1205,9 +1113,19 @@ export default function HabitWorkspace({
                         }}
                       >
                         <div className="task-calendar-day-head">
+                          {cell.date <= today &&
+                            entries.length > 0 &&
+                            doneOnDay > 0 && (
+                              <span
+                                className={`habit-calendar-day-ratio${doneOnDay >= entries.length ? ' is-all-done' : ''}`}
+                                title={`已完成 ${doneOnDay}/${entries.length}`}
+                              >
+                                {doneOnDay}/{entries.length}
+                              </span>
+                            )}
                           <button
                             type="button"
-                            className="task-calendar-day-number"
+                            className={`task-calendar-day-number${cell.date === today ? ' is-today' : ''}`}
                             onClick={() => showAgenda(cell.date)}
                             aria-label={`选择 ${cell.date}`}
                             aria-pressed={cell.date === selectedDate}
@@ -1245,6 +1163,21 @@ export default function HabitWorkspace({
                           >
                             {cell.day}
                           </button>
+                          {canAddOnDay && (
+                            <button
+                              type="button"
+                              className="task-calendar-day-add"
+                              aria-label={`从 ${cell.date} 起新建习惯`}
+                              title={`从 ${cell.date} 起新建习惯`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setSelectedDate(cell.date);
+                                openQuickAdd({ startDate: cell.date });
+                              }}
+                            >
+                              +
+                            </button>
+                          )}
                         </div>
                         <div className="task-calendar-day-items">
                           {entries.slice(0, visibleLimit).map((habit) => {
@@ -1255,7 +1188,10 @@ export default function HabitWorkspace({
                               snapshot.categories,
                             );
                             const status = occurrence?.status;
-                            const markerTitle = `${habit.title} · ${status === 'done' ? '已完成' : status === 'skipped' ? '已跳过' : habit.active ? (cell.date > today ? '待到日期' : '待打卡') : '已暂停'}`;
+                            const canMarkCell =
+                              cell.date <= today &&
+                              habit.active &&
+                              isHabitDueOn(habit, cell.date);
                             return (
                               <div
                                 key={habit.id}
@@ -1267,16 +1203,48 @@ export default function HabitWorkspace({
                                       } as CSSProperties)
                                     : undefined
                                 }
-                                title={markerTitle}
+                                title={habit.title}
                               >
+                                {canMarkCell && (
+                                  <button
+                                    type="button"
+                                    className="habit-calendar-marker-check"
+                                    disabled={savingKeys.has(key)}
+                                    aria-pressed={status === 'done'}
+                                    aria-label={
+                                      status === 'done'
+                                        ? `撤销 ${cell.date} ${habit.title}`
+                                        : `打卡 ${cell.date} ${habit.title}`
+                                    }
+                                    title={
+                                      status === 'done'
+                                        ? '点击撤销打卡'
+                                        : '点击快速打卡'
+                                    }
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      void markOccurrence(
+                                        habit,
+                                        cell.date,
+                                        nextCheckStatus(status),
+                                      );
+                                    }}
+                                  >
+                                    {status === 'done'
+                                      ? '✓'
+                                      : status === 'skipped'
+                                        ? '–'
+                                        : '○'}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  className="habit-calendar-marker-open"
+                                  className={`habit-calendar-marker-open${canMarkCell ? '' : ' is-full'}`}
                                   onClick={() =>
                                     showAgenda(cell.date, habit.id)
                                   }
                                 >
-                                  {status && (
+                                  {!canMarkCell && status && (
                                     <span aria-hidden="true">
                                       {status === 'done' ? '✓' : '–'}
                                     </span>
@@ -1290,13 +1258,12 @@ export default function HabitWorkspace({
                             <button
                               type="button"
                               className="task-calendar-more"
-                              title="展开查看这一天"
                               onClick={(event) => {
                                 event.stopPropagation();
                                 showAgenda(cell.date);
                               }}
                             >
-                              另有 {entries.length - visibleLimit} 项
+                              +{entries.length - visibleLimit} 项
                             </button>
                           )}
                         </div>
@@ -1305,14 +1272,22 @@ export default function HabitWorkspace({
                   })}
                 </div>
               </div>
+
               {calendarPanelOpen && (
                 <aside
                   ref={agendaRef}
-                  className="task-calendar-agenda habit-agenda"
+                  className="task-calendar-agenda"
                   aria-label="当天打卡"
                 >
                   <div className="task-calendar-agenda-head">
-                    <strong>{formatAgendaDay(selectedDate)}</strong>
+                    <div>
+                      <strong>{formatAgendaDay(selectedDate)}</strong>
+                      <small>
+                        {selectedDate <= today && selectedDateHabits.length > 0
+                          ? `已完成 ${selectedDateDoneCount} / ${selectedDateHabits.length} 项`
+                          : `${selectedDateHabits.length} 项习惯`}
+                      </small>
+                    </div>
                     <button
                       type="button"
                       className="task-panel-close"
@@ -1322,311 +1297,223 @@ export default function HabitWorkspace({
                       ×
                     </button>
                   </div>
+                  {selectedDate >= today && (
+                    <div className="task-agenda-actions">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openQuickAdd({ startDate: selectedDate })
+                        }
+                      >
+                        <span aria-hidden="true">+</span>
+                        从该日起新建习惯
+                      </button>
+                    </div>
+                  )}
                   <div className="task-calendar-agenda-list">
                     {selectedDate > today && (
-                      <p className="task-muted">
-                        可以查看计划，到了当天即可打卡。
+                      <p className="t-panel-empty">
+                        到达当天即可点击复选框打卡。
                       </p>
                     )}
                     {!hasLoadedDate(selectedDate) ? (
-                      <p className="task-muted" role="status">
-                        {error ? '当天打卡读取失败。' : '正在读取当天打卡…'}
+                      <p className="t-panel-empty" role="status">
+                        {error ? '读取失败' : '正在读取…'}
                       </p>
                     ) : selectedDateHabits.length ? (
-                      selectedDateHabits.map((habit) =>
-                        renderCheckRow(habit, selectedDate),
+                      selectedDateHabits.map((h) =>
+                        renderCheckCard(h, selectedDate),
                       )
                     ) : (
-                      <p className="task-muted">这一天没有计划打卡的习惯。</p>
+                      <p className="t-panel-empty">
+                        这一天没有计划打卡的习惯。
+                      </p>
                     )}
                   </div>
                 </aside>
               )}
             </div>
           </section>
-        ) : (
-          <section className="habit-list-view">
-            {view === 'library' && (
-              <details className="habit-category-admin">
-                <summary>管理分类</summary>
-                <div className="habit-category-admin-body">
-                  {snapshot.categories.map((category) => (
-                    <div className="habit-category-admin-row" key={category.id}>
-                      <span>{category.name}</span>
-                      {!category.isBuiltin && (
-                        <button
-                          type="button"
-                          onClick={() => void deleteCategory(category)}
-                        >
-                          删除
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                  <form
-                    className="habit-category-admin-create"
-                    onSubmit={createCategory}
-                  >
-                    <input
-                      aria-label="新分类名称"
-                      maxLength={32}
-                      placeholder="新分类名称"
-                      value={newCategory}
-                      onChange={(event) => setNewCategory(event.target.value)}
-                    />
-                    <button
-                      type="submit"
-                      disabled={savingCategory || !newCategory.trim()}
-                    >
-                      添加
-                    </button>
-                  </form>
+        ) : view === 'today' ? (
+          <div className="t-scroll-surface">
+            <div className="t-list-container">
+              {!hasLoadedDate(today) ? (
+                <div className="t-empty-state" role="status">
+                  {error ? '今日打卡读取失败。' : '正在读取今日打卡…'}
                 </div>
-              </details>
-            )}
-            <div className="habit-list">
-              {view === 'today' ? (
-                !hasLoadedDate(today) ? (
-                  <div className="task-empty" role="status">
-                    {error ? '今日打卡读取失败。' : '正在读取今日打卡…'}
-                  </div>
-                ) : todayHabits.length ? (
-                  <>
-                    {todayPending.length > 0 && (
-                      <details className="habit-check-group" open>
-                        <summary>
-                          待打卡 <span>{todayPending.length}</span>
-                        </summary>
-                        {todayPending.map((habit) =>
-                          renderCheckRow(habit, today),
-                        )}
-                      </details>
-                    )}
-                    {todayRecorded.length > 0 && (
-                      <details className="habit-check-group" open>
-                        <summary>
-                          已记录 <span>{todayRecorded.length}</span>
-                        </summary>
-                        {todayRecorded.map((habit) =>
-                          renderCheckRow(habit, today),
-                        )}
-                      </details>
-                    )}
-                  </>
-                ) : (
-                  <div className="task-empty">
-                    {query || categoryFilter !== 'all'
-                      ? '当前搜索或分类下没有今日习惯。'
-                      : '今天没有计划打卡的习惯。'}
-                    <button
-                      type="button"
-                      onClick={
-                        query || categoryFilter !== 'all'
-                          ? clearFilters
-                          : newHabit
-                      }
-                    >
-                      {query || categoryFilter !== 'all'
-                        ? '清除筛选'
-                        : '+ 新建习惯'}
-                    </button>
-                  </div>
-                )
-              ) : libraryActive.length || libraryPaused.length ? (
+              ) : todayHabits.length ? (
                 <>
-                  {libraryActive.map((habit) => renderDefinitionRow(habit))}
-                  {libraryPaused.length > 0 && (
-                    <div className="habit-library-paused">
-                      <header>
-                        <strong>已暂停</strong>
-                        <span>{libraryPaused.length}</span>
-                      </header>
-                      {libraryPaused.map((habit) => renderDefinitionRow(habit))}
-                    </div>
+                  {todayPending.length > 0 && (
+                    <section className="t-panel">
+                      <TaskSectionHeader
+                        title={`待打卡 · ${formatAgendaDay(today)}`}
+                        count={todayPending.length}
+                        unit="习惯"
+                        collapsible
+                        expanded={!collapsedSections.has('today-pending')}
+                        onToggle={() => toggleSection('today-pending')}
+                        onAdd={() => openQuickAdd({ label: '今日' })}
+                        addLabel="快速添加习惯"
+                      />
+                      {!collapsedSections.has('today-pending') && (
+                        <div className="t-panel-list">
+                          {todayPending.map((h) => renderCheckCard(h, today))}
+                        </div>
+                      )}
+                    </section>
+                  )}
+                  {todayRecorded.length > 0 && (
+                    <section className="t-panel">
+                      <TaskSectionHeader
+                        title="已记录"
+                        count={todayRecorded.length}
+                        unit="习惯"
+                        collapsible
+                        expanded={!collapsedSections.has('today-recorded')}
+                        onToggle={() => toggleSection('today-recorded')}
+                        onAdd={
+                          todayPending.length === 0
+                            ? () => openQuickAdd({ label: '今日' })
+                            : undefined
+                        }
+                        addLabel="快速添加习惯"
+                      />
+                      {!collapsedSections.has('today-recorded') && (
+                        <div className="t-panel-list">
+                          {todayRecorded.map((h) => renderCheckCard(h, today))}
+                        </div>
+                      )}
+                    </section>
                   )}
                 </>
               ) : (
-                <div className="task-empty">
-                  当前范围内没有习惯。
-                  {(query || categoryFilter !== 'all') && (
-                    <button type="button" onClick={clearFilters}>
-                      清除筛选
+                <div className="t-empty-state">
+                  <span>
+                    {query || categoryFilter !== 'all'
+                      ? '当前搜索或分类下没有今日习惯。'
+                      : '今天没有计划打卡的习惯。'}
+                  </span>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    {(query || categoryFilter !== 'all') && (
+                      <button
+                        type="button"
+                        className="t-btn"
+                        onClick={() => {
+                          setQuery('');
+                          setCategoryFilter('all');
+                        }}
+                      >
+                        清除筛选
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="t-btn-primary"
+                      onClick={() => openQuickAdd({ label: '今日' })}
+                    >
+                      + 新建习惯
                     </button>
-                  )}
+                  </div>
                 </div>
               )}
             </div>
-          </section>
+          </div>
+        ) : (
+          <div className="t-scroll-surface">
+            <div className="t-list-container">
+              {libraryActive.length || libraryPaused.length ? (
+                <>
+                  {libraryActive.length > 0 && (
+                    <section className="t-panel">
+                      <TaskSectionHeader
+                        title="启用中的习惯"
+                        count={libraryActive.length}
+                        unit="习惯"
+                        collapsible
+                        expanded={!collapsedSections.has('library-active')}
+                        onToggle={() => toggleSection('library-active')}
+                        onAdd={() => openQuickAdd()}
+                        addLabel="快速添加习惯"
+                      />
+                      {!collapsedSections.has('library-active') && (
+                        <div className="t-panel-list">
+                          {libraryActive.map(renderManageCard)}
+                        </div>
+                      )}
+                    </section>
+                  )}
+                  {libraryPaused.length > 0 && (
+                    <section className="t-panel">
+                      <TaskSectionHeader
+                        title="已暂停"
+                        count={libraryPaused.length}
+                        unit="习惯"
+                        collapsible
+                        expanded={!collapsedSections.has('library-paused')}
+                        onToggle={() => toggleSection('library-paused')}
+                      />
+                      {!collapsedSections.has('library-paused') && (
+                        <div className="t-panel-list">
+                          {libraryPaused.map(renderManageCard)}
+                        </div>
+                      )}
+                    </section>
+                  )}
+                </>
+              ) : (
+                <div className="t-empty-state">
+                  <span>当前范围内没有习惯。</span>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    {(query || categoryFilter !== 'all') && (
+                      <button
+                        type="button"
+                        className="t-btn"
+                        onClick={() => {
+                          setQuery('');
+                          setCategoryFilter('all');
+                        }}
+                      >
+                        清除筛选
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="t-btn-primary"
+                      onClick={() => openQuickAdd()}
+                    >
+                      + 新建习惯
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </main>
 
       {draft && (
-        <div
-          className="task-modal-backdrop habit-modal-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !saving) setDraft(null);
-          }}
-        >
-          <form
-            className="task-modal habit-modal"
-            onSubmit={(event) => void saveDraft(event)}
-            role="dialog"
-            aria-modal="true"
-            aria-label={draft.id ? '编辑习惯' : '新建习惯'}
-          >
-            <header>
-              <strong>{draft.id ? '编辑习惯' : '新建习惯'}</strong>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => setDraft(null)}
-              >
-                关闭
-              </button>
-            </header>
-            <div className="task-modal-body">
-              <label>
-                名称
-                <input
-                  autoFocus
-                  required
-                  maxLength={120}
-                  value={draft.title}
-                  onChange={(event) =>
-                    setDraft({ ...draft, title: event.target.value })
-                  }
-                />
-              </label>
-              <div className="task-form-row">
-                <label>
-                  分类
-                  <select
-                    value={draft.categoryId}
-                    onChange={(event) =>
-                      setDraft({ ...draft, categoryId: event.target.value })
-                    }
-                  >
-                    <option value="">未分类</option>
-                    {snapshot.categories.map((category) => (
-                      <option key={category.id} value={category.id}>
-                        {category.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="task-date-form-field">
-                  <span>开始日期</span>
-                  <WorkspaceDatePicker
-                    label="开始日期"
-                    value={draft.startDate}
-                    today={today}
-                    onChange={(date) => {
-                      if (date)
-                        setDraft(
-                          (current) =>
-                            current && { ...current, startDate: date },
-                        );
-                    }}
-                  />
-                </div>
-              </div>
-              <div className="task-form-row habit-repeat-row">
-                <label>
-                  重复周期
-                  <select
-                    value={draft.repeatMode}
-                    onChange={(event) =>
-                      setDraft({
-                        ...draft,
-                        repeatMode: event.target
-                          .value as HabitDraft['repeatMode'],
-                      })
-                    }
-                  >
-                    <option value="daily">每天</option>
-                    <option value="interval">每隔几天</option>
-                  </select>
-                </label>
-                {draft.repeatMode === 'interval' && (
-                  <label>
-                    间隔天数
-                    <input
-                      type="number"
-                      min="2"
-                      max="365"
-                      required
-                      value={draft.intervalDays}
-                      onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          intervalDays: Number(event.target.value),
-                        })
-                      }
-                    />
-                  </label>
-                )}
-              </div>
-              <label className="habit-draft-active">
-                <input
-                  type="checkbox"
-                  checked={draft.active}
-                  onChange={(event) =>
-                    setDraft({ ...draft, active: event.target.checked })
-                  }
-                />
-                启用
-              </label>
-              <label>
-                备注
-                <textarea
-                  rows={3}
-                  maxLength={4000}
-                  value={draft.note}
-                  onChange={(event) =>
-                    setDraft({ ...draft, note: event.target.value })
-                  }
-                />
-              </label>
-              {draftError && (
-                <div className="task-error" role="alert">
-                  {draftError}
-                </div>
-              )}
-            </div>
-            <footer>
-              {draft.id && (
-                <button
-                  type="button"
-                  className="task-danger habit-modal-delete"
-                  disabled={saving}
-                  onClick={() =>
-                    void deleteHabit({
-                      id: draft.id!,
-                      title: draft.title.trim() || '未命名习惯',
-                    })
-                  }
-                >
-                  删除习惯
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => setDraft(null)}
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                className="task-primary"
-                disabled={saving || !draft.title.trim() || !draft.startDate}
-              >
-                {saving ? '保存中…' : '保存习惯'}
-              </button>
-            </footer>
-          </form>
-        </div>
+        <HabitEditorModal
+          draft={draft}
+          categories={snapshot.categories}
+          today={today}
+          saving={saving}
+          error={draftError}
+          onChange={setDraft}
+          onSubmit={(event) => void saveDraft(event)}
+          onDelete={() =>
+            void deleteHabit({
+              id: draft.id!,
+              title: draft.title.trim() || '未命名习惯',
+            })
+          }
+          onClose={() => setDraft(null)}
+        />
       )}
+
+      {shortcutsHelpOpen && (
+        <HabitShortcutsModal onClose={() => setShortcutsHelpOpen(false)} />
+      )}
+
       {confirmDialog}
     </div>
   );

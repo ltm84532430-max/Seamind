@@ -1,3 +1,4 @@
+import { GlobalTimerBar } from '../tasks/GlobalTimerBar';
 import type { RecoverableDraft } from './app-storage';
 
 export interface AppStatusBarProps {
@@ -30,6 +31,7 @@ export function AppStatusBar({
       <span className="status-library-path" title={libraryRootPath ?? ''}>
         {libraryRootPath ?? '文件库目录尚未设置'}
       </span>
+      <GlobalTimerBar />
     </footer>
   );
 }
