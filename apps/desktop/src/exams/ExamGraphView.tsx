@@ -584,7 +584,7 @@ export function ExamGraphView({
   return (
     <section
       ref={containerRef}
-      className="book-galaxy-container"
+      className="book-galaxy-container exam-galaxy-container"
       aria-label="试卷星系视图"
     >
       <div className="exam-galaxy-hud">
@@ -805,9 +805,12 @@ export function ExamGraphView({
         >
           <defs>
             <radialGradient id={sunGradId} cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#ff7b54" />
-              <stop offset="70%" stopColor="#e05638" />
-              <stop offset="100%" stopColor="#992e18" />
+              <stop offset="0%" stopColor="var(--ui-accent-primary, #0f766e)" />
+              <stop offset="72%" stopColor="var(--ui-accent-solid, #0f766e)" />
+              <stop
+                offset="100%"
+                stopColor="var(--ui-accent-active, #0c4f4a)"
+              />
             </radialGradient>
             {effectiveSunCover && (
               <clipPath id={sunClipId}>
@@ -990,7 +993,7 @@ export function ExamGraphView({
                       <>
                         <circle
                           r={displayRadius}
-                          fill="#eef2f6"
+                          fill="var(--ui-surface-card, #ffffff)"
                           className="galaxy-sun-circle"
                         />
                         <image
@@ -1005,7 +1008,8 @@ export function ExamGraphView({
                         <circle
                           r={displayRadius}
                           fill="none"
-                          stroke="rgba(186, 91, 66, 0.45)"
+                          stroke="var(--ui-accent-primary, #0f766e)"
+                          strokeOpacity="0.52"
                           strokeWidth="1.5"
                         />
                       </>
@@ -1031,7 +1035,7 @@ export function ExamGraphView({
                     <>
                       <circle
                         r={displayRadius}
-                        fill="#eef2f6"
+                        fill="var(--ui-surface-card, #ffffff)"
                         className="galaxy-sun-circle"
                       />
                       <image

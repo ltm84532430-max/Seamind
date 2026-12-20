@@ -82,6 +82,8 @@ pub struct ExamCodeCase {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExamCodeSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     pub starter_code: String,
     pub cases: Vec<ExamCodeCase>,
 }
@@ -188,6 +190,10 @@ pub struct EpubExamSummary {
     pub id: String,
     pub book_key: String,
     pub book_title: String,
+    #[serde(default)]
+    pub source_file_fingerprint: String,
+    #[serde(default)]
+    pub source_section_href: String,
     pub source_section_label: String,
     pub created_at: u64,
     pub question_count: usize,
@@ -559,11 +565,6 @@ pub fn delete_epub_exam(app: AppHandle, book_key: String, exam_id: String) -> Re
     }
 }
 
-pub(crate) fn delete_epub_exams_for_book(app: &AppHandle, book_key: &str) -> Result<(), String> {
-    let _guard = store_lock()?;
-    remove_book_store(app, book_key)
-}
-
 fn has_answer(answer: &EpubExamAnswer) -> bool {
     match answer {
         EpubExamAnswer::Text(text) => !text.trim().is_empty(),
@@ -667,6 +668,8 @@ impl From<&EpubExam> for EpubExamSummary {
             book_key: exam.book_key.clone(),
             book_title: exam.book_title.clone(),
             source_section_label: exam.source_section_label.clone(),
+            source_file_fingerprint: exam.source_file_fingerprint.clone(),
+            source_section_href: exam.source_section_href.clone(),
             created_at: exam.created_at,
             question_count: exam.question_count,
             activity: exam_activity(exam),
@@ -828,12 +831,51 @@ pub(crate) fn validate_question_content(
                 || value.as_bytes().len() > 20_000
                 || !option_values.is_empty()
             {
-                return Err("编程题需要 20 KB 以内的 C 参考源码，且不能包含选项。".into());
+                return Err("编程题需要 20 KB 以内的参考源码，且不能包含选项。".into());
             }
         }
         _ => return Err("答案类型与题型不匹配。".to_string()),
     }
     Ok(())
+}
+
+/// Normalizes common LLM display-math wrappers (`$$...$$`, `\[...\]`, `\(...\)`)
+/// into single-dollar inline math `$...$` so rich math questions never fail
+/// solely because the model emitted block math delimiters.
+pub(crate) fn normalize_inline_math(text: &str) -> String {
+    let mut normalized = text
+        .replace("\\[", "$$")
+        .replace("\\]", "$$")
+        .replace("\\(", "$")
+        .replace("\\)", "$");
+
+    if normalized.contains("$$") {
+        let mut out = String::with_capacity(normalized.len());
+        let mut rest = normalized.as_str();
+        while let Some(start) = rest.find("$$") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 2..];
+            if let Some(end) = after.find("$$") {
+                let inner = after[..end]
+                    .replace(['\r', '\n'], " ")
+                    .trim()
+                    .to_string();
+                if !inner.is_empty() {
+                    out.push('$');
+                    out.push_str(&inner);
+                    out.push('$');
+                }
+                rest = &after[end + 2..];
+            } else {
+                out.push_str(after);
+                rest = "";
+            }
+        }
+        out.push_str(rest);
+        normalized = out;
+    }
+
+    normalized
 }
 
 pub(crate) fn validate_generated_question_content(
@@ -1245,6 +1287,8 @@ mod tests {
             id: "id".into(),
             book_key: "books/a.epub".into(),
             book_title: "Book".into(),
+            source_file_fingerprint: String::new(),
+            source_section_href: String::new(),
             source_section_label: "Section".into(),
             created_at: 1,
             question_count: 5,

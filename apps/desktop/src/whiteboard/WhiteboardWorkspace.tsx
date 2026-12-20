@@ -2994,6 +2994,11 @@ export default function WhiteboardWorkspace({
   const handleViewportWheel = useCallback(
     (e: WheelEvent) => {
       const mod = e.ctrlKey || e.metaKey;
+      if (
+        e.target instanceof Element &&
+        e.target.closest('.wb-canvas-dock, .wb-canvas-hierarchy')
+      )
+        return;
       if (isEditableEventTarget(e.target) && !mod) return;
       e.preventDefault();
       const rect = viewportRef.current?.getBoundingClientRect();
@@ -3303,7 +3308,7 @@ export default function WhiteboardWorkspace({
       }
       if (isEditableEventTarget(e.target)) return;
       const chrome = (e.target as HTMLElement | null)?.closest(
-        '.wb-inspector, .wb-topbar, .wb-boards-rail, .wb-resource-drawer',
+        '.wb-inspector, .wb-topbar, .wb-canvas-dock, .wb-boards-rail, .wb-resource-drawer',
       );
       if (chrome && !e.ctrlKey && !e.metaKey) return;
       if (
@@ -4179,151 +4184,6 @@ export default function WhiteboardWorkspace({
             )}
         </div>
 
-        <div
-          className="wb-topbar-group"
-          role="toolbar"
-          aria-label="白板绘制工具"
-        >
-          <button
-            type="button"
-            className={`wb-tool-btn${effectiveTool === 'select' ? ' is-active' : ''}`}
-            aria-pressed={effectiveTool === 'select'}
-            title="选择与框选 (V)"
-            onClick={() => setTool('select')}
-          >
-            <IconSelect />
-            <span>选择</span>
-          </button>
-          <button
-            type="button"
-            className={`wb-tool-btn${effectiveTool === 'lasso' ? ' is-active' : ''}`}
-            aria-pressed={effectiveTool === 'lasso'}
-            title="套索圈选区域，批量修改颜色与虚线状态 (L)"
-            onClick={() => setTool('lasso')}
-          >
-            <IconLasso />
-            <span>套索</span>
-          </button>
-          <button
-            type="button"
-            className={`wb-tool-btn${effectiveTool === 'pan' ? ' is-active' : ''}`}
-            aria-pressed={effectiveTool === 'pan'}
-            title="抓手平移 (H / 空格)"
-            onClick={() => setTool('pan')}
-          >
-            <IconPan />
-          </button>
-
-          <span className="wb-topbar-divider" />
-
-          <button
-            type="button"
-            className={`wb-tool-btn${tool === 'note' ? ' is-active' : ''}`}
-            aria-pressed={tool === 'note'}
-            title="新建思维导图节点 (N，或双击空白画布 / 选中节点按 Tab)"
-            onClick={() => setTool('note')}
-          >
-            <IconNoteCard />
-            <span>节点</span>
-          </button>
-          <button
-            type="button"
-            className={`wb-tool-btn${tool === 'memo' ? ' is-active' : ''}`}
-            aria-pressed={tool === 'memo'}
-            title="点击或拖拽新建备注卡片 (M，选中节点按 Shift+M 快速附加备注)"
-            onClick={() => setTool('memo')}
-          >
-            <IconMemoCard />
-            <span>备注卡</span>
-          </button>
-          <button
-            type="button"
-            className={`wb-tool-btn${tool === 'field' ? ' is-active' : ''}`}
-            aria-pressed={tool === 'field'}
-            title="拖拽拉出结构化字段框 (B)"
-            onClick={() => setTool('field')}
-          >
-            <IconFieldCard />
-            <span>字段框</span>
-          </button>
-          <button
-            type="button"
-            className={`wb-tool-btn${tool === 'group' ? ' is-active' : ''}`}
-            aria-pressed={tool === 'group'}
-            title="拖拽拉出分组大框 (F)"
-            onClick={() => setTool('group')}
-          >
-            <IconGroupFrame />
-            <span>分组</span>
-          </button>
-          <button
-            type="button"
-            className={`wb-tool-btn${tool === 'edge' ? ' is-active' : ''}`}
-            aria-pressed={tool === 'edge'}
-            title="点击卡片四周锚点拖拽连线 (A)"
-            onClick={() => setTool('edge')}
-          >
-            <IconEdge />
-            <span>连线</span>
-          </button>
-          <button
-            type="button"
-            className="wb-tool-btn"
-            title="在画布上嵌入可交互浏览器网页"
-            disabled={!active || !doc || loadingBoard || Boolean(recovery)}
-            onClick={() => handleInsertWebNode()}
-          >
-            <IconGlobe />
-            <span>网页</span>
-          </button>
-          <WhiteboardInsertPanel
-            section={insertSection}
-            disabled={!active || !doc || loadingBoard || Boolean(recovery)}
-            tool={tool}
-            library={libraryItems}
-            canSaveSelection={selectedNodeIds.length > 0}
-            importingImages={Boolean(imageImportNotice?.pending)}
-            onSectionChange={setInsertSection}
-            onDraw={setTool}
-            onPickImage={() => void pickImages()}
-            onInsertWeb={() => handleInsertWebNode()}
-            onInsertScene={(scene) => insertScene(scene, true)}
-            onSaveSelection={() => void saveSelectionToLibrary()}
-            onRemoveItem={(id) => void deleteSelectedTemplate(id)}
-          />
-
-          <span className="wb-topbar-divider" />
-
-          <button
-            type="button"
-            className={`wb-tool-btn${tool === 'pen' ? ' is-active' : ''}`}
-            aria-pressed={tool === 'pen'}
-            title="手绘自由画笔 (P)"
-            onClick={() => setTool('pen')}
-          >
-            <IconPen />
-            <span>画笔</span>
-          </button>
-          <button
-            type="button"
-            className={`wb-tool-btn${tool === 'highlighter' ? ' is-active' : ''}`}
-            aria-pressed={tool === 'highlighter'}
-            title="荧光标记笔"
-            onClick={() => setTool('highlighter')}
-          >
-            <IconHighlighter />
-          </button>
-          <button
-            type="button"
-            className={`wb-tool-btn${tool === 'eraser' ? ' is-active' : ''}`}
-            aria-pressed={tool === 'eraser'}
-            title="橡皮擦除手绘笔画 (E)"
-            onClick={() => setTool('eraser')}
-          >
-            <IconEraser />
-          </button>
-        </div>
-
         <div className="wb-topbar-group">
           <button
             type="button"
@@ -5186,11 +5046,173 @@ export default function WhiteboardWorkspace({
             )}
           </div>
 
+          {/* Floating Top-Center Drawing Toolbar */}
+          <div
+            className={`wb-canvas-dock${viewportSize.width > 0 && viewportSize.width < 820 ? ' is-compact' : ''}`}
+            role="toolbar"
+            aria-label="白板绘制工具"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className={`wb-tool-btn${effectiveTool === 'select' ? ' is-active' : ''}`}
+              aria-pressed={effectiveTool === 'select'}
+              aria-label="选择"
+              title="选择与框选 (V)"
+              onClick={() => setTool('select')}
+            >
+              <IconSelect />
+              <span>选择</span>
+            </button>
+            <button
+              type="button"
+              className={`wb-tool-btn${effectiveTool === 'lasso' ? ' is-active' : ''}`}
+              aria-pressed={effectiveTool === 'lasso'}
+              aria-label="套索"
+              title="套索圈选区域，批量修改颜色与虚线状态 (L)"
+              onClick={() => setTool('lasso')}
+            >
+              <IconLasso />
+              <span>套索</span>
+            </button>
+            <button
+              type="button"
+              className={`wb-tool-btn is-icon-only${effectiveTool === 'pan' ? ' is-active' : ''}`}
+              aria-pressed={effectiveTool === 'pan'}
+              aria-label="抓手平移"
+              title="抓手平移 (H / 空格)"
+              onClick={() => setTool('pan')}
+            >
+              <IconPan />
+            </button>
+
+            <span className="wb-canvas-dock-divider" aria-hidden="true" />
+
+            <button
+              type="button"
+              className={`wb-tool-btn${tool === 'note' ? ' is-active' : ''}`}
+              aria-pressed={tool === 'note'}
+              aria-label="节点"
+              title="新建思维导图节点 (N，或双击空白画布 / 选中节点按 Tab)"
+              onClick={() => setTool('note')}
+            >
+              <IconNoteCard />
+              <span>节点</span>
+            </button>
+            <button
+              type="button"
+              className={`wb-tool-btn${tool === 'memo' ? ' is-active' : ''}`}
+              aria-pressed={tool === 'memo'}
+              aria-label="备注卡"
+              title="点击或拖拽新建备注卡片 (M，选中节点按 Shift+M 快速附加备注)"
+              onClick={() => setTool('memo')}
+            >
+              <IconMemoCard />
+              <span>备注卡</span>
+            </button>
+            <button
+              type="button"
+              className={`wb-tool-btn${tool === 'field' ? ' is-active' : ''}`}
+              aria-pressed={tool === 'field'}
+              aria-label="字段框"
+              title="拖拽拉出结构化字段框 (B)"
+              onClick={() => setTool('field')}
+            >
+              <IconFieldCard />
+              <span>字段框</span>
+            </button>
+            <button
+              type="button"
+              className={`wb-tool-btn${tool === 'group' ? ' is-active' : ''}`}
+              aria-pressed={tool === 'group'}
+              aria-label="分组"
+              title="拖拽拉出分组大框 (F)"
+              onClick={() => setTool('group')}
+            >
+              <IconGroupFrame />
+              <span>分组</span>
+            </button>
+            <button
+              type="button"
+              className={`wb-tool-btn${tool === 'edge' ? ' is-active' : ''}`}
+              aria-pressed={tool === 'edge'}
+              aria-label="连线"
+              title="点击卡片四周锚点拖拽连线 (A)"
+              onClick={() => setTool('edge')}
+            >
+              <IconEdge />
+              <span>连线</span>
+            </button>
+            <button
+              type="button"
+              className="wb-tool-btn"
+              aria-label="网页"
+              title="在画布上嵌入可交互浏览器网页"
+              disabled={!active || !doc || loadingBoard || Boolean(recovery)}
+              onClick={() => handleInsertWebNode()}
+            >
+              <IconGlobe />
+              <span>网页</span>
+            </button>
+            <WhiteboardInsertPanel
+              section={insertSection}
+              disabled={!active || !doc || loadingBoard || Boolean(recovery)}
+              tool={tool}
+              library={libraryItems}
+              canSaveSelection={selectedNodeIds.length > 0}
+              importingImages={Boolean(imageImportNotice?.pending)}
+              onSectionChange={setInsertSection}
+              onDraw={setTool}
+              onPickImage={() => void pickImages()}
+              onInsertWeb={() => handleInsertWebNode()}
+              onInsertScene={(scene) => insertScene(scene, true)}
+              onSaveSelection={() => void saveSelectionToLibrary()}
+              onRemoveItem={(id) => void deleteSelectedTemplate(id)}
+            />
+
+            <span className="wb-canvas-dock-divider" aria-hidden="true" />
+
+            <button
+              type="button"
+              className={`wb-tool-btn${tool === 'pen' ? ' is-active' : ''}`}
+              aria-pressed={tool === 'pen'}
+              aria-label="画笔"
+              title="手绘自由画笔 (P)"
+              onClick={() => setTool('pen')}
+            >
+              <IconPen />
+              <span>画笔</span>
+            </button>
+            <button
+              type="button"
+              className={`wb-tool-btn is-icon-only${tool === 'highlighter' ? ' is-active' : ''}`}
+              aria-pressed={tool === 'highlighter'}
+              aria-label="荧光标记笔"
+              title="荧光标记笔"
+              onClick={() => setTool('highlighter')}
+            >
+              <IconHighlighter />
+            </button>
+            <button
+              type="button"
+              className={`wb-tool-btn is-icon-only${tool === 'eraser' ? ' is-active' : ''}`}
+              aria-pressed={tool === 'eraser'}
+              aria-label="橡皮擦除"
+              title="橡皮擦除手绘笔画 (E)"
+              onClick={() => setTool('eraser')}
+            >
+              <IconEraser />
+            </button>
+          </div>
+
           {doc &&
             (canvasTrail.length > 0 ||
               Boolean(boardHierarchy?.canvasCount)) && (
               <nav
-                className="wb-canvas-hierarchy"
+                className={`wb-canvas-hierarchy${viewportSize.width >= 1220 ? ' is-beside-dock' : ' is-below-dock'}`}
                 aria-label="白板层级"
                 onPointerDown={(e) => e.stopPropagation()}
                 onKeyDown={(e) => e.stopPropagation()}

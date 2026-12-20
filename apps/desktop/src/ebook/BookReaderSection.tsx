@@ -48,7 +48,8 @@ export interface BookReaderSectionProps {
   splitSlotClass: string;
   readerOpened: boolean;
   epubReader: EpubReaderSelection | null;
-  pdfBookReader: PdfBookDocument | null;
+  pdfBookReader:
+    (PdfBookDocument & { examPage?: number; requestId?: number }) | null;
   librarySnapshot: LibrarySnapshot | null;
   catalogDocuments: MapDocument[];
   libraryBusy: boolean;
@@ -194,6 +195,7 @@ export function BookReaderStage({
         >
           {epubReader ? (
             <EpubReader
+              libraryRoot={librarySnapshot?.rootPath ?? ''}
               key={epubReader.progressKey}
               selection={epubReader}
               theme={theme}
@@ -231,7 +233,9 @@ export function BookReaderStage({
             />
           ) : pdfBookReader && librarySnapshot?.rootPath ? (
             <BookPdfReader
-              key={`${librarySnapshot.rootPath}:${pdfBookReader.relativePath}`}
+              key={`${librarySnapshot.rootPath}:${pdfBookReader.relativePath}:${pdfBookReader.requestId ?? ''}`}
+              initialBookPage={pdfBookReader.examPage}
+              bookVisible={visible}
               book={pdfBookReader}
               rootPath={librarySnapshot.rootPath}
               onSendSelectionToCodeLab={onSendSelectionToCodeLab}

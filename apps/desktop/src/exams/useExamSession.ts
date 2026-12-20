@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isAnswerFilled } from './exam-flow';
 import { epubApi } from '../ebook/epub-api';
-import type {
-  EpubExam,
-  EpubExamAnswer,
-  EpubExamGrade,
-  EpubExamSelfReview,
-  EpubExamSummary,
+import { getCodeLabLiveBridge } from '../terminal/codelab-live-bridge';
+import {
+  examCodeLanguageOf,
+  listEpubExams,
+  type EpubExam,
+  type EpubExamAnswer,
+  type EpubExamGrade,
+  type EpubExamSelfReview,
+  type EpubExamSummary,
 } from './epub-exams';
-import { listEpubExams } from './epub-exams';
 import type { ExamCodeResult } from './EpubExamQuestion';
 
 export function normalizeExam(raw?: EpubExam | null): EpubExam | null {
@@ -260,11 +262,20 @@ export function useExamSession({
       setCodeBusyId(questionId);
       if (!submittedOverride) setCodeError('');
       try {
+        const lang = examCodeLanguageOf(question);
+        const labEnv = getCodeLabLiveBridge()?.readNotebookEnvironment?.();
+        const runtimePath =
+          lang === 'python'
+            ? labEnv?.python || null
+            : lang === 'r'
+              ? labEnv?.r || null
+              : null;
         const result = await epubApi.runExamCode({
           bookKey,
           examId: activeExamId,
           questionId,
           source,
+          runtimePath,
         });
         setCodeResults((current) => ({ ...current, [questionId]: result }));
         if (submittedOverride || exam.status === 'submitted') {

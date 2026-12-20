@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Exam Home — Editorial Serene Workspace Aligned with Seamind Design System
+   Exam Home — Lean, Crisp, Compact Workspace Aligned with Seamind Design
    100% flat CSS (zero rule nesting) · strictly Seamind semantic tokens.
    ========================================================================== */
 
@@ -13,7 +13,7 @@
   overflow: hidden;
   background: var(--ui-surface-app, var(--exam-bg));
   color: var(--ui-ink-primary, var(--exam-ink));
-  font: 13.5px/1.55 var(--ui-font, system-ui, sans-serif);
+  font: 13px/1.5 var(--ui-font, system-ui, sans-serif);
 }
 
 .exam-home-header,
@@ -24,26 +24,28 @@
 .exam-home .exam-filter-section-title {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   justify-content: space-between;
 }
 
-/* --- Calm 52px Single Top Header with Segmented Pill Navigation --- */
+/* --- Compact 46px Single Top Header with Segmented Pill Navigation --- */
 .exam-home-header {
-  flex: 0 0 52px;
-  padding: 0 20px;
+  flex: 0 0 46px;
+  height: 46px;
+  box-sizing: border-box;
+  padding: 0 18px;
   background: var(--ui-surface-app, var(--exam-bg));
   border-bottom: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-  gap: 10px;
+  gap: 8px;
 }
 
 .exam-home-header h1 {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: -0.015em;
   color: var(--ui-ink-primary, var(--exam-ink));
-  margin: 0 6px 0 0;
-  padding-right: 14px;
+  margin: 0 4px 0 0;
+  padding-right: 12px;
   border-right: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
   white-space: nowrap;
 }
@@ -53,8 +55,8 @@
   align-items: center;
   margin-right: auto;
   gap: 2px;
-  padding: 3px;
-  border-radius: 9px;
+  padding: 2px;
+  border-radius: 8px;
   background: var(--ui-surface-subtle, var(--exam-subtle));
   border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
 }
@@ -64,21 +66,26 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 11px;
+  gap: 5px;
+  height: 25px;
+  padding: 0 9px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--ui-ink-muted, var(--exam-muted));
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease,
-    box-shadow 0.14s ease;
+    background-color 0.12s ease,
+    color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.exam-center.exam-home .exam-home-header nav button svg {
+  width: 14px;
+  height: 14px;
 }
 
 .exam-center.exam-home .exam-home-header nav button:hover:not(:disabled) {
@@ -89,23 +96,23 @@
   background: var(--ui-surface-card, var(--exam-surface));
   color: var(--ui-ink-primary, var(--exam-ink));
   font-weight: 600;
-  box-shadow: var(--ui-shadow-sm, 0 1px 3px rgba(15, 23, 42, 0.08));
+  box-shadow: var(--ui-shadow-sm, 0 1px 2px rgba(15, 23, 42, 0.07));
 }
 
 .exam-home-nav-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
   border-radius: 999px;
   background: var(
     --ui-accent-soft,
     color-mix(in srgb, var(--desk-tone) 12%, transparent)
   );
   color: var(--desk-tone);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
@@ -114,21 +121,26 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 11px;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--ui-ink-secondary, var(--exam-muted));
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.exam-center.exam-home .exam-home-header > button svg {
+  width: 14px;
+  height: 14px;
 }
 
 .exam-center.exam-home .exam-home-header > button:last-child {
@@ -159,7 +171,7 @@
 }
 
 .exam-home-header button:disabled {
-  opacity: 0.48;
+  opacity: 0.45;
   cursor: default;
 }
 
@@ -169,17 +181,17 @@
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
   background: var(--ui-surface-subtle, var(--exam-subtle));
   color: var(--desk-tone);
   border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 550;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease;
+    background-color 0.12s ease,
+    border-color 0.12s ease;
 }
 
 .exam-home .exam-center-detail .exam-curve-link:hover {
@@ -192,7 +204,7 @@
   text-decoration: none;
 }
 
-/* --- Today Overview Scroll Canvas --- */
+/* --- Compact Today Overview Scroll Canvas --- */
 .exam-history-scroll,
 .exam-today-scroll {
   flex: 1 1 0;
@@ -203,13 +215,13 @@
 }
 
 .exam-today {
-  max-width: 960px;
+  max-width: 880px;
   margin: 0 auto;
-  padding: clamp(22px, 3cqw, 36px) clamp(16px, 3.5cqw, 32px) 44px;
+  padding: clamp(18px, 2.4cqw, 28px) clamp(16px, 3cqw, 28px) 36px;
   font-variant-numeric: tabular-nums;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
 }
 
 .exam-today h2,
@@ -220,41 +232,41 @@
 
 .exam-today-heading {
   align-items: flex-end;
-  gap: 16px;
+  gap: 12px;
 }
 
 .exam-today h2 {
-  font-size: 22px;
-  letter-spacing: -0.02em;
+  font-size: 18px;
+  letter-spacing: -0.015em;
   font-weight: 700;
   line-height: 1.25;
   color: var(--ui-ink-primary, var(--exam-ink));
 }
 
 .exam-today-heading p {
-  font-size: 13px;
-  margin-top: 4px;
+  font-size: 12px;
+  margin-top: 3px;
   color: var(--ui-ink-muted, var(--exam-muted));
 }
 
 .exam-home .exam-today-heading button {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 32px;
-  padding: 0 12px;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--ui-border-default, var(--exam-border));
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--ui-surface-card, var(--exam-surface));
   color: var(--ui-ink-primary, var(--exam-ink));
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 550;
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .exam-home .exam-today-heading button:hover {
@@ -267,11 +279,11 @@
   color: var(--desk-tone);
 }
 
-/* --- Elevated 5-Column KPI Card Strip --- */
+/* --- Compact 5-Column KPI Card Strip --- */
 .exam-today-stats {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
   margin: 0;
 }
 
@@ -279,23 +291,20 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 6px;
-  padding: 12px 14px;
+  gap: 4px;
+  padding: 9px 12px;
   border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-  border-radius: 11px;
+  border-radius: 9px;
   background: var(--ui-surface-card, var(--exam-surface));
-  transition:
-    border-color 0.14s ease,
-    box-shadow 0.14s ease;
+  transition: border-color 0.12s ease;
 }
 
 .exam-today-stat-card:hover {
   border-color: var(--ui-border-default, var(--exam-border));
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
 }
 
 .exam-today-stat-label {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   color: var(--ui-ink-muted, var(--exam-muted));
 }
@@ -307,7 +316,7 @@
 }
 
 .exam-today-stat-card strong {
-  font-size: 22px;
+  font-size: 18px;
   line-height: 1.15;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -324,7 +333,7 @@
 
 .exam-today-stat-bar {
   width: 100%;
-  height: 4px;
+  height: 3.5px;
   border-radius: 999px;
   background: var(--ui-surface-subtle, var(--exam-subtle));
   overflow: hidden;
@@ -339,32 +348,32 @@
   transition: width 0.25s ease;
 }
 
-/* --- Editorial Hero Resume Card (Zero Plastic Left Stripe!) --- */
+/* --- Compact Editorial Hero Resume Card --- */
 .exam-today-pick {
   position: relative;
-  padding: 22px 24px;
+  padding: 15px 18px;
   border: 1px solid
     color-mix(
       in srgb,
       var(--desk-tone) 22%,
       var(--ui-border-default, var(--exam-border))
     );
-  border-radius: 14px;
+  border-radius: 11px;
   background:
     radial-gradient(
       110% 140% at 100% 0%,
-      color-mix(in srgb, var(--desk-tone) 8%, transparent) 0%,
+      color-mix(in srgb, var(--desk-tone) 7%, transparent) 0%,
       transparent 60%
     ),
     var(--ui-surface-card, var(--exam-surface));
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
-  gap: 20px;
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.035);
+  gap: 16px;
 }
 
 .exam-today-pick-main {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -373,36 +382,36 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .exam-today-pick h3 {
-  font-size: 19px;
+  font-size: 15.5px;
   font-weight: 700;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
   line-height: 1.35;
   color: var(--ui-ink-primary, var(--exam-ink));
   overflow-wrap: anywhere;
 }
 
 .exam-today-pick-meta {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--ui-ink-muted, var(--exam-muted));
 }
 
 .exam-today-pick-progress {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 4px;
-  font-size: 12px;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 11.5px;
   color: var(--ui-ink-secondary, var(--exam-muted));
 }
 
 .exam-progress-track {
   display: inline-block;
-  width: min(196px, 46%);
-  height: 6px;
+  width: min(160px, 44%);
+  height: 5px;
   border-radius: 999px;
   background: var(--ui-surface-subtle, var(--exam-subtle));
   overflow: hidden;
@@ -421,43 +430,40 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 38px;
-  padding: 0 20px;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 15px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 7px;
   background: var(--ui-accent-solid, var(--desk-tone));
   color: var(--ui-accent-solid-on, #ffffff);
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--desk-tone) 24%, transparent);
+  box-shadow: 0 1px 5px color-mix(in srgb, var(--desk-tone) 22%, transparent);
   transition:
-    background-color 0.14s ease,
-    transform 0.12s ease,
-    box-shadow 0.14s ease;
+    background-color 0.12s ease,
+    transform 0.1s ease;
 }
 
 .exam-home .exam-today-pick button.exam-main:hover {
   background: var(--ui-accent-solid-hover, var(--exam-accent));
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--desk-tone) 30%, transparent);
 }
 
 .exam-home .exam-today-pick button.exam-main:active {
   transform: scale(0.98);
 }
 
-/* --- Semantic Micro Pills --- */
+/* --- Compact Semantic Pills --- */
 .exam-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 8px;
+  height: 20px;
+  padding: 0 7px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -491,10 +497,10 @@
   color: var(--ui-success, var(--exam-success));
 }
 
-/* --- Calm Rounded List Panels (Matches .t-panel in Task/Habit Views) --- */
+/* --- Compact Rounded List Panels --- */
 .exam-panel {
   border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--ui-surface-card, var(--exam-surface));
   overflow: hidden;
   display: flex;
@@ -506,15 +512,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 16px 10px;
+  padding: 9px 14px 8px;
   border-bottom: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
 }
 
 .exam-panel-head h3 {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: 7px;
+  font-size: 12.5px;
   font-weight: 650;
   color: var(--ui-ink-secondary, var(--exam-ink));
 }
@@ -523,13 +529,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 19px;
-  padding: 0 6px;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
   border-radius: 999px;
   background: var(--ui-surface-subtle, var(--exam-subtle));
   color: var(--ui-ink-muted, var(--exam-muted));
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
 }
 
@@ -540,18 +546,18 @@
 
 .exam-home button.exam-today-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 140px 106px auto;
+  grid-template-columns: minmax(0, 1fr) 128px 94px auto;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
   border: 0;
   border-bottom: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
   border-radius: 0;
   text-align: left;
-  padding: 13px 16px;
+  padding: 10px 14px;
   background: transparent;
   color: var(--ui-ink-muted, var(--exam-muted));
-  font-size: 12.5px;
+  font-size: 12px;
   cursor: pointer;
   transition: background-color 0.12s ease;
 }
@@ -568,7 +574,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .exam-today-row-main b,
@@ -580,30 +586,30 @@
 }
 
 .exam-today-row-main b {
-  font-size: 14px;
+  font-size: 13px;
   color: var(--ui-ink-primary, var(--exam-ink));
   font-weight: 600;
   line-height: 1.35;
 }
 
 .exam-today-row-main small {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ui-ink-muted, var(--exam-muted));
 }
 
 .exam-today-row-progress {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ui-ink-secondary, var(--exam-muted));
   white-space: nowrap;
 }
 
 .exam-row-mini-track {
-  width: 44px;
-  height: 4px;
+  width: 38px;
+  height: 3.5px;
   border-radius: 999px;
   background: var(--ui-surface-subtle, var(--exam-subtle));
   overflow: hidden;
@@ -628,16 +634,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 7px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
   color: var(--desk-tone);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
-  transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
+  transition: background-color 0.12s ease;
 }
 
 .exam-home button.exam-today-row:hover .exam-today-row-cta {
@@ -662,11 +666,11 @@
 }
 
 .exam-home .exam-center-filters {
-  width: 224px;
+  width: 214px;
   grid-column: 1;
   background: var(--ui-surface-sidebar, var(--exam-surface));
   border-right: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-  padding: 12px 8px;
+  padding: 10px 8px;
 }
 
 .exam-home .exam-center-list {
@@ -678,36 +682,36 @@
 
 .exam-home .exam-center-detail {
   grid-column: 3;
-  width: 312px;
+  width: 296px;
   background: var(--ui-surface-card, var(--exam-surface));
   border-left: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-  padding: 16px 18px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
 }
 
 .exam-home .exam-filter-section-title {
-  font: 650 12.5px var(--ui-font);
+  font: 650 12px var(--ui-font);
   letter-spacing: 0.02em;
   color: var(--ui-ink-secondary, var(--exam-muted));
-  margin: 0 4px 10px 8px;
+  margin: 0 4px 8px 8px;
 }
 
 .exam-home .exam-hide-books,
 .exam-home .exam-hide-detail {
-  height: 26px;
-  padding: 0 8px;
+  height: 24px;
+  padding: 0 7px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--ui-ink-muted, var(--exam-muted));
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
 }
 
 .exam-home .exam-hide-detail {
   align-self: flex-end;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 .exam-home .exam-hide-books:hover,
@@ -717,8 +721,8 @@
 }
 
 .exam-home .exam-center-book-row {
-  font-size: 12.5px;
-  border-radius: 8px;
+  font-size: 12px;
+  border-radius: 7px;
   box-shadow: none;
 }
 
@@ -726,7 +730,7 @@
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  min-height: 36px;
+  min-height: 32px;
 }
 
 .exam-home .exam-center-book-row.is-active {
@@ -736,22 +740,22 @@
   font-weight: 600;
 }
 
-/* --- Browse Filter Toolbar --- */
+/* --- Compact Browse Filter Toolbar --- */
 .exam-browse-bar {
   background: var(--ui-surface-app, var(--exam-bg));
   border-bottom: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-  padding: 10px 18px;
-  gap: 8px;
+  padding: 8px 16px;
+  gap: 7px;
 }
 
 .exam-home .exam-browse-bar button {
-  height: 32px;
-  padding: 0 11px;
+  height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--ui-border-default, var(--exam-border));
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--ui-surface-card, var(--exam-surface));
   color: var(--ui-ink-secondary, var(--exam-ink));
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -779,14 +783,14 @@
 
 .exam-browse-bar :is(input, select) {
   min-width: 0;
-  height: 32px;
+  height: 28px;
   line-height: 1.4;
   border: 1px solid var(--ui-border-default, var(--exam-border));
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--ui-surface-input, var(--exam-surface));
   color: var(--ui-ink-primary, var(--exam-ink));
-  font-size: 12.5px;
-  padding: 0 11px;
+  font-size: 12px;
+  padding: 0 9px;
   outline: none;
   transition:
     border-color 0.12s ease,
@@ -801,14 +805,14 @@
 
 .exam-browse-bar input {
   flex: 1;
-  max-width: 480px;
+  max-width: 440px;
   margin-right: auto;
 }
 
 .exam-browse-bar small {
   white-space: nowrap;
   color: var(--ui-ink-muted, var(--exam-muted));
-  font-size: 12px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -850,11 +854,11 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .exam-today-pick {
-    padding: 18px;
+    padding: 14px 16px;
   }
   .exam-home button.exam-today-row {
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px 10px;
+    gap: 4px 10px;
   }
   .exam-today-row-progress,
   .exam-today-row-status {
@@ -875,8 +879,8 @@
     align-items: flex-start;
   }
   .exam-center.exam-home .exam-home-header nav button {
-    padding: 0 8px;
-    font-size: 12px;
+    padding: 0 7px;
+    font-size: 11.5px;
   }
   .exam-today-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -885,7 +889,7 @@
 
 @container examlist (max-width: 806px) {
   .exam-home .exam-center-list :is(.exam-center-table-head, .exam-center-row) {
-    grid-template-columns: minmax(0, 1fr) 72px 106px 60px;
+    grid-template-columns: minmax(0, 1fr) 68px 102px 56px;
     gap: 6px;
     padding-inline: 12px;
   }
@@ -899,7 +903,7 @@
   }
   .exam-browse-bar {
     padding-inline: 10px;
-    gap: 6px;
+    gap: 5px;
   }
   .exam-browse-bar small {
     display: none;
@@ -908,8 +912,8 @@
 
 @container examlist (max-width: 500px) {
   .exam-home .exam-center-list :is(.exam-center-table-head, .exam-center-row) {
-    grid-template-columns: minmax(0, 1fr) 92px 50px;
-    font-size: 12px;
+    grid-template-columns: minmax(0, 1fr) 88px 48px;
+    font-size: 11.5px;
   }
   .exam-home
     :is(.exam-center-table-head, .exam-center-row)
@@ -918,10 +922,10 @@
   }
   .exam-home .exam-browse-bar :is(button, select, input) {
     padding-inline: 6px;
-    font-size: 12px;
+    font-size: 11.5px;
   }
   .exam-browse-bar select {
-    max-width: 92px;
+    max-width: 88px;
   }
   .exam-galaxy-hud-left .book-galaxy-subtitle {
     display: none;

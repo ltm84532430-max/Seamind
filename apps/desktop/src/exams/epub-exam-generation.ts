@@ -7,9 +7,13 @@ export type ExamMix = {
   engineering: number;
   cProgramming: number;
 };
+
+export type ExamBatchTrack = 'objective' | 'subjective' | 'programming';
+
 export interface ExamBatch {
   sources: ExamSourceSegment[];
   mix: ExamMix;
+  track?: ExamBatchTrack;
 }
 
 export function defaultExamMix(count: number, cRelevant: boolean): ExamMix {
@@ -26,6 +30,23 @@ export function defaultExamMix(count: number, cRelevant: boolean): ExamMix {
 
 export function examMixTotal(mix: ExamMix): number {
   return mix.objective + mix.comprehensive + mix.engineering + mix.cProgramming;
+}
+
+export function describeBatchTrack(batch: ExamBatch): string {
+  const total = examMixTotal(batch.mix);
+  if (batch.mix.cProgramming > 0 && batch.mix.cProgramming === total) {
+    return `编程题 ${total} 题`;
+  }
+  if (batch.mix.objective > 0 && batch.mix.objective === total) {
+    return `客观题 ${total} 题`;
+  }
+  if (batch.mix.comprehensive > 0 && batch.mix.engineering === 0) {
+    return `综合题 ${batch.mix.comprehensive} 题`;
+  }
+  if (batch.mix.engineering > 0 && batch.mix.comprehensive === 0) {
+    return `工程题 ${batch.mix.engineering} 题`;
+  }
+  return `主观题 ${total} 题`;
 }
 
 function splitSegment(
@@ -47,6 +68,23 @@ function splitSegment(
   return result;
 }
 
+function splitCount(total: number, maxPerBatch: number): number[] {
+  if (total <= 0) return [];
+  const batchCount = Math.ceil(total / maxPerBatch);
+  const base = Math.floor(total / batchCount);
+  const rem = total % batchCount;
+  return Array.from({ length: batchCount }, (_, i) => base + (i < rem ? 1 : 0));
+}
+
+/**
+ * Splits exam generation into focused, single-track, right-sized batches:
+ * - Objective track: up to 5 questions / batch (compact choice/TF schema)
+ * - Subjective track (comprehensive / engineering): up to 3 questions / batch
+ * - Programming track: 1 question / batch (dedicated compile & test self-repair)
+ *
+ * Every source fragment is guaranteed to be assigned to at least one batch,
+ * while never exceeding 6 sources or the batch's question slot capacity.
+ */
 export function makeExamBatches(
   segments: ExamSourceSegment[],
   mix: ExamMix,
@@ -61,54 +99,86 @@ export function makeExamBatches(
   }
   const chunks = segments.flatMap((segment) => splitSegment(segment));
   if (!chunks.length) throw new Error('当前范围没有可用于出题的正文。');
-  const batchCount = Math.max(
-    Math.ceil(count / 8),
-    Math.ceil(chunks.length / 6),
-  );
-  if (batchCount > count)
+  if (chunks.length > count) {
     throw new Error(
       '正文过长，当前题数不足以覆盖全部片段。请增加题数或缩小范围。',
     );
-  const remaining = { ...mix };
-  let chunkOffset = 0;
-  const keys = Object.keys(remaining) as Array<keyof ExamMix>;
-  const batches: ExamBatch[] = [];
-  for (let i = 0; i < batchCount; i++) {
-    const slots = Math.min(
-      8,
-      Math.ceil(examMixTotal(remaining) / (batchCount - i)),
-    );
-    const batchMix: ExamMix = {
-      objective: 0,
-      comprehensive: 0,
-      engineering: 0,
-      cProgramming: 0,
-    };
-    for (let j = 0; j < slots; j++) {
-      const key = [...keys].sort((a, b) => remaining[b] - remaining[a])[0];
-      batchMix[key]++;
-      remaining[key]--;
-    }
-    const batchesLeft = batchCount - i - 1;
-    const chunksLeft = chunks.length - chunkOffset;
-    const sourceCount = Math.min(
-      6,
-      slots,
-      Math.max(1, chunksLeft - batchesLeft),
-    );
-    const sources =
-      chunksLeft > 0
-        ? chunks.slice(chunkOffset, chunkOffset + sourceCount)
-        : [chunks[chunks.length - 1]];
-    batches.push({
-      sources,
-      mix: batchMix,
-    });
-    chunkOffset += chunksLeft > 0 ? sources.length : 0;
   }
-  if (chunkOffset !== chunks.length)
+
+  const planned: Array<{ mix: ExamMix; track: ExamBatchTrack; slots: number }> =
+    [];
+
+  for (const n of splitCount(mix.objective, 5)) {
+    planned.push({
+      track: 'objective',
+      slots: n,
+      mix: { objective: n, comprehensive: 0, engineering: 0, cProgramming: 0 },
+    });
+  }
+  for (const n of splitCount(mix.comprehensive, 3)) {
+    planned.push({
+      track: 'subjective',
+      slots: n,
+      mix: { objective: 0, comprehensive: n, engineering: 0, cProgramming: 0 },
+    });
+  }
+  for (const n of splitCount(mix.engineering, 3)) {
+    planned.push({
+      track: 'subjective',
+      slots: n,
+      mix: { objective: 0, comprehensive: 0, engineering: n, cProgramming: 0 },
+    });
+  }
+  for (let i = 0; i < mix.cProgramming; i++) {
+    planned.push({
+      track: 'programming',
+      slots: 1,
+      mix: { objective: 0, comprehensive: 0, engineering: 0, cProgramming: 1 },
+    });
+  }
+
+  // Allocate every source chunk across planned batches so all chunks are covered
+  // without ever assigning more chunks to a batch than its question slots (<= 5).
+  const batchSources: ExamSourceSegment[][] = planned.map(() => []);
+  let chunkIndex = 0;
+
+  // Pass 1: give 1 chunk to each batch in order until chunks run out or all batches have 1.
+  for (let i = 0; i < planned.length && chunkIndex < chunks.length; i++) {
+    batchSources[i].push(chunks[chunkIndex++]);
+  }
+
+  // Pass 2: if there are still unassigned chunks, distribute them into batches with spare slot capacity.
+  let guard = 0;
+  while (chunkIndex < chunks.length && guard < chunks.length * 4) {
+    guard++;
+    let progressed = false;
+    for (let i = 0; i < planned.length && chunkIndex < chunks.length; i++) {
+      const cap = Math.min(6, planned[i].slots);
+      if (batchSources[i].length < cap) {
+        batchSources[i].push(chunks[chunkIndex++]);
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+
+  if (chunkIndex !== chunks.length) {
     throw new Error('正文分批未覆盖全部章节。');
-  return batches;
+  }
+
+  // Pass 3: any extra batches (when planned.length > chunks.length) receive a
+  // rotating representative chunk so they still have rich source text to draw from.
+  for (let i = 0; i < planned.length; i++) {
+    if (batchSources[i].length === 0) {
+      batchSources[i].push(chunks[i % chunks.length]);
+    }
+  }
+
+  return planned.map((item, idx) => ({
+    sources: batchSources[idx],
+    mix: item.mix,
+    track: item.track,
+  }));
 }
 
 export function validateGeneratedExam(

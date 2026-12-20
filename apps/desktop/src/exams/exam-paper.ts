@@ -1,4 +1,8 @@
-import type { EpubExamQuestion, EpubExamQuestionType } from './epub-exams';
+import {
+  examCodeLanguageOf,
+  type EpubExamQuestion,
+  type EpubExamQuestionType,
+} from './epub-exams';
 
 export type ExamChoiceLayout = 'stack' | 'pair' | 'row';
 
@@ -110,6 +114,18 @@ function sectionInstruction(points: number[]): string {
   return `本大题共 ${points.length} 小题，共 ${total} 分。`;
 }
 
+function programmingSectionTitle(bucket: readonly EpubExamQuestion[]): string {
+  const langs = new Set(bucket.map((q) => examCodeLanguageOf(q)));
+  if (langs.size === 1) {
+    const only = [...langs][0];
+    if (only === 'python') return 'Python 编程题';
+    if (only === 'cpp') return 'C++ 编程题';
+    if (only === 'r') return 'R 编程题';
+    return 'C 编程题';
+  }
+  return '编程题';
+}
+
 export function composeExamPaper(
   questions: readonly EpubExamQuestion[],
   heading: { bookTitle: string; scopeLabel: string },
@@ -142,7 +158,10 @@ export function composeExamPaper(
       {
         type,
         ordinal: ORDINALS[0] ?? String(1),
-        title: SECTION_TITLE[type],
+        title:
+          type === 'cProgramming'
+            ? programmingSectionTitle(bucket)
+            : SECTION_TITLE[type],
         instruction: sectionInstruction(pointList),
         questionCount: bucket.length,
         totalPoints: pointList.reduce((sum, value) => sum + value, 0),

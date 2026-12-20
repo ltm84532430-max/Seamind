@@ -1,9 +1,12 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
-import type {
-  EpubExamAnswer,
-  EpubExamGrade,
-  EpubExamQuestion,
-  EpubExamSelfReview,
+import {
+  examCodeLanguageLabel,
+  examCodeLanguageOf,
+  type EpubExamAnswer,
+  type EpubExamGrade,
+  type EpubExamQuestion,
+  type EpubExamSelfReview,
+  type ExamCodeLanguage,
 } from './epub-exams';
 import {
   choiceKeysFor,
@@ -47,6 +50,11 @@ interface Props {
   onAnswer: (value: EpubExamAnswer) => void;
   onReview: (value: EpubExamSelfReview) => void;
   onRunCode: () => void;
+  onOpenInCodeLab?: (
+    language: ExamCodeLanguage,
+    source: string,
+    title: string,
+  ) => void;
   onOverride: (earned: number) => void;
   variant?: 'leaf' | 'paper';
   sectionNumber?: number;
@@ -55,12 +63,22 @@ interface Props {
   choiceKeys?: Array<string | null>;
   answerLines?: number;
   focused?: boolean;
+  onOpenSource?: (href: string) => void;
   onZoomQuestion?: (id: string) => void;
   onFocus?: (id: string) => void;
   reviewExpandSignal?: { open: boolean; version: number };
 }
 
-function typeLabel(type: EpubExamQuestion['type']) {
+function typeLabel(
+  type: EpubExamQuestion['type'],
+  codeLang?: ExamCodeLanguage,
+) {
+  if (type === 'cProgramming') {
+    if (codeLang === 'python') return 'Python 编程题';
+    if (codeLang === 'cpp') return 'C++ 编程题';
+    if (codeLang === 'r') return 'R 编程题';
+    return 'C 编程题';
+  }
   return {
     singleChoice: '单选题',
     multipleChoice: '多选题',
@@ -68,8 +86,35 @@ function typeLabel(type: EpubExamQuestion['type']) {
     shortAnswer: '简答题',
     comprehensive: '综合题',
     engineering: '工程应用题',
-    cProgramming: 'C 编程题',
   }[type];
+}
+
+function formatCodeLabExportSource(
+  question: EpubExamQuestion,
+  index: number,
+  lang: ExamCodeLanguage,
+  codeValue: string,
+): string {
+  const commentPrefix = lang === 'python' || lang === 'r' ? '# ' : '// ';
+  const promptLines = question.prompt
+    .trim()
+    .split('\n')
+    .slice(0, 8)
+    .map((line) => `${commentPrefix}${line}`);
+  const sampleLines = (question.codeSpec?.cases ?? [])
+    .filter((item) => !item.hidden)
+    .slice(0, 2)
+    .flatMap((item, idx) => [
+      `${commentPrefix}公开样例 ${idx + 1} 输入: ${item.stdin.replace(/\n/g, ' \\n ')}`,
+      `${commentPrefix}公开样例 ${idx + 1} 输出: ${item.expectedStdout.replace(/\n/g, ' \\n ')}`,
+    ]);
+  const header = [
+    `${commentPrefix}试卷第 ${index + 1} 题（${examCodeLanguageLabel(lang)}）`,
+    ...promptLines,
+    ...sampleLines,
+    '',
+  ].join('\n');
+  return `${header}${codeValue}`;
 }
 
 function applyCodeEditorKeyDown(
@@ -166,6 +211,8 @@ export default function EpubExamQuestion(props: Props) {
   const choices = choiceTexts(question);
   const choiceKeys =
     props.choiceKeys ?? choiceKeysFor(question.type, choices.length);
+  const codeLang = examCodeLanguageOf(question);
+  const codeLangLabel = examCodeLanguageLabel(codeLang);
   const isSubjective = [
     'shortAnswer',
     'comprehensive',
@@ -329,15 +376,12 @@ export default function EpubExamQuestion(props: Props) {
           {isPaper ? (
             <h3 className="exam-paper-prompt">
               <span className="exam-paper-number">
-                {String(props.sectionNumber ?? props.index + 1).padStart(
-                  2,
-                  '0',
-                )}
+                {props.sectionNumber ?? props.index + 1}.
               </span>
               <span className="exam-paper-prompt-body">
                 {props.showItemPoints && (
                   <span className="exam-paper-points">
-                    {pointsOf(question)} 分
+                    （{pointsOf(question)}分）
                   </span>
                 )}
                 <ExamRichText text={question.prompt} />
@@ -351,7 +395,7 @@ export default function EpubExamQuestion(props: Props) {
                     第 {props.index + 1} 题
                   </span>
                   <span className="epub-exam-q-type">
-                    {typeLabel(question.type)}
+                    {typeLabel(question.type, codeLang)}
                   </span>
                 </div>
                 <span className="epub-exam-q-points">
@@ -365,7 +409,24 @@ export default function EpubExamQuestion(props: Props) {
           )}
           {!!question.sourceRefs?.length && (!isPaper || submitted) && (
             <div className="epub-exam-leaf-sources">
-              来源：{question.sourceRefs.map((ref) => ref.label).join(' · ')}
+              来源：
+              {question.sourceRefs.map((ref, index) =>
+                props.onOpenSource && ref.href && ref.href !== 'manual' ? (
+                  <button
+                    type="button"
+                    className="exam-source-link"
+                    key={index}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      props.onOpenSource?.(ref.href);
+                    }}
+                  >
+                    {ref.label}
+                  </button>
+                ) : (
+                  <span key={index}>{ref.label} </span>
+                ),
+              )}
             </div>
           )}
           {question.codeSpec && (
@@ -410,7 +471,9 @@ export default function EpubExamQuestion(props: Props) {
                 htmlFor={`exam-answer-${fieldId}`}
               >
                 <span>
-                  {question.type === 'cProgramming' ? 'C11 源代码' : '你的作答'}
+                  {question.type === 'cProgramming'
+                    ? `${codeLangLabel} 源代码`
+                    : '你的作答'}
                 </span>
                 {isUntouchedStarter && !submitted ? (
                   <span className="epub-exam-code-untouched-hint">
@@ -437,7 +500,7 @@ export default function EpubExamQuestion(props: Props) {
                 style={
                   isPaper && question.type !== 'cProgramming'
                     ? {
-                        minHeight: Math.max(140, (props.answerLines || 4) * 28),
+                        minHeight: Math.max(96, (props.answerLines || 4) * 24),
                       }
                     : undefined
                 }
@@ -445,7 +508,7 @@ export default function EpubExamQuestion(props: Props) {
                   submitted
                     ? ''
                     : question.type === 'cProgramming'
-                      ? '在此编写 C11 代码，支持 Tab 缩进与运行公开样例…'
+                      ? `在此编写 ${codeLangLabel} 代码，支持 Tab 缩进与运行公开样例…`
                       : '在此写下你的思路与作答，支持 $...$ 公式实时预览…'
                 }
                 spellCheck={question.type !== 'cProgramming'}
@@ -474,18 +537,41 @@ export default function EpubExamQuestion(props: Props) {
                 )}
               {question.type === 'cProgramming' && (
                 <>
-                  <button
-                    type="button"
-                    className="epub-exam-code-run"
-                    onClick={props.onRunCode}
-                    disabled={props.codeBusy || busy || !codeValue.trim()}
-                  >
-                    {props.codeBusy
-                      ? '正在编译与测试…'
-                      : submitted
-                        ? '查看全部测试'
-                        : '运行公开样例'}
-                  </button>
+                  <div className="epub-exam-code-actions">
+                    <button
+                      type="button"
+                      className="epub-exam-code-run"
+                      onClick={props.onRunCode}
+                      disabled={props.codeBusy || busy || !codeValue.trim()}
+                    >
+                      {props.codeBusy
+                        ? '正在运行测试…'
+                        : submitted
+                          ? '查看全部测试'
+                          : '运行公开样例'}
+                    </button>
+                    {props.onOpenInCodeLab && (
+                      <button
+                        type="button"
+                        className="epub-exam-code-lab-btn"
+                        title={`在编辑器（${codeLangLabel}）中打开调试`}
+                        onClick={() =>
+                          props.onOpenInCodeLab?.(
+                            codeLang,
+                            formatCodeLabExportSource(
+                              question,
+                              props.index,
+                              codeLang,
+                              codeValue,
+                            ),
+                            `第 ${props.index + 1} 题（${codeLangLabel}）`,
+                          )
+                        }
+                      >
+                        在编辑器中调试
+                      </button>
+                    )}
+                  </div>
                   {props.codeResult && (
                     <div className="epub-exam-code-results" role="status">
                       <strong>

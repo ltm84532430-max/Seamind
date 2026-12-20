@@ -15,6 +15,7 @@ import {
   pointsToSmoothSvgPath,
 } from './whiteboard-geometry';
 import {
+  isWhiteboardShape,
   shapeOutline,
   validWhiteboardImage,
   WHITEBOARD_SHAPES,
@@ -225,6 +226,7 @@ export function WhiteboardInsertPanel({
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const open = section !== null && !disabled;
+  const insertToolActive = isWhiteboardShape(tool) || tool === 'text';
   const [pendingRemoval, setPendingRemoval] = useState<string | null>(null);
 
   useLayoutEffect(() => {
@@ -306,10 +308,12 @@ export function WhiteboardInsertPanel({
       <button
         ref={trigger}
         type="button"
-        className={`wb-tool-btn wb-insert-trigger${open ? ' is-active' : ''}`}
+        className={`wb-tool-btn wb-insert-trigger${open ? ' is-active' : ''}${!open && insertToolActive ? ' is-tool-active' : ''}`}
         aria-controls={id}
         aria-haspopup="dialog"
         aria-expanded={open}
+        aria-label="插入图形、示例或组件"
+        title="插入图形、图片、网页、示例或我的组件"
         disabled={disabled}
         onClick={() => (open ? close() : chooseSection('shapes'))}
       >

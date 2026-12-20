@@ -17,6 +17,7 @@ import {
 } from 'react';
 import { SEAMIND_MATH_STUDIO_OPEN_EVENT } from '../math/domain/math-studio-types';
 import type { AgentCapabilities } from '../agent/capabilities';
+import type { ExamBook } from '../exams/exam-library';
 import ExamCenterWorkspace from '../exams/ExamCenterWorkspace';
 import type { FeedArticle } from '../feed/types';
 import KnowledgeWorkspace from '../knowledge/KnowledgeWorkspace';
@@ -158,6 +159,8 @@ export interface WorkspaceStagesSectionProps {
   onClearTaskCreateRequest: (id: number) => void;
   onClearTaskOpenId: () => void;
   onOpenLibraryEpub: (book: EpubBookDocument) => void;
+  onImportExamBook: () => Promise<ExamBook | null>;
+  onOpenExamBook: (book: ExamBook, href?: string) => void;
   onCreateResourceTask: (resource: TaskResource, title?: string) => void;
   onOpenLinkedTask: (taskId: string) => void;
   onOpenTaskResource: (resource: TaskResource) => Promise<boolean>;
@@ -258,6 +261,8 @@ export function WorkspaceStagesSection({
   onClearTaskCreateRequest,
   onClearTaskOpenId,
   onOpenLibraryEpub,
+  onImportExamBook,
+  onOpenExamBook,
   onCreateResourceTask,
   onOpenLinkedTask,
   onOpenTaskResource,
@@ -416,7 +421,15 @@ export function WorkspaceStagesSection({
           bookFilter={examBookFilter}
           onBookFilterChange={setExamBookFilter}
           onOpenShelf={() => setActiveWorkspace('reader')}
-          onOpenBook={onOpenLibraryEpub}
+          pdfBooks={librarySnapshot?.pdfBooks ?? noEntries}
+          onImportBook={onImportExamBook}
+          onOpenBook={onOpenExamBook}
+          onOpenInCodeLab={(lang, source, title) => {
+            dispatchCrossPushToLab(lang, source, false);
+            setActiveWorkspace('lab');
+            onSetSaveMessage(`已将「${title}」推送至编辑器调试`);
+          }}
+          key={librarySnapshot?.rootPath ?? ''}
           onDueCountChange={setDueExamCount}
         />
       </section>

@@ -14,12 +14,12 @@
   gap: 18px;
   margin: 0;
   padding: 9px 10px;
-  border: 1px solid #dbe1e4;
+  border: 1px solid var(--ui-border-default);
   font-size: 11px;
 }
 .epub-exam-scope-options legend {
   padding: 0 4px;
-  color: #687780;
+  color: var(--ui-ink-muted);
 }
 .epub-exam-scope-options label {
   display: inline-flex;
@@ -30,14 +30,14 @@
   max-height: 84px;
   overflow-y: auto;
   padding: 9px 11px;
-  border: 1px solid #dbe1e4;
-  background: #fff;
+  border: 1px solid var(--ui-border-default);
+  background: var(--ui-surface-input);
   font-size: 10px;
   line-height: 1.5;
 }
 .epub-exam-scope-preview div {
   margin-top: 3px;
-  color: #64748b;
+  color: var(--ui-ink-muted);
 }
 .epub-exam-mix-grid {
   display: grid;
@@ -50,72 +50,72 @@
   align-items: center;
   gap: 8px;
   font-size: 10px;
-  color: #52606a;
+  color: var(--ui-ink-secondary);
 }
 .epub-exam-mix-grid input {
   width: 72px;
   height: 32px;
-  border: 1px solid #dbe1e4;
+  border: 1px solid var(--ui-border-default);
   padding: 0 7px;
-  color: #344149;
-  background: #fff;
+  color: var(--ui-ink-primary);
+  background: var(--ui-surface-input);
 }
 .epub-exam-mix-total {
   margin: 0;
   font-size: 10px;
-  color: #5b7064;
+  color: var(--ui-ink-muted);
 }
 .epub-exam-mix-total.is-invalid {
-  color: #b23e2d;
+  color: var(--ui-danger);
 }
 .epub-exam-generation-progress {
   margin: 0;
   padding: 9px;
-  border-left: 2px solid #b56740;
-  background: #f1f4f5;
+  border-left: 2px solid var(--ui-accent-ink);
+  background: var(--ui-surface-subtle);
   font-size: 11px;
 }
 
 /* ==========================================================================
-   Theme Variables & Shell Layout
+   Theme Variables & Shell Layout (Seamind Color System 2.0 Semantic Bridge)
    ========================================================================== */
 
 .epub-exam-workspace-shell {
-  --exam-bg: #f4f6f7;
-  --exam-surface: #ffffff;
-  --exam-subtle: #fafbfc;
-  --exam-input-bg: #ffffff;
-  --exam-hover: #f1f5f9;
-  --exam-border: #dfe4e7;
-  --exam-border-subtle: #e7ecf0;
-  --exam-grid-line: #dfe4e7;
-  --exam-ink: #1e293b;
-  --exam-body: #344149;
-  --exam-muted: #64748b;
-  --exam-accent: #2f5d62;
-  --exam-accent-hover: #245155;
-  --exam-accent-soft: #c7f2e3;
-  --exam-accent-ink: #2f5d62;
-  --exam-success: #10b981;
-  --exam-success-bg: #ecfdf5;
-  --exam-success-ink: #047857;
-  --exam-success-border: #a7f3d0;
-  --exam-warning: #f59e0b;
-  --exam-warning-bg: #fffbeb;
-  --exam-warning-ink: #b45309;
-  --exam-warning-border: #fde68a;
-  --exam-danger: #ef4444;
-  --exam-danger-bg: #fef2f2;
-  --exam-danger-ink: #b91c1c;
-  --exam-danger-border: #fecaca;
-  --exam-paper-desk: #e7e1d6;
-  --exam-paper-desk-border: #d5cfc3;
-  --exam-paper-bg: #fff8ee;
-  --exam-paper-ink: #1c1915;
-  --exam-paper-muted: #6b645b;
-  --exam-paper-rule: #e7d7c4;
-  --exam-paper-border: #d7c4ae;
-  --exam-paper-accent: #b56740;
+  --exam-bg: var(--ui-surface-app);
+  --exam-surface: var(--ui-prose-bg, var(--ui-surface-reading));
+  --exam-subtle: var(--ui-surface-subtle);
+  --exam-input-bg: var(--ui-surface-input);
+  --exam-hover: var(--ui-surface-hover);
+  --exam-border: var(--ui-border-default);
+  --exam-border-subtle: var(--ui-border-subtle);
+  --exam-grid-line: var(--ui-border-subtle);
+  --exam-ink: var(--ui-ink-primary);
+  --exam-body: var(--ui-ink-secondary);
+  --exam-muted: var(--ui-ink-muted);
+  --exam-accent: var(--ui-accent-primary);
+  --exam-accent-hover: var(--ui-accent-hover);
+  --exam-accent-soft: var(--ui-accent-soft);
+  --exam-accent-ink: var(--ui-accent-ink);
+  --exam-success: var(--ui-success);
+  --exam-success-bg: var(--ui-success-soft);
+  --exam-success-ink: var(--ui-success);
+  --exam-success-border: var(--ui-success-border);
+  --exam-warning: var(--ui-warning);
+  --exam-warning-bg: var(--ui-warning-soft);
+  --exam-warning-ink: var(--ui-warning);
+  --exam-warning-border: var(--ui-warning-border);
+  --exam-danger: var(--ui-danger);
+  --exam-danger-bg: var(--ui-danger-soft);
+  --exam-danger-ink: var(--ui-danger);
+  --exam-danger-border: var(--ui-danger-border);
+  --exam-paper-desk: var(--ui-surface-app);
+  --exam-paper-desk-border: var(--ui-border-subtle);
+  --exam-paper-bg: var(--ui-prose-bg, var(--ui-surface-reading));
+  --exam-paper-ink: var(--ui-prose-ink, var(--ui-ink-primary));
+  --exam-paper-muted: var(--ui-prose-muted, var(--ui-ink-muted));
+  --exam-paper-rule: var(--ui-prose-border, var(--ui-border-subtle));
+  --exam-paper-border: var(--ui-border-subtle);
+  --exam-paper-accent: var(--ui-accent-ink);
 
   display: grid;
   grid-template-columns: 281px minmax(0, 1fr) 321px;
@@ -125,111 +125,6 @@
   overflow: hidden;
   background: var(--exam-bg);
   color: var(--exam-body);
-}
-
-.app-shell[data-theme='dark'] .epub-exam-workspace-shell {
-  --exam-bg: #16383c;
-  --exam-surface: #1e464b;
-  --exam-subtle: #1a252d;
-  --exam-input-bg: #151d23;
-  --exam-hover: #222e37;
-  --exam-border: #27343e;
-  --exam-border-subtle: #24323d;
-  --exam-grid-line: #27343e;
-  --exam-ink: #e2e8f0;
-  --exam-body: #c8d2d8;
-  --exam-muted: #8e9fa9;
-  --exam-accent: #8fd9c4;
-  --exam-accent-hover: #c7f2e3;
-  --exam-accent-soft: rgba(143, 217, 196, 0.16);
-  --exam-accent-ink: #16383c;
-  --exam-success-bg: #0d2b22;
-  --exam-success-ink: #34d399;
-  --exam-success-border: #174e3c;
-  --exam-warning-bg: #2a220e;
-  --exam-warning-ink: #fbbf24;
-  --exam-warning-border: #4d3c14;
-  --exam-danger-bg: #2c1a1a;
-  --exam-danger-ink: #fca5a5;
-  --exam-danger-border: #5c2424;
-  --exam-paper-desk: #11181e;
-  --exam-paper-desk-border: #27343e;
-  --exam-paper-bg: #1b242c;
-  --exam-paper-ink: #e4ded3;
-  --exam-paper-muted: #9aa7b0;
-  --exam-paper-rule: #2e3b46;
-  --exam-paper-border: #3a4954;
-  --exam-paper-accent: #e0a960;
-}
-
-.app-shell[data-theme='navy'] .epub-exam-workspace-shell {
-  --exam-bg: #0a1a4a;
-  --exam-surface: #102456;
-  --exam-subtle: #16305f;
-  --exam-input-bg: #0c1c3c;
-  --exam-hover: #1e3a6e;
-  --exam-border: #1e3a6e;
-  --exam-border-subtle: #16305f;
-  --exam-grid-line: #1e3a6e;
-  --exam-ink: #e0f7ff;
-  --exam-body: #d6f4fa;
-  --exam-muted: #8fb4d4;
-  --exam-accent: #2abfd8;
-  --exam-accent-hover: #7fd4f5;
-  --exam-accent-soft: rgba(42, 191, 216, 0.16);
-  --exam-accent-ink: #e0f7ff;
-  --exam-success-bg: #0a2936;
-  --exam-success-ink: #34d399;
-  --exam-success-border: #145369;
-  --exam-warning-bg: #26200b;
-  --exam-warning-ink: #fbbf24;
-  --exam-warning-border: #4a3c12;
-  --exam-danger-bg: #29161b;
-  --exam-danger-ink: #fca5a5;
-  --exam-danger-border: #5a222b;
-  --exam-paper-desk: #050b16;
-  --exam-paper-desk-border: #162a47;
-  --exam-paper-bg: #0e1a2e;
-  --exam-paper-ink: #e4ebf5;
-  --exam-paper-muted: #84a4c9;
-  --exam-paper-rule: #1e3557;
-  --exam-paper-border: #26426b;
-  --exam-paper-accent: #2abfd8;
-}
-
-.app-shell[data-theme='purple'] .epub-exam-workspace-shell {
-  --exam-bg: #140e2e;
-  --exam-surface: #1c1540;
-  --exam-subtle: #261c52;
-  --exam-input-bg: #120e2a;
-  --exam-hover: #3a2c6e;
-  --exam-border: #3a2c6e;
-  --exam-border-subtle: #2c2158;
-  --exam-grid-line: #3a2c6e;
-  --exam-ink: #f6f0ff;
-  --exam-body: #ddd4f5;
-  --exam-muted: #b7a6d6;
-  --exam-accent: #b49cff;
-  --exam-accent-hover: #d4c4ff;
-  --exam-accent-soft: rgba(180, 156, 255, 0.16);
-  --exam-accent-ink: #f6f0ff;
-  --exam-success-bg: #152b2a;
-  --exam-success-ink: #34d399;
-  --exam-success-border: #214f49;
-  --exam-warning-bg: #292013;
-  --exam-warning-ink: #fbbf24;
-  --exam-warning-border: #4e3b1b;
-  --exam-danger-bg: #2e1522;
-  --exam-danger-ink: #fca5a5;
-  --exam-danger-border: #5e2236;
-  --exam-paper-desk: #090512;
-  --exam-paper-desk-border: #2b1b42;
-  --exam-paper-bg: #171029;
-  --exam-paper-ink: #efe9fa;
-  --exam-paper-muted: #ab95c7;
-  --exam-paper-rule: #2f2050;
-  --exam-paper-border: #3d2a66;
-  --exam-paper-accent: #b49cff;
 }
 
 .epub-exam-workspace-shell,
@@ -447,17 +342,17 @@
 
 .epub-exam-action-btn.is-primary,
 .epub-exam-page-footer .epub-exam-submit-btn {
-  background: var(--exam-accent);
-  border-color: var(--exam-accent);
-  color: #fff;
+  background: var(--ui-accent-solid, var(--exam-accent));
+  border-color: var(--ui-accent-solid, var(--exam-accent));
+  color: var(--ui-accent-solid-on, #ffffff);
   font-weight: 600;
 }
 
 .epub-exam-action-btn.is-primary:hover,
 .epub-exam-page-footer .epub-exam-submit-btn:hover {
-  background: var(--exam-accent-hover);
-  border-color: var(--exam-accent-hover);
-  color: #fff;
+  background: var(--ui-accent-solid-hover, var(--exam-accent-hover));
+  border-color: var(--ui-accent-solid-hover, var(--exam-accent-hover));
+  color: var(--ui-accent-solid-on, #ffffff);
 }
 
 .epub-exam-action-btn.is-danger {
@@ -999,9 +894,9 @@
 }
 
 .epub-exam-option-item.is-selected .epub-exam-option-key {
-  border-color: var(--exam-accent);
-  background: var(--exam-accent);
-  color: #fff;
+  border-color: var(--ui-accent-solid, var(--exam-accent));
+  background: var(--ui-accent-solid, var(--exam-accent));
+  color: var(--ui-accent-solid-on, #ffffff);
 }
 
 .epub-exam-leaf-prompt {
@@ -1307,19 +1202,19 @@
 
 .epub-exam-seg-btn.is-mastered.is-active {
   background: var(--exam-success);
-  color: #fff;
+  color: var(--ui-ink-inverse, #ffffff);
   border-color: var(--exam-success);
 }
 
 .epub-exam-seg-btn.is-partial.is-active {
   background: var(--exam-warning);
-  color: #fff;
+  color: var(--ui-ink-inverse, #ffffff);
   border-color: var(--exam-warning);
 }
 
 .epub-exam-seg-btn.is-review.is-active {
   background: var(--exam-danger);
-  color: #fff;
+  color: var(--ui-ink-inverse, #ffffff);
   border-color: var(--exam-danger);
 }
 
@@ -1342,9 +1237,9 @@
   --exam-paper-muted: #5b5349;
   --exam-paper-rule: #ded6c8;
   --exam-paper-border: #c8c0b2;
-  --exam-paper-accent: #9a3412;
-  --exam-surface: #ffffff;
-  --exam-subtle: #f7f5ef;
+  --exam-paper-accent: var(--ui-accent-solid, #0f766e);
+  --exam-surface: #fffef9;
+  --exam-subtle: #f5f1e8;
   --exam-input-bg: #ffffff;
   --exam-hover: #f0ece1;
   --exam-border: #d4ccc0;
@@ -1352,10 +1247,14 @@
   --exam-ink: #1c1915;
   --exam-body: #2c2823;
   --exam-muted: #5b5349;
-  --exam-accent: #9a3412;
-  --exam-accent-hover: #7c2d12;
-  --exam-accent-soft: #fff4ed;
-  --exam-accent-ink: #9a3412;
+  --exam-accent: var(--ui-accent-solid, #0f766e);
+  --exam-accent-hover: var(--ui-accent-solid-hover, #115e59);
+  --exam-accent-soft: color-mix(
+    in srgb,
+    var(--ui-accent-solid, #0f766e) 10%,
+    transparent
+  );
+  --exam-accent-ink: var(--ui-accent-solid, #0f766e);
   --exam-success-bg: #ecfdf5;
   --exam-success-ink: #047857;
   --exam-success-border: #a7f3d0;
@@ -1464,7 +1363,7 @@
 }
 
 .exam-paper-sheet.is-wide {
-  width: min(1020px, calc(100% - 32px));
+  width: min(1240px, calc(100% - 28px));
 }
 
 .exam-paper-masthead {
@@ -1858,8 +1757,8 @@
 }
 
 .epub-exam-next-unanswered-btn:hover {
-  background: var(--exam-accent);
-  color: #fff;
+  background: var(--ui-accent-solid, var(--exam-accent));
+  color: var(--ui-accent-solid-on, #ffffff);
 }
 
 .epub-exam-heatmap-sections {
@@ -1915,19 +1814,19 @@
 
 .epub-exam-heatmap-cell.is-mastered {
   background: var(--exam-success);
-  color: #fff;
+  color: var(--ui-ink-inverse, #ffffff);
   border-color: var(--exam-success);
 }
 
 .epub-exam-heatmap-cell.is-partial {
   background: var(--exam-warning);
-  color: #fff;
+  color: var(--ui-ink-inverse, #ffffff);
   border-color: var(--exam-warning);
 }
 
 .epub-exam-heatmap-cell.is-review {
   background: var(--exam-danger);
-  color: #fff;
+  color: var(--ui-ink-inverse, #ffffff);
   border-color: var(--exam-danger);
 }
 
@@ -1997,22 +1896,22 @@
 
 .epub-exam-chapter-cell.is-level-high {
   background: var(--exam-success);
-  color: #fff;
+  color: var(--ui-ink-inverse, #ffffff);
   border-color: transparent;
 }
 .epub-exam-chapter-cell.is-level-med {
-  background: #34d399;
-  color: #fff;
+  background: color-mix(in srgb, var(--exam-success) 75%, var(--exam-surface));
+  color: var(--ui-ink-inverse, #ffffff);
   border-color: transparent;
 }
 .epub-exam-chapter-cell.is-level-low {
   background: var(--exam-warning);
-  color: #fff;
+  color: var(--ui-ink-inverse, #ffffff);
   border-color: transparent;
 }
 .epub-exam-chapter-cell.is-level-review {
   background: var(--exam-danger);
-  color: #fff;
+  color: var(--ui-ink-inverse, #ffffff);
   border-color: transparent;
 }
 .epub-exam-chapter-cell.is-not-submitted {
@@ -2153,7 +2052,7 @@
   height: 14px;
   border-radius: 50%;
   background: var(--exam-danger);
-  color: #fff;
+  color: var(--ui-ink-inverse, #ffffff);
   font-size: 9px;
   font-weight: 700;
   display: flex;

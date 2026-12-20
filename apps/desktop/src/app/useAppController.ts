@@ -607,9 +607,9 @@ export function useAppController(options?: {
   const [epubReader, setEpubReader] = useState<EpubReaderSelection | null>(
     null,
   );
-  const [pdfBookReader, setPdfBookReader] = useState<PdfBookDocument | null>(
-    null,
-  );
+  const [pdfBookReader, setPdfBookReader] = useState<
+    (PdfBookDocument & { examPage?: number; requestId?: number }) | null
+  >(null);
   const readerOpenSequenceRef = useRef(0);
   const readerAgentBridgeRef = useRef<EpubReaderAgentBridge | null>(null);
   const [readerSplitOpen, setReaderSplitOpen] = useState(false);
@@ -5443,12 +5443,16 @@ export function useAppController(options?: {
     }
   };
 
-  const openLibraryPdfBook = (book: PdfBookDocument) => {
+  const openLibraryPdfBook = (book: PdfBookDocument, examPage?: number) => {
     if (!leavePlantUmlSession()) return;
     readerOpenSequenceRef.current += 1;
     epubRestoreAttemptedRef.current = true;
     setEpubReader(null);
-    setPdfBookReader(book);
+    setPdfBookReader(
+      examPage
+        ? { ...book, examPage, requestId: readerOpenSequenceRef.current }
+        : book,
+    );
     setActiveWorkspace('reader');
     setLibraryError('');
   };
@@ -5473,7 +5477,7 @@ export function useAppController(options?: {
     }
   };
 
-  const importBookPaths = async (paths: string[]) => {
+  const importBookPaths = async (paths: string[], forExams = false) => {
     if (!librarySnapshot?.rootPath) {
       setLibraryError('请先选择文件库位置，再添加电子书。');
       return;
@@ -5522,7 +5526,7 @@ export function useAppController(options?: {
         const snapshot = await libraryApi.status();
         installLibrarySnapshot(snapshot);
         setBookImportResetPending(true);
-        if (imported.length === 1 && !failed.length) {
+        if (!forExams && imported.length === 1 && !failed.length) {
           const entry = imported[0];
           if (entry.kind === 'pdf') {
             openLibraryPdfBook(
@@ -5547,6 +5551,7 @@ export function useAppController(options?: {
           : `已添加 ${imported.length} 本电子书到书架`,
       );
       if (failed.length) setLibraryError(failed.join('；'));
+      return { imported, failed };
     } catch (error) {
       setLibraryError(errorMessage(error, '添加电子书失败'));
       setSaveMessage('电子书添加失败');
@@ -5558,6 +5563,26 @@ export function useAppController(options?: {
 
   bookShelfDropHandlerRef.current = (paths) => {
     void importBookPaths(paths);
+  };
+
+  const importExamBook = async () => {
+    if (!librarySnapshot?.rootPath) throw new Error('请先选择文件库位置。');
+    const selected = await openDialog({
+      multiple: false,
+      title: '添加书籍到试卷书库',
+      filters: [{ name: '电子书', extensions: ['epub', 'pdf'] }],
+    });
+    if (!selected) return null;
+    const result = await importBookPaths(
+      typeof selected === 'string' ? [selected] : selected,
+      true,
+    );
+    const entry = result?.imported[0];
+    if (!entry)
+      throw new Error(
+        result?.failed[0] || '书籍未导入，请检查文件或稍后重试。',
+      );
+    return { ...entry.book, kind: entry.kind };
   };
 
   const importBook = async () => {
@@ -8208,6 +8233,22 @@ export function useAppController(options?: {
       setTaskCreateRequest((curr) => (curr?.id === id ? null : curr)),
     onClearTaskOpenId: () => setTaskOpenId(null),
     onOpenLibraryEpub: (book) => void openLibraryEpub(book),
+    onImportExamBook: importExamBook,
+    onOpenExamBook: async (book, href) => {
+      if (book.kind === 'pdf') {
+        const match = href?.match(/^#page=(\d+)$/);
+        openLibraryPdfBook(book, match ? Number(match[1]) : undefined);
+        return;
+      }
+      if ((await openLibraryEpub(book)) && href && href !== 'manual') {
+        setEpubChapterNavigation({
+          id: ++epubChapterNavigationIdRef.current,
+          progressKey: epubProgressKey(book),
+          href,
+          label: book.title,
+        });
+      }
+    },
     onCreateResourceTask: createResourceTask,
     onOpenLinkedTask: openLinkedTask,
     onOpenTaskResource: openTaskResource,

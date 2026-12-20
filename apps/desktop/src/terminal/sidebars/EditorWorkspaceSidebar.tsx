@@ -18,6 +18,7 @@ import {
   LabChevronDownIcon,
   LabChevronRightIcon,
   LabCloseIcon,
+  LabDownloadIcon,
   LabStarIcon,
 } from '../CodeLabIcons';
 import type { DataBusInfo, PythonEnvInfo, REnvInfo } from '../terminal-api';
@@ -66,6 +67,7 @@ export interface EditorWorkspaceSidebarProps {
     { fileId: string | null; dirty?: boolean } | undefined
   >;
   onCreateNotebook: (lang: TerminalCodeLabLanguage, folder?: string) => void;
+  onImportFiles: (folder: string) => void;
   onCreateFolder: (name: string, parent?: string) => boolean;
   onRenameFolder: (oldName: string, newName: string) => boolean;
   onDeleteFolder: (name: string) => void;
@@ -348,6 +350,7 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
   tabs,
   labInfoByTab,
   onCreateNotebook,
+  onImportFiles,
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
@@ -706,7 +709,6 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
     <div ref={sidebarRootRef} className="obsidian-editor-sidebar">
       {!settingsOpen ? (
         <>
-          {/* Minimal Obsidian Explorer Toolbar: '+' (Note/Notebook) + Folder+ + Filter + Search + Collapse */}
           <div className="obsidian-explorer-toolbar">
             <div className="obsidian-toolbar-left">
               <div className="obsidian-new-wrap" ref={newMenuRef}>
@@ -761,6 +763,19 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
                 aria-label="新建笔记本（文件夹）"
               >
                 <FolderPlusGlyph />
+              </button>
+              <button
+                type="button"
+                className="obsidian-icon-btn"
+                title="导入外部文件或文件夹"
+                aria-label="导入外部文件或文件夹"
+                onClick={() =>
+                  onImportFiles(
+                    activeFileFolder ?? UNCATEGORIZED_CODELAB_FOLDER,
+                  )
+                }
+              >
+                <LabDownloadIcon size={16} />
               </button>
             </div>
 
@@ -1026,6 +1041,19 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
 
                     {isAddMenuOpen && (
                       <div className="obsidian-folder-add-menu" role="menu">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setFolderAddMenu(null);
+                            onImportFiles(group.folder);
+                          }}
+                        >
+                          <LabDownloadIcon size={14} />
+                          <span className="obsidian-new-label">
+                            导入外部文件
+                          </span>
+                        </button>
                         {!isUncategorized && (
                           <button
                             type="button"

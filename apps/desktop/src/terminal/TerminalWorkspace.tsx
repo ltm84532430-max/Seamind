@@ -135,6 +135,7 @@ import {
 } from '../agent/agent-local-store';
 import type { AgentConversationSummary } from '../agent/agent-local-store';
 import { EditorWorkspaceSidebar } from './sidebars/EditorWorkspaceSidebar';
+import { CodeLabImportDialog } from './CodeLabImportDialog';
 import { ShellWorkspaceSidebar } from './sidebars/ShellWorkspaceSidebar';
 import {
   dispatchCrossPushToLab,
@@ -660,8 +661,9 @@ export function TerminalWorkspace({
     loadCodeLabCollection(),
   );
   const [codeLabFolders, setCodeLabFolders] = useState<string[]>(() =>
-    loadCodeLabFolders(),
+    loadCodeLabFolders(codeLabFiles),
   );
+  const [importFolder, setImportFolder] = useState<string | null>(null);
   const [codeLabSearch, setCodeLabSearch] = useState('');
   const [pendingExternalCode, setPendingExternalCode] = useState<NonNullable<
     TerminalWorkspaceProps['externalCodeLabPush']
@@ -1064,7 +1066,7 @@ export function TerminalWorkspace({
   ]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || importFolder !== null) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const keyEvent = {
         key: event.key,
@@ -1216,6 +1218,7 @@ export function TerminalWorkspace({
     drawerPinned,
     drawerTab,
     editingTabId,
+    importFolder,
     pendingCommand,
     paletteOpen,
     safeFocusedPane,
@@ -4232,6 +4235,7 @@ export function TerminalWorkspace({
                       activeFileId={activeLabInfo.fileId}
                       tabs={tabs}
                       labInfoByTab={labInfoByTab}
+                      onImportFiles={setImportFolder}
                       onCreateNotebook={(lang, targetFolder) => {
                         const created = createCodeLabSavedFile(
                           lang,
@@ -4855,6 +4859,7 @@ export function TerminalWorkspace({
                   onSendToShellPane={sendToShellPane}
                   onSendToAgentPane={sendToAgentPane}
                   onOpenSyncView={() => handleOpenSyncViewForTab(tab.id)}
+                  onImportFiles={setImportFolder}
                   onDuplicateNotebook={(file) => {
                     handleDuplicateSavedCodeFile(
                       file,
@@ -5644,6 +5649,38 @@ export function TerminalWorkspace({
           </button>
         </div>
       </footer>
+
+      {active && importFolder !== null && (
+        <CodeLabImportDialog
+          initialFolder={importFolder}
+          folders={codeLabFolders}
+          onClose={() => setImportFolder(null)}
+          onImported={(files, renamed) => {
+            setImportFolder(null);
+            setCodeLabSearch('');
+            setCodeLabFilter('all');
+            const first = files[0];
+            setCollapsedLabFolders((prev) => {
+              const next = { ...prev };
+              for (
+                let path = first.folder;
+                path;
+                path = codeLabFolderParent(path)
+              ) {
+                next[path] = false;
+              }
+              return next;
+            });
+            const full = tabs.length >= MAX_WORKSPACE_TABS;
+            if (!full) handleOpenSavedCodeFile(first);
+            showTempNotice(
+              `已导入 ${files.length} 个文件` +
+                (renamed ? `，${renamed} 个同名文件已自动编号` : '') +
+                (full ? '。标签页已满，请从侧栏打开' : ''),
+            );
+          }}
+        />
+      )}
 
       {paletteOpen && (
         <div

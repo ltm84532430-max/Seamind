@@ -241,6 +241,7 @@ interface TerminalCodeLabViewProps {
   onSendToShellPane?: (command: string, execute?: boolean) => void;
   onSendToAgentPane?: (prompt: string) => void;
   onOpenSyncView?: () => void;
+  onImportFiles?: (folder: string) => void;
   onDuplicateNotebook?: (file: CodeLabSavedFile) => void;
   onActiveFileChange?: (
     tabId: string,
@@ -344,6 +345,7 @@ export const TerminalCodeLabView = forwardRef<
     onSendToShellPane,
     onSendToAgentPane,
     onOpenSyncView,
+    onImportFiles,
     onDuplicateNotebook,
     onActiveFileChange,
   },
@@ -5581,6 +5583,17 @@ export const TerminalCodeLabView = forwardRef<
                 >
                   另存为代码库新文件
                 </button>
+                {onImportFiles && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      onImportFiles(activeFileFolder);
+                    }}
+                  >
+                    导入外部文件或文件夹…
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -5588,7 +5601,7 @@ export const TerminalCodeLabView = forwardRef<
                     fileInputRef.current?.click();
                   }}
                 >
-                  打开 / 导入 .ipynb
+                  用 .ipynb 替换当前笔记内容…
                 </button>
                 <div className="codelab-popover-sep" />
                 <button

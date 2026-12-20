@@ -5,6 +5,7 @@ import {
   makeExamBatches,
   validateGeneratedExam,
 } from '../src/exams/epub-exam-generation';
+import { inferRecommendedCodeLanguage } from '../src/exams/epub-exams';
 import { resolveExamSourcePlan } from '../src/exams/epub-exam-source';
 
 const toc = [
@@ -91,7 +92,7 @@ describe('EPUB exam scope and batch allocation', () => {
     ).toBeNull();
   });
 
-  it('allocates 50 questions and all source fragments without silently dropping them', () => {
+  it('allocates 50 questions into focused single-track batches and covers all source fragments', () => {
     const mix = defaultExamMix(50, true);
     expect(examMixTotal(mix)).toBe(50);
     const segments = Array.from({ length: 14 }, (_, index) => ({
@@ -101,13 +102,61 @@ describe('EPUB exam scope and batch allocation', () => {
       sectionIndex: index,
     }));
     const batches = makeExamBatches(segments, mix);
-    expect(batches.every((batch) => examMixTotal(batch.mix) <= 8)).toBe(true);
-    expect(
+    expect(batches.every((batch) => examMixTotal(batch.mix) <= 5)).toBe(true);
+    // Every batch is single-track: programming isolated to 1/batch, subjective <= 3/batch
+    for (const batch of batches) {
+      const nonZeroKinds = [
+        batch.mix.objective,
+        batch.mix.comprehensive,
+        batch.mix.engineering,
+        batch.mix.cProgramming,
+      ].filter((v) => v > 0);
+      expect(nonZeroKinds.length).toBe(1);
+      if (batch.mix.cProgramming > 0) {
+        expect(batch.mix.cProgramming).toBe(1);
+      }
+      if (batch.mix.comprehensive > 0 || batch.mix.engineering > 0) {
+        expect(
+          batch.mix.comprehensive + batch.mix.engineering,
+        ).toBeLessThanOrEqual(3);
+      }
+      expect(batch.sources.length).toBeGreaterThanOrEqual(1);
+      expect(batch.sources.length).toBeLessThanOrEqual(
+        Math.min(6, examMixTotal(batch.mix)),
+      );
+    }
+    const coveredHrefs = new Set(
       batches.flatMap((batch) => batch.sources).map((item) => item.href),
-    ).toEqual(segments.map((item) => item.href));
+    );
+    expect(coveredHrefs).toEqual(new Set(segments.map((item) => item.href)));
     expect(
       batches.reduce((sum, batch) => sum + examMixTotal(batch.mix), 0),
     ).toBe(50);
+  });
+
+  it('infers recommended editor runtime language by book subject', () => {
+    expect(
+      inferRecommendedCodeLanguage('线性代数及应用', [
+        'python',
+        'c',
+        'cpp',
+        'r',
+      ]),
+    ).toBe('python');
+    expect(
+      inferRecommendedCodeLanguage('C Primer Plus', [
+        'python',
+        'c',
+        'cpp',
+        'r',
+      ]),
+    ).toBe('c');
+    expect(
+      inferRecommendedCodeLanguage('C++ Primer', ['python', 'c', 'cpp', 'r']),
+    ).toBe('cpp');
+    expect(
+      inferRecommendedCodeLanguage('R语言实战', ['python', 'c', 'cpp', 'r']),
+    ).toBe('r');
   });
 
   it('rejects missing coverage and duplicated prompts', () => {

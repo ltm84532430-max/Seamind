@@ -515,9 +515,11 @@ function joinNotebookSource(source: unknown): string {
   return '';
 }
 
+const supportedNotebookLanguage = /^(python[\d.]*|c|c\+\+|cpp|sql|r)$/;
+
 export function parseIpynbJson(
   rawText: string,
-  options: { sourceOnly?: boolean } = {},
+  options: { sourceOnly?: boolean; external?: boolean } = {},
 ): {
   title: string;
   language: TerminalCodeLabLanguage;
@@ -564,7 +566,10 @@ export function parseIpynbJson(
     }>;
   };
 
-  if (options.sourceOnly && !Array.isArray(parsed?.cells)) {
+  if (
+    (options.sourceOnly || options.external) &&
+    !Array.isArray(parsed?.cells)
+  ) {
     throw new Error('实验本缺少单元格列表。');
   }
 
@@ -573,6 +578,9 @@ export function parseIpynbJson(
     parsed.metadata?.kernelspec?.language ??
     'python'
   ).toLowerCase();
+  if (options.external && !supportedNotebookLanguage.test(langHint)) {
+    throw new Error('编辑器暂不支持该实验本的内核语言');
+  }
   const defaultLanguage: TerminalCodeLabLanguage =
     langHint === 'c'
       ? 'c'
@@ -585,11 +593,28 @@ export function parseIpynbJson(
             : 'python';
 
   const cells: CodeLabCell[] = (parsed.cells ?? []).map((rawCell) => {
+    if (
+      options.external &&
+      (!['code', 'markdown', 'raw'].includes(rawCell?.cell_type ?? '') ||
+        !(
+          typeof rawCell.source === 'string' ||
+          (Array.isArray(rawCell.source) &&
+            rawCell.source.every((line) => typeof line === 'string'))
+        ))
+    )
+      throw new Error('实验本单元格格式无效');
     const isMarkdown =
       rawCell.cell_type === 'markdown' || rawCell.cell_type === 'raw';
     const cellLangRaw = (
       rawCell.metadata?.language ?? defaultLanguage
     ).toLowerCase();
+    if (
+      options.external &&
+      !isMarkdown &&
+      !supportedNotebookLanguage.test(cellLangRaw)
+    ) {
+      throw new Error('实验本包含不支持的代码语言');
+    }
     const cellLanguage: TerminalCodeLabLanguage =
       cellLangRaw === 'c'
         ? 'c'
@@ -601,6 +626,18 @@ export function parseIpynbJson(
               ? 'r'
               : 'python';
 
+    // External notebooks supply text only, never saved outputs, bindings or execution state.
+    if (options.external)
+      return {
+        id: makeCodeLabCellId(),
+        kind: isMarkdown ? 'markdown' : 'code',
+        language: cellLanguage,
+        source: joinNotebookSource(rawCell.source),
+        stdinInput: '',
+        executionCount: null,
+        status: 'idle',
+        outputs: [],
+      };
     const outputs: CodeLabOutputItem[] = [];
     for (const out of options.sourceOnly ? [] : (rawCell.outputs ?? [])) {
       if (out.output_type === 'stream') {
@@ -678,6 +715,10 @@ export function parseIpynbJson(
     };
   });
 
+  if (options.external) {
+    if (!cells.length) throw new Error('空实验本，没有可导入的单元格');
+    return { title: '导入实验本', language: defaultLanguage, cells };
+  }
   return {
     title: parsed.metadata?.seamindTitle?.trim() || '导入实验本',
     language: defaultLanguage,
@@ -1118,7 +1159,10 @@ export function loadCodeLabCollection(): CodeLabSavedFile[] {
   }
 }
 
-export function saveCodeLabCollection(files: CodeLabSavedFile[]): boolean {
+export function saveCodeLabCollection(
+  files: CodeLabSavedFile[],
+  options: { allowCodeOnly?: boolean } = {},
+): boolean {
   if (isCodeLabIdbActive()) {
     const prepared = files.map((file) => ({
       ...file,
@@ -1184,6 +1228,11 @@ export function saveCodeLabCollection(files: CodeLabSavedFile[]): boolean {
     // Proceed to Tier 3 emergency code-only save
   }
 
+  // An optional import should not evict outputs from existing notebooks.
+  if (options.allowCodeOnly === false) {
+    lastCodeLabSaveDiagnostic = '本地存储空间不足，请减少导入的文件';
+    return false;
+  }
   // Tier 3: drop outputs to protect user source code & Markdown notes
   try {
     writePayload(stripAllOutputsForEmergencyStorage);

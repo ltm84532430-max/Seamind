@@ -76,6 +76,19 @@ describe('Seamind Color System 2.0 Token Leak Guard', () => {
 
     const examCss = readSrc('exams/exam-center.css');
     expect(examCss).not.toContain('--exam-bg: #16383c');
+    expect(examCss).not.toContain('#c54e35');
+
+    const epubExamCss = readSrc('exams/epub-exam-v2.css');
+    expect(epubExamCss).not.toContain('--exam-bg: #16383c');
+    expect(epubExamCss).not.toContain('--exam-surface: #1e464b');
+    expect(epubExamCss).not.toContain('--exam-bg: #0a1a4a');
+    expect(epubExamCss).not.toContain('--exam-bg: #140e2e');
+    expect(epubExamCss).not.toContain('--exam-paper-bg: #fff8ee');
+    expect(epubExamCss).not.toContain('--exam-paper-accent: #b56740');
+
+    const examDeskCss = readSrc('exams/exam-desk.css');
+    expect(examDeskCss).toContain('var(--ui-prose-bg');
+    expect(examDeskCss).not.toContain('--desk-tone: #934418');
   });
 
   it('aligns markdown readable code blocks with unified syntax/surface tokens and avoids hover-scroll wheel trapping', () => {

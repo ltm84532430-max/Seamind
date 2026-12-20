@@ -1317,7 +1317,7 @@
   min-height: 0;
   display: grid;
   flex: 1 1 auto;
-  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-columns: 236px minmax(0, 1fr);
 }
 .epub-reader-layout.is-toc-closed {
   grid-template-columns: minmax(0, 1fr);
@@ -4504,11 +4504,11 @@
   }
 }
 .epub-reader-toc-item {
-  min-height: 38px;
+  min-height: 26px;
   align-items: flex-start;
-  padding-block: 6px;
-  font-size: 13px;
-  line-height: 1.35;
+  padding-block: 4px;
+  font-size: 12px;
+  line-height: 1.32;
   text-overflow: initial;
   white-space: normal;
   overflow-wrap: anywhere;

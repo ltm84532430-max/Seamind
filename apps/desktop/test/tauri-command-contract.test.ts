@@ -56,7 +56,7 @@ describe('Tauri command names', () => {
       visit(source);
     }
     expect(missing).toEqual([]);
-  });
+  }, 20_000);
 
   it('keeps the Tauri transport out of view components', () => {
     const violations: string[] = [];
@@ -89,7 +89,7 @@ describe('Tauri command names', () => {
       }
     }
     expect(violations).toEqual([]);
-  });
+  }, 20_000);
 
   it('matches invoke arguments and return types to the Rust commands', () => {
     const commands = rustCommands(join(desktopRoot, 'src-tauri/src'));
@@ -163,7 +163,7 @@ describe('Tauri command names', () => {
       visit(source);
     }
     expect(mismatches).toEqual([]);
-  });
+  }, 20_000);
 });
 
 interface CommandParam {

@@ -2,7 +2,7 @@ import { WorkspaceVisual } from '../performance/lifecycle/WorkspaceVisual';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EpubBookDocument } from '../library/library';
 import { findStoredCoverByBookKey } from '../ebook/ebook-storage';
-import type { EpubExamSummary } from './epub-exams';
+import type { EpubExamSummary, ExamCodeLanguage } from './epub-exams';
 import { listEpubExams } from './epub-exams';
 import { EpubExamWorkspace } from './EpubExamWorkspace';
 import { ExamGraphView } from './ExamGraphView';
@@ -15,6 +15,18 @@ import { ExamToday } from './ExamToday';
 import { masteryRate } from './exam-flow';
 import './exam-center.css';
 import './exam-home.css';
+import './exam-library.css';
+import { ExamLibraryRail } from './ExamLibraryRail';
+import { ExamGenerationDialog } from './ExamGenerationDialog';
+import {
+  examBelongsHere,
+  examLibraryEvent,
+  examLinks,
+  makeExamGroups,
+  storeLinks,
+  bookVersion,
+  type ExamBook,
+} from './exam-library';
 
 type ViewFilter =
   'all' | 'overdue' | 'today' | 'submitted' | 'upcoming' | 'inProgress';
@@ -60,7 +72,14 @@ interface Props {
   bookFilter: string;
   onBookFilterChange: (bookKey: string) => void;
   onOpenShelf: () => void;
-  onOpenBook: (book: EpubBookDocument) => void;
+  pdfBooks: EpubBookDocument[];
+  onImportBook: () => Promise<ExamBook | null>;
+  onOpenBook: (book: ExamBook, href?: string) => void;
+  onOpenInCodeLab?: (
+    language: ExamCodeLanguage,
+    source: string,
+    title: string,
+  ) => void;
   onDueCountChange: (count: number) => void;
 }
 
@@ -100,11 +119,14 @@ export default function ExamCenterWorkspace({
   active,
   provider,
   books,
+  pdfBooks,
+  onImportBook,
   libraryRoot,
   bookFilter,
   onBookFilterChange,
   onOpenShelf,
   onOpenBook,
+  onOpenInCodeLab,
   onDueCountChange,
 }: Props) {
   const [exams, setExams] = useState<EpubExamSummary[]>([]);
@@ -116,7 +138,32 @@ export default function ExamCenterWorkspace({
   );
   const [activity, setActivity] = useState<ActivitySelection>({});
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [links, setLinks] = useState(() => examLinks(libraryRoot));
+  const [generation, setGeneration] = useState<{
+    book: ExamBook;
+    key: string;
+  } | null>(null);
+  const [reveal, setReveal] = useState<{ key: string } | null>(null);
+  const guard = useRef<((action: () => void) => void) | null>(null);
+  const shelf = useMemo<ExamBook[]>(
+    () => [
+      ...books.map((book) => ({ ...book, kind: 'epub' as const })),
+      ...pdfBooks.map((book) => ({ ...book, kind: 'pdf' as const })),
+    ],
+    [books, pdfBooks],
+  );
+  useEffect(() => {
+    const update = () => setLinks(examLinks(libraryRoot));
+    window.addEventListener(examLibraryEvent, update);
+    const external = (event: StorageEvent) => {
+      if (event.key?.startsWith('seamind.exams.books.')) update();
+    };
+    window.addEventListener('storage', external);
+    return () => {
+      window.removeEventListener(examLibraryEvent, update);
+      window.removeEventListener('storage', external);
+    };
+  }, [libraryRoot]);
   const listing = useRef<HTMLDivElement>(null);
   const scrollPosition = useRef(0);
   const recentKey = 'seamind.exams.recent:' + libraryRoot;
@@ -138,7 +185,7 @@ export default function ExamCenterWorkspace({
       const items = await listEpubExams();
       if (request === latest.current) {
         setNow(Date.now());
-        setExams(items);
+        setExams(items.filter((item) => examBelongsHere(libraryRoot, item)));
       }
     } catch (cause) {
       if (request !== latest.current) return;
@@ -146,7 +193,7 @@ export default function ExamCenterWorkspace({
     } finally {
       if (request === latest.current) setLoading(false);
     }
-  }, []);
+  }, [libraryRoot]);
 
   useEffect(() => {
     void refresh();
@@ -202,11 +249,28 @@ export default function ExamCenterWorkspace({
     },
     [recentKey],
   );
+  const syncDeskExam = useCallback(
+    (id: string) => {
+      remember(id);
+      // Deleting the current paper can advance the session to another paper.
+      if (!openedExam || openedExam.id === id) return;
+      const next = exams.find(
+        (exam) => exam.id === id && exam.bookKey === openedExam.bookKey,
+      );
+      if (next) {
+        setOpenedExam(next);
+        void refresh();
+      }
+    },
+    [remember, openedExam, exams, refresh],
+  );
   const open = (exam: EpubExamSummary) => {
     scrollPosition.current =
       (listScrollRef.current ?? listing.current)?.scrollTop ?? 0;
     remember(exam.id);
     setOpenedExam(exam);
+    if (bookFilter && bookFilter !== exam.bookKey)
+      onBookFilterChange(exam.bookKey);
   };
   const select = (id: string) => {
     setSelectedId(id);
@@ -245,474 +309,527 @@ export default function ExamCenterWorkspace({
       );
   }, [entries, bookFilter, filter, query, viewMode]);
 
-  const bookGroups = useMemo(() => {
-    const groups = new Map<
-      string,
-      { key: string; title: string; count: number; due: number }
-    >();
-    for (const { exam, schedule } of entries) {
-      const group = groups.get(exam.bookKey) ?? {
-        key: exam.bookKey,
-        title: exam.bookTitle,
-        count: 0,
-        due: 0,
-      };
-      group.count += 1;
-      if (schedule.urgency === 'overdue' || schedule.urgency === 'today')
-        group.due += 1;
-      groups.set(exam.bookKey, group);
-    }
-    return [...groups.values()].sort(
-      (left, right) =>
-        right.due - left.due || left.title.localeCompare(right.title, 'zh-CN'),
+  const bookGroups = useMemo(
+    () => makeExamGroups(libraryRoot, shelf, exams, links),
+    [libraryRoot, shelf, exams, links],
+  );
+  useEffect(() => {
+    if (!active || !libraryRoot || loading) return;
+    // Adopt old path-keyed exams only when the version still matches a library book.
+    const saved = examLinks(libraryRoot);
+    const legacy = bookGroups.flatMap(({ key, book }) =>
+      book && !key.startsWith('shelf:') && !saved.some((l) => l.key === key)
+        ? [
+            {
+              key,
+              path: book.relativePath,
+              kind: book.kind,
+              title: book.title,
+              version: bookVersion(book),
+            },
+          ]
+        : [],
     );
-  }, [entries]);
-
+    if (legacy.length)
+      try {
+        storeLinks(libraryRoot, [...saved, ...legacy]);
+      } catch {
+        /* Existing exams remain readable. */
+      }
+  }, [active, libraryRoot, bookGroups, loading]);
+  const groupFor = (key: string) =>
+    bookGroups.find((group) => group.key === key);
+  const navigate = (action: () => void) => {
+    if (openedExam && guard.current)
+      guard.current(() => {
+        action();
+        void refresh();
+      });
+    else action();
+  };
+  const browse = (key: string) => {
+    setOpenedExam(null);
+    onBookFilterChange(key);
+    setFilter('all');
+    setQuery('');
+    setViewMode('list');
+    setDetailsOpen(false);
+    setSelectedId(null);
+    scrollPosition.current = 0;
+  };
+  const previousFilter = useRef('');
+  useEffect(() => {
+    if (!active) return;
+    if (
+      bookFilter &&
+      previousFilter.current !== bookFilter &&
+      openedExam?.bookKey !== bookFilter
+    ) {
+      const show = () => {
+        setOpenedExam(null);
+        setViewMode((mode) => (mode === 'graph' ? mode : 'list'));
+        setFilter('all');
+        setQuery('');
+        setReveal({ key: bookFilter });
+      };
+      if (guard.current) guard.current(show);
+      else show();
+    }
+    previousFilter.current = bookFilter;
+  }, [active, bookFilter, openedExam]);
   const selected =
     visible.find(({ exam }) => exam.id === selectedId) ?? visible[0] ?? null;
 
   const graphBookKey =
     bookFilter || selected?.exam.bookKey || bookGroups[0]?.key || '';
-  const graphBook = books.find((book) => book.relativePath === graphBookKey);
+  const graphBook = groupFor(graphBookKey)?.book;
   const graphBookTitle =
     bookGroups.find((group) => group.key === graphBookKey)?.title ||
     graphBook?.title ||
     '未选择书籍';
   const graphCover = useMemo(
-    () => findStoredCoverByBookKey(graphBookKey),
-    [graphBookKey],
+    () => findStoredCoverByBookKey(graphBook?.relativePath ?? graphBookKey),
+    [graphBookKey, graphBook],
   );
-  const selectedBook =
-    selected &&
-    books.find((book) => book.relativePath === selected.exam.bookKey);
-
-  if (openedExam) {
-    const sourceBook = books.find((b) => b.relativePath === openedExam.bookKey);
-    return (
-      <EpubExamWorkspace
-        key={openedExam.id}
-        active={active}
-        onExamChange={remember}
-        onOpenSource={sourceBook ? () => onOpenBook(sourceBook) : undefined}
-        provider={provider}
-        examId={openedExam.id}
-        bookKey={openedExam.bookKey}
-        onBack={() => {
-          setOpenedExam(null);
-          void refresh();
-        }}
-      />
-    );
-  }
-
+  const selectedBook = selected && groupFor(selected.exam.bookKey)?.book;
+  const sourceBook = openedExam && groupFor(openedExam.bookKey)?.book;
+  const filteredBook = bookFilter ? groupFor(bookFilter) : null;
   return (
-    <main
-      className={`exam-center exam-home${filtersOpen ? '' : ' filters-closed'}${detailsOpen ? ' details-open' : ''}`}
-      aria-label="试卷与复习工作区"
-    >
-      <header className="exam-home-header">
-        <h1>试卷</h1>
-        <nav aria-label="试卷视图">
-          {views.map(([mode, label, icon]) => (
-            <button
-              type="button"
-              key={mode}
-              aria-pressed={viewMode === mode}
-              onClick={() => {
-                if (mode === 'today') onBookFilterChange('');
-                setViewMode(mode);
-                setDetailsOpen(false);
-              }}
-            >
-              <ToolIcon path={icon} />
-              <span>{label}</span>
-              {mode === 'today' && dueCount > 0 && (
-                <span className="exam-home-nav-count">{dueCount}</span>
-              )}
-            </button>
-          ))}
-        </nav>
-        <button
-          type="button"
-          title="刷新试卷"
-          aria-label="刷新试卷"
-          onClick={() => void refresh()}
-          disabled={loading}
-        >
-          <ToolIcon path="M20 11a8 8 0 1 0-2 6M20 4v7h-7" />
-        </button>
-        <button
-          type="button"
-          title="前往电子书"
-          aria-label="前往电子书"
-          onClick={onOpenShelf}
-        >
-          <ToolIcon path="M12 6v15M3 4q5-1 9 2 4-3 9-2v15q-5-1-9 2-4-3-9-2z" />
-          <span>前往电子书</span>
-        </button>
-      </header>
-      {error && (
-        <p role="alert" className="exam-center-error">
-          读取试卷失败 · {error}
-          <button onClick={() => void refresh()}>重试</button>
-        </p>
-      )}
-      {loading && !exams.length ? (
-        <p className="exam-center-empty">正在加载试卷…</p>
-      ) : viewMode === 'activity' ? (
-        <div ref={listing} className="exam-history-scroll">
-          <ExamActivity
-            entries={entries}
-            now={now}
-            selection={activity}
-            onChange={setActivity}
-            onOpen={open}
-          />
-        </div>
-      ) : viewMode === 'today' ? (
-        <div ref={listing} className="exam-today-scroll">
-          <ExamToday
-            entries={visible}
-            recentId={recentId}
-            onOpen={open}
-            onBrowse={() => {
-              setFilter('all');
-              setQuery('');
-              setViewMode('list');
+    <div className="exam-library-layout">
+      <ExamLibraryRail
+        active={active}
+        root={libraryRoot}
+        groups={bookGroups}
+        books={shelf}
+        selected={bookFilter}
+        opened={openedExam}
+        onOpen={open}
+        onBrowse={browse}
+        onRead={onOpenBook}
+        onImport={onImportBook}
+        navigate={navigate}
+        reveal={reveal}
+        onGenerate={(book, key) => setGeneration({ book, key })}
+      />
+      <div className="exam-library-content">
+        {openedExam ? (
+          <EpubExamWorkspace
+            key={openedExam.id}
+            active={active}
+            onExamChange={syncDeskExam}
+            onStatusChanged={refresh}
+            navigationRef={guard}
+            onOpenSource={
+              sourceBook
+                ? (href) =>
+                    onOpenBook(sourceBook, href ?? openedExam.sourceSectionHref)
+                : undefined
+            }
+            onOpenInCodeLab={onOpenInCodeLab}
+            provider={provider}
+            examId={openedExam.id}
+            bookKey={openedExam.bookKey}
+            onBack={() => {
+              setOpenedExam(null);
+              void refresh();
             }}
-            onShelf={onOpenShelf}
           />
-        </div>
-      ) : (
-        <div className="exam-center-body">
-          <aside className="exam-center-filters" aria-label="书籍">
-            <div className="exam-filter-section-title">
-              书籍{' '}
-              <button
-                className="exam-hide-books"
-                onClick={() => setFiltersOpen(false)}
-              >
-                收起
-              </button>
-            </div>
-            <div className="exam-center-book-list" aria-label="按书籍筛选试卷">
-              <button
-                type="button"
-                className={`exam-center-book-row ${!bookFilter ? 'is-active' : ''}`}
-                aria-pressed={!bookFilter}
-                onClick={() => {
-                  onBookFilterChange('');
-                  setFiltersOpen(false);
-                }}
-              >
-                <span>全部书籍</span>
-                <span className="exam-badge">{exams.length}</span>
-              </button>
-              {bookGroups.map((group) => {
-                const dueRatio = group.count
-                  ? (group.due / group.count) * 100
-                  : 0;
-                return (
+        ) : (
+          <main
+            className={`exam-center exam-home filters-closed${detailsOpen ? ' details-open' : ''}`}
+            aria-label="试卷与复习工作区"
+          >
+            <header className="exam-home-header">
+              <h1>试卷</h1>
+              <nav aria-label="试卷视图">
+                {views.map(([mode, label, icon]) => (
                   <button
-                    key={group.key}
                     type="button"
-                    className={`exam-center-book-row ${graphBookKey === group.key ? 'is-focused' : ''} ${bookFilter === group.key ? 'is-active' : ''}`}
-                    aria-pressed={bookFilter === group.key}
-                    title={group.title}
+                    key={mode}
+                    aria-pressed={viewMode === mode}
                     onClick={() => {
-                      onBookFilterChange(group.key);
-                      setFiltersOpen(false);
+                      if (mode === 'today') onBookFilterChange('');
+                      setViewMode(mode);
+                      setDetailsOpen(false);
                     }}
                   >
-                    <div className="exam-book-row-main">
-                      <span className="exam-book-row-title">{group.title}</span>
-                      <span
-                        className={`exam-badge ${group.due ? 'is-danger' : ''}`}
-                      >
-                        {group.due
-                          ? `${group.due} / ${group.count}`
-                          : group.count}
-                      </span>
-                    </div>
-                    <div className="exam-book-retention-track">
-                      <div
-                        className={`exam-book-retention-bar ${group.due ? 'has-due' : ''}`}
-                        style={{
-                          width: `${Math.min(100, Math.max(10, 100 - dueRatio))}%`,
-                        }}
-                      />
-                    </div>
+                    <ToolIcon path={icon} />
+                    <span>{label}</span>
+                    {mode === 'today' && dueCount > 0 && (
+                      <span className="exam-home-nav-count">{dueCount}</span>
+                    )}
                   </button>
-                );
-              })}
-            </div>
-          </aside>
-
-          <section className="exam-center-list" aria-label="试卷列表">
-            <div className="exam-browse-bar">
+                ))}
+              </nav>
               <button
                 type="button"
-                aria-expanded={filtersOpen}
-                onClick={() => {
-                  setFiltersOpen(!filtersOpen);
-                  setDetailsOpen(false);
-                }}
+                title="刷新试卷"
+                aria-label="刷新试卷"
+                onClick={() => void refresh()}
+                disabled={loading}
               >
-                {bookFilter ? '已筛选书籍' : '书籍'}
+                <ToolIcon path="M20 11a8 8 0 1 0-2 6M20 4v7h-7" />
               </button>
-              <input
-                type="search"
-                aria-label="搜索试卷"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜索章节或书籍…"
-              />
-              <select
-                aria-label="筛选试卷"
-                value={filter}
-                onChange={(event) =>
-                  setFilter(event.target.value as ViewFilter)
-                }
+              <button
+                type="button"
+                title="前往电子书"
+                aria-label="前往电子书"
+                onClick={onOpenShelf}
               >
-                <option value="all">全部状态</option>
-                <option value="inProgress">未完成 ({inProgressCount})</option>
-                <option value="overdue">逾期</option>
-                <option value="today">今日到期</option>
-                <option value="upcoming">三日内</option>
-                <option value="submitted">已交卷</option>
-              </select>
-              <small>{visible.length} 份</small>
-              {selected && (
-                <button
-                  type="button"
-                  aria-expanded={detailsOpen}
-                  onClick={() => setDetailsOpen(!detailsOpen)}
-                >
-                  详情
-                </button>
-              )}
-            </div>
-            {viewMode === 'graph' && visible.length ? (
-              <WorkspaceVisual id="exams">
-                <ExamGraphView
-                  mode={bookFilter ? 'book' : 'library'}
-                  bookKey={graphBookKey}
-                  bookTitle={graphBookTitle}
-                  coverDataUrl={graphCover}
-                  items={visible}
-                  selectedId={selected?.exam.id ?? null}
-                  externalQuery={query}
-                  onSelectExam={select}
-                  onOpenExam={open}
-                  onOpenBook={
-                    graphBook ? () => onOpenBook(graphBook) : undefined
-                  }
-                  onSelectBookFilter={onBookFilterChange}
+                <ToolIcon path="M12 6v15M3 4q5-1 9 2 4-3 9-2v15q-5-1-9 2-4-3-9-2z" />
+                <span>前往电子书</span>
+              </button>
+            </header>
+            {error && (
+              <p role="alert" className="exam-center-error">
+                读取试卷失败 · {error}
+                <button onClick={() => void refresh()}>重试</button>
+              </p>
+            )}
+            {loading && !exams.length ? (
+              <p className="exam-center-empty">正在加载试卷…</p>
+            ) : viewMode === 'activity' ? (
+              <div ref={listing} className="exam-history-scroll">
+                <ExamActivity
+                  entries={entries}
+                  now={now}
+                  selection={activity}
+                  onChange={setActivity}
+                  onOpen={open}
                 />
-              </WorkspaceVisual>
-            ) : !visible.length ? (
-              <div className="exam-center-empty">
-                <h2>{exams.length ? '没有匹配的试卷' : '还没有试卷'}</h2>
-                <p>在电子书里选定章节后可以生成试卷。交卷后会排下一次复习。</p>
-                <button type="button" onClick={onOpenShelf}>
-                  前往电子书阅读器
-                </button>
+              </div>
+            ) : viewMode === 'today' ? (
+              <div ref={listing} className="exam-today-scroll">
+                <ExamToday
+                  entries={visible}
+                  recentId={recentId}
+                  onOpen={open}
+                  onBrowse={() => {
+                    setFilter('all');
+                    setQuery('');
+                    setViewMode('list');
+                  }}
+                  onShelf={onOpenShelf}
+                />
               </div>
             ) : (
-              <div className="exam-center-list-surface">
-                <div ref={listScrollRef} className="exam-center-list-scroll">
-                  <div className="exam-center-table" role="table">
-                    <div className="exam-center-table-head" role="row">
-                      <span>范围</span>
-                      <span>书</span>
-                      <span>题量</span>
-                      <span>轮次</span>
-                      <span>到期</span>
-                      <span>操作</span>
-                    </div>
-                    {visible.map(({ exam, schedule }) => (
+              <div className="exam-center-body">
+                <section className="exam-center-list" aria-label="试卷列表">
+                  <div className="exam-browse-bar">
+                    {filteredBook && (
+                      <>
+                        <button
+                          type="button"
+                          title="清除书籍筛选"
+                          className="exam-filter-chip"
+                          onClick={() => onBookFilterChange('')}
+                        >
+                          {filteredBook.title} ×
+                        </button>
+                        {filteredBook.book && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setGeneration({
+                                book: filteredBook.book!,
+                                key: filteredBook.key,
+                              })
+                            }
+                          >
+                            生成试卷
+                          </button>
+                        )}
+                      </>
+                    )}
+                    <input
+                      type="search"
+                      aria-label="搜索试卷"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      placeholder="搜索章节或书籍…"
+                    />
+                    <select
+                      aria-label="筛选试卷"
+                      value={filter}
+                      onChange={(event) =>
+                        setFilter(event.target.value as ViewFilter)
+                      }
+                    >
+                      <option value="all">全部状态</option>
+                      <option value="inProgress">
+                        未完成 ({inProgressCount})
+                      </option>
+                      <option value="overdue">逾期</option>
+                      <option value="today">今日到期</option>
+                      <option value="upcoming">三日内</option>
+                      <option value="submitted">已交卷</option>
+                    </select>
+                    <small>{visible.length} 份</small>
+                    {selected && (
                       <button
                         type="button"
-                        key={exam.id}
-                        role="row"
-                        className={`exam-center-row ${selected?.exam.id === exam.id ? 'is-selected' : ''}`}
-                        onClick={() => select(exam.id)}
-                        onDoubleClick={() => open(exam)}
-                        aria-pressed={selected?.exam.id === exam.id}
+                        aria-expanded={detailsOpen}
+                        onClick={() => setDetailsOpen(!detailsOpen)}
                       >
-                        <span className="exam-row-title">
-                          {exam.sourceSectionLabel || exam.bookTitle}
-                        </span>
-                        <span>{exam.bookTitle}</span>
-                        <span>
-                          {exam.status === 'inProgress' &&
-                          exam.answeredCount !== undefined
-                            ? `${exam.answeredCount} / `
-                            : ''}
-                          {exam.questionCount}
-                        </span>
-                        <span>
-                          {schedule.completedRounds > 0
-                            ? `${schedule.completedRounds} 轮`
-                            : '未交'}
-                        </span>
-                        <span
-                          className={
-                            schedule.urgency === 'overdue' ? 'is-overdue' : ''
-                          }
-                        >
-                          {schedule.dueAt ? urgencyLabel(schedule) : '未交卷'}
-                        </span>
-                        <span
-                          className="exam-row-action-link"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            open(exam);
-                          }}
-                        >
-                          {exam.status === 'submitted'
-                            ? '复盘'
-                            : exam.answeredCount === 0
-                              ? '开始'
-                              : '继续'}
-                        </span>
+                        详情
                       </button>
-                    ))}
+                    )}
                   </div>
-                </div>
-                <ExamScrollMinimap
-                  scrollRef={listScrollRef}
-                  label="试卷列表缩略导航"
-                />
-              </div>
-            )}
-          </section>
-
-          <aside className="exam-center-detail" aria-label="试卷详情">
-            <button
-              className="exam-hide-detail"
-              onClick={() => setDetailsOpen(false)}
-            >
-              关闭详情 ×
-            </button>
-            {selected ? (
-              <>
-                <div className="exam-center-detail-heading">
-                  <span className="exam-detail-kicker">本卷</span>
-                  <span
-                    className={`exam-center-urgency-badge${selected.schedule.urgency === 'overdue' ? ' is-overdue' : ''}`}
-                  >
-                    {urgencyLabel(selected.schedule)}
-                  </span>
-                </div>
-                <h2 className="exam-detail-title">
-                  {selected.exam.sourceSectionLabel || selected.exam.bookTitle}
-                </h2>
-                <p className="exam-center-detail-book">
-                  《{selected.exam.bookTitle}》
-                </p>
-
-                <div className="exam-stat-grid">
-                  <div className="exam-stat-cell">
-                    <span>题量</span>
-                    <strong>
-                      {selected.exam.questionCount} <small>题</small>
-                    </strong>
-                  </div>
-                  <div className="exam-stat-cell">
-                    <span>自评掌握率</span>
-                    <strong>{masteryRate([selected.exam])}</strong>
-                  </div>
-                  <div className="exam-stat-cell">
-                    <span>间隔</span>
-                    <strong>
-                      {selected.schedule.intervalDays
-                        ? `${selected.schedule.intervalDays}`
-                        : '—'}{' '}
-                      <small>天</small>
-                    </strong>
-                  </div>
-                  <div className="exam-stat-cell">
-                    <span>到期</span>
-                    <strong>
-                      {selected.schedule.dueAt
-                        ? formatDay(selected.schedule.dueAt).slice(5)
-                        : '—'}
-                    </strong>
-                  </div>
-                </div>
-
-                <div className="exam-center-detail-actions">
-                  <button
-                    type="button"
-                    className="is-primary exam-btn-primary"
-                    onClick={() => open(selected.exam)}
-                  >
-                    <span>
-                      {selected.exam.status === 'inProgress'
-                        ? '继续作答'
-                        : '查看复盘'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="exam-btn-secondary"
-                    disabled={!selectedBook}
-                    onClick={() => selectedBook && onOpenBook(selectedBook)}
-                  >
-                    <span>对照原文</span>
-                  </button>
-                </div>
-
-                <dl className="exam-detail-props-list">
-                  <div>
-                    <dt>上次交卷时间</dt>
-                    <dd>{formatDay(selected.exam.lastCompletedAt ?? null)}</dd>
-                  </div>
-                  <div>
-                    <dt>计划复习日期</dt>
-                    <dd>{formatDay(selected.schedule.dueAt)}</dd>
-                  </div>
-                  <div>
-                    <dt>当前距到期</dt>
-                    <dd>
-                      {selected.schedule.daysUntil !== null
-                        ? selected.schedule.daysUntil < 0
-                          ? `逾期 ${Math.abs(selected.schedule.daysUntil)} 天`
-                          : selected.schedule.daysUntil === 0
-                            ? '今日到期'
-                            : `还剩 ${selected.schedule.daysUntil} 天`
-                        : '—'}
-                    </dd>
-                  </div>
-                  {selected.exam.difficulty && (
-                    <div>
-                      <dt>难度</dt>
-                      <dd>{difficultyLabel(selected.exam.difficulty)}</dd>
+                  {viewMode === 'graph' && visible.length ? (
+                    <WorkspaceVisual id="exams">
+                      <ExamGraphView
+                        mode={bookFilter ? 'book' : 'library'}
+                        bookKey={graphBookKey}
+                        bookTitle={graphBookTitle}
+                        coverDataUrl={graphCover}
+                        items={visible}
+                        selectedId={selected?.exam.id ?? null}
+                        externalQuery={query}
+                        onSelectExam={select}
+                        onOpenExam={open}
+                        onOpenBook={
+                          graphBook ? () => onOpenBook(graphBook) : undefined
+                        }
+                        onSelectBookFilter={onBookFilterChange}
+                      />
+                    </WorkspaceVisual>
+                  ) : !visible.length ? (
+                    <div className="exam-center-empty">
+                      <h2>{exams.length ? '没有匹配的试卷' : '还没有试卷'}</h2>
+                      <p>从左侧书库添加书籍，选择章节或页码即可生成试卷。</p>
+                      <button type="button" onClick={onOpenShelf}>
+                        前往电子书阅读器
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="exam-center-list-surface">
+                      <div
+                        ref={listScrollRef}
+                        className="exam-center-list-scroll"
+                      >
+                        <div className="exam-center-table" role="table">
+                          <div className="exam-center-table-head" role="row">
+                            <span>范围</span>
+                            <span>书</span>
+                            <span>题量</span>
+                            <span>轮次</span>
+                            <span>到期</span>
+                            <span>操作</span>
+                          </div>
+                          {visible.map(({ exam, schedule }) => (
+                            <button
+                              type="button"
+                              key={exam.id}
+                              role="row"
+                              className={`exam-center-row ${selected?.exam.id === exam.id ? 'is-selected' : ''}`}
+                              onClick={() => select(exam.id)}
+                              onDoubleClick={() => open(exam)}
+                              aria-pressed={selected?.exam.id === exam.id}
+                            >
+                              <span className="exam-row-title">
+                                {exam.sourceSectionLabel || exam.bookTitle}
+                              </span>
+                              <span>{exam.bookTitle}</span>
+                              <span>
+                                {exam.status === 'inProgress' &&
+                                exam.answeredCount !== undefined
+                                  ? `${exam.answeredCount} / `
+                                  : ''}
+                                {exam.questionCount}
+                              </span>
+                              <span>
+                                {schedule.completedRounds > 0
+                                  ? `${schedule.completedRounds} 轮`
+                                  : '未交'}
+                              </span>
+                              <span
+                                className={
+                                  schedule.urgency === 'overdue'
+                                    ? 'is-overdue'
+                                    : ''
+                                }
+                              >
+                                {schedule.dueAt
+                                  ? urgencyLabel(schedule)
+                                  : '未交卷'}
+                              </span>
+                              <span
+                                className="exam-row-action-link"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  open(exam);
+                                }}
+                              >
+                                {exam.status === 'submitted'
+                                  ? '复盘'
+                                  : exam.answeredCount === 0
+                                    ? '开始'
+                                    : '继续'}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <ExamScrollMinimap
+                        scrollRef={listScrollRef}
+                        label="试卷列表缩略导航"
+                      />
                     </div>
                   )}
-                </dl>
+                </section>
 
-                <button
-                  type="button"
-                  className="exam-curve-link"
-                  onClick={() => {
-                    setActivity({ examId: selected.exam.id });
-                    setViewMode('activity');
-                    setDetailsOpen(false);
-                  }}
-                >
-                  查看刷题记录与复习曲线 <span aria-hidden="true">→</span>
-                </button>
-              </>
-            ) : (
-              <div className="exam-center-empty">
-                <p>选择一份试卷，查看题量、间隔和到期。</p>
+                <aside className="exam-center-detail" aria-label="试卷详情">
+                  <button
+                    className="exam-hide-detail"
+                    onClick={() => setDetailsOpen(false)}
+                  >
+                    关闭详情 ×
+                  </button>
+                  {selected ? (
+                    <>
+                      <div className="exam-center-detail-heading">
+                        <span className="exam-detail-kicker">本卷</span>
+                        <span
+                          className={`exam-center-urgency-badge${selected.schedule.urgency === 'overdue' ? ' is-overdue' : ''}`}
+                        >
+                          {urgencyLabel(selected.schedule)}
+                        </span>
+                      </div>
+                      <h2 className="exam-detail-title">
+                        {selected.exam.sourceSectionLabel ||
+                          selected.exam.bookTitle}
+                      </h2>
+                      <p className="exam-center-detail-book">
+                        《{selected.exam.bookTitle}》
+                      </p>
+
+                      <div className="exam-stat-grid">
+                        <div className="exam-stat-cell">
+                          <span>题量</span>
+                          <strong>
+                            {selected.exam.questionCount} <small>题</small>
+                          </strong>
+                        </div>
+                        <div className="exam-stat-cell">
+                          <span>自评掌握率</span>
+                          <strong>{masteryRate([selected.exam])}</strong>
+                        </div>
+                        <div className="exam-stat-cell">
+                          <span>间隔</span>
+                          <strong>
+                            {selected.schedule.intervalDays
+                              ? `${selected.schedule.intervalDays}`
+                              : '—'}{' '}
+                            <small>天</small>
+                          </strong>
+                        </div>
+                        <div className="exam-stat-cell">
+                          <span>到期</span>
+                          <strong>
+                            {selected.schedule.dueAt
+                              ? formatDay(selected.schedule.dueAt).slice(5)
+                              : '—'}
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="exam-center-detail-actions">
+                        <button
+                          type="button"
+                          className="is-primary exam-btn-primary"
+                          onClick={() => open(selected.exam)}
+                        >
+                          <span>
+                            {selected.exam.status === 'inProgress'
+                              ? '继续作答'
+                              : '查看复盘'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="exam-btn-secondary"
+                          disabled={!selectedBook}
+                          onClick={() =>
+                            selectedBook &&
+                            onOpenBook(
+                              selectedBook,
+                              selected?.exam.sourceSectionHref,
+                            )
+                          }
+                        >
+                          <span>对照原文</span>
+                        </button>
+                      </div>
+
+                      <dl className="exam-detail-props-list">
+                        <div>
+                          <dt>上次交卷时间</dt>
+                          <dd>
+                            {formatDay(selected.exam.lastCompletedAt ?? null)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>计划复习日期</dt>
+                          <dd>{formatDay(selected.schedule.dueAt)}</dd>
+                        </div>
+                        <div>
+                          <dt>当前距到期</dt>
+                          <dd>
+                            {selected.schedule.daysUntil !== null
+                              ? selected.schedule.daysUntil < 0
+                                ? `逾期 ${Math.abs(selected.schedule.daysUntil)} 天`
+                                : selected.schedule.daysUntil === 0
+                                  ? '今日到期'
+                                  : `还剩 ${selected.schedule.daysUntil} 天`
+                              : '—'}
+                          </dd>
+                        </div>
+                        {selected.exam.difficulty && (
+                          <div>
+                            <dt>难度</dt>
+                            <dd>{difficultyLabel(selected.exam.difficulty)}</dd>
+                          </div>
+                        )}
+                      </dl>
+
+                      <button
+                        type="button"
+                        className="exam-curve-link"
+                        onClick={() => {
+                          setActivity({ examId: selected.exam.id });
+                          setViewMode('activity');
+                          setDetailsOpen(false);
+                        }}
+                      >
+                        查看刷题记录与复习曲线 <span aria-hidden="true">→</span>
+                      </button>
+                    </>
+                  ) : (
+                    <div className="exam-center-empty">
+                      <p>选择一份试卷，查看题量、间隔和到期。</p>
+                    </div>
+                  )}
+                </aside>
               </div>
             )}
-          </aside>
-        </div>
+          </main>
+        )}
+      </div>
+      {generation && (
+        <ExamGenerationDialog
+          book={generation.book}
+          bookKey={generation.key}
+          provider={provider}
+          close={() => setGeneration(null)}
+          onSaved={(exam) => {
+            setGeneration(null);
+            browse(exam.bookKey);
+            setSelectedId(exam.id);
+            setReveal({ key: exam.bookKey });
+            void refresh();
+          }}
+        />
       )}
-    </main>
+    </div>
   );
 }

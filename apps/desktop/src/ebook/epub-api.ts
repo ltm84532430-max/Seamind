@@ -8,6 +8,7 @@ import type {
   EpubExamQuestion,
   EpubExamSelfReview,
   EpubExamSummary,
+  ExamCodeLanguage,
 } from '../exams/epub-exams';
 import type { ExamBatch, ExamMix } from '../exams/epub-exam-generation';
 import type {
@@ -36,6 +37,14 @@ export interface EpubSummaryResult {
   notSummarizedChapterCount: number;
 }
 
+export interface ExamCodeRuntimeInfo {
+  language: ExamCodeLanguage;
+  label: string;
+  available: boolean;
+  executable: string;
+  detail: string;
+}
+
 export const epubApi = {
   importToc: (args: { path: string }) =>
     invoke<EpubOutline>('import_epub_toc', args),
@@ -54,6 +63,14 @@ export const epubApi = {
     responseFormat: string;
     userQuestion: string;
   }) => invoke<string>('analyze_epub_highlight', args),
+  detectExamCodeRuntimes: (args?: {
+    preferredPythonPath?: string | null;
+    preferredRPath?: string | null;
+  }) =>
+    invoke<ExamCodeRuntimeInfo[]>('exam_detect_code_runtimes', {
+      preferredPythonPath: args?.preferredPythonPath ?? null,
+      preferredRPath: args?.preferredRPath ?? null,
+    }),
   generateExamBatch: (args: {
     bookTitle: string;
     scopeLabel: string;
@@ -63,7 +80,14 @@ export const epubApi = {
     difficulty: EpubExamDifficulty;
     baseUrl: string;
     model: string;
-  }) => invoke<EpubExamQuestion[]>('generate_epub_exam_batch', args),
+    codeLanguage?: ExamCodeLanguage;
+    runtimePath?: string | null;
+  }) =>
+    invoke<EpubExamQuestion[]>('generate_epub_exam_batch', {
+      ...args,
+      codeLanguage: args.codeLanguage ?? null,
+      runtimePath: args.runtimePath ?? null,
+    }),
   saveExam: (args: { exam: EpubExam }) => invoke<void>('save_epub_exam', args),
   listExams: (args: { bookKey: string | null }) =>
     invoke<EpubExamSummary[]>('list_epub_exams', args),
@@ -81,7 +105,12 @@ export const epubApi = {
     examId: string;
     questionId: string;
     source: string;
-  }) => invoke<ExamCodeResult>('run_epub_exam_code', args),
+    runtimePath?: string | null;
+  }) =>
+    invoke<ExamCodeResult>('run_epub_exam_code', {
+      ...args,
+      runtimePath: args.runtimePath ?? null,
+    }),
   gradeSubjective: (args: {
     bookKey: string;
     examId: string;

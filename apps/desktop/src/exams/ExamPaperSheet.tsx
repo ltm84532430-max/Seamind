@@ -5,6 +5,7 @@ import type {
   EpubExamGrade,
   EpubExamQuestionType,
   EpubExamSelfReview,
+  ExamCodeLanguage,
 } from './epub-exams';
 import { composeExamPaper, type ExamPaper } from './exam-paper';
 import EpubExamQuestion, { type ExamCodeResult } from './EpubExamQuestion';
@@ -36,6 +37,11 @@ interface Props {
   onAnswer: (id: string, value: EpubExamAnswer) => void;
   onReview: (id: string, value: EpubExamSelfReview) => void;
   onRunCode: (id: string) => void;
+  onOpenInCodeLab?: (
+    language: ExamCodeLanguage,
+    source: string,
+    title: string,
+  ) => void;
   onOverride: (id: string, earned: number) => void;
   focusId?: string;
   onFocus?: (id: string) => void;
@@ -44,6 +50,7 @@ interface Props {
   scrollLockNonce?: number;
   filter?: PaperFilterMode;
   onFilter?: (mode: PaperFilterMode) => void;
+  onOpenSource?: (href: string) => void;
   onZoomQuestion?: (id: string) => void;
 }
 
@@ -61,14 +68,16 @@ export function ExamPaperSheet({
   onAnswer,
   onReview,
   onRunCode,
+  onOpenInCodeLab,
   onOverride,
   focusId,
   onFocus,
-  wideWidth = false,
+  wideWidth = true,
   whiteSurface = false,
   scrollLockNonce = 0,
   filter,
   onFilter,
+  onOpenSource,
   onZoomQuestion,
 }: Props) {
   const [localFilter, setLocalFilter] = useState<PaperFilterMode>('all');
@@ -427,6 +436,7 @@ export function ExamPaperSheet({
                               index={item.number - 1}
                               sectionNumber={item.number}
                               onZoomQuestion={onZoomQuestion}
+                              onOpenSource={onOpenSource}
                               showItemPoints={item.showPoints}
                               choiceLayout={item.choiceLayout}
                               choiceKeys={item.choiceKeys}
@@ -452,6 +462,7 @@ export function ExamPaperSheet({
                                 onReview(item.question.id, value)
                               }
                               onRunCode={() => onRunCode(item.question.id)}
+                              onOpenInCodeLab={onOpenInCodeLab}
                               onOverride={(earned) =>
                                 onOverride(item.question.id, earned)
                               }

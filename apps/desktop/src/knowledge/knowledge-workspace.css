@@ -167,8 +167,8 @@
 .knowledge-fab-container {
   position: absolute;
   left: 10px;
-  right: 12px;
-  bottom: 12px;
+  right: 10px;
+  bottom: 10px;
   z-index: 45;
   display: flex;
   flex-direction: column;
@@ -189,62 +189,34 @@
 .knowledge-fab-scope-pill {
   pointer-events: auto;
   display: inline-flex;
-  max-width: calc(100% - 42px);
-  height: 24px;
+  max-width: calc(100% - 36px);
+  height: 30px;
   padding: 0 9px;
   align-items: center;
-  gap: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.76);
-  border-radius: 9999px !important;
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.84) 0%,
-    color-mix(in srgb, var(--kb-accent) 10%, rgba(255, 255, 255, 0.62)) 100%
-  );
-  backdrop-filter: blur(14px) saturate(180%);
-  -webkit-backdrop-filter: blur(14px) saturate(180%);
-  color: var(--kb-ink);
-  font-size: 10.5px;
+  gap: 6px;
+  border: 1px solid var(--ui-border-default, var(--kb-line));
+  background: var(--ui-surface-elevated, var(--kb-surface));
+  color: var(--ui-ink-primary, var(--kb-ink));
+  font-size: 11px;
   font-weight: 500;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.88),
-    0 0 0 0.5px color-mix(in srgb, var(--kb-accent) 28%, rgba(15, 23, 30, 0.12)),
-    0 4px 12px rgba(15, 23, 30, 0.1);
+  box-shadow: var(--ui-shadow-sm, 0 2px 6px rgba(15, 23, 30, 0.08));
   cursor: pointer;
   transition:
     border-color 0.14s ease,
-    background 0.14s ease,
-    box-shadow 0.14s ease,
-    transform 0.14s ease;
-}
-
-.app-shell[data-theme='dark'] .knowledge-fab-scope-pill,
-.app-shell[data-theme-base='dark'] .knowledge-fab-scope-pill {
-  border-color: rgba(255, 255, 255, 0.16);
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.14) 0%,
-    color-mix(in srgb, var(--kb-surface) 60%, transparent) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 0 0 0.5px color-mix(in srgb, var(--kb-accent) 32%, transparent),
-    0 6px 16px rgba(0, 0, 0, 0.36);
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .knowledge-fab-scope-pill:hover {
-  border-color: color-mix(
-    in srgb,
-    var(--kb-accent) 52%,
-    rgba(255, 255, 255, 0.85)
-  );
-  transform: translateY(-1px);
+  border-color: var(--ui-border-strong, var(--kb-line));
+  background: var(--ui-surface-card, var(--kb-surface));
 }
 
 .knowledge-fab-scope-pill .kb-svg-icon {
-  width: 11.5px;
-  height: 11.5px;
-  color: var(--kb-accent);
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--ui-accent-ink, var(--kb-accent));
 }
 
 .knowledge-fab-scope-pill span {
@@ -256,183 +228,65 @@
 
 .knowledge-fab-scope-pill i {
   font-style: normal;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1;
-  color: var(--kb-muted);
+  color: var(--ui-ink-muted, var(--kb-muted));
   margin-left: 1px;
+  transition: color 0.12s ease;
+}
+
+.knowledge-fab-scope-pill:hover i {
+  color: var(--ui-ink-primary, var(--kb-ink));
 }
 
 .app-shell .knowledge-fab-btn,
 .knowledge-fab-btn {
   position: relative;
-  overflow: hidden;
   pointer-events: auto;
   display: inline-flex;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
   padding: 0;
   align-items: center;
   justify-content: center;
-  border: 1px solid rgba(255, 255, 255, 0.84);
-  border-radius: 9999px !important;
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.84) 0%,
-    color-mix(in srgb, var(--kb-accent) 16%, rgba(255, 255, 255, 0.56)) 56%,
-    color-mix(in srgb, var(--kb-accent) 26%, rgba(255, 255, 255, 0.46)) 100%
-  );
-  backdrop-filter: blur(16px) saturate(190%);
-  -webkit-backdrop-filter: blur(16px) saturate(190%);
-  color: var(--kb-accent);
-  box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.94),
-    inset 0 -1.5px 3px
-      color-mix(in srgb, var(--kb-accent) 20%, rgba(15, 23, 30, 0.08)),
-    0 0 0 0.5px color-mix(in srgb, var(--kb-accent) 32%, rgba(15, 23, 30, 0.14)),
-    0 6px 18px -2px
-      color-mix(in srgb, var(--kb-accent) 24%, rgba(15, 23, 30, 0.14)),
-    0 2px 5px rgba(15, 23, 30, 0.08);
+  border: 1px solid var(--ui-accent-solid, var(--kb-accent));
+  background: var(--ui-accent-solid, var(--kb-accent));
+  color: var(--ui-accent-solid-on, #ffffff);
+  box-shadow: var(--ui-shadow-sm, 0 2px 6px rgba(15, 23, 30, 0.12));
   cursor: pointer;
   transition:
-    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    background 0.16s ease,
-    border-color 0.16s ease,
-    box-shadow 0.18s ease,
-    color 0.15s ease;
-}
-
-.app-shell .knowledge-fab-btn::before,
-.knowledge-fab-btn::before {
-  content: '';
-  position: absolute;
-  top: 1px;
-  left: 3px;
-  right: 3px;
-  height: 46%;
-  border-radius: 9999px !important;
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.78) 0%,
-    rgba(255, 255, 255, 0.04) 100%
-  );
-  pointer-events: none;
-}
-
-.app-shell[data-theme='dark'] .knowledge-fab-btn,
-.app-shell[data-theme-base='dark'] .knowledge-fab-btn {
-  border-color: color-mix(
-    in srgb,
-    var(--kb-accent) 34%,
-    rgba(255, 255, 255, 0.24)
-  );
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.22) 0%,
-    color-mix(in srgb, var(--kb-accent) 22%, rgba(26, 33, 42, 0.52)) 55%,
-    rgba(12, 16, 22, 0.64) 100%
-  );
-  color: var(--kb-accent);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.34),
-    inset 0 -1.5px 3px rgba(0, 0, 0, 0.35),
-    0 0 0 0.5px color-mix(in srgb, var(--kb-accent) 32%, transparent),
-    0 8px 22px rgba(0, 0, 0, 0.46),
-    0 0 14px color-mix(in srgb, var(--kb-accent) 20%, transparent);
-}
-
-.app-shell[data-theme='dark'] .knowledge-fab-btn::before,
-.app-shell[data-theme-base='dark'] .knowledge-fab-btn::before {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.32) 0%,
-    rgba(255, 255, 255, 0.02) 100%
-  );
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .knowledge-fab-btn:hover:not(:disabled) {
-  transform: translateY(-1px) scale(1.06);
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.92) 0%,
-    color-mix(in srgb, var(--kb-accent) 24%, rgba(255, 255, 255, 0.66)) 56%,
-    color-mix(in srgb, var(--kb-accent) 34%, rgba(255, 255, 255, 0.54)) 100%
-  );
-  box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
-    inset 0 -1.5px 3px
-      color-mix(in srgb, var(--kb-accent) 24%, rgba(15, 23, 30, 0.08)),
-    0 0 0 0.5px color-mix(in srgb, var(--kb-accent) 48%, rgba(15, 23, 30, 0.16)),
-    0 8px 22px -2px
-      color-mix(in srgb, var(--kb-accent) 32%, rgba(15, 23, 30, 0.18)),
-    0 2px 6px rgba(15, 23, 30, 0.1);
-}
-
-.app-shell[data-theme='dark'] .knowledge-fab-btn:hover:not(:disabled),
-.app-shell[data-theme-base='dark'] .knowledge-fab-btn:hover:not(:disabled) {
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.28) 0%,
-    color-mix(in srgb, var(--kb-accent) 32%, rgba(30, 38, 48, 0.58)) 55%,
-    rgba(16, 22, 30, 0.68) 100%
-  );
-  box-shadow:
-    inset 0 1px 1.5px rgba(255, 255, 255, 0.42),
-    inset 0 -1.5px 3px rgba(0, 0, 0, 0.36),
-    0 0 0 0.5px color-mix(in srgb, var(--kb-accent) 52%, transparent),
-    0 10px 26px rgba(0, 0, 0, 0.52),
-    0 0 18px color-mix(in srgb, var(--kb-accent) 28%, transparent);
+  background: var(--ui-accent-solid-hover, var(--kb-accent));
+  border-color: var(--ui-accent-solid-hover, var(--kb-accent));
 }
 
 .knowledge-fab-btn:active:not(:disabled) {
-  transform: scale(0.95);
+  background: var(--ui-accent-solid-active, var(--kb-accent));
 }
 
 .app-shell .knowledge-fab-btn.is-open,
 .knowledge-fab-btn.is-open {
-  border-color: rgba(255, 255, 255, 0.84);
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.88) 0%,
-    rgba(244, 246, 249, 0.64) 100%
-  );
-  color: var(--kb-ink);
-  box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.94),
-    inset 0 -1px 2px rgba(15, 23, 30, 0.08),
-    0 0 0 0.5px color-mix(in srgb, var(--kb-ink) 16%, transparent),
-    0 6px 16px rgba(15, 23, 30, 0.14);
-}
-
-.app-shell[data-theme='dark'] .knowledge-fab-btn.is-open,
-.app-shell[data-theme-base='dark'] .knowledge-fab-btn.is-open {
-  border-color: rgba(255, 255, 255, 0.22);
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.18) 0%,
-    rgba(24, 30, 38, 0.66) 100%
-  );
-  color: var(--kb-ink);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.28),
-    0 0 0 0.5px rgba(255, 255, 255, 0.14),
-    0 8px 20px rgba(0, 0, 0, 0.48);
+  border-color: var(--ui-border-strong, var(--kb-line));
+  background: var(--ui-surface-elevated, var(--kb-surface));
+  color: var(--ui-ink-primary, var(--kb-ink));
 }
 
 .knowledge-fab-btn.is-open:hover:not(:disabled) {
-  color: var(--kb-accent);
-  box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.95),
-    0 0 0 0.5px color-mix(in srgb, var(--kb-accent) 44%, transparent),
-    0 7px 18px color-mix(in srgb, var(--kb-accent) 18%, rgba(15, 23, 30, 0.14));
+  border-color: var(--ui-accent-primary, var(--kb-accent));
+  background: var(--ui-surface-card, var(--kb-surface));
+  color: var(--ui-accent-ink, var(--kb-accent));
 }
 
 .knowledge-fab-btn .kb-svg-icon {
-  position: relative;
-  z-index: 1;
-  width: 14.5px;
-  height: 14.5px;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  width: 14px;
+  height: 14px;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .knowledge-fab-btn.is-open .kb-svg-icon {
@@ -442,49 +296,27 @@
 @keyframes kb-fab-pop-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.96);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 .app-shell .knowledge-fab-popover,
 .knowledge-fab-popover {
   pointer-events: auto;
-  width: min(224px, 100%);
-  margin-bottom: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.74);
-  border-radius: 14px !important;
-  background: color-mix(
-    in srgb,
-    var(--kb-surface) 84%,
-    rgba(255, 255, 255, 0.42)
-  );
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.86),
-    0 0 0 0.5px color-mix(in srgb, var(--kb-ink) 10%, var(--kb-line)),
-    0 14px 36px -4px rgba(15, 23, 30, 0.15),
-    0 2px 8px rgba(15, 23, 30, 0.06);
+  width: min(228px, 100%);
+  margin-bottom: 6px;
+  border: 1px solid var(--ui-border-default, var(--kb-line));
+  background: var(--ui-surface-elevated, var(--kb-surface));
+  box-shadow: var(--ui-shadow-md, 0 8px 24px rgba(15, 23, 30, 0.16));
   display: flex;
   flex-direction: column;
   overflow: hidden;
   transform-origin: bottom right;
-  animation: kb-fab-pop-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.app-shell[data-theme='dark'] .knowledge-fab-popover,
-.app-shell[data-theme-base='dark'] .knowledge-fab-popover {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: color-mix(in srgb, var(--kb-surface) 78%, transparent);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 0 0 0.5px rgba(0, 0, 0, 0.35),
-    0 18px 40px rgba(0, 0, 0, 0.54),
-    0 2px 8px rgba(0, 0, 0, 0.32);
+  animation: kb-fab-pop-in 0.14s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .knowledge-fab-context-bar {
@@ -493,9 +325,9 @@
   justify-content: space-between;
   gap: 6px;
   padding: 6px 10px;
-  border-bottom: 1px solid color-mix(in srgb, var(--kb-line) 80%, transparent);
-  background: color-mix(in srgb, var(--kb-surface-subtle) 75%, transparent);
-  color: var(--kb-muted);
+  border-bottom: 1px solid var(--ui-border-subtle, var(--kb-line));
+  background: var(--ui-surface-subtle, var(--kb-surface-subtle));
+  color: var(--ui-ink-muted, var(--kb-muted));
   font-size: 10.5px;
 }
 
@@ -512,15 +344,13 @@
   width: 6px;
   height: 6px;
   flex: 0 0 6px;
-  border-radius: 9999px !important;
-  background: var(--kb-muted);
-  opacity: 0.55;
+  background: var(--ui-ink-muted, var(--kb-muted));
+  opacity: 0.5;
 }
 
 .knowledge-fab-context-dot.is-scoped {
-  background: var(--kb-accent);
+  background: var(--ui-accent-primary, var(--kb-accent));
   opacity: 1;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--kb-accent) 20%, transparent);
 }
 
 .knowledge-fab-context-label {
@@ -532,19 +362,18 @@
 }
 
 .knowledge-fab-context-label strong {
-  color: var(--kb-ink);
+  color: var(--ui-ink-primary, var(--kb-ink));
   font-weight: 600;
 }
 
 .app-shell .knowledge-fab-clear-sel,
 .knowledge-fab-clear-sel {
   flex: 0 0 auto;
-  height: 18px;
-  padding: 0 7px;
-  border: 1px solid var(--kb-line);
-  border-radius: 9999px !important;
-  background: var(--kb-surface);
-  color: var(--kb-muted);
+  height: 19px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border-default, var(--kb-line));
+  background: var(--ui-surface-card, var(--kb-surface));
+  color: var(--ui-ink-muted, var(--kb-muted));
   font-size: 10px;
   font-weight: 500;
   cursor: pointer;
@@ -555,15 +384,15 @@
 }
 
 .knowledge-fab-clear-sel:hover {
-  color: var(--kb-accent);
-  border-color: color-mix(in srgb, var(--kb-accent) 55%, var(--kb-line));
-  background: var(--kb-active);
+  color: var(--ui-accent-ink, var(--kb-accent));
+  border-color: var(--ui-accent-primary, var(--kb-accent));
+  background: var(--ui-accent-soft, var(--kb-active));
 }
 
 .knowledge-fab-actions-list {
   display: flex;
   flex-direction: column;
-  padding: 5px;
+  padding: 4px;
   gap: 2px;
 }
 
@@ -575,19 +404,18 @@
   gap: 8px;
   padding: 6px 8px;
   border: 1px solid transparent;
-  border-radius: 10px !important;
   background: transparent;
-  color: var(--kb-ink);
+  color: var(--ui-ink-primary, var(--kb-ink));
   text-align: left;
   cursor: pointer;
   transition:
-    background-color 0.13s ease,
-    border-color 0.13s ease;
+    background-color 0.12s ease,
+    border-color 0.12s ease;
 }
 
 .knowledge-fab-action-item:hover {
-  background: var(--kb-hover);
-  border-color: color-mix(in srgb, var(--kb-line) 65%, transparent);
+  background: var(--ui-surface-hover, var(--kb-hover));
+  border-color: var(--ui-border-subtle, var(--kb-line));
 }
 
 .app-shell .knowledge-fab-action-icon,
@@ -598,14 +426,13 @@
   flex: 0 0 24px;
   align-items: center;
   justify-content: center;
-  border-radius: 9999px !important;
-  border: 1px solid color-mix(in srgb, var(--kb-accent) 22%, transparent);
-  background: var(--kb-active);
-  color: var(--kb-accent);
+  border: 1px solid var(--ui-border-subtle, var(--kb-line));
+  background: var(--ui-accent-soft, var(--kb-active));
+  color: var(--ui-accent-ink, var(--kb-accent));
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .knowledge-fab-action-icon .kb-svg-icon {
@@ -614,15 +441,15 @@
 }
 
 .knowledge-fab-action-icon.is-folder {
-  border-color: color-mix(in srgb, var(--kb-ink) 12%, var(--kb-line));
-  background: var(--kb-surface-subtle);
-  color: var(--kb-ink);
+  border-color: var(--ui-border-subtle, var(--kb-line));
+  background: var(--ui-surface-subtle, var(--kb-surface-subtle));
+  color: var(--ui-ink-secondary, var(--kb-ink));
 }
 
 .knowledge-fab-action-item:hover .knowledge-fab-action-icon.is-folder {
-  border-color: color-mix(in srgb, var(--kb-accent) 30%, transparent);
-  background: var(--kb-active);
-  color: var(--kb-accent);
+  border-color: var(--ui-accent-ring, var(--kb-line));
+  background: var(--ui-accent-soft, var(--kb-active));
+  color: var(--ui-accent-ink, var(--kb-accent));
 }
 
 .knowledge-fab-action-body {
@@ -635,14 +462,14 @@
 
 .knowledge-fab-action-body strong {
   font-size: 11.5px;
-  font-weight: 580;
+  font-weight: 600;
   line-height: 1.25;
-  color: var(--kb-ink);
+  color: var(--ui-ink-primary, var(--kb-ink));
 }
 
 .knowledge-fab-action-body span {
   font-size: 10px;
-  color: var(--kb-muted);
+  color: var(--ui-ink-muted, var(--kb-muted));
   line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -652,32 +479,28 @@
 .knowledge-fab-action-arrow {
   flex: 0 0 auto;
   font-size: 11px;
-  color: var(--kb-muted);
+  color: var(--ui-ink-muted, var(--kb-muted));
   opacity: 0;
   transform: translateX(-3px);
   transition:
-    opacity 0.13s ease,
-    transform 0.13s ease,
-    color 0.13s ease;
+    opacity 0.12s ease,
+    transform 0.12s ease,
+    color 0.12s ease;
 }
 
 .knowledge-fab-action-item:hover .knowledge-fab-action-arrow {
   opacity: 1;
   transform: translateX(0);
-  color: var(--kb-accent);
+  color: var(--ui-accent-ink, var(--kb-accent));
 }
 
 .knowledge-fab-template-drawer {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 6px 8px 8px;
-  border-top: 1px solid color-mix(in srgb, var(--kb-line) 80%, transparent);
-  background: color-mix(
-    in srgb,
-    var(--kb-surface-subtle) 58%,
-    var(--kb-surface)
-  );
+  padding: 7px 8px 8px;
+  border-top: 1px solid var(--ui-border-subtle, var(--kb-line));
+  background: var(--ui-surface-subtle, var(--kb-surface-subtle));
 }
 
 .knowledge-fab-template-head {
@@ -687,7 +510,7 @@
   gap: 6px;
   padding: 0 2px;
   font-size: 10px;
-  color: var(--kb-muted);
+  color: var(--ui-ink-muted, var(--kb-muted));
 }
 
 .knowledge-fab-template-head small {
@@ -696,7 +519,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font: 9.5px var(--mono);
-  color: var(--kb-muted);
+  color: var(--ui-ink-muted, var(--kb-muted));
 }
 
 .knowledge-fab-templates {
@@ -707,12 +530,11 @@
 
 .app-shell .knowledge-fab-template-chip,
 .knowledge-fab-template-chip {
-  height: 23px;
-  padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--kb-ink) 8%, var(--kb-line));
-  border-radius: 9999px !important;
-  background: var(--kb-surface);
-  color: var(--kb-ink);
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--ui-border-default, var(--kb-line));
+  background: var(--ui-surface-card, var(--kb-surface));
+  color: var(--ui-ink-primary, var(--kb-ink));
   font-size: 10.5px;
   font-weight: 500;
   text-align: center;
@@ -727,9 +549,9 @@
 }
 
 .knowledge-fab-template-chip:hover {
-  color: var(--kb-accent);
-  border-color: color-mix(in srgb, var(--kb-accent) 48%, var(--kb-line));
-  background: var(--kb-active);
+  color: var(--ui-accent-ink, var(--kb-accent));
+  border-color: var(--ui-accent-primary, var(--kb-accent));
+  background: var(--ui-accent-soft, var(--kb-active));
 }
 
 .knowledge-fab-folder-form {
@@ -744,7 +566,7 @@
   align-items: center;
   gap: 5px;
   font: 10.5px var(--mono);
-  color: var(--kb-accent);
+  color: var(--ui-accent-ink, var(--kb-accent));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -759,29 +581,27 @@
 .knowledge-fab-folder-input {
   width: 100%;
   height: 28px;
-  padding: 0 9px;
-  border: 1px solid var(--kb-line);
-  border-radius: 8px !important;
-  background: var(--kb-canvas);
-  color: var(--kb-ink);
+  padding: 0 8px;
+  border: 1px solid var(--ui-border-default, var(--kb-line));
+  background: var(--ui-surface-input, var(--kb-canvas));
+  color: var(--ui-ink-primary, var(--kb-ink));
   font-size: 11.5px;
   outline: none;
   box-sizing: border-box;
   transition:
-    border-color 0.13s ease,
-    box-shadow 0.13s ease;
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
 }
 
 .knowledge-fab-folder-input:focus {
-  border-color: var(--kb-accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--kb-accent) 16%, transparent);
+  border-color: var(--ui-accent-primary, var(--kb-accent));
+  box-shadow: 0 0 0 2px var(--ui-accent-ring, rgba(15, 118, 110, 0.2));
 }
 
 .app-shell .knowledge-fab-folder-form .kb-mini-btn,
 .knowledge-fab-folder-form .kb-mini-btn {
   height: 24px;
   padding: 0 10px;
-  border-radius: 9999px !important;
   font-size: 11px;
 }
 
@@ -791,14 +611,10 @@
   z-index: 9999;
   min-width: 184px;
   max-width: 228px;
-  padding: 5px;
-  border: 1px solid color-mix(in srgb, var(--kb-ink) 11%, var(--kb-line));
-  border-radius: 12px !important;
-  background: color-mix(in srgb, var(--kb-surface) 97%, transparent);
-  backdrop-filter: blur(12px);
-  box-shadow:
-    0 12px 28px -4px rgba(15, 23, 30, 0.2),
-    0 2px 6px rgba(15, 23, 30, 0.08);
+  padding: 4px;
+  border: 1px solid var(--ui-border-default, var(--kb-line));
+  background: var(--ui-surface-elevated, var(--kb-surface));
+  box-shadow: var(--ui-shadow-md, 0 8px 24px rgba(15, 23, 30, 0.18));
   display: flex;
   flex-direction: column;
   gap: 2px;

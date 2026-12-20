@@ -320,8 +320,8 @@
 }
 .epub-reader-annotation-heading {
   display: grid;
-  gap: 3px;
-  padding: 12px 14px 10px;
+  gap: 2px;
+  padding: 8px 10px;
   border-bottom: 1px solid #edf0f2;
   background: #fff;
 }
@@ -667,7 +667,7 @@
   min-height: 0;
   display: grid;
   flex: 1 1 auto;
-  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-columns: 236px minmax(0, 1fr);
 }
 .epub-reader > .epub-reader-layout {
   flex: 1 1 0;
@@ -869,6 +869,7 @@
   left: 0;
   height: 9px;
   border-bottom: 1px solid #dfe4e7;
+  cursor: pointer;
 }
 .epub-reader-footer-reveal:focus-visible {
   outline: 2px solid #c45d42;
@@ -1625,7 +1626,7 @@
 /* EPUB sidebar modeled after a quiet book navigator: compact header, tree, docked views. */
 .epub-reader-layout {
   position: relative;
-  grid-template-columns: 306px minmax(0, 1fr);
+  grid-template-columns: 236px minmax(0, 1fr);
 }
 .epub-reader-toc {
   background: #f2f2f2;
@@ -2080,8 +2081,8 @@
   .app-shell.is-terminal-right .epub-reader-toc {
     position: absolute;
     inset: 0 auto 0 0;
-    width: min(306px, calc(100% - 64px));
-    box-shadow: 6px 0 20px rgb(0 0 0 / 10%);
+    width: min(244px, calc(100% - 56px));
+    box-shadow: 4px 0 14px rgb(0 0 0 / 8%);
   }
 }
 @media (max-width: 860px) {
@@ -2091,7 +2092,7 @@
   .epub-reader-toc {
     position: absolute;
     inset: 0 auto 0 0;
-    width: min(306px, calc(100vw - 64px));
-    box-shadow: 6px 0 20px rgb(0 0 0 / 12%);
+    width: min(244px, calc(100vw - 56px));
+    box-shadow: 4px 0 14px rgb(0 0 0 / 10%);
   }
 }

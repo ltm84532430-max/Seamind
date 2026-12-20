@@ -18,6 +18,12 @@ import {
 } from './pdf-book-store';
 import PdfBookCover from './PdfBookCover';
 import type { EpubExamSummary } from '../exams/epub-exams';
+import {
+  examLinks,
+  linkedKey,
+  registerExamBook,
+  examBelongsHere,
+} from '../exams/exam-library';
 import { listEpubExams } from '../exams/epub-exams';
 import {
   clearEpubReaderData,
@@ -390,9 +396,6 @@ export default function EbookWorkspace({
     try {
       await onDeleteBook(deleteTarget);
       clearEpubReaderData(epubProgressKey(deleteTarget));
-      setExams((current) =>
-        current.filter((exam) => exam.bookKey !== deleteTarget.relativePath),
-      );
       setDeleteTarget(null);
       setDashboardRevision((value) => value + 1);
     } catch (error) {
@@ -480,12 +483,27 @@ export default function EbookWorkspace({
       planEditorMetadata?.currentChapterIndex === undefined &&
       (planEditorMetadata?.progress ?? 0) > 0);
 
+  const sourceLinks = useMemo(() => examLinks(rootPath), [rootPath, exams]);
+  const examKey = (book: EpubBookDocument) => {
+    const key = linkedKey(rootPath, book, sourceLinks);
+    if (key) return key;
+    if (sourceLinks.some((l) => l.key === book.relativePath)) return '';
+    const from = exams.find(
+      (exam) =>
+        exam.bookKey === book.relativePath && examBelongsHere(rootPath, exam),
+    );
+    return from &&
+      (!from.sourceFileFingerprint ||
+        from.sourceFileFingerprint === epubProgressKey(book))
+      ? from.bookKey
+      : '';
+  };
   const examCounts = new Map<string, number>();
   for (const exam of exams) {
     examCounts.set(exam.bookKey, (examCounts.get(exam.bookKey) ?? 0) + 1);
   }
   const linkedExamCount = deleteTarget
-    ? (examCounts.get(deleteTarget.relativePath) ?? 0)
+    ? (examCounts.get(examKey(deleteTarget)) ?? 0)
     : 0;
 
   return (
@@ -800,7 +818,7 @@ export default function EbookWorkspace({
                   const progressPercent = Math.round(progress * 100);
                   const progressKey = epubProgressKey(book);
                   const plan = loadEpubReadingPlan(progressKey);
-                  const bookExamCount = examCounts.get(book.relativePath) ?? 0;
+                  const bookExamCount = examCounts.get(examKey(book)) ?? 0;
                   const isContextActive =
                     bookContextMenu?.kind === 'epub' &&
                     bookContextMenu.book.relativePath === book.relativePath;
@@ -890,6 +908,7 @@ export default function EbookWorkspace({
                 })}
                 {ungroupedPdfBooks.map(
                   ({ book, manualCategory, progress }, index) => {
+                    const count = examCounts.get(examKey(book)) ?? 0;
                     const pdfMenuKey = `pdf:${book.relativePath}`;
                     const isContextActive =
                       bookContextMenu?.kind === 'pdf' &&
@@ -903,6 +922,7 @@ export default function EbookWorkspace({
                         title: book.title,
                         currentCategory: manualCategory,
                         pageNumber: progress?.pageNumber,
+                        examCount: count,
                       });
                     };
                     return (
@@ -952,7 +972,9 @@ export default function EbookWorkspace({
                                 ? `读至第 ${progress.pageNumber} 页`
                                 : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}
                             </span>
-                            <em className="ebook-book-inline-pill">PDF</em>
+                            <em className="ebook-book-inline-pill">
+                              {count ? '试卷 ' + count : 'PDF'}
+                            </em>
                           </span>
                         </button>
                       </article>
@@ -1029,8 +1051,8 @@ export default function EbookWorkspace({
                 “{deleteTarget.title}
                 ”会从当前文件库中移除，阅读位置、书签、标注、热力图记录和单书阅读计划也会清除。
                 {linkedExamCount > 0
-                  ? `关联的 ${linkedExamCount} 份试卷、答案和自评也会一起删除。`
-                  : '关联的试卷和作答也会一起删除。'}
+                  ? `关联的 ${linkedExamCount} 份试卷、答案和自评会保留，可在试卷书库重新关联。`
+                  : '试卷和作答记录会保留。'}
                 技能阅读路径中会保留这本书的位置并标记为已移出书架。
               </p>
               {deleteError && (
@@ -1076,7 +1098,7 @@ export default function EbookWorkspace({
               <h2 id="ebook-pdf-delete-title">删除这本 PDF？</h2>
               <p>
                 “{pdfDeleteTarget.title}”会从书架移除，同时清除这本 PDF
-                在书架里的阅读位置、书签和批注。
+                在书架里的阅读位置、书签和批注。试卷和作答记录会保留，可在试卷书库重新关联。
               </p>
               {deleteError && (
                 <p className="ebook-delete-error" role="alert">
@@ -1190,7 +1212,14 @@ export default function EbookWorkspace({
           onAssignEpubCategory={assignBookCategory}
           onAssignPdfCategory={assignPdfBookCategory}
           onCreateNewCategory={openNewBookCategoryDialog}
-          onOpenExams={onOpenExams}
+          onOpenExams={() => {
+            const target = bookContextMenu;
+            if (!target) return;
+            const key =
+              examKey(target.book) ||
+              registerExamBook(rootPath, { ...target.book, kind: target.kind });
+            onOpenExams(key);
+          }}
           onOpenReadingPlan={openReadingPlan}
           onCreateTask={onCreateTask}
           onRequestDeleteEpub={(book) => {

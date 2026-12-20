@@ -34,7 +34,7 @@ export function WhiteboardNodeActions({
     return () => observer.disconnect();
   }, []);
   const top =
-    box.top >= size.height + 10
+    box.top >= size.height + 58
       ? box.top - size.height - 7
       : box.top + box.height + 7;
   return (

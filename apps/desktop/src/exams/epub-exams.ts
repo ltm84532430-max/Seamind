@@ -2,6 +2,7 @@ import { epubApi } from '../ebook/epub-api';
 
 export type EpubExamStatus = 'inProgress' | 'submitted';
 export type EpubExamDifficulty = 'easy' | 'medium' | 'hard';
+export type ExamCodeLanguage = 'c' | 'cpp' | 'python' | 'r';
 export type EpubExamQuestionType =
   | 'singleChoice'
   | 'multipleChoice'
@@ -24,9 +25,53 @@ export interface EpubExamQuestion {
   points?: number;
   rubric?: Array<{ criterion: string; points: number }>;
   codeSpec?: {
+    language?: ExamCodeLanguage;
     starterCode: string;
     cases: Array<{ stdin: string; expectedStdout: string; hidden: boolean }>;
   } | null;
+}
+
+export function examCodeLanguageOf(
+  question?: Pick<EpubExamQuestion, 'codeSpec'> | null,
+): ExamCodeLanguage {
+  const raw = question?.codeSpec?.language;
+  if (raw === 'python' || raw === 'cpp' || raw === 'r' || raw === 'c') {
+    return raw;
+  }
+  return 'c';
+}
+
+export function examCodeLanguageLabel(lang: ExamCodeLanguage): string {
+  if (lang === 'python') return 'Python 3';
+  if (lang === 'cpp') return 'C++17';
+  if (lang === 'r') return 'R';
+  return 'C11';
+}
+
+export function inferRecommendedCodeLanguage(
+  bookTitle: string,
+  available: readonly ExamCodeLanguage[],
+): ExamCodeLanguage {
+  const has = (lang: ExamCodeLanguage) => available.includes(lang);
+  if (/C\+\+|\bCPP\b|\bSTL\b|算法竞赛/iu.test(bookTitle) && has('cpp')) {
+    return 'cpp';
+  }
+  if (
+    /\bC\b|C语言|C Primer|深入理解计算机系统|操作系统|Linux|内核/iu.test(
+      bookTitle,
+    ) &&
+    has('c')
+  ) {
+    return 'c';
+  }
+  if (/R语言|\bR\s+for\s+Data|统计学/iu.test(bookTitle) && has('r')) {
+    return 'r';
+  }
+  if (has('python')) return 'python';
+  if (has('c')) return 'c';
+  if (has('cpp')) return 'cpp';
+  if (has('r')) return 'r';
+  return 'c';
 }
 
 export interface EpubExamGrade {
@@ -55,7 +100,11 @@ export interface EpubExam {
   sourceSectionIndex: number;
   sourceSectionHref: string;
   sourceSectionLabel: string;
-  scope?: { kind: 'section' | 'chapter'; label: string; href: string };
+  scope?: {
+    kind: 'section' | 'chapter' | 'overview' | 'pages';
+    label: string;
+    href: string;
+  };
   createdAt: number;
   questionCount: number;
   difficulty: EpubExamDifficulty;
@@ -78,6 +127,8 @@ export interface EpubExamSummary {
   questionCount: number;
   status: EpubExamStatus;
   sourceSectionIndex?: number;
+  sourceFileFingerprint?: string;
+  sourceSectionHref?: string;
   difficulty?: EpubExamDifficulty;
   answeredCount?: number;
   activity?: { at: number | null; count: number; estimated: boolean }[];

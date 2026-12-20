@@ -15,6 +15,7 @@ export type BookContextMenuTarget =
     }
   | {
       kind: 'pdf';
+      examCount: number;
       x: number;
       y: number;
       book: PdfBookDocument;
@@ -245,61 +246,63 @@ export function EbookContextMenu({
         )}
       </div>
 
-      {target.kind === 'epub' && (
-        <>
-          <div className="ebook-ctx-divider" role="separator" />
-          <div className="ebook-ctx-group">
-            <button
-              type="button"
-              role="menuitem"
-              className="ebook-ctx-item"
-              onClick={() => {
-                onOpenExams(target.book.relativePath);
-                onClose();
-              }}
+      <>
+        <div className="ebook-ctx-divider" role="separator" />
+        <div className="ebook-ctx-group">
+          <button
+            type="button"
+            role="menuitem"
+            className="ebook-ctx-item"
+            onClick={() => {
+              onOpenExams(target.book.relativePath);
+              onClose();
+            }}
+          >
+            <CtxIcon kind="exam" />
+            <span className="ebook-ctx-label">关联试卷</span>
+            <span
+              className={`ebook-ctx-badge${target.examCount > 0 ? ' has-value' : ''}`}
             >
-              <CtxIcon kind="exam" />
-              <span className="ebook-ctx-label">关联试卷</span>
-              <span
-                className={`ebook-ctx-badge${target.examCount > 0 ? ' has-value' : ''}`}
+              {target.examCount}
+            </span>
+          </button>
+
+          {target.kind === 'epub' && (
+            <>
+              {' '}
+              <button
+                type="button"
+                role="menuitem"
+                className="ebook-ctx-item"
+                onClick={() => {
+                  onOpenReadingPlan(target.book, target.title);
+                  onClose();
+                }}
               >
-                {target.examCount}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              className="ebook-ctx-item"
-              onClick={() => {
-                onOpenReadingPlan(target.book, target.title);
-                onClose();
-              }}
-            >
-              <CtxIcon kind="plan" />
-              <span className="ebook-ctx-label">
-                {target.hasPlan ? '编辑阅读计划' : '制定阅读计划'}
-              </span>
-              {target.hasPlan && (
-                <span className="ebook-ctx-badge has-value">进行中</span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              className="ebook-ctx-item"
-              onClick={() => {
-                onCreateTask(target.book);
-                onClose();
-              }}
-            >
-              <CtxIcon kind="task" />
-              <span className="ebook-ctx-label">添加到任务</span>
-            </button>
-          </div>
-        </>
-      )}
+                <CtxIcon kind="plan" />
+                <span className="ebook-ctx-label">
+                  {target.hasPlan ? '编辑阅读计划' : '制定阅读计划'}
+                </span>
+                {target.hasPlan && (
+                  <span className="ebook-ctx-badge has-value">进行中</span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="ebook-ctx-item"
+                onClick={() => {
+                  onCreateTask(target.book);
+                  onClose();
+                }}
+              >
+                <CtxIcon kind="task" />
+                <span className="ebook-ctx-label">添加到任务</span>
+              </button>
+            </>
+          )}
+        </div>
+      </>
 
       <div className="ebook-ctx-divider" role="separator" />
       <div className="ebook-ctx-group">

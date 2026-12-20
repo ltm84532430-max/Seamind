@@ -900,7 +900,7 @@ button.wb-file-disclosure:hover,
 
 .wb-canvas-hierarchy {
   position: absolute;
-  inset-block-start: 10px;
+  inset-block-start: 58px;
   inset-inline-start: 12px;
   z-index: 52;
   display: flex;
@@ -908,14 +908,28 @@ button.wb-file-disclosure:hover,
   gap: 4px;
   max-width: calc(100% - 24px);
   min-height: 28px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   overflow-x: auto;
-  border: 1px solid var(--wb-border);
-  border-radius: 4px;
-  background: var(--wb-surface);
+  scrollbar-width: none;
+  border: 1px solid color-mix(in srgb, var(--wb-border-strong) 72%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--wb-surface) 92%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
   color: var(--wb-text);
-  font-size: 12px;
+  font-size: 11.5px;
   white-space: nowrap;
+}
+
+.wb-canvas-hierarchy.is-beside-dock {
+  inset-block-start: 15px;
+  max-width: calc(50% - 395px);
+}
+
+.wb-workspace[data-theme='dark'] .wb-canvas-hierarchy,
+.wb-workspace[data-theme='navy'] .wb-canvas-hierarchy,
+.wb-workspace[data-theme='purple'] .wb-canvas-hierarchy {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
 }
 
 .wb-canvas-crumb {
@@ -2008,9 +2022,9 @@ button.wb-file-disclosure:hover,
 }
 .wb-workspace .wb-topbar {
   flex: 0 0 auto;
-  min-height: 40px;
-  padding: 4px 8px;
-  gap: 4px 12px;
+  min-height: 38px;
+  padding: 4px 10px;
+  gap: 4px 10px;
 }
 .wb-workspace-label,
 .wb-resource-result-count {
@@ -2026,15 +2040,20 @@ button.wb-file-disclosure:hover,
 .wb-workspace .wb-tool-btn,
 .wb-workspace .wb-mini-btn,
 .wb-workspace .wb-board-title-input,
+.wb-workspace .wb-edge-label-pill {
+  border-radius: 5px;
+  box-shadow: none;
+}
 .wb-workspace .wb-resource-row,
 .wb-workspace .wb-resource-insert-btn,
-.wb-workspace .wb-edge-label-pill,
 .wb-workspace .wb-drawer-tab,
-.wb-workspace .wb-drawer-search-wrap,
-.wb-workspace .wb-bottom-bar,
-.wb-workspace .wb-minimap {
+.wb-workspace .wb-drawer-search-wrap {
   border-radius: 0;
   box-shadow: none;
+}
+.wb-workspace .wb-bottom-bar,
+.wb-workspace .wb-minimap {
+  border-radius: 7px;
 }
 .wb-workspace .wb-tool-btn {
   min-height: 26px;
@@ -2236,6 +2255,7 @@ button.wb-file-disclosure:hover,
   padding: 5px;
   overflow: auto;
   border: 1px solid var(--wb-border-strong);
+  border-radius: 8px;
   background: var(--wb-surface);
   color: var(--wb-text);
   font-size: 12px;
@@ -2455,6 +2475,14 @@ button.wb-file-disclosure:hover,
 
 .wb-insert-trigger .wb-insert-caret {
   color: var(--wb-text-muted);
+  transition:
+    transform 0.14s ease,
+    color 0.14s ease;
+}
+
+.wb-insert-trigger.is-active .wb-insert-caret {
+  color: var(--wb-accent);
+  transform: rotate(180deg);
 }
 
 .wb-insert-panel {
@@ -2467,10 +2495,21 @@ button.wb-file-disclosure:hover,
   padding: 0;
   overflow: auto;
   border: 1px solid var(--wb-border-strong);
-  border-radius: 5px;
+  border-radius: 8px;
   background: var(--wb-surface);
   color: var(--wb-text);
+  box-shadow:
+    0 12px 28px -6px rgba(15, 23, 42, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.06);
   user-select: none;
+}
+
+.wb-workspace[data-theme='dark'] .wb-insert-panel,
+.wb-workspace[data-theme='navy'] .wb-insert-panel,
+.wb-workspace[data-theme='purple'] .wb-insert-panel {
+  box-shadow:
+    0 14px 32px -6px rgba(0, 0, 0, 0.48),
+    0 2px 8px rgba(0, 0, 0, 0.28);
 }
 
 .wb-insert-tabs {
@@ -2953,11 +2992,119 @@ button.wb-file-disclosure:hover,
 .wb-workspace select {
   font-family: var(--ui-font, 'Segoe UI', 'Microsoft YaHei UI', sans-serif);
 }
-.wb-topbar-group[role='toolbar'] {
-  min-width: 0;
-  max-width: 100%;
+/* ─── Floating Top-Center Canvas Drawing Dock ─────────────────────────────── */
+
+.wb-canvas-dock {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 62;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 24px);
+  padding: 4px 5px;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--wb-border-strong) 80%, transparent);
+  background: color-mix(in srgb, var(--wb-surface) 94%, transparent);
+  backdrop-filter: blur(12px) saturate(1.1);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 8px 22px -6px rgba(15, 23, 42, 0.13),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  box-sizing: border-box;
+}
+
+.wb-canvas-dock::-webkit-scrollbar {
+  display: none;
+}
+
+.wb-workspace[data-theme='dark'] .wb-canvas-dock,
+.wb-workspace[data-theme='navy'] .wb-canvas-dock,
+.wb-workspace[data-theme='purple'] .wb-canvas-dock {
+  background: color-mix(in srgb, var(--wb-surface) 92%, transparent);
+  border-color: color-mix(in srgb, var(--wb-border-strong) 72%, transparent);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.34),
+    0 10px 26px -6px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.wb-canvas-viewport.is-canvas-interacting .wb-canvas-dock {
+  pointer-events: none;
+}
+
+.wb-canvas-dock-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--wb-border-strong);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.wb-workspace .wb-canvas-dock .wb-tool-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 7px;
+  gap: 4px;
+  flex-shrink: 0;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--wb-text-muted);
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease,
+    transform 0.08s ease;
+}
+
+.wb-workspace .wb-canvas-dock .wb-tool-btn.is-icon-only {
+  width: 28px;
+  padding: 0;
+}
+
+.wb-workspace .wb-canvas-dock .wb-tool-btn:hover:not(:disabled) {
+  background: var(--wb-surface-2);
+  color: var(--wb-text);
+}
+
+.wb-workspace .wb-canvas-dock .wb-tool-btn:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.wb-workspace .wb-canvas-dock .wb-tool-btn.is-active,
+.wb-workspace .wb-canvas-dock .wb-tool-btn.is-tool-active {
+  background: var(--wb-accent-soft);
+  color: var(--wb-accent);
+  border-color: var(--wb-accent-border);
+  font-weight: 600;
+}
+
+.wb-workspace .wb-canvas-dock .wb-tool-btn:focus-visible {
+  outline: 1.5px solid var(--wb-accent);
+  outline-offset: -1px;
+}
+
+.wb-workspace .wb-canvas-dock.is-compact .wb-tool-btn > span {
+  display: none;
+}
+
+.wb-workspace .wb-canvas-dock.is-compact .wb-tool-btn {
+  width: 28px;
+  padding: 0;
+  gap: 0;
+}
+
+.wb-workspace .wb-canvas-dock.is-compact .wb-insert-trigger {
+  width: auto;
+  padding: 0 5px;
+  gap: 2px;
 }
 
 /* One continuous context row for nodes, relations, drawing tools and multi-selection. */

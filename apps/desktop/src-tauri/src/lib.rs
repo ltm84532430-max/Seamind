@@ -183,6 +183,7 @@ pub fn run() {
             analyze_epub_highlight,
             epub_exam::generate_epub_exam,
             epub_exam_generation::generate_epub_exam_batch,
+            c_exam_runner::exam_detect_code_runtimes,
             epub_exam::save_epub_exam,
             epub_exam::list_epub_exams,
             epub_exam::get_epub_exam,
@@ -487,6 +488,8 @@ pub fn run() {
             paper_mineru::save_mineru_config,
             paper_mineru::check_mineru_status,
             paper_mineru::get_paper_mineru_parse,
+            paper_mineru::recognize_exam_sample,
+            paper_mineru::cancel_exam_sample,
             paper_mineru::start_paper_mineru_parse,
             paper_mineru::cancel_paper_mineru_parse,
             paper_mineru::delete_paper_mineru_parse,
@@ -1188,6 +1191,32 @@ async fn post_chat_completion_for_provider(
     provider_id: Option<&str>,
     local_only: bool,
 ) -> Result<serde_json::Value, String> {
+    post_chat_completion_with_options(
+        base_url,
+        model,
+        messages,
+        tools,
+        response_format,
+        None,
+        faults,
+        provider_id,
+        local_only,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn post_chat_completion_with_options(
+    base_url: &str,
+    model: &str,
+    messages: serde_json::Value,
+    tools: Option<serde_json::Value>,
+    response_format: Option<serde_json::Value>,
+    max_tokens: Option<u32>,
+    faults: CompletionFaults,
+    provider_id: Option<&str>,
+    local_only: bool,
+) -> Result<serde_json::Value, String> {
     let url = completion_url(base_url)?;
     if local_only && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]" | "::1")) {
         return Err("开发工作台本地分析仅连接本机模型服务。".to_string());
@@ -1205,6 +1234,9 @@ async fn post_chat_completion_for_provider(
     }
     if let Some(response_format) = response_format {
         request_body["response_format"] = response_format;
+    }
+    if let Some(limit) = max_tokens {
+        request_body["max_tokens"] = serde_json::json!(limit);
     }
     let response = client
         .post(url)
@@ -1278,10 +1310,31 @@ pub(crate) async fn request_formatted_chat_completion(
     max_prompt_chars: usize,
     response_format: Option<&serde_json::Value>,
 ) -> Result<String, String> {
+    request_formatted_chat_completion_with_tokens(
+        base_url,
+        model,
+        system_prompt,
+        user_content,
+        max_prompt_chars,
+        response_format,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn request_formatted_chat_completion_with_tokens(
+    base_url: &str,
+    model: &str,
+    system_prompt: &str,
+    user_content: &str,
+    max_prompt_chars: usize,
+    response_format: Option<&serde_json::Value>,
+    max_tokens: Option<u32>,
+) -> Result<String, String> {
     if user_content.chars().count() > max_prompt_chars {
         return Err("AI 请求内容超过长度上限。".to_string());
     }
-    let body = post_chat_completion(
+    let body = post_chat_completion_with_options(
         base_url,
         model,
         serde_json::json!([
@@ -1290,7 +1343,10 @@ pub(crate) async fn request_formatted_chat_completion(
         ]),
         None,
         response_format.cloned(),
+        max_tokens,
         ONESHOT_FAULTS,
+        None,
+        false,
     )
     .await?;
     chat_message_text(body.pointer("/choices/0/message/content"))
@@ -1307,6 +1363,59 @@ pub(crate) fn strip_json_code_fence(content: &str) -> &str {
         return trimmed;
     };
     trimmed[line_end + 1..trimmed.len() - 3].trim()
+}
+
+/// Extracts the outermost JSON object (`{ ... }`) from an LLM completion,
+/// tolerating markdown code fences and surrounding prose explanations.
+pub(crate) fn extract_json_object_str(content: &str) -> &str {
+    let unfenced = strip_json_code_fence(content);
+    let candidate = if let Some(fence_start) = unfenced.find("```") {
+        let after_ticks = &unfenced[fence_start + 3..];
+        if let Some(nl) = after_ticks.find('\n') {
+            let inner = &after_ticks[nl + 1..];
+            if let Some(fence_end) = inner.find("```") {
+                inner[..fence_end].trim()
+            } else {
+                unfenced
+            }
+        } else {
+            unfenced
+        }
+    } else {
+        unfenced
+    };
+
+    let bytes = candidate.as_bytes();
+    let Some(start) = bytes.iter().position(|&b| b == b'{') else {
+        return candidate;
+    };
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (offset, &b) in bytes[start..].iter().enumerate() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return candidate[start..=start + offset].trim();
+                }
+            }
+            _ => {}
+        }
+    }
+    candidate[start..].trim()
 }
 
 #[derive(Default)]

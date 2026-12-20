@@ -6,17 +6,22 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { ErrorInfo, ReactNode } from 'react';
+import type {
+  CSSProperties,
+  ErrorInfo,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+} from 'react';
 import type {
   EpubExam,
   EpubExamAnswer,
   EpubExamSelfReview,
+  ExamCodeLanguage,
 } from './epub-exams';
 import { formatEpubExamDate } from './epub-exams';
 import { choiceTexts, composeExamPaper } from './exam-paper';
 import { ExamPaperSheet } from './ExamPaperSheet';
 import EpubExamQuestion from './EpubExamQuestion';
-import { ExamBookNavSidebar } from './ExamBookNavSidebar';
 import { ExamAnalyticsSidebar } from './ExamAnalyticsSidebar';
 import {
   getDifficultyLabel,
@@ -26,6 +31,13 @@ import {
 import type { PaperFilterMode } from './ExamPaperSheet';
 import { examReport, isAnswerFilled, resumeId } from './exam-flow';
 import { ExamResult } from './ExamResult';
+import { ExamScratchpad } from './ExamScratchpad';
+import {
+  loadExamScratchpad,
+  loadScratchpadPrefs,
+  saveScratchpadPrefs,
+  type ScratchpadPrefs,
+} from './exam-scratchpad-store';
 import './epub-exam-v2.css';
 import './exam-desk.css';
 
@@ -38,8 +50,15 @@ export interface EpubExamWorkspaceProps {
   onBack: () => void;
   initialExam?: EpubExam;
   active?: boolean;
-  onOpenSource?: () => void;
+  onOpenSource?: (href?: string) => void;
+  onOpenInCodeLab?: (
+    language: ExamCodeLanguage,
+    source: string,
+    title: string,
+  ) => void;
+  navigationRef?: { current: ((action: () => void) => void) | null };
   onExamChange?: (examId: string) => void;
+  onStatusChanged?: () => void;
 }
 
 interface ExamErrorBoundaryProps {
@@ -149,7 +168,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 type View = 'paper' | 'spread' | 'workspace';
-type Popup = 'check' | 'history' | 'books' | 'card' | 'help' | null;
+type Popup = 'check' | 'history' | 'card' | 'help' | null;
 type Session = ReturnType<typeof useExamSession>;
 
 function ExamDialog({
@@ -190,6 +209,21 @@ function ExamDialog({
 function EpubExamWorkspaceInner(props: EpubExamWorkspaceProps) {
   const session = useExamSession(props);
   const { exam, loading, error, retryLoad, goBack } = session;
+  const { navigationRef } = props;
+  const previousStatus = useRef(exam?.status);
+  useEffect(() => {
+    if (!exam) return;
+    if (previousStatus.current && previousStatus.current !== exam.status)
+      props.onStatusChanged?.();
+    previousStatus.current = exam.status;
+  }, [exam?.status, props.onStatusChanged]);
+  useLayoutEffect(() => {
+    if (!navigationRef) return;
+    navigationRef.current = (action) => void session.openSource(action);
+    return () => {
+      navigationRef.current = null;
+    };
+  }, [navigationRef, session]);
   useEffect(() => {
     if (exam && !loading) props.onExamChange?.(exam.id);
   }, [exam, loading, props.onExamChange]);
@@ -216,6 +250,7 @@ function EpubExamWorkspaceInner(props: EpubExamWorkspaceProps) {
       session={session}
       active={props.active ?? true}
       onOpenSource={props.onOpenSource}
+      onOpenInCodeLab={props.onOpenInCodeLab}
     />
   );
 }
@@ -225,17 +260,22 @@ function ExamDesk({
   session,
   active,
   onOpenSource,
+  onOpenInCodeLab,
 }: {
   exam: EpubExam;
   session: Session;
   active: boolean;
-  onOpenSource?: () => void;
+  onOpenSource?: (href?: string) => void;
+  onOpenInCodeLab?: (
+    language: ExamCodeLanguage,
+    source: string,
+    title: string,
+  ) => void;
 }) {
   const {
     answers,
     grades,
     selfReviews,
-    sortedBookExams,
     bookStats,
     saveState,
     busy,
@@ -254,7 +294,6 @@ function ExamDesk({
     submitExam,
     restartExam,
     deleteExam,
-    switchExam,
     goBack,
     retrySave,
   } = session;
@@ -284,8 +323,24 @@ function ExamDesk({
   );
   const [view, setView] = useState<View>('paper');
   const [filter, setFilter] = useState<PaperFilterMode>('all');
-  const [wide, setWide] = useState(false);
+  const [wide, setWide] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem('seamind.exam.wideWidth') !== '0';
+    } catch {
+      return true;
+    }
+  });
   const [white, setWhite] = useState(false);
+  const [scratchpadOpen, setScratchpadOpen] = useState(false);
+  const [scratchpadPrefs, setScratchpadPrefs] = useState<ScratchpadPrefs>(() =>
+    loadScratchpadPrefs(),
+  );
+  const [hasScratchpadStrokes, setHasScratchpadStrokes] = useState(() =>
+    Object.values(loadExamScratchpad(exam.bookKey, exam.id).pages).some(
+      (list) => list.length > 0,
+    ),
+  );
   const [popup, setPopup] = useState<Popup>(null);
   const [hiddenCard, setHiddenCard] = useState(false);
   const [width, setWidth] = useState(1200);
@@ -436,6 +491,8 @@ function ExamDesk({
     const key = (event: KeyboardEvent) => {
       if (
         popup ||
+        (event.target instanceof Element &&
+          event.target.closest('.exam-rail, .exam-lib-dialog')) ||
         event.defaultPrevented ||
         event.isComposing ||
         event.ctrlKey ||
@@ -446,10 +503,19 @@ function ExamDesk({
         return;
       if (event.key === 'Escape') {
         if (toolbar.current?.querySelector('details[open]')) closeMenus();
-        else if (focus) {
+        else if (scratchpadOpen && scratchpadPrefs.dock === 'expanded') {
+          event.preventDefault();
+          updateScratchpadPrefs({ dock: 'right' });
+        } else if (focus) {
           event.preventDefault();
           unzoom();
         }
+        return;
+      }
+      if (
+        event.target instanceof Element &&
+        event.target.closest('.exam-scratchpad')
+      ) {
         return;
       }
       if (
@@ -458,6 +524,11 @@ function ExamDesk({
       )
         return;
       const pressed = event.key.toLowerCase();
+      if (pressed === 'w') {
+        event.preventDefault();
+        toggleScratchpad();
+        return;
+      }
       if (pressed === 'f') {
         event.preventDefault();
         if (focus) unzoom();
@@ -530,10 +601,70 @@ function ExamDesk({
       onClose={() => (popup ? close() : setHiddenCard(true))}
     />
   );
+  useEffect(() => {
+    setHasScratchpadStrokes(
+      Object.values(loadExamScratchpad(exam.bookKey, exam.id).pages).some(
+        (list) => list.length > 0,
+      ),
+    );
+  }, [exam.bookKey, exam.id]);
+
+  const updateScratchpadPrefs = (patch: Partial<ScratchpadPrefs>) => {
+    setScratchpadPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveScratchpadPrefs(next);
+      return next;
+    });
+  };
+
+  const toggleScratchpad = () => {
+    setScratchpadOpen((open) => {
+      const next = !open;
+      if (next && scratchpadPrefs.dock === 'right' && width < 1280) {
+        setHiddenCard(true);
+      }
+      return next;
+    });
+  };
+
+  const handleScratchpadResizeStart = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (event.button !== 0 || scratchpadPrefs.dock === 'expanded') return;
+    event.preventDefault();
+    const isRight = scratchpadPrefs.dock === 'right';
+    const startCoord = isRight ? event.clientX : event.clientY;
+    const startSize = scratchpadPrefs.size;
+    let latestSize = startSize;
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const delta =
+        startCoord - (isRight ? moveEvent.clientX : moveEvent.clientY);
+      latestSize = isRight
+        ? Math.max(260, Math.min(720, Math.round(startSize + delta)))
+        : Math.max(180, Math.min(560, Math.round(startSize + delta)));
+      setScratchpadPrefs((prev) => ({ ...prev, size: latestSize }));
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      saveScratchpadPrefs({ ...scratchpadPrefs, size: latestSize });
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
   const toggleCard = () => {
     if (focus || width < 900) setPopup('card');
     else setHiddenCard(!hiddenCard);
   };
+  const jumpToSource = onOpenSource
+    ? (href: string) => void session.openSource(() => onOpenSource(href))
+    : undefined;
   const renderQuestion = (slot: number, answerOnly = false) => {
     const item = items[slot];
     if (!item) return null;
@@ -543,6 +674,7 @@ function ExamDesk({
         key={q.id + String(answerOnly)}
         index={slot}
         question={q}
+        onOpenSource={jumpToSource}
         answer={answers[q.id]}
         review={selfReviews[q.id]}
         grade={grades[q.id]}
@@ -557,6 +689,7 @@ function ExamDesk({
         onAnswer={(value) => editAnswer(q.id, value)}
         onReview={(value) => editReview(q.id, value)}
         onRunCode={() => void runCode(q.id)}
+        onOpenInCodeLab={onOpenInCodeLab}
         onOverride={(value) => void overrideGrade(q.id, value)}
       />
     );
@@ -575,7 +708,14 @@ function ExamDesk({
   return (
     <div
       ref={desk}
-      className={`epub-exam-workspace-shell exam-desk${focus ? ' is-zoomed' : ''}${cardOpen ? ' has-card' : ''}`}
+      className={`epub-exam-workspace-shell exam-desk${focus ? ' is-zoomed' : ''}${cardOpen ? ' has-card' : ''}${scratchpadOpen ? ` has-scratchpad-${scratchpadPrefs.dock}` : ''}`}
+      style={
+        scratchpadOpen && scratchpadPrefs.dock !== 'expanded'
+          ? ({
+              '--exam-sp-size': `${scratchpadPrefs.size}px`,
+            } as CSSProperties)
+          : undefined
+      }
     >
       <header className="exam-tools" ref={toolbar}>
         <button
@@ -607,6 +747,17 @@ function ExamDesk({
                   : '自动保存'}
         </span>
         {submitted && !focus && <button onClick={showResults}>成绩</button>}
+        <button
+          type="button"
+          aria-pressed={scratchpadOpen}
+          title="打开 / 收起鼠标手写草稿白板 · W"
+          onClick={toggleScratchpad}
+        >
+          白板
+          {hasScratchpadStrokes && (
+            <i className="exam-scratchpad-toggle-dot" aria-hidden="true" />
+          )}
+        </button>
         <button
           onClick={toggleCard}
           aria-expanded={cardOpen || popup === 'card'}
@@ -643,7 +794,23 @@ function ExamDesk({
               {view === 'paper' && (
                 <>
                   <hr />
-                  <button aria-pressed={wide} onClick={() => setWide(!wide)}>
+                  <button
+                    aria-pressed={wide}
+                    onClick={() =>
+                      setWide((prev) => {
+                        const next = !prev;
+                        try {
+                          window.localStorage.setItem(
+                            'seamind.exam.wideWidth',
+                            next ? '1' : '0',
+                          );
+                        } catch {
+                          // Ignore unavailable storage.
+                        }
+                        return next;
+                      })
+                    }
+                  >
                     宽幅卷面
                   </button>
                   <button aria-pressed={white} onClick={() => setWhite(!white)}>
@@ -665,7 +832,6 @@ function ExamDesk({
         <details onToggle={toggleMenu}>
           <summary aria-label="更多操作">···</summary>
           <div className="exam-menu" onClick={closeMenus}>
-            <button onClick={() => setPopup('books')}>本书试卷</button>
             {onOpenSource && (
               <button
                 disabled={navigationBusy}
@@ -727,6 +893,7 @@ function ExamDesk({
           {view === 'paper' && (
             <div className="exam-paper-host" hidden={!!focus}>
               <ExamPaperSheet
+                onOpenSource={jumpToSource}
                 exam={exam}
                 paper={paper}
                 answers={answers}
@@ -739,6 +906,7 @@ function ExamDesk({
                 onAnswer={editAnswer}
                 onReview={editReview}
                 onRunCode={(id) => void runCode(id)}
+                onOpenInCodeLab={onOpenInCodeLab}
                 onOverride={(id, value) => void overrideGrade(id, value)}
                 focusId={current}
                 onFocus={setCurrent}
@@ -800,6 +968,26 @@ function ExamDesk({
             </div>
           )}
         </main>
+        {scratchpadOpen && (
+          <ExamScratchpad
+            bookKey={exam.bookKey}
+            examId={exam.id}
+            questionId={current}
+            questionNumber={index + 1}
+            dock={scratchpadPrefs.dock}
+            paper={scratchpadPrefs.paper}
+            scope={scratchpadPrefs.scope}
+            onDockChange={(dock) => {
+              if (dock === 'right' && width < 1280) setHiddenCard(true);
+              updateScratchpadPrefs({ dock });
+            }}
+            onPaperChange={(paper) => updateScratchpadPrefs({ paper })}
+            onScopeChange={(scope) => updateScratchpadPrefs({ scope })}
+            onResizeStart={handleScratchpadResizeStart}
+            onHasStrokesChange={setHasScratchpadStrokes}
+            onClose={() => setScratchpadOpen(false)}
+          />
+        )}
         {cardOpen && nav}
       </div>
       <footer className="exam-controls">
@@ -878,35 +1066,15 @@ function ExamDesk({
           close={close}
           title={
             {
-              books: '本书试卷',
               card: '答题卡',
               check: '交卷检查',
               history: '历史作答',
               help: '快捷键与帮助',
             }[popup]
           }
-          side={
-            popup === 'books' ? 'start' : popup === 'card' ? 'end' : undefined
-          }
+          side={popup === 'card' ? 'end' : undefined}
         >
           {popup === 'card' && nav}
-          {popup === 'books' && (
-            <ExamBookNavSidebar
-              collapsed={false}
-              onToggleCollapse={close}
-              bookTitle={exam.bookTitle}
-              sortedBookExams={sortedBookExams}
-              submittedCount={bookStats.submittedExams}
-              activeExamId={exam.id}
-              activeExam={exam}
-              selfReviews={selfReviews}
-              busy={navigationBusy}
-              onSwitchExam={(id) => {
-                close();
-                void switchExam(id);
-              }}
-            />
-          )}
           {popup === 'check' && (
             <section className="exam-check">
               <h2>交卷检查</h2>
@@ -984,8 +1152,10 @@ function ExamDesk({
                 <span>翻页或切换题目</span>
                 <kbd className="exam-kbd">F</kbd>
                 <span>切换单题聚焦模式</span>
+                <kbd className="exam-kbd">W</kbd>
+                <span>打开 / 收起草稿白板</span>
                 <kbd className="exam-kbd">Esc</kbd>
-                <span>退出聚焦或关闭菜单</span>
+                <span>退出聚焦、全屏白板或关闭菜单</span>
               </div>
               <p className="exam-help-meta">
                 主观题支持 $...$ 与 $$...$$ 公式预览；编程题可用 Tab

@@ -6,7 +6,11 @@ import { EpubTocPanel } from './EpubTocPanel';
 import { ReaderPixelProgressBar } from '../components/ReaderPixelProgressBar';
 import { notifyResourceProgress } from '../tasks/task-api';
 import ResourceTaskLinks from '../tasks/ResourceTaskLinks';
-import type { KeyboardEvent } from 'react';
+import type {
+  KeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from 'react';
 import { epubApi } from './epub-api';
 import { systemApi } from '../system/system-api';
 import { addWideTableControl } from '../workbench/wide-table';
@@ -67,8 +71,9 @@ import {
   defaultExamMix,
   examMixTotal,
   makeExamBatches,
-  validateGeneratedExam,
 } from '../exams/epub-exam-generation';
+import { generateExam } from '../exams/exam-generator';
+import { keyForReader } from '../exams/exam-library';
 import type { ExamBatch, ExamMix } from '../exams/epub-exam-generation';
 import {
   loadExamSourceSegments,
@@ -444,6 +449,7 @@ function extractSelectionContext(
 }
 
 export default function EpubReader({
+  libraryRoot,
   selection,
   theme,
   provider,
@@ -467,6 +473,7 @@ export default function EpubReader({
   onSendSelectionToCodeLab,
   onClose,
 }: {
+  libraryRoot?: string;
   selection: EpubReaderSelection;
   theme: Theme;
   provider: EpubReaderProviderSettings;
@@ -624,6 +631,12 @@ export default function EpubReader({
   const agentSelectionPinnedRef = useRef(false);
   const selectionDocumentRef = useRef<Document | null>(null);
   const annotationClickAtRef = useRef(0);
+  const footerToggleTimerRef = useRef<number | undefined>(undefined);
+  const stagePointerDownRef = useRef<{
+    x: number;
+    y: number;
+    hadSelection: boolean;
+  } | null>(null);
   const currentLocationRef = useRef({
     cfi: currentCfi,
     fraction,
@@ -1458,69 +1471,26 @@ export default function EpubReader({
   const runExamDraft = async (draft: NonNullable<typeof examDraft>) => {
     setExamGenerating(true);
     setExamError('');
-    let working = draft;
     try {
-      for (let index = draft.nextIndex; index < draft.batches.length; index++) {
-        const batch = draft.batches[index];
-        setExamProgress(
-          `正在生成第 ${index + 1} / ${draft.batches.length} 批…`,
-        );
-        const questions = await epubApi.generateExamBatch({
+      const key = await keyForReader(
+        libraryRoot,
+        selection.relativePath,
+        selection.progressKey,
+        title,
+      );
+      const exam = await generateExam(
+        draft,
+        {
+          bookKey: key,
           bookTitle: title,
-          scopeLabel: draft.label,
-          sources: batch.sources,
-          mix: batch.mix,
-          avoidPrompts: working.questions.map((question) => question.prompt),
-          difficulty: examDifficulty,
-          baseUrl: provider.baseUrl,
-          model: provider.model,
-        });
-        const existing = new Set(
-          working.questions.map((q) =>
-            q.prompt.normalize('NFKC').replace(/\s+/g, ''),
-          ),
-        );
-        if (
-          questions.some((q) =>
-            existing.has(q.prompt.normalize('NFKC').replace(/\s+/g, '')),
-          )
-        ) {
-          throw new Error(`第 ${index + 1} 批出现重复题目，请重试该批。`);
-        }
-        working = {
-          ...working,
-          questions: [...working.questions, ...questions],
-          nextIndex: index + 1,
-        };
-        setExamDraft(working);
-      }
-      validateGeneratedExam(working.questions, working.mix, working.segments);
-      const location = currentLocationRef.current;
-      const exam: EpubExam = {
-        schemaVersion: 2,
-        id: crypto.randomUUID(),
-        bookKey: selection.relativePath,
-        bookTitle: title,
-        sourceFileFingerprint: selection.progressKey,
-        sourceSectionIndex: location.sectionIndex,
-        sourceSectionHref: working.href,
-        sourceSectionLabel: working.label,
-        scope: {
-          kind: working.scope,
-          label: working.label,
-          href: working.href,
+          sourceFileFingerprint: selection.progressKey,
+          sourceSectionIndex: currentLocationRef.current.sectionIndex,
         },
-        createdAt: Date.now(),
-        questionCount: working.questions.length,
-        difficulty: examDifficulty,
-        status: 'inProgress',
-        submittedAt: null,
-        questions: working.questions,
-        answers: {},
-        selfReviews: {},
-        grades: {},
-        attempts: [],
-      };
+        examDifficulty,
+        provider,
+        setExamProgress,
+        (next) => setExamDraft({ ...next, scope: draft.scope }),
+      );
       setExamProgress('正在保存试卷…');
       try {
         await epubApi.saveExam({ exam });
@@ -1950,7 +1920,6 @@ export default function EpubReader({
     let wheelAccumulator = 0;
     let wheelGestureLocked = false;
     let wheelResetTimer: number | undefined;
-    let footerDismissTimer: number | undefined;
     let restoringBookLocation = true;
     let deferredRelocation: FoliateLocation | null = null;
     let hasInitialActivityBaseline = false;
@@ -2119,10 +2088,44 @@ export default function EpubReader({
         passive: false,
         signal: wheelListenerController.signal,
       });
+      let docPointerDown: {
+        x: number;
+        y: number;
+        hadSelection: boolean;
+      } | null = null;
+      doc.addEventListener(
+        'pointerdown',
+        (pointerEvent) => {
+          if (pointerEvent.button !== 0) {
+            docPointerDown = null;
+            return;
+          }
+          docPointerDown = {
+            x: pointerEvent.clientX,
+            y: pointerEvent.clientY,
+            hadSelection: Boolean(
+              doc.getSelection()?.toString().trim() ||
+              selectionDraftRef.current,
+            ),
+          };
+        },
+        { signal: documentListenerController.signal },
+      );
       doc.addEventListener(
         'click',
         (clickEvent) => {
           if (clickEvent.button !== 0 || clickEvent.defaultPrevented) return;
+          const down = docPointerDown;
+          docPointerDown = null;
+          if (
+            down &&
+            Math.hypot(
+              clickEvent.clientX - down.x,
+              clickEvent.clientY - down.y,
+            ) > 6
+          ) {
+            return;
+          }
           const target = clickEvent.target as Node | null;
           const clickedElement =
             target?.nodeType === 1
@@ -2130,18 +2133,21 @@ export default function EpubReader({
               : target?.parentElement;
           if (
             clickedElement?.closest(
-              'a, button, input, textarea, select, [contenteditable]',
+              'a, button, input, textarea, select, [contenteditable], summary, details, video, audio',
             )
           ) {
             return;
           }
-          if (footerDismissTimer !== undefined) {
-            window.clearTimeout(footerDismissTimer);
+          if (footerToggleTimerRef.current !== undefined) {
+            window.clearTimeout(footerToggleTimerRef.current);
+            footerToggleTimerRef.current = undefined;
           }
           // Wait for double-click selection and Foliate annotation hit testing.
           if (clickEvent.detail > 1) return;
-          footerDismissTimer = window.setTimeout(() => {
-            footerDismissTimer = undefined;
+          // If this click dismissed an active text selection, do not also toggle the reading ruler.
+          if (down?.hadSelection) return;
+          footerToggleTimerRef.current = window.setTimeout(() => {
+            footerToggleTimerRef.current = undefined;
             if (
               doc.getSelection()?.toString().trim() ||
               selectionDraftRef.current ||
@@ -2149,8 +2155,8 @@ export default function EpubReader({
             ) {
               return;
             }
-            setFooterVisible(false);
-          }, 280);
+            setFooterVisible((visible) => !visible);
+          }, 220);
         },
         { signal: documentListenerController.signal },
       );
@@ -2587,8 +2593,9 @@ export default function EpubReader({
       if (wheelResetTimer !== undefined) {
         window.clearTimeout(wheelResetTimer);
       }
-      if (footerDismissTimer !== undefined) {
-        window.clearTimeout(footerDismissTimer);
+      if (footerToggleTimerRef.current !== undefined) {
+        window.clearTimeout(footerToggleTimerRef.current);
+        footerToggleTimerRef.current = undefined;
       }
       if (viewRef.current === view) viewRef.current = null;
     };
@@ -2598,6 +2605,59 @@ export default function EpubReader({
     const updated = { ...readerSettingsRef.current, ...next };
     readerSettingsRef.current = updated;
     setReaderSettings(updated);
+  };
+
+  const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) {
+      stagePointerDownRef.current = null;
+      return;
+    }
+    stagePointerDownRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      hadSelection: Boolean(
+        window.getSelection()?.toString().trim() || selectionDraftRef.current,
+      ),
+    };
+  };
+
+  const handleStageClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (loading || event.button !== 0 || event.defaultPrevented) return;
+    const down = stagePointerDownRef.current;
+    stagePointerDownRef.current = null;
+    if (
+      down &&
+      Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6
+    ) {
+      return;
+    }
+    const path = event.nativeEvent.composedPath();
+    for (const node of path) {
+      if (
+        node instanceof Element &&
+        node.matches(
+          'a, button, input, textarea, select, [contenteditable], summary, details, video, audio',
+        )
+      ) {
+        return;
+      }
+    }
+    if (footerToggleTimerRef.current !== undefined) {
+      window.clearTimeout(footerToggleTimerRef.current);
+      footerToggleTimerRef.current = undefined;
+    }
+    if (event.detail > 1 || down?.hadSelection) return;
+    footerToggleTimerRef.current = window.setTimeout(() => {
+      footerToggleTimerRef.current = undefined;
+      if (
+        window.getSelection()?.toString().trim() ||
+        selectionDraftRef.current ||
+        performance.now() - annotationClickAtRef.current < 500
+      ) {
+        return;
+      }
+      setFooterVisible((visible) => !visible);
+    }, 220);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -3559,7 +3619,12 @@ export default function EpubReader({
           className={`epub-reader-main${footerVisible ? ' has-footer' : ''}`}
           aria-label="书籍内容"
         >
-          <div className="epub-reader-stage" ref={stageRef} />
+          <div
+            className="epub-reader-stage"
+            ref={stageRef}
+            onPointerDown={handleStagePointerDown}
+            onClick={handleStageClick}
+          />
           {selectionDraft && !loading && (
             <div
               ref={selectionToolbarRef}
@@ -4255,18 +4320,33 @@ export default function EpubReader({
           ) : (
             <div
               className="epub-reader-footer-reveal"
+              role="button"
               tabIndex={0}
-              aria-label="移至底部显示阅读工具栏"
-              onPointerEnter={() => setFooterVisible(true)}
-              onFocus={() => {
+              aria-label="点击显示阅读进度尺与工具栏"
+              title="点击显示阅读进度尺"
+              onClick={() => {
+                if (footerToggleTimerRef.current !== undefined) {
+                  window.clearTimeout(footerToggleTimerRef.current);
+                  footerToggleTimerRef.current = undefined;
+                }
                 setFooterVisible(true);
-                requestAnimationFrame(() =>
-                  stageRef.current?.parentElement
-                    ?.querySelector<HTMLButtonElement>(
-                      '.epub-reader-footer button',
-                    )
-                    ?.focus(),
-                );
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  if (footerToggleTimerRef.current !== undefined) {
+                    window.clearTimeout(footerToggleTimerRef.current);
+                    footerToggleTimerRef.current = undefined;
+                  }
+                  setFooterVisible(true);
+                  requestAnimationFrame(() =>
+                    stageRef.current?.parentElement
+                      ?.querySelector<HTMLButtonElement>(
+                        '.epub-reader-footer button',
+                      )
+                      ?.focus(),
+                  );
+                }
               }}
             />
           )}

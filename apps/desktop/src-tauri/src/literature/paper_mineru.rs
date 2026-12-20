@@ -2722,6 +2722,92 @@ pub async fn start_paper_mineru_parse(
     let pdf_sha256 = normalize_sha256(&opened.sha256)?;
     let source_pdf = PathBuf::from(&opened.path);
     let cache_dir = paper_cache_dir(&app, &pdf_sha256)?;
+    parse_local_document(
+        app, state, paper_id, force, pdf_sha256, source_pdf, cache_dir, false,
+    )
+    .await
+}
+
+// Exam samples are temporary PDFs, never literature records or permanent paper caches.
+#[tauri::command]
+pub async fn recognize_exam_sample(
+    app: AppHandle,
+    state: State<'_, MineruState>,
+    request_id: String,
+    pdf_base64: String,
+) -> Result<Vec<String>, String> {
+    if pdf_base64.len() > 24 * 1024 * 1024 {
+        return Err("抽样页面过大，请缩小页码范围。".into());
+    }
+    let id = Uuid::parse_str(&request_id).map_err(|_| "无效的识别任务。".to_string())?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(pdf_base64)
+        .map_err(|_| "无法读取抽样 PDF。".to_string())?;
+    if !bytes.starts_with(b"%PDF-") {
+        return Err("无效的抽样 PDF。".into());
+    }
+    let hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&bytes));
+    let dir = mineru_root_dir(&app)?.join(format!("exam-{}", Uuid::new_v4().simple()));
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    struct TemporarySample(PathBuf);
+    impl Drop for TemporarySample {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _sample = TemporarySample(dir.clone());
+    let source = dir.join("sample.pdf");
+    fs::write(&source, bytes).map_err(|e| e.to_string())?;
+    let result = parse_local_document(
+        app,
+        state,
+        format!("exam:{id}"),
+        Some(true),
+        hash,
+        source,
+        dir.join("result"),
+        true,
+    )
+    .await?;
+    let mut pages = vec![String::new(); 4];
+    for block in result.blocks {
+        if let Some(page) = pages.get_mut(block.page_number.wrapping_sub(1) as usize) {
+            if let Some(text) = block.text.or(block.latex).or(block.caption) {
+                page.push_str(&text);
+                page.push('\n');
+            }
+        }
+    }
+    Ok(pages)
+}
+
+#[tauri::command]
+pub fn cancel_exam_sample(state: State<'_, MineruState>, request_id: String) -> Result<(), String> {
+    let jobs = state
+        .active_jobs
+        .lock()
+        .map_err(|_| "任务状态不可用".to_string())?;
+    if let Some(tx) = jobs.get(&format!("exam:{request_id}")) {
+        let _ = tx.send(true);
+    }
+    Ok(())
+}
+
+async fn parse_local_document(
+    app: AppHandle,
+    state: State<'_, MineruState>,
+    paper_id: String,
+    force: Option<bool>,
+    pdf_sha256: String,
+    source_pdf: PathBuf,
+    cache_dir: PathBuf,
+    sample: bool,
+) -> Result<MineruParsedDocument, String> {
+    let job_key = if sample {
+        paper_id.clone()
+    } else {
+        pdf_sha256.clone()
+    };
 
     if force != Some(true) {
         if let Some(cached) = try_load_cached_parse(&app, &pdf_sha256) {
@@ -2736,10 +2822,10 @@ pub async fn start_paper_mineru_parse(
             .active_jobs
             .lock()
             .map_err(|_| "MinerU 任务管理器不可用。".to_string())?;
-        if jobs.contains_key(&pdf_sha256) {
+        if jobs.contains_key(&job_key) {
             return Err("该论文正在本地解析中，请稍候或先取消当前任务。".to_string());
         }
-        jobs.insert(pdf_sha256.clone(), cancel_tx);
+        jobs.insert(job_key.clone(), cancel_tx);
     }
 
     struct JobGuard {
@@ -2757,14 +2843,20 @@ pub async fn start_paper_mineru_parse(
     }
 
     let staging_dir = cache_dir.join(format!("_staging_{}", Uuid::new_v4().simple()));
-    fs::create_dir_all(&staging_dir).map_err(|e| format!("无法创建临时输出目录：{e}"))?;
     let _guard = JobGuard {
         jobs: state.active_jobs.clone(),
-        key: pdf_sha256.clone(),
+        key: job_key,
         staging: staging_dir.clone(),
     };
+    fs::create_dir_all(&staging_dir).map_err(|e| format!("无法创建临时输出目录：{e}"))?;
 
-    let config = load_config_internal(&app);
+    let mut config = load_config_internal(&app);
+    if sample {
+        config.parse_method = "ocr".to_string();
+        if config.backend == "vlm-http-client" {
+            config.backend = "pipeline".to_string();
+        }
+    }
     emit_progress(
         &app,
         &paper_id,
@@ -2785,6 +2877,9 @@ pub async fn start_paper_mineru_parse(
         })?,
     };
 
+    if sample && chosen_runtime == "local_http" {
+        return Err("试卷识别只使用本机 MinerU，请配置本地 CLI 或 WSL。".into());
+    }
     let resolved_device = match config.device.as_str() {
         "cuda" => "cuda",
         "cpu" => "cpu",

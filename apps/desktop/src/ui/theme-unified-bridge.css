@@ -199,12 +199,13 @@
 .app-frame > .app-shell[data-theme] .exam-center,
 .app-frame > .app-shell[data-theme] .epub-exam-workspace-shell {
   --exam-bg: var(--ui-surface-app);
-  --exam-surface: var(--ui-surface-canvas);
+  --exam-surface: var(--ui-prose-bg, var(--ui-surface-reading));
   --exam-subtle: var(--ui-surface-subtle);
   --exam-input-bg: var(--ui-surface-input);
   --exam-hover: var(--ui-surface-hover);
   --exam-border: var(--ui-border-default);
   --exam-border-subtle: var(--ui-border-subtle);
+  --exam-grid-line: var(--ui-border-subtle);
   --exam-ink: var(--ui-ink-primary);
   --exam-body: var(--ui-ink-secondary);
   --exam-muted: var(--ui-ink-muted);
@@ -212,10 +213,27 @@
   --exam-accent: var(--ui-accent-primary);
   --exam-accent-hover: var(--ui-accent-hover);
   --exam-accent-soft: var(--ui-accent-soft);
-  --exam-accent-ink: var(--ui-accent-on);
+  --exam-accent-ink: var(--ui-accent-ink);
   --exam-danger: var(--ui-danger);
+  --exam-danger-bg: var(--ui-danger-soft);
+  --exam-danger-ink: var(--ui-danger);
+  --exam-danger-border: var(--ui-danger-border);
   --exam-warning: var(--ui-warning);
+  --exam-warning-bg: var(--ui-warning-soft);
+  --exam-warning-ink: var(--ui-warning);
+  --exam-warning-border: var(--ui-warning-border);
   --exam-success: var(--ui-success);
+  --exam-success-bg: var(--ui-success-soft);
+  --exam-success-ink: var(--ui-success);
+  --exam-success-border: var(--ui-success-border);
+  --exam-paper-desk: var(--ui-surface-app);
+  --exam-paper-desk-border: var(--ui-border-subtle);
+  --exam-paper-bg: var(--ui-prose-bg, var(--ui-surface-reading));
+  --exam-paper-ink: var(--ui-prose-ink, var(--ui-ink-primary));
+  --exam-paper-muted: var(--ui-prose-muted, var(--ui-ink-muted));
+  --exam-paper-rule: var(--ui-prose-border, var(--ui-border-subtle));
+  --exam-paper-border: var(--ui-border-subtle);
+  --exam-paper-accent: var(--ui-accent-ink);
 }
 
 .app-frame > .app-shell[data-theme] .exam-center-sprint-btn,

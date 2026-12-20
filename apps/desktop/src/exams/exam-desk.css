@@ -1,14 +1,13 @@
 /* ==========================================================================
-   Exam Desk — Serene Editorial Doing-Area & Answer Sheet
+   Exam Desk — Crisp, Authentic Paper-Like Doing Area & Compact Chrome
    100% flat CSS (zero rule nesting) · strictly Seamind semantic tokens.
-   Container-aware breakpoints so split panes stay spacious and readable.
    ========================================================================== */
 
 .epub-exam-workspace-shell.exam-desk {
   container: examdesk / inline-size;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 52px auto minmax(0, 1fr) 56px;
-  font: 14px/1.5 var(--ui-font, system-ui, sans-serif);
+  grid-template-rows: 46px auto minmax(0, 1fr) 44px;
+  font: 13px/1.5 var(--ui-font, system-ui, sans-serif);
   color: var(--ui-ink-primary, var(--exam-ink));
   background: var(--ui-surface-app, var(--exam-bg));
   --desk-tone: var(--ui-accent-ink, var(--exam-accent));
@@ -57,7 +56,7 @@
   outline-offset: 1px;
 }
 
-/* --- Calm Shared Control Primitives --- */
+/* --- Compact Shared Control Primitives --- */
 .exam-desk
   :is(
     .exam-tools,
@@ -72,20 +71,20 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   background: transparent;
   color: var(--ui-ink-secondary, var(--exam-body));
   border: 1px solid transparent;
-  padding: 0 11px;
-  min-height: 32px;
-  font: 500 12.5px/1 var(--ui-font, system-ui, sans-serif);
+  padding: 0 9px;
+  min-height: 27px;
+  font: 500 12px/1 var(--ui-font, system-ui, sans-serif);
   white-space: nowrap;
-  border-radius: 8px;
+  border-radius: 6px;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease,
-    transform 0.1s ease;
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease,
+    transform 0.08s ease;
 }
 
 .exam-desk
@@ -106,7 +105,7 @@
 .exam-desk
   :is(.exam-tools, .exam-controls, .exam-navigator, .exam-check, .exam-result)
   button:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.985);
 }
 
 .exam-desk button:disabled {
@@ -116,7 +115,7 @@
 .exam-desk
   :is(.exam-controls, .exam-menu, .exam-tools, .exam-check)
   button:disabled {
-  opacity: 0.44;
+  opacity: 0.42;
 }
 
 .exam-desk.exam-desk button.exam-main,
@@ -124,29 +123,27 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 0 18px;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 14px;
   background: var(--ui-accent-solid, var(--exam-accent));
   color: var(--ui-accent-solid-on, #ffffff);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   border: 0;
-  border-radius: 9px;
+  border-radius: 7px;
   white-space: nowrap;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--desk-tone) 22%, transparent);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--desk-tone) 20%, transparent);
   transition:
-    background-color 0.14s ease,
-    transform 0.12s ease,
-    box-shadow 0.14s ease;
+    background-color 0.12s ease,
+    transform 0.1s ease,
+    box-shadow 0.12s ease;
 }
 
 .exam-desk.exam-desk button.exam-main:hover:not(:disabled),
 .exam-home button.exam-main:hover {
   background: var(--ui-accent-solid-hover, var(--exam-accent-hover));
   color: var(--ui-accent-solid-on, #ffffff);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--desk-tone) 28%, transparent);
 }
 
 .exam-desk.exam-desk button.exam-main:active:not(:disabled),
@@ -166,15 +163,17 @@
 .exam-nav-sections h3 {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
-/* --- Top Exam Toolbar (52px Calm Chrome) --- */
+/* --- Compact 46px Top Exam Toolbar (Aligned with ExamLibraryRail & ExamHome header) --- */
 .exam-tools {
-  padding: 0 16px;
-  gap: 5px;
-  background: var(--ui-surface-card, var(--exam-surface));
+  height: 46px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  gap: 4px;
+  background: var(--ui-surface-app, var(--exam-bg));
   border-bottom: 1px solid var(--desk-line);
   position: relative;
   z-index: 15;
@@ -183,15 +182,15 @@
 .exam-desk .exam-tools .exam-back {
   color: var(--ui-ink-primary, var(--exam-ink));
   font-weight: 600;
-  padding: 0 10px;
+  padding: 0 8px;
 }
 
 .exam-breadcrumb {
   flex: 1;
-  margin: 0 10px 0 2px;
+  margin: 0 8px 0 2px;
   border-left: 1px solid var(--desk-line);
-  padding-left: 12px;
-  gap: 6px;
+  padding-left: 10px;
+  gap: 5px;
 }
 
 .exam-breadcrumb > * {
@@ -201,9 +200,9 @@
 }
 
 .exam-breadcrumb span {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ui-ink-muted, var(--exam-muted));
-  max-width: 36%;
+  max-width: 34%;
 }
 
 .exam-breadcrumb span::after {
@@ -213,39 +212,40 @@
 }
 
 .exam-breadcrumb strong {
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 650;
   color: var(--ui-ink-primary, var(--exam-ink));
 }
 
 .exam-tools .exam-round {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--ui-ink-muted, var(--exam-muted));
   white-space: nowrap;
-  padding: 0 8px;
-  height: 24px;
+  padding: 0 7px;
+  height: 21px;
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
   background: var(--ui-surface-subtle, var(--exam-subtle));
+  border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
   margin-right: 4px;
 }
 
 .exam-save {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
+  gap: 5px;
+  font-size: 11px;
   color: var(--ui-ink-muted, var(--exam-muted));
   white-space: nowrap;
-  margin-right: 8px;
+  margin-right: 6px;
 }
 
 .exam-save::before {
   content: '';
   display: inline-block;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--ui-border-strong, var(--exam-border));
 }
@@ -273,11 +273,11 @@
 .exam-tools summary:not([aria-label])::after {
   content: '';
   display: inline-block;
-  width: 5px;
-  height: 5px;
+  width: 4.5px;
+  height: 4.5px;
   transform: rotate(45deg);
   border: solid currentColor;
-  border-width: 0 1.4px 1.4px 0;
+  border-width: 0 1.3px 1.3px 0;
   margin: 0 0 2px 3px;
   opacity: 0.7;
 }
@@ -285,15 +285,15 @@
 .exam-menu {
   position: absolute;
   right: 0;
-  top: calc(100% + 6px);
-  min-width: 184px;
+  top: calc(100% + 5px);
+  min-width: 168px;
   background: var(--ui-surface-elevated, var(--exam-surface));
   border: 1px solid var(--ui-border-default, var(--exam-border));
-  border-radius: 10px;
+  border-radius: 9px;
   box-shadow: var(--ui-shadow-md, 0 8px 24px rgba(15, 23, 42, 0.12));
-  padding: 5px;
+  padding: 4px;
   display: grid;
-  gap: 2px;
+  gap: 1px;
   max-height: 70vh;
   overflow: auto;
 }
@@ -301,10 +301,10 @@
 .exam-desk .exam-menu button {
   justify-content: space-between;
   width: 100%;
-  min-height: 30px;
-  padding: 0 10px;
+  min-height: 28px;
+  padding: 0 9px;
   border-radius: 6px;
-  font-size: 12.5px;
+  font-size: 12px;
   text-align: left;
 }
 
@@ -322,7 +322,7 @@
 
 .exam-menu hr {
   border: 0;
-  margin: 4px 6px;
+  margin: 3px 6px;
   border-top: 1px solid var(--desk-line);
 }
 
@@ -340,56 +340,57 @@
 }
 
 .exam-desk-notices > div {
-  font-size: 12.5px;
-  padding: 7px 18px;
+  font-size: 12px;
+  padding: 6px 14px;
   background: var(--ui-danger-soft, var(--exam-danger-bg));
   border-bottom: 1px solid var(--ui-danger-border, var(--desk-line));
-  max-height: 90px;
+  max-height: 84px;
   overflow: auto;
 }
 
 .exam-desk .exam-tools > button[aria-pressed='true'],
 .exam-desk .exam-tools > button[aria-expanded='true'] {
   background: var(--ui-accent-soft, var(--exam-accent-soft));
-  border-color: color-mix(in srgb, var(--desk-tone) 24%, transparent);
+  border-color: color-mix(in srgb, var(--desk-tone) 22%, transparent);
   color: var(--desk-tone);
   font-weight: 600;
 }
 
-/* --- Bottom Footer Controls --- */
+/* --- Compact 44px Bottom Footer Controls --- */
 .exam-controls {
-  padding: 0 18px;
-  background: var(--ui-surface-card, var(--exam-surface));
+  padding: 0 14px;
+  background: var(--ui-surface-app, var(--exam-bg));
   border-top: 1px solid var(--desk-line);
   justify-content: flex-end;
-  gap: 10px;
+  gap: 8px;
 }
 
 .exam-controls > div {
   margin-right: auto;
-  gap: 6px;
+  gap: 4px;
 }
 
 .exam-controls > div span {
   display: inline-flex;
   align-items: center;
-  height: 26px;
-  padding: 0 10px;
+  height: 23px;
+  padding: 0 8px;
   border-radius: 999px;
   background: var(--ui-surface-subtle, var(--exam-subtle));
-  font-size: 12px;
+  border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
+  font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ui-ink-secondary, var(--exam-body));
 }
 
 .exam-desk .exam-controls .exam-remaining {
-  height: 30px;
-  padding: 0 11px;
+  min-height: 26px;
+  padding: 0 9px;
   border-radius: 999px;
   background: var(--ui-surface-subtle, var(--exam-subtle));
   color: var(--ui-ink-secondary, var(--exam-body));
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .exam-desk .exam-controls .exam-remaining:not(:disabled) {
@@ -399,7 +400,7 @@
 }
 
 .exam-desk .exam-controls .exam-remaining:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--desk-tone) 16%, transparent);
+  background: color-mix(in srgb, var(--desk-tone) 15%, transparent);
 }
 
 /* --- Reading & Writing Grid --- */
@@ -415,7 +416,7 @@
 }
 
 .exam-desk.has-card .exam-reading {
-  grid-template-columns: minmax(0, 1fr) clamp(238px, 20cqw, 268px);
+  grid-template-columns: minmax(0, 1fr) clamp(204px, 18cqw, 232px);
 }
 
 .exam-writing {
@@ -431,11 +432,11 @@
   grid-template-rows: minmax(0, 1fr);
 }
 
-/* --- Right Answer Card (答题卡) --- */
+/* --- Compact Right Answer Card (答题卡) --- */
 .exam-navigator {
   min-width: 0;
   min-height: 0;
-  padding: 18px 16px 20px;
+  padding: 14px 13px 16px;
   display: flex;
   flex-direction: column;
   overflow: auto;
@@ -451,28 +452,28 @@
 }
 
 .exam-navigator header strong {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--ui-ink-primary, var(--exam-ink));
 }
 
 .exam-desk .exam-navigator .exam-icon {
-  width: 28px;
-  min-height: 28px;
+  width: 24px;
+  min-height: 24px;
   padding: 0;
-  font-size: 16px;
-  border-radius: 7px;
+  font-size: 15px;
+  border-radius: 6px;
   color: var(--ui-ink-muted, var(--exam-muted));
 }
 
 .exam-progress {
-  font-size: 12px;
-  margin: 14px 0 7px;
+  font-size: 11.5px;
+  margin: 10px 0 6px;
   color: var(--ui-ink-muted, var(--exam-muted));
 }
 
 .exam-progress b {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ui-ink-primary, var(--exam-ink));
@@ -480,7 +481,7 @@
 
 .exam-nav-progress-track {
   width: 100%;
-  height: 5px;
+  height: 4px;
   border-radius: 999px;
   background: var(--ui-surface-subtle, var(--exam-border-subtle));
   overflow: hidden;
@@ -506,10 +507,10 @@
 }
 
 .exam-nav-sections h3 {
-  font-size: 11.5px;
-  font-weight: 650;
+  font-size: 11px;
+  font-weight: 600;
   color: var(--ui-ink-secondary, var(--exam-body));
-  margin: 18px 0 8px;
+  margin: 14px 0 6px;
 }
 
 .exam-nav-sections small {
@@ -521,41 +522,40 @@
 .exam-nav-sections section > div {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 6px;
+  gap: 5px;
 }
 
 .exam-desk .exam-navigator button.exam-nav-cell {
   position: relative;
-  height: 36px;
-  min-height: 36px;
+  height: 30px;
+  min-height: 30px;
   padding: 0;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  border: 1px solid var(--ui-border-default, var(--exam-border));
-  border-radius: 8px;
+  border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
+  border-radius: 6px;
   color: var(--ui-ink-secondary, var(--exam-ink));
-  background: var(--ui-surface-card, var(--exam-surface));
+  background: var(--ui-surface-subtle, var(--exam-subtle));
   transition:
     background-color 0.12s ease,
     border-color 0.12s ease,
     color 0.12s ease,
-    box-shadow 0.14s ease,
-    transform 0.1s ease;
+    box-shadow 0.12s ease;
 }
 
 .exam-desk .exam-navigator button.exam-nav-cell:hover {
-  border-color: var(--ui-border-strong, var(--exam-border));
+  border-color: var(--ui-border-default, var(--exam-border));
   color: var(--ui-ink-primary, var(--exam-ink));
   background: var(--ui-surface-hover, var(--exam-hover));
 }
 
 .exam-desk .exam-navigator .exam-nav-dot {
   position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 5px;
-  height: 5px;
+  top: 4px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
   border-radius: 999px;
   background: currentColor;
   display: block;
@@ -573,8 +573,8 @@
   color: var(--exam-nav-tone, var(--desk-tone));
   background: color-mix(
     in srgb,
-    currentColor 10%,
-    var(--ui-surface-card, var(--exam-surface))
+    currentColor 11%,
+    var(--ui-surface-sidebar, var(--exam-surface))
   );
   border-color: color-mix(in srgb, currentColor 28%, transparent);
 }
@@ -597,21 +597,24 @@
 }
 
 .exam-desk .exam-navigator button.exam-nav-cell[aria-current] {
+  background: var(--ui-accent-soft, var(--exam-accent-soft));
   border-color: var(--desk-tone);
-  box-shadow: 0 0 0 2px
+  box-shadow: 0 0 0 1.5px
     var(--ui-accent-ring, color-mix(in srgb, var(--desk-tone) 24%, transparent));
-  color: var(--ui-ink-primary, var(--exam-ink));
+  color: var(--desk-tone);
   font-weight: 700;
 }
 
 .exam-desk .exam-navigator .exam-next-empty {
-  margin-top: 20px;
-  height: 36px;
+  margin-top: 14px;
+  min-height: 30px;
+  height: 30px;
   width: 100%;
-  border-radius: 9px;
+  border-radius: 7px;
   border: 1px solid var(--ui-border-default, var(--exam-border));
-  background: var(--ui-surface-card, var(--exam-surface));
+  background: var(--ui-surface-subtle, var(--exam-subtle));
   color: var(--desk-tone);
+  font-size: 12px;
   font-weight: 600;
   flex-shrink: 0;
 }
@@ -628,37 +631,54 @@
 
 /* ==========================================================================
    Paper Mode & Leaf Mode Doing Area (Screen)
+   Crisp, Lean, Genuine Printed-Exam-Paper Proportion
    ========================================================================== */
 @media screen {
   .exam-writing .exam-paper-scroll:not(.is-white-paper) {
     --exam-paper-desk: var(--ui-surface-app, var(--exam-bg));
-    --exam-paper-bg: var(--ui-surface-card, var(--exam-surface));
-    --exam-paper-ink: var(--ui-ink-primary, var(--exam-ink));
-    --exam-paper-muted: var(--ui-ink-muted, var(--exam-muted));
-    --exam-paper-accent: var(--desk-tone);
-    --exam-paper-rule: var(--ui-border-subtle, var(--exam-border-subtle));
-    --exam-paper-border: var(--ui-border-subtle, var(--exam-border-subtle));
-    --exam-opt-bg: color-mix(
-      in srgb,
-      var(--ui-surface-subtle, var(--exam-subtle)) 55%,
-      var(--ui-surface-card, var(--exam-surface))
+    --exam-paper-bg: var(
+      --ui-prose-bg,
+      var(--ui-surface-reading, var(--exam-surface))
     );
-    --exam-opt-border: var(--ui-border-subtle, var(--exam-border-subtle));
+    --exam-paper-ink: var(
+      --ui-prose-ink,
+      var(--ui-ink-primary, var(--exam-ink))
+    );
+    --exam-paper-muted: var(
+      --ui-prose-muted,
+      var(--ui-ink-muted, var(--exam-muted))
+    );
+    --exam-paper-accent: var(--desk-tone);
+    --exam-paper-rule: var(
+      --ui-prose-border,
+      var(--ui-border-subtle, var(--exam-border-subtle))
+    );
+    --exam-paper-border: var(--ui-border-subtle, var(--exam-border-subtle));
+  }
+
+  html[data-reading-paper='theme']
+    .exam-writing
+    :is(.exam-paper-scroll:not(.is-white-paper), .exam-leaves) {
+    --exam-paper-bg: color-mix(
+      in srgb,
+      var(--ui-prose-bg, var(--ui-surface-reading)) 78%,
+      var(--ui-surface-sidebar, var(--ui-surface-app))
+    );
   }
 
   .exam-writing .exam-paper-scroll.is-white-paper {
-    --desk-tone: #934418;
+    --desk-tone: var(--ui-accent-solid, #0f766e);
     --desk-line: #e2d9cb;
-    --exam-paper-desk: #ede7dc;
+    --exam-paper-desk: #ece6da;
     --exam-paper-bg: #fffdf8;
     --exam-paper-ink: #1c1915;
     --exam-paper-muted: #665d52;
     --exam-paper-rule: #e6ddd0;
     --exam-paper-border: #d9cfc0;
-    --exam-opt-bg: #f8f5ee;
-    --exam-opt-border: #e5dccd;
     --ui-surface-card: #fffdf8;
     --ui-surface-subtle: #f5f0e6;
+    --ui-prose-quote-bg: #f5f0e6;
+    --ui-surface-hover: rgba(28, 25, 21, 0.04);
     --ui-surface-input: #ffffff;
     --ui-border-subtle: #e6ddd0;
     --ui-border-default: #d5cbb9;
@@ -666,32 +686,39 @@
     --ui-ink-primary: #1c1915;
     --ui-ink-secondary: #38322b;
     --ui-ink-muted: #665d52;
-    --ui-accent-solid: #934418;
     --ui-accent-solid-on: #ffffff;
-    --ui-accent-soft: rgba(147, 68, 24, 0.09);
-    --ui-accent-ring: rgba(147, 68, 24, 0.22);
+    --ui-accent-soft: color-mix(
+      in srgb,
+      var(--ui-accent-solid, #0f766e) 9%,
+      transparent
+    );
+    --ui-accent-ring: color-mix(
+      in srgb,
+      var(--ui-accent-solid, #0f766e) 24%,
+      transparent
+    );
   }
 
   .exam-writing .exam-paper-scroll {
     border: 0;
     background: var(--exam-paper-desk);
-    scroll-padding-top: 62px;
+    scroll-padding-top: 48px;
     color: var(--exam-paper-ink);
   }
 
-  /* --- Frosted Sticky Section & Filter Ribbon --- */
+  /* --- Slim Frosted Sticky Section & Filter Ribbon --- */
   .exam-writing .exam-paper-sticky-bar {
-    padding: 8px max(18px, calc((100% - 880px) / 2));
-    background: color-mix(in srgb, var(--exam-paper-desk) 88%, transparent);
-    backdrop-filter: blur(10px);
+    padding: 6px max(16px, calc((100% - 820px) / 2));
+    background: color-mix(in srgb, var(--exam-paper-desk) 90%, transparent);
+    backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--desk-line);
     flex-wrap: nowrap;
     overflow-x: auto;
-    gap: 10px;
+    gap: 8px;
   }
 
   .exam-writing .exam-paper-scroll:has(.is-wide) .exam-paper-sticky-bar {
-    padding-inline: max(18px, calc((100% - 1080px) / 2));
+    padding-inline: max(14px, calc((100% - 1240px) / 2));
   }
 
   .exam-writing .exam-paper-section-nav {
@@ -699,32 +726,32 @@
     align-items: center;
     flex-wrap: nowrap;
     flex-shrink: 0;
-    gap: 5px;
+    gap: 4px;
   }
 
   .exam-writing .exam-paper-section-pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    height: 28px;
-    padding: 0 10px;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
     border: 1px solid transparent;
     border-radius: 999px;
     background: transparent;
     color: var(--exam-paper-muted);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 500;
     white-space: nowrap;
     transition:
-      background-color 0.14s ease,
-      border-color 0.14s ease,
-      color 0.14s ease;
+      background-color 0.12s ease,
+      border-color 0.12s ease,
+      color 0.12s ease;
   }
 
   .exam-writing .exam-paper-section-pill small {
     color: inherit;
     opacity: 0.78;
-    font-size: 11px;
+    font-size: 10.5px;
     font-variant-numeric: tabular-nums;
   }
 
@@ -735,20 +762,15 @@
 
   .exam-writing .exam-paper-section-pill.is-complete:not(.is-active) {
     background: var(--ui-success-soft, var(--exam-success-bg));
-    border-color: color-mix(
-      in srgb,
-      var(--ui-success, var(--exam-success)) 22%,
-      transparent
-    );
     color: var(--ui-success, var(--exam-success-ink));
   }
 
   .exam-writing .exam-paper-section-pill.is-active {
-    background: var(--exam-paper-bg);
-    border-color: var(--ui-border-default, var(--exam-paper-border));
+    background: var(--ui-accent-soft, var(--exam-accent-soft));
+    border-color: color-mix(in srgb, var(--desk-tone) 26%, transparent);
     color: var(--desk-tone);
-    font-weight: 650;
-    box-shadow: var(--ui-shadow-sm, 0 1px 3px rgba(15, 23, 42, 0.06));
+    font-weight: 600;
+    box-shadow: none;
   }
 
   .exam-writing .exam-paper-filter-group {
@@ -758,7 +780,7 @@
     flex-shrink: 0;
     gap: 2px;
     padding: 2px;
-    border-radius: 8px;
+    border-radius: 7px;
     background: var(--ui-surface-subtle, var(--exam-subtle));
     border: 1px solid var(--desk-line);
   }
@@ -766,19 +788,18 @@
   .exam-writing .exam-paper-filter-pill {
     display: inline-flex;
     align-items: center;
-    height: 24px;
-    padding: 0 9px;
+    height: 20px;
+    padding: 0 7px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 5px;
     background: transparent;
     color: var(--exam-paper-muted);
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 500;
     white-space: nowrap;
     transition:
       background-color 0.12s ease,
-      color 0.12s ease,
-      box-shadow 0.12s ease;
+      color 0.12s ease;
   }
 
   .exam-writing .exam-paper-filter-pill:hover:not(:disabled) {
@@ -786,15 +807,15 @@
   }
 
   .exam-writing .exam-paper-filter-pill:disabled {
-    opacity: 0.42;
+    opacity: 0.4;
     cursor: default;
   }
 
   .exam-writing .exam-paper-filter-pill.is-active {
     background: var(--exam-paper-bg);
     color: var(--exam-paper-ink);
-    font-weight: 650;
-    box-shadow: var(--ui-shadow-sm, 0 1px 2px rgba(15, 23, 42, 0.08));
+    font-weight: 600;
+    box-shadow: 0 0 0 1px var(--ui-border-subtle, var(--exam-paper-border));
   }
 
   .exam-writing .exam-paper-expand-btn {
@@ -802,25 +823,23 @@
     color: var(--desk-tone);
   }
 
-  /* --- Elevated Paper Sheet Surface --- */
+  /* --- Crisp Paper Sheet Surface --- */
   .exam-writing .exam-paper-sheet {
     box-sizing: border-box;
-    width: min(880px, calc(100% - 36px));
-    margin: 18px auto 36px;
-    padding: clamp(26px, 3.4cqw, 40px) clamp(24px, 4.4cqw, 48px) 52px;
+    width: min(820px, calc(100% - 32px));
+    margin: 14px auto 28px;
+    padding: clamp(20px, 2.5cqw, 30px) clamp(22px, 3.6cqw, 38px) 38px;
     background: var(--exam-paper-bg);
     color: var(--exam-paper-ink);
     border: 1px solid var(--exam-paper-border);
-    border-radius: 14px;
-    box-shadow:
-      0 2px 14px rgba(15, 23, 42, 0.045),
-      0 1px 2px rgba(15, 23, 42, 0.03);
+    border-radius: 10px;
+    box-shadow: var(--ui-shadow-sm, 0 1px 6px rgba(15, 23, 42, 0.04));
     font-family: inherit;
-    transition: width 0.18s ease;
+    transition: width 0.16s ease;
   }
 
   .exam-writing .exam-paper-sheet.is-wide {
-    width: min(1080px, calc(100% - 36px));
+    width: min(1240px, calc(100% - 28px));
   }
 
   .exam-writing .exam-paper-print-frame {
@@ -828,33 +847,34 @@
     width: 100%;
   }
 
+  /* Classic Exam Paper Masthead with Subtle Double Rule */
   .exam-writing .exam-paper-masthead {
-    border-bottom: 1px solid var(--exam-paper-rule);
-    padding: 0 0 20px;
-    margin-bottom: 24px;
+    border-bottom: 3px double var(--ui-border-default, var(--exam-paper-border));
+    padding: 0 0 14px;
+    margin-bottom: 18px;
     font-family: inherit;
     align-items: flex-end;
-    gap: 12px 20px;
+    gap: 8px 16px;
   }
 
   .exam-writing .exam-paper-masthead-main {
     display: grid;
-    gap: 4px;
+    gap: 2px;
     max-width: 100%;
     overflow-wrap: anywhere;
   }
 
   .exam-writing .exam-paper-masthead-main p:first-child {
-    letter-spacing: 0.03em;
-    font-size: 12px;
+    letter-spacing: 0.04em;
+    font-size: 11px;
     font-weight: 500;
     color: var(--exam-paper-muted);
   }
 
   .exam-writing .exam-paper-masthead-main h1 {
-    font-size: clamp(20px, 2.8cqw, 25px);
+    font-size: 18.5px;
     font-weight: 700;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.015em;
     line-height: 1.3;
     color: var(--exam-paper-ink);
   }
@@ -862,26 +882,26 @@
   .exam-writing .exam-paper-masthead-meta {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
   }
 
   .exam-writing .exam-paper-masthead-meta span {
-    display: inline-flex;
-    align-items: center;
-    height: 24px;
-    padding: 0 9px;
-    border-radius: 999px;
-    background: var(--ui-surface-subtle, var(--exam-subtle));
-    color: var(--exam-paper-muted);
     font-size: 11.5px;
-    font-weight: 550;
+    font-weight: 500;
+    color: var(--exam-paper-muted);
     font-variant-numeric: tabular-nums;
   }
 
-  /* --- Section Header --- */
+  .exam-writing .exam-paper-masthead-meta span + span::before {
+    content: '·';
+    margin-right: 10px;
+    opacity: 0.5;
+  }
+
+  /* --- Crisp Section Header --- */
   .exam-writing .exam-paper-section {
-    margin-top: 28px;
-    scroll-margin-top: 60px;
+    margin-top: 20px;
+    scroll-margin-top: 48px;
   }
 
   .exam-writing .exam-paper-section:first-of-type {
@@ -889,30 +909,30 @@
   }
 
   .exam-writing .exam-paper-section h2 {
-    font: 700 16px/1.5 var(--ui-font, system-ui, sans-serif);
-    letter-spacing: -0.01em;
+    font: 700 13.5px/1.45 var(--ui-font, system-ui, sans-serif);
+    letter-spacing: -0.005em;
     color: var(--exam-paper-ink);
     margin: 0;
     display: flex;
     align-items: baseline;
-    gap: 4px;
+    gap: 3px;
   }
 
   .exam-writing .exam-paper-section h2 span {
-    font-size: 12.5px;
+    font-size: 11.5px;
     font-weight: 500;
     color: var(--exam-paper-muted);
     margin-left: 2px;
   }
 
   .exam-writing .exam-paper-instruction {
-    margin: 4px 0 12px;
+    margin: 2px 0 8px;
     text-indent: 0;
-    font-size: 12.5px;
+    font-size: 11.5px;
     color: var(--exam-paper-muted);
   }
 
-  /* --- Question Blocks --- */
+  /* --- Compact Question Blocks --- */
   .exam-writing .exam-paper-items > li + li {
     margin-top: 0;
     padding-top: 0;
@@ -921,16 +941,16 @@
 
   .exam-writing .exam-paper-item {
     position: relative;
-    padding: 20px 16px;
-    margin: 4px -16px;
-    border-radius: 12px;
+    padding: 12px 12px 11px;
+    margin: 1px -12px;
+    border-radius: 8px;
     background: transparent;
     box-shadow: none;
-    transition: background-color 0.14s ease;
+    transition: background-color 0.12s ease;
   }
 
   .exam-writing .exam-paper-item.is-focused {
-    background: color-mix(in srgb, var(--desk-tone) 3.5%, transparent);
+    background: color-mix(in srgb, var(--desk-tone) 5%, transparent);
     box-shadow: none;
   }
 
@@ -938,47 +958,37 @@
     content: '';
     position: absolute;
     left: 2px;
-    top: 20px;
-    bottom: 20px;
-    width: 3px;
+    top: 12px;
+    bottom: 12px;
+    width: 2.5px;
     border-radius: 999px;
     background: var(--desk-tone);
   }
 
   .exam-writing .exam-paper-prompt {
     display: flex;
-    align-items: flex-start;
-    gap: 11px;
-    padding-right: 38px;
-    font-size: 15.5px;
+    align-items: baseline;
+    gap: 6px;
+    padding-right: 30px;
+    font-size: 13.5px;
     font-weight: 600;
-    line-height: 1.7;
-    margin: 0 0 14px;
+    line-height: 1.6;
+    margin: 0 0 8px;
     color: var(--exam-paper-ink);
   }
 
   .exam-writing .exam-paper-number {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 26px;
-    min-width: 26px;
-    height: 24px;
-    margin: 2px 0 0;
-    padding: 0 4px;
-    border-radius: 7px;
-    background: var(--ui-surface-subtle, var(--exam-subtle));
-    color: var(--exam-paper-muted);
-    font-size: 11.5px;
+    flex: 0 0 auto;
+    min-width: 19px;
+    margin: 0;
+    font-size: 13.5px;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
-    transition:
-      background-color 0.14s ease,
-      color 0.14s ease;
+    color: var(--exam-paper-ink);
+    transition: color 0.12s ease;
   }
 
   .exam-writing .exam-paper-item.is-focused .exam-paper-number {
-    background: var(--ui-accent-soft, var(--exam-accent-soft));
     color: var(--desk-tone);
   }
 
@@ -988,37 +998,29 @@
   }
 
   .exam-writing .exam-paper-points {
-    display: inline-flex;
-    align-items: center;
-    height: 20px;
-    padding: 0 7px;
-    margin-right: 7px;
-    border-radius: 999px;
-    background: var(--ui-surface-subtle, var(--exam-subtle));
+    margin-right: 4px;
+    font-size: 12px;
+    font-weight: 500;
     color: var(--exam-paper-muted);
-    font-size: 11px;
-    font-weight: 600;
-    vertical-align: 1px;
   }
 
   .exam-zoom-one {
     display: grid;
     place-items: center;
-    width: 30px;
-    height: 30px;
+    width: 24px;
+    height: 24px;
     position: absolute;
-    right: 12px;
-    top: 18px;
-    border-radius: 8px;
+    right: 8px;
+    top: 10px;
+    border-radius: 6px;
     color: var(--exam-paper-muted);
     background: transparent;
     border: 1px solid transparent;
     opacity: 0;
     transition:
-      opacity 0.14s ease,
-      background-color 0.14s ease,
-      border-color 0.14s ease,
-      color 0.14s ease;
+      opacity 0.12s ease,
+      background-color 0.12s ease,
+      color 0.12s ease;
   }
 
   .exam-paper-item:is(:hover, :focus-within, .is-focused) .exam-zoom-one {
@@ -1027,71 +1029,69 @@
 
   .exam-zoom-one:hover {
     background: var(--ui-accent-soft, var(--exam-accent-soft));
-    border-color: color-mix(in srgb, var(--desk-tone) 24%, transparent);
     color: var(--desk-tone);
   }
 
   /* ========================================================================
-     Bespoke Tactile Option Cards (Paper & Solo/Spread Modes)
-     Replaces raw native radio/checkbox look with tactile keycap cards!
+     Clean Printed-Paper Options with Precision Scantron Letter Bubbles
+     No heavy gray box slabs at rest; crisp inked fill on selection!
      ======================================================================== */
   .exam-writing .exam-paper-options {
     display: grid;
-    gap: 9px 12px;
-    margin: 0 0 4px 37px;
+    gap: 3px 10px;
+    margin: 0 0 2px 24px;
   }
 
-  .exam-writing .exam-paper-options:is(.is-row, .is-pair) {
+  .exam-writing .exam-paper-options.is-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .exam-writing .exam-paper-options.is-pair {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .exam-writing .exam-paper-options.is-stack {
+    grid-template-columns: 1fr;
   }
 
   .exam-writing .epub-exam-options-grid {
     display: grid;
-    gap: 10px;
+    gap: 6px;
   }
 
   .exam-writing :is(.exam-paper-option, .epub-exam-option-item) {
     position: relative;
     display: flex;
     align-items: flex-start;
-    gap: 11px;
-    min-height: 46px;
-    padding: 10px 13px;
-    border: 1px solid
-      var(--exam-opt-border, var(--ui-border-subtle, var(--exam-border-subtle)));
-    border-radius: 10px;
-    background: var(
-      --exam-opt-bg,
-      var(--ui-surface-subtle, var(--exam-subtle))
-    );
+    gap: 8px;
+    min-height: 30px;
+    padding: 5px 9px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
     color: var(--exam-paper-ink, var(--ui-ink-primary));
-    font-size: 14.5px;
-    line-height: 1.65;
+    font-size: 13px;
+    line-height: 1.55;
     box-shadow: none;
     overflow-wrap: anywhere;
     cursor: pointer;
     user-select: text;
     transition:
-      background-color 0.14s ease,
-      border-color 0.14s ease,
-      box-shadow 0.14s ease,
-      transform 0.1s ease;
+      background-color 0.12s ease,
+      border-color 0.12s ease,
+      color 0.12s ease;
   }
 
   .exam-writing
     :is(.exam-paper-option, .epub-exam-option-item):hover:not(
       :has(input:disabled)
     ) {
-    background: var(--ui-surface-card, var(--exam-surface));
-    border-color: var(--ui-border-strong, var(--exam-border));
-    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
-  }
-
-  .exam-writing
-    :is(.exam-paper-option, .epub-exam-option-item):active:not(
-      :has(input:disabled)
-    ) {
-    transform: scale(0.994);
+    background: color-mix(
+      in srgb,
+      var(--desk-tone) 5.5%,
+      var(--ui-surface-hover, transparent)
+    );
+    border-color: color-mix(in srgb, var(--desk-tone) 16%, transparent);
   }
 
   .exam-writing
@@ -1099,10 +1099,10 @@
       .exam-option-native:focus-visible
     ) {
     border-color: var(--desk-tone);
-    box-shadow: 0 0 0 2.5px
+    box-shadow: 0 0 0 2px
       var(
         --ui-accent-ring,
-        color-mix(in srgb, var(--desk-tone) 24%, transparent)
+        color-mix(in srgb, var(--desk-tone) 22%, transparent)
       );
   }
 
@@ -1110,31 +1110,31 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    flex: 0 0 24px;
-    width: 24px;
-    height: 24px;
+    flex: 0 0 19px;
+    width: 19px;
+    height: 19px;
     margin-top: 1px;
-    border-radius: 7px;
-    border: 1px solid var(--ui-border-default, var(--exam-border));
-    background: var(--ui-surface-card, var(--exam-surface));
+    border-radius: 999px;
+    border: 1px solid var(--ui-border-strong, var(--exam-border));
+    background: transparent;
     color: var(--ui-ink-secondary, var(--exam-body));
-    font-size: 12px;
-    font-weight: 700;
+    font-size: 10.5px;
+    font-weight: 650;
     line-height: 1;
     font-variant-numeric: tabular-nums;
     transition:
-      background-color 0.14s ease,
-      border-color 0.14s ease,
-      color 0.14s ease;
+      background-color 0.12s ease,
+      border-color 0.12s ease,
+      color 0.12s ease;
   }
 
   .exam-option-key.is-multi {
-    border-radius: 5px;
+    border-radius: 4px;
   }
 
   .exam-option-key.is-tf {
     border-radius: 999px;
-    font-size: 12.5px;
+    font-size: 11px;
   }
 
   .exam-writing
@@ -1157,26 +1157,30 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    flex: 0 0 18px;
-    width: 18px;
-    height: 24px;
+    flex: 0 0 14px;
+    width: 14px;
+    height: 19px;
     margin-top: 1px;
     color: var(--desk-tone);
   }
 
-  /* Selected Option Card */
+  .exam-option-mark svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  /* Selected Option: Clean Inked Bubble + Soft Theme-Aligned Accent Highlight */
   .exam-writing
     :is(.exam-paper-option, .epub-exam-option-item).is-selected:not(
       .is-correct,
       .is-wrong
     ) {
-    background: color-mix(
-      in srgb,
-      var(--desk-tone) 7.5%,
-      var(--ui-surface-card, var(--exam-surface))
+    background: var(
+      --ui-accent-soft,
+      color-mix(in srgb, var(--desk-tone) 10%, transparent)
     );
-    border-color: var(--desk-tone);
-    box-shadow: 0 1px 5px color-mix(in srgb, var(--desk-tone) 13%, transparent);
+    border-color: color-mix(in srgb, var(--desk-tone) 34%, transparent);
+    box-shadow: none;
     color: var(--exam-paper-ink, var(--ui-ink-primary));
   }
 
@@ -1197,7 +1201,7 @@
     font-weight: 550;
   }
 
-  /* Correct Option Card (Post-Submit) */
+  /* Correct Option (Post-Submit) */
   .exam-writing :is(.exam-paper-option, .epub-exam-option-item).is-correct {
     background: var(--ui-success-soft, var(--exam-success-bg));
     border-color: var(--ui-success-border, var(--exam-success-border));
@@ -1219,7 +1223,7 @@
     color: var(--ui-success, var(--exam-success));
   }
 
-  /* Wrong Option Card (Post-Submit) */
+  /* Wrong Option (Post-Submit) */
   .exam-writing :is(.exam-paper-option, .epub-exam-option-item).is-wrong {
     background: var(--ui-danger-soft, var(--exam-danger-bg));
     border-color: var(--ui-danger-border, var(--exam-danger-border));
@@ -1246,8 +1250,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin: 2px 0 6px 37px;
-    font-size: 12px;
+    margin: 2px 0 5px 24px;
+    font-size: 11.5px;
     font-weight: 550;
     color: var(--exam-paper-muted, var(--ui-ink-muted));
   }
@@ -1265,43 +1269,49 @@
   .exam-writing
     .exam-paper-item
     :is(.exam-paper-answer-editor, .epub-exam-code-editor) {
-    width: calc(100% - 37px);
-    margin-left: 37px;
+    width: calc(100% - 24px);
+    margin-left: 24px;
   }
 
   .exam-writing :is(.exam-paper-answer-editor, .epub-exam-answer-editor) {
     field-sizing: content;
-    font: 14.5px/1.75 var(--ui-font, system-ui, sans-serif);
-    padding: 12px 15px;
+    font: 13px/1.65 var(--ui-font, system-ui, sans-serif);
+    padding: 9px 12px;
     resize: vertical;
-    min-height: 140px;
-    border-radius: 10px;
-    background: var(--ui-surface-input, var(--exam-input-bg));
+    min-height: 96px;
+    border-radius: 7px;
+    background: var(--ui-prose-quote-bg, var(--ui-surface-subtle));
     background-image: none;
     border: 1px solid var(--ui-border-default, var(--exam-border));
     color: var(--exam-paper-ink, var(--ui-ink-primary));
     outline: none;
     transition:
-      border-color 0.14s ease,
-      box-shadow 0.14s ease;
+      background-color 0.12s ease,
+      border-color 0.12s ease,
+      box-shadow 0.12s ease;
+  }
+
+  .exam-writing :is(.exam-paper-answer-editor, .epub-exam-answer-editor):focus {
+    background: var(--exam-paper-bg, var(--ui-surface-input));
   }
 
   .exam-writing .epub-exam-code-editor {
-    border-radius: 10px;
-    padding: 13px 15px;
+    border-radius: 7px;
+    padding: 10px 12px;
+    font-size: 12.5px;
     border: 1px solid var(--ui-border-default, var(--exam-border));
     background: var(--ui-syntax-bg, var(--exam-input-bg));
     color: var(--ui-syntax-fg, var(--exam-ink));
     outline: none;
     transition:
-      border-color 0.14s ease,
-      box-shadow 0.14s ease;
+      border-color 0.12s ease,
+      box-shadow 0.12s ease;
   }
 
   .exam-writing textarea:focus {
     outline: none;
     border-color: var(--desk-tone);
-    box-shadow: 0 0 0 3px
+    box-shadow: 0 0 0 2px
       var(
         --ui-accent-ring,
         color-mix(in srgb, var(--desk-tone) 20%, transparent)
@@ -1312,26 +1322,45 @@
     .exam-paper-item
     :is(
       .epub-exam-math-preview,
-      .epub-exam-code-run,
+      .epub-exam-code-actions,
       .epub-exam-code-results,
       .exam-paper-inline-review
     ) {
-    margin-left: 37px;
+    margin-left: 24px;
   }
 
-  .exam-writing .epub-exam-code-run {
-    margin-top: 8px;
-    height: 32px;
-    padding: 0 13px;
-    border-radius: 8px;
+  .exam-writing .epub-exam-code-actions {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  .exam-writing .epub-exam-code-run,
+  .exam-writing .epub-exam-code-lab-btn {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 6px;
     border: 1px solid var(--ui-border-default, var(--exam-border));
-    background: var(--ui-surface-card, var(--exam-surface));
+    background: var(--ui-surface-subtle, var(--exam-subtle));
     color: var(--ui-ink-primary, var(--exam-ink));
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
   }
 
-  .exam-writing .epub-exam-code-run:hover:not(:disabled) {
+  .exam-writing .epub-exam-code-lab-btn {
+    color: var(--desk-tone);
+    border-color: color-mix(
+      in srgb,
+      var(--desk-tone) 30%,
+      var(--ui-border-default)
+    );
+    background: transparent;
+  }
+
+  .exam-writing .epub-exam-code-run:hover:not(:disabled),
+  .exam-writing .epub-exam-code-lab-btn:hover:not(:disabled) {
     border-color: var(--desk-tone);
     background: var(--ui-accent-soft, var(--exam-accent-soft));
     color: var(--desk-tone);
@@ -1339,8 +1368,8 @@
 
   .exam-chosen-count {
     display: block;
-    margin: 7px 0 0 37px;
-    font-size: 11.5px;
+    margin: 4px 0 0 24px;
+    font-size: 11px;
     color: var(--exam-paper-muted, var(--ui-ink-muted));
   }
 
@@ -1350,12 +1379,12 @@
 
   /* --- Inline Review / Solution / Mastery Segmented --- */
   .exam-writing .exam-paper-inline-review {
-    margin-top: 12px;
-    padding: 10px 14px;
-    border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-    border-radius: 10px;
-    background: var(--ui-surface-subtle, var(--exam-subtle));
-    font-size: 13px;
+    margin-top: 8px;
+    padding: 8px 11px;
+    border: 1px solid var(--exam-paper-rule, var(--ui-border-subtle));
+    border-radius: 8px;
+    background: var(--ui-prose-quote-bg, var(--ui-surface-subtle));
+    font-size: 12.5px;
   }
 
   .exam-writing .exam-paper-inline-review > summary {
@@ -1366,23 +1395,23 @@
   }
 
   .exam-writing .epub-exam-ai-solution {
-    margin-top: 12px;
-    padding: 13px 15px;
-    background: var(--ui-surface-card, var(--exam-surface));
-    border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-    border-left: 3px solid var(--ui-success, var(--exam-success));
-    border-radius: 10px;
-    font-size: 14px;
-    line-height: 1.75;
+    margin-top: 8px;
+    padding: 10px 12px;
+    background: var(--exam-paper-bg, var(--ui-prose-bg));
+    border: 1px solid var(--exam-paper-rule, var(--ui-border-subtle));
+    border-left: 2.5px solid var(--ui-success, var(--exam-success));
+    border-radius: 7px;
+    font-size: 12.5px;
+    line-height: 1.65;
     overflow-wrap: anywhere;
   }
 
   .exam-writing :is(.epub-exam-grade, .epub-exam-rubric) {
-    margin-top: 10px;
-    padding-top: 10px;
-    border-top: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-    font-size: 13.5px;
-    line-height: 1.7;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--exam-paper-rule, var(--ui-border-subtle));
+    font-size: 12.5px;
+    line-height: 1.6;
     overflow-wrap: anywhere;
   }
 
@@ -1390,22 +1419,22 @@
     display: inline-flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 5px;
-    margin-top: 12px;
-    padding: 4px;
-    border-radius: 9px;
-    border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-    background: var(--ui-surface-card, var(--exam-surface));
+    gap: 4px;
+    margin-top: 8px;
+    padding: 3px;
+    border-radius: 7px;
+    border: 1px solid var(--exam-paper-rule, var(--ui-border-subtle));
+    background: var(--exam-paper-bg, var(--ui-prose-bg));
   }
 
   .exam-writing .epub-exam-review-segmented :is(button, span) {
-    font-size: 12px;
+    font-size: 11.5px;
   }
 
   .exam-writing .epub-exam-review-segmented button {
-    min-height: 28px;
-    padding: 0 10px;
-    border-radius: 6px;
+    min-height: 24px;
+    padding: 0 8px;
+    border-radius: 5px;
     border: 1px solid transparent;
   }
 
@@ -1417,17 +1446,17 @@
   .exam-override {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin-top: 10px;
+    gap: 6px;
+    margin-top: 8px;
     color: var(--ui-ink-secondary, var(--exam-body));
-    font-size: 13px;
+    font-size: 12px;
   }
 
   .exam-override input {
-    width: 72px;
-    height: 30px;
-    padding: 0 8px;
-    border-radius: 7px;
+    width: 64px;
+    height: 26px;
+    padding: 0 7px;
+    border-radius: 6px;
     background: var(--ui-surface-input, var(--exam-input-bg));
     color: var(--ui-ink-primary, var(--exam-ink));
     border: 1px solid var(--ui-border-default, var(--exam-border));
@@ -1436,14 +1465,14 @@
   /* --- Solo / Focus & Spread Leaf Mode --- */
   .exam-leaves {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
-    padding: 20px;
+    gap: 14px;
+    padding: 16px;
     overflow: auto;
     background: var(--ui-surface-app, var(--exam-bg));
   }
 
   .exam-leaves.is-solo {
-    grid-template-columns: minmax(0, 780px);
+    grid-template-columns: minmax(0, 720px);
     justify-content: center;
   }
 
@@ -1453,13 +1482,14 @@
 
   .exam-leaves .epub-exam-leaf-shell > .epub-exam-leaf {
     border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-    border-radius: 14px;
-    background: var(--ui-surface-card, var(--exam-surface));
-    box-shadow:
-      0 2px 14px rgba(15, 23, 42, 0.045),
-      0 1px 2px rgba(15, 23, 42, 0.03);
-    padding: clamp(22px, 3.6cqw, 38px);
-    color: var(--ui-ink-primary, var(--exam-ink));
+    border-radius: 10px;
+    background: var(
+      --exam-paper-bg,
+      var(--ui-prose-bg, var(--ui-surface-reading))
+    );
+    box-shadow: var(--ui-shadow-sm, 0 1px 6px rgba(15, 23, 42, 0.04));
+    padding: clamp(18px, 3cqw, 28px);
+    color: var(--exam-paper-ink, var(--ui-prose-ink, var(--ui-ink-primary)));
   }
 
   .exam-leaves .epub-exam-leaf-shell + .epub-exam-leaf-shell {
@@ -1470,53 +1500,54 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 18px;
-    padding-bottom: 12px;
+    margin-bottom: 14px;
+    padding-bottom: 10px;
     border-bottom: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
   }
 
   .exam-leaves .epub-exam-q-badge {
     display: inline-flex;
     align-items: center;
-    height: 24px;
-    padding: 0 9px;
+    height: 22px;
+    padding: 0 8px;
     border-radius: 999px;
     background: var(--ui-accent-soft, var(--exam-accent-soft));
     border: 0;
     color: var(--desk-tone);
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 650;
   }
 
   .exam-leaves .epub-exam-q-type {
-    font-size: 12px;
+    font-size: 11.5px;
     color: var(--ui-ink-muted, var(--exam-muted));
   }
 
   .exam-leaves .epub-exam-q-points {
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
     color: var(--ui-ink-muted, var(--exam-muted));
     font-variant-numeric: tabular-nums;
   }
 
   .exam-leaves.is-solo .epub-exam-leaf-prompt {
-    font-size: 19px;
+    font-size: 15.5px;
     font-weight: 650;
     line-height: 1.65;
-    margin: 0 0 20px;
+    margin: 0 0 14px;
   }
 
   .exam-leaves .epub-exam-leaf-prompt {
-    font-size: 16.5px;
+    font-size: 14.5px;
     font-weight: 650;
     line-height: 1.65;
-    margin: 0 0 18px;
+    margin: 0 0 12px;
   }
 
   .exam-leaves.is-solo .epub-exam-option-item {
-    font-size: 15.5px;
-    padding: 13px 16px;
+    font-size: 13.5px;
+    padding: 7px 10px;
+    border-color: var(--ui-border-subtle, var(--exam-border-subtle));
   }
 }
 
@@ -1526,34 +1557,34 @@
 .exam-desk .exam-dialog {
   margin: auto;
   padding: 0;
-  max-height: 88vh;
-  width: min(490px, 94vw);
+  max-height: 86vh;
+  width: min(460px, 94vw);
   max-width: 100%;
   background: var(--ui-surface-elevated, var(--exam-surface));
   color: var(--ui-ink-primary, var(--exam-ink));
   border: 1px solid var(--ui-border-default, var(--exam-border));
-  border-radius: 14px;
-  box-shadow: var(--ui-shadow-lg, 0 18px 42px rgba(15, 23, 42, 0.18));
+  border-radius: 12px;
+  box-shadow: var(--ui-shadow-lg, 0 16px 38px rgba(15, 23, 42, 0.16));
   font: inherit;
   overflow: hidden;
 }
 
 .exam-dialog::backdrop {
-  background: var(--ui-surface-overlay, rgba(15, 23, 42, 0.36));
+  background: var(--ui-surface-overlay, rgba(15, 23, 42, 0.34));
   backdrop-filter: blur(2px);
 }
 
 .exam-dialog:is(.is-start, .is-end) {
   height: 100%;
   max-height: 100%;
-  width: min(320px, 100%);
+  width: min(300px, 100%);
   border-radius: 0;
   margin: 0 auto 0 0;
 }
 
 .exam-dialog.is-end {
   margin: 0 0 0 auto;
-  width: min(280px, 100%);
+  width: min(260px, 100%);
 }
 
 .exam-dialog:is(.is-start, .is-end)
@@ -1562,35 +1593,35 @@
 }
 
 .exam-check {
-  padding: 22px 24px;
+  padding: 18px 20px;
   overflow-wrap: anywhere;
 }
 
 .exam-check h2,
 .exam-result h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: 15.5px;
   font-weight: 700;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
   color: var(--ui-ink-primary, var(--exam-ink));
 }
 
 .exam-check p {
-  margin: 10px 0;
-  font-size: 13px;
+  margin: 8px 0;
+  font-size: 12.5px;
   color: var(--ui-ink-secondary, var(--exam-body));
   white-space: pre-wrap;
 }
 
 .exam-check footer {
   justify-content: flex-end;
-  padding-top: 14px;
-  margin-top: 10px;
+  padding-top: 12px;
+  margin-top: 8px;
   border-top: 1px solid var(--desk-line);
 }
 
 .exam-check details > div {
-  padding: 12px 0 4px;
+  padding: 10px 0 4px;
   border-bottom: 1px solid var(--desk-line);
 }
 
@@ -1598,18 +1629,18 @@
   max-height: 36vh;
   overflow: auto;
   border: 1px solid var(--desk-line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--ui-surface-subtle, var(--exam-subtle));
-  margin: 12px 0;
+  margin: 10px 0;
 }
 
 .exam-desk .exam-check .exam-missing button {
   display: flex;
-  gap: 12px;
+  gap: 10px;
   align-items: center;
   width: 100%;
   color: var(--desk-tone);
-  padding: 10px 12px;
+  padding: 8px 10px;
   border-radius: 0;
   border-bottom: 1px solid var(--desk-line);
 }
@@ -1629,10 +1660,10 @@
 .exam-kbd-grid {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 10px 16px;
+  gap: 8px 14px;
   align-items: center;
-  margin: 16px 0 14px;
-  font-size: 13px;
+  margin: 12px 0 10px;
+  font-size: 12.5px;
   color: var(--ui-ink-primary, var(--exam-ink));
 }
 
@@ -1640,55 +1671,62 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 56px;
-  padding: 3px 8px;
-  border-radius: 6px;
+  min-width: 52px;
+  padding: 2px 7px;
+  border-radius: 5px;
   border: 1px solid var(--ui-border-default, var(--exam-border));
   background: var(--ui-surface-subtle, var(--exam-subtle));
   color: var(--ui-ink-primary, var(--exam-ink));
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 650;
 }
 
 .exam-help-meta {
-  font-size: 12px !important;
+  font-size: 11.5px !important;
   color: var(--ui-ink-muted, var(--exam-muted)) !important;
-  margin: 6px 0 !important;
+  margin: 5px 0 !important;
 }
 
 /* ==========================================================================
-   Result Scorecard Banner (Post-Submit)
+   Compact Result Scorecard Banner (Post-Submit)
    ========================================================================== */
 .exam-result {
-  width: min(880px, calc(100% - 36px));
-  margin: 18px auto 0;
-  padding: 22px 26px;
-  color: var(--ui-ink-primary, var(--exam-ink));
-  border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
-  border-radius: 14px;
-  background: var(--ui-surface-card, var(--exam-surface));
-  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
-  font: 13.5px/1.6 var(--ui-font, system-ui, sans-serif);
+  width: min(820px, calc(100% - 32px));
+  margin: 14px auto 0;
+  padding: 16px 20px;
+  color: var(--exam-paper-ink, var(--ui-prose-ink, var(--ui-ink-primary)));
+  border: 1px solid var(--exam-paper-border, var(--ui-border-subtle));
+  border-radius: 10px;
+  background: var(
+    --exam-paper-bg,
+    var(--ui-prose-bg, var(--ui-surface-reading))
+  );
+  box-shadow: var(--ui-shadow-sm, 0 1px 6px rgba(15, 23, 42, 0.04));
+  font: 12.5px/1.55 var(--ui-font, system-ui, sans-serif);
+}
+
+.exam-writing .exam-paper-scroll:has(.is-wide) .exam-result {
+  width: min(1240px, calc(100% - 28px));
 }
 
 .exam-result p,
 .exam-result small,
 .exam-results-line span {
   color: var(--ui-ink-muted, var(--exam-muted));
-  font-size: 12.5px;
+  font-size: 11.5px;
 }
 
 .exam-result header small {
   display: block;
-  margin-bottom: 3px;
+  margin-bottom: 2px;
 }
 
 .exam-results-line {
   display: grid;
   grid-template-columns: 1.35fr repeat(3, 1fr);
-  gap: 10px;
-  margin: 18px 0 12px;
+  gap: 8px;
+  margin: 14px 0 10px;
   align-items: stretch;
 }
 
@@ -1697,14 +1735,14 @@
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   text-align: left;
   font-variant-numeric: tabular-nums;
-  padding: 12px 14px;
-  border-radius: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
   border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
   background: var(--ui-surface-subtle, var(--exam-subtle));
-  line-height: 1.35;
+  line-height: 1.3;
 }
 
 .exam-desk .exam-result .exam-results-line > :first-child {
@@ -1719,7 +1757,7 @@
 }
 
 .exam-results-line strong {
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--ui-ink-primary, var(--exam-ink));
 }
@@ -1730,36 +1768,36 @@
 
 .exam-result-actions {
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 16px 0 22px;
+  gap: 6px;
+  margin: 12px 0 16px;
 }
 
 .exam-desk .exam-result .exam-result-actions button:not(.exam-main) {
   border-color: var(--ui-border-default, var(--exam-border));
-  background: var(--ui-surface-card, var(--exam-surface));
+  background: var(--ui-surface-subtle, var(--exam-subtle));
   color: var(--ui-ink-primary, var(--exam-ink));
 }
 
 .exam-breakdown h3 {
-  margin: 0 0 10px;
-  font-size: 13.5px;
+  margin: 0 0 8px;
+  font-size: 12.5px;
   font-weight: 650;
   color: var(--ui-ink-primary, var(--exam-ink));
 }
 
 .exam-breakdown-row {
   display: grid;
-  grid-template-columns: 7.5em 1fr 7.5em;
+  grid-template-columns: 7em 1fr 7em;
   align-items: center;
-  gap: 12px;
-  min-height: 30px;
-  font-size: 12.5px;
+  gap: 10px;
+  min-height: 26px;
+  font-size: 12px;
 }
 
 .exam-breakdown-track {
   display: block;
   width: 100%;
-  height: 6px;
+  height: 5px;
   border-radius: 999px;
   background: var(--ui-surface-subtle, var(--exam-subtle));
   overflow: hidden;
@@ -1796,19 +1834,19 @@
 
 @container examdesk (max-width: 620px) {
   .exam-desk :is(.exam-tools, .exam-controls) :is(button, summary) {
-    padding-inline: 7px;
-    font-size: 12px;
+    padding-inline: 6px;
+    font-size: 11.5px;
   }
   .exam-desk .exam-controls button.exam-main {
-    padding-inline: 12px;
-    font-size: 12.5px;
+    padding-inline: 10px;
+    font-size: 11.5px;
   }
   .exam-tools .exam-breadcrumb,
   .exam-controls .exam-remaining {
     display: none;
   }
   .exam-controls > div {
-    gap: 4px;
+    gap: 3px;
   }
   .exam-tools .exam-save {
     margin-right: auto;
@@ -1823,26 +1861,29 @@
     justify-content: space-between;
   }
   .exam-tools .exam-back {
-    max-width: 62px;
+    max-width: 58px;
     overflow: hidden;
   }
 }
 
 @container writing (max-width: 660px) {
   .exam-writing .exam-paper-sheet {
-    width: calc(100% - 20px);
-    margin: 12px auto 24px;
-    padding: 20px 16px 36px;
-    border-radius: 12px;
+    width: calc(100% - 16px);
+    margin: 10px auto 20px;
+    padding: 16px 14px 28px;
+    border-radius: 8px;
   }
   .exam-writing .exam-paper-item {
-    margin: 2px -8px;
-    padding: 16px 10px;
+    margin: 1px -6px;
+    padding: 11px 8px;
   }
   .exam-writing .exam-paper-options {
     margin-left: 0;
   }
-  .exam-writing .exam-paper-options:is(.is-row, .is-pair) {
+  .exam-writing .exam-paper-options.is-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .exam-writing .exam-paper-options.is-pair {
     grid-template-columns: 1fr;
   }
   .exam-writing .epub-exam-answer-label,
@@ -1853,7 +1894,7 @@
     .exam-paper-item
     :is(
       .epub-exam-math-preview,
-      .epub-exam-code-run,
+      .epub-exam-code-actions,
       .epub-exam-code-results,
       .exam-paper-inline-review
     ),
@@ -1865,31 +1906,37 @@
     overflow-x: auto;
     flex-wrap: nowrap;
     padding-inline: 10px;
-    gap: 8px;
+    gap: 6px;
   }
   .exam-leaves {
-    padding: 12px;
+    padding: 10px;
   }
   .exam-leaves.is-split {
     grid-template-columns: 1fr;
     grid-template-rows: 42% 58%;
   }
   .exam-leaves .epub-exam-leaf-shell > .epub-exam-leaf {
-    padding: 18px;
+    padding: 16px;
   }
   .exam-result {
-    width: calc(100% - 20px);
-    padding: 16px 14px;
+    width: calc(100% - 16px);
+    padding: 14px 12px;
   }
   .exam-results-line {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .exam-results-line strong {
-    font-size: 19px;
+    font-size: 17px;
   }
   .exam-breakdown-row {
-    grid-template-columns: 6.5em 1fr 6em;
+    grid-template-columns: 6em 1fr 6em;
     gap: 8px;
+  }
+}
+
+@container writing (max-width: 440px) {
+  .exam-writing .exam-paper-options.is-row {
+    grid-template-columns: 1fr;
   }
 }
 

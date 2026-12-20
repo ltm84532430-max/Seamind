@@ -18,6 +18,8 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import 'pdfjs-dist/web/pdf_viewer.css';
 import ReaderHeader from '../ebook/ReaderHeader';
+import { PdfBookTools } from '../ebook/PdfBookTools';
+import { usePdfBookFullscreen } from '../ebook/use-pdf-book-fullscreen';
 import { libraryApi } from '../library/library-api';
 import type { PdfBookDocument } from '../library/library';
 import {
@@ -112,6 +114,8 @@ type PaperPdfReaderProps = (
   | {
       paper: PaperItem;
       book?: never;
+      bookVisible?: never;
+      initialBookPage?: never;
       rootPath?: never;
       onClose: () => void;
       onReadStarted: (paperId: string) => void;
@@ -130,6 +134,8 @@ type PaperPdfReaderProps = (
   | {
       paper?: never;
       book: PdfBookDocument;
+      bookVisible?: boolean;
+      initialBookPage?: number;
       rootPath: string;
       onClose: () => void;
       onReadStarted?: never;
@@ -158,6 +164,8 @@ interface SelectionDraft {
 export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   paper,
   book,
+  bookVisible = true,
+  initialBookPage,
   rootPath,
   onClose,
   onReadStarted,
@@ -169,6 +177,9 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   onSendSelectionToCodeLab,
 }) => {
   const isBook = Boolean(book);
+  const { host, fullscreen, toggle } = usePdfBookFullscreen(
+    isBook && bookVisible,
+  );
   const phase = useWorkspacePhase(isBook ? 'reader' : 'literature');
   const suspended = phase === 'suspended' || phase === 'evicted';
   const readerId = paper?.id ?? `book:${rootPath}:${book?.relativePath}`;
@@ -201,12 +212,21 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<ReaderMode>('auto');
   const [zoomMode, setZoomMode] = useState<ZoomMode>('fitPage');
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('annotations');
+  const [windowSidebarOpen, setWindowSidebarOpen] = useState(true);
+  const [fullSidebarOpen, setFullSidebarOpen] = useState(false);
+  const sidebarOpen = fullscreen ? fullSidebarOpen : windowSidebarOpen;
+  const setSidebarOpen = fullscreen ? setFullSidebarOpen : setWindowSidebarOpen;
+  const toggleFullscreen = () => {
+    if (!fullscreen) setFullSidebarOpen(false);
+    toggle();
+  };
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(
+    isBook ? 'outline' : 'annotations',
+  );
   const [outlineViewMode, setOutlineViewMode] = useState<'thumbnails' | 'toc'>(
     'thumbnails',
   );
-  const [thumbColumns, setThumbColumns] = useState<2 | 3>(3);
+  const [thumbColumns, setThumbColumns] = useState<2 | 3>(isBook ? 2 : 3);
   const [scrubbingPage, setScrubbingPage] = useState<number | null>(null);
   const [outline, setOutline] = useState<PdfOutlineEntry[]>([]);
   const [bookmarks, setBookmarks] = useState<PaperBookmark[]>([]);
@@ -517,8 +537,14 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
         setMode(preferences.mode);
         setZoomMode(preferences.zoomMode);
         const openingWidth = stageRef.current?.clientWidth || window.innerWidth;
-        setSidebarOpen(preferences.sidebarOpen && openingWidth > 640);
-        setSidebarTab(preferences.sidebarTab);
+        setWindowSidebarOpen(preferences.sidebarOpen && openingWidth > 640);
+        if (book) {
+          setSidebarTab('outline');
+          setOutlineViewMode('thumbnails');
+          setThumbColumns(2);
+        } else {
+          setSidebarTab(preferences.sidebarTab);
+        }
 
         const task = getDocument({ url: convertFileSrc(opened.path) });
         loadingTask = task;
@@ -529,7 +555,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
           return;
         }
         const safePage = clamp(
-          progress?.pageNumber ?? 1,
+          initialBookPage ?? progress?.pageNumber ?? 1,
           1,
           loadedPdf.numPages,
         );
@@ -547,6 +573,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
           layout === 'spread' ? spreadStart(safePage) : safePage;
         if (
           book &&
+          !initialBookPage &&
           layout === 'scroll' &&
           progress &&
           'offsetRatio' in progress &&
@@ -613,7 +640,14 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
       }
       pdfTaskRef.current = null;
     };
-  }, [book?.relativePath, onReadStarted, paper?.id, readerId, rootPath]);
+  }, [
+    book?.relativePath,
+    initialBookPage,
+    onReadStarted,
+    paper?.id,
+    readerId,
+    rootPath,
+  ]);
 
   useEffect(() => {
     if (!pdf || loading || effectiveMode !== 'scroll') return;
@@ -787,12 +821,17 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     try {
       localStorage.setItem(
         preferenceKey(readerId, pdfSha256),
-        JSON.stringify({ mode, zoomMode, sidebarOpen, sidebarTab }),
+        JSON.stringify({
+          mode,
+          zoomMode,
+          sidebarOpen: windowSidebarOpen,
+          sidebarTab,
+        }),
       );
     } catch {
       // Reading remains available if local preferences cannot be saved.
     }
-  }, [mode, readerId, pdfSha256, sidebarOpen, sidebarTab, zoomMode]);
+  }, [mode, readerId, pdfSha256, windowSidebarOpen, sidebarTab, zoomMode]);
 
   useEffect(() => {
     if (!pdfSha256 || !preferencesReadyRef.current) return;
@@ -1775,12 +1814,27 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     [],
   );
 
+  const openSearch = () => {
+    setSidebarOpen(true);
+    setSidebarTab('search');
+    window.requestAnimationFrame(() => searchInputRef.current?.focus());
+  };
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isBook && event.key === 'F11') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) toggleFullscreen();
+      return;
+    }
+    if (
+      event.defaultPrevented ||
+      (event.target as HTMLElement).closest('.pdf-book-menu')
+    )
+      return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
       event.preventDefault();
-      setSidebarOpen(true);
-      setSidebarTab('search');
-      window.requestAnimationFrame(() => searchInputRef.current?.focus());
+      openSearch();
       return;
     }
     const target = event.target as HTMLElement;
@@ -1793,6 +1847,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
       return;
     if (event.key === 'Escape') {
       event.preventDefault();
+      if (event.repeat || fullscreen) return;
       if (selectionDraft) {
         setSelectionDraft(null);
         setPopoverAnchor(null);
@@ -1837,13 +1892,64 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     goToPage(requested);
   };
 
+  const translateOrStop = () => {
+    if (translatingPage !== null) {
+      handleCancelPageTranslation();
+      return;
+    }
+    if (translationDisplayMode === 'off') setTranslationDisplayMode('sidebar');
+    setSidebarTab('translation');
+    setSidebarOpen(true);
+    void handleTranslatePage(pageNumber, false);
+  };
+  const stopLabel =
+    translatingPage === null
+      ? null
+      : translationProgress
+        ? `停止 (${translationProgress.done}/${translationProgress.total})`
+        : '停止翻译';
+
   const currentBookmark = bookmarks.some(
     (bookmark) => bookmark.pageNumber === pageNumber,
+  );
+  const fullscreenButton = isBook && (
+    <button
+      type="button"
+      className="pdf-book-fullscreen-toggle"
+      title={fullscreen ? '退出全屏 (Esc)' : '全屏阅读 (F11)'}
+      aria-label={fullscreen ? '退出全屏' : '全屏阅读'}
+      aria-keyshortcuts="F11"
+      onClick={toggleFullscreen}
+    >
+      <svg
+        width="15"
+        height="15"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path
+          d={
+            fullscreen
+              ? 'M3 8h5V3m8 0v5h5M3 16h5v5m8 0v-5h5'
+              : 'M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5'
+          }
+        />
+      </svg>
+      <span className="pdf-book-tool-label">
+        {fullscreen ? '退出全屏' : '全屏'}
+      </span>
+    </button>
   );
 
   return (
     <div
-      className={`paper-reader-overlay${isBook ? ' is-book-reader' : ''}`}
+      ref={host}
+      className={`paper-reader-overlay${isBook ? ' is-book-reader' : ''}${fullscreen ? ' is-book-fullscreen' : ''}`}
       role={isBook ? 'region' : 'dialog'}
       aria-modal={isBook ? undefined : 'true'}
       aria-label={isBook ? 'PDF 电子书阅读器' : '论文 PDF 阅读器'}
@@ -1858,6 +1964,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
           title={readerTitle}
           actions={
             <>
+              {!fullscreen && fullscreenButton}
               <button
                 type="button"
                 className="paper-reader-side-toggle"
@@ -1879,10 +1986,36 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
         />
 
         <div
-          className="paper-reader-toolbar"
+          className={
+            isBook
+              ? 'paper-reader-toolbar pdf-book-toolbar'
+              : 'paper-reader-toolbar'
+          }
           role="toolbar"
           aria-label="PDF 阅读设置"
         >
+          {fullscreen && (
+            <button
+              type="button"
+              className="pdf-book-sidebar-toggle"
+              aria-pressed={sidebarOpen}
+              aria-label={sidebarOpen ? '收起侧栏' : '显示侧栏'}
+              title={sidebarOpen ? '收起侧栏' : '显示侧栏'}
+              onClick={() => setSidebarOpen((open) => !open)}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                aria-hidden="true"
+              >
+                <path d="M3 4h18v16H3zM9 4v16" />
+              </svg>
+            </button>
+          )}
           <div className="paper-reader-pages">
             <label htmlFor="paper-reader-page-input">页码</label>
             <input
@@ -1905,199 +2038,214 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
             <span>/ {pageCount || '—'}</span>
           </div>
 
-          <label className="paper-reader-mode">
-            <span>页面</span>
-            <select
-              aria-label="页面显示方式"
-              value={mode}
-              onChange={(event) => setMode(event.target.value as ReaderMode)}
-              disabled={loading}
-            >
-              <option value="auto">自动</option>
-              <option value="single">单页</option>
-              <option value="spread">双页</option>
-              <option value="scroll">连续阅读</option>
-            </select>
-          </label>
-          {mode === 'spread' && effectiveMode !== 'spread' && (
-            <span className="paper-reader-mode-notice" role="status">
-              当前阅读区较窄，暂按单页显示；收起目录可展开双页
-            </span>
-          )}
-
-          <div className="paper-reader-zoom" aria-label="页面缩放">
-            <button
-              type="button"
-              onClick={() => changeScale(scale - 0.1)}
-              disabled={loading}
-              aria-label="缩小"
-            >
-              −
-            </button>
-            <span>{Math.round(scale * 100)}%</span>
-            <button
-              type="button"
-              onClick={() => changeScale(scale + 0.1)}
-              disabled={loading}
-              aria-label="放大"
-            >
-              +
-            </button>
-            <button
-              type="button"
-              className={zoomMode === 'fitWidth' ? 'is-selected' : ''}
-              onClick={() => chooseFit('fitWidth')}
-              disabled={loading}
-              title="让页面宽度适配阅读区"
-            >
-              适合宽度
-            </button>
-            <button
-              type="button"
-              className={zoomMode === 'fitPage' ? 'is-selected' : ''}
-              onClick={() => chooseFit('fitPage')}
-              disabled={loading}
-              title="让整页适配当前窗口"
-            >
-              适合页面
-            </button>
-          </div>
-
-          <button
-            type="button"
-            className={`paper-reader-bookmark-toggle${currentBookmark ? ' is-selected' : ''}`}
-            onClick={toggleBookmark}
-            disabled={loading}
-            aria-pressed={currentBookmark}
-          >
-            {currentBookmark ? '已加书签' : '添加书签'}
-          </button>
-
-          <div className="paper-reader-translation-toolbar">
-            <button
-              type="button"
-              className={translationDisplayMode !== 'off' ? 'is-selected' : ''}
-              onClick={handleToggleBilingualMode}
-              disabled={loading}
-              aria-pressed={translationDisplayMode !== 'off'}
-              title={
-                isBook
-                  ? '开启或关闭 PDF 双语对照翻译'
-                  : '开启或关闭论文双语对照翻译'
-              }
-            >
-              {translationDisplayMode !== 'off' ? '双语：开' : '双语对照'}
-            </button>
-            {translationDisplayMode !== 'off' && (
-              <select
-                aria-label="双语译文显示方式"
-                value={translationDisplayMode}
-                onChange={(event) =>
-                  setTranslationDisplayMode(
-                    event.target.value as PaperTranslationDisplayMode,
-                  )
-                }
-              >
-                <option value="sidebar">侧栏对照</option>
-                <option value="overlay">页内覆盖</option>
-                <option value="bilingual">页内浮卡</option>
-              </select>
-            )}
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => {
-                if (translatingPage !== null) {
-                  handleCancelPageTranslation();
-                } else {
-                  if (translationDisplayMode === 'off') {
-                    setTranslationDisplayMode('sidebar');
+          {isBook ? (
+            <PdfBookTools
+              loading={loading}
+              mode={mode}
+              setMode={setMode}
+              narrowSpread={mode === 'spread' && effectiveMode !== 'spread'}
+              scale={scale}
+              zoomMode={zoomMode}
+              changeScale={changeScale}
+              chooseFit={chooseFit}
+              bookmarked={currentBookmark}
+              toggleBookmark={toggleBookmark}
+              translation={translationDisplayMode}
+              setTranslation={setTranslationDisplayMode}
+              toggleBilingual={handleToggleBilingualMode}
+              translatePage={translateOrStop}
+              stopLabel={stopLabel}
+              search={openSearch}
+              previousPage={previousPage}
+              nextPage={nextPage}
+            />
+          ) : (
+            <>
+              <label className="paper-reader-mode">
+                <span>页面</span>
+                <select
+                  aria-label="页面显示方式"
+                  value={mode}
+                  onChange={(event) =>
+                    setMode(event.target.value as ReaderMode)
                   }
-                  setSidebarTab('translation');
-                  setSidebarOpen(true);
-                  void handleTranslatePage(pageNumber, false);
-                }
-              }}
-              title="使用 AI 翻译当前页全部段落"
-            >
-              {translatingPage !== null
-                ? translationProgress
-                  ? `停止 (${translationProgress.done}/${translationProgress.total})`
-                  : '停止翻译'
-                : '翻译本页'}
-            </button>
-          </div>
+                  disabled={loading}
+                >
+                  <option value="auto">自动</option>
+                  <option value="single">单页</option>
+                  <option value="spread">双页</option>
+                  <option value="scroll">连续阅读</option>
+                </select>
+              </label>
+              {mode === 'spread' && effectiveMode !== 'spread' && (
+                <span className="paper-reader-mode-notice" role="status">
+                  当前阅读区较窄，暂按单页显示；收起目录可展开双页
+                </span>
+              )}
 
-          {!isBook && paper && (
-            <div className="paper-reader-mineru-toolbar">
+              <div className="paper-reader-zoom" aria-label="页面缩放">
+                <button
+                  type="button"
+                  onClick={() => changeScale(scale - 0.1)}
+                  disabled={loading}
+                  aria-label="缩小"
+                >
+                  −
+                </button>
+                <span>{Math.round(scale * 100)}%</span>
+                <button
+                  type="button"
+                  onClick={() => changeScale(scale + 0.1)}
+                  disabled={loading}
+                  aria-label="放大"
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  className={zoomMode === 'fitWidth' ? 'is-selected' : ''}
+                  onClick={() => chooseFit('fitWidth')}
+                  disabled={loading}
+                  title="让页面宽度适配阅读区"
+                >
+                  适合宽度
+                </button>
+                <button
+                  type="button"
+                  className={zoomMode === 'fitPage' ? 'is-selected' : ''}
+                  onClick={() => chooseFit('fitPage')}
+                  disabled={loading}
+                  title="让整页适配当前窗口"
+                >
+                  适合页面
+                </button>
+              </div>
+
               <button
                 type="button"
-                className={
-                  mineruDoc || mineruParsing || mineruViewMode !== 'pdf'
-                    ? 'is-selected'
-                    : ''
-                }
+                className={`paper-reader-bookmark-toggle${currentBookmark ? ' is-selected' : ''}`}
+                onClick={toggleBookmark}
                 disabled={loading}
-                onClick={() => {
-                  if (mineruDoc) {
-                    setMineruViewMode((prev) =>
-                      prev === 'pdf' ? 'split' : 'pdf',
-                    );
-                  } else if (!mineruParsing) {
-                    if (mineruStatus?.ready) {
-                      void handleStartMineruParse(false);
-                    } else {
-                      setMineruViewMode('split');
-                      setMineruSettingsOpen(true);
-                    }
-                  } else {
-                    setMineruViewMode('split');
-                  }
-                }}
-                title="使用本地 MinerU 引擎解析版面、LaTeX 公式、复杂表格与图片"
+                aria-pressed={currentBookmark}
               >
-                {mineruParsing
-                  ? `MinerU ${mineruProgress?.percent ?? 0}%`
-                  : mineruDoc
-                    ? 'MinerU 已解析'
-                    : 'MinerU 解析'}
+                {currentBookmark ? '已加书签' : '添加书签'}
               </button>
-              {(mineruDoc || mineruParsing || mineruViewMode !== 'pdf') && (
-                <>
-                  <button
-                    type="button"
-                    className={mineruViewMode === 'pdf' ? 'is-selected' : ''}
-                    onClick={() => setMineruViewMode('pdf')}
-                    title="仅显示 PDF 原文"
+
+              <div className="paper-reader-translation-toolbar">
+                <button
+                  type="button"
+                  className={
+                    translationDisplayMode !== 'off' ? 'is-selected' : ''
+                  }
+                  onClick={handleToggleBilingualMode}
+                  disabled={loading}
+                  aria-pressed={translationDisplayMode !== 'off'}
+                  title="开启或关闭论文双语对照翻译"
+                >
+                  {translationDisplayMode !== 'off' ? '双语：开' : '双语对照'}
+                </button>
+                {translationDisplayMode !== 'off' && (
+                  <select
+                    aria-label="双语译文显示方式"
+                    value={translationDisplayMode}
+                    onChange={(event) =>
+                      setTranslationDisplayMode(
+                        event.target.value as PaperTranslationDisplayMode,
+                      )
+                    }
                   >
-                    原文
-                  </button>
-                  <button
-                    type="button"
-                    className={mineruViewMode === 'split' ? 'is-selected' : ''}
-                    onClick={() => setMineruViewMode('split')}
-                    title="左侧 PDF 原文 + 右侧 MinerU 结构化对照（点击双向高亮）"
-                  >
-                    对照
-                  </button>
+                    <option value="sidebar">侧栏对照</option>
+                    <option value="overlay">页内覆盖</option>
+                    <option value="bilingual">页内浮卡</option>
+                  </select>
+                )}
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={translateOrStop}
+                  title="使用 AI 翻译当前页全部段落"
+                >
+                  {stopLabel ?? '翻译本页'}
+                </button>
+              </div>
+
+              {paper && (
+                <div className="paper-reader-mineru-toolbar">
                   <button
                     type="button"
                     className={
-                      mineruViewMode === 'markdown' ? 'is-selected' : ''
+                      mineruDoc || mineruParsing || mineruViewMode !== 'pdf'
+                        ? 'is-selected'
+                        : ''
                     }
-                    onClick={() => setMineruViewMode('markdown')}
-                    title="沉浸式 MinerU 结构化 Markdown 精读"
+                    disabled={loading}
+                    onClick={() => {
+                      if (mineruDoc) {
+                        setMineruViewMode((prev) =>
+                          prev === 'pdf' ? 'split' : 'pdf',
+                        );
+                      } else if (!mineruParsing) {
+                        if (mineruStatus?.ready) {
+                          void handleStartMineruParse(false);
+                        } else {
+                          setMineruViewMode('split');
+                          setMineruSettingsOpen(true);
+                        }
+                      } else {
+                        setMineruViewMode('split');
+                      }
+                    }}
+                    title="使用本地 MinerU 引擎解析版面、LaTeX 公式、复杂表格与图片"
                   >
-                    精读
+                    {mineruParsing
+                      ? `MinerU ${mineruProgress?.percent ?? 0}%`
+                      : mineruDoc
+                        ? 'MinerU 已解析'
+                        : 'MinerU 解析'}
                   </button>
-                </>
+                  {(mineruDoc || mineruParsing || mineruViewMode !== 'pdf') && (
+                    <>
+                      <button
+                        type="button"
+                        className={
+                          mineruViewMode === 'pdf' ? 'is-selected' : ''
+                        }
+                        onClick={() => setMineruViewMode('pdf')}
+                        title="仅显示 PDF 原文"
+                      >
+                        原文
+                      </button>
+                      <button
+                        type="button"
+                        className={
+                          mineruViewMode === 'split' ? 'is-selected' : ''
+                        }
+                        onClick={() => setMineruViewMode('split')}
+                        title="左侧 PDF 原文 + 右侧 MinerU 结构化对照（点击双向高亮）"
+                      >
+                        对照
+                      </button>
+                      <button
+                        type="button"
+                        className={
+                          mineruViewMode === 'markdown' ? 'is-selected' : ''
+                        }
+                        onClick={() => setMineruViewMode('markdown')}
+                        title="沉浸式 MinerU 结构化 Markdown 精读"
+                      >
+                        精读
+                      </button>
+                    </>
+                  )}
+                </div>
               )}
-            </div>
-          )}
 
-          <span className="paper-reader-hint">
-            滚轮 / ← → 翻页 · Ctrl+滚轮缩放 · Ctrl+F 搜索 · Ctrl+B 书签
-          </span>
+              <span className="paper-reader-hint">
+                滚轮 / ← → 翻页 · Ctrl+滚轮缩放 · Ctrl+F 搜索 · Ctrl+B 书签
+              </span>
+            </>
+          )}
+          {fullscreen && fullscreenButton}
         </div>
 
         <div
@@ -2516,7 +2664,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                           type="button"
                           key={`${entry.pageNumber}-${index}`}
                           style={{
-                            paddingInlineStart: `${12 + entry.depth * 14}px`,
+                            paddingInlineStart: `${8 + entry.depth * 11}px`,
                           }}
                           onClick={() => goToPage(entry.pageNumber)}
                         >

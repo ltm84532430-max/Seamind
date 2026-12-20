@@ -1,0 +1,465 @@
+/* ==========================================================================
+   Exam Scratchpad Whiteboard — Compact Matte Step-Writing Canvas
+   100% flat CSS (zero nested rules) · strictly Seamind semantic tokens.
+   ========================================================================== */
+
+.exam-scratchpad {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(
+    --ui-prose-bg,
+    var(--ui-surface-reading, var(--exam-surface))
+  );
+  color: var(--ui-ink-primary, var(--exam-ink));
+  border-left: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
+  user-select: none;
+  overflow: hidden;
+}
+
+.exam-scratchpad.is-dock-bottom {
+  border-left: 0;
+  border-top: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
+}
+
+.exam-scratchpad.is-dock-expanded {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  border: 0;
+}
+
+/* --- Drag Resize Handle --- */
+.exam-scratchpad-resizer {
+  position: absolute;
+  z-index: 6;
+  background: transparent;
+  transition: background-color 0.14s ease;
+}
+
+.exam-scratchpad.is-dock-right > .exam-scratchpad-resizer {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.exam-scratchpad.is-dock-bottom > .exam-scratchpad-resizer {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+}
+
+.exam-scratchpad-resizer:hover {
+  background: color-mix(
+    in srgb,
+    var(--ui-accent-ink, var(--exam-accent)) 28%,
+    transparent
+  );
+}
+
+/* --- Compact Header Bar (Scope + Layout Mode) --- */
+.exam-scratchpad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 0 0 36px;
+  height: 36px;
+  padding: 0 10px;
+  background: var(--ui-surface-sidebar, var(--exam-surface));
+  border-bottom: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
+  box-sizing: border-box;
+}
+
+.exam-scratchpad-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--ui-surface-subtle, var(--exam-subtle));
+  border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
+  min-width: 0;
+}
+
+.exam-scratchpad-scope button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-ink-muted, var(--exam-muted));
+  font: 500 11px/1 var(--ui-font, system-ui, sans-serif);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.exam-scratchpad-scope button:hover {
+  color: var(--ui-ink-primary, var(--exam-ink));
+}
+
+.exam-scratchpad-scope button.is-active {
+  background: var(
+    --ui-prose-bg,
+    var(--ui-surface-reading, var(--exam-surface))
+  );
+  color: var(--ui-ink-primary, var(--exam-ink));
+  font-weight: 600;
+}
+
+.exam-scratchpad-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--ui-accent-ink, var(--exam-accent));
+  flex: 0 0 auto;
+}
+
+.exam-scratchpad-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.exam-sp-mini-btn,
+.exam-sp-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-ink-muted, var(--exam-muted));
+  font: 500 11px/1 var(--ui-font, system-ui, sans-serif);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.exam-sp-close-btn {
+  width: 24px;
+  padding: 0;
+  font-size: 15px;
+  margin-left: 2px;
+}
+
+.exam-sp-mini-btn:hover,
+.exam-sp-close-btn:hover {
+  background: var(--ui-surface-hover, var(--exam-hover));
+  color: var(--ui-ink-primary, var(--exam-ink));
+}
+
+.exam-sp-mini-btn.is-active {
+  background: var(--ui-accent-soft, var(--exam-accent-soft));
+  color: var(--ui-accent-ink, var(--exam-accent));
+  font-weight: 600;
+}
+
+/* --- Compact Drawing Toolbar --- */
+.exam-scratchpad-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  flex: 0 0 auto;
+  padding: 5px 8px;
+  background: var(--ui-surface-app, var(--exam-bg));
+  border-bottom: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
+}
+
+.exam-sp-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.exam-sp-ops {
+  margin-left: auto;
+}
+
+.exam-sp-sep {
+  width: 1px;
+  height: 15px;
+  background: var(--ui-border-default, var(--exam-border));
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.exam-sp-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-ink-secondary, var(--exam-body));
+  font: 500 11px/1 var(--ui-font, system-ui, sans-serif);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.exam-sp-tool.is-icon {
+  width: 25px;
+  padding: 0;
+  font-size: 13px;
+}
+
+.exam-sp-tool:hover:not(:disabled) {
+  background: var(--ui-surface-hover, var(--exam-hover));
+  color: var(--ui-ink-primary, var(--exam-ink));
+}
+
+.exam-sp-tool.is-active {
+  background: var(--ui-accent-soft, var(--exam-accent-soft));
+  border-color: color-mix(
+    in srgb,
+    var(--ui-accent-ink, var(--exam-accent)) 28%,
+    transparent
+  );
+  color: var(--ui-accent-ink, var(--exam-accent));
+  font-weight: 600;
+}
+
+.exam-sp-tool.is-danger:hover:not(:disabled) {
+  background: var(--ui-danger-soft, var(--exam-danger-bg));
+  color: var(--ui-danger, var(--exam-danger));
+}
+
+.exam-sp-tool:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+/* Ink Swatches */
+.exam-sp-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+}
+
+.exam-sp-swatch {
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  min-height: 14px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid
+    color-mix(in srgb, var(--ui-ink-primary, #111827) 20%, transparent);
+  cursor: pointer;
+  transition: transform 0.1s ease;
+}
+
+.exam-sp-swatch:hover {
+  transform: scale(1.12);
+}
+
+.exam-sp-swatch.is-active {
+  outline: 2px solid var(--ui-accent-ink, var(--exam-accent));
+  outline-offset: 1.5px;
+}
+
+/* Stroke Widths */
+.exam-sp-widths {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.exam-sp-width {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.exam-sp-width i {
+  display: block;
+  border-radius: 999px;
+  background: var(--ui-ink-secondary, var(--exam-body));
+}
+
+.exam-sp-width:hover {
+  background: var(--ui-surface-hover, var(--exam-hover));
+}
+
+.exam-sp-width.is-active {
+  background: var(--ui-accent-soft, var(--exam-accent-soft));
+  border-color: color-mix(
+    in srgb,
+    var(--ui-accent-ink, var(--exam-accent)) 28%,
+    transparent
+  );
+}
+
+.exam-sp-width.is-active i {
+  background: var(--ui-accent-ink, var(--exam-accent));
+}
+
+/* --- Drawing Stage --- */
+.exam-scratchpad-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(
+    --ui-prose-bg,
+    var(--ui-surface-reading, var(--exam-surface))
+  );
+}
+
+.exam-scratchpad-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  outline: none;
+}
+
+.exam-scratchpad-canvas.tool-pen,
+.exam-scratchpad-canvas.tool-highlighter,
+.exam-scratchpad-canvas.tool-line {
+  cursor: crosshair;
+}
+
+.exam-scratchpad-canvas.tool-eraser {
+  cursor: none;
+}
+
+.exam-scratchpad-canvas.tool-pan {
+  cursor: grab;
+}
+
+.exam-scratchpad-canvas.tool-pan:active {
+  cursor: grabbing;
+}
+
+.exam-scratchpad-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  pointer-events: none;
+  color: var(--ui-ink-muted, var(--exam-muted));
+  opacity: 0.62;
+  text-align: center;
+  padding: 16px;
+}
+
+.exam-scratchpad-empty span {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.exam-scratchpad-empty small {
+  font-size: 11px;
+}
+
+/* --- Exam Desk Layout Integration --- */
+.exam-desk .exam-reading {
+  position: relative;
+}
+
+.exam-desk.has-scratchpad-right .exam-reading {
+  grid-template-columns:
+    minmax(0, 1fr)
+    clamp(260px, var(--exam-sp-size, 440px), 62%);
+}
+
+.exam-desk.has-scratchpad-right.has-card .exam-reading {
+  grid-template-columns:
+    minmax(0, 1fr)
+    clamp(240px, var(--exam-sp-size, 400px), 52%)
+    clamp(192px, 16cqw, 216px);
+}
+
+.exam-desk.has-scratchpad-bottom .exam-reading {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows:
+    minmax(0, 1fr)
+    clamp(180px, var(--exam-sp-size, 280px), 58%);
+}
+
+.exam-desk.has-scratchpad-bottom.has-card .exam-reading {
+  grid-template-columns: minmax(0, 1fr) clamp(204px, 18cqw, 232px);
+  grid-template-rows:
+    minmax(0, 1fr)
+    clamp(180px, var(--exam-sp-size, 280px), 58%);
+}
+
+.exam-desk.has-scratchpad-bottom.has-card .exam-writing {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.exam-desk.has-scratchpad-bottom.has-card .exam-scratchpad {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.exam-desk.has-scratchpad-bottom.has-card .exam-navigator {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.exam-desk .exam-tools .exam-scratchpad-toggle-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--desk-tone);
+  margin-left: 1px;
+}
+
+@container examdesk (max-width: 780px) {
+  .exam-desk.has-scratchpad-right .exam-reading {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(220px, 46%);
+  }
+
+  .exam-desk.has-scratchpad-right .exam-scratchpad {
+    border-left: 0;
+    border-top: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
+  }
+}
+
+@media print {
+  .exam-scratchpad {
+    display: none !important;
+  }
+}

@@ -102,19 +102,35 @@ export interface BuildExamGalaxyOptions {
 export const EXAM_ROOT_ID = 'sun-root';
 
 const URGENCY_COLOR: Record<ReviewUrgency, string> = {
-  overdue: '#e04332',
-  today: '#f97316',
-  upcoming: '#f59e0b',
-  inProgress: '#38bdf8',
-  notStarted: '#94a3b8',
-  later: '#34d399',
+  overdue: 'var(--ui-danger, #c42b2b)',
+  today: 'var(--ui-danger, #c42b2b)',
+  upcoming: 'var(--ui-warning, #a86209)',
+  inProgress: 'var(--ui-info, #246db2)',
+  notStarted: 'var(--ui-ink-muted, #5c6776)',
+  later: 'var(--ui-success, #197d4f)',
 };
 
 const BUCKET_META = {
-  due: { label: '逾期 / 今日待交', short: '待交', color: '#e05638' },
-  upcoming: { label: '三日内待复习', short: '即将', color: '#f59e0b' },
-  inProgress: { label: '重做进行中', short: '重做', color: '#38bdf8' },
-  steady: { label: '稳固 / 待初练', short: '稳固', color: '#34d399' },
+  due: {
+    label: '逾期 / 今日待交',
+    short: '待交',
+    color: 'var(--ui-danger, #c42b2b)',
+  },
+  upcoming: {
+    label: '三日内待复习',
+    short: '即将',
+    color: 'var(--ui-warning, #a86209)',
+  },
+  inProgress: {
+    label: '重做进行中',
+    short: '重做',
+    color: 'var(--ui-info, #246db2)',
+  },
+  steady: {
+    label: '稳固 / 待初练',
+    short: '稳固',
+    color: 'var(--ui-success, #197d4f)',
+  },
 } as const;
 
 type BucketKey = keyof typeof BUCKET_META;
@@ -199,7 +215,7 @@ export function buildExamGalaxyGraph(
     label: sunLabel,
     shortCode: mode === 'book' ? '当前书籍' : '试卷总览',
     subtitle: `${items.length} 套试卷 · 待交 ${totalDue}`,
-    color: '#e05638',
+    color: 'var(--ui-accent-primary, #0f766e)',
     degree: 0,
     bookKey: options.bookKey,
     bookTitle: sunLabel,
@@ -261,7 +277,10 @@ export function buildExamGalaxyGraph(
         label: title,
         shortCode: `${bookItems.length} 卷`,
         subtitle: due > 0 ? `${due} 份待交` : '已稳固',
-        color: due > 0 ? '#e05638' : '#38bdf8',
+        color:
+          due > 0
+            ? 'var(--ui-accent-primary, #0f766e)'
+            : 'var(--ui-viz-2, var(--ui-info, #246db2))',
         bookKey: bKey,
         bookTitle: title,
         items: bookItems,
