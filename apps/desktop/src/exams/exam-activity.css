@@ -1,38 +1,56 @@
+/* ==========================================================================
+   Exam Activity — Elevated Heatmap & Review Curve Cards
+   100% flat CSS (zero rule nesting) · strictly Seamind semantic tokens.
+   ========================================================================== */
+
 .exam-activity {
-  max-width: 1140px;
+  max-width: 980px;
   margin: 0 auto;
-  padding: clamp(24px, 3.4cqw, 48px) clamp(16px, 4cqw, 44px);
+  padding: clamp(22px, 3cqw, 36px) clamp(16px, 3.5cqw, 32px) 44px;
   font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
+
 .exam-activity :is(h2, h3, p) {
   margin: 0;
 }
+
 .exam-activity h2 {
-  font-size: 23px;
-  font-weight: 650;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ui-ink-primary, var(--exam-ink));
 }
+
 .exam-activity h3 {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 650;
-  margin-bottom: 14px;
+  color: var(--ui-ink-primary, var(--exam-ink));
+  margin-bottom: 12px;
 }
+
 .exam-activity h3 small {
-  color: var(--exam-muted);
-  font-weight: 400;
+  color: var(--ui-ink-muted, var(--exam-muted));
+  font-weight: 500;
   margin-left: 8px;
 }
+
 .exam-activity p {
   font-size: 13px;
-  line-height: 1.75;
-  color: var(--exam-muted);
-  margin-top: 8px;
+  line-height: 1.65;
+  color: var(--ui-ink-muted, var(--exam-muted));
+  margin-top: 4px;
 }
+
 .exam-activity p b {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--exam-ink);
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ui-ink-primary, var(--exam-ink));
   padding: 0 2px;
 }
+
 .exam-activity-heading,
 .exam-activity-year,
 .exam-activity-foot,
@@ -46,50 +64,86 @@
   justify-content: space-between;
   gap: 8px;
 }
+
 .exam-activity-heading,
 .exam-activity-foot {
   flex-wrap: wrap;
 }
+
 .exam-activity-year {
-  gap: 6px;
+  gap: 5px;
 }
+
 .exam-activity-year strong {
-  min-width: 64px;
+  min-width: 60px;
   text-align: center;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ui-ink-primary, var(--exam-ink));
 }
+
 .exam-home .exam-activity button {
   border: 0;
   background: transparent;
-  color: var(--exam-ink);
+  color: var(--ui-ink-primary, var(--exam-ink));
   font: inherit;
   padding: 0;
 }
+
 .exam-home .exam-activity-year button {
-  min-width: 30px;
-  height: 30px;
-  font-size: 22px;
+  min-width: 28px;
+  height: 28px;
+  font-size: 18px;
   line-height: 1;
-  border-radius: 4px;
+  border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
+  border-radius: 7px;
+  background: var(--ui-surface-card, var(--exam-surface));
+  color: var(--ui-ink-secondary, var(--exam-ink));
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
+
 .exam-home .exam-activity-year button:first-child {
-  border: 1px solid var(--exam-border);
-  padding: 0 12px;
-  margin-right: 6px;
-  font-size: 13px;
+  border: 1px solid var(--ui-border-default, var(--exam-border));
+  padding: 0 11px;
+  margin-right: 4px;
+  font-size: 12px;
+  font-weight: 550;
 }
+
 .exam-home .exam-activity-year button:hover:not(:disabled) {
   color: var(--desk-tone);
-  background: var(--exam-subtle);
+  border-color: color-mix(
+    in srgb,
+    var(--desk-tone) 35%,
+    var(--ui-border-default)
+  );
+  background: var(--ui-accent-soft);
 }
+
 .exam-home .exam-activity-year button:disabled {
   opacity: 0.35;
   cursor: default;
 }
+
+/* --- Elevated Heatmap Card --- */
+.exam-heat-panel {
+  border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
+  border-radius: 12px;
+  background: var(--ui-surface-card, var(--exam-surface));
+  padding: 16px 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .exam-heat {
   container-type: inline-size;
-  margin: 24px 0 8px;
+  margin: 0;
 }
+
 .exam-heat .habit-heatmap-layout {
   --activity-cell-size: max(12px, calc((100cqw - 190px) / 54));
   display: flex;
@@ -98,53 +152,80 @@
   padding: 0;
   overflow: hidden;
 }
+
 .exam-heat .habit-heatmap-weekdays,
 .exam-heat .habit-heatmap-grid,
 .exam-heat .habit-heatmap-months {
   display: grid;
   gap: 3px;
-  font-size: 11px;
-  color: var(--exam-muted);
+  font-size: 10.5px;
+  color: var(--ui-ink-muted, var(--exam-muted));
 }
+
 .exam-heat .habit-heatmap-grid,
 .exam-heat .habit-heatmap-weekdays {
   grid-template-rows: repeat(7, var(--activity-cell-size));
 }
+
 .exam-heat .habit-heatmap-weekdays {
-  padding-top: 24px;
+  padding-top: 22px;
   line-height: var(--activity-cell-size);
   text-align: center;
   flex: 0 0 18px;
 }
+
 .exam-heat .habit-heatmap-scroll {
   padding: 0 2px 3px;
   min-width: 0;
   overflow-x: auto;
 }
+
 .exam-heat .habit-heatmap-months {
-  height: 24px;
+  height: 22px;
 }
+
 .exam-heat .habit-heatmap-months span {
   white-space: nowrap;
   font: inherit;
   color: inherit;
   overflow: visible;
 }
+
 .exam-activity .level-0 {
-  --heat-color: color-mix(in srgb, var(--exam-muted) 12%, var(--exam-surface));
+  --heat-color: var(
+    --ui-surface-subtle,
+    color-mix(in srgb, var(--exam-muted) 12%, var(--exam-surface))
+  );
 }
+
 .exam-activity .level-1 {
-  --heat-color: color-mix(in srgb, var(--desk-tone) 28%, var(--exam-surface));
+  --heat-color: color-mix(
+    in srgb,
+    var(--desk-tone) 26%,
+    var(--ui-surface-card, var(--exam-surface))
+  );
 }
+
 .exam-activity .level-2 {
-  --heat-color: color-mix(in srgb, var(--desk-tone) 52%, var(--exam-surface));
+  --heat-color: color-mix(
+    in srgb,
+    var(--desk-tone) 48%,
+    var(--ui-surface-card, var(--exam-surface))
+  );
 }
+
 .exam-activity .level-3 {
-  --heat-color: color-mix(in srgb, var(--desk-tone) 76%, var(--exam-surface));
+  --heat-color: color-mix(
+    in srgb,
+    var(--desk-tone) 72%,
+    var(--ui-surface-card, var(--exam-surface))
+  );
 }
+
 .exam-activity .level-4 {
   --heat-color: var(--desk-tone);
 }
+
 .exam-home .exam-activity button.habit-heatmap-cell,
 .exam-heat-legend i {
   width: var(--activity-cell-size, 11px);
@@ -153,15 +234,18 @@
   min-height: 0;
   display: block;
   background: var(--heat-color);
-  border-radius: 2px;
+  border-radius: 3px;
 }
+
 .exam-home .exam-activity button.habit-heatmap-cell:disabled {
   opacity: 0.35;
   cursor: default;
 }
+
 .exam-home .exam-activity button.habit-heatmap-cell[aria-current] {
   border: 1px solid var(--desk-tone);
 }
+
 .exam-home
   .exam-activity
   button.habit-heatmap-cell:is(
@@ -169,102 +253,139 @@
     :hover:not(:disabled),
     :focus-visible
   ) {
-  outline: 1px solid var(--exam-ink);
+  outline: 1.5px solid var(--desk-tone);
   outline-offset: 1px;
 }
+
 .exam-activity-foot,
 .exam-activity p.exam-activity-note,
 .exam-activity p.exam-curve-caption {
-  color: var(--exam-muted);
-  font-size: 12px;
+  color: var(--ui-ink-muted, var(--exam-muted));
+  font-size: 11.5px;
 }
+
 .exam-heat-legend span {
   gap: 4px;
 }
+
+/* --- Two Elevated Bottom Columns --- */
 .exam-activity-columns {
-  border-top: 1px solid var(--exam-border-subtle);
-  margin-top: 22px;
-  padding-top: 22px;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: clamp(20px, 3.5cqw, 52px);
+  gap: 14px;
 }
+
 .exam-activity-columns section {
   min-width: 0;
+  border: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
+  border-radius: 12px;
+  background: var(--ui-surface-card, var(--exam-surface));
+  padding: 16px 18px;
 }
-.exam-activity-columns section + section {
-  border-left: 1px solid var(--exam-border-subtle);
-  padding-left: clamp(20px, 3.5cqw, 52px);
-}
+
 .exam-activity-paper {
-  border-bottom: 1px solid var(--exam-border-subtle);
+  border-bottom: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
   padding: 4px 0;
 }
+
+.exam-activity-paper:last-of-type {
+  border-bottom: 0;
+}
+
 .exam-home .exam-activity-paper button:first-child {
   text-align: left;
   min-width: 0;
   flex: 1;
-  padding: 10px 12px;
-  border-left: 2px solid transparent;
+  padding: 9px 10px;
+  border-radius: 8px;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
+
 .exam-home .exam-activity-paper button:first-child[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--desk-tone) 7%, transparent);
-  border-color: var(--desk-tone);
-}
-.exam-home .exam-activity-paper button:first-child:hover {
+  background: var(
+    --ui-accent-soft,
+    color-mix(in srgb, var(--desk-tone) 8%, transparent)
+  );
   color: var(--desk-tone);
 }
+
+.exam-home .exam-activity-paper button:first-child:hover {
+  background: var(--ui-surface-hover, var(--exam-subtle));
+  color: var(--desk-tone);
+}
+
 .exam-activity-paper button strong,
 .exam-activity-paper button span {
   display: block;
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.exam-activity-paper button span {
-  font-size: 12px;
-  color: var(--exam-muted);
-  margin-top: 3px;
-}
-.exam-home .exam-activity-paper button:last-child {
+
+.exam-activity-paper button strong {
   font-size: 13px;
+  font-weight: 600;
+}
+
+.exam-activity-paper button span {
+  font-size: 11.5px;
+  color: var(--ui-ink-muted, var(--exam-muted));
+  margin-top: 2px;
+}
+
+.exam-home .exam-activity-paper button:last-child {
+  font-size: 12px;
+  font-weight: 600;
   color: var(--desk-tone);
   white-space: nowrap;
-  padding: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  transition: background-color 0.12s ease;
 }
+
 .exam-home .exam-activity-paper button:last-child:hover {
-  text-decoration: underline;
+  background: var(--ui-accent-soft);
 }
+
 .exam-activity select {
   display: block;
   width: 100%;
-  height: 34px;
+  height: 32px;
   padding: 0 10px;
-  border: 1px solid var(--exam-border);
-  background: var(--exam-surface);
-  color: var(--exam-ink);
+  border: 1px solid var(--ui-border-default, var(--exam-border));
+  border-radius: 8px;
+  background: var(--ui-surface-input, var(--exam-surface));
+  color: var(--ui-ink-primary, var(--exam-ink));
   font: inherit;
+  font-size: 12.5px;
   text-overflow: ellipsis;
 }
+
 .exam-curve-meta {
-  margin: 14px 0 20px;
-  font-size: 13px;
-  color: var(--exam-muted);
+  margin: 14px 0 18px;
+  font-size: 12.5px;
+  color: var(--ui-ink-muted, var(--exam-muted));
 }
+
 .exam-curve-meta strong {
   color: var(--desk-tone);
   font-size: 18px;
 }
+
 .exam-curve-meta .is-overdue {
-  color: var(--exam-danger);
+  color: var(--ui-danger, var(--exam-danger));
 }
+
 .exam-curve-plot {
   position: relative;
   height: 132px;
-  border-bottom: 1px solid var(--exam-border-subtle);
-  margin: 0 8px 36px 42px;
+  border-bottom: 1px solid var(--ui-border-subtle, var(--exam-border-subtle));
+  margin: 0 8px 34px 42px;
   font-size: 11px;
-  color: var(--exam-muted);
+  color: var(--ui-ink-muted, var(--exam-muted));
 }
+
 .exam-curve-plot svg:not(.exam-curve-point) {
   position: absolute;
   inset: 0;
@@ -273,32 +394,28 @@
   color: var(--desk-tone);
   overflow: visible;
 }
+
 .exam-curve-tick {
   position: absolute;
   right: calc(100% + 9px);
   transform: translateY(-50%);
 }
+
 .exam-curve-point {
   position: absolute;
   width: 12px;
   height: 12px;
   transform: translate(-50%, -50%);
 }
+
 .exam-curve-axis {
   position: absolute;
   top: calc(100% + 8px);
   width: 100%;
 }
+
 @container examhome (max-width: 760px) {
   .exam-activity-columns {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .exam-activity-columns section + section {
-    border: 0;
-    border-top: 1px solid var(--exam-border-subtle);
-    padding: 20px 0 0;
-  }
-  .exam-heat {
-    margin-top: 16px;
   }
 }

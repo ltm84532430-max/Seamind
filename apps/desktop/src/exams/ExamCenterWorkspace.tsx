@@ -325,7 +325,10 @@ export default function ExamCenterWorkspace({
               }}
             >
               <ToolIcon path={icon} />
-              {label}
+              <span>{label}</span>
+              {mode === 'today' && dueCount > 0 && (
+                <span className="exam-home-nav-count">{dueCount}</span>
+              )}
             </button>
           ))}
         </nav>

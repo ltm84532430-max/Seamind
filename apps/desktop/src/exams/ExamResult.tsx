@@ -124,14 +124,25 @@ export function ExamResult({
         <h3>题型分析</h3>
         {paper.sections.map((section) => {
           const info = examReport(section.items, answers, grades, reviews);
+          const pct = info.maximum
+            ? Math.min(100, Math.round((info.earned / info.maximum) * 100))
+            : 0;
           return (
-            <div key={section.type}>
+            <div key={section.type} className="exam-breakdown-row">
               <span>{section.title}</span>
-              <progress
-                value={info.earned}
-                max={info.maximum || 1}
+              <span
+                className="exam-breakdown-track"
+                role="progressbar"
                 aria-label={section.title}
-              />
+                aria-valuenow={info.earned}
+                aria-valuemin={0}
+                aria-valuemax={info.maximum || 1}
+              >
+                <span
+                  className="exam-breakdown-fill"
+                  style={{ width: `${pct}%` }}
+                />
+              </span>
               <span>
                 {info.maximum
                   ? `${info.earned} / ${info.maximum} 分`

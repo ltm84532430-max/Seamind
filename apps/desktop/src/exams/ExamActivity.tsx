@@ -165,29 +165,31 @@ export function ExamActivity({
           </button>
         </div>
       </header>
-      <div ref={grid} className="exam-heat">
-        {calendar}
-      </div>
-      <div className="exam-activity-foot">
-        <span>
-          {formatAgendaDay(peek)} · {byDay.get(peek)?.total ?? 0} 题
-        </span>
-        <div className="exam-heat-legend" aria-label="每日题量">
-          {[0, ...heatThresholds].map((n) => (
-            <span key={n}>
-              <i className={`level-${heatLevel(n)}`} />
-              {n}
-              {n === 0 ? '' : '+'}
-            </span>
-          ))}{' '}
-          题
+      <section className="exam-heat-panel" aria-label="刷题热力图面板">
+        <div ref={grid} className="exam-heat">
+          {calendar}
         </div>
-      </div>
-      <p className="exam-activity-note">
-        每轮每题按首次有效作答日计一次，清空后移除，重做另计。
-        {estimated > 0 && `本年 ${estimated} 题按交卷日估算。`}
-        {undated > 0 && `另有 ${undated} 题缺少有效日期，未计入。`}
-      </p>
+        <div className="exam-activity-foot">
+          <span>
+            {formatAgendaDay(peek)} · {byDay.get(peek)?.total ?? 0} 题
+          </span>
+          <div className="exam-heat-legend" aria-label="每日题量">
+            {[0, ...heatThresholds].map((n) => (
+              <span key={n}>
+                <i className={`level-${heatLevel(n)}`} />
+                {n}
+                {n === 0 ? '' : '+'}
+              </span>
+            ))}{' '}
+            题
+          </div>
+        </div>
+        <p className="exam-activity-note">
+          每轮每题按首次有效作答日计一次，清空后移除，重做另计。
+          {estimated > 0 && `本年 ${estimated} 题按交卷日估算。`}
+          {undated > 0 && `另有 ${undated} 题缺少有效日期，未计入。`}
+        </p>
+      </section>
       <div className="exam-activity-columns">
         <section aria-label="当日刷题明细">
           <h3>

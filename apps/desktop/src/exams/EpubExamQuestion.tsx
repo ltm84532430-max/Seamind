@@ -329,14 +329,19 @@ export default function EpubExamQuestion(props: Props) {
           {isPaper ? (
             <h3 className="exam-paper-prompt">
               <span className="exam-paper-number">
-                {props.sectionNumber ?? props.index + 1}.
+                {String(props.sectionNumber ?? props.index + 1).padStart(
+                  2,
+                  '0',
+                )}
               </span>
-              {props.showItemPoints && (
-                <span className="exam-paper-points">
-                  （{pointsOf(question)}分）
-                </span>
-              )}
-              <ExamRichText text={question.prompt} />
+              <span className="exam-paper-prompt-body">
+                {props.showItemPoints && (
+                  <span className="exam-paper-points">
+                    {pointsOf(question)} 分
+                  </span>
+                )}
+                <ExamRichText text={question.prompt} />
+              </span>
             </h3>
           ) : (
             <>
@@ -407,10 +412,17 @@ export default function EpubExamQuestion(props: Props) {
                 <span>
                   {question.type === 'cProgramming' ? 'C11 源代码' : '你的作答'}
                 </span>
-                {isUntouchedStarter && !submitted && (
+                {isUntouchedStarter && !submitted ? (
                   <span className="epub-exam-code-untouched-hint">
                     当前为起始模板（修改后计为已作答）
                   </span>
+                ) : (
+                  typeof answer === 'string' &&
+                  answer.trim().length > 0 && (
+                    <span className="epub-exam-answer-chars">
+                      {answer.trim().length} 字
+                    </span>
+                  )
                 )}
               </label>
               <textarea
@@ -425,9 +437,16 @@ export default function EpubExamQuestion(props: Props) {
                 style={
                   isPaper && question.type !== 'cProgramming'
                     ? {
-                        minHeight: Math.max(160, (props.answerLines || 4) * 30),
+                        minHeight: Math.max(140, (props.answerLines || 4) * 28),
                       }
                     : undefined
+                }
+                placeholder={
+                  submitted
+                    ? ''
+                    : question.type === 'cProgramming'
+                      ? '在此编写 C11 代码，支持 Tab 缩进与运行公开样例…'
+                      : '在此写下你的思路与作答，支持 $...$ 公式实时预览…'
                 }
                 spellCheck={question.type !== 'cProgramming'}
                 value={codeValue}
@@ -441,7 +460,7 @@ export default function EpubExamQuestion(props: Props) {
                     : undefined
                 }
                 disabled={submitted || busy}
-                rows={question.type === 'cProgramming' ? 15 : 8}
+                rows={question.type === 'cProgramming' ? 15 : 6}
               />
               {question.type !== 'cProgramming' &&
                 typeof answer === 'string' &&
@@ -528,6 +547,7 @@ export default function EpubExamQuestion(props: Props) {
                     className={`${isPaper ? 'exam-paper-option' : 'epub-exam-option-item'}${selected ? ' is-selected' : ''}${statusClass}`}
                   >
                     <input
+                      className="exam-option-native"
                       type={
                         question.type === 'multipleChoice'
                           ? 'checkbox'
@@ -551,9 +571,21 @@ export default function EpubExamQuestion(props: Props) {
                         else props.onAnswer(option);
                       }}
                     />
-                    {!isPaper && choiceKey && (
-                      <span className="epub-exam-option-key">{`${choiceKey}.`}</span>
-                    )}
+                    {choiceKey ? (
+                      <span
+                        className={`exam-option-key${question.type === 'multipleChoice' ? ' is-multi' : ''}`}
+                      >
+                        <span aria-hidden="true">{choiceKey}</span>
+                        <span className="exam-sr-only">{`${choiceKey}.`}</span>
+                      </span>
+                    ) : question.type === 'trueFalse' ? (
+                      <span
+                        className="exam-option-key is-tf"
+                        aria-hidden="true"
+                      >
+                        {optionIndex === 0 ? '✓' : '×'}
+                      </span>
+                    ) : null}
                     <span
                       className={
                         isPaper
@@ -561,8 +593,48 @@ export default function EpubExamQuestion(props: Props) {
                           : 'epub-exam-option-text'
                       }
                     >
-                      {isPaper && choiceKey ? `${choiceKey}. ` : ''}
                       <ExamRichText text={option} />
+                    </span>
+                    <span className="exam-option-mark" aria-hidden="true">
+                      {submitted && expectedOpt ? (
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 20 20"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M4.5 10.5 8.2 14.2 15.5 6.5" />
+                        </svg>
+                      ) : submitted && selected && !expectedOpt ? (
+                        <svg
+                          width="13"
+                          height="13"
+                          viewBox="0 0 20 20"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                        >
+                          <path d="m5.5 5.5 9 9m0-9-9 9" />
+                        </svg>
+                      ) : selected ? (
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 20 20"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M4.5 10.5 8.2 14.2 15.5 6.5" />
+                        </svg>
+                      ) : null}
                     </span>
                   </label>
                 );

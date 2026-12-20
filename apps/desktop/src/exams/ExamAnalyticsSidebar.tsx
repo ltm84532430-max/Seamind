@@ -27,6 +27,7 @@ const states = {
   pending: '待评阅',
   unchecked: '待自评',
 };
+
 export function ExamAnalyticsSidebar({
   paper,
   activeId,
@@ -44,6 +45,8 @@ export function ExamAnalyticsSidebar({
   ).length;
   const reviewed = items.filter(({ question: q }) => reviews[q.id]).length;
   const progress = submitted ? reviewed : done;
+  const pct = items.length ? Math.round((progress / items.length) * 100) : 0;
+
   return (
     <aside className="exam-navigator" aria-label="答题卡">
       <header>
@@ -52,6 +55,7 @@ export function ExamAnalyticsSidebar({
           type="button"
           className="exam-icon"
           aria-label="收起答题卡"
+          title="收起答题卡"
           onClick={onClose}
         >
           ×
@@ -63,74 +67,74 @@ export function ExamAnalyticsSidebar({
           {progress} / {items.length}
         </b>
       </div>
-      <progress
-        value={progress}
-        max={items.length || 1}
+      <div
+        className="exam-nav-progress-track"
+        role="progressbar"
         aria-label={submitted ? '自评进度' : '作答进度'}
-      />
+        aria-valuenow={progress}
+        aria-valuemin={0}
+        aria-valuemax={items.length || 1}
+      >
+        <span
+          className={`exam-nav-progress-fill${pct === 100 ? ' is-complete' : ''}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
       <div className="exam-nav-sections">
-        {paper.sections.map((section) => (
-          <section key={section.type}>
-            <h3>
-              {section.title}
-              <small>
-                {
-                  section.items.filter(({ question: q }) =>
-                    submitted ? reviews[q.id] : isAnswerFilled(answers[q.id]),
-                  ).length
-                }{' '}
-                / {section.items.length}
-              </small>
-            </h3>
-            <div>
-              {section.items.map((item) => {
-                const { id, type } = item.question;
-                const state = submitted
-                  ? !grades[id] &&
-                    [
-                      'shortAnswer',
-                      'comprehensive',
-                      'engineering',
-                      'cProgramming',
-                    ].includes(type)
-                    ? 'pending'
-                    : (reviews[id] ?? 'unchecked')
-                  : isAnswerFilled(answers[id])
-                    ? 'answered'
-                    : 'empty';
-                const wrong =
-                  submitted && isMistake(item, answers[id], grades[id]);
-                const label = `第 ${item.number} 题 · ${states[state]}${wrong ? ' · 有失分' : ''}`;
-                return (
-                  <button
-                    type="button"
-                    key={id}
-                    className={`exam-nav-cell is-${state}`}
-                    title={label}
-                    aria-label={label}
-                    aria-current={id === activeId ? 'step' : undefined}
-                    onClick={() => onPick(id)}
-                  >
-                    {String(item.number).padStart(2, '0')}
-                    <i aria-hidden="true">
-                      {
-                        {
-                          answered: '✓',
-                          mastered: '✓',
-                          partial: '◐',
-                          review: '!',
-                          pending: '…',
-                          unchecked: '',
-                          empty: '',
-                        }[state]
-                      }
-                    </i>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        ))}
+        {paper.sections.map((section) => {
+          const sectionDone = section.items.filter(({ question: q }) =>
+            submitted ? reviews[q.id] : isAnswerFilled(answers[q.id]),
+          ).length;
+          return (
+            <section key={section.type}>
+              <h3>
+                <span>{section.title}</span>
+                <small>
+                  {sectionDone} / {section.items.length}
+                </small>
+              </h3>
+              <div>
+                {section.items.map((item) => {
+                  const { id, type } = item.question;
+                  const state: keyof typeof states = submitted
+                    ? !grades[id] &&
+                      [
+                        'shortAnswer',
+                        'comprehensive',
+                        'engineering',
+                        'cProgramming',
+                      ].includes(type)
+                      ? 'pending'
+                      : ((reviews[id] as EpubExamSelfReview | undefined) ??
+                        'unchecked')
+                    : isAnswerFilled(answers[id])
+                      ? 'answered'
+                      : 'empty';
+                  const wrong =
+                    submitted && isMistake(item, answers[id], grades[id]);
+                  const label = `第 ${item.number} 题 · ${states[state]}${wrong ? ' · 有失分' : ''}`;
+                  const showDot = state !== 'empty' && state !== 'unchecked';
+                  return (
+                    <button
+                      type="button"
+                      key={id}
+                      className={`exam-nav-cell is-${state}${wrong ? ' is-mistake' : ''}`}
+                      title={label}
+                      aria-label={label}
+                      aria-current={id === activeId ? 'step' : undefined}
+                      onClick={() => onPick(id)}
+                    >
+                      <span>{String(item.number).padStart(2, '0')}</span>
+                      {showDot && (
+                        <i className="exam-nav-dot" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
       </div>
       {progress < items.length && (
         <button className="exam-next-empty" type="button" onClick={onNext}>

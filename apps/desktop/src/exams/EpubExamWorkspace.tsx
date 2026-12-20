@@ -975,20 +975,30 @@ function ExamDesk({
           {popup === 'help' && (
             <section className="exam-check">
               <h2>快捷键与帮助</h2>
-              <p>A–D 或 1–4 选择当前题选项</p>
-              <p>J / K 下一题 / 上一题</p>
-              <p>← / → 翻页</p>
-              <p>F 切换聚焦 Esc 返回卷面</p>
-              <p>
-                主观题支持 $...$ 与 $$...$$ 公式预览。编程题可用 Tab
+              <div className="exam-kbd-grid">
+                <kbd className="exam-kbd">A–D / 1–4</kbd>
+                <span>选择当前题选项</span>
+                <kbd className="exam-kbd">J / K</kbd>
+                <span>下一题 / 上一题</span>
+                <kbd className="exam-kbd">← / →</kbd>
+                <span>翻页或切换题目</span>
+                <kbd className="exam-kbd">F</kbd>
+                <span>切换单题聚焦模式</span>
+                <kbd className="exam-kbd">Esc</kbd>
+                <span>退出聚焦或关闭菜单</span>
+              </div>
+              <p className="exam-help-meta">
+                主观题支持 $...$ 与 $$...$$ 公式预览；编程题可用 Tab
                 缩进并运行公开样例。
               </p>
-              <p>
-                {getDifficultyLabel(exam.difficulty)}难度 · {paper.totalPoints}{' '}
-                分
+              <p className="exam-help-meta">
+                {getDifficultyLabel(exam.difficulty)}难度 · 满分{' '}
+                {paper.totalPoints} 分 · 共 {paper.questionCount} 题
               </p>
               <footer>
-                <button onClick={close}>关闭</button>
+                <button className="exam-main" onClick={close}>
+                  知道了
+                </button>
               </footer>
             </section>
           )}
