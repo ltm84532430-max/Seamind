@@ -181,7 +181,7 @@ dialog.kb-code-full {
   padding-bottom: 14px;
 }
 .kb-code-lines {
-  font: 400 clamp(13px, calc(var(--kb-read-font-size, 16px) * 0.875), 19px)/1.6
+  font: 400 clamp(9.5px, calc(var(--kb-read-font-size, 16px) * 0.875), 19px)/1.6
     var(--code-font);
   --gutter: max(36px, calc(var(--digits) * 1ch + 18px));
   font-variant-ligatures: none;
@@ -212,11 +212,12 @@ dialog.kb-code-full {
   left: 0;
   align-self: start;
   scroll-margin-top: 40px;
-  font: 400 12px/1 var(--code-font);
+  font: 400 clamp(9px, calc(var(--kb-read-font-size, 16px) * 0.78), 12px)/1
+    var(--code-font);
   font-variant-numeric: tabular-nums;
   text-align: right;
   padding-right: 4px;
-  height: clamp(20.8px, calc(var(--kb-read-font-size, 16px) * 1.4), 30.4px);
+  height: clamp(15.2px, calc(var(--kb-read-font-size, 16px) * 1.4), 30.4px);
   color: var(--code-number);
   background: var(--code-bg);
 }

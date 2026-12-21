@@ -65,6 +65,29 @@ describe('detachable workspace window & re-dock state', () => {
       label: '关系图谱',
     });
 
+    const podcastKey = resolveDetachableKey({
+      id: 'feed',
+      feedSection: 'podcasts',
+    });
+    expect(podcastKey).toBe('podcasts');
+
+    const podcastUrl = buildStandaloneWorkspaceUrl({
+      workspace: 'feed',
+      key: 'podcasts',
+      podcastSection: true,
+      label: '播客',
+    });
+    const parsedPodcast = parseStandaloneWorkspaceFromSearch(
+      podcastUrl.slice(podcastUrl.indexOf('?')),
+    );
+    expect(parsedPodcast).toEqual({
+      workspace: 'feed',
+      key: 'podcasts',
+      knowledgeGraph: false,
+      podcastSection: true,
+      label: '播客',
+    });
+
     expect(parseStandaloneWorkspaceFromSearch('?window=terminal')).toBeNull();
     expect(
       parseStandaloneWorkspaceFromSearch('?window=workspace&ws=invalid'),

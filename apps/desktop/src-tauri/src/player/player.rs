@@ -531,8 +531,17 @@ pub async fn player_fetch_feed(
     if !store::is_channel_id(&channel_id) {
         return Err("频道编号无效。".to_string());
     }
-    let client = net.client(RedirectScope::YouTube)?;
-    let outcome = fetch_channel_feed(&client, &channel_id).await;
+    let outcome = if store::is_bilibili_channel_id(&channel_id) {
+        crate::bilibili::fetch_channel_feed(&app, &channel_id)
+            .await
+            .map(|(channel_name, videos)| FetchedFeed {
+                channel_name,
+                videos,
+            })
+    } else {
+        let client = net.client(RedirectScope::YouTube)?;
+        fetch_channel_feed(&client, &channel_id).await
+    };
     let connection = open(&app)?;
     let timestamp = now();
     match outcome {
@@ -596,11 +605,20 @@ fn parse_oembed(video_id: &str, text: &str) -> Result<VideoBasics, String> {
 /// does not go through the bot check that stream addresses do.
 #[tauri::command]
 pub async fn player_fetch_video_info(
+    app: AppHandle,
     net: State<'_, YouTubeNet>,
     video_id: String,
 ) -> Result<VideoBasics, String> {
     if !store::is_video_id(&video_id) {
         return Err("视频编号无效。".to_string());
+    }
+    if store::is_bilibili_video_id(&video_id) {
+        let (title, channel_name) = crate::bilibili::fetch_video_basics(&app, &video_id).await?;
+        return Ok(VideoBasics {
+            video_id,
+            title,
+            channel_name,
+        });
     }
     let client = net.client(RedirectScope::YouTube)?;
     let mut url =

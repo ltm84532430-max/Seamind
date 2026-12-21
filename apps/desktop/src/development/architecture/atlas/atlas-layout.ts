@@ -1,10 +1,11 @@
 import type { Connection, Topic } from './atlas-model';
 
 export type Direction = 'both' | 'in' | 'out';
-export const width = 248,
-  height = 122;
-const column = 331,
-  row = 180;
+export const width = 240,
+  height = 104;
+const column = 298,
+  row = 144,
+  marginX = 16;
 const lanes = [
   { title: '产品工作区', names: ['阅读与媒体', '知识与创作', '智能与开发'] },
   { title: '应用与集成', names: ['界面与交互', '应用入口', '运行与集成'] },
@@ -31,20 +32,20 @@ export function positions(
         : 3;
   const rows = Math.ceil(topics.length / cols);
   const places = new Map<string, Point>();
-  const top = grouped ? 57 : 28;
+  const top = grouped ? 44 : 22;
   sorted.forEach((t, i) =>
     places.set(t.key, {
-      x: 18 + column * Math.floor(i / rows),
+      x: marginX + column * Math.floor(i / rows),
       y: top + row * (i % rows),
     }),
   );
   return {
     places,
     headers: grouped
-      ? lanes.map((l, i) => ({ text: l.title, x: 18 + column * i }))
+      ? lanes.map((l, i) => ({ text: l.title, x: marginX + column * i }))
       : [],
-    w: 36 + width + column * (cols - 1),
-    h: top + height + row * (rows - 1) + 24,
+    w: marginX * 2 + width + column * (cols - 1),
+    h: top + height + row * (rows - 1) + 18,
   };
 }
 
@@ -85,13 +86,13 @@ export function route(a: Point, b: Point): Point[] {
     ];
   }
   const long = Math.abs(b.x - a.x) > column;
-  const side = dx || (a.x === 18 ? 1 : -1);
+  const side = dx || (a.x === marginX ? 1 : -1);
   const distance = Math.abs(delta);
   const track = long
-    ? (dy || -1) * (distance === 0 ? 17 : distance === 1 ? 31 : 43)
+    ? (dy || -1) * (distance === 0 ? 13 : distance === 1 ? 24 : 35)
     : dx === 0
-      ? 52 * dy
-      : Math.max(-36, Math.min(36, delta * 11));
+      ? 40 * dy
+      : Math.max(-32, Math.min(32, delta * 9));
   const start = {
     x: a.x + (side > 0 ? width : 0),
     y: a.y + height / 2 + track,
@@ -100,18 +101,18 @@ export function route(a: Point, b: Point): Point[] {
     x: b.x + ((dx ? -side : side) > 0 ? width : 0),
     y: b.y + height / 2,
   };
-  if (!dx) end.y -= dy * 36;
+  if (!dx) end.y -= dy * 30;
   if (!long && !dy) return [start, end];
   const lane = !dx
     ? 10
     : long
-      ? 36 - 5 * distance
-      : Math.max(18, 67 - distance * 10);
+      ? Math.max(10, 28 - 4 * distance)
+      : Math.max(12, 48 - distance * 7);
   const x = start.x + side * lane;
   if (!long) return [start, { x, y: start.y }, { x, y: end.y }, end];
   // Cross immediately above the target when descending, below it when ascending.
-  const y = b.y + height / 2 - (dy || 1) * (row / 2 - (dy ? 0 : 15));
-  const x2 = end.x - side * (23 + distance * 8);
+  const y = dy === 0 ? b.y - 11 : b.y + height / 2 - dy * (row / 2);
+  const x2 = end.x - side * (16 + Math.min(distance, 4) * 6);
   return [
     start,
     { x, y: start.y },
@@ -127,8 +128,8 @@ export function wire(points: Point[]) {
   for (let i = 1; i < points.length - 1; i++) {
     const p = points[i];
     const trim = (q: Point) => ({
-      x: p.x + Math.sign(q.x - p.x) * Math.min(6, Math.abs(q.x - p.x) / 2),
-      y: p.y + Math.sign(q.y - p.y) * Math.min(6, Math.abs(q.y - p.y) / 2),
+      x: p.x + Math.sign(q.x - p.x) * Math.min(5, Math.abs(q.x - p.x) / 2),
+      y: p.y + Math.sign(q.y - p.y) * Math.min(5, Math.abs(q.y - p.y) / 2),
     });
     path +=
       ' L' +

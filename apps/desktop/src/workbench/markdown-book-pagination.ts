@@ -4,11 +4,27 @@ export type DocReadingFlow = 'scroll' | 'paginated';
 export type DocBookPageLayout = 'single' | 'spread';
 export type DocBookLineHeight = 'compact' | 'standard' | 'relaxed';
 export type DocBookPaper = 'theme' | 'cream' | 'sepia';
+export type DocBookFontFamily =
+  | 'theme'
+  | 'noto-sans'
+  | 'noto-serif'
+  | 'misans'
+  | 'wenkai'
+  | 'fangsong'
+  | 'mono';
+
+export interface DocBookFontPreset {
+  id: DocBookFontFamily;
+  label: string;
+  title: string;
+  stack?: string;
+}
 
 export interface DocReadingPrefs {
   flow: DocReadingFlow;
   pageLayout: DocBookPageLayout;
   fontSize: number;
+  fontFamily: DocBookFontFamily;
   lineHeight: DocBookLineHeight;
   paper: DocBookPaper;
   wheelTurn: boolean;
@@ -17,6 +33,7 @@ export interface DocReadingPrefs {
 export interface DocBookAnchor {
   blockIndex: number;
   rowIndex?: number;
+  codeLine?: number;
   sourceLine?: number;
   columnOffset?: number;
 }
@@ -39,7 +56,7 @@ export interface BookPaginationMetrics {
 export const DOC_READING_PREFS_KEY = 'seamind.docReadingPrefs.v1';
 const DOC_BOOK_POS_PREFIX = 'seamind.docBookPos.v1:';
 
-export const MIN_BOOK_FONT_SIZE = 14;
+export const MIN_BOOK_FONT_SIZE = 10;
 export const MAX_BOOK_FONT_SIZE = 22;
 export const SPREAD_MIN_STAGE_WIDTH = 980;
 export const SINGLE_MAX_COLUMN_WIDTH = 740;
@@ -47,10 +64,69 @@ export const SPREAD_MAX_TOTAL_WIDTH = 1240;
 export const SINGLE_COLUMN_GAP = 48;
 export const SPREAD_COLUMN_GAP = 56;
 
+export const DOC_FONT_PRESETS: readonly DocBookFontPreset[] = [
+  {
+    id: 'theme',
+    label: '跟随主题',
+    title: '跟随全局主题默认字体',
+  },
+  {
+    id: 'noto-sans',
+    label: '思源黑体',
+    title: '思源黑体 (Noto Sans SC / Noto Sans · SIL OFL 1.1)',
+    stack:
+      "'Noto Sans SC', 'Noto Sans', 'Source Han Sans SC', 'Inter', 'PingFang SC', 'Microsoft YaHei UI', sans-serif",
+  },
+  {
+    id: 'noto-serif',
+    label: '思源宋体',
+    title: '思源宋体 (Noto Serif SC / Source Serif 4 · SIL OFL 1.1)',
+    stack:
+      "'Source Serif 4', 'Literata', Georgia, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', serif",
+  },
+  {
+    id: 'misans',
+    label: 'MiSans',
+    title: 'MiSans (小米免费商用人文无衬线字体)',
+    stack:
+      "'MiSans', 'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', sans-serif",
+  },
+  {
+    id: 'wenkai',
+    label: '霞鹜文楷',
+    title: '霞鹜文楷 (LXGW WenKai · SIL OFL 1.1；未安装时回退系统楷体)',
+    stack:
+      "'LXGW WenKai', 'LXGW WenKai Screen', 'LXGW WenKai Lite', 'STKaiti', 'KaiTi', 'Kaiti SC', serif",
+  },
+  {
+    id: 'fangsong',
+    label: '仿宋',
+    title: '仿宋书刊排版 (STFangsong / FangSong，回退思源宋体)',
+    stack:
+      "'STFangsong', 'FangSong', 'FangSong_GB2312', 'Noto Serif SC', serif",
+  },
+  {
+    id: 'mono',
+    label: '开源等宽',
+    title:
+      '开源等宽 (JetBrains Mono / Fira Code / Cascadia Mono · SIL OFL 1.1)',
+    stack:
+      "'JetBrains Mono', 'Fira Code', 'Cascadia Mono', 'Cascadia Code', 'Sarasa Mono SC', Consolas, 'Noto Sans SC', monospace",
+  },
+];
+
+export const DOC_FONT_FAMILY_VALUES: Record<
+  DocBookFontFamily,
+  string | undefined
+> = Object.fromEntries(
+  DOC_FONT_PRESETS.map((preset) => [preset.id, preset.stack]),
+) as Record<DocBookFontFamily, string | undefined>;
+
 export const DEFAULT_DOC_READING_PREFS: DocReadingPrefs = {
   flow: 'scroll',
   pageLayout: 'single',
   fontSize: 16,
+  fontFamily: 'theme',
   lineHeight: 'standard',
   paper: 'theme',
   wheelTurn: true,
@@ -70,6 +146,13 @@ export function clampBookFontSize(size: number): number {
   );
 }
 
+export function normalizeDocFontFamily(value: unknown): DocBookFontFamily {
+  if (typeof value === 'string' && value in DOC_FONT_FAMILY_VALUES) {
+    return value as DocBookFontFamily;
+  }
+  return DEFAULT_DOC_READING_PREFS.fontFamily;
+}
+
 export function readDocReadingPrefs(): DocReadingPrefs {
   try {
     const raw = localStorage.getItem(DOC_READING_PREFS_KEY);
@@ -83,6 +166,7 @@ export function readDocReadingPrefs(): DocReadingPrefs {
           ? parsed.fontSize
           : DEFAULT_DOC_READING_PREFS.fontSize,
       ),
+      fontFamily: normalizeDocFontFamily(parsed.fontFamily),
       lineHeight:
         parsed.lineHeight === 'compact' ||
         parsed.lineHeight === 'standard' ||
@@ -123,7 +207,7 @@ export function readDocBookPosition(docPath?: string): DocBookPosition | null {
       return {
         blockIndex: Math.floor(parsed.blockIndex),
         ...Object.fromEntries(
-          (['rowIndex', 'sourceLine', 'columnOffset'] as const)
+          (['rowIndex', 'codeLine', 'sourceLine', 'columnOffset'] as const)
             .filter(
               (key) => Number.isSafeInteger(parsed[key]) && parsed[key]! >= 0,
             )
@@ -273,7 +357,8 @@ export function classifyBlockPaginationBehavior(input: {
 export function preparePaginatedDomBlocks(
   root: HTMLElement,
   pageInnerHeight: number,
-): void {
+  cached?: readonly string[],
+): string[] {
   // 1. Ensure wide bare tables sit inside a column-safe horizontal scroll wrapper
   const directTables = Array.from(root.children).filter(
     (child): child is HTMLTableElement => child.tagName === 'TABLE',
@@ -281,17 +366,26 @@ export function preparePaginatedDomBlocks(
   for (const table of directTables) {
     const wrapper = document.createElement('div');
     wrapper.className = 'kb-table-scroll';
+    const lines = table.getAttribute('data-seamind-source-lines');
+    if (lines) wrapper.setAttribute('data-seamind-source-lines', lines);
     table.parentNode?.insertBefore(wrapper, table);
     wrapper.appendChild(table);
   }
 
-  // 2. Stamp stable block indices and classify oversized elements
+  // Clear old constraints before measuring. Never alternate layout reads and
+  // class writes for individual code blocks in a multicolumn document.
   const children = Array.from(root.children);
-  for (let idx = 0; idx < children.length; idx += 1) {
-    const el = children[idx];
+  const modes = new Array<string>(children.length).fill('');
+  const measurements: {
+    el: HTMLElement;
+    idx: number;
+    isCodeCard: boolean;
+    isCallout: boolean;
+  }[] = [];
+  for (const [idx, el] of children.entries()) {
     if (!(el instanceof HTMLElement)) continue;
-    el.dataset.kbBlockIdx = String(idx);
-
+    if (el.dataset.kbBlockIdx !== String(idx))
+      el.dataset.kbBlockIdx = String(idx);
     el.classList.remove(
       'is-kb-keep-whole',
       'is-kb-split-table',
@@ -299,6 +393,10 @@ export function preparePaginatedDomBlocks(
       'is-kb-flow-block',
       'is-kb-media-block',
     );
+    if (cached) {
+      modes[idx] = cached[idx] ?? '';
+      continue;
+    }
 
     const hasImage =
       el.tagName === 'FIGURE' ||
@@ -306,7 +404,7 @@ export function preparePaginatedDomBlocks(
         el.querySelector('img') !== null &&
         (el.textContent?.trim().length ?? 0) <= 120);
     if (hasImage) {
-      el.classList.add('is-kb-media-block');
+      modes[idx] = 'is-kb-media-block';
       continue;
     }
 
@@ -327,25 +425,27 @@ export function preparePaginatedDomBlocks(
 
     const isCallout = el.classList.contains('seamind-callout');
 
-    if (
-      isDiagramCard ||
-      isCodeCard ||
-      isCallout ||
-      el.tagName === 'BLOCKQUOTE'
-    ) {
-      const mode = classifyBlockPaginationBehavior({
-        tagName: el.tagName,
-        isCodeCard,
-        isDiagramCard,
-        isCallout,
-        blockHeight: el.offsetHeight,
-        pageHeight: pageInnerHeight,
-      });
-      if (mode === 'keep-whole') el.classList.add('is-kb-keep-whole');
-      else if (mode === 'tall-code') el.classList.add('is-kb-tall-code');
-      else if (mode === 'flow-block') el.classList.add('is-kb-flow-block');
+    if (isDiagramCard) {
+      modes[idx] = 'is-kb-keep-whole';
+    } else if (isCodeCard || isCallout || el.tagName === 'BLOCKQUOTE') {
+      measurements.push({ el, idx, isCodeCard, isCallout });
     }
   }
+  for (const { el, idx, isCodeCard, isCallout } of measurements) {
+    const mode = classifyBlockPaginationBehavior({
+      tagName: el.tagName,
+      isCodeCard,
+      isDiagramCard: false,
+      isCallout,
+      blockHeight: el.offsetHeight,
+      pageHeight: pageInnerHeight,
+    });
+    modes[idx] = 'is-kb-' + mode;
+  }
+  for (const [idx, mode] of modes.entries()) {
+    if (mode) children[idx].classList.add(mode);
+  }
+  return modes;
 }
 
 /**
@@ -360,23 +460,166 @@ export function findVisibleAnchorBlockIndex(
   return findVisibleBookAnchor(root, metrics, currentPage).blockIndex;
 }
 
+interface BookSlot extends DocBookAnchor {
+  page: number;
+  rowEnd?: number;
+}
+
+export interface BookPageIndex {
+  total: number;
+  first: Map<number, DocBookAnchor>;
+  sources: Map<number, BookSlot[]>;
+  blocks: Map<number, BookSlot[]>;
+  headings: { page: number; title: string; top: number }[];
+}
+
+function addSlot(map: Map<number, BookSlot[]>, key: number, slot: BookSlot) {
+  const group = map.get(key);
+  if (group) group.push(slot);
+  else map.set(key, [slot]);
+}
+
+// A split code fence may occupy several columns. Read O(log lines) rects per
+// fragment, without measuring every highlighted token or retaining its DOM.
+function firstCodeLine(el: HTMLElement, x: number) {
+  const numbers = el.getElementsByClassName('kb-code-number');
+  let lo = 0;
+  let hi = numbers.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (numbers[mid].getBoundingClientRect().left < x - 4) lo = mid + 1;
+    else hi = mid;
+  }
+  return Number(numbers[lo]?.getAttribute('data-line')) || undefined;
+}
+
+export function buildBookPageIndex(
+  root: HTMLElement,
+  metrics: BookPaginationMetrics,
+): BookPageIndex {
+  const bounds = root.getBoundingClientRect();
+  const index: BookPageIndex = {
+    total: 1,
+    first: new Map(),
+    sources: new Map(),
+    blocks: new Map(),
+    headings: [],
+  };
+  const pageAt = (left: number) =>
+    Math.max(0, Math.floor((left - bounds.left + 4) / metrics.pageStride));
+  for (const block of root.children) {
+    if (!(block instanceof HTMLElement)) continue;
+    const blockIndex = Number(block.dataset.kbBlockIdx);
+    const sourceLine = previewSourceBlockRange(block)?.[0];
+    const rowIndex =
+      block.dataset.kbRowStart === undefined
+        ? undefined
+        : Number(block.dataset.kbRowStart);
+    const rowEnd =
+      block.dataset.kbRowEnd === undefined
+        ? undefined
+        : Number(block.dataset.kbRowEnd);
+    const code = block.classList.contains('kb-article-code');
+    let columnOffset = 0;
+    const rects = block.getClientRects();
+    for (const rect of rects) {
+      if (!rect.height || !rect.width) continue;
+      const page = pageAt(rect.left);
+      index.total = Math.max(index.total, page + 1);
+      if (!Number.isInteger(blockIndex)) continue;
+      const codeLine = code
+        ? rects.length === 1
+          ? 1
+          : firstCodeLine(block, rect.left)
+        : undefined;
+      const anchor = {
+        blockIndex,
+        sourceLine,
+        rowIndex,
+        codeLine,
+        columnOffset: columnOffset++,
+      };
+      const slot = { ...anchor, rowEnd, page };
+      addSlot(index.blocks, blockIndex, slot);
+      if (sourceLine !== undefined) addSlot(index.sources, sourceLine, slot);
+      if (!index.first.has(page)) index.first.set(page, anchor);
+    }
+  }
+  for (const heading of root.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
+    const rect = heading.getBoundingClientRect();
+    index.headings.push({
+      page: pageAt(rect.left),
+      title: heading.textContent?.trim() ?? '',
+      top: rect.top - bounds.top,
+    });
+  }
+  return index;
+}
+
+export function resolveBookPage(
+  index: BookPageIndex,
+  anchor: DocBookAnchor,
+): number | undefined {
+  const slots =
+    (anchor.sourceLine !== undefined
+      ? index.sources.get(anchor.sourceLine)
+      : undefined) ?? index.blocks.get(anchor.blockIndex);
+  if (!slots?.length) return undefined;
+  const { rowIndex, codeLine } = anchor;
+  if (rowIndex !== undefined) {
+    const row = slots.find(
+      (slot) =>
+        slot.rowIndex !== undefined &&
+        rowIndex >= slot.rowIndex &&
+        slot.rowEnd !== undefined &&
+        rowIndex < slot.rowEnd,
+    );
+    if (row) return row.page;
+  }
+  if (codeLine !== undefined) {
+    let lo = 0;
+    let hi = slots.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if ((slots[mid].codeLine ?? Infinity) <= codeLine) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo) return slots[lo - 1].page;
+  }
+  return slots[Math.min(anchor.columnOffset ?? 0, slots.length - 1)].page;
+}
+
+export function bookChapterAt(
+  index: BookPageIndex,
+  page: number,
+  height: number,
+) {
+  const { headings } = index;
+  let lo = 0;
+  let hi = headings.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (headings[mid].page < page) lo = mid + 1;
+    else hi = mid;
+  }
+  const top = Math.max(72, Math.min(148, height * 0.18));
+  let active = lo - 1;
+  for (let i = lo; i < headings.length && headings[i].page === page; i++) {
+    if (headings[i].top <= top) {
+      active = i;
+      break;
+    }
+  }
+  if (active < 0 && headings[0]?.page === page) active = 0;
+  return { active, title: headings[active]?.title ?? '' };
+}
+
+// Keep the standalone helpers for consumers without a mounted reader.
 export function countBookPages(
   root: HTMLElement,
   metrics: BookPaginationMetrics,
-): number {
-  const left = root.getBoundingClientRect().left;
-  let lastPage = 0;
-  for (const block of root.children) {
-    for (const rect of block.getClientRects()) {
-      if (rect.height > 0 && rect.width > 0) {
-        lastPage = Math.max(
-          lastPage,
-          Math.floor((rect.left - left + 4) / metrics.pageStride),
-        );
-      }
-    }
-  }
-  return lastPage + 1;
+) {
+  return buildBookPageIndex(root, metrics).total;
 }
 
 export function findVisibleBookAnchor(
@@ -384,37 +627,11 @@ export function findVisibleBookAnchor(
   metrics: BookPaginationMetrics,
   currentPage: number,
 ): DocBookAnchor {
-  const left = root.getBoundingClientRect().left;
-  const pageStartX = currentPage * metrics.pageStride;
-  const pageEndX = pageStartX + metrics.viewportWidth;
-  const blocks = root.querySelectorAll<HTMLElement>(
-    ':scope > [data-kb-block-idx]',
-  );
-  let fallback: DocBookAnchor = { blockIndex: 0 };
-
-  for (const el of blocks) {
-    const rects = Array.from(el.getClientRects()).filter(
-      (rect) => rect.height > 0,
-    );
-    const index = rects.findIndex((rect) => {
-      const x = rect.left - left;
-      return x >= pageStartX - 4 && x < pageEndX - 4;
-    });
-    const anchor = {
-      blockIndex: Number(el.dataset.kbBlockIdx),
-      rowIndex:
-        el.dataset.kbRowStart === undefined
-          ? undefined
-          : Number(el.dataset.kbRowStart),
-      sourceLine: previewSourceBlockRange(el)?.[0],
-      columnOffset: Math.max(0, index),
-    };
-    if (index >= 0) return anchor;
-    if (rects[0] && rects[0].left - left < pageStartX + 4) {
-      fallback = anchor;
+  return (
+    buildBookPageIndex(root, metrics).first.get(currentPage) ?? {
+      blockIndex: 0,
     }
-  }
-  return fallback;
+  );
 }
 
 export function findBookAnchorPage(
@@ -422,62 +639,21 @@ export function findBookAnchorPage(
   metrics: BookPaginationMetrics,
   totalPages: number,
   anchor: DocBookAnchor,
-): number | undefined {
-  const blocks = Array.from(root.children).filter(
-    (block): block is HTMLElement => block instanceof HTMLElement,
-  );
-  const matchesSource = (block: HTMLElement) =>
-    anchor.sourceLine !== undefined &&
-    previewSourceBlockRange(block)?.[0] === anchor.sourceLine;
-  const candidates = blocks.filter(matchesSource);
-  const matching = candidates.length
-    ? candidates
-    : blocks.filter(
-        (block) => Number(block.dataset.kbBlockIdx) === anchor.blockIndex,
-      );
-  const row = anchor.rowIndex ?? -1;
-  const block =
-    matching.find(
-      (candidate) =>
-        row >= Number(candidate.dataset.kbRowStart) &&
-        row < Number(candidate.dataset.kbRowEnd),
-    ) ?? matching[0];
-  if (!block) return undefined;
-  const rects = block.getClientRects();
-  const rect = rects[Math.min(anchor.columnOffset ?? 0, rects.length - 1)];
-  return rect
-    ? computePageIndexForRelativeX(
-        rect.left - root.getBoundingClientRect().left,
-        metrics,
-        totalPages,
-      )
-    : undefined;
+) {
+  const page = resolveBookPage(buildBookPageIndex(root, metrics), anchor);
+  return page === undefined ? undefined : Math.min(page, totalPages - 1);
 }
 
-/**
- * Finds the active heading title at or immediately preceding the current page
- * for display in the subtle running book header.
- */
 export function findRunningChapterTitle(
   root: HTMLElement,
   metrics: BookPaginationMetrics,
   currentPage: number,
 ): string {
-  const rootRect = root.getBoundingClientRect();
-  const pageEndX = currentPage * metrics.pageStride + metrics.viewportWidth;
-  const headings = root.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6');
-  let active = '';
-  for (const h of headings) {
-    const rect = h.getBoundingClientRect();
-    const relLeft = rect.left - rootRect.left;
-    if (relLeft <= pageEndX - 4) {
-      const text = h.textContent?.trim();
-      if (text) active = text;
-    } else {
-      break;
-    }
-  }
-  return active;
+  return bookChapterAt(
+    buildBookPageIndex(root, metrics),
+    currentPage,
+    metrics.viewportHeight,
+  ).title;
 }
 
 /**

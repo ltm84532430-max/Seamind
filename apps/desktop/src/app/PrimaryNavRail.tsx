@@ -12,14 +12,17 @@ import {
   resolveDetachableKey,
   type DetachableWorkspaceKey,
 } from './workspace-window';
+import type { ActiveWorkspace } from './app-storage';
 import {
   RailSettingsIcon,
+  RailSplitIcon,
   RailToggleIcon,
   WorkspaceNavIcon,
 } from './PrimaryNavIcons';
 import {
   WORKSPACE_NAV_ENTRIES,
   WORKSPACE_NAV_GROUPS,
+  WORKSPACE_SPLIT_OPTIONS,
   type WorkspaceNavEntry,
 } from './workspace-registry';
 
@@ -38,10 +41,25 @@ export function PrimaryNavRail({
   const setKnowledgeGraphOpen = useWorkspaceStore(
     (s) => s.setKnowledgeGraphOpen,
   );
+  const feedSection = useWorkspaceStore((s) => s.feedSection);
+  const setFeedSection = useWorkspaceStore((s) => s.setFeedSection);
   const universalSplitOpen = useWorkspaceStore((s) => s.universalSplitOpen);
   const secondaryWorkspace = useWorkspaceStore((s) => s.secondaryWorkspace);
+  const focusedSplitSlot = useWorkspaceStore((s) => s.focusedSplitSlot);
   const navRailExpanded = useWorkspaceStore((s) => s.navRailExpanded);
   const dueExamCount = useWorkspaceStore((s) => s.dueExamCount);
+  const setActiveWorkspace = useWorkspaceStore((s) => s.setActiveWorkspace);
+  const setSecondaryWorkspace = useWorkspaceStore(
+    (s) => s.setSecondaryWorkspace,
+  );
+  const setUniversalSplitOpen = useWorkspaceStore(
+    (s) => s.setUniversalSplitOpen,
+  );
+  const setFocusedSplitSlot = useWorkspaceStore((s) => s.setFocusedSplitSlot);
+  const toggleUniversalSplit = useWorkspaceStore((s) => s.toggleUniversalSplit);
+  const swapUniversalSplitPanes = useWorkspaceStore(
+    (s) => s.swapUniversalSplitPanes,
+  );
   const selectWorkspace = useWorkspaceStore((s) => s.selectWorkspace);
   const toggleNavRail = useWorkspaceStore((s) => s.toggleNavRail);
   const setExamBookFilter = useWorkspaceStore((s) => s.setExamBookFilter);
@@ -54,6 +72,8 @@ export function PrimaryNavRail({
   );
 
   const railRef = useRef<HTMLElement | null>(null);
+  const splitGroupRef = useRef<HTMLDivElement | null>(null);
+  const [splitPopoverOpen, setSplitPopoverOpen] = useState(false);
   const suppressClickKeyRef = useRef<string | null>(null);
   const holdTimerRef = useRef<number | null>(null);
   const [tearOffDrag, setTearOffDrag] = useState<{
@@ -78,6 +98,35 @@ export function PrimaryNavRail({
     }
     return undefined;
   }, [tearOffDrag]);
+
+  useEffect(() => {
+    if (navRailExpanded && splitPopoverOpen) {
+      setSplitPopoverOpen(false);
+    }
+  }, [navRailExpanded, splitPopoverOpen]);
+
+  useEffect(() => {
+    if (!splitPopoverOpen) return undefined;
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !splitGroupRef.current?.contains(event.target)
+      ) {
+        setSplitPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSplitPopoverOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [splitPopoverOpen]);
 
   useEffect(() => {
     return () => {
@@ -110,12 +159,18 @@ export function PrimaryNavRail({
   ) =>
     entry.matches.includes(workspace) &&
     (workspace !== 'knowledge' ||
-      Boolean(entry.knowledgePage) === knowledgeGraphOpen);
+      Boolean(entry.knowledgePage) === knowledgeGraphOpen) &&
+    (workspace !== 'feed' ||
+      (entry.feedSection === 'podcasts') === (feedSection === 'podcasts'));
 
   const activateEntry = (entry: WorkspaceNavEntry, split: boolean) => {
     if (entry.id === 'exams') setExamBookFilter('');
     if (entry.id === 'knowledge')
       setKnowledgeGraphOpen(Boolean(entry.knowledgePage));
+    if (entry.id === 'feed')
+      setFeedSection(
+        entry.feedSection === 'podcasts' ? 'podcasts' : 'articles',
+      );
     selectWorkspace(resolveEntryTarget(entry), split);
   };
 
@@ -126,10 +181,12 @@ export function PrimaryNavRail({
     const key = resolveDetachableKey(entry);
     const workspace = resolveEntryTarget(entry);
     const knowledgeGraph = Boolean(entry.knowledgePage);
+    const podcastSection = entry.feedSection === 'podcasts';
     const res = await openStandaloneWorkspaceWindow({
       workspace,
       key,
       knowledgeGraph,
+      podcastSection,
       label: entry.label,
       theme,
       screenX: drop.screenX,
@@ -144,6 +201,7 @@ export function PrimaryNavRail({
         key,
         workspace,
         knowledgeGraph,
+        podcastSection,
         label: entry.label,
         windowLabel: res.windowLabel,
         detachedAt: Date.now(),
@@ -311,6 +369,99 @@ export function PrimaryNavRail({
     return null;
   };
 
+  const renderSplitControls = (closeAfterExit: boolean) => {
+    if (!effectiveSecondary) return null;
+    return (
+      <>
+        <div className="primary-nav-split-row">
+          <button
+            type="button"
+            className={`primary-nav-split-slot-btn is-left${focusedSplitSlot === 'primary' ? ' is-focused' : ''}`}
+            onClick={() => setFocusedSplitSlot('primary')}
+            title="将左栏设为当前导航切换目标"
+            aria-label="聚焦左栏"
+          >
+            左
+          </button>
+          <select
+            className="primary-nav-split-select"
+            aria-label="左分屏页面"
+            value={activeWorkspace}
+            onChange={(event) => {
+              const nextWs = event.target.value as ActiveWorkspace;
+              setFocusedSplitSlot('primary');
+              if (nextWs === effectiveSecondary) {
+                swapUniversalSplitPanes();
+              } else {
+                setActiveWorkspace(nextWs);
+              }
+            }}
+          >
+            {WORKSPACE_SPLIT_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="primary-nav-split-row">
+          <button
+            type="button"
+            className={`primary-nav-split-slot-btn is-right${focusedSplitSlot === 'secondary' ? ' is-focused' : ''}`}
+            onClick={() => setFocusedSplitSlot('secondary')}
+            title="将右栏设为当前导航切换目标"
+            aria-label="聚焦右栏"
+          >
+            右
+          </button>
+          <select
+            className="primary-nav-split-select"
+            aria-label="右分屏页面"
+            value={effectiveSecondary}
+            onChange={(event) => {
+              const nextWs = event.target.value as ActiveWorkspace;
+              setFocusedSplitSlot('secondary');
+              if (nextWs === activeWorkspace) {
+                swapUniversalSplitPanes();
+              } else {
+                setSecondaryWorkspace(nextWs);
+              }
+            }}
+          >
+            {WORKSPACE_SPLIT_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="primary-nav-split-actions">
+          <button
+            type="button"
+            className="primary-nav-split-action-btn"
+            onClick={swapUniversalSplitPanes}
+            title="互换左右分屏页面"
+          >
+            ⇄ 互换
+          </button>
+          <button
+            type="button"
+            className="primary-nav-split-action-btn is-exit"
+            onClick={() => {
+              setUniversalSplitOpen(false);
+              if (closeAfterExit) setSplitPopoverOpen(false);
+            }}
+            title="退出左右分屏"
+          >
+            退出
+          </button>
+        </div>
+      </>
+    );
+  };
+
   return (
     <aside
       ref={railRef}
@@ -368,7 +519,7 @@ export function PrimaryNavRail({
 
                 return (
                   <button
-                    key={entry.knowledgePage ?? entry.id}
+                    key={entry.knowledgePage ?? entry.feedSection ?? entry.id}
                     type="button"
                     className={`primary-nav-item${isPrimary ? ' is-active' : ''}${isSecondary ? ' is-split-secondary' : ''}${isDetached ? ' is-detached' : ''}${isTearArmed ? ' is-detach-armed' : ''}`}
                     aria-pressed={isPrimary || isSecondary}
@@ -444,13 +595,97 @@ export function PrimaryNavRail({
         })}
       </nav>
 
-      <div className="primary-nav-footer" aria-label="设置">
+      <div className="primary-nav-footer" aria-label="快捷工具与设置">
+        <div ref={splitGroupRef} className="primary-nav-split-group">
+          {navRailExpanded ? (
+            <>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={universalSplitActive}
+                aria-label="左右分屏"
+                className={`primary-nav-util-btn primary-nav-split-entry${universalSplitActive ? ' is-active' : ''}`}
+                title="开关左右双栏分屏（也可右键或 Ctrl+点击导航项直接分屏）"
+                onClick={toggleUniversalSplit}
+              >
+                <span className="primary-nav-icon">
+                  <RailSplitIcon />
+                </span>
+                <span className="primary-nav-label">左右分屏</span>
+                <span
+                  className={`primary-nav-split-switch${universalSplitActive ? ' is-on' : ''}`}
+                  aria-hidden="true"
+                >
+                  <span className="primary-nav-split-thumb" />
+                </span>
+              </button>
+              {universalSplitActive && effectiveSecondary && (
+                <div
+                  className="primary-nav-split-panel"
+                  role="group"
+                  aria-label="左右分屏页面选择"
+                >
+                  {renderSplitControls(false)}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={splitPopoverOpen}
+                aria-label="左右分屏"
+                data-tooltip="左右分屏"
+                className={`primary-nav-util-btn primary-nav-split-entry${universalSplitActive ? ' is-active' : ''}${splitPopoverOpen ? ' is-open' : ''}`}
+                title="左右双栏分屏控制"
+                onClick={() => setSplitPopoverOpen((prev) => !prev)}
+              >
+                <span className="primary-nav-icon">
+                  <RailSplitIcon />
+                </span>
+              </button>
+              {splitPopoverOpen && (
+                <div
+                  className="primary-nav-split-popover"
+                  role="dialog"
+                  aria-label="左右分屏控制"
+                >
+                  <div className="primary-nav-split-popover-head">
+                    <strong>左右双栏分屏</strong>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={universalSplitActive}
+                      aria-label="开关左右分屏"
+                      className={`primary-nav-split-switch${universalSplitActive ? ' is-on' : ''}`}
+                      onClick={toggleUniversalSplit}
+                    >
+                      <span className="primary-nav-split-thumb" />
+                    </button>
+                  </div>
+                  {universalSplitActive && effectiveSecondary ? (
+                    <div className="primary-nav-split-popover-body">
+                      {renderSplitControls(true)}
+                    </div>
+                  ) : (
+                    <p className="primary-nav-split-popover-hint">
+                      点击右上角开关开启双栏对照，或右键 /
+                      Ctrl+点击导航项直接分屏。
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
         <button
           type="button"
           className="primary-nav-util-btn primary-nav-settings-entry"
           aria-label="设置"
           data-tooltip="设置"
-          title="打开设置中心（左右分屏 · 终端抽屉 · 双宠 · 主题配色 · 模型与更新）"
+          title="打开设置中心（终端抽屉 · 双宠 · 主题配色 · 模型与更新）"
           onClick={onOpenSettings}
         >
           <span className="primary-nav-icon">

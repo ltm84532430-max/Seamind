@@ -39,6 +39,7 @@ export interface GraphIdentityHistory {
 
 export interface IndexUpdate {
   index: GraphIndex;
+  editorNotePaths: ReadonlyMap<string, readonly string[]>;
   sources: ReadonlyMap<string, string>;
   failedPaths: string[];
 }
@@ -203,7 +204,16 @@ export class KnowledgeGraphIndexer {
       if (!liveIds.has(id) || nextPaths.has(path))
         this.historicalPaths.delete(path);
     }
+    const editorNotePaths = new Map<string, string[]>();
+    for (const [path, item] of updatedCatalog) {
+      for (const { fileId } of item.parsed.editorFiles ?? []) {
+        const paths = editorNotePaths.get(fileId);
+        if (paths) paths.push(path);
+        else editorNotePaths.set(fileId, [path]);
+      }
+    }
     return {
+      editorNotePaths,
       index: buildGraphIndex(
         resolvedDocuments,
         new Map([...updatedCatalog].map(([path, item]) => [path, item.parsed])),

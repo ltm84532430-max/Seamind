@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import Avatar from './Avatar';
+import { isBilibiliChannelId, parseBilibiliChannelId } from './bilibili';
 import { usePlayerHost } from './host';
 import { playerApi, errorText } from './player-api';
 import {
@@ -63,7 +64,33 @@ export default function ChannelView({ channelId }: { channelId: string }) {
         .catch(() => [] as VideoItem[]);
       if (current && stored.length > 0) setItems(stored);
       try {
-        const live = await fetchChannel(channelId);
+        let live: ChannelListing;
+        if (isBilibiliChannelId(channelId)) {
+          const mid = parseBilibiliChannelId(channelId)!;
+          const loadBiliPage = async (
+            pageNum: number,
+          ): Promise<ChannelListing> => {
+            const res = await playerApi.bilibiliChannelVideos({
+              mid,
+              page: pageNum,
+              pageSize: 30,
+            });
+            return {
+              info: {
+                channelId: res.info.channelId,
+                name: res.info.name,
+                handle: res.info.handle,
+                avatarUrl: res.info.avatarUrl,
+                description: res.info.description,
+              },
+              videos: res.videos,
+              more: res.hasMore ? () => loadBiliPage(pageNum + 1) : null,
+            };
+          };
+          live = await loadBiliPage(1);
+        } else {
+          live = await fetchChannel(channelId);
+        }
         const fresh = await playerApi.storeVideos(live.videos);
         if (!current) return;
         setInfo(live.info);
@@ -188,7 +215,9 @@ export default function ChannelView({ channelId }: { channelId: string }) {
             target="_blank"
             rel="noopener noreferrer"
           >
-            在 YouTube 打开
+            {isBilibiliChannelId(channelId)
+              ? '在 Bilibili 打开'
+              : '在 YouTube 打开'}
           </a>
           <button
             type="button"

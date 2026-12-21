@@ -13,6 +13,16 @@ import type {
   FeedStorageStats,
 } from './types';
 
+export interface FeedRefreshProgress {
+  done: number;
+  total: number;
+  succeeded: number;
+  failed: number;
+  newArticles: number;
+  finished: boolean;
+  cancelled: boolean;
+}
+
 export const feedApi = {
   async getHome(request: FeedHomeRequest): Promise<FeedHomeSnapshot> {
     return invoke<FeedHomeSnapshot>('feed_get_home', { request });
@@ -47,6 +57,10 @@ export const feedApi = {
 
   async refreshChannels(ids: string[]): Promise<number> {
     return invoke<number>('feed_refresh_channels', { ids });
+  },
+
+  async cancelRefresh(): Promise<void> {
+    return invoke<void>('feed_cancel_refresh');
   },
 
   async addChannel(

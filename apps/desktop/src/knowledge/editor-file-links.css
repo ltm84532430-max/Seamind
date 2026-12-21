@@ -1,0 +1,226 @@
+.kb-editor-picker {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--panel);
+  font: inherit;
+  font-size: 13px;
+}
+
+.kb-editor-picker::backdrop {
+  background: rgb(0 0 0 / 30%);
+}
+
+.kb-editor-picker[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.kb-editor-picker > header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px 16px;
+}
+
+.kb-editor-picker > header button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.kb-editor-picker > header .kb-editor-fold-all {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+.kb-editor-picker > header button:enabled:is(:hover, :focus-visible),
+.kb-editor-picker-list .kb-editor-folder-row:is(:hover, :focus-visible) {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.kb-editor-picker-count,
+.kb-editor-folder-count {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 380px) {
+  .kb-editor-picker-count {
+    display: none;
+  }
+}
+
+.kb-editor-picker > input {
+  width: auto;
+  min-width: 0;
+  flex: none;
+  margin: 0 12px 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+
+.kb-editor-picker-list {
+  min-height: 0;
+  height: min(46vh, 400px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 0 6px 6px;
+}
+
+.kb-editor-picker-list p,
+.kb-editor-picker > footer {
+  margin: 0;
+  padding: 10px 16px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.kb-editor-picker > footer {
+  border-top: 1px solid var(--line);
+}
+
+.kb-editor-picker-list .kb-editor-folder-row,
+.kb-editor-picker-list .kb-editor-file-row,
+.kb-bl-section-list .kb-editor-file-row,
+.workspace-menu-panel.cl-note-link-menu button {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  text-align: left;
+  color: var(--ink);
+  background: transparent;
+  font: inherit;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.kb-editor-picker-list :is(.kb-editor-folder-row, .kb-editor-file-row) {
+  gap: 7px;
+  min-height: 31px;
+  padding-block: 5px;
+}
+
+.kb-editor-picker-list .kb-editor-folder-row {
+  font-weight: 600;
+}
+
+.kb-editor-folder-row > svg:first-child {
+  color: var(--muted);
+}
+
+.kb-editor-folder :is(svg, img) {
+  flex: none;
+}
+
+.kb-editor-folder-name {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.kb-editor-picker-list .kb-editor-file-row {
+  padding-inline-start: 41px;
+}
+
+.kb-editor-picker-list .kb-editor-file-name strong {
+  font-weight: 400;
+}
+
+.kb-editor-file-name {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+
+:is(.kb-editor-file-name, .cl-note-link-menu) :is(strong, small) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.kb-editor-file-lang,
+.kb-editor-file-name small,
+.cl-note-link-menu small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.kb-editor-file-lang {
+  font-family: var(--mono);
+}
+
+button.kb-editor-file-row:disabled {
+  cursor: default;
+  opacity: 0.66;
+}
+
+button.kb-editor-file-row:is(:hover, :focus-visible):enabled,
+.workspace-menu-panel.cl-note-link-menu button:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+}
+
+.markdown-rendered-preview a[href^='#seamind-code/'] {
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.markdown-rendered-preview a[href^='#seamind-code/']::before {
+  content: '</>';
+  margin-right: 0.32em;
+  font: 600 0.8em var(--mono);
+}
+
+.codelab-root .codelab-toolbar-left .cl-note-link {
+  flex: none;
+  width: auto;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.workspace-menu-panel.cl-note-link-menu {
+  width: min(300px, calc(100vw - 16px));
+  max-height: min(380px, calc(100vh - 16px));
+  font-size: 12px;
+}
+
+.workspace-menu-panel.cl-note-link-menu button {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 2px;
+}

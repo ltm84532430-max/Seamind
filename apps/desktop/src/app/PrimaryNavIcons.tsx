@@ -49,6 +49,15 @@ export function WorkspaceNavIcon({ name, size = 17 }: NavIconProps) {
           <path d="M3.5 4.2a10.3 10.3 0 0 1 10.3 10.3" />
         </svg>
       );
+    case 'podcast':
+      return (
+        <svg {...svgBase(size)}>
+          <path d="M3.2 9.4a5.8 5.8 0 0 1 11.6 0" />
+          <rect x="2.6" y="9.4" width="2.9" height="5" rx="1.2" />
+          <rect x="12.5" y="9.4" width="2.9" height="5" rx="1.2" />
+          <path d="M7.5 11.8v-2.6M9 12.6V8.4M10.5 11.8v-2.6" />
+        </svg>
+      );
     case 'player':
       return (
         <svg {...svgBase(size)}>

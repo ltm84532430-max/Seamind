@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  formatCaptionLine,
   GlobalMediaStore,
   type ActivePodcastMeta,
   type ActiveVideoMeta,
@@ -264,5 +265,51 @@ describe('GlobalMediaStore', () => {
     store.claimFocus(videoMeta('external', { externalOnly: true }));
     expect(store.getVisibleMiniPlayer()).toBeNull();
     expect(store.getIsVideoStageOffscreen()).toBe(false);
+  });
+
+  it('normalizes and propagates active captions only when text changes', () => {
+    expect(formatCaptionLine('  Hello\n  world  ', '你好  世界')).toBe(
+      'Hello world  ·  你好 世界',
+    );
+    expect(formatCaptionLine('  Same  ', 'Same')).toBe('Same');
+    expect(formatCaptionLine('   ', '')).toBeNull();
+
+    const store = new GlobalMediaStore('knowledge');
+    const listener = vi.fn();
+    store.subscribeMeta(listener);
+
+    store.claimFocus(videoMeta('v-cap', { activeCaption: null }));
+    listener.mockClear();
+
+    store.updateMeta('video', { activeCaption: null });
+    expect(listener).not.toHaveBeenCalled();
+
+    store.updateMeta('video', { activeCaption: 'First subtitle line' });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.getVisibleMiniPlayer()?.meta.activeCaption).toBe(
+      'First subtitle line',
+    );
+
+    store.updateMeta('video', { activeCaption: 'First subtitle line' });
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    store.updateMeta('video', { activeCaption: null });
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(store.getVisibleMiniPlayer()?.meta.activeCaption).toBeNull();
+  });
+
+  it('docks podcast mini-player when leaving the podcast section inside feed workspace', () => {
+    const store = new GlobalMediaStore('feed');
+    store.setPodcastSectionVisible(true);
+    store.claimFocus(podcastMeta('ep-1', { status: 'playing' }));
+    expect(store.getVisibleMiniPlayer()).toBeNull();
+
+    // Switching from Podcasts page to RSS Articles page docks the mini-player.
+    store.setPodcastSectionVisible(false);
+    expect(store.getVisibleMiniPlayer()?.meta.id).toBe('ep-1');
+
+    // Returning to Podcasts page hides the mini-player again.
+    store.setPodcastSectionVisible(true);
+    expect(store.getVisibleMiniPlayer()).toBeNull();
   });
 });

@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import type { FeedSection } from './feed-section-model';
 
 interface FeedAddDialogProps {
   isOpen: boolean;
+  section?: FeedSection;
   categories?: string[];
   onClose: () => void;
   onAdd: (
@@ -11,7 +13,7 @@ interface FeedAddDialogProps {
   ) => Promise<void>;
 }
 
-const PRESET_FEEDS = [
+const PRESET_ARTICLE_FEEDS = [
   {
     name: '阮一峰的网络日志',
     url: 'https://www.ruanyifeng.com/blog/atom.xml',
@@ -39,17 +41,56 @@ const PRESET_FEEDS = [
   },
 ];
 
+const PRESET_PODCAST_FEEDS = [
+  {
+    name: 'Goldman Sachs · Exchanges',
+    url: 'https://feeds.megaphone.fm/GLD4133496924',
+    category: '金融与量化',
+  },
+  {
+    name: 'Morgan Stanley · Thoughts on the Market',
+    url: 'https://feeds.megaphone.fm/thoughtsonmarket',
+    category: '金融与量化',
+  },
+  {
+    name: 'Bloomberg · Odd Lots',
+    url: 'https://feeds.megaphone.fm/BLM2451951590',
+    category: '金融与量化',
+  },
+  {
+    name: 'IMF Podcasts',
+    url: 'https://feeds.simplecast.com/7xXq1w_K',
+    category: '金融与量化',
+  },
+  {
+    name: 'The ECB Podcast',
+    url: 'https://www.ecb.europa.eu/rss/podcast.html',
+    category: '金融与量化',
+  },
+];
+
 export const FeedAddDialog: React.FC<FeedAddDialogProps> = ({
   isOpen,
+  section = 'articles',
   categories = [],
   onClose,
   onAdd,
 }) => {
+  const isPodcast = section === 'podcasts';
+  const presets = isPodcast ? PRESET_PODCAST_FEEDS : PRESET_ARTICLE_FEEDS;
+  const defaultCategory = isPodcast ? '金融与量化' : '技术博客';
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState('技术博客');
+  const [category, setCategory] = useState(defaultCategory);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setCategory(defaultCategory);
+      setError('');
+    }
+  }, [isOpen, defaultCategory]);
 
   if (!isOpen) return null;
 
@@ -57,7 +98,9 @@ export const FeedAddDialog: React.FC<FeedAddDialogProps> = ({
     e.preventDefault();
     const cleanUrl = url.trim();
     if (!cleanUrl) {
-      setError('请输入订阅源或博客地址');
+      setError(
+        isPodcast ? '请输入播客订阅链接或主页地址' : '请输入订阅源或博客地址',
+      );
       return;
     }
     setError('');
@@ -78,7 +121,7 @@ export const FeedAddDialog: React.FC<FeedAddDialogProps> = ({
     }
   };
 
-  const handleSelectPreset = (preset: (typeof PRESET_FEEDS)[0]) => {
+  const handleSelectPreset = (preset: (typeof PRESET_ARTICLE_FEEDS)[0]) => {
     setUrl(preset.url);
     setTitle(preset.name);
     setCategory(preset.category);
@@ -88,7 +131,9 @@ export const FeedAddDialog: React.FC<FeedAddDialogProps> = ({
     <div className="feed-dialog-overlay" onClick={onClose}>
       <div className="feed-dialog-box" onClick={(e) => e.stopPropagation()}>
         <div className="feed-dialog-header">
-          <h3 className="feed-dialog-title">添加博客 / RSS 订阅</h3>
+          <h3 className="feed-dialog-title">
+            {isPodcast ? '添加播客订阅' : '添加博客 / RSS 订阅'}
+          </h3>
           <button type="button" className="feed-text-btn" onClick={onClose}>
             关闭
           </button>
@@ -104,13 +149,18 @@ export const FeedAddDialog: React.FC<FeedAddDialogProps> = ({
 
             <div className="feed-dialog-field">
               <label className="feed-dialog-label">
-                网站主页、YouTube 频道或订阅链接（自动发现 RSS / Atom / JSON
-                Feed）
+                {isPodcast
+                  ? '播客 RSS / Atom 链接或节目主页（支持音频节目解析）'
+                  : '网站主页、YouTube 频道或订阅链接（自动发现 RSS / Atom / JSON Feed）'}
               </label>
               <input
                 type="text"
                 className="feed-dialog-input"
-                placeholder="例如 blog.rust-lang.org 或 https://example.com/feed.xml"
+                placeholder={
+                  isPodcast
+                    ? '例如 https://feeds.megaphone.fm/GLD4133496924'
+                    : '例如 blog.rust-lang.org 或 https://example.com/feed.xml'
+                }
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 autoFocus
@@ -119,9 +169,11 @@ export const FeedAddDialog: React.FC<FeedAddDialogProps> = ({
             </div>
 
             <div className="feed-dialog-field">
-              <label className="feed-dialog-label">快捷预设源推荐</label>
+              <label className="feed-dialog-label">
+                {isPodcast ? '快捷推荐播客源' : '快捷预设源推荐'}
+              </label>
               <div className="feed-presets">
-                {PRESET_FEEDS.map((p) => (
+                {presets.map((p) => (
                   <button
                     type="button"
                     key={p.url}
@@ -141,7 +193,7 @@ export const FeedAddDialog: React.FC<FeedAddDialogProps> = ({
               <input
                 type="text"
                 className="feed-dialog-input"
-                placeholder="我的博客"
+                placeholder={isPodcast ? '我的播客' : '我的博客'}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />

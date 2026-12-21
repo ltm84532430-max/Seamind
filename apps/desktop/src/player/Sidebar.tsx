@@ -24,6 +24,7 @@ import {
 import MarqueeText from './MarqueeText';
 import { playerApi } from './player-api';
 import { sortChannels } from './queue';
+import { extractHttpUrlFromText } from './video-links';
 import {
   deleteSubscriptionGroup,
   groupChannels,
@@ -421,11 +422,19 @@ export default function Sidebar({
               <input
                 type="text"
                 value={link}
-                placeholder="粘贴 YouTube 链接或 @名称"
-                title="可以粘贴视频、播放列表或频道的链接，也可以输入 @名称 或频道 ID，按回车打开"
-                aria-label="粘贴 YouTube 链接"
+                placeholder="粘贴 YouTube / B站 链接、BV号或 @名称"
+                title="支持 YouTube 或 Bilibili 视频、带标题分享文案、BV号、b23短链、分P、合集、UP主空间或频道链接，按回车打开"
+                aria-label="粘贴视频或频道链接"
                 spellCheck={false}
                 onChange={(event) => setLink(event.target.value)}
+                onPaste={(event) => {
+                  const pasted = event.clipboardData.getData('text');
+                  const extracted = extractHttpUrlFromText(pasted);
+                  if (extracted && extracted !== pasted.trim()) {
+                    event.preventDefault();
+                    setLink(extracted);
+                  }
+                }}
               />
               <button
                 type="submit"

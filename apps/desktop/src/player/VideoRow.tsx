@@ -53,6 +53,12 @@ export default function VideoRow({
   const views = formatViews(item.viewCount, item.viewText);
   const meta = [views, published].filter(Boolean).join(' · ');
 
+  const coverUrl = item.thumbnailUrl || thumbnailUrl(item.videoId);
+  const coverSrc =
+    coverUrl && pictureTries > 0
+      ? `${coverUrl}${coverUrl.includes('?') ? '&' : '?'}retry=${pictureTries}`
+      : coverUrl;
+
   return (
     <li
       className={`player-video${compact ? ' is-compact' : ''}${active ? ' is-active' : ''}${item.finished ? ' is-finished' : ''}`}
@@ -64,13 +70,13 @@ export default function VideoRow({
         title={`播放：${item.title}`}
       >
         <span className="player-video-thumb">
-          {pictureFailed ? (
+          {pictureFailed || !coverSrc ? (
             <span className="player-video-nopicture" aria-hidden="true">
               ▶
             </span>
           ) : (
             <img
-              src={`${thumbnailUrl(item.videoId)}${pictureTries > 0 ? `?retry=${pictureTries}` : ''}`}
+              src={coverSrc}
               alt=""
               loading="lazy"
               referrerPolicy="no-referrer"

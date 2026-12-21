@@ -81,7 +81,7 @@ export const PanelState = createContext<ReturnType<typeof usePanelState>>({
   workspace: { current: null },
   hidden: false,
   setHidden: () => {},
-  width: 340,
+  width: 292,
   setWidth: () => {},
 });
 export function usePanelState() {
@@ -149,7 +149,7 @@ export function PanelToggle() {
   );
 }
 const widthKey = 'seamind.architecture.inspectorWidth';
-const clamp = (value: number) => Math.min(490, Math.max(288, value));
+const clamp = (value: number) => Math.min(460, Math.max(248, value));
 function savedWidth() {
   try {
     const n = Number(localStorage.getItem(widthKey));
@@ -157,7 +157,7 @@ function savedWidth() {
   } catch {
     /* default */
   }
-  return 340;
+  return 292;
 }
 export function ArchPanel({ children }: { children: ReactNode }) {
   const { hidden, width, setWidth } = useContext(PanelState);
@@ -186,10 +186,10 @@ export function ArchPanel({ children }: { children: ReactNode }) {
         role="separator"
         aria-label="调整架构侧栏宽度"
         aria-valuenow={width}
-        aria-valuemin={288}
-        aria-valuemax={490}
+        aria-valuemin={248}
+        aria-valuemax={460}
         aria-orientation="vertical"
-        onDoubleClick={() => commit(340)}
+        onDoubleClick={() => commit(292)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             e.preventDefault();

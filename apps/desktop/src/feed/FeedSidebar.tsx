@@ -6,7 +6,13 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import type { FeedRefreshProgress } from './feed-api';
 import type { FeedChannelWithStats, FeedOverview } from './types';
+import {
+  buildSectionOverview,
+  getOverviewSectionTotals,
+  type FeedSection,
+} from './feed-section-model';
 import {
   RailAudioIcon,
   RailInboxIcon,
@@ -106,6 +112,9 @@ function readCollapsedCategories(): Set<string> {
 }
 
 interface FeedSidebarProps {
+  section?: FeedSection;
+  podcastChannelHints?: ReadonlySet<string>;
+  podcastCategoryHints?: ReadonlySet<string>;
   overview: FeedOverview | null;
   active: boolean;
   listActive: boolean;
@@ -124,6 +133,7 @@ interface FeedSidebarProps {
   onOpenExportOpml: () => void;
   onOpenStorage?: () => void;
   onRefreshAll: () => void;
+  onCancelRefresh?: () => void;
   onRefreshChannel?: (channelId: string) => void;
   onUpdateChannel?: (
     channelId: string,
@@ -146,10 +156,14 @@ interface FeedSidebarProps {
   onRestoreDefaultFeeds?: () => void;
   isRestoring?: boolean;
   isRefreshing?: boolean;
+  refreshProgress?: FeedRefreshProgress | null;
   refreshingChannelId?: string | null;
 }
 
 export const FeedSidebar: React.FC<FeedSidebarProps> = ({
+  section = 'articles',
+  podcastChannelHints,
+  podcastCategoryHints,
   overview,
   active,
   listActive,
@@ -159,7 +173,6 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
   onSelectAll,
   onSelectUnread,
   onSelectStarred,
-  onSelectAudio,
   onSelectCategory,
   onSelectChannel,
   onOpenAddDialog,
@@ -168,6 +181,7 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
   onOpenExportOpml,
   onOpenStorage,
   onRefreshAll,
+  onCancelRefresh,
   onRefreshChannel,
   onUpdateChannel,
   onSetChannelOptions,
@@ -179,6 +193,7 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
   onRestoreDefaultFeeds,
   isRestoring = false,
   isRefreshing = false,
+  refreshProgress = null,
   refreshingChannelId = null,
 }) => {
   const [contextMenu, setContextMenu] = useState<{
@@ -285,7 +300,23 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
   const [collapsedCategories, setCollapsedCategories] = useState(
     readCollapsedCategories,
   );
-  const categories = overview?.categories ?? [];
+  const isPodcast = section === 'podcasts';
+  const sectionOverview = useMemo(
+    () =>
+      buildSectionOverview(
+        overview,
+        section,
+        podcastChannelHints,
+        podcastCategoryHints,
+      ),
+    [overview, section, podcastChannelHints, podcastCategoryHints],
+  );
+  const categories = sectionOverview.categories;
+  const sectionChannels = sectionOverview.channels;
+  const sectionTotals = useMemo(
+    () => getOverviewSectionTotals(overview, section),
+    [overview, section],
+  );
 
   useEffect(() => {
     try {
@@ -318,8 +349,7 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
   // Group channels by category
   const channelsByCategory = useMemo(() => {
     const grouped = new Map<string, FeedChannelWithStats[]>();
-    for (const ch of overview?.channels ?? []) {
-      if (currentFilterMode === 'audio' && ch.audioCount === 0) continue;
+    for (const ch of sectionChannels) {
       const name = ch.category || DEFAULT_CATEGORY;
       const channels = grouped.get(name);
       if (channels) channels.push(ch);
@@ -332,12 +362,9 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
       );
     }
     return grouped;
-  }, [overview?.channels, currentFilterMode]);
+  }, [sectionChannels]);
 
-  const visibleCategories =
-    currentFilterMode === 'audio'
-      ? categories.filter((category) => category.audioCount > 0)
-      : categories;
+  const visibleCategories = categories;
   const expandables = visibleCategories.filter((category) =>
     channelsByCategory.has(category.name),
   );
@@ -347,36 +374,25 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
   const scopeItems = [
     {
       key: 'all',
-      label: '全部文章',
-      count: overview?.totalArticles ?? 0,
-      icon: <RailRssIcon />,
+      label: isPodcast ? '全部节目' : '全部文章',
+      count: sectionTotals.all,
+      icon: isPodcast ? <RailAudioIcon /> : <RailRssIcon />,
       select: onSelectAll,
     },
     {
       key: 'unread',
-      label: '未读文章',
-      count: overview?.totalUnread ?? 0,
+      label: isPodcast ? '未听节目' : '未读文章',
+      count: sectionTotals.unread,
       icon: <RailInboxIcon />,
       select: onSelectUnread,
     },
     {
       key: 'starred',
       label: '星标收藏',
-      count: overview?.totalStarred ?? 0,
+      count: sectionTotals.starred,
       icon: <RailStarIcon />,
       select: onSelectStarred,
     },
-    ...(onSelectAudio
-      ? [
-          {
-            key: 'audio',
-            label: '播客与音频',
-            count: overview?.totalAudios ?? 0,
-            icon: <RailAudioIcon />,
-            select: onSelectAudio,
-          },
-        ]
-      : []),
   ].map((scope) => ({
     ...scope,
     active:
@@ -388,11 +404,14 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
 
   if (sidebarCollapsed) {
     return (
-      <aside className="feed-sidebar is-rail" aria-label="收起的订阅导航">
+      <aside
+        className="feed-sidebar is-rail"
+        aria-label={isPodcast ? '收起的播客导航' : '收起的订阅导航'}
+      >
         <WorkspaceSidebarRail
-          ariaLabel="已收起的订阅导航"
-          expandTitle={`展开订阅导航 (${overview?.channels.length ?? 0} 个订阅源 · 快捷键 Ctrl+B)`}
-          expandAriaLabel="展开订阅导航"
+          ariaLabel={isPodcast ? '已收起的播客导航' : '已收起的订阅导航'}
+          expandTitle={`展开${isPodcast ? '播客' : '订阅'}导航 (${sectionChannels.length} 个${isPodcast ? '播客源' : '订阅源'} · 快捷键 Ctrl+B)`}
+          expandAriaLabel={`展开${isPodcast ? '播客' : '订阅'}导航`}
           headerHeight={48}
           onExpand={toggleSidebar}
           sections={[
@@ -413,24 +432,30 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
             },
             {
               key: 'channels',
-              items: (overview?.channels ?? []).map((channel) => ({
-                key: `ch:${channel.id}`,
-                label: `${channel.title}${channel.unreadCount > 0 ? ` (${channel.unreadCount} 未读)` : ''}`,
-                active: listActive && selectedChannelId === channel.id,
-                thumb: {
-                  name: channel.title,
-                  shape: 'square' as const,
-                  tone: 'index' as const,
-                },
-                dot: channel.unreadCount > 0,
-                onClick: () => onSelectChannel(channel.id),
-              })),
+              items: sectionChannels.map((channel) => {
+                const count =
+                  isPodcast && currentFilterMode !== 'unread'
+                    ? channel.audioCount
+                    : channel.unreadCount;
+                return {
+                  key: `ch:${channel.id}`,
+                  label: `${channel.title}${count > 0 ? ` (${count} ${isPodcast && currentFilterMode !== 'unread' ? '期' : isPodcast ? '期未听' : '未读'})` : ''}`,
+                  active: listActive && selectedChannelId === channel.id,
+                  thumb: {
+                    name: channel.title,
+                    shape: 'square' as const,
+                    tone: 'index' as const,
+                  },
+                  dot: channel.unreadCount > 0,
+                  onClick: () => onSelectChannel(channel.id),
+                };
+              }),
             },
           ]}
           footerItems={[
             {
               key: 'add-feed',
-              label: '添加订阅源',
+              label: isPodcast ? '添加播客源' : '添加订阅源',
               icon: <RailPlusIcon />,
               onClick: onOpenAddDialog,
             },
@@ -444,41 +469,60 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
     <aside className="feed-sidebar">
       {/* 侧边栏头部 */}
       <div className="feed-sidebar-header">
-        <span className="feed-sidebar-title">博客与 RSS</span>
+        <span className="feed-sidebar-title">
+          {isPodcast ? '播客与音频' : '博客与 RSS'}
+        </span>
         <div className="feed-sidebar-actions">
           <button
             type="button"
             className="feed-header-btn is-primary"
             onClick={onOpenAddDialog}
-            title="添加新订阅源"
+            title={isPodcast ? '添加新播客订阅源' : '添加新订阅源'}
           >
-            + 订阅
+            {isPodcast ? '+ 播客' : '+ 订阅'}
           </button>
           <button
             type="button"
             className={`feed-header-btn ${isRefreshing ? 'is-refreshing' : ''}`}
-            onClick={onRefreshAll}
-            disabled={isRefreshing}
-            title="刷新全部订阅源"
+            onClick={
+              isRefreshing && onCancelRefresh ? onCancelRefresh : onRefreshAll
+            }
+            disabled={isRefreshing && !onCancelRefresh}
+            title={
+              isRefreshing
+                ? '正在并发刷新，点击立即停止'
+                : isPodcast
+                  ? '刷新全部播客源'
+                  : '按优先级并发刷新全部订阅源'
+            }
           >
-            {isRefreshing ? '刷新中...' : '刷新'}
+            {isRefreshing
+              ? refreshProgress && refreshProgress.total > 0
+                ? `停止 ${refreshProgress.done}/${refreshProgress.total}`
+                : '停止刷新'
+              : '刷新'}
           </button>
           <SidebarCollapseButton
             collapsed={false}
             onClick={toggleSidebar}
-            title="收起订阅导航 (快捷键 Ctrl+B)"
-            ariaLabel="收起订阅导航"
+            title={`收起${isPodcast ? '播客' : '订阅'}导航 (快捷键 Ctrl+B)`}
+            ariaLabel={`收起${isPodcast ? '播客' : '订阅'}导航`}
           />
         </div>
       </div>
 
       <div className="feed-sidebar-scroll">
-        {/* 阅读导航区 */}
+        {/* 阅读 / 收听导航区 */}
         <div className="feed-section-header">
-          <span className="feed-section-label">阅读导航</span>
+          <span className="feed-section-label">
+            {isPodcast ? '收听导航' : '阅读导航'}
+          </span>
         </div>
 
-        <nav className="feed-nav-list" aria-label="阅读视图导航">
+        <nav
+          className="feed-nav-list"
+          aria-label={isPodcast ? '播客视图导航' : '阅读视图导航'}
+        >
           {scopeItems.map((scope) => (
             <button
               key={scope.key}
@@ -498,10 +542,10 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
           ))}
         </nav>
 
-        {/* 当前阅读视图对应的分类导航 */}
+        {/* 当前模式对应的分类导航 */}
         <div className="feed-section-header is-collapsible">
           <span className="feed-section-label">
-            {currentFilterMode === 'audio' ? '播客订阅' : '订阅源'}
+            {isPodcast ? '播客订阅' : '订阅源'}
           </span>
           <div className="feed-section-controls">
             {expandables.length > 0 && (
@@ -549,11 +593,11 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
             }}
           >
             <span>
-              {currentFilterMode === 'audio'
-                ? '暂无包含可播放节目的分类'
-                : '暂无分类或订阅源'}
+              {isPodcast
+                ? '暂无包含可播放节目的播客分类'
+                : '暂无文档分类或订阅源'}
             </span>
-            {currentFilterMode !== 'audio' && onRestoreDefaultFeeds && (
+            {onRestoreDefaultFeeds && (
               <button
                 type="button"
                 className="feed-header-btn is-primary"
@@ -562,7 +606,11 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
                 disabled={isRestoring}
                 title="一键恢复所有官方金融、军事与技术订阅源及播客"
               >
-                {isRestoring ? '正在恢复推荐源...' : '恢复推荐订阅源'}
+                {isRestoring
+                  ? '正在恢复推荐源...'
+                  : isPodcast
+                    ? '恢复推荐播客源'
+                    : '恢复推荐订阅源'}
               </button>
             )}
           </div>
@@ -570,7 +618,7 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
 
         <nav
           className="feed-category-scroll"
-          aria-label={currentFilterMode === 'audio' ? '播客分类' : '订阅源分类'}
+          aria-label={isPodcast ? '播客分类' : '订阅源分类'}
           onScroll={() => {
             if (contextMenu) setContextMenu(null);
             if (categoryMenu) setCategoryMenu(null);
@@ -590,12 +638,16 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
               const expanded =
                 channels.length > 0 && !collapsedCategories.has(category.name);
               const panelId = treeId + '-' + encodeURIComponent(category.name);
-              const podcastsOnly = currentFilterMode === 'audio';
+              const podcastsOnly = isPodcast;
               const count = podcastsOnly
-                ? category.audioCount
+                ? currentFilterMode === 'unread'
+                  ? (category.audioUnreadCount ?? 0)
+                  : category.audioCount
                 : category.unreadCount;
               const countLabel = podcastsOnly
-                ? count + ' 个播客节目'
+                ? currentFilterMode === 'unread'
+                  ? count + ' 期未听节目'
+                  : count + ' 个播客节目'
                 : count + ' 篇未读';
               return (
                 <li className="feed-category-group" key={category.name}>
@@ -706,12 +758,16 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
                           const error =
                             !syncing && channel.syncStatus === 'error';
                           const channelCount = podcastsOnly
-                            ? channel.audioCount
+                            ? currentFilterMode === 'unread'
+                              ? channel.unreadCount
+                              : channel.audioCount
                             : channel.unreadCount;
                           const title = channel.title || '未命名订阅源';
                           const detail =
                             (podcastsOnly
-                              ? channelCount + ' 个播客节目'
+                              ? currentFilterMode === 'unread'
+                                ? channelCount + ' 期未听节目'
+                                : channelCount + ' 个播客节目'
                               : channelCount + ' 篇未读') +
                             (channel.pinned ? '，已置顶' : '') +
                             (syncing

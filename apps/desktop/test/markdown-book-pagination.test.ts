@@ -6,6 +6,8 @@ import {
   computePageIndexForRelativeX,
   computeTotalBookPages,
   DEFAULT_DOC_READING_PREFS,
+  DOC_FONT_PRESETS,
+  normalizeDocFontFamily,
   SINGLE_COLUMN_GAP,
   SPREAD_COLUMN_GAP,
 } from '../src/workbench/markdown-book-pagination';
@@ -173,10 +175,22 @@ describe('markdown book pagination geometry & guardrails', () => {
     ).toBe('flow-block');
   });
 
-  it('clamps book font sizes within readable bounds', () => {
-    expect(clampBookFontSize(10)).toBe(14);
+  it('clamps book font sizes down to 10px within readable bounds', () => {
+    expect(clampBookFontSize(8)).toBe(10);
+    expect(clampBookFontSize(10)).toBe(10);
     expect(clampBookFontSize(18)).toBe(18);
     expect(clampBookFontSize(30)).toBe(22);
     expect(clampBookFontSize(Number.NaN)).toBe(16);
+  });
+
+  it('defaults reading font family to theme and validates open-source presets safely', () => {
+    expect(DEFAULT_DOC_READING_PREFS.fontFamily).toBe('theme');
+    expect(DOC_FONT_PRESETS.some((p) => p.id === 'noto-sans')).toBe(true);
+    expect(DOC_FONT_PRESETS.some((p) => p.id === 'noto-serif')).toBe(true);
+    expect(DOC_FONT_PRESETS.some((p) => p.id === 'wenkai')).toBe(true);
+    expect(DOC_FONT_PRESETS.some((p) => p.id === 'mono')).toBe(true);
+    expect(normalizeDocFontFamily('noto-serif')).toBe('noto-serif');
+    expect(normalizeDocFontFamily('unknown-font')).toBe('theme');
+    expect(normalizeDocFontFamily(undefined)).toBe('theme');
   });
 });

@@ -1,4 +1,5 @@
 import { useLayoutEffect } from 'react';
+import { useBookSidebarMotion } from '../workbench/use-book-stage';
 import { latestFrame } from '../performance/scheduler/interaction-scheduler';
 import {
   useCallback,
@@ -868,6 +869,7 @@ export default function KnowledgeWorkspace({
     onSidebarLayoutChange?.(effectiveSidebarWidth, sidebarCollapsed);
   }, [onSidebarLayoutChange, effectiveSidebarWidth, sidebarCollapsed]);
   const [isResizing, setIsResizing] = useState(false);
+  useBookSidebarMotion(workspaceRef, sidebarCollapsed, isResizing);
   const [pendingDeletePath, setPendingDeletePath] = useState<string | null>(
     null,
   );

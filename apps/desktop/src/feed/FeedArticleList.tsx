@@ -11,6 +11,7 @@ import {
   WorkspaceSidebarRail,
 } from '../components/WorkspaceSidebarRail';
 import { hasFeedCover } from './feed-home-model';
+import type { FeedSection } from './feed-section-model';
 import type { ArticleFilter, FeedArticle, FeedChannel } from './types';
 import { FeedAudioEntry } from './FeedAudioEntry';
 import './feed-article-list.css';
@@ -18,14 +19,20 @@ import './feed-article-list.css';
 type SortOrder = NonNullable<ArticleFilter['sortOrder']>;
 type FilterMode = 'all' | 'unread' | 'starred' | 'audio';
 
-const filters: { id: FilterMode; label: string }[] = [
+const ARTICLE_FILTERS: { id: FilterMode; label: string }[] = [
   { id: 'all', label: '全部' },
   { id: 'unread', label: '未读' },
   { id: 'starred', label: '星标' },
-  { id: 'audio', label: '音频' },
+];
+
+const PODCAST_FILTERS: { id: FilterMode; label: string }[] = [
+  { id: 'all', label: '全部' },
+  { id: 'unread', label: '未听' },
+  { id: 'starred', label: '星标' },
 ];
 
 interface FeedArticleListProps {
+  section?: FeedSection;
   articles: FeedArticle[];
   sources?: Pick<FeedChannel, 'id' | 'icon'>[];
   scopeKey: string;
@@ -207,6 +214,7 @@ const FeedArticleRow = memo(function FeedArticleRow({
 });
 
 export function FeedArticleList({
+  section = 'articles',
   articles,
   sources,
   scopeKey,
@@ -272,17 +280,20 @@ export function FeedArticleList({
     () => articles.some((item) => item.readStatus === 'unread'),
     [articles],
   );
+  const isPodcast = section === 'podcasts';
+  const filters = isPodcast ? PODCAST_FILTERS : ARTICLE_FILTERS;
+  const itemUnit = isPodcast ? '节目' : '文章';
 
   if (collapsed) {
     return (
       <section
         className="feed-article-pane is-rail"
-        aria-label="已收起的文章列表"
+        aria-label={`已收起的${itemUnit}列表`}
       >
         <WorkspaceSidebarRail
-          ariaLabel="已收起的文章列表"
-          expandTitle={`展开文章列表 (${articles.length} 篇)`}
-          expandAriaLabel="展开文章列表"
+          ariaLabel={`已收起的${itemUnit}列表`}
+          expandTitle={`展开${itemUnit}列表 (${articles.length} ${isPodcast ? '期' : '篇'})`}
+          expandAriaLabel={`展开${itemUnit}列表`}
           headerHeight={48}
           onExpand={() => setCollapsed(false)}
           sections={[
@@ -291,14 +302,14 @@ export function FeedArticleList({
               items: [
                 {
                   key: 'all',
-                  label: '全部文章',
+                  label: isPodcast ? '全部节目' : '全部文章',
                   active: filterMode === 'all',
-                  icon: <RailListIcon />,
+                  icon: isPodcast ? <RailAudioIcon /> : <RailListIcon />,
                   onClick: () => onChangeFilterMode('all'),
                 },
                 {
                   key: 'unread',
-                  label: '未读文章',
+                  label: isPodcast ? '未听节目' : '未读文章',
                   active: filterMode === 'unread',
                   icon: <RailInboxIcon />,
                   dot: unreadInList,
@@ -310,13 +321,6 @@ export function FeedArticleList({
                   active: filterMode === 'starred',
                   icon: <RailStarIcon filled={filterMode === 'starred'} />,
                   onClick: () => onChangeFilterMode('starred'),
-                },
-                {
-                  key: 'audio',
-                  label: '播客与音频',
-                  active: filterMode === 'audio',
-                  icon: <RailAudioIcon />,
-                  onClick: () => onChangeFilterMode('audio'),
                 },
               ],
             },
@@ -357,12 +361,12 @@ export function FeedArticleList({
   }
 
   return (
-    <section className="feed-article-pane" aria-label="文章列表">
+    <section className="feed-article-pane" aria-label={`${itemUnit}列表`}>
       <div className="feed-article-header">
         <div
           className="feed-article-filters"
           role="group"
-          aria-label="文章筛选"
+          aria-label={`${itemUnit}筛选`}
         >
           {filters.map((filter) => (
             <button
@@ -403,8 +407,8 @@ export function FeedArticleList({
           <input
             ref={searchInput}
             type="search"
-            placeholder="搜索文章"
-            aria-label="搜索标题或正文"
+            placeholder={isPodcast ? '搜索播客节目' : '搜索文章'}
+            aria-label={isPodcast ? '搜索节目标题或简介' : '搜索标题或正文'}
             autoComplete="off"
             spellCheck={false}
             value={searchQuery}

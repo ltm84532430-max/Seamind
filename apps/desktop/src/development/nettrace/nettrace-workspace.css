@@ -69,33 +69,41 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: 8px 10px;
+  padding: 7px 14px;
   border-bottom: 1px solid var(--ui-border-subtle, var(--line));
-  background: var(--ui-surface-sidebar, var(--panel));
+  background: var(--ui-surface-app, var(--panel));
 }
 
 .nt-add-form {
   display: flex;
-  flex: 1 1 340px;
+  flex: 0 1 390px;
   align-items: center;
   gap: 6px;
-  min-width: 0;
+  min-width: 240px;
 }
 
 .nt-add-form input {
-  flex: 1 1 200px;
-  min-width: 140px;
+  flex: 1 1 180px;
+  min-width: 120px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
   background: var(--ui-surface-input, var(--panel));
-  border-color: var(--ui-border-default, var(--line));
+  border: 1px solid var(--ui-border-default, var(--line));
   color: var(--ui-ink-primary, var(--ink));
+  font-size: 12px;
 }
 
 .nt-add-form select,
 .nt-detail-actions select {
-  background: var(--ui-surface-input, var(--panel));
-  border-color: var(--ui-border-default, var(--line));
-  color: var(--ui-ink-primary, var(--ink));
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--ui-surface-subtle, var(--panel));
+  border: 1px solid var(--ui-border-default, var(--line));
+  color: var(--ui-ink-secondary, var(--ink));
+  font-size: 11.5px;
 }
 
 .nt-topbar-right,
@@ -105,6 +113,21 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+.nt-topbar-utils {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.nt-bar-sep {
+  display: inline-block;
+  width: 1px;
+  height: 14px;
+  background: var(--ui-border-default, var(--line));
+  margin: 0 2px;
+  flex: 0 0 auto;
 }
 
 .nt-detail-id {
@@ -167,7 +190,28 @@
   color: #ffffff;
 }
 
+.dev-workbench .nt-root button.nt-btn-ghost {
+  min-height: 26px;
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ui-ink-secondary, var(--muted));
+  font-size: 11.5px;
+  border-radius: 5px;
+}
+
+.dev-workbench .nt-root button.nt-btn-ghost:hover:not(:disabled) {
+  background: var(--ui-surface-hover, rgba(148, 163, 184, 0.1));
+  border-color: transparent;
+  color: var(--ui-ink-primary, var(--ink));
+}
+
 .dev-workbench .nt-root button.nt-btn-ghost-danger {
+  color: var(--ui-ink-muted, var(--muted));
+}
+
+.dev-workbench .nt-root button.nt-btn-ghost-danger:hover:not(:disabled) {
+  background: var(--ui-danger-soft, rgba(239, 68, 68, 0.12));
   color: var(--ui-danger, #ef4444);
 }
 
@@ -241,16 +285,78 @@
   background: var(--ui-warning, #f59e0b);
 }
 
-/* Controls & Findings Bars */
+/* Slim Unified Verdict, Legend & Telemetry Strip */
+.nt-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  min-height: 30px;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--ui-border-subtle, var(--line));
+  background: var(--ui-surface-sidebar, var(--panel));
+  font-size: 11.5px;
+}
+
+.nt-status-left,
+.nt-status-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nt-status-left {
+  flex: 1 1 280px;
+}
+
+.nt-status-right {
+  flex: 0 0 auto;
+}
+
+.nt-verdict-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ui-success-soft, rgba(34, 197, 94, 0.14));
+  color: var(--ui-success, #22c55e);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.nt-verdict-badge.is-alert {
+  background: var(--ui-danger-soft, rgba(239, 68, 68, 0.14));
+  color: var(--ui-danger, #ef4444);
+}
+
+.nt-verdict-text {
+  color: var(--ui-ink-secondary, var(--ink));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nt-telemetry {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ui-ink-muted, var(--muted));
+  font-size: 11px;
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  white-space: nowrap;
+}
+
+/* Controls & Findings Bars (Detail View) */
 .nt-controls-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 14px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--ui-border-subtle, var(--line));
-  background: var(--ui-surface-canvas, var(--panel));
+  background: var(--ui-surface-sidebar, var(--panel));
 }
 
 .nt-range-pill {
@@ -428,13 +534,14 @@
   margin-top: 4px;
 }
 
-/* Tables */
+/* Tables — flex-shrink: 0 prevents Flexbox from ever slicing bottom rows */
 .nt-table-wrap {
+  flex: 0 0 auto;
   width: 100%;
   overflow-x: auto;
   border: 1px solid var(--ui-border-subtle, var(--line));
   border-radius: 8px;
-  background: var(--ui-surface-card, var(--panel));
+  background: var(--ui-prose-bg, var(--ui-surface-reading, var(--panel)));
   box-shadow: var(--ui-card-rim, none);
 }
 
@@ -446,7 +553,7 @@
 
 .nt-table th,
 .nt-table td {
-  padding: 7px 9px;
+  padding: 6px 9px;
   border-bottom: 1px solid var(--ui-border-subtle, var(--line));
   text-align: left;
   vertical-align: middle;
@@ -469,8 +576,20 @@
   padding: 5px 8px;
 }
 
+.nt-row {
+  cursor: pointer;
+}
+
 .nt-row:hover td {
   background: var(--ui-surface-hover, rgba(148, 163, 184, 0.08));
+}
+
+.nt-row.is-focused td {
+  background: var(--ui-accent-soft, rgba(20, 184, 166, 0.1));
+}
+
+.nt-row.is-focused td:first-child {
+  box-shadow: inset 3px 0 0 var(--ui-accent-solid, var(--accent));
 }
 
 .nt-row.is-selected td {
@@ -568,10 +687,15 @@
   min-width: 120px;
 }
 
+.nt-col-actions-th {
+  text-align: right;
+}
+
 .nt-col-actions {
   display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: flex-end;
+  gap: 2px;
 }
 
 .dev-workbench .nt-root .nt-col-actions button,
@@ -734,6 +858,99 @@
   cursor: crosshair;
 }
 
+.nt-wave-section {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nt-wave-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nt-wave-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dev-workbench .nt-root button.nt-wave-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border-subtle, var(--line));
+  background: var(--ui-surface-subtle, var(--panel));
+  color: var(--ui-ink-secondary, var(--muted));
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.dev-workbench .nt-root button.nt-wave-tab small {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 10.5px;
+  color: var(--ui-ink-muted, var(--muted));
+}
+
+.dev-workbench .nt-root button.nt-wave-tab.is-active {
+  border-color: color-mix(
+    in srgb,
+    var(--ui-accent-solid, var(--accent)) 40%,
+    transparent
+  );
+  background: var(--ui-accent-soft, rgba(20, 184, 166, 0.14));
+  color: var(--ui-accent-ink, var(--accent));
+  font-weight: 600;
+}
+
+.dev-workbench .nt-root button.nt-wave-tab.is-active small {
+  color: var(--ui-accent-ink, var(--accent));
+}
+
+.dev-workbench .nt-root button.nt-wave-tab.is-paused {
+  opacity: 0.65;
+}
+
+.nt-wave-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ui-success, #22c55e);
+  flex: 0 0 auto;
+}
+
+.nt-wave-dot.is-paused,
+.nt-wave-dot.is-silent {
+  background: var(--ui-ink-muted, var(--muted));
+}
+
+.nt-wave-dot.is-rate_limited {
+  background: var(--ui-warning, #f59e0b);
+}
+
+.nt-wave-dot.is-lossy,
+.nt-wave-dot.is-no_reply,
+.nt-wave-dot.is-unreachable {
+  background: var(--ui-danger, #ef4444);
+}
+
+.nt-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+  gap: 8px;
+}
+
 .nt-stacked-charts {
   display: flex;
   flex-direction: column;
@@ -745,7 +962,7 @@
   flex-direction: column;
   border: 1px solid var(--ui-border-subtle, var(--line));
   border-radius: 8px;
-  background: var(--ui-surface-card, var(--panel));
+  background: var(--ui-prose-bg, var(--ui-surface-reading, var(--panel)));
   overflow: hidden;
 }
 
@@ -755,7 +972,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px 2px;
+  padding: 7px 12px 3px;
   font-size: 11.5px;
 }
 
@@ -1145,58 +1362,67 @@
   background: var(--ui-warning-soft, rgba(245, 158, 11, 0.12));
 }
 
-/* History Strip & Footer */
+/* Slim Single-Line Docked History Scrubber */
 .nt-history-bar {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 14px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
   border-top: 1px solid var(--ui-border-subtle, var(--line));
-  background: var(--ui-surface-sidebar, var(--panel));
+  background: var(--ui-surface-app, var(--panel));
 }
 
 .nt-history-controls {
   display: flex;
-  flex-wrap: wrap;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .nt-history-label {
   font-size: 11px;
   font-weight: 600;
-  color: var(--ui-ink-secondary, var(--muted));
+  color: var(--ui-ink-muted, var(--muted));
 }
 
 .nt-history-nav {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+}
+
+.dev-workbench .nt-root .nt-live-pill {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-radius: 5px;
 }
 
 .dev-workbench .nt-root .nt-live-pill.is-live {
-  border-color: var(--ui-success, #22c55e);
+  border-color: var(--ui-success-border, rgba(34, 197, 94, 0.35));
   background: var(--ui-success-soft, rgba(34, 197, 94, 0.14));
   color: var(--ui-success, #22c55e);
   font-weight: 600;
 }
 
 .nt-history-range {
-  margin-inline-start: auto;
+  flex: 0 0 auto;
   font-size: 11px;
   font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
   color: var(--ui-ink-muted, var(--muted));
+  white-space: nowrap;
 }
 
 .nt-history-canvas-wrap {
-  width: 100%;
-  height: 34px;
+  flex: 1 1 auto;
+  min-width: 120px;
+  height: 22px;
 }
 
 .nt-history-canvas {
   display: block;
   width: 100%;
-  height: 34px;
+  height: 22px;
   cursor: pointer;
 }
 
@@ -1336,8 +1562,16 @@
 @container nettrace (max-width: 640px) {
   .nt-topbar,
   .nt-detail-header,
-  .nt-controls-bar {
-    padding: 8px 10px;
+  .nt-controls-bar,
+  .nt-status-strip,
+  .nt-history-bar {
+    padding: 6px 10px;
+  }
+  .nt-history-bar {
+    flex-wrap: wrap;
+  }
+  .nt-charts-grid {
+    grid-template-columns: 1fr;
   }
   .nt-scroll-body {
     padding: 8px 10px;

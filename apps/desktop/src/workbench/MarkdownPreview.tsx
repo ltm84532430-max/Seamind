@@ -18,6 +18,7 @@ import type {
   WheelEvent as ReactWheelEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { editorFileId, editorLinkPrefix } from '../knowledge/editor-file-link';
 import { KnowledgeRelationshipGraph } from '../knowledge/KnowledgeRelationshipGraph';
 import { DocumentHtmlEmbedCard } from '../knowledge/DocumentHtmlEmbedCard';
 import { extractHtmlCardFromElement } from '../knowledge/document-html-embed';
@@ -40,20 +41,22 @@ import {
 } from './markdown-preview-links';
 import {
   canInnerContainerConsumeWheel,
-  computeBookPaginationMetrics,
   computePageIndexForRelativeX,
-  countBookPages,
+  bookChapterAt,
+  DOC_FONT_FAMILY_VALUES,
   DOC_LINE_HEIGHT_VALUES,
-  findBookAnchorPage,
-  findRunningChapterTitle,
-  findVisibleBookAnchor,
   readDocBookPosition,
+  resolveBookPage,
   writeDocBookPosition,
-  type BookPaginationMetrics,
+  type BookPageIndex,
   type DocBookAnchor,
   type DocReadingPrefs,
 } from './markdown-book-pagination';
-import { layoutBookRichBlocks } from './book-rich-pagination';
+import {
+  layoutBookRichBlocks,
+  type BookLayoutCache,
+} from './book-rich-pagination';
+import { useBookStage } from './use-book-stage';
 import { parseYouTubeEmbedInput } from '../player/youtube';
 import { resolveDocumentMedia } from '../knowledge/document-media';
 import { mediaIdFromSource } from '../knowledge/knowledge-paste';
@@ -145,6 +148,7 @@ interface MarkdownPreviewProps {
   onCodeChange?: CodeBlockHandlers['onCodeChange'];
   onOpenPlantUmlEditor?: CodeBlockHandlers['onOpenPlantUmlEditor'];
   onOpenWikilink?: (target: string, options?: OpenKnowledgeNoteOptions) => void;
+  onOpenEditorFile?: (fileId: string) => void;
   onOpenYouTubeLink?: (videoId: string, startSeconds: number) => void;
   onOpenDocumentVideo?: OpenDocumentVideo;
   onRelocateDocumentVideo?: RelocateDocumentVideo;
@@ -184,6 +188,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       onCodeChange,
       onOpenPlantUmlEditor,
       onOpenWikilink,
+      onOpenEditorFile,
       onOpenYouTubeLink,
       onOpenDocumentVideo,
       onRelocateDocumentVideo,
@@ -227,13 +232,19 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     const bookPaper = readingPrefs?.paper ?? 'theme';
     const wheelTurnEnabled = readingPrefs?.wheelTurn ?? true;
     const bookFontSize = readingPrefs?.fontSize ?? 16;
+    const bookFontFamily = readingPrefs?.fontFamily ?? 'theme';
+    const bookFontFamilyValue = DOC_FONT_FAMILY_VALUES[bookFontFamily];
     const bookLineHeight =
       DOC_LINE_HEIGHT_VALUES[readingPrefs?.lineHeight ?? 'standard'];
 
-    const [stageSize, setStageSize] = useState<{
-      width: number;
-      height: number;
-    }>({ width: 720, height: 560 });
+    const bookActive = isPaginated && readingVisible;
+    const {
+      layout,
+      committed,
+      invalidateContent: schedulePaginationReflow,
+    } = useBookStage(stageRef, bookActive, requestedLayout);
+    const { metrics: bookMetrics, revision: layoutRevision } = layout;
+    const pageIndexRef = useRef<BookPageIndex | null>(null);
     const [currentPage, setCurrentPage] = useState(0);
     const [totalPages, setTotalPages] = useState(1);
     const [runningChapter, setRunningChapter] = useState('');
@@ -251,21 +262,8 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     const bookAnchorRef = useRef<DocBookAnchor>({ blockIndex: 0 });
     const restoredPathRef = useRef<string | null>(null);
     const lastWheelTurnRef = useRef(0);
-    const reflowTimerRef = useRef<number | null>(null);
     const savePosTimerRef = useRef<number | null>(null);
-
-    currentPageRef.current = currentPage;
-    totalPagesRef.current = totalPages;
-
-    const bookMetrics = useMemo<BookPaginationMetrics>(
-      () =>
-        computeBookPaginationMetrics({
-          stageWidth: Math.max(280, stageSize.width - 72),
-          stageHeight: Math.max(220, stageSize.height - 20),
-          requestedLayout,
-        }),
-      [stageSize.width, stageSize.height, requestedLayout],
-    );
+    const pendingSave = useRef<(() => void) | null>(null);
     const bookMetricsRef = useRef(bookMetrics);
     bookMetricsRef.current = bookMetrics;
 
@@ -369,34 +367,75 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
 
     // ─── Paginated Reflow & Anchor Lock Engine ─────────────────────────────
 
-    const persistCurrentAnchor = useCallback(
-      (pageIdx: number, total: number) => {
-        if (!isPaginated) return;
-        const root = rootRef.current;
-        if (root) {
-          bookAnchorRef.current = findVisibleBookAnchor(
-            root,
-            bookMetricsRef.current,
-            pageIdx,
-          );
-          setRunningChapter(
-            findRunningChapterTitle(root, bookMetricsRef.current, pageIdx),
-          );
-        }
-        if (savePosTimerRef.current !== null) {
+    // Geometry selects an LRU entry. Retire all geometry when content changes.
+    const bookLayouts = useMemo<BookLayoutCache>(
+      () => new Map(),
+      [
+        markup,
+        mediaDocumentPath,
+        layoutRevision,
+        isPaginated,
+        articleCode,
+        theme,
+      ],
+    );
+    const typography = [bookFontFamily, bookFontSize, bookLineHeight].join(':');
+    const layoutRequest = useMemo(
+      () => ({ layout, bookLayouts, typography }),
+      [layout, bookLayouts, typography],
+    );
+    const appliedLayout = useRef<typeof layoutRequest | null>(null);
+
+    const reportBookPage = useCallback((page: number, index: BookPageIndex) => {
+      const chapter = bookChapterAt(
+        index,
+        page,
+        bookMetricsRef.current.viewportHeight,
+      );
+      setRunningChapter(chapter.title);
+      if (chapter.active < 0) {
+        onScrollFractionChangeRef.current?.(
+          index.total > 1 ? page / (index.total - 1) : 0,
+        );
+      }
+      if (lastReportedHeadingRef.current !== chapter.active) {
+        lastReportedHeadingRef.current = chapter.active;
+        onActiveHeadingChangeRef.current?.(chapter.active);
+      }
+    }, []);
+
+    const flushPosition = useCallback(() => {
+      if (savePosTimerRef.current !== null)
+        window.clearTimeout(savePosTimerRef.current);
+      savePosTimerRef.current = null;
+      pendingSave.current?.();
+      pendingSave.current = null;
+    }, []);
+
+    const rememberAnchor = useCallback(
+      (anchor: DocBookAnchor, page: number, total: number) => {
+        bookAnchorRef.current = anchor;
+        if (!mediaDocumentPath) return;
+        if (savePosTimerRef.current !== null)
           window.clearTimeout(savePosTimerRef.current);
-        }
-        savePosTimerRef.current = window.setTimeout(() => {
-          savePosTimerRef.current = null;
+        pendingSave.current = () =>
           writeDocBookPosition(mediaDocumentPath, {
-            ...bookAnchorRef.current,
-            pageFraction: total > 1 ? pageIdx / (total - 1) : 0,
+            ...anchor,
+            pageFraction: total > 1 ? page / (total - 1) : 0,
             updatedAt: Date.now(),
           });
-        }, 280);
+        savePosTimerRef.current = window.setTimeout(flushPosition, 280);
       },
-      [isPaginated, mediaDocumentPath],
+      [flushPosition, mediaDocumentPath],
     );
+
+    useLayoutEffect(() => {
+      restoredPathRef.current = null;
+      pageIndexRef.current = null;
+      appliedLayout.current = null;
+      lastReportedHeadingRef.current = null;
+      return flushPosition;
+    }, [mediaDocumentPath, isPaginated, flushPosition]);
 
     const goToBookPage = useCallback(
       (nextPage: number, updateAnchor = true) => {
@@ -404,130 +443,114 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
           0,
           Math.min(totalPagesRef.current - 1, Math.floor(nextPage)),
         );
-        setCurrentPage(clamped);
+        rootRef.current?.style.removeProperty('transition');
         currentPageRef.current = clamped;
-        if (updateAnchor) {
-          window.requestAnimationFrame(() => {
-            persistCurrentAnchor(clamped, totalPagesRef.current);
-          });
+        setCurrentPage(clamped);
+        const index = pageIndexRef.current;
+        if (index && updateAnchor) {
+          const anchor = index.first.get(clamped);
+          if (anchor) rememberAnchor(anchor, clamped, index.total);
+          reportBookPage(clamped, index);
         }
       },
-      [persistCurrentAnchor],
+      [rememberAnchor, reportBookPage],
     );
 
-    const recomputePagination = useCallback(
-      (options?: { restoreSaved?: boolean; preserveAnchor?: boolean }) => {
-        if (!isPaginated) return;
+    // A selected code line or table row is more precise than the leading block.
+    const captureReadingTarget = (event: ReactMouseEvent<HTMLElement>) => {
+      const index = pageIndexRef.current;
+      const target = event.target;
+      if (!index || !(target instanceof Element)) return;
+      const block = target.closest<HTMLElement>('[data-kb-block-idx]');
+      if (!block || block.parentElement !== rootRef.current) return;
+      const row = target.closest('tbody > tr');
+      const code = target
+        .closest('.kb-code-row')
+        ?.querySelector<HTMLElement>('.kb-code-number');
+      const blockIndex = Number(block.dataset.kbBlockIdx);
+      const slot = index.blocks
+        .get(blockIndex)
+        ?.find(
+          (item) =>
+            item.page === currentPageRef.current &&
+            (item.rowIndex === undefined ||
+              item.rowIndex === Number(block.dataset.kbRowStart)),
+        );
+      if (!slot) return;
+      const rowIndex =
+        row && slot.rowIndex !== undefined
+          ? slot.rowIndex +
+            Array.from(block.querySelectorAll('tbody > tr')).indexOf(row)
+          : slot.rowIndex;
+      rememberAnchor(
+        {
+          blockIndex,
+          sourceLine: slot.sourceLine,
+          columnOffset: slot.columnOffset,
+          rowIndex,
+          codeLine: Number(code?.dataset.line) || slot.codeLine,
+        },
+        slot.page,
+        index.total,
+      );
+    };
+
+    useLayoutEffect(() => {
+      if (!bookActive || appliedLayout.current === layoutRequest) return;
+      const paginate = () => {
         const root = rootRef.current;
-        if (!root) return;
-        const metrics = bookMetricsRef.current;
-
-        layoutBookRichBlocks(root, metrics);
-        const nextTotal = countBookPages(root, metrics);
-        setTotalPages(nextTotal);
-        totalPagesRef.current = nextTotal;
-
-        let targetPage = Math.min(currentPageRef.current, nextTotal - 1);
-
-        if (options?.restoreSaved && mediaDocumentPath) {
-          const saved = readDocBookPosition(mediaDocumentPath);
-          if (saved) {
-            bookAnchorRef.current = saved;
-            targetPage =
-              findBookAnchorPage(root, metrics, nextTotal, saved) ??
-              Math.round(saved.pageFraction * Math.max(0, nextTotal - 1));
-          } else {
-            bookAnchorRef.current = { blockIndex: 0 };
-            targetPage = 0;
-          }
-        } else if (options?.preserveAnchor) {
-          targetPage =
-            findBookAnchorPage(
-              root,
-              metrics,
-              nextTotal,
-              bookAnchorRef.current,
-            ) ?? targetPage;
-        }
-
-        const clamped = Math.max(0, Math.min(nextTotal - 1, targetPage));
-        setCurrentPage(clamped);
-        currentPageRef.current = clamped;
-        setRunningChapter(findRunningChapterTitle(root, metrics, clamped));
-      },
-      [isPaginated, mediaDocumentPath],
-    );
-
-    const schedulePaginationReflow = useCallback(
-      (preserveAnchor = true) => {
-        if (!isPaginated) return;
-        if (reflowTimerRef.current !== null) {
-          window.clearTimeout(reflowTimerRef.current);
-        }
-        reflowTimerRef.current = window.setTimeout(() => {
-          reflowTimerRef.current = null;
-          recomputePagination({ preserveAnchor });
-        }, 48);
-      },
-      [isPaginated, recomputePagination],
-    );
-
-    // Measure stage dimensions whenever resized or switched to paginated mode
-    useLayoutEffect(() => {
-      if (!isPaginated) return;
-      const el = stageRef.current;
-      if (!el) return;
-      const measure = () => {
-        const rect = el.getBoundingClientRect();
-        const w = Math.floor(rect.width);
-        const h = Math.floor(rect.height);
-        if (w > 100 && h > 100) {
-          setStageSize((prev) =>
-            prev.width === w && prev.height === h
-              ? prev
-              : { width: w, height: h },
-          );
-        }
+        const { layout, bookLayouts, typography } = layoutRequest;
+        if (layout !== committed.current) return;
+        if (!root || !root.getClientRects().length) return;
+        const previousTotal = totalPagesRef.current;
+        const previousPage = currentPageRef.current;
+        const opening = restoredPathRef.current !== (mediaDocumentPath ?? '');
+        const saved = opening ? readDocBookPosition(mediaDocumentPath) : null;
+        const anchor = opening
+          ? (saved ?? { blockIndex: 0 })
+          : bookAnchorRef.current;
+        const progress = opening
+          ? (saved?.pageFraction ?? 0)
+          : previousTotal > 1
+            ? previousPage / (previousTotal - 1)
+            : 0;
+        // A reflow is a position correction, never an animated page turn.
+        root.style.transition = 'none';
+        const index = layoutBookRichBlocks(
+          root,
+          layout.metrics,
+          bookLayouts,
+          typography,
+        );
+        appliedLayout.current = layoutRequest;
+        const resolved = resolveBookPage(index, anchor);
+        const target = resolved ?? Math.round(progress * (index.total - 1));
+        const page = Math.max(0, Math.min(index.total - 1, target));
+        restoredPathRef.current = mediaDocumentPath ?? '';
+        pageIndexRef.current = index;
+        bookAnchorRef.current =
+          resolved === undefined ? (index.first.get(page) ?? anchor) : anchor;
+        totalPagesRef.current = index.total;
+        currentPageRef.current = page;
+        setTotalPages(index.total);
+        setCurrentPage(page);
+        reportBookPage(page, index);
       };
-      measure();
-      if (typeof ResizeObserver === 'undefined') return;
-      const ro = new ResizeObserver(measure);
-      ro.observe(el);
-      return () => ro.disconnect();
-    }, [isPaginated]);
-
-    // Recompute pages on markup, metrics, or typography change
-    useLayoutEffect(() => {
-      if (!isPaginated) return;
-      const shouldRestoreSaved =
-        Boolean(mediaDocumentPath) &&
-        restoredPathRef.current !== mediaDocumentPath;
-      if (shouldRestoreSaved) {
-        restoredPathRef.current = mediaDocumentPath ?? null;
+      // Wait for the initial stage measurement, then commit later reflows
+      // before paint so the previous stride cannot flash on screen.
+      if (pageIndexRef.current) {
+        paginate();
+        return;
       }
-      const frame = window.requestAnimationFrame(() => {
-        recomputePagination({
-          restoreSaved: shouldRestoreSaved,
-          preserveAnchor: !shouldRestoreSaved,
-        });
-      });
+      const frame = window.requestAnimationFrame(paginate);
       return () => window.cancelAnimationFrame(frame);
     }, [
-      isPaginated,
-      markup,
-      bookMetrics,
-      bookFontSize,
-      bookLineHeight,
+      bookActive,
+      layoutRequest,
+      committed,
       mediaDocumentPath,
-      recomputePagination,
+      reportBookPage,
     ]);
-
-    // Reset saved-restore marker when switching back to scroll mode or switching document
-    useEffect(() => {
-      if (!isPaginated) {
-        restoredPathRef.current = null;
-      }
-    }, [isPaginated]);
 
     // Re-paginate cleanly without jumping when async images finish loading
     useEffect(() => {
@@ -535,7 +558,8 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       const root = rootRef.current;
       if (!root) return;
       const onMediaLoaded = () => {
-        schedulePaginationReflow(true);
+        // Events before the first measurement are already accounted for.
+        if (pageIndexRef.current) schedulePaginationReflow();
       };
       root.addEventListener('load', onMediaLoaded, true);
       root.addEventListener('error', onMediaLoaded, true);
@@ -571,7 +595,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
             fallback.textContent = `图片不可用：${image.alt || mediaId.slice(0, 8)}`;
             fallback.title = detail;
             image.replaceWith(fallback);
-            schedulePaginationReflow(true);
+            schedulePaginationReflow();
           };
           image.addEventListener(
             'error',
@@ -728,7 +752,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
           articleCode: articleCode
             ? {
                 paginated: isPaginated,
-                onLayout: () => schedulePaginationReflow(true),
+                onLayout: () => schedulePaginationReflow(),
                 revealLine: scrollAndFlashElement,
               }
             : undefined,
@@ -741,8 +765,8 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
           release();
         } else {
           cleanup = release;
-          if (isPaginated) {
-            schedulePaginationReflow(true);
+          if (isPaginated && pageIndexRef.current) {
+            schedulePaginationReflow();
           }
         }
       });
@@ -1043,12 +1067,6 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
           window.clearTimeout(hoverCloseTimerRef.current);
         }
         cancelHoverOpen();
-        if (reflowTimerRef.current !== null) {
-          window.clearTimeout(reflowTimerRef.current);
-        }
-        if (savePosTimerRef.current !== null) {
-          window.clearTimeout(savePosTimerRef.current);
-        }
       };
     }, [cancelHoverOpen]);
 
@@ -1056,10 +1074,10 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       closeActiveFootnote();
     }, [html, currentPage, closeActiveFootnote]);
 
-    // Live scroll-spy: track the active chapter anchored near the top edge (scroll + paginated book modes)
+    // In book mode the page index supplies both the title and outline position.
     useEffect(() => {
       const root = rootRef.current;
-      if (!root) return;
+      if (isPaginated || !root) return;
       lastReportedHeadingRef.current = null;
       let rafId = 0;
 
@@ -1076,53 +1094,6 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
         const headingNodes = Array.from(
           container.querySelectorAll<HTMLElement>(HEADING_SELECTOR),
         );
-
-        if (isPaginated) {
-          if (headingNodes.length === 0) {
-            const total = Math.max(1, totalPagesRef.current);
-            onScrollFractionChangeRef.current?.(
-              total > 1 ? currentPageRef.current / (total - 1) : 0,
-            );
-            emitHeading(-1);
-            return;
-          }
-          const containerRect = container.getBoundingClientRect();
-          const metrics = bookMetricsRef.current;
-          const total = totalPagesRef.current;
-          const page = currentPageRef.current;
-          const topOffset = Math.round(
-            Math.max(72, Math.min(148, containerRect.height * 0.18)),
-          );
-          let lastBeforeOrOnPage = -1;
-          let firstTopOnPage = -1;
-          for (let i = 0; i < headingNodes.length; i += 1) {
-            const rect = headingNodes[i].getBoundingClientRect();
-            const headingPage = computePageIndexForRelativeX(
-              rect.left - containerRect.left,
-              metrics,
-              total,
-            );
-            if (headingPage < page) {
-              lastBeforeOrOnPage = i;
-            } else if (headingPage === page) {
-              const relTop = rect.top - containerRect.top;
-              if (firstTopOnPage < 0 && relTop <= topOffset) {
-                firstTopOnPage = i;
-              }
-              if (lastBeforeOrOnPage < 0 || relTop <= topOffset) {
-                lastBeforeOrOnPage = i;
-              }
-            }
-          }
-          emitHeading(
-            firstTopOnPage >= 0
-              ? firstTopOnPage
-              : lastBeforeOrOnPage >= 0
-                ? lastBeforeOrOnPage
-                : 0,
-          );
-          return;
-        }
 
         const scrollRange = Math.max(
           0,
@@ -1162,16 +1133,14 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       };
 
       scheduleDetect();
-      if (!isPaginated) {
-        root.addEventListener('scroll', scheduleDetect, { passive: true });
-        root.addEventListener('wheel', handleUserInteract, { passive: true });
-        root.addEventListener('pointerdown', handleUserInteract, {
-          passive: true,
-        });
-        root.addEventListener('touchstart', handleUserInteract, {
-          passive: true,
-        });
-      }
+      root.addEventListener('scroll', scheduleDetect, { passive: true });
+      root.addEventListener('wheel', handleUserInteract, { passive: true });
+      root.addEventListener('pointerdown', handleUserInteract, {
+        passive: true,
+      });
+      root.addEventListener('touchstart', handleUserInteract, {
+        passive: true,
+      });
       const resizeObserver =
         typeof ResizeObserver !== 'undefined'
           ? new ResizeObserver(scheduleDetect)
@@ -1180,15 +1149,13 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
 
       return () => {
         if (rafId) window.cancelAnimationFrame(rafId);
-        if (!isPaginated) {
-          root.removeEventListener('scroll', scheduleDetect);
-          root.removeEventListener('wheel', handleUserInteract);
-          root.removeEventListener('pointerdown', handleUserInteract);
-          root.removeEventListener('touchstart', handleUserInteract);
-        }
+        root.removeEventListener('scroll', scheduleDetect);
+        root.removeEventListener('wheel', handleUserInteract);
+        root.removeEventListener('pointerdown', handleUserInteract);
+        root.removeEventListener('touchstart', handleUserInteract);
         resizeObserver?.disconnect();
       };
-    }, [html, isPaginated, currentPage, bookMetrics]);
+    }, [html, isPaginated]);
 
     useEffect(() => {
       closeImagePreview();
@@ -1501,6 +1468,13 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
 
       const anchor = target.closest<HTMLAnchorElement>('a[href]');
       const rawHref = anchor?.getAttribute('href')?.trim() ?? '';
+      if (rawHref.startsWith(editorLinkPrefix)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const id = editorFileId(rawHref);
+        if (id) onOpenEditorFile?.(id);
+        return;
+      }
 
       if (onOpenYouTubeLink && rawHref) {
         const youtube = parseYouTubeEmbedInput(rawHref);
@@ -1687,26 +1661,51 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
               '--kb-read-font-size': `${bookFontSize}px`,
               '--kb-read-line-height': String(bookLineHeight),
               '--kb-page-inner-h': `${bookMetrics.viewportHeight}px`,
+              ...(bookFontFamilyValue
+                ? { '--kb-read-font-family': bookFontFamilyValue }
+                : {}),
             } as CSSProperties)
           : undefined,
-      [readingPrefs, bookFontSize, bookLineHeight, bookMetrics.viewportHeight],
+      [
+        readingPrefs,
+        bookFontSize,
+        bookFontFamilyValue,
+        bookLineHeight,
+        bookMetrics.viewportHeight,
+      ],
     );
 
-    const paginatedArticleStyle: CSSProperties | undefined = isPaginated
-      ? ({
-          ...readingTypographyStyle,
-          width: `${bookMetrics.viewportWidth}px`,
-          height: `${bookMetrics.viewportHeight}px`,
-          columnWidth: `${bookMetrics.columnWidth}px`,
-          columnGap: `${bookMetrics.columnGap}px`,
-          transform: `translate3d(${-currentPage * bookMetrics.pageStride}px, 0, 0)`,
-        } as CSSProperties)
-      : readingTypographyStyle;
+    // Sidebar state, popovers and the page header can update independently
+    // of the article. Keep hydrated code and diagram DOM owned by this element.
+    const bookArticle = useMemo(
+      () =>
+        isPaginated ? (
+          <article
+            ref={rootRef}
+            className="markdown-rendered-preview is-paginated"
+            aria-label="Markdown 书籍翻页视图"
+            style={{
+              ...readingTypographyStyle,
+              width: bookMetrics.viewportWidth,
+              height: bookMetrics.viewportHeight,
+              columnWidth: bookMetrics.columnWidth,
+              columnGap: bookMetrics.columnGap,
+              transform:
+                'translate3d(' +
+                -currentPage * bookMetrics.pageStride +
+                'px, 0, 0)',
+            }}
+            dangerouslySetInnerHTML={markup}
+          />
+        ) : null,
+      [isPaginated, readingTypographyStyle, bookMetrics, currentPage, markup],
+    );
 
     return (
       <div
         ref={frameRef}
         data-book-paper={readingPrefs ? bookPaper : 'theme'}
+        data-book-active={bookActive || undefined}
         className={`markdown-preview-frame${hideMinimap || isPaginated ? ' is-minimap-hidden' : ''}${isPaginated ? ' is-book-paginated' : ''}`}
         onMouseLeave={() => {
           if (!activeFootnote?.pinned) {
@@ -1768,18 +1767,13 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
                     width: bookMetrics.viewportWidth,
                     height: bookMetrics.viewportHeight,
                   }}
+                  onMouseDown={captureReadingTarget}
+                  onMouseOver={handleMouseOver}
+                  onFocus={handleFootnoteFocus}
+                  onBlur={scheduleHoverClose}
+                  onClick={handleClick}
                 >
-                  <article
-                    ref={rootRef}
-                    className="markdown-rendered-preview is-paginated"
-                    aria-label="Markdown 书籍翻页视图"
-                    style={paginatedArticleStyle}
-                    onMouseOver={handleMouseOver}
-                    onFocus={handleFootnoteFocus}
-                    onBlur={scheduleHoverClose}
-                    onClick={handleClick}
-                    dangerouslySetInnerHTML={markup}
-                  />
+                  {bookArticle}
                 </div>
               </div>
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { isBilibiliPlaylistId, parseBilibiliPlaylistId } from './bilibili';
 import { usePlayerHost } from './host';
 import { playerApi, errorText } from './player-api';
 import type { VideoItem } from './types';
@@ -22,7 +23,21 @@ export default function RemotePlaylistView({ listId }: { listId: string }) {
   const load = async (isCurrent: () => boolean) => {
     setError('');
     try {
-      const loaded = await fetchPlaylist(listId);
+      let loaded: PlaylistListing;
+      if (isBilibiliPlaylistId(listId)) {
+        const parsed = parseBilibiliPlaylistId(listId);
+        if (!parsed) throw new Error('无效的 Bilibili 合集或收藏夹编号。');
+        const res = await playerApi.bilibiliCollectionVideos(parsed);
+        loaded = {
+          listId: res.listId,
+          title: res.title,
+          channelName: res.channelName,
+          videos: res.videos,
+          truncated: res.truncated,
+        };
+      } else {
+        loaded = await fetchPlaylist(listId);
+      }
       const stored = await playerApi.storeVideos(loaded.videos);
       if (!isCurrent()) return;
       setListing(loaded);

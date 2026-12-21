@@ -598,31 +598,58 @@ pub fn prepare(connection: &Connection) -> Result<(), String> {
 
 // ---- validation helpers -------------------------------------------------------------------------
 
+pub fn is_bilibili_video_id(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("bili:") else {
+        return false;
+    };
+    let (bvid, page_opt) = match rest.split_once(":p") {
+        Some((b, p)) => (b, Some(p)),
+        None => (rest, None),
+    };
+    let bvid_ok = bvid.len() == 12
+        && bvid.starts_with("BV")
+        && bvid[2..].bytes().all(|byte| byte.is_ascii_alphanumeric());
+    let page_ok = match page_opt {
+        None => true,
+        Some(p) => !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()) && p != "0",
+    };
+    bvid_ok && page_ok
+}
+
+pub fn is_bilibili_channel_id(value: &str) -> bool {
+    value
+        .strip_prefix("bili:mid:")
+        .is_some_and(|mid| !mid.is_empty() && mid.len() <= 20 && mid.bytes().all(|b| b.is_ascii_digit()))
+}
+
 pub fn is_video_id(value: &str) -> bool {
-    value.len() == 11
+    (value.len() == 11
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'))
+        || is_bilibili_video_id(value)
 }
 
 pub fn is_channel_id(value: &str) -> bool {
-    value.len() == 24
+    (value.len() == 24
         && value.starts_with("UC")
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'))
+        || is_bilibili_channel_id(value)
 }
 
 fn is_remote_playlist_id(value: &str) -> bool {
     (2..=64).contains(&value.len())
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' || byte == b':')
 }
 
 /// The id of the playlist YouTube keeps of a channel's long videos (no Shorts, no live streams).
 pub fn long_form_playlist_id(channel_id: &str) -> Option<String> {
-    is_channel_id(channel_id).then(|| format!("UULF{}", &channel_id[2..]))
+    (channel_id.len() == 24 && channel_id.starts_with("UC") && is_channel_id(channel_id))
+        .then(|| format!("UULF{}", &channel_id[2..]))
 }
 
 fn clean(value: &str, limit: usize) -> String {

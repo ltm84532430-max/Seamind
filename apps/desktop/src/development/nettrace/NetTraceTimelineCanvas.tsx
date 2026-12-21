@@ -9,6 +9,8 @@ export interface TimelineChartProps {
   warnMs: number;
   badMs: number;
   silent?: boolean;
+  paused?: boolean;
+  hideHint?: boolean;
   compact?: boolean;
   height?: number;
   title?: string;
@@ -64,6 +66,8 @@ export function NetTraceTimelineCanvas({
   warnMs,
   badMs,
   silent = false,
+  paused = false,
+  hideHint = false,
   compact = false,
   height = compact ? 30 : 126,
   title,
@@ -78,11 +82,12 @@ export function NetTraceTimelineCanvas({
   const dragStartIdx = useRef<number | null>(null);
   const dragCurIdx = useRef<number | null>(null);
 
-  const padL = compact ? 2 : 44;
-  const padR = compact ? 2 : 10;
-  const padT = compact ? 3 : 22;
-  const padB = compact ? 3 : 20;
+  const padL = compact ? 2 : 48;
+  const padR = compact ? 2 : 12;
+  const padT = compact ? 3 : 8;
+  const padB = compact ? 3 : 22;
   const jitterH = compact ? 0 : 14;
+  const laneGap = compact ? 0 : 10;
 
   const indexFromClientX = (clientX: number): number => {
     const canvas = canvasRef.current;
@@ -123,7 +128,7 @@ export function NetTraceTimelineCanvas({
       const plotL = padL;
       const plotR = w - padR;
       const plotW = Math.max(1, plotR - plotL);
-      const mainT = padT + (compact ? 0 : jitterH + 4);
+      const mainT = padT + (compact ? 0 : jitterH + laneGap);
       const mainB = h - padB;
       const mainH = Math.max(12, mainB - mainT);
 
@@ -188,7 +193,7 @@ export function NetTraceTimelineCanvas({
           ctx.globalAlpha = 1;
         }
 
-        // Horizontal Y ticks
+        // Horizontal Y ticks (aligned inside plot bounds so top tick never collides with jitter label)
         ctx.strokeStyle = pal.grid;
         ctx.lineWidth = 1;
         ctx.fillStyle = pal.muted;
@@ -201,7 +206,8 @@ export function NetTraceTimelineCanvas({
           ctx.moveTo(plotL, y + 0.5);
           ctx.lineTo(plotR, y + 0.5);
           ctx.stroke();
-          ctx.fillText(`${Math.round(val)}`, plotL - 5, y + 3);
+          const labelY = frac === 0 ? y + 7 : frac === 1 ? y - 2 : y + 3;
+          ctx.fillText(`${Math.round(val)}`, plotL - 6, labelY);
         }
         ctx.textAlign = 'left';
 
@@ -304,9 +310,26 @@ export function NetTraceTimelineCanvas({
         }
         ctx.globalAlpha = 1;
         ctx.fillStyle = pal.muted;
-        ctx.font = '9px ui-monospace, SFMono-Regular, monospace';
+        ctx.font = '9.5px ui-sans-serif, system-ui, sans-serif';
         ctx.textAlign = 'right';
-        ctx.fillText('抖动', plotL - 5, padT + jitterH - 2);
+        ctx.fillText('抖动', plotL - 6, padT + jitterH - 3);
+        ctx.textAlign = 'left';
+      }
+
+      const hasSamples = buckets.some(
+        (b) => b.avgMs != null || b.lostPath > 0 || b.lostPartial > 0,
+      );
+      if (!compact && !hasSamples) {
+        ctx.fillStyle = pal.muted;
+        ctx.font = '11.5px ui-sans-serif, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          paused
+            ? '当前目标已暂停探测，点击表格中的“恢复”继续采样'
+            : '正在等待首批探测样本…',
+          plotL + plotW / 2,
+          mainT + mainH / 2 + 4,
+        );
         ctx.textAlign = 'left';
       }
 
@@ -390,6 +413,7 @@ export function NetTraceTimelineCanvas({
     warnMs,
     badMs,
     silent,
+    paused,
     compact,
     height,
     hoverIndex,
@@ -399,6 +423,7 @@ export function NetTraceTimelineCanvas({
     padT,
     padB,
     jitterH,
+    laneGap,
   ]);
 
   const hoveredBucket =
@@ -445,9 +470,9 @@ export function NetTraceTimelineCanvas({
                   </span>
                 )}
             </div>
-          ) : (
+          ) : !hideHint ? (
             <div className="nt-chart-hint">拖拽框选时段以联动过滤统计</div>
-          )}
+          ) : null}
         </div>
       )}
       <canvas

@@ -35,7 +35,7 @@ export function NetTraceHistoryStrip({
     const draw = () => {
       const rect = wrap.getBoundingClientRect();
       const w = Math.max(120, Math.floor(rect.width));
-      const h = 34;
+      const h = 22;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       if (
         canvas.width !== Math.round(w * dpr) ||
@@ -70,13 +70,13 @@ export function NetTraceHistoryStrip({
         // Base activity bar
         ctx.fillStyle = accent;
         ctx.globalAlpha = 0.24;
-        ctx.fillRect(x, 12, Math.max(cw - 0.5, 1), h - 14);
+        ctx.fillRect(x, 6, Math.max(cw - 0.5, 1), h - 8);
         // Loss overlay proportional to lossPct
         if (c.lostRounds > 0) {
-          const barH = Math.max(5, (Math.min(100, c.lossPct) / 100) * (h - 6));
+          const barH = Math.max(4, (Math.min(100, c.lossPct) / 100) * (h - 4));
           ctx.fillStyle = danger;
           ctx.globalAlpha = 0.45 + 0.5 * Math.min(1, c.lossPct / 40);
-          ctx.fillRect(x, h - 2 - barH, Math.max(cw, 1.5), barH);
+          ctx.fillRect(x, h - 1 - barH, Math.max(cw, 1.5), barH);
         }
         ctx.globalAlpha = 1;
       }
@@ -136,12 +136,12 @@ export function NetTraceHistoryStrip({
   return (
     <section className="nt-history-bar" aria-label="历史回放时间条">
       <div className="nt-history-controls">
-        <span className="nt-history-label">历史时间条</span>
+        <span className="nt-history-label">历史</span>
         <div className="nt-seg-group" role="group" aria-label="历史跨度">
           {[
-            { d: 1, label: '24 小时' },
-            { d: 7, label: '7 天' },
-            { d: 30, label: '30 天' },
+            { d: 1, label: '24h' },
+            { d: 7, label: '7d' },
+            { d: 30, label: '30d' },
           ].map((opt) => (
             <button
               key={opt.d}
@@ -156,6 +156,7 @@ export function NetTraceHistoryStrip({
         <div className="nt-history-nav">
           <button
             type="button"
+            className="nt-btn-ghost"
             title="向前平移一个窗口"
             onClick={() => stepWindow(-1)}
           >
@@ -163,6 +164,7 @@ export function NetTraceHistoryStrip({
           </button>
           <button
             type="button"
+            className="nt-btn-ghost"
             title="向后平移一个窗口"
             disabled={isLive}
             onClick={() => stepWindow(1)}
@@ -174,15 +176,9 @@ export function NetTraceHistoryStrip({
             className={isLive ? 'nt-live-pill is-live' : 'nt-live-pill'}
             onClick={() => onSeekEndMs(null)}
           >
-            {isLive ? '● 实时追踪' : '回到实时'}
+            {isLive ? '● 实时' : '回到实时'}
           </button>
         </div>
-        {!isLive && (
-          <span className="nt-history-range">
-            回放：{formatClockTime(activeEnd - winMs, true)} ~{' '}
-            {formatClockTime(activeEnd, true)}
-          </span>
-        )}
       </div>
       <div ref={wrapRef} className="nt-history-canvas-wrap">
         <canvas
@@ -192,6 +188,12 @@ export function NetTraceHistoryStrip({
           title="点击任意时段立即回放该窗口内的路由与丢包快照"
         />
       </div>
+      {!isLive && (
+        <span className="nt-history-range">
+          {formatClockTime(activeEnd - winMs, true)} ~{' '}
+          {formatClockTime(activeEnd, true)}
+        </span>
+      )}
     </section>
   );
 }

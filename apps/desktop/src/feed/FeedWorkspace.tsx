@@ -1,6 +1,22 @@
 import { WorkspaceVisual } from '../performance/lifecycle/WorkspaceVisual';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { feedApi } from './feed-api';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { listen } from '@tauri-apps/api/event';
+import { useWorkspaceStore } from '../stores/use-workspace-store';
+import { feedApi, type FeedRefreshProgress } from './feed-api';
+import {
+  buildSectionOverview,
+  PODCAST_CATEGORY_HINTS_KEY,
+  PODCAST_CHANNEL_HINTS_KEY,
+  readStoredIdSet,
+  writeStoredIdSet,
+  type FeedSection,
+} from './feed-section-model';
 import { readFeedHomeRules } from './feed-home-model';
 import type { FeedHomeWindow } from './feed-home-model';
 import {
@@ -106,8 +122,19 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   focusArticleRequest = null,
   onFocusArticleRequestHandled,
 }) => {
+  const section = useWorkspaceStore((s) => s.feedSection);
+  const setFeedSection = useWorkspaceStore((s) => s.setFeedSection);
+  const isPodcastSection = section === 'podcasts';
   const { article: playingArticle, playArticle, togglePlay } = useFeedAudio();
-  const [view, setView] = useState<'home' | 'list'>('home');
+  const [podcastChannelHints, setPodcastChannelHints] = useState<Set<string>>(
+    () => readStoredIdSet(PODCAST_CHANNEL_HINTS_KEY),
+  );
+  const [podcastCategoryHints, setPodcastCategoryHints] = useState<Set<string>>(
+    () => readStoredIdSet(PODCAST_CATEGORY_HINTS_KEY),
+  );
+  const [view, setView] = useState<'home' | 'list'>(() =>
+    useWorkspaceStore.getState().feedSection === 'podcasts' ? 'list' : 'home',
+  );
   const [homeRange, setHomeRange] = useState<FeedHomeWindow>('today');
   const [homeRules, setHomeRules] = useState(readFeedHomeRules);
   const [focusReading, setFocusReading] = useState(false);
@@ -164,6 +191,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   >(undefined);
   const [hideDuplicates, setHideDuplicates] = useState(true);
   const articleScopeKey = JSON.stringify([
+    section,
     selectedChannelId,
     selectedCategory,
     filterMode,
@@ -186,6 +214,9 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   const [loadingFullArticle, setLoadingFullArticle] = useState(false);
   const [fullArticleNotice, setFullArticleNotice] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshProgress, setRefreshProgress] =
+    useState<FeedRefreshProgress | null>(null);
+  const [homeRevision, setHomeRevision] = useState(0);
   const [refreshingChannelId, setRefreshingChannelId] = useState<string | null>(
     null,
   );
@@ -210,6 +241,40 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   const selectedArticleRef = useRef<FeedArticle | null>(null);
   const directArticleId = useRef<string | null>(null);
   selectedArticleRef.current = selectedArticle;
+
+  type SectionSnapshot = {
+    view: 'home' | 'list';
+    filterMode: 'all' | 'unread' | 'starred' | 'audio';
+    selectedChannelId: string | null;
+    selectedCategory: string | null;
+    searchQuery: string;
+    debouncedSearch: string;
+    selectedArticle: FeedArticle | null;
+    isGalaxyOpen: boolean;
+  };
+  const prevSectionRef = useRef<FeedSection>(section);
+  const sectionSnapshotsRef = useRef<Record<FeedSection, SectionSnapshot>>({
+    articles: {
+      view: 'home',
+      filterMode: 'all',
+      selectedChannelId: null,
+      selectedCategory: null,
+      searchQuery: '',
+      debouncedSearch: '',
+      selectedArticle: null,
+      isGalaxyOpen: false,
+    },
+    podcasts: {
+      view: 'list',
+      filterMode: 'all',
+      selectedChannelId: null,
+      selectedCategory: null,
+      searchQuery: '',
+      debouncedSearch: '',
+      selectedArticle: null,
+      isGalaxyOpen: false,
+    },
+  });
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -256,6 +321,42 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   const [isGalaxyOpen, setIsGalaxyOpen] = useState(false);
   const [opmlMode, setOpmlMode] = useState<'import' | 'export'>('import');
   const [exportData, setExportData] = useState('');
+
+  useEffect(() => {
+    const prev = prevSectionRef.current;
+    if (prev === section) return;
+    sectionSnapshotsRef.current[prev] = {
+      view,
+      filterMode,
+      selectedChannelId,
+      selectedCategory,
+      searchQuery,
+      debouncedSearch,
+      selectedArticle: selectedArticleRef.current,
+      isGalaxyOpen,
+    };
+    const next = sectionSnapshotsRef.current[section];
+    prevSectionRef.current = section;
+    directArticleId.current = next.selectedArticle?.id ?? null;
+    setView(section === 'podcasts' ? 'list' : next.view);
+    setFilterMode(next.filterMode === 'audio' ? 'all' : next.filterMode);
+    setSelectedChannelId(next.selectedChannelId);
+    setSelectedCategory(next.selectedCategory);
+    setSearchQuery(next.searchQuery);
+    setDebouncedSearch(next.debouncedSearch);
+    setSelectedArticle(next.selectedArticle);
+    setIsGalaxyOpen(section === 'podcasts' ? false : next.isGalaxyOpen);
+    setFocusReading(false);
+  }, [
+    section,
+    view,
+    filterMode,
+    selectedChannelId,
+    selectedCategory,
+    searchQuery,
+    debouncedSearch,
+    isGalaxyOpen,
+  ]);
 
   // ---------------------------------------------------------------------------
   // Data Loaders
@@ -322,7 +423,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
         category: selectedCategory || undefined,
         readStatus: filterMode === 'unread' ? 'unread' : undefined,
         starred: filterMode === 'starred' ? true : undefined,
-        hasAudio: filterMode === 'audio' ? true : undefined,
+        hasAudio: section === 'podcasts',
         search: debouncedSearch || undefined,
         includeContent: false,
         dedupe: hideDuplicates,
@@ -371,6 +472,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
       }
     }
   }, [
+    section,
     selectedChannelId,
     selectedCategory,
     filterMode,
@@ -392,7 +494,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
         category: selectedCategory || undefined,
         readStatus: filterMode === 'unread' ? 'unread' : undefined,
         starred: filterMode === 'starred' ? true : undefined,
-        hasAudio: filterMode === 'audio' ? true : undefined,
+        hasAudio: section === 'podcasts',
         search: debouncedSearch || undefined,
         includeContent: false,
         dedupe: hideDuplicates,
@@ -415,6 +517,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
       setLoadingMore(false);
     }
   }, [
+    section,
     loadingMore,
     loadingArticles,
     hasMore,
@@ -427,9 +530,86 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   ]);
 
   const loadGalaxyChannelArticles = useCallback(
-    (channelId: string) => feedApi.listArticles({ channelId, limit: 20 }),
-    [],
+    (channelId: string) =>
+      feedApi.listArticles({
+        channelId,
+        hasAudio: section === 'podcasts',
+        limit: 20,
+      }),
+    [section],
   );
+
+  const sectionOverview = useMemo(
+    () =>
+      buildSectionOverview(
+        overview,
+        section,
+        podcastChannelHints,
+        podcastCategoryHints,
+      ),
+    [overview, section, podcastChannelHints, podcastCategoryHints],
+  );
+
+  const viewRef = useRef(view);
+  const isPodcastSectionRef = useRef(isPodcastSection);
+  const reloadArticlesRef = useRef(reloadArticles);
+  viewRef.current = view;
+  isPodcastSectionRef.current = isPodcastSection;
+  reloadArticlesRef.current = reloadArticles;
+
+  const syncVisibleData = useCallback(async () => {
+    setHomeRevision((current) => current + 1);
+    if (viewRef.current === 'list' || isPodcastSectionRef.current) {
+      await Promise.all([reloadOverview(), reloadArticlesRef.current()]);
+    } else {
+      setLoadedArticleScope(null);
+      await reloadOverview();
+    }
+  }, [reloadOverview]);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    let lastNewArticles = 0;
+    let lastIncrementalAt = 0;
+
+    void listen<FeedRefreshProgress>('feed-refresh-progress', (event) => {
+      if (!active) return;
+      const progress = event.payload;
+      if (progress.finished) {
+        lastNewArticles = 0;
+        setRefreshProgress(null);
+        articleDetailCacheRef.current.clear();
+        void syncVisibleData();
+        return;
+      }
+
+      setRefreshProgress(progress);
+      const nowMs = Date.now();
+      if (
+        progress.newArticles > lastNewArticles &&
+        nowMs - lastIncrementalAt >= 1200
+      ) {
+        lastNewArticles = progress.newArticles;
+        lastIncrementalAt = nowMs;
+        setHomeRevision((current) => current + 1);
+        void reloadOverview();
+      }
+    })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, [reloadOverview, syncVisibleData]);
 
   useEffect(() => {
     if (
@@ -438,9 +618,10 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     )
       return;
     handledExternalRevision.current = externalRevision;
-    void Promise.all([reloadOverview(), reloadArticles()]);
-  }, [externalRevision, reloadOverview, reloadArticles]);
+    void syncVisibleData();
+  }, [externalRevision, syncVisibleData]);
 
+  // 仅在首次挂载时预置订阅源并加载概览；列表视图按需惰性加载，避免在「今日简报」下多余查库。
   useEffect(() => {
     let active = true;
     const initialize = async () => {
@@ -454,11 +635,11 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
       }
 
       if (!active) return;
-      await Promise.all([reloadOverview(), reloadArticles()]);
+      await reloadOverview();
 
       if (refreshPromise) {
         void refreshPromise.then(async () => {
-          if (active) await Promise.all([reloadOverview(), reloadArticles()]);
+          if (active) await syncVisibleData();
         });
       }
     };
@@ -467,7 +648,14 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     return () => {
       active = false;
     };
-  }, [reloadOverview, reloadArticles]);
+  }, [reloadOverview, syncVisibleData]);
+
+  // 惰性加载文章列表：仅当处于列表阅读或播客视图时拉取列表与首篇正文。
+  useEffect(() => {
+    if (view === 'list' || isPodcastSection) {
+      void reloadArticles();
+    }
+  }, [view, isPodcastSection, reloadArticles]);
 
   // ---------------------------------------------------------------------------
   // Article Actions
@@ -533,6 +721,18 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     const request = focusArticleRequest;
     if (!request || handledFocusRequestRef.current === request.id) return;
     handledFocusRequestRef.current = request.id;
+    const targetSection: FeedSection = request.article.audioUrl?.trim()
+      ? 'podcasts'
+      : 'articles';
+    sectionSnapshotsRef.current[targetSection] = {
+      ...sectionSnapshotsRef.current[targetSection],
+      view: 'list',
+      selectedArticle: request.article,
+      isGalaxyOpen: false,
+    };
+    if (section !== targetSection) {
+      setFeedSection(targetSection);
+    }
     setIsGalaxyOpen(false);
     directArticleId.current = request.article.id;
     setView('list');
@@ -543,6 +743,8 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     onFocusArticleRequestHandled?.(request.id);
   }, [
     focusArticleRequest,
+    section,
+    setFeedSection,
     onFocusArticleRequestHandled,
     hydrateSelectedArticle,
   ]);
@@ -647,18 +849,34 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   // ---------------------------------------------------------------------------
   const handleAddChannel = useCallback(
     async (url: string, category?: string, customTitle?: string) => {
-      await feedApi.addChannel(url, category, customTitle);
-      await Promise.all([reloadOverview(), reloadArticles()]);
+      const added = await feedApi.addChannel(url, category, customTitle);
+      if (section === 'podcasts' && added?.id) {
+        setPodcastChannelHints((prev) => {
+          const next = new Set(prev);
+          next.add(added.id);
+          writeStoredIdSet(PODCAST_CHANNEL_HINTS_KEY, next);
+          return next;
+        });
+      }
+      await syncVisibleData();
     },
-    [reloadOverview, reloadArticles],
+    [section, syncVisibleData],
   );
 
   const handleCreateCategory = useCallback(
     async (name: string) => {
       await feedApi.createCategory(name);
+      if (section === 'podcasts' && name.trim()) {
+        setPodcastCategoryHints((prev) => {
+          const next = new Set(prev);
+          next.add(name.trim().toLowerCase());
+          writeStoredIdSet(PODCAST_CATEGORY_HINTS_KEY, next);
+          return next;
+        });
+      }
       await reloadOverview();
     },
-    [reloadOverview],
+    [section, reloadOverview],
   );
 
   const handleDeleteChannel = useCallback(
@@ -668,12 +886,12 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
         if (selectedChannelId === channelId) {
           setSelectedChannelId(null);
         }
-        await Promise.all([reloadOverview(), reloadArticles()]);
+        await syncVisibleData();
       } catch (e) {
         console.error('退订失败：', e);
       }
     },
-    [selectedChannelId, reloadOverview, reloadArticles],
+    [selectedChannelId, syncVisibleData],
   );
 
   const handleRestoreDefaultFeeds = useCallback(async () => {
@@ -693,18 +911,24 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
       }
 
       // 步骤 3：立即更新界面
-      await Promise.all([reloadOverview(), reloadArticles()]);
+      await syncVisibleData();
 
       // 步骤 4：后台触发内容同步
       void feedApi.refreshAllChannels().then(async () => {
-        await Promise.all([reloadOverview(), reloadArticles()]);
+        await syncVisibleData();
       });
     } catch (err) {
       console.error('恢复推荐订阅源失败：', err);
     } finally {
       setLoadingArticles(false);
     }
-  }, [reloadOverview, reloadArticles]);
+  }, [syncVisibleData]);
+
+  const handleCancelRefresh = useCallback(() => {
+    void feedApi.cancelRefresh().catch((err) => {
+      console.error('停止刷新失败：', err);
+    });
+  }, []);
 
   const handleRefreshAll = useCallback(async () => {
     if (isRefreshing) return;
@@ -716,18 +940,18 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
       }
       await feedApi.refreshAllChannels();
       articleDetailCacheRef.current.clear();
-      await Promise.all([reloadOverview(), reloadArticles()]);
+      await syncVisibleData();
     } catch (e) {
       console.error('刷新订阅源失败：', e);
     } finally {
       setIsRefreshing(false);
+      setRefreshProgress(null);
     }
   }, [
     isRefreshing,
     overview?.channels?.length,
     handleRestoreDefaultFeeds,
-    reloadOverview,
-    reloadArticles,
+    syncVisibleData,
   ]);
 
   const handleLoadFullArticle = useCallback(
@@ -834,9 +1058,9 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   const handleUpdateChannel = useCallback(
     async (channelId: string, title: string, category?: string) => {
       await feedApi.updateChannel(channelId, title, category);
-      await Promise.all([reloadOverview(), reloadArticles()]);
+      await syncVisibleData();
     },
-    [reloadOverview, reloadArticles],
+    [syncVisibleData],
   );
 
   const handleSetChannelOptions = useCallback(
@@ -849,17 +1073,17 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
       },
     ) => {
       await feedApi.setChannelOptions(channelId, options);
-      await Promise.all([reloadOverview(), reloadArticles()]);
+      await syncVisibleData();
     },
-    [reloadOverview, reloadArticles],
+    [syncVisibleData],
   );
 
   const handleMarkChannelRead = useCallback(
     async (channelId: string) => {
       await feedApi.markAllRead(channelId, undefined);
-      await Promise.all([reloadOverview(), reloadArticles()]);
+      await syncVisibleData();
     },
-    [reloadOverview, reloadArticles],
+    [syncVisibleData],
   );
 
   const handleDeleteCategory = useCallback(
@@ -868,18 +1092,29 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
       if (selectedCategory === category) {
         setSelectedCategory(null);
       }
-      await Promise.all([reloadOverview(), reloadArticles()]);
+      await syncVisibleData();
     },
-    [selectedCategory, reloadOverview, reloadArticles],
+    [selectedCategory, syncVisibleData],
   );
 
   const handleRenameCategory = useCallback(
     async (category: string, name: string) => {
       await feedApi.renameCategory(category, name);
       if (selectedCategory === category) setSelectedCategory(name);
-      await reloadOverview();
+      const oldKey = category.toLowerCase();
+      const newKey = name.trim().toLowerCase();
+      if (newKey && podcastCategoryHints.has(oldKey)) {
+        setPodcastCategoryHints((prev) => {
+          const next = new Set(prev);
+          next.delete(oldKey);
+          next.add(newKey);
+          writeStoredIdSet(PODCAST_CATEGORY_HINTS_KEY, next);
+          return next;
+        });
+      }
+      await syncVisibleData();
     },
-    [reloadOverview, selectedCategory],
+    [syncVisibleData, selectedCategory, podcastCategoryHints],
   );
 
   const handleChangeRefreshInterval = useCallback((minutes: number) => {
@@ -902,10 +1137,10 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
         console.warn('刷新单个订阅源失败：', e);
       } finally {
         setRefreshingChannelId(null);
-        await Promise.all([reloadOverview(), reloadArticles()]);
+        await syncVisibleData();
       }
     },
-    [refreshingChannelId, reloadOverview, reloadArticles],
+    [refreshingChannelId, syncVisibleData],
   );
 
   const handleOpenExportOpml = useCallback(async () => {
@@ -929,13 +1164,13 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
         .then((newCount) => {
           if (newCount > 0) {
             articleDetailCacheRef.current.clear();
-            void Promise.all([reloadOverview(), reloadArticles()]);
+            void syncVisibleData();
           }
         })
         .catch(() => undefined);
     }, ms);
     return () => window.clearInterval(timer);
-  }, [refreshIntervalMin, reloadOverview, reloadArticles]);
+  }, [refreshIntervalMin, syncVisibleData]);
 
   // ---------------------------------------------------------------------------
   // Keyboard Shortcuts (J/K navigation, S star, M read, F full article)
@@ -1135,43 +1370,45 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
 
   return (
     <div className="feed-workspace-frame">
-      <nav className="feed-view-nav" aria-label="RSS 视图">
-        <button
-          type="button"
-          aria-pressed={view === 'home' && !isGalaxyOpen}
-          onClick={() => {
-            setView('home');
-            setIsGalaxyOpen(false);
-            setFocusReading(false);
-          }}
-        >
-          今日简报
-        </button>
-        <button
-          type="button"
-          aria-pressed={view === 'list' && !isGalaxyOpen}
-          onClick={() => {
-            setView('list');
-            setIsGalaxyOpen(false);
-          }}
-        >
-          列表阅读
-        </button>
-        <button
-          type="button"
-          aria-pressed={isGalaxyOpen}
-          onClick={() => setIsGalaxyOpen((current) => !current)}
-        >
-          星系图谱
-        </button>
-        <button
-          type="button"
-          className="feed-view-help"
-          onClick={() => setShowShortcuts(true)}
-        >
-          快捷键
-        </button>
-      </nav>
+      {!isPodcastSection && (
+        <nav className="feed-view-nav" aria-label="RSS 视图">
+          <button
+            type="button"
+            aria-pressed={view === 'home' && !isGalaxyOpen}
+            onClick={() => {
+              setView('home');
+              setIsGalaxyOpen(false);
+              setFocusReading(false);
+            }}
+          >
+            今日简报
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === 'list' && !isGalaxyOpen}
+            onClick={() => {
+              setView('list');
+              setIsGalaxyOpen(false);
+            }}
+          >
+            列表阅读
+          </button>
+          <button
+            type="button"
+            aria-pressed={isGalaxyOpen}
+            onClick={() => setIsGalaxyOpen((current) => !current)}
+          >
+            星系图谱
+          </button>
+          <button
+            type="button"
+            className="feed-view-help"
+            onClick={() => setShowShortcuts(true)}
+          >
+            快捷键
+          </button>
+        </nav>
+      )}
       <div
         className="feed-workspace"
         data-view={view}
@@ -1179,6 +1416,9 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
         data-focus={focusReading && view === 'list' && Boolean(selectedArticle)}
       >
         <FeedSidebar
+          section={section}
+          podcastChannelHints={podcastChannelHints}
+          podcastCategoryHints={podcastCategoryHints}
           overview={overview}
           active={active && !isGalaxyOpen}
           listActive={view === 'list' && !isGalaxyOpen}
@@ -1240,6 +1480,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           onOpenExportOpml={handleOpenExportOpml}
           onOpenStorage={() => setIsStorageOpen(true)}
           onRefreshAll={handleRefreshAll}
+          onCancelRefresh={handleCancelRefresh}
           onRefreshChannel={(chId) => void handleRefreshSingleChannel(chId)}
           onUpdateChannel={handleUpdateChannel}
           onSetChannelOptions={handleSetChannelOptions}
@@ -1251,20 +1492,34 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           onRestoreDefaultFeeds={handleRestoreDefaultFeeds}
           isRestoring={loadingArticles}
           isRefreshing={isRefreshing}
+          refreshProgress={refreshProgress}
           refreshingChannelId={refreshingChannelId}
         />
 
-        {view === 'home' && (
+        {view === 'home' && !isPodcastSection && (
           <FeedHomeView
             overview={overview}
+            homeRevision={homeRevision}
             onRefresh={handleRefreshAll}
+            onCancelRefresh={handleCancelRefresh}
             refreshing={isRefreshing}
+            refreshProgress={refreshProgress}
             range={homeRange}
             rules={homeRules}
             onChangeRange={setHomeRange}
             onChangeRules={setHomeRules}
             onOpenArticle={(article) => {
-              setView('list');
+              if (article.audioUrl?.trim()) {
+                setFeedSection('podcasts');
+                sectionSnapshotsRef.current.podcasts = {
+                  ...sectionSnapshotsRef.current.podcasts,
+                  view: 'list',
+                  selectedArticle: article,
+                  isGalaxyOpen: false,
+                };
+              } else {
+                setView('list');
+              }
               void handleSelectArticle(article, true);
             }}
             onOpenChannel={(id) => {
@@ -1278,19 +1533,24 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           />
         )}
         <FeedArticleList
+          section={section}
           articles={articlesInScope ? articles : []}
-          sources={overview?.channels}
+          sources={sectionOverview.channels}
           scopeKey={articleScopeKey}
           markReadScope={
             selectedChannelId
               ? '「' +
-                (overview?.channels.find(
+                (sectionOverview.channels.find(
                   (channel) => channel.id === selectedChannelId,
-                )?.title || '当前订阅源') +
-                '」中的文章'
+                )?.title || (isPodcastSection ? '当前播客源' : '当前订阅源')) +
+                (isPodcastSection ? '」中的节目' : '」中的文章')
               : selectedCategory
-                ? '「' + selectedCategory + '」中的文章'
-                : '订阅库中的文章'
+                ? '「' +
+                  selectedCategory +
+                  (isPodcastSection ? '」中的节目' : '」中的文章')
+                : isPodcastSection
+                  ? '播客库中的节目'
+                  : '订阅库中的文章'
           }
           selectedArticleId={selectedArticle?.id ?? null}
           filterMode={filterMode}
@@ -1371,7 +1631,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
             isRestoring={loadingArticles}
           />
 
-          {playingArticle && view === 'list' && (
+          {playingArticle && view === 'list' && isPodcastSection && (
             <FeedAudioPlayerBar
               key={playingArticle.id}
               active={active && !isGalaxyOpen}
@@ -1383,7 +1643,8 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
 
         <FeedAddDialog
           isOpen={isAddOpen}
-          categories={overview?.categories.map((c) => c.name) ?? []}
+          section={section}
+          categories={sectionOverview.categories.map((c) => c.name)}
           onClose={() => setIsAddOpen(false)}
           onAdd={handleAddChannel}
         />
@@ -1394,7 +1655,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           onChangeRefreshInterval={handleChangeRefreshInterval}
           onDataChanged={async () => {
             articleDetailCacheRef.current.clear();
-            await Promise.all([reloadOverview(), reloadArticles()]);
+            await syncVisibleData();
           }}
           onClose={() => setIsStorageOpen(false)}
         />
@@ -1412,7 +1673,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           }
           onClose={() => setIsOpmlOpen(false)}
           onFeedAdded={async () => {
-            await Promise.all([reloadOverview(), reloadArticles()]);
+            await syncVisibleData();
           }}
         />
 
@@ -1422,11 +1683,11 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           onCreate={handleCreateCategory}
         />
 
-        {isGalaxyOpen && (
+        {isGalaxyOpen && !isPodcastSection && (
           <WorkspaceVisual id="feed">
             <FeedGalaxyGraphView
-              categories={overview?.categories ?? []}
-              channels={overview?.channels ?? []}
+              categories={sectionOverview.categories}
+              channels={sectionOverview.channels}
               loadChannelArticles={loadGalaxyChannelArticles}
               onPlayAudio={(article) => {
                 setView('list');
@@ -1493,7 +1754,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           </dialog>
         )}
       </div>
-      {playingArticle && view === 'home' && (
+      {playingArticle && view === 'home' && isPodcastSection && (
         <div className="feed-home-listener">
           <FeedAudioPlayerBar
             key={playingArticle.id}

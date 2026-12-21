@@ -51,6 +51,11 @@
   transition: grid-template-columns 0.18s cubic-bezier(0.2, 0, 0, 1);
 }
 
+/* The book keeps its column geometry during sidebar motion. */
+.knowledge-workspace:has([data-book-active]) {
+  transition: none;
+}
+
 .knowledge-workspace.is-resizing {
   cursor: col-resize;
   user-select: none;

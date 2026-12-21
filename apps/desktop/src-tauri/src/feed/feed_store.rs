@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -269,6 +269,8 @@ pub struct FeedChannelWithStats {
     pub unread_count: usize,
     pub total_count: usize,
     pub audio_count: usize,
+    #[serde(default)]
+    pub audio_unread_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -369,6 +371,8 @@ pub struct CategoryStats {
     pub unread_count: usize,
     pub channel_count: usize,
     pub audio_count: usize,
+    #[serde(default)]
+    pub audio_unread_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -378,6 +382,10 @@ pub struct FeedOverview {
     pub total_articles: usize,
     pub total_starred: usize,
     pub total_audios: usize,
+    #[serde(default)]
+    pub total_audio_unread: usize,
+    #[serde(default)]
+    pub total_audio_starred: usize,
     pub channels: Vec<FeedChannelWithStats>,
     pub categories: Vec<CategoryStats>,
 }
@@ -518,6 +526,12 @@ fn migrate_to_v2(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+const COVER_INDEX_SQL: &str = "
+CREATE INDEX IF NOT EXISTS idx_feed_articles_cover_pub
+    ON feed_articles(published_at DESC)
+    WHERE hidden = 0 AND image_url IS NOT NULL AND image_url != '';
+";
+
 pub fn init_schema_in_memory(conn: &Connection) -> Result<(), String> {
     conn.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(|e| format!("启用内存库外键约束失败：{e}"))?;
@@ -529,6 +543,8 @@ pub fn init_schema_in_memory(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("创建音频索引失败：{e}"))?;
     migrate_to_v2(conn)?;
+    conn.execute_batch(COVER_INDEX_SQL)
+        .map_err(|e| format!("创建封面文章局部索引失败：{e}"))?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)
         .map_err(|e| format!("写入内存库版本号失败：{e}"))?;
     Ok(())
@@ -611,6 +627,9 @@ pub fn open(path: &std::path::Path) -> Result<Connection, String> {
         }
     }
 
+    conn.execute_batch(COVER_INDEX_SQL)
+        .map_err(|e| format!("创建封面文章局部索引失败：{e}"))?;
+
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
@@ -623,6 +642,111 @@ pub fn open(path: &std::path::Path) -> Result<Connection, String> {
     }
 
     Ok(conn)
+}
+
+pub fn open_readonly(path: &std::path::Path) -> Result<Connection, String> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("无法打开只读订阅数据库：{e}"))?;
+    conn.execute_batch(
+        "PRAGMA busy_timeout = 3000;
+         PRAGMA query_only = ON;",
+    )
+    .map_err(|e| format!("配置只读订阅数据库连接失败：{e}"))?;
+    Ok(conn)
+}
+
+#[derive(Debug, Clone)]
+pub struct ChannelRefreshMeta {
+    pub pinned: bool,
+    pub cover_count: i64,
+    pub audio_count: i64,
+    pub total_count: i64,
+    pub sync_status: String,
+    pub last_sync_at: i64,
+}
+
+impl ChannelRefreshMeta {
+    pub fn is_podcast_channel(&self) -> bool {
+        self.audio_count > 0 && self.audio_count * 2 >= self.total_count
+    }
+
+    /// 优先级排序：置顶源(0) → 图文文章源(1) → 未抓取新源(2) → 其余文章源(3) → 播客/音频源(4)
+    /// 同优先级内健康源先于近期出错源，避免慢源/失败源拖慢首批封面刷新。
+    pub fn priority_key(&self) -> (u8, u8, i64) {
+        let is_podcast = self.is_podcast_channel();
+        let tier = if self.pinned {
+            0
+        } else if !is_podcast && self.cover_count > 0 {
+            1
+        } else if !is_podcast && self.total_count == 0 {
+            2
+        } else if !is_podcast {
+            3
+        } else {
+            4
+        };
+        let health = if self.sync_status == "error" { 1 } else { 0 };
+        let tiebreak = if tier == 1 {
+            -self.cover_count
+        } else {
+            self.last_sync_at
+        };
+        (tier, health, tiebreak)
+    }
+}
+
+pub fn list_refresh_priorities(
+    conn: &Connection,
+) -> Result<HashMap<String, ChannelRefreshMeta>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT c.id,
+                    c.pinned,
+                    c.sync_status,
+                    c.last_sync_at,
+                    COALESCE(s.cover_count, 0),
+                    COALESCE(s.audio_count, 0),
+                    COALESCE(s.total_count, 0)
+             FROM feed_channels c
+             LEFT JOIN (
+                 SELECT channel_id,
+                        COUNT(*) FILTER (WHERE image_url IS NOT NULL AND image_url != '') AS cover_count,
+                        COUNT(*) FILTER (WHERE audio_url IS NOT NULL AND audio_url != '') AS audio_count,
+                        COUNT(*) AS total_count
+                 FROM feed_articles
+                 WHERE hidden = 0
+                 GROUP BY channel_id
+             ) s ON s.channel_id = c.id",
+        )
+        .map_err(|e| format!("查询订阅源刷新优先级失败：{e}"))?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            let id: String = row.get(0)?;
+            let pinned_int: i64 = row.get(1)?;
+            Ok((
+                id,
+                ChannelRefreshMeta {
+                    pinned: pinned_int != 0,
+                    sync_status: row.get(2)?,
+                    last_sync_at: row.get(3)?,
+                    cover_count: row.get(4)?,
+                    audio_count: row.get(5)?,
+                    total_count: row.get(6)?,
+                },
+            ))
+        })
+        .map_err(|e| format!("读取订阅源刷新优先级失败：{e}"))?;
+
+    let mut map = HashMap::new();
+    for row in rows {
+        let (id, meta) = row.map_err(|e| format!("解析订阅源刷新优先级失败：{e}"))?;
+        map.insert(id, meta);
+    }
+    Ok(map)
 }
 
 const CATEGORY_COLORS: &[&str] = &[
@@ -2041,8 +2165,14 @@ pub fn list_articles(
         param_values.push(Box::new(if is_starred { 1 } else { 0 }));
     }
 
-    if let Some(true) = filter.has_audio {
-        sql.push_str(" AND a.audio_url IS NOT NULL AND trim(a.audio_url) != ''");
+    match filter.has_audio {
+        Some(true) => {
+            sql.push_str(" AND a.audio_url IS NOT NULL AND trim(a.audio_url) != ''");
+        }
+        Some(false) => {
+            sql.push_str(" AND (a.audio_url IS NULL OR trim(a.audio_url) = '')");
+        }
+        None => {}
     }
 
     if filter.dedupe == Some(true) {
@@ -2180,29 +2310,48 @@ pub fn mark_all_read(
 }
 
 pub fn get_feed_overview(conn: &Connection) -> Result<FeedOverview, String> {
-    // 1. 单次聚合全局统计，彻底消除 4 次独立全表扫描。
-    let (total_articles, total_unread, total_starred, total_audios): (usize, usize, usize, usize) =
-        conn.query_row(
+    // 1. 单次聚合全局统计，同时分离文档与播客音频计数。
+    let (
+        total_articles,
+        total_unread,
+        total_starred,
+        total_audios,
+        total_audio_unread,
+        total_audio_starred,
+    ): (usize, usize, usize, usize, usize, usize) = conn
+        .query_row(
             "SELECT COUNT(*),
                     COALESCE(SUM(CASE WHEN read_status = 'unread' THEN 1 ELSE 0 END), 0),
                     COALESCE(SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN audio_url IS NOT NULL AND trim(audio_url) != '' THEN 1 ELSE 0 END), 0)
+                    COALESCE(SUM(CASE WHEN audio_url IS NOT NULL AND trim(audio_url) != '' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN audio_url IS NOT NULL AND trim(audio_url) != '' AND read_status = 'unread' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN audio_url IS NOT NULL AND trim(audio_url) != '' AND starred = 1 THEN 1 ELSE 0 END), 0)
              FROM feed_articles
              WHERE hidden = 0",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
-        .unwrap_or((0, 0, 0, 0));
+        .unwrap_or((0, 0, 0, 0, 0, 0));
 
     // 2. 单次 GROUP BY 聚合所有频道计数，消除 N+1 SQL 查询。
-    let mut channel_stats_map: HashMap<String, (usize, usize, usize)> = HashMap::new();
+    let mut channel_stats_map: HashMap<String, (usize, usize, usize, usize)> = HashMap::new();
     {
         let mut stats_stmt = conn
             .prepare_cached(
                 "SELECT channel_id,
                         COUNT(*),
                         COALESCE(SUM(CASE WHEN read_status = 'unread' THEN 1 ELSE 0 END), 0),
-                        COALESCE(SUM(CASE WHEN audio_url IS NOT NULL AND trim(audio_url) != '' THEN 1 ELSE 0 END), 0)
+                        COALESCE(SUM(CASE WHEN audio_url IS NOT NULL AND trim(audio_url) != '' THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN audio_url IS NOT NULL AND trim(audio_url) != '' AND read_status = 'unread' THEN 1 ELSE 0 END), 0)
                  FROM feed_articles
                  WHERE hidden = 0
                  GROUP BY channel_id",
@@ -2215,35 +2364,38 @@ pub fn get_feed_overview(conn: &Connection) -> Result<FeedOverview, String> {
                     r.get::<_, usize>(1)?,
                     r.get::<_, usize>(2)?,
                     r.get::<_, usize>(3)?,
+                    r.get::<_, usize>(4)?,
                 ))
             })
             .map_err(|e| format!("遍历订阅源文章计数失败：{e}"))?;
         for row in rows {
-            let (ch_id, total, unread, audio) =
+            let (ch_id, total, unread, audio, audio_unread) =
                 row.map_err(|e| format!("解析订阅源计数失败：{e}"))?;
-            channel_stats_map.insert(ch_id, (total, unread, audio));
+            channel_stats_map.insert(ch_id, (total, unread, audio, audio_unread));
         }
     }
 
     let channels_raw = list_channels(conn)?;
     let mut channels = Vec::with_capacity(channels_raw.len());
-    let mut cat_agg: HashMap<String, (usize, usize, usize)> = HashMap::new();
+    let mut cat_agg: HashMap<String, (usize, usize, usize, usize)> = HashMap::new();
 
     for ch in channels_raw {
-        let (total, unread, audio) = channel_stats_map
+        let (total, unread, audio, audio_unread) = channel_stats_map
             .get(&ch.id)
             .copied()
-            .unwrap_or((0, 0, 0));
+            .unwrap_or((0, 0, 0, 0));
         let cat_key = ch.category.to_lowercase();
-        let entry = cat_agg.entry(cat_key).or_insert((0, 0, 0));
+        let entry = cat_agg.entry(cat_key).or_insert((0, 0, 0, 0));
         entry.0 += 1;
         entry.1 += unread;
         entry.2 += audio;
+        entry.3 += audio_unread;
         channels.push(FeedChannelWithStats {
             channel: ch,
             unread_count: unread,
             total_count: total,
             audio_count: audio,
+            audio_unread_count: audio_unread,
         });
     }
 
@@ -2263,16 +2415,17 @@ pub fn get_feed_overview(conn: &Connection) -> Result<FeedOverview, String> {
     let mut categories = Vec::new();
     for c in cat_iter {
         let (name, color) = c.map_err(|e| format!("解析分类行失败：{e}"))?;
-        let (channel_count, unread_count, audio_count) = cat_agg
+        let (channel_count, unread_count, audio_count, audio_unread_count) = cat_agg
             .get(&name.to_lowercase())
             .copied()
-            .unwrap_or((0, 0, 0));
+            .unwrap_or((0, 0, 0, 0));
         categories.push(CategoryStats {
             name,
             color,
             unread_count,
             channel_count,
             audio_count,
+            audio_unread_count,
         });
     }
 
@@ -2281,6 +2434,8 @@ pub fn get_feed_overview(conn: &Connection) -> Result<FeedOverview, String> {
         total_articles,
         total_starred,
         total_audios,
+        total_audio_unread,
+        total_audio_starred,
         channels,
         categories,
     })
@@ -2437,8 +2592,34 @@ mod tests {
         assert_eq!(overview.total_articles, 2);
         assert_eq!(overview.total_unread, 2);
         assert_eq!(overview.total_audios, 1);
+        assert_eq!(overview.total_audio_unread, 1);
+        assert_eq!(overview.total_audio_starred, 0);
+        assert_eq!(overview.channels[0].audio_unread_count, 1);
         assert_eq!(overview.categories.len(), 1);
         assert_eq!(overview.categories[0].name, "Tech");
+        assert_eq!(overview.categories[0].audio_unread_count, 1);
+
+        let docs_only = list_articles(
+            &conn,
+            &ArticleFilter {
+                has_audio: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(docs_only.len(), 1);
+        assert_eq!(docs_only[0].guid, "guid-1");
+
+        let audio_only = list_articles(
+            &conn,
+            &ArticleFilter {
+                has_audio: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(audio_only.len(), 1);
+        assert_eq!(audio_only[0].guid, "guid-2");
 
         // Lightweight list omits content when include_content = false
         let light_list = list_articles(

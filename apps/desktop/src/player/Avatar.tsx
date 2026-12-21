@@ -8,7 +8,11 @@ function usablePicture(url: string | null | undefined): string | null {
   if (!url) return null;
   try {
     const parsed = new URL(url);
-    return parsed.protocol === 'https:' && PICTURE_HOSTS.has(parsed.hostname)
+    const host = parsed.hostname.toLowerCase();
+    return parsed.protocol === 'https:' &&
+      (PICTURE_HOSTS.has(host) ||
+        host === 'hdslb.com' ||
+        host.endsWith('.hdslb.com'))
       ? url
       : null;
   } catch {

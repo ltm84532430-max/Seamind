@@ -1,9 +1,14 @@
 import {
   DEFAULT_DOC_READING_PREFS,
+  DOC_FONT_PRESETS,
   MAX_BOOK_FONT_SIZE,
   MIN_BOOK_FONT_SIZE,
   type DocReadingPrefs,
 } from './markdown-book-pagination';
+
+const SELECTABLE_FONT_PRESETS = DOC_FONT_PRESETS.filter(
+  (preset) => preset.id !== 'theme',
+);
 
 function ReadingChoices<Value extends string>({
   label,
@@ -44,6 +49,7 @@ export function MarkdownReadingSettings({
   onChange(patch: Partial<DocReadingPrefs>): void;
 }) {
   const paginated = settings.flow === 'paginated';
+  const themeFontPreset = DOC_FONT_PRESETS[0];
   return (
     <div className="workbench-reading-settings">
       <ReadingChoices
@@ -68,7 +74,10 @@ export function MarkdownReadingSettings({
       )}
       <div className="workbench-reading-row">
         <span className="workbench-reading-label">字号</span>
-        <div className="workbench-reading-stepper">
+        <div
+          className="workbench-reading-stepper"
+          title={`字号范围 ${MIN_BOOK_FONT_SIZE}px – ${MAX_BOOK_FONT_SIZE}px`}
+        >
           <button
             type="button"
             aria-label="减小阅读字号"
@@ -86,6 +95,39 @@ export function MarkdownReadingSettings({
           >
             +
           </button>
+        </div>
+      </div>
+      <div className="workbench-reading-font-block">
+        <div className="workbench-reading-row">
+          <span className="workbench-reading-label">字体</span>
+          <button
+            type="button"
+            className={`workbench-reading-font-reset${settings.fontFamily === 'theme' ? ' is-active' : ''}`}
+            aria-pressed={settings.fontFamily === 'theme'}
+            title={themeFontPreset.title}
+            onClick={() => onChange({ fontFamily: 'theme' })}
+          >
+            {themeFontPreset.label}
+          </button>
+        </div>
+        <div
+          className="workbench-reading-font-grid"
+          role="group"
+          aria-label="阅读字体"
+        >
+          {SELECTABLE_FONT_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              className={settings.fontFamily === preset.id ? 'is-active' : ''}
+              aria-pressed={settings.fontFamily === preset.id}
+              title={preset.title}
+              style={preset.stack ? { fontFamily: preset.stack } : undefined}
+              onClick={() => onChange({ fontFamily: preset.id })}
+            >
+              {preset.label}
+            </button>
+          ))}
         </div>
       </div>
       <ReadingChoices

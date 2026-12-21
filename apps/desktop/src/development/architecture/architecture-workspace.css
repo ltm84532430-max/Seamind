@@ -466,7 +466,8 @@
   min-height: 0;
   flex: 1;
   overflow: auto;
-  padding: 10px;
+  padding: 9px 11px;
+  font-size: 11.5px;
 }
 .architecture-inspector-heading,
 .architecture-pane-label {
@@ -477,24 +478,24 @@
 }
 .architecture-pane-label {
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 620;
+  font-size: 10.5px;
+  font-weight: 600;
 }
 .architecture-inspector h3 {
-  margin-block: 6px 3px;
+  margin-block: 4px 2px;
   overflow-wrap: anywhere;
 }
 .architecture-inspector .dev-muted {
-  margin-block: 4px;
+  margin-block: 3px;
 }
 .architecture-inspector .dev-code {
   max-height: 310px;
-  margin-top: 5px;
+  margin-top: 4px;
 }
 .architecture-source,
 .architecture-relations {
-  margin-top: 9px;
-  padding-top: 7px;
+  margin-top: 7px;
+  padding-top: 6px;
   border-top: 1px solid var(--line);
 }
 .architecture-relations {
@@ -504,14 +505,16 @@
 .architecture-relation {
   display: flex;
   min-width: 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
 }
 .architecture-relation button {
   min-width: 0;
+  min-height: 26px;
+  padding: 4px 5px;
   flex: 1;
   overflow: hidden;
   border: 0;
-  border-radius: 0;
+  border-radius: 4px;
   text-align: start;
 }
 .architecture-relation button :is(strong, small) {
@@ -557,8 +560,8 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 6px;
+  padding: 4px 10px;
   border-bottom: 1px solid var(--line);
   font-size: 11px;
   flex: none;
@@ -567,9 +570,9 @@
 .arch-health-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 7px;
+  padding: 1px 6px;
   border: 1px solid var(--line);
-  border-radius: 2px;
+  border-radius: 4px;
   font-size: 10.5px;
   font-weight: 600;
   background: transparent;
@@ -613,9 +616,10 @@
 }
 
 .arch-health-btn {
-  padding: 3px 8px;
+  min-height: 24px;
+  padding: 2px 7px;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: 5px;
   background: transparent;
   color: inherit;
   font-size: 11px;

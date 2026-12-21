@@ -23,7 +23,14 @@ export interface FeedHomeRequest extends FeedHomeRules {
   month: number;
   boundaries: number[];
   window: FeedHomeWindow;
+  requireCover?: boolean;
 }
+
+export const MIN_FEED_HOME_COLUMNS = 2;
+export const MAX_FEED_HOME_COLUMNS = 8;
+export const DEFAULT_FEED_HOME_COLUMNS = 4;
+
+export type FeedHomeDensity = 'normal' | 'compact' | 'dense';
 
 export interface FeedHomeItem {
   article: FeedArticle;
@@ -40,6 +47,49 @@ export interface FeedHomeSnapshot {
 }
 
 const rulesKey = 'seamind:feed-home-rules';
+const columnsKey = 'seamind:feed-home-columns';
+
+export function clampFeedHomeColumns(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_FEED_HOME_COLUMNS;
+  return Math.max(
+    MIN_FEED_HOME_COLUMNS,
+    Math.min(MAX_FEED_HOME_COLUMNS, Math.round(value)),
+  );
+}
+
+export function readFeedHomeColumns(): number {
+  try {
+    const raw = Number(localStorage.getItem(columnsKey));
+    if (Number.isFinite(raw) && raw > 0) return clampFeedHomeColumns(raw);
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_FEED_HOME_COLUMNS;
+}
+
+export function saveFeedHomeColumns(columns: number): void {
+  try {
+    localStorage.setItem(columnsKey, String(clampFeedHomeColumns(columns)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function feedHomeDensityForColumns(columns: number): FeedHomeDensity {
+  if (columns >= 7) return 'dense';
+  if (columns >= 5) return 'compact';
+  return 'normal';
+}
+
+export function filterCoverItems(
+  items: readonly FeedHomeItem[],
+  brokenIds?: ReadonlySet<string>,
+): FeedHomeItem[] {
+  return items.filter(
+    ({ article }) =>
+      hasFeedCover(article.imageUrl) && !brokenIds?.has(article.id),
+  );
+}
 
 export function readFeedHomeRules(): FeedHomeRules {
   try {

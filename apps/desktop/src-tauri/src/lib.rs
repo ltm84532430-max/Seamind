@@ -76,6 +76,8 @@ mod plantuml;
 #[path = "mindmap/xmind.rs"]
 mod xmind;
 
+#[path = "player/bilibili.rs"]
+mod bilibili;
 #[path = "player/player.rs"]
 mod player;
 #[path = "player/player_store.rs"]
@@ -356,6 +358,21 @@ pub fn run() {
             youtube_eval::youtube_eval_script,
             youtube_eval::youtube_player_cache_get,
             youtube_eval::youtube_player_cache_set,
+            bilibili::bilibili_auth_status,
+            bilibili::bilibili_auth_qr_generate,
+            bilibili::bilibili_auth_qr_poll,
+            bilibili::bilibili_auth_logout,
+            bilibili::bilibili_resolve_url,
+            bilibili::bilibili_video_info,
+            bilibili::bilibili_resolve_playback,
+            bilibili::bilibili_subtitles_list,
+            bilibili::bilibili_subtitle_fetch,
+            bilibili::bilibili_channel_videos,
+            bilibili::bilibili_collection_videos,
+            bilibili::bilibili_followings,
+            bilibili::bilibili_comments,
+            bilibili::bilibili_comment_replies,
+            bilibili::bilibili_search_videos,
             player::player_overview,
             player::player_settings_save,
             player::player_subscribe,
@@ -507,6 +524,7 @@ pub fn run() {
             feed::feed_create_category,
             feed::feed_seed_default_sources,
             feed::feed_refresh_channels,
+            feed::feed_cancel_refresh,
             feed::feed_add_channel,
             feed::feed_update_channel,
             feed::feed_delete_channel,

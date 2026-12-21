@@ -11,6 +11,7 @@ import React, {
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { feedApi } from './feed-api';
 import {
+  formatCaptionLine,
   useGlobalMedia,
   type MediaProgressSnapshot,
 } from '../media/global-media-store';
@@ -23,6 +24,7 @@ import {
 } from './feed-asr-api';
 import type { FeedArticle } from './types';
 import {
+  activeCaptionIndex,
   readEpisodeHistory,
   recordEpisode,
   writeEpisodeHistory,
@@ -144,6 +146,21 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
   isMutedRef.current = isMuted;
   const captionEnabledRef = useRef(captionEnabled);
   captionEnabledRef.current = captionEnabled;
+  const captionCuesRef = useRef(captionCues);
+  captionCuesRef.current = captionCues;
+  const partialCaptionRef = useRef(partialCaption);
+  partialCaptionRef.current = partialCaption;
+
+  const resolveActivePodcastCaption = useCallback((time: number) => {
+    if (!captionEnabledRef.current) return null;
+    const partial = formatCaptionLine(partialCaptionRef.current?.text);
+    if (partial) return partial;
+    const sorted = [...captionCuesRef.current].sort(
+      (a, b) => a.start - b.start,
+    );
+    const idx = activeCaptionIndex(sorted, time);
+    return idx >= 0 ? formatCaptionLine(sorted[idx].text) : null;
+  }, []);
 
   const loadGenRef = useRef(0);
   const [history, setHistory] = useState(readEpisodeHistory);
@@ -264,6 +281,7 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
       muted: isMutedRef.current || volumeRef.current === 0,
       canSeek: true,
       captionEnabled: captionEnabledRef.current,
+      activeCaption: null,
     }),
     [],
   );
@@ -693,7 +711,30 @@ export const FeedAudioProvider: React.FC<{ children: React.ReactNode }> = ({
       duration: dur,
       bufferedPercent,
     });
+    const current = articleRef.current;
+    if (current && media.getMetaOf('podcast')?.id === current.id) {
+      media.updateMeta('podcast', {
+        activeCaption: resolveActivePodcastCaption(el.currentTime),
+      });
+    }
   };
+
+  useEffect(() => {
+    const current = articleRef.current;
+    if (!current || media.getMetaOf('podcast')?.id !== current.id) return;
+    media.updateMeta('podcast', {
+      activeCaption: resolveActivePodcastCaption(
+        audioRef.current?.currentTime ?? 0,
+      ),
+    });
+  }, [
+    media,
+    article?.id,
+    captionEnabled,
+    captionCues,
+    partialCaption,
+    resolveActivePodcastCaption,
+  ]);
 
   const syncDuration = () => {
     const el = audioRef.current;

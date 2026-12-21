@@ -6,7 +6,17 @@ export interface YouTubeProxyEndpoint {
 }
 
 const debugStorageKey = 'seamind.debug.youtube';
-const proxiedHostSuffixes = ['googlevideo.com', 'youtube.com', 'ytimg.com'];
+const proxiedHostSuffixes = [
+  'googlevideo.com',
+  'youtube.com',
+  'ytimg.com',
+  'bilivideo.com',
+  'bilivideo.cn',
+  'bilibili.com',
+  'hdslb.com',
+  'akamaized.net',
+  'szbdyd.com',
+];
 const proxiedExactHosts = new Set(['jnn-pa.googleapis.com', 'www.google.com']);
 
 /**

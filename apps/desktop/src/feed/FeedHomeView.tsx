@@ -1,16 +1,26 @@
 import { useWorkspacePhase } from '../performance/lifecycle/use-workspace-runtime';
-import { useEffect, useRef, useState } from 'react';
-import { feedApi } from './feed-api';
 import {
-  feedHomeLayouts,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
+import { feedApi, type FeedRefreshProgress } from './feed-api';
+import {
+  clampFeedHomeColumns,
+  feedHomeDensityForColumns,
+  filterCoverItems,
   getFeedHomeDates,
-  hasFeedCover,
-  resolveFeedHomeLayout,
+  MAX_FEED_HOME_COLUMNS,
+  MIN_FEED_HOME_COLUMNS,
+  readFeedHomeColumns,
+  saveFeedHomeColumns,
   saveFeedHomeRules,
 } from './feed-home-model';
 import type {
   FeedHomeItem,
-  FeedHomeLayout,
   FeedHomeRules,
   FeedHomeSnapshot,
   FeedHomeWindow,
@@ -22,81 +32,53 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric',
   month: 'long',
   day: 'numeric',
-  weekday: 'long',
-});
-const clockFormat = new Intl.DateTimeFormat('zh-CN', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
 });
 const shortDate = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric',
   day: 'numeric',
 });
-const emptyHeadlines = [
-  '留一点时间，读一篇值得读的文章。',
-  '从常读的来源开始，找一个值得追下去的问题。',
-  '每天多了解一件事，就已经很好。',
-];
 
-function CoverFallback({ title }: { title: string }) {
-  let hash = 0;
-  for (const character of title)
-    hash = (hash * 31 + (character.codePointAt(0) ?? 0)) >>> 0;
-  return (
-    <span
-      className="feed-home-cover-fallback"
-      data-tone={hash % 5}
-      aria-hidden="true"
-    >
-      {Array.from(title.trim())[0]?.toUpperCase() || '文'}
-    </span>
-  );
-}
-
-function HomeCover({ title, url }: { title: string; url?: string | null }) {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  return (
-    <span className="feed-home-cover">
-      {hasFeedCover(url) && url !== failedUrl ? (
-        <img
-          src={url}
-          alt=""
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={() => setFailedUrl(url)}
-        />
-      ) : (
-        <CoverFallback title={title} />
-      )}
-    </span>
-  );
-}
-
-function ArticleCard({
+function ArticleCoverCard({
   item,
+  density,
   onOpen,
+  onCoverBroken,
 }: {
   item: FeedHomeItem;
+  density: 'normal' | 'compact' | 'dense';
   onOpen(article: FeedArticle): void;
+  onCoverBroken(articleId: string): void;
 }) {
   const { article, why } = item;
+  const unread = article.readStatus === 'unread';
+  const timeText = why[0] ?? '';
+
   return (
     <button
       type="button"
-      className="feed-home-card"
+      className={`feed-home-card${unread ? ' is-unread' : ''}`}
       onClick={() => onOpen(article)}
+      title={`${article.title}\n${article.channelTitle}${timeText ? ` · ${timeText}` : ''}`}
     >
-      <HomeCover title={article.title} url={article.imageUrl} />
+      <span className="feed-home-cover">
+        <img
+          src={article.imageUrl!}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => onCoverBroken(article.id)}
+        />
+        {unread && <span className="feed-home-unread-dot" aria-label="未读" />}
+      </span>
       <span className="feed-home-card-text">
-        <span className="feed-home-source">{article.channelTitle}</span>
+        <span className="feed-home-card-meta">
+          <span className="feed-home-source">{article.channelTitle}</span>
+          {timeText && <span className="feed-home-time">{timeText}</span>}
+        </span>
         <strong>{article.title}</strong>
-        {article.summary && (
+        {density === 'normal' && article.summary && (
           <span className="feed-home-summary">{article.summary}</span>
         )}
-        <span className="feed-home-why" title={why.join(' · ')}>
-          {why.join(' · ')}
-        </span>
       </span>
     </button>
   );
@@ -215,6 +197,7 @@ function RuleDrawer({
 
 export function FeedHomeView({
   overview,
+  homeRevision,
   rules,
   range,
   onChangeRules,
@@ -222,9 +205,12 @@ export function FeedHomeView({
   onOpenArticle,
   onOpenChannel,
   onRefresh,
+  onCancelRefresh,
   refreshing,
+  refreshProgress,
 }: {
   overview: FeedOverview | null;
+  homeRevision: number;
   rules: FeedHomeRules;
   range: FeedHomeWindow;
   onChangeRules(rules: FeedHomeRules): void;
@@ -232,27 +218,29 @@ export function FeedHomeView({
   onOpenArticle(article: FeedArticle): void;
   onOpenChannel(id: string): void;
   onRefresh(): void;
+  onCancelRefresh?: () => void;
   refreshing: boolean;
+  refreshProgress?: FeedRefreshProgress | null;
 }) {
   const [now, setNow] = useState(() => new Date());
+  const [columns, setColumns] = useState<number>(() => readFeedHomeColumns());
   const [editingRules, setEditingRules] = useState(false);
   const ruleOpener = useRef<HTMLButtonElement>(null);
+  const userPickedRangeRef = useRef(false);
   const [snapshot, setSnapshot] = useState<FeedHomeSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [layoutError, setLayoutError] = useState('');
-  const [savingLayouts, setSavingLayouts] = useState<ReadonlySet<string>>(
+  const [brokenCoverIds, setBrokenCoverIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
-  const savedLayouts = useRef(new Map<string, FeedHomeLayout>());
   const localDay = now.toDateString();
 
   const viewActive = useWorkspacePhase('feed') === 'active';
   useEffect(() => {
     if (!viewActive) return;
     setNow(new Date());
-    const timer = window.setInterval(() => setNow(new Date()), 15_000);
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
     return () => window.clearInterval(timer);
   }, [viewActive]);
 
@@ -261,16 +249,27 @@ export function FeedHomeView({
     setLoading(true);
     setError('');
     void feedApi
-      .getHome({ ...getFeedHomeDates(new Date()), ...rules, window: range })
+      .getHome({
+        ...getFeedHomeDates(new Date()),
+        ...rules,
+        window: range,
+        requireCover: true,
+      })
       .then((value) => {
-        if (active)
-          setSnapshot({
-            ...value,
-            bands: value.bands.map((band) => ({
-              ...band,
-              layout: savedLayouts.current.get(band.category) ?? band.layout,
-            })),
-          });
+        if (!active) return;
+        setSnapshot(value);
+        // 首次进入时若「今日」暂无封面文章，自动切换到最短有图周期（本周 / 本月）避免空白屏
+        if (
+          range === 'today' &&
+          !userPickedRangeRef.current &&
+          value.counts.today === 0
+        ) {
+          if (value.counts.week > 0) {
+            onChangeRange('week');
+          } else if (value.counts.month > 0) {
+            onChangeRange('month');
+          }
+        }
       })
       .catch((reason) => {
         if (active) setError(String(reason));
@@ -281,159 +280,202 @@ export function FeedHomeView({
     return () => {
       active = false;
     };
-  }, [localDay, overview, range, rules, revision]);
+  }, [localDay, homeRevision, range, rules, revision, onChangeRange]);
 
-  const pinned = (overview?.channels ?? [])
-    .filter((channel) => channel.pinned)
-    .sort(
-      (left, right) =>
-        (right.pinnedAt ?? 0) - (left.pinnedAt ?? 0) ||
-        left.title.localeCompare(right.title),
-    );
+  const handleColumnsChange = useCallback((nextValue: number) => {
+    const clamped = clampFeedHomeColumns(nextValue);
+    setColumns(clamped);
+    saveFeedHomeColumns(clamped);
+  }, []);
+
+  const handleCoverBroken = useCallback((articleId: string) => {
+    setBrokenCoverIds((prev) => {
+      if (prev.has(articleId)) return prev;
+      const next = new Set(prev);
+      next.add(articleId);
+      return next;
+    });
+  }, []);
+
+  const pinned = useMemo(
+    () =>
+      (overview?.channels ?? [])
+        .filter((channel) => channel.pinned)
+        .sort(
+          (left, right) =>
+            (right.pinnedAt ?? 0) - (left.pinnedAt ?? 0) ||
+            left.title.localeCompare(right.title),
+        ),
+    [overview],
+  );
+
+  const visibleBands = useMemo(() => {
+    if (!snapshot) return [];
+    return snapshot.bands
+      .map((band) => ({
+        ...band,
+        items: filterCoverItems(band.items, brokenCoverIds),
+      }))
+      .filter((band) => band.items.length > 0);
+  }, [snapshot, brokenCoverIds]);
+
   const trendMax = Math.max(
     1,
     ...(snapshot?.trend.map((bucket) => bucket.count) ?? []),
   );
-  const headline = snapshot?.headline;
   const archiveUntil = snapshot?.archiveUntil;
+  const density = feedHomeDensityForColumns(columns);
+  const gridStyle = useMemo(
+    () => ({ '--feed-home-cols': String(columns) }) as CSSProperties,
+    [columns],
+  );
+
   const dismissRules = () => {
     setEditingRules(false);
     requestAnimationFrame(() => ruleOpener.current?.focus());
   };
-  const saveLayout = async (category: string, layout: FeedHomeLayout) => {
-    setSavingLayouts((previous) => new Set(previous).add(category));
-    setLayoutError('');
-    try {
-      await feedApi.setHomeLayout(category, layout);
-      savedLayouts.current.set(category, layout);
-      setSnapshot(
-        (previous) =>
-          previous && {
-            ...previous,
-            bands: previous.bands.map((band) =>
-              band.category === category ? { ...band, layout } : band,
-            ),
-          },
-      );
-    } catch (reason) {
-      setLayoutError(String(reason));
-    } finally {
-      setSavingLayouts((previous) => {
-        const next = new Set(previous);
-        next.delete(category);
-        return next;
-      });
-    }
-  };
+
+  const selectRangeManually = useCallback(
+    (nextRange: FeedHomeWindow) => {
+      userPickedRangeRef.current = true;
+      onChangeRange(nextRange);
+    },
+    [onChangeRange],
+  );
+
+  const isInitialLoading = loading && !snapshot;
+  const refreshLabel = refreshing
+    ? refreshProgress && refreshProgress.total > 0
+      ? `刷新中 ${refreshProgress.done}/${refreshProgress.total}`
+      : '刷新中…'
+    : '刷新';
 
   return (
-    <main className="feed-home-scroll" aria-labelledby="feed-home-title">
+    <main className="feed-home-scroll" aria-label="订阅图文简报">
       <div className="feed-home-content">
-        <header className="feed-home-header">
-          <div>
-            <h1 id="feed-home-title">今日简报</h1>
-            <time dateTime={now.toISOString()}>
-              {dateFormat.format(now)} · {clockFormat.format(now)}
-            </time>
-          </div>
-          <button
-            ref={ruleOpener}
-            type="button"
-            className="feed-action-btn"
-            onClick={() => setEditingRules(true)}
-          >
-            简报偏好
-          </button>
-        </header>
+        <div className="feed-home-toolbar">
+          <div className="feed-home-toolbar-left">
+            <div
+              className="feed-home-range"
+              role="group"
+              aria-label="简报日期范围"
+            >
+              {Object.entries(ranges).map(([key, text]) => (
+                <button
+                  type="button"
+                  key={key}
+                  className="feed-home-range-btn"
+                  aria-pressed={range === key}
+                  onClick={() => selectRangeManually(key as FeedHomeWindow)}
+                >
+                  {text}
+                  <span>{snapshot?.counts[key as FeedHomeWindow] ?? '—'}</span>
+                </button>
+              ))}
+            </div>
 
-        <div className="feed-home-at-a-glance">
-          <section className="feed-home-lead" aria-label="今日头条">
-            <span className="feed-home-label">今日头条</span>
-            {headline ? (
-              <ArticleCard item={headline} onOpen={onOpenArticle} />
-            ) : (
-              !loading &&
-              !error && (
-                <p>
-                  {emptyHeadlines[(now.getDate() - 1) % emptyHeadlines.length]}
-                </p>
-              )
-            )}
-          </section>
-          <section className="feed-home-trend" aria-label="14 天更新趋势">
-            <h2>14 天更新趋势</h2>
-            {snapshot && (
-              <ol>
-                {snapshot.trend.map(({ start, count }) => {
-                  const label = shortDate.format(start * 1000);
-                  return (
-                    <li key={start} title={label + ' · ' + count + ' 篇'}>
-                      <span className="feed-home-trend-label">
-                        {label} {count} 篇
-                      </span>
-                      <span
-                        className="feed-home-trend-bar"
-                        data-empty={count === 0}
-                        style={{
-                          height: Math.max(2, (count / trendMax) * 100) + '%',
-                        }}
-                      />
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-            {snapshot && (
-              <div className="feed-home-trend-dates">
-                <span>
-                  {shortDate.format((snapshot.trend[0]?.start ?? 0) * 1000)}
-                </span>
-                <span>今天</span>
+            {pinned.length > 0 && (
+              <div className="feed-home-pins" aria-label="置顶订阅">
+                <span className="feed-home-label">置顶</span>
+                {pinned.map((channel) => (
+                  <button
+                    type="button"
+                    key={channel.id}
+                    className="feed-home-pin-chip"
+                    onClick={() => onOpenChannel(channel.id)}
+                  >
+                    {channel.title}
+                  </button>
+                ))}
               </div>
             )}
-          </section>
-        </div>
+          </div>
 
-        {overview && (
-          <section className="feed-home-pins" aria-label="置顶订阅">
-            <span className="feed-home-label">置顶订阅</span>
-            {pinned.length === 0 && (
-              <span className="feed-home-pin-empty">
-                在订阅源的右键菜单中选择「置顶此源」。
+          <div className="feed-home-toolbar-right">
+            <label
+              className="feed-home-cols-control"
+              title={`调整每行显示的订阅封面数（${MIN_FEED_HOME_COLUMNS}–${MAX_FEED_HOME_COLUMNS}）`}
+            >
+              <span className="feed-home-cols-label">
+                每行 <b>{columns}</b> 列
               </span>
+              <input
+                type="range"
+                min={MIN_FEED_HOME_COLUMNS}
+                max={MAX_FEED_HOME_COLUMNS}
+                step={1}
+                value={columns}
+                aria-label="每行显示订阅封面数量"
+                onChange={(event) =>
+                  handleColumnsChange(Number(event.target.value))
+                }
+              />
+            </label>
+
+            {snapshot && snapshot.trend.length > 0 && (
+              <div
+                className="feed-home-sparkline"
+                aria-label="14 天有封面文章趋势"
+                title="近 14 天有封面文章更新趋势"
+              >
+                <ol>
+                  {snapshot.trend.map(({ start, count }) => {
+                    const label = shortDate.format(start * 1000);
+                    return (
+                      <li key={start} title={`${label} · ${count} 篇`}>
+                        <span
+                          className="feed-home-trend-bar"
+                          data-empty={count === 0}
+                          style={{
+                            height:
+                              Math.max(12, (count / trendMax) * 100) + '%',
+                          }}
+                        />
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
             )}
-            {pinned.map((channel) => (
+
+            <span className="feed-home-refresh-group">
               <button
                 type="button"
-                key={channel.id}
-                className="feed-action-btn"
-                onClick={() => onOpenChannel(channel.id)}
+                className="feed-home-tool-btn"
+                onClick={onRefresh}
+                disabled={refreshing}
+                title="按「置顶源 → 图文文章源 → 其余源」优先级并发刷新"
               >
-                {channel.title}
+                {refreshLabel}
               </button>
-            ))}
-          </section>
-        )}
-
-        <div className="feed-home-range" role="group" aria-label="简报日期范围">
-          {Object.entries(ranges).map(([key, text]) => (
+              {refreshing && onCancelRefresh && (
+                <button
+                  type="button"
+                  className="feed-home-stop-btn"
+                  onClick={onCancelRefresh}
+                  title="立即停止剩余订阅源刷新"
+                >
+                  停止
+                </button>
+              )}
+            </span>
             <button
+              ref={ruleOpener}
               type="button"
-              key={key}
-              className="feed-action-btn"
-              aria-pressed={range === key}
-              onClick={() => onChangeRange(key as FeedHomeWindow)}
+              className="feed-home-tool-btn"
+              onClick={() => setEditingRules(true)}
             >
-              {text}{' '}
-              <span>{snapshot?.counts[key as FeedHomeWindow] ?? '—'}</span>
+              简报偏好
             </button>
-          ))}
+          </div>
         </div>
-        {loading && (
+
+        {isInitialLoading && (
           <p role="status" className="feed-home-feedback">
-            正在整理{ranges[range]}简报…
+            正在整理{ranges[range]}图文简报…
           </p>
         )}
+
         {error && (
           <div className="feed-home-feedback">
             <p role="alert" className="feed-phase-error">
@@ -442,89 +484,108 @@ export function FeedHomeView({
             <button
               type="button"
               className="feed-action-btn"
-              onClick={() => setRevision((current) => current + 1)}
+              onClick={() => {
+                setBrokenCoverIds(new Set());
+                setRevision((current) => current + 1);
+              }}
             >
               重试
             </button>
           </div>
         )}
-        {layoutError && (
-          <p role="alert" className="feed-home-feedback feed-phase-error">
-            {layoutError}
-          </p>
-        )}
-        {!loading &&
+
+        {!isInitialLoading &&
           !error &&
           snapshot &&
-          (archiveUntil || snapshot.bands.length === 0) && (
+          visibleBands.length === 0 && (
             <div className="feed-home-empty">
               <p role="status">
                 {archiveUntil
-                  ? '今日、本周和本月暂无新稿。'
-                  : `${ranges[range]}暂无文章。`}
+                  ? '近期暂无带封面图片的文章。'
+                  : `${ranges[range]}暂无带封面图片的文章。`}
               </p>
-              <button
-                type="button"
-                className="feed-action-btn"
-                onClick={onRefresh}
-                disabled={refreshing}
-              >
-                {refreshing ? '正在刷新…' : '刷新订阅'}
-              </button>
+              <div className="feed-home-empty-actions">
+                {range !== 'week' && (snapshot.counts.week ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    className="feed-home-tool-btn is-accent"
+                    onClick={() => selectRangeManually('week')}
+                  >
+                    查看本周 ({snapshot.counts.week})
+                  </button>
+                )}
+                {range !== 'month' && (snapshot.counts.month ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    className="feed-home-tool-btn is-accent"
+                    onClick={() => selectRangeManually('month')}
+                  >
+                    查看本月 ({snapshot.counts.month})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="feed-home-tool-btn"
+                  onClick={onRefresh}
+                  disabled={refreshing}
+                >
+                  {refreshLabel}
+                </button>
+                {refreshing && onCancelRefresh && (
+                  <button
+                    type="button"
+                    className="feed-home-stop-btn"
+                    onClick={onCancelRefresh}
+                  >
+                    停止刷新
+                  </button>
+                )}
+              </div>
             </div>
           )}
-        {!loading && !error && archiveUntil && (
-          <header className="feed-home-archive">
-            <h2>历史简报</h2>
-            <span>
-              截至 {dateFormat.format(archiveUntil * 1000)} 的最近 7 天
-            </span>
-          </header>
-        )}
-        {!loading &&
+
+        {!isInitialLoading &&
           !error &&
-          snapshot?.bands.map((band) => (
+          archiveUntil &&
+          visibleBands.length > 0 && (
+            <header className="feed-home-archive">
+              <h2>近期存档</h2>
+              <span>
+                截至 {dateFormat.format(archiveUntil * 1000)} 的最近 7
+                天有图文章
+              </span>
+            </header>
+          )}
+
+        {!isInitialLoading &&
+          !error &&
+          visibleBands.map((band) => (
             <section className="feed-home-band" key={band.category}>
               <header>
                 <h2>{band.category}</h2>
-                <label>
-                  版式{' '}
-                  <select
-                    value={band.layout}
-                    disabled={savingLayouts.has(band.category)}
-                    aria-label={band.category + '简报版式'}
-                    onChange={(event) =>
-                      void saveLayout(
-                        band.category,
-                        event.target.value as FeedHomeLayout,
-                      )
-                    }
-                  >
-                    {Object.entries(feedHomeLayouts).map(([layout, title]) => (
-                      <option key={layout} value={layout}>
-                        {layout === 'auto' && band.layout === 'auto'
-                          ? `自动 · ${feedHomeLayouts[resolveFeedHomeLayout('auto', band.items)]}`
-                          : title}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <span className="feed-home-band-count">
+                  {band.items.length} 篇
+                </span>
               </header>
               <div
                 className="feed-home-band-grid"
-                data-layout={resolveFeedHomeLayout(band.layout, band.items)}
+                data-density={density}
+                style={gridStyle}
               >
                 {band.items.map((item) => (
-                  <ArticleCard
+                  <ArticleCoverCard
                     item={item}
+                    density={density}
                     key={item.article.id}
                     onOpen={onOpenArticle}
+                    onCoverBroken={handleCoverBroken}
                   />
                 ))}
               </div>
             </section>
           ))}
       </div>
+
       {editingRules && (
         <RuleDrawer
           initial={rules}

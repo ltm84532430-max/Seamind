@@ -41,6 +41,12 @@ import {
   type OpenKnowledgeDocuments,
 } from '../knowledge/document-backlinks';
 import { KnowledgeBacklinksPanel } from '../knowledge/KnowledgeBacklinksPanel';
+import {
+  EditorFilePicker,
+  openEditorFile,
+  useLinkedEditorFiles,
+} from '../knowledge/EditorFileLinks';
+import { editorFileMarkdown } from '../knowledge/editor-file-link';
 import { KnowledgeRelationshipGraph } from '../knowledge/KnowledgeRelationshipGraph';
 import { DocumentMemoCard } from '../knowledge/DocumentMemoCard';
 import {
@@ -490,6 +496,7 @@ export default function MarkdownDocWorkbench({
   const [addingTag, setAddingTag] = useState(false);
   const [tagDraft, setTagDraft] = useState('');
   const [videoDialogOpen, setVideoDialogOpen] = useState(false);
+  const [editorPickerOpen, setEditorPickerOpen] = useState(false);
   const [htmlDialogOpen, setHtmlDialogOpen] = useState(false);
   const [editorSelection, setEditorSelection] =
     useState<MarkdownSelection | null>(null);
@@ -913,6 +920,7 @@ export default function MarkdownDocWorkbench({
   const showPreview = viewMode === 'split' || viewMode === 'read';
 
   const previewMarkdown = useDebouncedValue(document.source, 260);
+  const editorFiles = useLinkedEditorFiles(previewMarkdown);
   const resolvedLocation = useMemo(
     () =>
       locationRequest
@@ -1261,6 +1269,7 @@ export default function MarkdownDocWorkbench({
   }, [document.relativePath, document.title, railTab]);
 
   const totalKnowledgeLinksCount =
+    editorFiles.length +
     documentBacklinks.backlinks.length +
     knowledgeLinks.outgoingLinks.length +
     knowledgeLinks.unlinkedMentions.length +
@@ -1408,6 +1417,37 @@ export default function MarkdownDocWorkbench({
     };
   }, []);
   const [linkedNoteNotice, setLinkedNoteNotice] = useState('');
+  const handleOpenEditorFile = useCallback((id: string) => {
+    if (!openEditorFile(id)) {
+      setLinkedNoteNotice(
+        '找不到这个编辑器文件，可能已被删除。请重新插入链接。',
+      );
+      return;
+    }
+    setReadingFullscreen(false);
+    setLinkedNoteNotice('');
+  }, []);
+
+  const insertEditorFile = (file: { id: string; title: string }) => {
+    const editor = showEditor ? editorRef.current : null;
+    const selection = editor?.getSelection();
+    const link = editorFileMarkdown(file.id, file.title);
+    if (editor && selection) {
+      editor.replaceRange(selection.to, selection.to, link);
+      editor.focus();
+    } else {
+      const source = sourceRef.current;
+      const gap =
+        !source || source.endsWith('\n\n')
+          ? ''
+          : source.endsWith('\n')
+            ? '\n'
+            : '\n\n';
+      onSourceChange(source + gap + link + '\n');
+    }
+    setEditorPickerOpen(false);
+    setLinkedNoteNotice('');
+  };
   const createdLinkNotes = useRef(new Map<string, LinkedNoteFile>());
   const createNoteFromSelection = async (
     selection: MarkdownPreviewSelection,
@@ -2386,6 +2426,13 @@ export default function MarkdownDocWorkbench({
                 <button
                   type="button"
                   role="menuitem"
+                  onClick={() => setEditorPickerOpen(true)}
+                >
+                  插入代码文件链接
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   onClick={() => setVideoDialogOpen(true)}
                 >
                   插入视频
@@ -2435,6 +2482,13 @@ export default function MarkdownDocWorkbench({
               </>
             )}
           </WorkspaceMenu>
+          {editorPickerOpen && (
+            <EditorFilePicker
+              atCursor={showEditor}
+              onInsert={insertEditorFile}
+              onClose={() => setEditorPickerOpen(false)}
+            />
+          )}
           {videoDialogOpen && (
             <DocumentVideoDialog
               onInsert={insertVideo}
@@ -2644,6 +2698,7 @@ export default function MarkdownDocWorkbench({
               onAddCodeFootnote={openCodeFootnoteComposer}
               documents={documents}
               onOpenWikilink={onOpenWikilink}
+              onOpenEditorFile={handleOpenEditorFile}
               onOpenYouTubeLink={handleOpenYouTubeFromPreview}
               onOpenDocumentVideo={onOpenDocumentVideo}
               onRelocateDocumentVideo={relocateVideo}
@@ -2657,6 +2712,8 @@ export default function MarkdownDocWorkbench({
                 outlineOpen && railTab === 'links' ? undefined : (
                   <KnowledgeBacklinksPanel
                     variant="document"
+                    editorFiles={editorFiles}
+                    onOpenEditorFile={handleOpenEditorFile}
                     documentTitle={document.title}
                     backlinks={documentBacklinks.backlinks}
                     incomingUnlinkedMentions={
@@ -2771,6 +2828,8 @@ export default function MarkdownDocWorkbench({
               ) : railTab === 'links' ? (
                 <KnowledgeBacklinksPanel
                   variant="sidebar"
+                  editorFiles={editorFiles}
+                  onOpenEditorFile={handleOpenEditorFile}
                   documentTitle={document.title}
                   backlinks={documentBacklinks.backlinks}
                   incomingUnlinkedMentions={

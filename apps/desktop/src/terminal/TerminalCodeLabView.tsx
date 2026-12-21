@@ -14,6 +14,7 @@ import {
 } from '../development/DevelopmentFileIcon';
 import { systemApi } from '../system/system-api';
 import { AnalysisChartGallery } from './AnalysisChartGallery';
+import { EditorNoteLinks } from './EditorNoteLinks';
 import { AnalysisFocusPanels } from './AnalysisFocusPanels';
 import { clampFocusRatio, collectAnalysisCharts } from './analysis-focus-model';
 import {
@@ -4783,6 +4784,16 @@ export const TerminalCodeLabView = forwardRef<
             <LabSaveIcon size={11.5} />
             <span>{dirty ? '保存' : activeFileId ? '已保存' : '保存'}</span>
           </button>
+          {active &&
+            activeFileId &&
+            bridge?.onOpenDocument &&
+            bridge.documents && (
+              <EditorNoteLinks
+                fileId={activeFileId}
+                documents={bridge.documents}
+                onOpen={bridge.onOpenDocument}
+              />
+            )}
           {!activeFileId && !dirty && (
             <span className="codelab-save-state" role="status">
               未归档

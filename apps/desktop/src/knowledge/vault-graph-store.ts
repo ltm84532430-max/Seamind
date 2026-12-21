@@ -23,6 +23,7 @@ import {
 
 interface VaultGraphSnapshot {
   index: GraphIndex;
+  editorNotePaths: ReadonlyMap<string, readonly string[]>;
   sources: ReadonlyMap<string, string>;
   loading: boolean;
   failedPaths: readonly string[];
@@ -33,6 +34,7 @@ interface VaultGraphSnapshot {
 
 const blank: VaultGraphSnapshot = {
   index: buildGraphIndex([], new Map()),
+  editorNotePaths: new Map(),
   sources: new Map(),
   loading: false,
   failedPaths: [],

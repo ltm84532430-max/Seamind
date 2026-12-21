@@ -99,6 +99,8 @@ export interface WorkspaceStoreState {
   navRailExpanded: boolean;
   knowledgeGraphOpen: boolean;
   setKnowledgeGraphOpen(open: boolean): void;
+  feedSection: 'articles' | 'podcasts';
+  setFeedSection(section: 'articles' | 'podcasts'): void;
   examBookFilter: string;
   dueExamCount: number;
   whiteboardFocusRequest: WhiteboardFocusRequest | null;
@@ -119,6 +121,7 @@ export interface WorkspaceStoreState {
   previousWorkspaceSnapshot: {
     workspace: ActiveWorkspace;
     knowledgeGraph: boolean;
+    feedSection: 'articles' | 'podcasts';
   } | null;
 
   setActiveWorkspace: (ws: ActiveWorkspace) => void;
@@ -207,6 +210,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   navRailExpanded: readStoredBoolean(NAV_RAIL_EXPANDED_KEY, false),
   knowledgeGraphOpen: STANDALONE_WORKSPACE_TARGET?.knowledgeGraph ?? false,
   setKnowledgeGraphOpen: (open) => set({ knowledgeGraphOpen: open }),
+  feedSection: STANDALONE_WORKSPACE_TARGET?.podcastSection
+    ? 'podcasts'
+    : 'articles',
+  setFeedSection: (section) => set({ feedSection: section }),
   examBookFilter: '',
   dueExamCount: 0,
   whiteboardFocusRequest: null,
@@ -227,6 +234,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
           ? {
               workspace: state.activeWorkspace,
               knowledgeGraph: state.knowledgeGraphOpen,
+              feedSection: state.feedSection,
             }
           : state.previousWorkspaceSnapshot;
       return {
@@ -249,12 +257,16 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       };
       const matchesCurrentPrimary =
         state.activeWorkspace === entry.workspace &&
-        (entry.key !== 'relations' || state.knowledgeGraphOpen);
+        (entry.key !== 'relations' || state.knowledgeGraphOpen) &&
+        (entry.key !== 'podcasts' || state.feedSection === 'podcasts') &&
+        (entry.key !== 'feed' || state.feedSection === 'articles');
       const prev = state.previousWorkspaceSnapshot;
       const prevKey: DetachableWorkspaceKey | null = prev
         ? prev.workspace === 'knowledge' && prev.knowledgeGraph
           ? 'relations'
-          : prev.workspace
+          : prev.workspace === 'feed' && prev.feedSection === 'podcasts'
+            ? 'podcasts'
+            : prev.workspace
         : null;
       const canFallbackToPrev =
         matchesCurrentPrimary &&
@@ -269,6 +281,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
           detachedWorkspaces: nextDetached,
           activeWorkspace: prev.workspace,
           knowledgeGraphOpen: prev.knowledgeGraph,
+          feedSection: prev.feedSection,
           opened: state.opened[prev.workspace]
             ? state.opened
             : { ...state.opened, [prev.workspace]: true },
@@ -290,6 +303,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
           detachedWorkspaces: rest,
           activeWorkspace: existing.workspace,
           knowledgeGraphOpen: existing.knowledgeGraph,
+          feedSection: existing.podcastSection ? 'podcasts' : 'articles',
           opened: state.opened[existing.workspace]
             ? state.opened
             : { ...state.opened, [existing.workspace]: true },

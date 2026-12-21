@@ -122,21 +122,47 @@ export function addWideTableControl(
   )
     return;
 
-  const trigger = container.ownerDocument.createElement('button');
+  const doc = container.ownerDocument;
+  const trigger = doc.createElement('button');
   trigger.type = 'button';
   trigger.dataset.wideTableControl = '';
-  trigger.textContent = '展开表格';
+  trigger.title = '展开查看完整表格';
+  const icon = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('viewBox', '0 0 16 16');
+  icon.setAttribute('width', '11');
+  icon.setAttribute('height', '11');
+  icon.setAttribute('fill', 'none');
+  icon.setAttribute('stroke', 'currentColor');
+  icon.setAttribute('stroke-width', '1.5');
+  icon.setAttribute('stroke-linecap', 'round');
+  icon.setAttribute('stroke-linejoin', 'round');
+  icon.setAttribute('aria-hidden', 'true');
+  const iconPath = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+  iconPath.setAttribute(
+    'd',
+    'M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9',
+  );
+  icon.append(iconPath);
+  const label = doc.createElement('span');
+  label.textContent = '展开表格';
+  trigger.append(icon, label);
   trigger.addEventListener('click', () => {
     const dialog = document.createElement('dialog');
     dialog.className = 'wide-table-dialog';
-    dialog.setAttribute(
-      'aria-label',
-      (fullTable ?? table).caption?.textContent?.trim() || '表格',
-    );
+    const titleText =
+      (fullTable ?? table).caption?.textContent?.trim() || '完整表格';
+    dialog.setAttribute('aria-label', titleText);
+    const header = document.createElement('div');
+    header.className = 'wide-table-dialog-header';
+    const title = document.createElement('strong');
+    title.className = 'wide-table-dialog-title';
+    title.textContent = titleText;
     const close = document.createElement('button');
     close.type = 'button';
+    close.className = 'wide-table-dialog-close';
     close.textContent = '关闭';
     close.addEventListener('click', () => dialog.close());
+    header.append(title, close);
     dialog.addEventListener(
       'close',
       () => {
@@ -149,7 +175,7 @@ export function addWideTableControl(
     scroll.className = 'wide-table-dialog-scroll';
     scroll.tabIndex = 0;
     copyCellContent(fullTable ?? table, scroll, document);
-    dialog.append(close, scroll);
+    dialog.append(header, scroll);
     document.body.append(dialog);
     dialog.showModal();
   });

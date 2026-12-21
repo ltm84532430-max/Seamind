@@ -43,6 +43,11 @@ import type {
   WatchState,
 } from './types';
 import { useFeedRefresh } from './use-feed-refresh';
+import {
+  buildBiliPageVideoInputs,
+  isBilibiliVideoId,
+  parseBilibiliVideoId,
+} from './bilibili';
 import { parseYouTubeTarget } from './video-links';
 import { startSecondsFor } from './watch-state';
 import { StateMessage } from './VideoList';
@@ -599,19 +604,73 @@ export default function PlayerWorkspace({
   const openLink = useCallback(
     async (text: string): Promise<boolean> => {
       setOpenError('');
-      const target = parseYouTubeTarget(text);
+      let target = parseYouTubeTarget(text);
       if (!target) {
         setOpenError(
-          '无法识别这个链接。可以粘贴视频、播放列表或频道的链接，也可以输入 @名称 或频道 ID。',
+          '无法识别这个链接。支持粘贴 YouTube 或 Bilibili 视频、BV号、b23短链、分P、合集、UP主空间、播放列表或 @名称。',
         );
         return false;
       }
       setOpening(true);
       try {
+        if (target.kind === 'bili-short-url') {
+          const resolved = await playerApi.bilibiliResolveUrl(target.url);
+          if (resolved.target.kind === 'video') {
+            target = {
+              kind: 'video',
+              videoId: resolved.target.videoId,
+              startSeconds: resolved.target.startSeconds,
+              listId: null,
+            };
+          } else if (resolved.target.kind === 'channel') {
+            target = { kind: 'channel', channelId: resolved.target.channelId };
+          } else {
+            target = { kind: 'playlist', listId: resolved.target.listId };
+          }
+        }
         switch (target.kind) {
           case 'video': {
             const start =
               target.startSeconds > 0 ? target.startSeconds : undefined;
+            if (isBilibiliVideoId(target.videoId)) {
+              const parsedBili = parseBilibiliVideoId(target.videoId);
+              if (!parsedBili) throw new Error('无效的 Bilibili BV 号。');
+              try {
+                const info = await playerApi.bilibiliVideoInfo(
+                  parsedBili.bvid,
+                  parsedBili.page,
+                );
+                const storedPages = await playerApi.storeVideos(
+                  buildBiliPageVideoInputs(info),
+                );
+                const chosen =
+                  storedPages.find((v) => v.videoId === info.videoId) ??
+                  storedPages[0];
+                if (!chosen) throw new Error('无法保存这个 Bilibili 视频。');
+                await openVideo(
+                  chosen,
+                  {
+                    title:
+                      info.pages.length > 1 ? info.baseTitle : 'Bilibili 视频',
+                    items: storedPages.length > 0 ? storedPages : [chosen],
+                  },
+                  start,
+                );
+                break;
+              } catch (biliErr) {
+                // Fall back to opening with minimal stored record if metadata call transiently fails
+                const [existing] = await playerApi.videoItems([target.videoId]);
+                if (existing) {
+                  await openVideo(
+                    existing,
+                    { title: 'Bilibili 视频', items: [existing] },
+                    start,
+                  );
+                  break;
+                }
+                throw biliErr;
+              }
+            }
             let [video] = await playerApi.videoItems([target.videoId]);
             if (!video) {
               let title = `视频 ${target.videoId}`;

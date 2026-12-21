@@ -1,3 +1,4 @@
+import { isBilibiliVideoId, parseBilibiliVideoId } from '../bilibili';
 import { playerApi } from '../player-api';
 import {
   clearCachedNativeTranscriptInfo,
@@ -1389,6 +1390,81 @@ function runSharedRequest(
   return subscribeToRequest(entry, callerSignal);
 }
 
+async function fetchBilibiliTranscript(
+  videoId: string,
+  preferredLang: string,
+  options: FetchTranscriptOptions,
+  signal: AbortSignal,
+  key: string,
+): Promise<TranscriptResult> {
+  signal.throwIfAborted();
+  const parsed = parseBilibiliVideoId(videoId);
+  if (!parsed) {
+    throw new TranscriptFetchError(
+      'videoUnavailable',
+      '无效的 Bilibili 视频编号。',
+    );
+  }
+  const listed = await playerApi.bilibiliSubtitlesList({
+    bvid: parsed.bvid,
+    page: parsed.page,
+  });
+  signal.throwIfAborted();
+
+  if (!listed.tracks.length) {
+    throw new TranscriptFetchError(
+      'transcriptsDisabled',
+      listed.loggedIn
+        ? '该 Bilibili 视频暂未提供官方或 AI 字幕。'
+        : '当前未登录 Bilibili，部分 AI/CC 字幕仅对登录账号返回。可在「播放设置」或播放器设置中扫码登录后重试。',
+    );
+  }
+
+  const tracks: TranscriptTrack[] = listed.tracks.map((track, idx) => ({
+    id: track.id,
+    languageCode: track.lan,
+    name: track.name,
+    isGenerated: track.isAuto,
+    isTranslatable: false,
+    isDefault: idx === 0,
+  }));
+
+  const wanted =
+    (options.trackId && listed.tracks.find((t) => t.id === options.trackId)) ||
+    listed.tracks.find((t) =>
+      t.lan.toLowerCase().startsWith(preferredLang.toLowerCase().split('-')[0]),
+    ) ||
+    listed.tracks.find((t) => t.lan.toLowerCase().includes('zh')) ||
+    listed.tracks[0];
+
+  const fetched = await playerApi.bilibiliSubtitleFetch(wanted.url);
+  signal.throwIfAborted();
+
+  const cues: TranscriptCue[] = fetched.cues.map((cue, index) => ({
+    id: `bili-${index}`,
+    start: cue.startSeconds,
+    end: cue.endSeconds,
+    text: cue.text,
+  }));
+
+  if (!cues.length) {
+    throw new TranscriptFetchError(
+      'emptyResponse',
+      'Bilibili 字幕文件为空或不包含有效时间轴。',
+    );
+  }
+
+  const result: TranscriptResult = {
+    videoId,
+    tracks,
+    translationLanguages: [],
+    activeTrackId: wanted.id,
+    cues,
+  };
+  writeCache(key, result);
+  return result;
+}
+
 export function fetchVideoTranscript(
   videoId: string,
   preferredLang = 'zh-Hans',
@@ -1410,7 +1486,9 @@ export function fetchVideoTranscript(
   return runSharedRequest(
     options.forceRefresh ? key + ':refresh' : key,
     (signal) =>
-      fetchTranscriptUncached(videoId, preferredLang, options, signal, key),
+      isBilibiliVideoId(videoId)
+        ? fetchBilibiliTranscript(videoId, preferredLang, options, signal, key)
+        : fetchTranscriptUncached(videoId, preferredLang, options, signal, key),
     options.signal,
   );
 }

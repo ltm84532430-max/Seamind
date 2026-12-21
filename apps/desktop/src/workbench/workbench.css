@@ -2827,6 +2827,62 @@
   font-variant-numeric: tabular-nums;
 }
 
+.workbench-reading-font-block {
+  display: grid;
+  gap: 6px;
+}
+
+.workbench-reading-font-reset {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.workbench-reading-font-reset.is-active {
+  border-color: var(--accent, #2563eb);
+  background: color-mix(in srgb, var(--accent, #2563eb) 14%, transparent);
+  color: var(--accent, #2563eb);
+  font-weight: 600;
+}
+
+.workbench-reading-font-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.workbench-reading-font-grid button {
+  height: 26px;
+  min-width: 0;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.workbench-reading-font-grid button:hover:not(.is-active) {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.workbench-reading-font-grid button.is-active {
+  border-color: var(--accent, #2563eb);
+  background: color-mix(in srgb, var(--accent, #2563eb) 14%, transparent);
+  color: var(--accent, #2563eb);
+  font-weight: 600;
+}
+
 .workbench-reading-toggle {
   height: 24px;
   padding: 0 9px;
@@ -2901,6 +2957,7 @@
 /* Apply reading typography cleanly in both scroll and book reading views */
 
 .workbench-preview-pane.is-centered-paper .markdown-rendered-preview {
+  font-family: var(--kb-read-font-family, inherit);
   font-size: var(--kb-read-font-size, 15.5px);
   line-height: var(--kb-read-line-height, 1.8);
 }
@@ -2980,6 +3037,7 @@
 .kb-book-sheet {
   position: relative;
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   padding: 12px 20px;
@@ -3071,6 +3129,7 @@
   box-sizing: border-box;
   will-change: transform;
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  font-family: var(--kb-read-font-family, inherit);
   font-size: var(--kb-read-font-size, 16px);
   line-height: var(--kb-read-line-height, 1.82);
 }
@@ -3239,23 +3298,58 @@
   .kb-table-scroll.is-kb-small-table
   .kb-table-fragment-scroll
   > table {
-  font-size: max(12px, calc(var(--kb-read-font-size, 16px) * 0.9));
+  font-size: max(9px, calc(var(--kb-read-font-size, 16px) * 0.9));
 }
 
 .kb-table-fragment-toolbar {
-  min-height: 30px;
+  min-height: 26px;
+  margin-bottom: 4px;
+  padding: 0 2px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--ui-ink-muted, var(--muted));
+  font-size: 11.5px;
   line-height: 1.2;
 }
 
 .kb-table-fragment-toolbar > [data-wide-table-control] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
   margin-left: auto;
-  padding: 3px 8px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-border-subtle, var(--line));
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-ink-muted, var(--muted));
+  font-family: var(--ui-font, inherit);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.kb-table-fragment-toolbar > [data-wide-table-control]:hover {
+  border-color: var(--badge-border, var(--ui-border-default, var(--line)));
+  background: var(--ui-accent-soft, var(--accent-soft));
+  color: var(--ui-accent-ink, var(--accent));
+}
+
+.kb-table-fragment-toolbar > [data-wide-table-control]:active {
+  transform: scale(0.98);
+}
+
+.kb-table-fragment-toolbar > [data-wide-table-control]:focus-visible {
+  outline: 2px solid var(--ui-accent-ring, var(--accent));
+  outline-offset: 1px;
 }
 
 .markdown-rendered-preview .paper-article-table :is(th, td),
@@ -3269,26 +3363,86 @@
 .wide-table-dialog {
   max-width: min(94vw, 1360px);
   max-height: 88vh;
-  padding: 10px;
-  color: var(--ink, #242a31);
-  background: var(--panel, #fff);
-  border: 1px solid var(--line, #dfe4e8);
+  padding: 0;
+  color: var(--ui-ink-primary, var(--ink));
+  background: var(--ui-surface-elevated, var(--panel));
+  border: 1px solid var(--ui-border-default, var(--line));
+  border-radius: 10px;
+  box-shadow: var(--ui-shadow-lg, 0 18px 42px rgba(15, 23, 42, 0.16));
+  overflow: hidden;
+}
+
+.wide-table-dialog::backdrop {
+  background: var(--ui-surface-overlay, rgba(15, 23, 42, 0.4));
+}
+
+.wide-table-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--ui-border-subtle, var(--line));
+  background: var(--ui-surface-card, var(--panel));
+}
+
+.wide-table-dialog-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-ink-primary, var(--ink));
+}
+
+.wide-table-dialog-close {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle, var(--line));
+  border-radius: 5px;
+  background: var(--ui-surface-subtle, transparent);
+  color: var(--ui-ink-secondary, var(--muted));
+  font-family: var(--ui-font, inherit);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.wide-table-dialog-close:hover {
+  border-color: var(--badge-border, var(--ui-border-default, var(--line)));
+  background: var(--ui-accent-soft, var(--accent-soft));
+  color: var(--ui-accent-ink, var(--accent));
+}
+
+.wide-table-dialog-close:focus-visible {
+  outline: 2px solid var(--ui-accent-ring, var(--accent));
+  outline-offset: 1px;
 }
 
 .wide-table-dialog-scroll {
   max-width: 100%;
-  max-height: 76vh;
-  margin-top: 8px;
+  max-height: calc(88vh - 48px);
+  padding: 12px 14px 14px;
   overflow: auto;
 }
 
 .wide-table-dialog table {
   border-collapse: collapse;
+  font-size: 13px;
+}
+
+.wide-table-dialog th {
+  background: var(--ui-prose-table-head, var(--ui-surface-subtle));
+  color: var(--ui-prose-heading, var(--ui-ink-primary));
+  font-weight: 600;
 }
 
 .wide-table-dialog :is(th, td) {
-  padding: 5px 8px;
-  border: 1px solid var(--line, #dfe4e8);
+  padding: 6px 10px;
+  border: 1px solid var(--ui-prose-table-border, var(--ui-border-subtle));
 }
 
 /* Oversized code blocks scroll internally inside the page instead of clipping */

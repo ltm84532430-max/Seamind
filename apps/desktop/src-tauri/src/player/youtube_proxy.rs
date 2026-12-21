@@ -21,11 +21,17 @@ const MAX_TARGET_URL_BYTES: usize = 8_192;
 const API_TIMEOUT: Duration = Duration::from_secs(45);
 const TOKEN_HEADER: &str = "x-seamind-token";
 const USER_AGENT_HEADER: &str = "x-seamind-ua";
-const ALLOWED_HOST_SUFFIXES: [&str; 4] = [
+const ALLOWED_HOST_SUFFIXES: [&str; 10] = [
     "googlevideo.com",
     "youtube.com",
     "youtube-nocookie.com",
     "ytimg.com",
+    "bilivideo.com",
+    "bilivideo.cn",
+    "bilibili.com",
+    "hdslb.com",
+    "akamaized.net",
+    "szbdyd.com",
 ];
 const ALLOWED_EXACT_HOSTS: [&str; 2] = ["jnn-pa.googleapis.com", "www.google.com"];
 const ALLOWED_ORIGINS: [&str; 5] = [
@@ -114,6 +120,7 @@ struct ProxyContext {
     token: String,
     host: String,
     client: ClientProvider,
+    direct_client: ClientProvider,
     redirects: RedirectMemory,
 }
 
@@ -148,9 +155,25 @@ pub fn is_allowed_target(url: &Url) -> bool {
     is_allowed_target_with(url, ALLOW_LOOPBACK_UPSTREAM.load(Ordering::Relaxed))
 }
 
+fn is_bilibili_host(url: &Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        host_matches(host, "bilivideo.com")
+            || host_matches(host, "bilivideo.cn")
+            || host_matches(host, "bilibili.com")
+            || host_matches(host, "hdslb.com")
+            || host_matches(host, "akamaized.net")
+            || host_matches(host, "szbdyd.com")
+    })
+}
+
 fn is_media_host(url: &Url) -> bool {
-    url.host_str()
-        .is_some_and(|host| host_matches(host, "googlevideo.com"))
+    url.host_str().is_some_and(|host| {
+        host_matches(host, "googlevideo.com")
+            || host_matches(host, "bilivideo.com")
+            || host_matches(host, "bilivideo.cn")
+            || host_matches(host, "akamaized.net")
+            || host_matches(host, "szbdyd.com")
+    })
 }
 
 /// Media servers are the only hosts whose redirects are stable enough to remember; a loopback
@@ -209,7 +232,16 @@ fn upstream_headers(incoming: &HeaderMap, target: &Url) -> HeaderMap {
         .and_then(valid_user_agent)
         .unwrap_or_else(|| HeaderValue::from_static(default_user_agent()));
     headers.insert(header::USER_AGENT, user_agent);
-    if !is_native_app_innertube_request(incoming, target) {
+    if is_bilibili_host(target) {
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://www.bilibili.com"),
+        );
+        headers.insert(
+            header::REFERER,
+            HeaderValue::from_static("https://www.bilibili.com/"),
+        );
+    } else if !is_native_app_innertube_request(incoming, target) {
         headers.insert(
             header::ORIGIN,
             HeaderValue::from_static("https://www.youtube.com"),
@@ -354,12 +386,33 @@ fn preflight(ctx: &ProxyContext, headers: &HeaderMap) -> Result<Response<Body>, 
     Ok(response)
 }
 
-fn map_upstream_error(error: reqwest::Error) -> ProxyError {
+fn map_upstream_error(error: reqwest::Error, is_bilibili: bool) -> ProxyError {
     let host = error
         .url()
         .and_then(Url::host_str)
-        .unwrap_or("YouTube upstream");
-    if error.is_timeout() {
+        .unwrap_or(if is_bilibili {
+            "Bilibili upstream"
+        } else {
+            "YouTube upstream"
+        });
+    if is_bilibili {
+        if error.is_timeout() {
+            ProxyError::new(
+                StatusCode::GATEWAY_TIMEOUT,
+                format!("直连 {host} 超时；请检查本地网络连接。"),
+            )
+        } else if error.is_connect() {
+            ProxyError::new(
+                StatusCode::BAD_GATEWAY,
+                format!("无法直连 {host}（DNS、TCP 或 TLS 握手失败）。"),
+            )
+        } else {
+            ProxyError::new(
+                StatusCode::BAD_GATEWAY,
+                format!("直连请求 {host} 失败；请检查本地网络。"),
+            )
+        }
+    } else if error.is_timeout() {
         ProxyError::new(
             StatusCode::GATEWAY_TIMEOUT,
             format!("连接 {host} 超时；请检查当前网络出口或代理。"),
@@ -393,15 +446,21 @@ async fn forward(ctx: &ProxyContext, request: Request<Body>) -> Result<Response<
     if !is_allowed_target(&target) {
         return Err(ProxyError::new(
             StatusCode::FORBIDDEN,
-            "目标地址不在允许的 YouTube 域名内。",
+            "目标地址不在允许的媒体域名内。",
         ));
     }
     let payload = axum::body::to_bytes(body, MAX_REQUEST_BODY_BYTES)
         .await
         .map_err(|_| ProxyError::new(StatusCode::PAYLOAD_TOO_LARGE, "请求内容过大。"))?;
 
-    let client =
-        (ctx.client)().map_err(|message| ProxyError::new(StatusCode::BAD_GATEWAY, message))?;
+    let is_bilibili = is_bilibili_host(&target);
+    // Bilibili 媒体分片仅借用本地环回注入 Referer/Origin 与 CORS，出口强制走无代理直连客户端。
+    let client = if is_bilibili {
+        (ctx.direct_client)()
+    } else {
+        (ctx.client)()
+    }
+    .map_err(|message| ProxyError::new(StatusCode::BAD_GATEWAY, message))?;
     let send = |url: &Url| {
         let mut request = client
             .request(method.clone(), url.clone())
@@ -432,7 +491,7 @@ async fn forward(ctx: &ProxyContext, request: Request<Body>) -> Result<Response<
         ctx.redirects.forget(&target);
         upstream = send(&target).await;
     }
-    let upstream = upstream.map_err(map_upstream_error)?;
+    let upstream = upstream.map_err(|err| map_upstream_error(err, is_bilibili))?;
     if remembered.is_none()
         && repeatable
         && is_redirect_worth_remembering(&target)
@@ -475,7 +534,10 @@ async fn handle(State(ctx): State<Arc<ProxyContext>>, request: Request<Body>) ->
     }
 }
 
-async fn start(client: ClientProvider) -> Result<ProxyEndpoint, String> {
+async fn start(
+    client: ClientProvider,
+    direct_client: ClientProvider,
+) -> Result<ProxyEndpoint, String> {
     #[cfg(debug_assertions)]
     if std::env::var_os("SEAMIND_YT_PROXY_ALLOW_LOOPBACK").is_some_and(|value| value == "1") {
         ALLOW_LOOPBACK_UPSTREAM.store(true, Ordering::Relaxed);
@@ -492,6 +554,7 @@ async fn start(client: ClientProvider) -> Result<ProxyEndpoint, String> {
         token: token.clone(),
         host: address.to_string(),
         client,
+        direct_client,
         redirects: RedirectMemory::default(),
     });
     let router = Router::new()
@@ -509,7 +572,8 @@ async fn start(client: ClientProvider) -> Result<ProxyEndpoint, String> {
 }
 
 /// Starts the loopback proxy on first use. The page sends `x-seamind-token` and the target as
-/// `?u=`; the proxy adds the headers YouTube expects and relays the stream with CORS enabled.
+/// `?u=`; the proxy adds the headers YouTube/Bilibili expects and relays the stream with CORS enabled.
+/// Bilibili targets always egress through the direct `.no_proxy()` client.
 #[tauri::command]
 pub async fn youtube_proxy_info(
     app: AppHandle,
@@ -518,9 +582,14 @@ pub async fn youtube_proxy_info(
     let endpoint = net
         .endpoint()
         .get_or_try_init(|| async move {
+            let app_proxy = app.clone();
             let provider: ClientProvider =
-                Box::new(move || app.state::<YouTubeNet>().client(RedirectScope::YouTube));
-            start(provider).await
+                Box::new(move || app_proxy.state::<YouTubeNet>().client(RedirectScope::YouTube));
+            let direct_provider: ClientProvider = Box::new(move || {
+                app.state::<YouTubeNet>()
+                    .direct_client(RedirectScope::YouTube)
+            });
+            start(provider, direct_provider).await
         })
         .await?;
     Ok(endpoint.clone())
@@ -803,7 +872,13 @@ mod tests {
             ALLOW_LOOPBACK_UPSTREAM.store(true, Ordering::Relaxed);
             let (upstream_port, upstream) = upstream().await;
             let client = crate::youtube_net::build_client(None, RedirectScope::YouTube).unwrap();
-            let endpoint = start(Box::new(move || Ok(client.clone()))).await.unwrap();
+            let direct = crate::youtube_net::build_direct_client(RedirectScope::YouTube).unwrap();
+            let endpoint = start(
+                Box::new(move || Ok(client.clone())),
+                Box::new(move || Ok(direct.clone())),
+            )
+            .await
+            .unwrap();
             Self {
                 endpoint,
                 upstream_port,
@@ -1013,7 +1088,13 @@ mod tests {
     #[ignore = "needs network access to YouTube"]
     async fn live_player_request_and_media_range_through_the_proxy() {
         let client = crate::youtube_net::build_client(None, RedirectScope::YouTube).unwrap();
-        let endpoint = start(Box::new(move || Ok(client.clone()))).await.unwrap();
+        let direct = crate::youtube_net::build_direct_client(RedirectScope::YouTube).unwrap();
+        let endpoint = start(
+            Box::new(move || Ok(client.clone())),
+            Box::new(move || Ok(direct.clone())),
+        )
+        .await
+        .unwrap();
         let http = reqwest::Client::new();
         let through_proxy = |target: &str| {
             let query = url::form_urlencoded::Serializer::new(String::new())
@@ -1231,5 +1312,27 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(denied.status(), 403);
+    }
+
+    #[test]
+    fn identifies_bilibili_hosts_for_direct_no_proxy_egress() {
+        for bili in [
+            "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/video.m4s",
+            "https://cn-gdgz-ct-01-12.bilivideo.cn/upgcxcode/audio.m4s",
+            "https://i0.hdslb.com/bfs/archive/cover.jpg",
+            "https://www.bilibili.com/video/BV1xx411c7mD",
+            "https://upos-hz-mirrorakam.akamaized.net/upgcxcode/a.m4s",
+            "https://xy123.szbdyd.com/stream.m4s",
+        ] {
+            assert!(is_bilibili_host(&url(bili)), "{bili}");
+            assert!(is_allowed_target_with(&url(bili), false), "{bili}");
+        }
+        for yt in [
+            "https://www.youtube.com/youtubei/v1/player",
+            "https://rr1---sn-abc.googlevideo.com/videoplayback",
+            "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+        ] {
+            assert!(!is_bilibili_host(&url(yt)), "{yt}");
+        }
     }
 }

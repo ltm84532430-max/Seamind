@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clampFeedHomeColumns,
+  DEFAULT_FEED_HOME_COLUMNS,
+  feedHomeDensityForColumns,
+  filterCoverItems,
   getFeedHomeDates,
   hasFeedCover,
+  MAX_FEED_HOME_COLUMNS,
+  MIN_FEED_HOME_COLUMNS,
   resolveFeedHomeLayout,
 } from '../src/feed/feed-home-model';
 import type { FeedHomeItem } from '../src/feed/feed-home-model';
@@ -33,5 +39,42 @@ describe('RSS home', () => {
     );
     expect(resolveFeedHomeLayout('mosaic', [empty])).toBe('mosaic');
     expect(hasFeedCover('file:///private')).toBe(false);
+  });
+
+  it('filters out articles without valid covers or with broken cover images', () => {
+    const mk = (id: string, imageUrl: string | null): FeedHomeItem => ({
+      article: { id, imageUrl } as FeedArticle,
+      score: 1,
+      why: [],
+    });
+    const items = [
+      mk('a', 'https://cdn.example.com/1.jpg'),
+      mk('b', null),
+      mk('c', ''),
+      mk('d', 'file:///local.png'),
+      mk('e', 'https://cdn.example.com/broken.jpg'),
+    ];
+    expect(filterCoverItems(items).map((x) => x.article.id)).toEqual([
+      'a',
+      'e',
+    ]);
+    expect(
+      filterCoverItems(items, new Set(['e'])).map((x) => x.article.id),
+    ).toEqual(['a']);
+  });
+
+  it('clamps cover column counts to 2..8 with default 4 and maps density tiers', () => {
+    expect(DEFAULT_FEED_HOME_COLUMNS).toBe(4);
+    expect(MIN_FEED_HOME_COLUMNS).toBe(2);
+    expect(MAX_FEED_HOME_COLUMNS).toBe(8);
+    expect(clampFeedHomeColumns(1)).toBe(2);
+    expect(clampFeedHomeColumns(4)).toBe(4);
+    expect(clampFeedHomeColumns(8)).toBe(8);
+    expect(clampFeedHomeColumns(12)).toBe(8);
+    expect(clampFeedHomeColumns(Number.NaN)).toBe(4);
+
+    expect(feedHomeDensityForColumns(4)).toBe('normal');
+    expect(feedHomeDensityForColumns(6)).toBe('compact');
+    expect(feedHomeDensityForColumns(8)).toBe('dense');
   });
 });

@@ -2,12 +2,13 @@ import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { ActiveWorkspace, Theme } from './app-storage';
 import type { WorkspaceNavEntry } from './workspace-registry';
 
-export type DetachableWorkspaceKey = ActiveWorkspace | 'relations';
+export type DetachableWorkspaceKey = ActiveWorkspace | 'relations' | 'podcasts';
 
 export interface StandaloneWorkspaceTarget {
   workspace: ActiveWorkspace;
   key: DetachableWorkspaceKey;
   knowledgeGraph: boolean;
+  podcastSection?: boolean;
   label: string;
 }
 
@@ -15,6 +16,7 @@ export interface DetachedWorkspaceEntry {
   key: DetachableWorkspaceKey;
   workspace: ActiveWorkspace;
   knowledgeGraph: boolean;
+  podcastSection?: boolean;
   label: string;
   windowLabel: string;
   detachedAt: number;
@@ -25,6 +27,7 @@ export interface WorkspaceDetachBusMessage {
   key: DetachableWorkspaceKey;
   workspace: ActiveWorkspace;
   knowledgeGraph: boolean;
+  podcastSection?: boolean;
   ts: number;
 }
 
@@ -50,6 +53,7 @@ const WORKSPACE_LABELS: Record<DetachableWorkspaceKey, string> = {
   reader: '电子书',
   literature: '论文',
   feed: '订阅',
+  podcasts: '播客',
   player: '播放器',
   browser: '浏览器',
   knowledge: '知识库',
@@ -74,10 +78,13 @@ const activeDetachedWindows = new Map<
 >();
 
 export function resolveDetachableKey(
-  entry: Pick<WorkspaceNavEntry, 'id' | 'knowledgePage'>,
+  entry: Pick<WorkspaceNavEntry, 'id' | 'knowledgePage' | 'feedSection'>,
 ): DetachableWorkspaceKey {
   if (entry.id === 'knowledge' && entry.knowledgePage === 'relations') {
     return 'relations';
+  }
+  if (entry.id === 'feed' && entry.feedSection === 'podcasts') {
+    return 'podcasts';
   }
   return entry.id;
 }
@@ -99,17 +106,22 @@ export function parseStandaloneWorkspaceFromSearch(
   const wsParam = params.get('ws') as ActiveWorkspace | null;
   if (!wsParam || !VALID_WORKSPACES.includes(wsParam)) return null;
   const graph = params.get('graph') === '1';
+  const podcast = params.get('podcast') === '1';
   const rawKey = params.get('key') as DetachableWorkspaceKey | null;
   const key: DetachableWorkspaceKey =
     rawKey === 'relations' || (wsParam === 'knowledge' && graph)
       ? 'relations'
-      : VALID_WORKSPACES.includes(rawKey as ActiveWorkspace)
-        ? (rawKey as ActiveWorkspace)
-        : wsParam;
+      : rawKey === 'podcasts' || (wsParam === 'feed' && podcast)
+        ? 'podcasts'
+        : VALID_WORKSPACES.includes(rawKey as ActiveWorkspace)
+          ? (rawKey as ActiveWorkspace)
+          : wsParam;
+  const isPodcastSection = podcast || key === 'podcasts';
   return {
     workspace: wsParam,
     key,
     knowledgeGraph: graph,
+    ...(isPodcastSection ? { podcastSection: true } : {}),
     label: params.get('label') || getDetachableWorkspaceLabel(key),
   };
 }
@@ -118,6 +130,7 @@ export function buildStandaloneWorkspaceUrl(options: {
   workspace: ActiveWorkspace;
   key: DetachableWorkspaceKey;
   knowledgeGraph?: boolean;
+  podcastSection?: boolean;
   theme?: Theme;
   label?: string;
 }): string {
@@ -130,6 +143,7 @@ export function buildStandaloneWorkspaceUrl(options: {
   params.set('ws', options.workspace);
   params.set('key', options.key);
   if (options.knowledgeGraph) params.set('graph', '1');
+  if (options.podcastSection) params.set('podcast', '1');
   if (options.theme) params.set('theme', options.theme);
   if (options.label) params.set('label', options.label);
   return `${base}?${params.toString()}`;
@@ -271,6 +285,7 @@ export async function openStandaloneWorkspaceWindow(options: {
   workspace: ActiveWorkspace;
   key: DetachableWorkspaceKey;
   knowledgeGraph?: boolean;
+  podcastSection?: boolean;
   label?: string;
   theme?: Theme;
   screenX?: number;
@@ -293,6 +308,7 @@ export async function openStandaloneWorkspaceWindow(options: {
     workspace: options.workspace,
     key: options.key,
     knowledgeGraph: options.knowledgeGraph,
+    podcastSection: options.podcastSection,
     theme: options.theme,
     label: titleLabel,
   });

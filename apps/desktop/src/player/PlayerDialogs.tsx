@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import BilibiliAuthCard from './BilibiliAuthCard';
 import { dateStamp, downloadTextFile } from './download';
 import { usePlayerHost } from './host';
 import { CloseIcon } from './icons';
@@ -328,6 +329,9 @@ export function SettingsDialog({
           动态里隐藏已看完的视频
         </label>
       </div>
+
+      <h3 className="player-dialog-subtitle">Bilibili 视频源账号</h3>
+      <BilibiliAuthCard />
 
       <h3 className="player-dialog-subtitle">我的数据</h3>
       <p className="player-dialog-text">

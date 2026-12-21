@@ -25,6 +25,7 @@ export interface FeedChannelWithStats extends FeedChannel {
   unreadCount: number;
   totalCount: number;
   audioCount: number;
+  audioUnreadCount?: number;
 }
 
 export interface FeedArticle {
@@ -82,6 +83,7 @@ export interface CategoryStats {
   unreadCount: number;
   channelCount: number;
   audioCount: number;
+  audioUnreadCount?: number;
 }
 
 export interface FeedOverview {
@@ -89,6 +91,8 @@ export interface FeedOverview {
   totalArticles: number;
   totalStarred: number;
   totalAudios?: number;
+  totalAudioUnread?: number;
+  totalAudioStarred?: number;
   channels: FeedChannelWithStats[];
   categories: CategoryStats[];
 }

@@ -60,7 +60,7 @@ export function AtlasCanvas({
     () => positions(topics, narrow),
     [topics, narrow],
   );
-  const fit = Math.min(size.w / w, size.h / h, 1.28);
+  const fit = Math.min(size.w / w, size.h / h, 1.12);
   const scale = fit * zoom;
   const edges = useMemo(
     () =>
@@ -172,8 +172,8 @@ export function AtlasCanvas({
         <div
           className={
             'atlas-plane' +
-            (scale < 0.9 ? ' is-small' : '') +
-            (scale < 0.68 ? ' is-mini' : '')
+            (scale < 0.78 ? ' is-small' : '') +
+            (scale < 0.56 ? ' is-mini' : '')
           }
           style={{
             width: w,
@@ -199,14 +199,17 @@ export function AtlasCanvas({
                 <marker
                   key={k}
                   id={uid + k}
-                  markerWidth="7"
-                  markerHeight="7"
-                  refX="6.5"
-                  refY="3.5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  refX="5.5"
+                  refY="3"
                   orient="auto-start-reverse"
                   markerUnits="userSpaceOnUse"
                 >
-                  <path d="M0 0 L7 3.5 L0 7 Z" fill={'var(--wire-' + k + ')'} />
+                  <path
+                    d="M0 0.5 L6 3 L0 5.5 Z"
+                    fill={'var(--wire-' + k + ')'}
+                  />
                 </marker>
               ))}
             </defs>
@@ -261,7 +264,7 @@ export function AtlasCanvas({
                         ? '5 5'
                         : undefined
                     }
-                    strokeWidth={1.7}
+                    strokeWidth={1.45}
                     markerEnd={'url(#' + uid + mode + ')'}
                   />
                   <path

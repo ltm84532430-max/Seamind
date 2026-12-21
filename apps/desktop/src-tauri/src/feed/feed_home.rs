@@ -3,10 +3,10 @@ use regex::{Regex, RegexBuilder};
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const HALF_LIFE_SECONDS: f64 = 64_800.0;
-const ARTICLES_PER_BAND: usize = 12;
+const ARTICLES_PER_BAND: usize = 24;
 const ARCHIVE_WINDOW_SECONDS: i64 = 7 * 86_400;
 const LAYOUTS: [&str; 6] = [
     "auto",
@@ -75,6 +75,15 @@ pub struct HomeRequest {
     window: String,
     interests: String,
     mutes: String,
+    #[serde(default)]
+    require_cover: bool,
+}
+
+fn has_cover_url(url: Option<&str>) -> bool {
+    let Some(raw) = url.map(str::trim) else {
+        return false;
+    };
+    raw.len() > 10 && (raw.starts_with("https://") || raw.starts_with("http://"))
 }
 
 #[derive(Debug, Serialize)]
@@ -272,11 +281,24 @@ fn query_home(
     mutes: &[Rule],
 ) -> rusqlite::Result<FeedHome> {
     let oldest = request.today.min(request.week).min(request.month);
-    let counts = conn.query_row(
+    let cover_clause = if request.require_cover {
+        " AND image_url IS NOT NULL AND image_url != '' AND (image_url LIKE 'https://%' OR image_url LIKE 'http://%')"
+    } else {
+        ""
+    };
+    let a_cover_clause = if request.require_cover {
+        " AND a.image_url IS NOT NULL AND a.image_url != '' AND (a.image_url LIKE 'https://%' OR a.image_url LIKE 'http://%')"
+    } else {
+        ""
+    };
+    let counts_sql = format!(
         "SELECT COUNT(*) FILTER (WHERE published_at >= ?1),
                 COUNT(*) FILTER (WHERE published_at >= ?2),
                 COUNT(*) FILTER (WHERE published_at >= ?3)
-         FROM feed_articles WHERE hidden = 0 AND published_at BETWEEN ?4 AND ?5",
+         FROM feed_articles WHERE hidden = 0{cover_clause} AND published_at BETWEEN ?4 AND ?5"
+    );
+    let counts = conn.query_row(
+        &counts_sql,
         params![request.today, request.week, request.month, oldest, now],
         |row| {
             Ok(HomeCounts {
@@ -286,22 +308,69 @@ fn query_home(
             })
         },
     )?;
-    let mut trend_query = conn.prepare(
-        "SELECT COUNT(*) FROM feed_articles
-         WHERE hidden = 0 AND published_at >= ?1 AND published_at < ?2",
-    )?;
-    let trend = request
+
+    // Single range query for 14-day trend instead of 14 sequential COUNT(*) queries.
+    // Bucketing against local-day boundaries in Rust preserves exact DST boundaries.
+    let trend_start = request.boundaries[0];
+    let trend_end = request.boundaries[request.boundaries.len() - 1].min(now + 1);
+    let mut trend: Vec<HomeBucket> = request
         .boundaries
         .windows(2)
-        .map(|pair| {
-            let count =
-                trend_query.query_row(params![pair[0], pair[1].min(now + 1)], |row| row.get(0))?;
-            Ok(HomeBucket {
-                start: pair[0],
-                count,
-            })
+        .map(|pair| HomeBucket {
+            start: pair[0],
+            count: 0,
         })
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect();
+    let trend_sql = format!(
+        "SELECT published_at FROM feed_articles
+         WHERE hidden = 0{cover_clause} AND published_at >= ?1 AND published_at < ?2"
+    );
+    let mut trend_query = conn.prepare(&trend_sql)?;
+    for ts_res in trend_query.query_map(params![trend_start, trend_end], |row| {
+        row.get::<_, i64>(0)
+    })? {
+        let ts = ts_res?;
+        let bucket_idx = request
+            .boundaries
+            .partition_point(|&boundary| boundary <= ts)
+            .saturating_sub(1);
+        if let Some(bucket) = trend.get_mut(bucket_idx) {
+            bucket.count += 1;
+        }
+    }
+
+    let calendar_start = match request.window.as_str() {
+        "week" => request.week,
+        "month" => request.month,
+        _ => request.today,
+    };
+    let active_window_count = match request.window.as_str() {
+        "week" => counts.week,
+        "month" => counts.month,
+        _ => counts.today,
+    };
+    // Keep calendar counts and the headline tied to today. If all calendar
+    // ranges are empty, show a dated fallback drawn from the local archive.
+    let archive_until = if counts.today == 0 && counts.week == 0 && counts.month == 0 {
+        let archive_sql = format!(
+            "SELECT MAX(published_at) FROM feed_articles
+             WHERE hidden = 0{cover_clause} AND published_at > 0 AND published_at <= ?1"
+        );
+        conn.query_row(&archive_sql, [now], |row| row.get::<_, Option<i64>>(0))?
+    } else {
+        None
+    };
+
+    // Fast-path: selected window has zero matching articles and no archive fallback needed.
+    if archive_until.is_none() && active_window_count == 0 && counts.today == 0 {
+        return Ok(FeedHome {
+            counts,
+            trend,
+            headline: None,
+            archive_until: None,
+            bands: Vec::new(),
+        });
+    }
 
     let mut source_query = conn.prepare(
         "SELECT channel_id, SUM(CASE WHEN engaged = 1 OR starred = 1 OR has_translation = 1 THEN 1 ELSE 0 END), COUNT(*)
@@ -313,55 +382,54 @@ fn query_home(
         })?
         .collect::<rusqlite::Result<HashMap<_, _>>>()?;
 
-    let calendar_start = match request.window.as_str() {
-        "week" => request.week,
-        "month" => request.month,
-        _ => request.today,
-    };
-    // Keep calendar counts and the headline tied to today. If all calendar
-    // ranges are empty, show a dated fallback drawn from the local archive.
-    let archive_until = if counts.today == 0 && counts.week == 0 && counts.month == 0 {
-        conn.query_row(
-            "SELECT MAX(published_at) FROM feed_articles
-             WHERE hidden = 0 AND published_at > 0 AND published_at <= ?1",
-            [now],
-            |row| row.get::<_, Option<i64>>(0),
-        )?
-    } else {
-        None
-    };
     let start = archive_until.map_or(calendar_start, |last| {
         (last - ARCHIVE_WINDOW_SECONDS + 1).max(1)
     });
     let end = archive_until.unwrap_or(now);
-    // Stream summaries within the selected publication window and retain only
-    // the highest-ranked results. Older pinned or relevant articles can still win.
-    let mut candidates = conn.prepare(
+    let query_start = start.min(request.today);
+
+    // Pre-compute multi-source duplicate hashes once for the window (+ 7-day buffer)
+    // instead of running a correlated EXISTS subquery for every candidate row.
+    let dedupe_since = query_start.saturating_sub(ARCHIVE_WINDOW_SECONDS);
+    let mut dedupe_query = conn.prepare(
+        "SELECT dedupe_hash
+         FROM feed_articles
+         WHERE hidden = 0 AND dedupe_hash != '' AND published_at BETWEEN ?1 AND ?2
+         GROUP BY dedupe_hash
+         HAVING COUNT(DISTINCT channel_id) > 1",
+    )?;
+    let duplicate_hashes = dedupe_query
+        .query_map(params![dedupe_since, end], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<HashSet<_>>>()?;
+
+    // Stream summaries within the selected publication window with cover filter pushed down.
+    let candidates_sql = format!(
         "SELECT a.id, a.channel_id, c.title, a.guid, a.title, a.author, a.url, '', a.summary,
                 a.published_at, a.read_status, a.starred, a.reading_time_min, a.created_at,
                 a.audio_url, a.audio_type, a.audio_duration, a.image_url, a.feed_content IS NOT NULL,
-                c.category, COALESCE(cat.home_layout, 'auto'), c.pinned,
-                a.dedupe_hash != '' AND EXISTS (
-                  SELECT 1 FROM feed_articles d
-                  WHERE d.dedupe_hash = a.dedupe_hash AND d.channel_id != a.channel_id AND d.hidden = 0
-                )
+                c.category, COALESCE(cat.home_layout, 'auto'), c.pinned, a.dedupe_hash
          FROM feed_articles a
          JOIN feed_channels c ON c.id = a.channel_id
          LEFT JOIN feed_categories cat ON cat.name = c.category
-         WHERE a.hidden = 0 AND a.published_at BETWEEN ?1 AND ?2",
-    )?;
+         WHERE a.hidden = 0{a_cover_clause} AND a.published_at BETWEEN ?1 AND ?2"
+    );
+    let mut candidates = conn.prepare(&candidates_sql)?;
     let mut bands = BTreeMap::<String, HomeBand>::new();
     let mut headline = None;
-    for candidate in candidates.query_map(params![start.min(request.today), end], |row| {
+    for candidate in candidates.query_map(params![query_start, end], |row| {
         Ok((
             map_row_to_article(row)?,
             row.get::<_, String>(19)?,
             row.get::<_, String>(20)?,
             row.get::<_, bool>(21)?,
-            row.get::<_, bool>(22)?,
+            row.get::<_, String>(22)?,
         ))
     })? {
-        let (article, category, layout, pinned, duplicate) = candidate?;
+        let (article, category, layout, pinned, dedupe_hash) = candidate?;
+        if request.require_cover && !has_cover_url(article.image_url.as_deref()) {
+            continue;
+        }
+        let duplicate = !dedupe_hash.is_empty() && duplicate_hashes.contains(&dedupe_hash);
         let source_affinity = affinities
             .get(&article.channel_id)
             .copied()
@@ -498,6 +566,7 @@ mod tests {
                 window: "week".into(),
                 interests: "大模型".into(),
                 mutes: "广告".into(),
+                require_cover: false,
             },
             now,
         )
@@ -525,6 +594,7 @@ mod tests {
                 window: "today".into(),
                 interests: "大模型".into(),
                 mutes: "广告".into(),
+                require_cover: false,
             },
             later + 600,
         )
@@ -574,5 +644,122 @@ mod tests {
             )
             .unwrap();
         assert_eq!((layout.as_str(), migrated), ("magazine", 2));
+    }
+
+    #[test]
+    fn require_cover_and_single_query_trend_match_and_rank_priorities() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::feed_store::init_schema_in_memory(&conn).unwrap();
+        let today = 1_800_000_000;
+        let now = today + 600;
+        conn.execute_batch(
+            "INSERT INTO feed_channels (id,url,title,category,created_at,updated_at,pinned,sync_status,last_sync_at) VALUES
+              ('pinned-ch','https://p.example/feed','Pinned','技术',0,0,1,'idle',100),
+              ('cover-ch','https://c.example/feed','Cover','技术',0,0,0,'idle',200),
+              ('text-ch','https://t.example/feed','Text','技术',0,0,0,'idle',50),
+              ('pod-ch','https://pod.example/feed','Podcast','播客',0,0,0,'idle',10);",
+        )
+        .unwrap();
+        for (id, ch, title, published, img, audio, hash) in [
+            ("c1", "cover-ch", "有图今日1", today + 30, Some("https://img.example/1.jpg"), None, "dup"),
+            ("c2", "pinned-ch", "有图今日2", today + 20, Some("http://img.example/2.png"), None, "dup"),
+            ("c3", "cover-ch", "有图昨日", today - 120, Some("https://img.example/3.webp"), None, "u3"),
+            ("n1", "text-ch", "无图今日", today + 40, None, None, "u4"),
+            ("n2", "text-ch", "空图今日", today + 50, Some(""), None, "u5"),
+            ("n3", "text-ch", "非法协议", today + 60, Some("javascript:alert(1)"), None, "u6"),
+            ("p1", "pod-ch", "播客音频", today + 70, Some("https://img.example/pod.jpg"), Some("https://pod.example/1.mp3"), "u7"),
+        ] {
+            conn.execute(
+                "INSERT INTO feed_articles (id,channel_id,guid,title,url,content,published_at,created_at,hidden,image_url,audio_url,dedupe_hash)
+                 VALUES (?1,?2,?1,?3,'https://example.com','<p>x</p>',?4,?4,0,?5,?6,?7)",
+                params![id, ch, title, published, img, audio, hash],
+            )
+            .unwrap();
+        }
+
+        let response = build(
+            &conn,
+            HomeRequest {
+                today,
+                week: today - 86_400,
+                month: today - 86_400 * 10,
+                boundaries: (-13..=1).map(|day| today + day * 86_400).collect(),
+                window: "week".into(),
+                interests: String::new(),
+                mutes: String::new(),
+                require_cover: true,
+            },
+            now,
+        )
+        .unwrap();
+
+        assert_eq!(response.counts.today, 3);
+        assert_eq!(response.counts.week, 4);
+        assert_eq!(response.trend[12].count, 1);
+        assert_eq!(response.trend[13].count, 3);
+        let all_ids: Vec<&str> = response
+            .bands
+            .iter()
+            .flat_map(|band| band.items.iter().map(|item| item.article.id.as_str()))
+            .collect();
+        assert_eq!(all_ids.len(), 4);
+        assert!(!all_ids.contains(&"n1"));
+        assert!(!all_ids.contains(&"n2"));
+        assert!(!all_ids.contains(&"n3"));
+        let dup_item = response
+            .bands
+            .iter()
+            .flat_map(|b| b.items.iter())
+            .find(|item| item.article.id == "c1")
+            .unwrap();
+        assert!(dup_item.why.iter().any(|w| w == "多源同时报道"));
+
+        let priorities = crate::feed_store::list_refresh_priorities(&conn).unwrap();
+        let mut ids = vec![
+            "pod-ch".to_string(),
+            "text-ch".to_string(),
+            "cover-ch".to_string(),
+            "pinned-ch".to_string(),
+        ];
+        ids.sort_by_key(|id| {
+            priorities
+                .get(id)
+                .map(|m| m.priority_key())
+                .unwrap_or((9, 1, i64::MAX))
+        });
+        assert_eq!(ids, vec!["pinned-ch", "cover-ch", "text-ch", "pod-ch"]);
+    }
+
+    #[test]
+    fn readonly_connection_reads_concurrently_with_wal_writer() {
+        let mut path = std::env::temp_dir();
+        path.push(format!("seamind_feed_wal_test_{}.sqlite3", uuid::Uuid::new_v4()));
+        let writer = crate::feed_store::open(&path).unwrap();
+        let reader = crate::feed_store::open_readonly(&path).unwrap();
+        let today = 1_800_000_000;
+        let now = today + 600;
+
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let res = build(
+            &reader,
+            HomeRequest {
+                today,
+                week: today - 86_400,
+                month: today - 86_400 * 10,
+                boundaries: (-13..=1).map(|day| today + day * 86_400).collect(),
+                window: "today".into(),
+                interests: String::new(),
+                mutes: String::new(),
+                require_cover: true,
+            },
+            now,
+        );
+        writer.execute_batch("ROLLBACK").unwrap();
+        drop(reader);
+        drop(writer);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite3-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite3-shm"));
+        assert!(res.is_ok());
     }
 }

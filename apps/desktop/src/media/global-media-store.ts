@@ -26,6 +26,7 @@ export interface ActiveVideoMeta {
   canSeek: boolean;
   isEmbedMode?: boolean;
   externalOnly?: boolean;
+  activeCaption?: string | null;
 }
 
 export interface ActivePodcastMeta {
@@ -40,6 +41,19 @@ export interface ActivePodcastMeta {
   muted: boolean;
   canSeek: boolean;
   captionEnabled?: boolean;
+  activeCaption?: string | null;
+}
+
+export function formatCaptionLine(
+  text?: string | null,
+  translation?: string | null,
+): string | null {
+  const cleanText = text?.replace(/\s+/g, ' ').trim() ?? '';
+  const cleanTranslation = translation?.replace(/\s+/g, ' ').trim() ?? '';
+  if (cleanText && cleanTranslation && cleanTranslation !== cleanText) {
+    return `${cleanText}  ·  ${cleanTranslation}`;
+  }
+  return cleanText || cleanTranslation || null;
 }
 
 export type ActiveMediaMeta = ActiveVideoMeta | ActivePodcastMeta;
@@ -103,7 +117,8 @@ function shallowEqualMeta(
     a.duration !== b.duration ||
     a.playbackRate !== b.playbackRate ||
     a.muted !== b.muted ||
-    a.canSeek !== b.canSeek
+    a.canSeek !== b.canSeek ||
+    (a.activeCaption ?? null) !== (b.activeCaption ?? null)
   ) {
     return false;
   }
@@ -119,6 +134,7 @@ function shallowEqualMeta(
 export class GlobalMediaStore {
   private activeWorkspace: ActiveWorkspace;
   private secondaryWorkspace: ActiveWorkspace | null = null;
+  private podcastSectionVisible = true;
   private activeSource: MediaSourceKind | null = null;
   private docked = false;
   private focusEpoch = 0;
@@ -163,9 +179,12 @@ export class GlobalMediaStore {
 
   private isSourceVisible(kind: MediaSourceKind) {
     const origin = originWorkspaceOf(kind);
-    return (
-      origin === this.activeWorkspace || origin === this.secondaryWorkspace
-    );
+    const workspaceVisible =
+      origin === this.activeWorkspace || origin === this.secondaryWorkspace;
+    if (kind === 'podcast') {
+      return workspaceVisible && this.podcastSectionVisible;
+    }
+    return workspaceVisible;
   }
 
   private recomputeCachedSnapshots() {
@@ -272,6 +291,22 @@ export class GlobalMediaStore {
       // A pause from the island stays docked when navigating between other pages.
       this.docked = canDock(this.metaByKind[source]);
       if (!this.docked) this.activeSource = null;
+    }
+    this.emitMeta();
+  }
+
+  setPodcastSectionVisible(visible: boolean) {
+    if (this.podcastSectionVisible === visible) return;
+    const wasVisible =
+      this.activeSource === 'podcast' && this.isSourceVisible('podcast');
+    this.podcastSectionVisible = visible;
+    if (this.activeSource === 'podcast') {
+      if (this.isSourceVisible('podcast')) {
+        this.docked = false;
+      } else if (wasVisible) {
+        this.docked = canDock(this.metaByKind.podcast);
+        if (!this.docked) this.activeSource = null;
+      }
     }
     this.emitMeta();
   }

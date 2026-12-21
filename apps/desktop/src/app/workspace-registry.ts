@@ -6,6 +6,7 @@ export type WorkspaceNavIconId =
   | 'reader'
   | 'literature'
   | 'feed'
+  | 'podcast'
   | 'player'
   | 'browser'
   | 'knowledge'
@@ -29,6 +30,7 @@ export interface WorkspaceNavEntry {
   icon: WorkspaceNavIconId;
   keepAlive: boolean;
   knowledgePage?: 'relations';
+  feedSection?: 'podcasts';
 }
 
 export const WORKSPACE_NAV_GROUPS: ReadonlyArray<{
@@ -67,6 +69,16 @@ export const WORKSPACE_NAV_ENTRIES: readonly WorkspaceNavEntry[] = [
     group: 'reading',
     icon: 'feed',
     keepAlive: true,
+  },
+  {
+    id: 'feed',
+    matches: ['feed'],
+    label: '播客',
+    shortLabel: '播客',
+    group: 'reading',
+    icon: 'podcast',
+    keepAlive: true,
+    feedSection: 'podcasts',
   },
   {
     id: 'player',

@@ -1,3 +1,11 @@
+import {
+  bilibiliChannelUrl,
+  bilibiliWatchUrl,
+  isBilibiliChannelId,
+  isBilibiliPlaylistId,
+  isBilibiliVideoId,
+  parseBilibiliTextTarget,
+} from './bilibili';
 import { parseYouTubeEmbedInput } from './youtube';
 
 /** What a pasted link, handle or id points at. */
@@ -13,7 +21,9 @@ export type YouTubeTarget =
   | { kind: 'channel'; channelId: string }
   | { kind: 'handle'; handle: string }
   /** A `/c/name` or `/user/name` address, which only YouTube can turn into a channel. */
-  | { kind: 'lookup'; url: string };
+  | { kind: 'lookup'; url: string }
+  /** A Bilibili short link (`b23.tv`) or `av` link resolved via the Python Bilibili engine. */
+  | { kind: 'bili-short-url'; url: string };
 
 const videoIdPattern = /^[\w-]{11}$/;
 const channelIdPattern = /^UC[\w-]{22}$/;
@@ -34,15 +44,15 @@ const youtubeHosts = new Set([
 ]);
 
 export function isVideoId(value: string): boolean {
-  return videoIdPattern.test(value);
+  return videoIdPattern.test(value) || isBilibiliVideoId(value);
 }
 
 export function isChannelId(value: string): boolean {
-  return channelIdPattern.test(value);
+  return channelIdPattern.test(value) || isBilibiliChannelId(value);
 }
 
 export function isPlaylistId(value: string): boolean {
-  return playlistIdPattern.test(value);
+  return playlistIdPattern.test(value) || isBilibiliPlaylistId(value);
 }
 
 function validListId(value: string | null): string | null {
@@ -98,13 +108,42 @@ function targetFromUrl(url: URL, original: string): YouTubeTarget | null {
   return null;
 }
 
+const EMBEDDED_HTTP_URL_RE =
+  /https?:\/\/[^\s<>'"\u3000【】（）《》「」『』，。！？、；：]+/i;
+const TRAILING_URL_PUNCTUATION_RE = /[),.;!?'"`]+$/;
+
+/**
+ * Extracts the first `http://` or `https://` URL from arbitrary share text
+ * (e.g. `【视频标题】https://www.bilibili.com/video/BV...`).
+ */
+export function extractHttpUrlFromText(input: string): string | null {
+  const match = EMBEDDED_HTTP_URL_RE.exec(input);
+  if (!match) return null;
+  let candidate = match[0];
+  while (TRAILING_URL_PUNCTUATION_RE.test(candidate)) {
+    candidate = candidate.slice(0, -1);
+  }
+  return candidate.length > 'https://'.length ? candidate : null;
+}
+
+/**
+ * Normalizes any pasted link or share snippet: if it contains an `http(s)://` URL,
+ * trims everything before `http(s)://` and any trailing share text after the URL.
+ */
+export function normalizePastedLinkText(input: string): string {
+  const extracted = extractHttpUrlFromText(input);
+  return extracted ?? input.trim();
+}
+
 /**
  * Works out what the user pasted into the address box: a video (with its start time), a playlist, a
  * channel by id or `@handle`, or an address only YouTube can resolve.
  */
 export function parseYouTubeTarget(input: string): YouTubeTarget | null {
-  const text = input.trim();
+  const text = normalizePastedLinkText(input);
   if (!text) return null;
+  const bili = parseBilibiliTextTarget(text);
+  if (bili) return bili;
   const bare = targetFromBareText(text);
   if (bare) return bare;
   let candidate = text;
@@ -124,19 +163,26 @@ export function channelIdFromUrl(value: string): string | null {
 }
 
 export function videoWatchUrl(videoId: string, startSeconds = 0): string {
+  if (isBilibiliVideoId(videoId)) {
+    return bilibiliWatchUrl(videoId, startSeconds);
+  }
   const suffix = startSeconds > 0 ? `&t=${Math.floor(startSeconds)}s` : '';
   return `https://www.youtube.com/watch?v=${videoId}${suffix}`;
 }
 
 export function channelUrl(channelId: string): string {
+  if (isBilibiliChannelId(channelId)) {
+    return bilibiliChannelUrl(channelId);
+  }
   return `https://www.youtube.com/channel/${channelId}`;
 }
 
-/** A list thumbnail; `i.ytimg.com` is the only picture host the app's CSP lets through. */
+/** A list thumbnail; returns empty string for Bilibili items (which supply `item.thumbnailUrl`). */
 export function thumbnailUrl(
   videoId: string,
   quality: 'mq' | 'hq' | 'maxres' = 'mq',
 ): string {
+  if (isBilibiliVideoId(videoId)) return '';
   const name =
     quality === 'maxres'
       ? 'maxresdefault'

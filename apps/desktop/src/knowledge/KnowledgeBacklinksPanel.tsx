@@ -13,6 +13,7 @@ import type {
 import type { OpenKnowledgeNoteOptions } from './use-knowledge-split';
 import type { WhiteboardBacklink } from '../whiteboard/whiteboard-types';
 import './knowledge-backlinks.css';
+import { EditorFileReferences, type LinkedEditorFile } from './EditorFileLinks';
 
 type SortMode = 'name-asc' | 'name-desc' | 'updated' | 'count';
 
@@ -96,6 +97,8 @@ function renderUnlinkedSnippet(text: string, term: string): ReactNode {
 }
 
 export interface KnowledgeBacklinksPanelProps {
+  editorFiles?: readonly LinkedEditorFile[];
+  onOpenEditorFile?: (id: string) => void;
   variant: 'sidebar' | 'document';
   documentTitle: string;
   backlinks: readonly DocumentBacklink[];
@@ -117,6 +120,8 @@ export interface KnowledgeBacklinksPanelProps {
 }
 
 export function KnowledgeBacklinksPanel({
+  editorFiles = [],
+  onOpenEditorFile,
   variant,
   documentTitle,
   backlinks,
@@ -197,12 +202,12 @@ export function KnowledgeBacklinksPanel({
     return filtered;
   }, [incomingUnlinkedMentions, normalizedQuery, sortBy]);
 
-  const totalLinkedMatches = useMemo(
-    () =>
-      backlinks.reduce((sum, item) => sum + item.count, 0) +
-      whiteboardBacklinks.length,
-    [backlinks, whiteboardBacklinks.length],
+  const noteMatches = useMemo(
+    () => backlinks.reduce((sum, item) => sum + item.count, 0),
+    [backlinks],
   );
+  const totalLinkedMatches =
+    noteMatches + whiteboardBacklinks.length + editorFiles.length;
   const totalUnlinkedMatches = useMemo(
     () => incomingUnlinkedMentions.reduce((sum, item) => sum + item.count, 0),
     [incomingUnlinkedMentions],
@@ -291,6 +296,13 @@ export function KnowledgeBacklinksPanel({
         </div>
       )}
 
+      {onOpenEditorFile && (
+        <EditorFileReferences
+          links={editorFiles}
+          query={normalizedQuery}
+          onOpen={onOpenEditorFile}
+        />
+      )}
       {/* Section 1: Linked Mentions */}
       <section className="kb-bl-section">
         <button
@@ -301,7 +313,7 @@ export function KnowledgeBacklinksPanel({
         >
           <span className="kb-bl-chevron">{linkedSectionOpen ? '▾' : '▸'}</span>
           <span className="kb-bl-section-title">已链接的提及</span>
-          <span className="kb-bl-badge">{totalLinkedMatches}</span>
+          <span className="kb-bl-badge">{noteMatches}</span>
         </button>
         {linkedSectionOpen && (
           <div className="kb-bl-section-list">
@@ -560,6 +572,13 @@ export function KnowledgeBacklinksPanel({
 
   const renderOutgoingBody = () => (
     <div className="kb-bl-body">
+      {onOpenEditorFile && (
+        <EditorFileReferences
+          links={editorFiles}
+          query=""
+          onOpen={onOpenEditorFile}
+        />
+      )}
       <section className="kb-bl-section">
         <div className="kb-bl-section-head is-static">
           <span className="kb-bl-section-title">已链接的出链</span>
@@ -708,7 +727,7 @@ export function KnowledgeBacklinksPanel({
           className={`kb-bl-subtab${subTab === 'outgoing' ? ' is-active' : ''}`}
           onClick={() => setSubTab('outgoing')}
         >
-          出链 <span>{outgoingLinks.length}</span>
+          出链 <span>{outgoingLinks.length + editorFiles.length}</span>
         </button>
       </div>
       {subTab === 'backlinks' ? renderBacklinksBody() : renderOutgoingBody()}

@@ -1,5 +1,10 @@
 import { Transformer } from 'markmap-lib';
 import { isScalar, isSeq, parseDocument } from 'yaml';
+import {
+  editorFileId,
+  editorLinkPrefix,
+  type EditorFileLink,
+} from './editor-file-link';
 
 export type GraphLinkType = 'wikilink' | 'markdown' | 'embed';
 
@@ -150,6 +155,7 @@ export function parseGraphDocument(markdown: string) {
     return isScalar(value) ? value.value : undefined;
   };
   const links: ParsedGraphLink[] = [];
+  const editorFiles = new Map<string, EditorFileLink>();
   const inlineTags = new Set<string>();
   const inlineTagRe =
     /(?:^|[\s(（[【,;，；])#([\w\u4e00-\u9fa5][\w\u4e00-\u9fa5\-_/]{0,38})/g;
@@ -186,6 +192,28 @@ export function parseGraphDocument(markdown: string) {
       } else if (token.type === 'link_open' || token.type === 'image') {
         const target = token.attrGet(token.type === 'image' ? 'src' : 'href');
         if (!target || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target)) continue;
+        // Editor resources have their own reverse lookup. Never resolve them as
+        // vault paths, headings, attachments or missing graph nodes.
+        if (target.startsWith(editorLinkPrefix)) {
+          const fileId = editorFileId(target);
+          if (
+            token.type === 'link_open' &&
+            fileId &&
+            !editorFiles.has(fileId)
+          ) {
+            let label = '';
+            for (let n = index + 1; n < block.children.length; n++) {
+              const part = block.children[n];
+              if (part.type === 'link_close') break;
+              label += part.content;
+            }
+            editorFiles.set(fileId, {
+              fileId,
+              label: label.trim() || '代码文件',
+            });
+          }
+          continue;
+        }
         const text =
           token.type === 'image'
             ? token.content
@@ -228,6 +256,7 @@ export function parseGraphDocument(markdown: string) {
   return {
     aliases: listOfStrings(metadataValue('aliases') ?? metadataValue('alias')),
     tags: [...new Set([...yamlTags, ...inlineTags])].filter(Boolean),
+    ...(editorFiles.size ? { editorFiles: [...editorFiles.values()] } : {}),
     links,
   };
 }

@@ -642,6 +642,7 @@ export function useAppController(options?: {
   const [bookMindmapBusy, setBookMindmapBusy] = useState(false);
   const [bookKnowledgeBusy, setBookKnowledgeBusy] = useState(false);
   const knowledgeGraphOpen = useWorkspaceStore((s) => s.knowledgeGraphOpen);
+  const feedSection = useWorkspaceStore((s) => s.feedSection);
   const detachedWorkspaces = useWorkspaceStore((s) => s.detachedWorkspaces);
   const clearWorkspaceDetached = useWorkspaceStore(
     (s) => s.clearWorkspaceDetached,
@@ -656,9 +657,16 @@ export function useAppController(options?: {
             : detachedWorkspaces.knowledge,
         );
       }
+      if (ws === 'feed') {
+        return Boolean(
+          feedSection === 'podcasts'
+            ? detachedWorkspaces.podcasts
+            : detachedWorkspaces.feed,
+        );
+      }
       return Boolean(detachedWorkspaces[ws]);
     },
-    [detachedWorkspaces, knowledgeGraphOpen, standaloneWorkspace],
+    [detachedWorkspaces, feedSection, knowledgeGraphOpen, standaloneWorkspace],
   );
   const effectiveSecondaryWorkspace: ActiveWorkspace | null =
     standaloneWorkspace
@@ -1097,7 +1105,8 @@ export function useAppController(options?: {
 
   useLayoutEffect(() => {
     media.setWorkspace(activeWorkspace, effectiveSecondaryWorkspace);
-  }, [media, activeWorkspace, effectiveSecondaryWorkspace]);
+    media.setPodcastSectionVisible(feedSection === 'podcasts');
+  }, [media, activeWorkspace, effectiveSecondaryWorkspace, feedSection]);
 
   useEffect(() => {
     if (isWorkspaceVisible('player')) markOpened('player');
@@ -7668,6 +7677,7 @@ export function useAppController(options?: {
     workspaceContext: agentWorkspaceContext,
     onNavigateWorkspace: (ws) => setActiveWorkspace(ws),
     onOpenBook: (book) => void openLibraryEpub(book),
+    onOpenDocument: (note) => void openMap(note),
     onOpenYouTubeVideo: (videoId, startSeconds, title) =>
       openYouTubeVideoInPlayer(videoId, startSeconds ?? 0, title),
     onApplyKnowledgeDocumentProposal: async (proposal) => {
@@ -7858,7 +7868,11 @@ export function useAppController(options?: {
         ? ((knowledgeGraphOpen
             ? detachedWorkspaces.relations
             : detachedWorkspaces.knowledge) ?? null)
-        : (detachedWorkspaces[activeWorkspace] ?? null);
+        : activeWorkspace === 'feed'
+          ? ((feedSection === 'podcasts'
+              ? detachedWorkspaces.podcasts
+              : detachedWorkspaces.feed) ?? null)
+          : (detachedWorkspaces[activeWorkspace] ?? null);
 
   const slimUtilityBarVisible = Boolean(
     !standaloneWorkspace && (universalSplitActive || hasActiveMiniMedia),
@@ -8015,13 +8029,14 @@ export function useAppController(options?: {
   const slimBarProps: SlimUtilityBarProps = {
     hasActiveMedia: hasActiveMiniMedia,
     onJumpToMediaSource: (kind) => {
-      const { selectWorkspace } = useWorkspaceStore.getState();
+      const { selectWorkspace, setFeedSection } = useWorkspaceStore.getState();
       if (kind === 'video') {
         setPlayerOpened(true);
         selectWorkspace('player');
         return;
       }
       setFeedOpened(true);
+      setFeedSection('podcasts');
       if (activePodcastArticle) {
         feedFocusRequestIdRef.current += 1;
         setFeedFocusArticleRequest({

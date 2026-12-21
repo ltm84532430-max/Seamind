@@ -198,15 +198,23 @@ pub fn write_file_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::R
     })
 }
 
+const BILIBILI_WEBVIEW_PROXY_BYPASS: &str = "localhost;127.0.0.1;[::1];bilibili.com;*.bilibili.com;bilivideo.com;*.bilivideo.com;bilivideo.cn;*.bilivideo.cn;*.hdslb.com;*.biliapi.net;*.biliapi.com;*.szbdyd.com;b23.tv;*.b23.tv;bili2233.cn;*.bili2233.cn";
+
 /// WebView2 only reads extra Chromium switches while it creates its environment, so the proxy has to
 /// be in the process environment before the first window exists.
 pub fn apply_webview_proxy_env() {
     let proxy = load_settings().proxy_url.or_else(detected_system_proxy);
     if let Some(proxy) = &proxy {
-        let flag = format!("--proxy-server={proxy}");
-        let merged = match std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
-            Ok(existing) if !existing.trim().is_empty() => format!("{existing} {flag}"),
-            _ => flag,
+        let mut flags = format!("--proxy-server={proxy}");
+        let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+        if !existing.contains("--proxy-bypass-list=") {
+            flags.push_str(" --proxy-bypass-list=");
+            flags.push_str(BILIBILI_WEBVIEW_PROXY_BYPASS);
+        }
+        let merged = if !existing.trim().is_empty() {
+            format!("{existing} {flags}")
+        } else {
+            flags
         };
         std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
     }
@@ -289,9 +297,23 @@ pub(crate) fn build_client(
         .map_err(|error| format!("无法创建网络客户端：{error}"))
 }
 
+pub(crate) fn build_direct_client(scope: RedirectScope) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent(DEFAULT_USER_AGENT)
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(30))
+        .pool_idle_timeout(Duration::from_secs(90))
+        .tcp_keepalive(Duration::from_secs(30))
+        .redirect(redirect_policy(scope))
+        .no_proxy()
+        .build()
+        .map_err(|error| format!("无法创建直连网络客户端：{error}"))
+}
+
 pub struct YouTubeNet {
     settings: RwLock<YouTubeSettings>,
     clients: Mutex<HashMap<RedirectScope, (Option<String>, reqwest::Client)>>,
+    direct_clients: Mutex<HashMap<RedirectScope, reqwest::Client>>,
     endpoint: tokio::sync::OnceCell<crate::youtube_proxy::ProxyEndpoint>,
 }
 
@@ -300,6 +322,7 @@ impl Default for YouTubeNet {
         Self {
             settings: RwLock::new(load_settings()),
             clients: Mutex::new(HashMap::new()),
+            direct_clients: Mutex::new(HashMap::new()),
             endpoint: tokio::sync::OnceCell::new(),
         }
     }
@@ -330,6 +353,21 @@ impl YouTubeNet {
         }
         let client = build_client(effective_proxy.as_deref(), scope)?;
         clients.insert(scope, (effective_proxy, client.clone()));
+        Ok(client)
+    }
+
+    /// Direct client with `.no_proxy()` for domestic origins (e.g. Bilibili CDN) so they never
+    /// route through the YouTube/system proxy.
+    pub fn direct_client(&self, scope: RedirectScope) -> Result<reqwest::Client, String> {
+        let mut clients = self
+            .direct_clients
+            .lock()
+            .map_err(|_| "直连网络客户端状态不可用。".to_string())?;
+        if let Some(client) = clients.get(&scope) {
+            return Ok(client.clone());
+        }
+        let client = build_direct_client(scope)?;
+        clients.insert(scope, client.clone());
         Ok(client)
     }
 

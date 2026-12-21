@@ -1,5 +1,7 @@
 import {
   preparePaginatedDomBlocks,
+  buildBookPageIndex,
+  type BookPageIndex,
   type BookPaginationMetrics,
 } from './markdown-book-pagination';
 import { addWideTableControl } from './wide-table';
@@ -260,35 +262,138 @@ function tableRowGroups(table: HTMLTableElement): {
   return { groups, columnCount };
 }
 
-function measureTableColumns(
-  table: HTMLTableElement,
-  count: number,
-): HTMLTableColElement {
-  const colgroup = document.createElement('colgroup');
-  const measuringBody = table.createTBody();
-  const row = measuringBody.insertRow();
-  for (let column = 0; column < count; column += 1) row.insertCell();
-  for (const cell of row.cells) {
-    const col = document.createElement('col');
-    col.style.width = `${cell.getBoundingClientRect().width}px`;
-    colgroup.append(col);
+interface TablePart {
+  end: number;
+  pageStart: boolean;
+  clippedHeight?: number;
+}
+
+interface TablePlan {
+  compact: boolean;
+  small: boolean;
+  wide: boolean;
+  width: number;
+  columns: number[];
+  parts: TablePart[];
+}
+
+interface TableProbe {
+  wrapper: HTMLElement;
+  table: HTMLTableElement;
+}
+
+interface TableMeasurement {
+  plan: TablePlan;
+  groups: TableRowGroup[];
+  frameHeight: number;
+  headHeight: number;
+  captionHeight: number;
+  footHeight: number;
+}
+
+// All tables share the same probe passes. Only placement depends on how much
+// space the preceding fragment left in its column.
+function measureTables(
+  probes: TableProbe[],
+  root: HTMLElement,
+  metrics: BookPaginationMetrics,
+) {
+  for (const { table, wrapper } of probes) {
+    for (const row of table.rows) {
+      for (const cell of row.cells) {
+        const content = cell.textContent?.trim() ?? '';
+        cell.classList.toggle(
+          'is-kb-short-cell',
+          /^\d+(?:[.:/-]\d+)*(?:\s?(?:h|min|m|s|小时|分钟|天))?\+?$/i.test(
+            content,
+          ) ||
+            (cell.tagName === 'TH' && /^\p{Script=Han}{1,3}$/u.test(content)),
+        );
+      }
+    }
+    wrapper.classList.add('is-kb-rich-probe');
+    wrapper.classList.remove('is-kb-compact-table', 'is-kb-small-table');
+    wrapper.style.setProperty('--kb-probe-width', metrics.columnWidth + 'px');
+    root.append(wrapper);
   }
-  measuringBody.remove();
-  return colgroup;
+  for (const mode of ['is-kb-compact-table', 'is-kb-small-table']) {
+    const oversized = probes.filter(
+      ({ table, wrapper }) =>
+        table.scrollWidth > wrapper.clientWidth + 2 ||
+        table.offsetHeight > metrics.viewportHeight,
+    );
+    for (const { wrapper } of oversized) wrapper.classList.add(mode);
+  }
+
+  const measured = probes.map(({ table, wrapper }) => {
+    const { groups, columnCount } = tableRowGroups(table);
+    const headHeight = table.tHead?.getBoundingClientRect().height ?? 0;
+    const captionHeight = table.caption?.getBoundingClientRect().height ?? 0;
+    const footHeight = table.tFoot?.getBoundingClientRect().height ?? 0;
+    const frameHeight = Math.max(
+      2,
+      table.offsetHeight -
+        headHeight -
+        captionHeight -
+        footHeight -
+        groups.reduce((sum, group) => sum + group.height, 0),
+    );
+    const plan: TablePlan = {
+      compact: wrapper.classList.contains('is-kb-compact-table'),
+      small: wrapper.classList.contains('is-kb-small-table'),
+      wide: table.scrollWidth > wrapper.clientWidth + 2,
+      width: table.getBoundingClientRect().width,
+      columns: [],
+      parts: [],
+    };
+    return {
+      table,
+      columnCount,
+      measurement: {
+        groups,
+        headHeight,
+        footHeight,
+        captionHeight,
+        frameHeight,
+        plan,
+      },
+    };
+  });
+  const rows = measured.map(({ table, columnCount }) => {
+    const row = table.createTBody().insertRow();
+    for (let i = 0; i < columnCount; i++) row.insertCell();
+    return row;
+  });
+  const results = new Map<HTMLTableElement, TableMeasurement>();
+  measured.forEach(({ table, measurement }, i) => {
+    measurement.plan.columns = Array.from(
+      rows[i].cells,
+      (cell) => cell.getBoundingClientRect().width,
+    );
+    results.set(table, measurement);
+  });
+  for (const row of rows) row.parentElement?.remove();
+  for (const { wrapper } of probes) {
+    wrapper.remove();
+    wrapper.classList.remove('is-kb-rich-probe');
+    wrapper.style.removeProperty('--kb-probe-width');
+  }
+  return results;
 }
 
 export function countFittingBookTableGroups(
   groupHeights: readonly number[],
   space: number,
   trailingHeight: number,
+  start = 0,
 ): number {
   let used = 0;
-  for (const [index, height] of groupHeights.entries()) {
-    used += height;
+  for (let index = start; index < groupHeights.length; index++) {
+    used += groupHeights[index];
     if (used + (index === groupHeights.length - 1 ? trailingHeight : 0) > space)
-      return index;
+      return index - start;
   }
-  return groupHeights.length;
+  return groupHeights.length - start;
 }
 
 function copyWithoutIds<E extends Element>(element: E, deep: boolean): E {
@@ -305,126 +410,115 @@ function projectTable(
   marker: HTMLElement,
   root: HTMLElement,
   metrics: BookPaginationMetrics,
+  plan: TablePlan,
+  measurement?: TableMeasurement,
 ): TableProjection {
-  const snapshot = table.cloneNode(true) as HTMLTableElement;
   const sections = Array.from(table.children);
   const head = table.tHead;
   const caption = table.caption;
   const foot = table.tFoot;
-  for (const row of table.rows) {
-    for (const cell of row.cells) {
-      const content = cell.textContent?.trim() ?? '';
-      cell.classList.toggle(
-        'is-kb-short-cell',
-        /^\d+(?:[.:/-]\d+)*(?:\s?(?:h|min|m|s|小时|分钟|天))?\+?$/i.test(
-          content,
-        ) ||
-          (cell.tagName === 'TH' && /^\p{Script=Han}{1,3}$/u.test(content)),
-      );
-    }
+  const { wide } = plan;
+  wrapper.classList.toggle('is-kb-compact-table', plan.compact);
+  wrapper.classList.toggle('is-kb-small-table', plan.small);
+  const colgroup = document.createElement('colgroup');
+  for (const width of plan.columns) {
+    const col = document.createElement('col');
+    col.style.width = width + 'px';
+    colgroup.append(col);
   }
-  wrapper.classList.add('is-kb-rich-probe');
-  wrapper.classList.remove('is-kb-compact-table', 'is-kb-small-table');
-  wrapper.style.setProperty('--kb-probe-width', `${metrics.columnWidth}px`);
-  root.append(wrapper);
-  const overflowsWidth = () => table.scrollWidth > wrapper.clientWidth + 2;
-  const preferCompact =
-    overflowsWidth() || table.offsetHeight > metrics.viewportHeight;
-  wrapper.classList.toggle('is-kb-compact-table', preferCompact);
-  wrapper.classList.toggle(
-    'is-kb-small-table',
-    overflowsWidth() || table.offsetHeight > metrics.viewportHeight,
-  );
-  const wide = overflowsWidth();
-  const { groups, columnCount } = tableRowGroups(table);
-  const colgroup = measureTableColumns(table, columnCount);
-  const tableWidth = table.getBoundingClientRect().width;
-  const headHeight = head?.getBoundingClientRect().height ?? 0;
-  const captionHeight = caption?.getBoundingClientRect().height ?? 0;
-  const footHeight = foot?.getBoundingClientRect().height ?? 0;
   const toolbarHeight = wide ? tableToolbarHeight + scrollbarAllowance : 0;
-  const frameHeight = Math.max(
-    2,
-    table.offsetHeight -
-      headHeight -
-      captionHeight -
-      footHeight -
-      groups.reduce((sum, group) => sum + group.height, 0),
-  );
-  wrapper.remove();
-  wrapper.classList.remove('is-kb-rich-probe');
-  wrapper.style.removeProperty('--kb-probe-width');
-
   const fragments: HTMLElement[] = [];
-  const rowHeights = groups.map((group) => group.height);
-  const rows = groups.flatMap((group) => group.rows);
+  const rowHeights = measurement?.groups.map((group) => group.height) ?? [];
+  const rows = Array.from(table.tBodies).flatMap((section) =>
+    Array.from(section.rows, (element) => ({ element, section })),
+  );
   let groupStart = 0;
   let rowStart = 0;
+  let snapshot: HTMLTableElement | undefined;
   do {
-    const first = groupStart === 0;
-    const heading = first ? headingBefore(marker) : null;
-    const overhead =
-      frameHeight +
-      headHeight +
-      (first
-        ? captionHeight + toolbarHeight
-        : tableToolbarHeight + (wide ? scrollbarAllowance : 0));
-    const heights = rowHeights.slice(groupStart);
-    const fresh = freshBlockHeight(marker, heading, metrics.viewportHeight);
-    const room = () => remainingHeight(marker, root, metrics.viewportHeight);
-    let fit = countFittingBookTableGroups(
-      heights,
-      room() - overhead,
-      footHeight,
-    );
-    if (first) {
-      const fitsFresh = countFittingBookTableGroups(
-        heights,
-        fresh - overhead,
+    const first = fragments.length === 0;
+    if (measurement) {
+      const { groups, headHeight, footHeight, captionHeight, frameHeight } =
+        measurement;
+      const heading = first ? headingBefore(marker) : null;
+      const overhead =
+        frameHeight +
+        headHeight +
+        (first
+          ? captionHeight + toolbarHeight
+          : tableToolbarHeight + (wide ? scrollbarAllowance : 0));
+
+      const fresh = freshBlockHeight(marker, heading, metrics.viewportHeight);
+      const room = () => remainingHeight(marker, root, metrics.viewportHeight);
+      let fit = countFittingBookTableGroups(
+        rowHeights,
+        room() - overhead,
         footHeight,
+        groupStart,
       );
-      const rowsThatFit = (count: number) =>
-        groups
-          .slice(0, count)
-          .reduce((sum, group) => sum + group.rows.length, 0);
-      const shortTableFitsFresh =
-        rows.length <= 3 && fitsFresh === groups.length;
-      const minimum = shortTableFitsFresh
-        ? rows.length
-        : Math.min(2, rowsThatFit(fitsFresh));
-      if (
-        rowsThatFit(fit) < minimum ||
-        (!fit && room() < fresh - pageTolerance)
-      ) {
-        startNextColumn(marker, heading, root);
-        fit = countFittingBookTableGroups(
-          heights,
-          room() - overhead,
+      if (first) {
+        const fitsFresh = countFittingBookTableGroups(
+          rowHeights,
+          fresh - overhead,
           footHeight,
+          groupStart,
         );
+        const rowsThatFit = (count: number) =>
+          groups
+            .slice(0, count)
+            .reduce((sum, group) => sum + group.rows.length, 0);
+        const shortTableFitsFresh =
+          rows.length <= 3 && fitsFresh === groups.length;
+        const minimum = shortTableFitsFresh
+          ? rows.length
+          : Math.min(2, rowsThatFit(fitsFresh));
+        if (
+          rowsThatFit(fit) < minimum ||
+          (!fit && room() < fresh - pageTolerance)
+        ) {
+          startNextColumn(marker, heading, root);
+          fit = countFittingBookTableGroups(
+            rowHeights,
+            room() - overhead,
+            footHeight,
+            groupStart,
+          );
+        }
       }
+      const groupEnd = Math.min(groups.length, groupStart + Math.max(fit, 1));
+
+      const clipped =
+        (!fit && groups.length > 0) ||
+        (groups.length === 0 && overhead + footHeight > room());
+
+      const end = groups
+        .slice(groupStart, groupEnd)
+        .reduce((sum, group) => sum + group.rows.length, rowStart);
+      plan.parts.push({
+        end,
+        pageStart: marker.classList.contains(pageStartClass),
+        clippedHeight: clipped
+          ? Math.max(24, room() - tableToolbarHeight)
+          : undefined,
+      });
+      groupStart = groupEnd;
     }
-    const groupEnd = Math.min(groups.length, groupStart + Math.max(fit, 1));
-    const last = groupEnd === groups.length;
-    const fragmentRows = groups
-      .slice(groupStart, groupEnd)
-      .flatMap((group) => group.rows);
-    const clipped =
-      (!fit && groups.length > 0) ||
-      (groups.length === 0 && overhead + footHeight > room());
+    const part = plan.parts[fragments.length];
+    const last = part.end === rows.length;
+    const clipped = part.clippedHeight !== undefined;
     const toolbar = !first || wide || clipped;
+    if (first && (!last || toolbar))
+      snapshot = table.cloneNode(true) as HTMLTableElement;
+    const fragmentRows = rows.slice(rowStart, part.end);
     const fragment = wrapper.cloneNode(false) as HTMLElement;
     fragment.classList.add('kb-table-fragment');
-    fragment.classList.toggle(
-      pageStartClass,
-      marker.classList.contains(pageStartClass),
-    );
+    fragment.classList.toggle(pageStartClass, part.pageStart);
     fragment.dataset.kbRowStart = String(rowStart);
     rowStart += fragmentRows.length;
     fragment.dataset.kbRowEnd = String(rowStart);
     const visibleTable = copyWithoutIds(table, false);
     if (first && table.id) visibleTable.id = table.id;
-    visibleTable.style.setProperty('--kb-table-width', `${tableWidth}px`);
+    visibleTable.style.setProperty('--kb-table-width', plan.width + 'px');
     if (first && caption) visibleTable.append(caption);
     visibleTable.append(colgroup.cloneNode(true));
     if (head) visibleTable.append(first ? head : copyWithoutIds(head, true));
@@ -456,8 +550,7 @@ function projectTable(
       scroll.tabIndex = 0;
       scroll.setAttribute('aria-label', '表格滚动区域');
     }
-    if (clipped)
-      scroll.style.maxHeight = `${Math.max(24, room() - tableToolbarHeight)}px`;
+    if (clipped) scroll.style.maxHeight = part.clippedHeight + 'px';
     scroll.append(visibleTable);
     fragment.append(scroll);
     if (last) marker.replaceWith(fragment);
@@ -466,37 +559,134 @@ function projectTable(
       marker.classList.add(pageStartClass);
     }
     fragments.push(fragment);
-    groupStart = groupEnd;
-  } while (groupStart < groups.length);
+  } while (fragments.length < plan.parts.length || rowStart < rows.length);
   return { wrapper, table, sections, rows, fragments };
 }
 
+interface DiagramPlan {
+  width: string;
+  height: string;
+  overview: boolean;
+}
+
+interface BookPlan {
+  modes: string[];
+  starts: Set<number>;
+  tables: Map<number, TablePlan>;
+  diagrams: Map<number, DiagramPlan>;
+  index: BookPageIndex;
+}
+
+export type BookLayoutCache = Map<string, BookPlan>;
+
+// The cache belongs to one preview/content revision. It only stores numbers,
+// strings and break decisions, never cloned documents, event handlers or nodes.
 export function layoutBookRichBlocks(
   root: HTMLElement,
   metrics: BookPaginationMetrics,
-): void {
+  cache: BookLayoutCache = new Map(),
+  typography = '',
+): BookPageIndex {
+  const key = [
+    metrics.effectiveLayout,
+    metrics.columnWidth,
+    metrics.columnGap,
+    metrics.viewportHeight,
+    typography,
+  ].join(':');
   const projections = restoreBookTables(root);
-  for (const block of root.children) block.classList.remove(pageStartClass);
-  preparePaginatedDomBlocks(root, metrics.viewportHeight);
-  const pending = Array.from(root.children).flatMap((block) => {
+  const blocks = Array.from(root.children);
+  let cached = cache.get(key);
+  cache.delete(key);
+  if (
+    cached &&
+    (cached.modes.length !== blocks.length ||
+      [...cached.tables].some(([idx, plan]) => {
+        const table =
+          blocks[idx]?.querySelector<HTMLTableElement>(':scope > table');
+        return (
+          !table ||
+          plan.parts.at(-1)?.end !==
+            Array.from(table.tBodies).reduce(
+              (sum, body) => sum + body.rows.length,
+              0,
+            )
+        );
+      }))
+  )
+    cached = undefined;
+
+  for (const [idx, block] of blocks.entries()) {
+    block.classList.toggle(pageStartClass, cached?.starts.has(idx) ?? false);
+  }
+  const modes = preparePaginatedDomBlocks(
+    root,
+    metrics.viewportHeight,
+    cached?.modes,
+  );
+  const tables = new Map<number, TablePlan>();
+  const diagrams = new Map<number, DiagramPlan>();
+  const probes: TableProbe[] = [];
+  const pending = Array.from(root.children).flatMap((block, idx) => {
     if (!(block instanceof HTMLElement)) return [];
     const table = block.classList.contains('kb-table-scroll')
       ? block.querySelector<HTMLTableElement>(':scope > table')
       : null;
-    const mermaid = block.classList.contains('seamind-mermaid-panel');
-    if (!table && !mermaid) return [];
+    if (!table && !block.classList.contains('seamind-mermaid-panel')) return [];
     const marker = document.createElement('div');
     marker.className = table
       ? 'kb-table-scroll kb-layout-marker'
       : 'seamind-mermaid-panel kb-layout-marker';
     block.replaceWith(marker);
-    return [{ block, marker, table }];
+    if (table && !cached?.tables.has(idx))
+      probes.push({ wrapper: block, table });
+    return [{ block, marker, table, idx }];
   });
-  for (const { block, marker, table } of pending) {
-    if (!table) {
-      layoutDiagram(block, marker, root, metrics);
+  const measured = measureTables(probes, root, metrics);
+  for (const { block, marker, table, idx } of pending) {
+    if (table) {
+      const measurement = measured.get(table);
+      const plan = measurement?.plan ?? cached!.tables.get(idx)!;
+      projections.push(
+        projectTable(block, table, marker, root, metrics, plan, measurement),
+      );
+      tables.set(idx, plan);
       continue;
     }
-    projections.push(projectTable(block, table, marker, root, metrics));
+    const output = block.querySelector<HTMLElement>('.seamind-viz-output');
+    const saved = cached?.diagrams.get(idx);
+    if (saved && output) {
+      output.style.setProperty('--kb-diagram-width', saved.width);
+      output.style.setProperty('--kb-diagram-height', saved.height);
+      block.classList.toggle('is-kb-diagram-overview', saved.overview);
+      marker.replaceWith(block);
+      diagrams.set(idx, saved);
+    } else {
+      layoutDiagram(block, marker, root, metrics);
+      if (output)
+        diagrams.set(idx, {
+          width: output.style.getPropertyValue('--kb-diagram-width'),
+          height: output.style.getPropertyValue('--kb-diagram-height'),
+          overview: block.classList.contains('is-kb-diagram-overview'),
+        });
+    }
   }
+
+  if (cached) {
+    cache.set(key, cached);
+    return cached.index;
+  }
+  const starts = new Set<number>();
+  for (const block of root.children) {
+    if (
+      block instanceof HTMLElement &&
+      block.classList.contains(pageStartClass) &&
+      !block.classList.contains('kb-table-fragment')
+    )
+      starts.add(Number(block.dataset.kbBlockIdx));
+  }
+  const index = buildBookPageIndex(root, metrics);
+  cache.set(key, { modes, starts, tables, diagrams, index });
+  if (cache.size > 4) cache.delete(cache.keys().next().value!);
+  return index;
 }

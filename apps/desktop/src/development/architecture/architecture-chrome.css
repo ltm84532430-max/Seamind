@@ -11,7 +11,11 @@
   background: var(--panel);
 }
 .architecture-workbench :is(button, input, select) {
-  border-radius: 3px;
+  border-radius: 5px;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
 }
 .arch-index,
 .arch-extra,
@@ -23,7 +27,7 @@
 .architecture-view-switch button {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
   white-space: nowrap;
   min-width: 0;
 }
@@ -43,17 +47,18 @@
   display: inline-flex;
   justify-content: center;
   align-items: center;
-  min-height: 30px;
-  gap: 6px;
+  min-height: 26px;
+  gap: 4px;
   background: var(--panel);
   color: var(--ink);
   border: 1px solid var(--arch-line);
-  padding: 4px 8px;
+  padding: 2px 7px;
+  font-size: 11.5px;
   white-space: nowrap;
 }
 .arch-trigger b {
-  font-weight: 550;
-  max-width: 145px;
+  font-weight: 560;
+  max-width: 132px;
   text-overflow: ellipsis;
   overflow: hidden;
 }
@@ -79,14 +84,14 @@
 .arch-index {
   gap: 0;
   border-left: 1px solid var(--arch-line);
-  padding-left: 12px;
+  padding-left: 8px;
 }
 .arch-index:has(.arch-menu) > .arch-update {
-  border-radius: 3px 0 0 3px;
+  border-radius: 5px 0 0 5px;
 }
 .arch-index .arch-trigger {
   margin-left: -1px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 5px 5px 0;
 }
 .dev-workbench .arch-index .has-filter .arch-trigger {
   color: var(--arch-muted);
@@ -94,19 +99,23 @@
 }
 .arch-popup {
   position: absolute;
-  top: calc(100% + 5px);
+  top: calc(100% + 4px);
   z-index: 30;
   right: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  min-width: 180px;
+  gap: 2px;
+  min-width: 168px;
   width: max-content;
-  max-width: min(310px, 76vw);
+  max-width: min(296px, 76vw);
   max-height: 55vh;
   border: 1px solid var(--arch-line);
+  border-radius: 7px;
   background: var(--panel);
-  padding: 5px;
+  padding: 4px;
+  box-shadow:
+    0 8px 22px -8px color-mix(in srgb, var(--ink) 18%, transparent),
+    0 1px 3px color-mix(in srgb, var(--ink) 6%, transparent);
   overflow: auto;
   white-space: normal;
   color: var(--ink);
@@ -123,7 +132,9 @@
   margin: 0;
 }
 .arch-popup :is(strong, p, label) {
-  padding: 6px 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 11.5px;
 }
 .arch-popup label {
   cursor: pointer;
@@ -132,25 +143,27 @@
   gap: 6px;
 }
 .arch-popup .architecture-summary {
-  gap: 6px 10px;
+  gap: 5px 8px;
   white-space: normal;
-  padding: 8px;
+  padding: 6px 8px;
 }
 .arch-popup .architecture-summary strong {
   padding: 0;
 }
 .arch-path {
-  font: 11px/1.6 var(--mono, monospace);
+  font: 10.5px/1.5 var(--mono, monospace);
   color: var(--arch-muted);
   overflow-wrap: anywhere;
 }
 .dev-workbench .arch-popup button {
   text-align: left;
-  padding: 6px 9px;
+  min-height: 26px;
+  padding: 4px 8px;
   border: 0;
+  border-radius: 4px;
   background: transparent;
   color: var(--ink);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 .dev-workbench
   .arch-popup
@@ -162,33 +175,39 @@
   display: flex;
   align-items: center;
   flex: none;
-  gap: 8px;
-  min-height: 46px;
-  padding: 7px 14px;
+  gap: 6px;
+  min-height: 38px;
+  padding: 5px 10px;
   background: var(--panel);
   border-bottom: 1px solid var(--arch-line);
   flex-wrap: nowrap;
 }
+.architecture-workbench :is(.architecture-tools, .atlas-nav) svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
 .architecture-view-switch {
   gap: 0;
   flex: none;
-  padding-right: 12px;
+  padding-right: 8px;
   border-right: 1px solid var(--arch-line);
 }
 .dev-workbench .architecture-view-switch button {
-  min-height: 30px;
+  min-height: 26px;
   border: 1px solid var(--arch-line);
   border-radius: 0;
-  gap: 5px;
+  gap: 4px;
   color: var(--arch-muted);
-  padding: 4px 10px;
+  padding: 2px 8px;
+  font-size: 11.5px;
   background: var(--panel);
 }
 .dev-workbench .architecture-view-switch button:first-child {
-  border-radius: 3px 0 0 3px;
+  border-radius: 5px 0 0 5px;
 }
 .dev-workbench .architecture-view-switch button:last-child {
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 5px 5px 0;
 }
 .dev-workbench .architecture-view-switch button + button {
   margin-left: -1px;
@@ -198,7 +217,7 @@
   button:is(:hover, [aria-pressed='true']) {
   background: var(--arch-wash);
   color: var(--accent);
-  font-weight: 650;
+  font-weight: 620;
 }
 .architecture-workbench .architecture-breadcrumb {
   padding: 0;
@@ -212,33 +231,48 @@
 .architecture-workbench :is(.architecture-search, .atlas-search) {
   position: relative;
   min-width: 100px;
-  flex: 0 1 clamp(155px, 19cqw, 282px);
+  flex: 0 1 clamp(148px, 18cqw, 248px);
 }
 .dev-workbench .atlas-search input,
 .dev-workbench .architecture-search input {
   border-color: var(--arch-line);
-  padding: 4px 8px 4px 31px;
-  min-height: 30px;
+  padding: 2px 8px 2px 26px;
+  min-height: 26px;
   min-width: 0;
   width: 100%;
+  font-size: 11.5px;
+  background: var(--arch-rail);
+}
+.dev-workbench .atlas-search input:focus,
+.dev-workbench .architecture-search input:focus {
   background: var(--panel);
+  border-color: var(--accent);
 }
 .architecture-search > svg,
 .atlas-search > svg {
   position: absolute;
-  left: 9px;
+  left: 8px;
   top: 50%;
+  width: 13px;
+  height: 13px;
   transform: translateY(-50%);
   pointer-events: none;
   color: var(--arch-muted);
 }
 .dev-workbench .atlas-nav .atlas-guide-button {
-  min-height: 30px;
+  min-height: 26px;
   flex: none;
   background: var(--ui-accent-solid, var(--accent));
   color: var(--ui-accent-solid-on, #fff);
   border: 0;
-  padding: 5px 10px;
+  border-radius: 5px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.dev-workbench .atlas-nav .atlas-guide-button svg {
+  width: 12px;
+  height: 12px;
 }
 .dev-workbench .atlas-nav > button:first-of-type,
 .dev-workbench .architecture-back {
@@ -263,7 +297,7 @@
   position: relative;
   flex: none;
   min-width: 0;
-  max-width: min(490px, 86%);
+  max-width: min(460px, 86%);
   border-left: 1px solid var(--arch-line);
   background: var(--panel);
 }
@@ -301,8 +335,8 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 10px;
-  min-height: 36px;
+  padding: 0 8px;
+  min-height: 31px;
   background: var(--panel);
   border-block: 1px solid var(--arch-line);
 }
@@ -310,14 +344,15 @@
   .arch-inspector
   :is(.architecture-side-tabs, .atlas-tabs)
   > button {
-  min-height: 34px;
+  min-height: 30px;
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: none;
-  font-weight: 500;
+  font-size: 11.5px;
+  font-weight: 520;
   color: var(--arch-muted);
-  padding: 3px 9px;
+  padding: 2px 8px;
 }
 .dev-workbench
   .arch-inspector
@@ -325,7 +360,15 @@
   > button:is(:hover, [aria-pressed='true']) {
   color: var(--accent);
   border-bottom-color: var(--accent);
-  font-weight: 650;
+  font-weight: 620;
+}
+.arch-inspector .atlas-tabs .arch-trigger {
+  min-height: 24px;
+  padding: 2px 5px;
+}
+.arch-inspector .atlas-tabs .arch-trigger svg {
+  width: 14px;
+  height: 14px;
 }
 .arch-inspector .arch-menu {
   margin-left: auto;
@@ -415,24 +458,24 @@
   background: var(--ui-accent-solid-hover, var(--accent));
 }
 .arch-inspector .atlas-selected h3 {
-  font-size: 17px;
+  font-size: 14.5px;
 }
 .arch-inspector .is-guided .atlas-selected p {
   display: none;
 }
 .arch-inspector .is-guided .atlas-selected {
-  padding-block: 9px;
+  padding-block: 7px;
 }
 .arch-inspector .is-guided .atlas-measures {
   margin-top: 3px;
 }
 .arch-inspector .is-guided .atlas-selected h3 {
   margin: 1px 0;
-  font-size: 15px;
+  font-size: 13.5px;
 }
 .arch-inspector .architecture-inspector h3 {
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1.38;
   overflow-wrap: anywhere;
 }
 .arch-inspector .architecture-relation-tabs {
@@ -442,9 +485,9 @@
 .arch-inspector .architecture-relation-tabs button {
   background: transparent;
   border: none;
-  min-height: 29px;
+  min-height: 25px;
   color: var(--arch-muted);
-  padding: 3px 6px;
+  padding: 2px 6px;
   font-size: 11px;
 }
 .arch-inspector .architecture-relation-tabs button[aria-pressed='true'] {
@@ -452,7 +495,7 @@
   color: var(--accent);
 }
 .arch-inspector .architecture-inspector .dev-muted {
-  line-height: 1.65;
+  line-height: 1.5;
 }
 .arch-inspector .architecture-source .dev-code {
   max-height: none;

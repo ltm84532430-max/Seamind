@@ -142,4 +142,10 @@ describe('Feed Workspace API & Flow', () => {
       starred: true,
     });
   });
+
+  it('invokes cancelRefresh command', async () => {
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await feedApi.cancelRefresh();
+    expect(mockInvoke).toHaveBeenCalledWith('feed_cancel_refresh');
+  });
 });

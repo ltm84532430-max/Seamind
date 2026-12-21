@@ -1,10 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { PET_SIZE_OPTIONS, type PetSizePreset } from '../../pet/cat-pet-types';
 import { usePreferencesStore } from '../../stores/use-preferences-store';
-import {
-  selectEffectiveSecondaryWorkspace,
-  useWorkspaceStore,
-} from '../../stores/use-workspace-store';
 import UpdateManager from '../../system/UpdateManager';
 import { openStandaloneTerminalWindow } from '../../terminal/terminal-window';
 import { ThemePalettePopover } from '../../ui/ThemePalettePopover';
@@ -13,14 +9,13 @@ import {
   getSurfaceBase,
   getThemePreset,
 } from '../../ui/theme-engine';
-import type { ActiveWorkspace, ProviderSettings } from '../app-storage';
+import type { ProviderSettings } from '../app-storage';
 import {
   RailPopoutIcon,
   RailSettingsIcon,
   RailSplitIcon,
   RailTerminalDockIcon,
 } from '../PrimaryNavIcons';
-import { WORKSPACE_SPLIT_OPTIONS } from '../workspace-registry';
 
 export type SettingsSectionId = 'workspace' | 'pets' | 'theme' | 'model';
 
@@ -83,10 +78,6 @@ function PaletteGlyph() {
   );
 }
 
-function getSplitWorkspaceLabel(ws: ActiveWorkspace): string {
-  return WORKSPACE_SPLIT_OPTIONS.find((item) => item.value === ws)?.label ?? ws;
-}
-
 export function SettingsModal({
   open,
   providerSettings,
@@ -104,18 +95,6 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [activeSection, setActiveSection] =
     useState<SettingsSectionId>('workspace');
-
-  // Workspace Split controls
-  const activeWorkspace = useWorkspaceStore((s) => s.activeWorkspace);
-  const universalSplitOpen = useWorkspaceStore((s) => s.universalSplitOpen);
-  const secondaryWorkspace = useWorkspaceStore((s) => s.secondaryWorkspace);
-  const toggleUniversalSplit = useWorkspaceStore((s) => s.toggleUniversalSplit);
-  const setSecondaryWorkspace = useWorkspaceStore(
-    (s) => s.setSecondaryWorkspace,
-  );
-  const swapUniversalSplitPanes = useWorkspaceStore(
-    (s) => s.swapUniversalSplitPanes,
-  );
 
   // Theme & Pets controls
   const theme = usePreferencesStore((s) => s.theme);
@@ -158,12 +137,6 @@ export function SettingsModal({
 
   if (!open) return null;
 
-  const effectiveSecondary = selectEffectiveSecondaryWorkspace({
-    universalSplitOpen,
-    activeWorkspace,
-    secondaryWorkspace,
-  });
-  const universalSplitActive = Boolean(effectiveSecondary);
   const activePetCount =
     (catPetPrefs.enabled ? 1 : 0) + (dogPetPrefs.enabled ? 1 : 0);
   const bothPetsEnabled = catPetPrefs.enabled && dogPetPrefs.enabled;
@@ -176,8 +149,7 @@ export function SettingsModal({
   const activeThemeShort = activePreset
     ? activePreset.label
     : `${getSurfaceBase(themePalette.baseId).shortLabel} · ${getAccentPalette(themePalette.accentId).label}`;
-  const activeToolCount =
-    (universalSplitActive ? 1 : 0) + (terminalOpen ? 1 : 0);
+  const activeToolCount = terminalOpen ? 1 : 0;
 
   return (
     <div
@@ -216,7 +188,7 @@ export function SettingsModal({
               </span>
               <span className="settings-center-tab-copy">
                 <strong>工作区与工具</strong>
-                <small>左右分屏 · 终端抽屉</small>
+                <small>终端抽屉</small>
               </span>
               {activeToolCount > 0 && (
                 <span className="settings-center-tab-badge is-accent">
@@ -305,7 +277,7 @@ export function SettingsModal({
               </h3>
               <p>
                 {activeSection === 'workspace'
-                  ? '控制双栏对照分屏与全局 CLI 终端抽屉'
+                  ? '管理全局 CLI 终端抽屉（左右双栏分屏已移至左侧导航栏底部）'
                   : activeSection === 'pets'
                     ? '独立控制灵猫与代码老师开关、体型及场景互动'
                     : activeSection === 'theme'
@@ -325,7 +297,7 @@ export function SettingsModal({
 
           {activeSection === 'workspace' && (
             <div className="settings-center-body">
-              {/* Split View Control Card */}
+              {/* Split View Relocated Notice */}
               <div className="settings-center-card">
                 <div className="settings-center-card-row">
                   <div className="settings-center-card-icon">
@@ -334,69 +306,11 @@ export function SettingsModal({
                   <div className="settings-center-card-info">
                     <strong>左右双栏分屏</strong>
                     <span>
-                      同时对照浏览两个工作区；也可在左侧导航栏右键或
-                      Ctrl+点击任意页面直接打开右侧分屏。
+                      已移至左侧导航栏底部「左右分屏」，也可右键或
+                      Ctrl+点击任意导航项直接开启右侧分屏。
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={universalSplitActive}
-                    aria-label="左右分屏"
-                    className={`settings-switch${universalSplitActive ? ' is-on' : ''}`}
-                    onClick={toggleUniversalSplit}
-                  >
-                    <span className="settings-switch-thumb" />
-                  </button>
                 </div>
-
-                {universalSplitActive && effectiveSecondary && (
-                  <div className="settings-center-subpanel">
-                    <div className="settings-center-split-summary">
-                      <span className="settings-center-pill">
-                        左栏：{getSplitWorkspaceLabel(activeWorkspace)}
-                      </span>
-                      <span className="settings-center-split-sep">⇄</span>
-                      <label className="settings-center-select-wrap">
-                        <span>右栏：</span>
-                        <select
-                          className="settings-center-select"
-                          aria-label="选择右侧分屏页面"
-                          value={effectiveSecondary}
-                          onChange={(event) =>
-                            setSecondaryWorkspace(
-                              event.target.value as ActiveWorkspace,
-                            )
-                          }
-                        >
-                          {WORKSPACE_SPLIT_OPTIONS.filter(
-                            (opt) => opt.value !== activeWorkspace,
-                          ).map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                    <div className="settings-center-inline-actions">
-                      <button
-                        type="button"
-                        className="settings-center-btn"
-                        onClick={swapUniversalSplitPanes}
-                      >
-                        互换左右页面
-                      </button>
-                      <button
-                        type="button"
-                        className="settings-center-btn"
-                        onClick={toggleUniversalSplit}
-                      >
-                        退出分屏
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* CLI Terminal Drawer Card */}

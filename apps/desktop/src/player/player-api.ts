@@ -1,5 +1,22 @@
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import type {
+  BiliAccount,
+  BiliChannelResult,
+  BiliCollectionResult,
+  BiliCommentRepliesResponse,
+  BiliCommentSortMode,
+  BiliCommentsResponse,
+  BiliPlaybackResolution,
+  BiliQrGenerateResult,
+  BiliQrPollResult,
+  BiliResolvedUrlResult,
+  BiliSearchOrder,
+  BiliSearchResult,
+  BiliSubtitleCue,
+  BiliSubtitlesListResult,
+  BiliVideoInfo,
+} from './bilibili';
+import type {
   YouTubePlaybackCapabilities,
   YouTubePlaybackResolution,
   YouTubeSettings,
@@ -264,6 +281,110 @@ export const playerApi = {
       | 'youtube_transcript_browser_fetch',
     args: Record<string, unknown>,
   ) => invoke<T>(command, args),
+
+  // ---- Bilibili (Python engine via Tauri Rust bridge) ----
+  bilibiliAuthStatus: () => invoke<BiliAccount>('bilibili_auth_status'),
+  bilibiliAuthQrGenerate: () =>
+    invoke<BiliQrGenerateResult>('bilibili_auth_qr_generate'),
+  bilibiliAuthQrPoll: (qrcodeKey: string) =>
+    invoke<BiliQrPollResult>('bilibili_auth_qr_poll', { qrcodeKey }),
+  bilibiliAuthLogout: () =>
+    invoke<{ loggedIn: boolean }>('bilibili_auth_logout'),
+  bilibiliResolveUrl: (url: string) =>
+    invoke<BiliResolvedUrlResult>('bilibili_resolve_url', { url }),
+  bilibiliVideoInfo: (bvid: string, page?: number) =>
+    invoke<BiliVideoInfo>('bilibili_video_info', {
+      bvid,
+      page: page ?? null,
+    }),
+  bilibiliResolvePlayback: (args: {
+    bvid: string;
+    cid?: number;
+    page?: number;
+    qn?: number;
+  }) =>
+    invoke<BiliPlaybackResolution>('bilibili_resolve_playback', {
+      bvid: args.bvid,
+      cid: args.cid ?? null,
+      page: args.page ?? null,
+      qn: args.qn ?? null,
+    }),
+  bilibiliSubtitlesList: (args: {
+    bvid: string;
+    cid?: number;
+    page?: number;
+  }) =>
+    invoke<BiliSubtitlesListResult>('bilibili_subtitles_list', {
+      bvid: args.bvid,
+      cid: args.cid ?? null,
+      page: args.page ?? null,
+    }),
+  bilibiliSubtitleFetch: (url: string) =>
+    invoke<{ cues: BiliSubtitleCue[] }>('bilibili_subtitle_fetch', { url }),
+  bilibiliChannelVideos: (args: {
+    mid: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    invoke<BiliChannelResult>('bilibili_channel_videos', {
+      mid: args.mid,
+      page: args.page ?? null,
+      pageSize: args.pageSize ?? null,
+    }),
+  bilibiliCollectionVideos: (args: {
+    kind: 'season' | 'series' | 'fav';
+    id: string;
+    mid?: string;
+  }) =>
+    invoke<BiliCollectionResult>('bilibili_collection_videos', {
+      kind: args.kind,
+      id: args.id,
+      mid: args.mid ?? null,
+    }),
+  bilibiliFollowings: (maxItems = 200) =>
+    invoke<{
+      total: number;
+      channels: ChannelInput[];
+      truncated: boolean;
+    }>('bilibili_followings', { maxItems }),
+  bilibiliComments: (args: {
+    bvid?: string;
+    aid?: number;
+    mode?: BiliCommentSortMode;
+    cursor?: string | null;
+  }) =>
+    invoke<BiliCommentsResponse>('bilibili_comments', {
+      bvid: args.bvid ?? null,
+      aid: args.aid ?? null,
+      mode: args.mode ?? 'hot',
+      cursor: args.cursor ?? null,
+    }),
+  bilibiliCommentReplies: (args: {
+    aid: number;
+    root: string;
+    page?: number;
+    pageSize?: number;
+    upMid?: string | null;
+  }) =>
+    invoke<BiliCommentRepliesResponse>('bilibili_comment_replies', {
+      aid: args.aid,
+      root: args.root,
+      page: args.page ?? 1,
+      pageSize: args.pageSize ?? 15,
+      upMid: args.upMid ?? null,
+    }),
+  bilibiliSearchVideos: (args: {
+    keyword: string;
+    page?: number;
+    pageSize?: number;
+    order?: BiliSearchOrder;
+  }) =>
+    invoke<BiliSearchResult>('bilibili_search_videos', {
+      keyword: args.keyword,
+      page: args.page ?? 1,
+      pageSize: args.pageSize ?? 20,
+      order: args.order ?? 'totalrank',
+    }),
 };
 
 export type PlayerApi = typeof playerApi;

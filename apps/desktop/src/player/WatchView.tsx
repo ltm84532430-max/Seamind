@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentProviderSettings } from '../agent/runtime';
 import {
+  formatCaptionLine,
   useGlobalMediaOptional,
   type ActiveVideoMeta,
   type MediaPlayStatus,
 } from '../media/global-media-store';
+import {
+  buildBiliPageVideoInputs,
+  isBilibiliVideoId,
+  parseBilibiliVideoId,
+} from './bilibili';
+import BilibiliCommentsPanel from './BilibiliCommentsPanel';
+import BilibiliPlayerPanel from './BilibiliPlayerPanel';
 import YouTubePlayerPanel from './YouTubePlayerPanel';
 import type { PlayerProgress, YouTubePlayerHandle } from './YouTubePlayerPanel';
 import type { YouTubePlaybackState } from './youtube-player';
@@ -168,12 +176,20 @@ export default function WatchView({
     }
   });
 
-  type WatchTab = 'queue' | 'transcript' | 'notes' | 'settings';
+  type WatchTab = 'queue' | 'transcript' | 'comments' | 'notes' | 'settings';
+  const isBiliVideo = isBilibiliVideoId(videoId);
   const [activeTab, setActiveTab] = useState<WatchTab>(() => {
     try {
       const saved = localStorage.getItem(WATCH_TAB_KEY);
-      if (saved === 'queue' || saved === 'transcript' || saved === 'settings') {
+      if (
+        saved === 'queue' ||
+        saved === 'transcript' ||
+        saved === 'comments' ||
+        saved === 'settings'
+      ) {
         if (saved === 'queue' && !hasQueue) return 'transcript';
+        if (saved === 'comments' && !isBilibiliVideoId(videoId))
+          return hasQueue ? 'queue' : 'transcript';
         return saved;
       }
     } catch {
@@ -183,6 +199,9 @@ export default function WatchView({
   });
   const [transcriptPanelMounted, setTranscriptPanelMounted] = useState(
     activeTab === 'transcript',
+  );
+  const [commentsPanelMounted, setCommentsPanelMounted] = useState(
+    activeTab === 'comments' && isBiliVideo,
   );
 
   const [subtitlesVisible, setSubtitlesVisible] = useState<boolean>(() => {
@@ -236,7 +255,13 @@ export default function WatchView({
   const switchTab = useCallback((tab: WatchTab) => {
     setActiveTab(tab);
     if (tab === 'transcript') setTranscriptPanelMounted(true);
-    if (tab === 'queue' || tab === 'transcript' || tab === 'settings') {
+    if (tab === 'comments') setCommentsPanelMounted(true);
+    if (
+      tab === 'queue' ||
+      tab === 'transcript' ||
+      tab === 'comments' ||
+      tab === 'settings'
+    ) {
       try {
         localStorage.setItem(WATCH_TAB_KEY, tab);
       } catch {
@@ -478,6 +503,18 @@ export default function WatchView({
     playerModeInfo,
   ]);
 
+  useEffect(() => {
+    if (!media || media.getMetaOf('video')?.id !== videoId) return;
+    const cur = progressRef.current?.seconds ?? 0;
+    const activeCue =
+      cues.length > 0 ? cues[findActiveCueIndex(cues, cur)] : null;
+    media.updateMeta('video', {
+      activeCaption: activeCue
+        ? formatCaptionLine(activeCue.text, activeCue.translation)
+        : null,
+    });
+  }, [media, videoId, cues]);
+
   useEffect(() => () => save(), [save]);
   useEffect(() => {
     window.addEventListener('pagehide', save);
@@ -525,6 +562,7 @@ export default function WatchView({
     setExportedDocument(null);
     setDocumentRefinementActive(false);
     setActiveTab(hasQueue ? 'queue' : 'transcript');
+    setCommentsPanelMounted(false);
     lastShadowPausedCueIdRef.current = null;
 
     if (onFindVideoKnowledgeDocument) {
@@ -655,9 +693,16 @@ export default function WatchView({
         duration: effectiveDuration,
         bufferedPercent: 0,
       });
-      if (effectiveDuration > 0) {
-        media.updateMeta('video', { duration: effectiveDuration });
-      }
+      const activeCue =
+        cues.length > 0
+          ? cues[findActiveCueIndex(cues, progress.seconds)]
+          : null;
+      media.updateMeta('video', {
+        ...(effectiveDuration > 0 ? { duration: effectiveDuration } : {}),
+        activeCaption: activeCue
+          ? formatCaptionLine(activeCue.text, activeCue.translation)
+          : null,
+      });
     }
 
     // Sentence repeat loop check
@@ -758,6 +803,55 @@ export default function WatchView({
   );
 
   const position = queue.items.findIndex((entry) => entry.videoId === videoId);
+  const isBilibili = isBilibiliVideoId(videoId);
+
+  const handleSelectBiliPage = useCallback(
+    async (targetVideoId: string) => {
+      const existing = queue.items.find(
+        (entry) => entry.videoId === targetVideoId,
+      );
+      if (existing) {
+        host.openVideo(existing, queue, 0);
+        return;
+      }
+      const parsed = parseBilibiliVideoId(targetVideoId);
+      if (!parsed) return;
+      try {
+        const info = await playerApi.bilibiliVideoInfo(
+          parsed.bvid,
+          parsed.page,
+        );
+        const stored = await playerApi.storeVideos(
+          buildBiliPageVideoInputs(info),
+        );
+        const chosen =
+          stored.find((v) => v.videoId === info.videoId) ?? stored[0];
+        if (chosen) {
+          host.openVideo(
+            chosen,
+            {
+              title: info.pages.length > 1 ? info.baseTitle : queue.title,
+              items: stored.length > 0 ? stored : [chosen],
+            },
+            0,
+          );
+        }
+      } catch (reason) {
+        host.notify(
+          reason instanceof Error ? reason.message : String(reason),
+          'error',
+        );
+      }
+    },
+    [host, queue],
+  );
+
+  const handleOpenBiliSeason = useCallback(
+    (listId: string) => {
+      host.go({ kind: 'remote-playlist', listId });
+    },
+    [host],
+  );
 
   return (
     <section
@@ -765,31 +859,61 @@ export default function WatchView({
       aria-label="正在播放"
     >
       <div className="player-watch-main">
-        <YouTubePlayerPanel
-          key={watching.token}
-          onDiagnostics={() => {
-            setQueueCollapsed(false);
-            switchTab('settings');
-          }}
-          selection={selection}
-          variant="page"
-          active={active}
-          pauseWhenHidden={host.settings.pauseWhenHidden}
-          stopToken={stopToken}
-          controlsTarget={playbackOptionsHost}
-          onProgress={handleProgress}
-          onStatusChange={handlePlayerStatusChange}
-          onEnded={handleEnded}
-          onModeChange={setPlayerModeInfo}
-          onMutedChange={setVideoMuted}
-          onHandle={setHandle}
-        >
-          <SubtitleOverlay
-            cues={cues}
-            currentTime={currentTime}
-            visible={subtitlesVisible}
-          />
-        </YouTubePlayerPanel>
+        {isBilibili ? (
+          <BilibiliPlayerPanel
+            key={watching.token}
+            onDiagnostics={() => {
+              setQueueCollapsed(false);
+              switchTab('settings');
+            }}
+            selection={selection}
+            variant="page"
+            active={active}
+            pauseWhenHidden={host.settings.pauseWhenHidden}
+            stopToken={stopToken}
+            controlsTarget={playbackOptionsHost}
+            onProgress={handleProgress}
+            onStatusChange={handlePlayerStatusChange}
+            onEnded={handleEnded}
+            onModeChange={setPlayerModeInfo}
+            onMutedChange={setVideoMuted}
+            onHandle={setHandle}
+            onSelectPage={(nextId) => void handleSelectBiliPage(nextId)}
+            onOpenSeason={handleOpenBiliSeason}
+          >
+            <SubtitleOverlay
+              cues={cues}
+              currentTime={currentTime}
+              visible={subtitlesVisible}
+            />
+          </BilibiliPlayerPanel>
+        ) : (
+          <YouTubePlayerPanel
+            key={watching.token}
+            onDiagnostics={() => {
+              setQueueCollapsed(false);
+              switchTab('settings');
+            }}
+            selection={selection}
+            variant="page"
+            active={active}
+            pauseWhenHidden={host.settings.pauseWhenHidden}
+            stopToken={stopToken}
+            controlsTarget={playbackOptionsHost}
+            onProgress={handleProgress}
+            onStatusChange={handlePlayerStatusChange}
+            onEnded={handleEnded}
+            onModeChange={setPlayerModeInfo}
+            onMutedChange={setVideoMuted}
+            onHandle={setHandle}
+          >
+            <SubtitleOverlay
+              cues={cues}
+              currentTime={currentTime}
+              visible={subtitlesVisible}
+            />
+          </YouTubePlayerPanel>
+        )}
         <div className="player-watch-info">
           <h2 title={item.title}>{item.title}</h2>
           <p className="player-watch-meta">
@@ -1027,6 +1151,18 @@ export default function WatchView({
                 >
                   字幕
                 </button>
+                {isBiliVideo && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'comments'}
+                    className={`player-watch-tab${activeTab === 'comments' ? ' is-active' : ''}`}
+                    onClick={() => switchTab('comments')}
+                    title="Bilibili 视频评论区"
+                  >
+                    评论
+                  </button>
+                )}
                 <button
                   type="button"
                   role="tab"
@@ -1187,6 +1323,17 @@ export default function WatchView({
                     )
                   }
                   onRefinementActivityChange={setDocumentRefinementActive}
+                />
+              </div>
+            )}
+            {isBiliVideo && commentsPanelMounted && (
+              <div
+                className="player-watch-comments-slot"
+                hidden={activeTab !== 'comments'}
+              >
+                <BilibiliCommentsPanel
+                  videoId={videoId}
+                  active={active && activeTab === 'comments'}
                 />
               </div>
             )}
