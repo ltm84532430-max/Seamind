@@ -1,6 +1,9 @@
 /* Feed page top-center Bilibili search bar & 4-column video card grid (100% flat CSS). */
 
 .player-feed-header {
+  position: sticky;
+  top: 0;
+  z-index: 4;
   display: grid;
   grid-template-columns: minmax(140px, 1fr) minmax(260px, 460px) minmax(
       140px,
@@ -194,7 +197,10 @@
 }
 
 /* 4-column Bilibili-style video card grid */
-.player-feed-grid-body {
+.player-view-body.player-feed-grid-body {
+  max-width: none;
+  width: 100%;
+  box-sizing: border-box;
   padding: 16px 20px 28px;
 }
 

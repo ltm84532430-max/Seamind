@@ -694,7 +694,9 @@ export default function LearningPathView({
       if (editor.videoLink.trim()) {
         const parsed = parseYouTubeTarget(editor.videoLink.trim());
         if (!parsed || parsed.kind !== 'video') {
-          throw new Error('请输入有效的 YouTube 视频链接或 11 位视频 ID。');
+          throw new Error(
+            '请输入有效的 YouTube 或 Bilibili 视频链接（含 BV 号、b23 短链）。',
+          );
         }
         videoId = parsed.videoId;
         if (!startSecs && parsed.startSeconds > 0) {

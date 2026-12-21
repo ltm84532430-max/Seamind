@@ -8,7 +8,6 @@ import Avatar from './Avatar';
 import SubscriptionGroupsModal from './SubscriptionGroupsModal';
 import type { PlayerView } from './host';
 import {
-  CheckIcon,
   ClockIcon,
   CourseIcon,
   FeedIcon,
@@ -89,6 +88,43 @@ function NavItem({
   );
 }
 
+function GroupChevronIcon() {
+  return (
+    <svg
+      viewBox="0 0 12 12"
+      width="11"
+      height="11"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M3 4.5 6 7.5l3-3" />
+    </svg>
+  );
+}
+
+function SearchMiniIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="12"
+      height="12"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="m10.5 10.5 3 3" />
+    </svg>
+  );
+}
+
 /** Where to go in the player page, the box that takes a pasted link, and the people followed. */
 export default function Sidebar({
   view,
@@ -136,6 +172,7 @@ export default function Sidebar({
   const [initialModalGroupId, setInitialModalGroupId] = useState<string | null>(
     null,
   );
+  const [initialModalCreate, setInitialModalCreate] = useState(false);
 
   // Popup menus
   const [channelMenu, setChannelMenu] = useState<{
@@ -266,13 +303,15 @@ export default function Sidebar({
     e.stopPropagation();
     e.preventDefault();
     const rect = e.currentTarget.getBoundingClientRect();
+    const anchorX = e.type === 'contextmenu' ? e.clientX + 4 : rect.right + 4;
+    const anchorY = e.type === 'contextmenu' ? e.clientY + 4 : rect.top;
     setGroupMenu(null);
     setChannelMenu({
       channelId: channel.channelId,
       channelName: channel.name,
       hasError: Boolean(channel.lastError),
-      x: rect.right + 4,
-      y: Math.min(rect.top, window.innerHeight - 240),
+      x: Math.min(anchorX, window.innerWidth - 200),
+      y: Math.min(anchorY, window.innerHeight - 240),
     });
   };
 
@@ -302,11 +341,13 @@ export default function Sidebar({
     e.stopPropagation();
     e.preventDefault();
     const rect = e.currentTarget.getBoundingClientRect();
+    const anchorX = e.type === 'contextmenu' ? e.clientX + 4 : rect.right + 4;
+    const anchorY = e.type === 'contextmenu' ? e.clientY + 4 : rect.top;
     setChannelMenu(null);
     setGroupMenu({
       group,
-      x: rect.right + 4,
-      y: Math.min(rect.top, window.innerHeight - 180),
+      x: Math.min(anchorX, window.innerWidth - 190),
+      y: Math.min(anchorY, window.innerHeight - 180),
     });
   };
 
@@ -362,7 +403,12 @@ export default function Sidebar({
     }
   };
 
-  const renderChannelButton = (channel: PlayerChannel) => {
+  const errorChannelCount = useMemo(
+    () => channels.filter((c) => Boolean(c.lastError)).length,
+    [channels],
+  );
+
+  const renderChannelButton = (channel: PlayerChannel, inGroup = false) => {
     const current = isCurrent(view, {
       kind: 'channel',
       channelId: channel.channelId,
@@ -376,28 +422,31 @@ export default function Sidebar({
         draggable
         onDragStart={(e) => handleDragStart(e, channel.channelId)}
         onDragEnd={handleDragEnd}
-        className={`player-nav-item is-channel${current ? ' is-current' : ''}${
-          isDragging ? ' is-dragging' : ''
-        }`}
+        onContextMenu={(e) => handleChannelMenuOpen(e, channel)}
+        className={`player-nav-item is-channel${inGroup ? ' is-in-group' : ''}${
+          current ? ' is-current' : ''
+        }${isDragging ? ' is-dragging' : ''}`}
         aria-current={current ? 'page' : undefined}
         title={
           channel.lastError
-            ? `${channel.name}\n上次动态同步提示：${channel.lastError}\n点击右侧菜单可清除此提示`
+            ? `${channel.name}\n同步提示：${channel.lastError}\n右键或点击右侧菜单可清除提示`
             : channel.name
         }
         onClick={() => onGo({ kind: 'channel', channelId: channel.channelId })}
       >
-        <Avatar name={channel.name} url={channel.avatarUrl} size={22} />
+        <Avatar name={channel.name} url={channel.avatarUrl} size={20} />
         <span className="player-nav-label">{channel.name}</span>
         {channel.lastError && (
-          <span className="player-nav-warning" aria-label="动态同步提示">
-            <WarningIcon />
-          </span>
+          <span
+            className="player-nav-error-dot"
+            aria-label="动态同步提示"
+            title={`同步提示：${channel.lastError}`}
+          />
         )}
         <span
           className="player-nav-channel-menu-btn"
-          title="设置分组"
-          aria-label="设置分组"
+          title="分组与选项"
+          aria-label="分组与选项"
           onClick={(e) => handleChannelMenuOpen(e, channel)}
         >
           ···
@@ -578,55 +627,79 @@ export default function Sidebar({
                   )}
                 </h3>
                 <div className="player-sub-header-actions">
-                  {channels.some((c) => Boolean(c.lastError)) && (
+                  {errorChannelCount > 0 && (
                     <button
                       type="button"
                       className="player-sub-header-btn is-clear-errors"
-                      title="部分频道上次动态同步受限，点击一键清除所有警告标记"
-                      aria-label="清除所有警告"
+                      title={`${errorChannelCount} 个频道上次同步受限，点击清除异常提示点`}
+                      aria-label={`清除 ${errorChannelCount} 个异常提示`}
                       onClick={handleClearAllErrors}
                     >
-                      <CheckIcon size={11} />
-                      <span>重置提示</span>
+                      <span
+                        className="player-sub-error-dot"
+                        aria-hidden="true"
+                      />
+                      <span>{errorChannelCount} 异常</span>
                     </button>
                   )}
                   <button
                     type="button"
                     className="player-sub-header-btn"
-                    title="新建分组"
-                    aria-label="新建分组"
+                    title="新建订阅分组"
+                    aria-label="新建订阅分组"
                     onClick={() => {
                       setInitialModalGroupId(null);
+                      setInitialModalCreate(true);
                       setGroupsModalOpen(true);
                     }}
                   >
                     <PlusIcon size={11} />
                     <span>分组</span>
                   </button>
-                  <button
-                    type="button"
-                    className="player-sub-header-btn is-icon-only"
-                    title="管理订阅分组"
-                    aria-label="管理订阅分组"
-                    onClick={() => {
-                      setInitialModalGroupId(null);
-                      setGroupsModalOpen(true);
-                    }}
-                  >
-                    <SettingsIcon />
-                  </button>
+                  {groups.length > 0 && (
+                    <button
+                      type="button"
+                      className="player-sub-header-btn is-icon-only"
+                      title="管理订阅分组"
+                      aria-label="管理订阅分组"
+                      onClick={() => {
+                        setInitialModalGroupId(null);
+                        setInitialModalCreate(false);
+                        setGroupsModalOpen(true);
+                      }}
+                    >
+                      <ListIcon />
+                    </button>
+                  )}
                 </div>
               </div>
 
               {channels.length >= FILTER_FROM && (
-                <input
-                  type="search"
-                  className="player-filter"
-                  value={filter}
-                  placeholder="筛选订阅"
-                  aria-label="筛选订阅"
-                  onChange={(event) => setFilter(event.target.value)}
-                />
+                <div className="player-filter-wrap">
+                  <span className="player-filter-icon" aria-hidden="true">
+                    <SearchMiniIcon />
+                  </span>
+                  <input
+                    type="text"
+                    className="player-filter"
+                    value={filter}
+                    placeholder="筛选订阅…"
+                    aria-label="筛选订阅"
+                    spellCheck={false}
+                    onChange={(event) => setFilter(event.target.value)}
+                  />
+                  {filter && (
+                    <button
+                      type="button"
+                      className="player-filter-clear"
+                      onClick={() => setFilter('')}
+                      title="清空筛选"
+                      aria-label="清空筛选"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
               )}
 
               {channels.length === 0 && (
@@ -656,6 +729,7 @@ export default function Sidebar({
                               isCollapsed ? ' is-collapsed' : ''
                             }${isDropActive ? ' is-drop-active' : ''}`}
                             onClick={() => toggleGroupCollapse(group.id)}
+                            onContextMenu={(e) => handleGroupMenuOpen(e, group)}
                             onDragOver={(e) => {
                               e.preventDefault();
                               setDragOverGroupId(group.id);
@@ -666,7 +740,9 @@ export default function Sidebar({
                             }}
                             onDrop={(e) => handleDropOnGroup(e, group.id)}
                           >
-                            <span className="player-sub-group-chevron">▼</span>
+                            <span className="player-sub-group-chevron">
+                              <GroupChevronIcon />
+                            </span>
                             <span
                               className="player-sub-group-dot"
                               style={{ background: group.color ?? '#8fd9c4' }}
@@ -691,7 +767,10 @@ export default function Sidebar({
                             </button>
                           </div>
 
-                          {!isCollapsed && groupItems.map(renderChannelButton)}
+                          {!isCollapsed &&
+                            groupItems.map((ch) =>
+                              renderChannelButton(ch, true),
+                            )}
                         </div>
                       );
                     },
@@ -717,7 +796,13 @@ export default function Sidebar({
                         }}
                         onDrop={(e) => handleDropOnGroup(e, null)}
                       >
-                        <span className="player-sub-group-chevron">▼</span>
+                        <span className="player-sub-group-chevron">
+                          <GroupChevronIcon />
+                        </span>
+                        <span
+                          className="player-sub-group-dot is-ungrouped"
+                          aria-hidden="true"
+                        />
                         <span className="player-sub-group-name">未分组</span>
                         <span className="player-sub-group-count">
                           {groupedData.ungrouped.length}
@@ -725,13 +810,15 @@ export default function Sidebar({
                       </div>
 
                       {!collapsedGroups.has('__ungrouped__') &&
-                        groupedData.ungrouped.map(renderChannelButton)}
+                        groupedData.ungrouped.map((ch) =>
+                          renderChannelButton(ch, true),
+                        )}
                     </div>
                   )}
                 </>
               ) : (
                 /* Flat channels list when no groups configured */
-                filteredChannels.map(renderChannelButton)
+                filteredChannels.map((ch) => renderChannelButton(ch, false))
               )}
 
               {channels.length > 0 && filteredChannels.length === 0 && (
@@ -1033,7 +1120,11 @@ export default function Sidebar({
         channels={channels}
         groups={groups}
         initialGroupId={initialModalGroupId}
-        onClose={() => setGroupsModalOpen(false)}
+        initialCreate={initialModalCreate}
+        onClose={() => {
+          setGroupsModalOpen(false);
+          setInitialModalCreate(false);
+        }}
         onGroupsChange={(next) => setGroups(next)}
       />
     </>

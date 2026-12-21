@@ -1,10 +1,24 @@
+import {
+  parseBilibiliTextTarget,
+  parseBilibiliVideoId,
+} from '../player/bilibili';
 import { parseYouTubeEmbedInput } from '../player/youtube';
-import { thumbnailUrl } from '../player/video-links';
+import { normalizePastedLinkText, thumbnailUrl } from '../player/video-links';
 import { markdownBody } from '../mindmap/commands';
 import { previewSourceBlockRange } from '../workbench/markdown-preview-source';
 
 export type DocumentVideo =
   | { kind: 'youtube'; id: string; startSeconds: number }
+  | {
+      kind: 'bilibili';
+      id: string;
+      bvid: string;
+      page: number;
+      startSeconds: number;
+      url: string;
+      coverUrl: string | null;
+    }
+  | { kind: 'bilibili-short'; url: string }
   | { kind: 'file'; src: string };
 
 export type OpenDocumentVideo = (video: DocumentVideo, title: string) => void;
@@ -14,11 +28,68 @@ export type PlayerVideoRequest =
   | { id: number; title: string; video: DocumentVideo };
 
 const POSITIONED_VIDEO = 'seamind-video';
+const COVER_HASH_PREFIX = 'seamind_cover=';
+
+function isTrustedBilibiliCover(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === 'https:' &&
+      (host === 'hdslb.com' ||
+        host.endsWith('.hdslb.com') ||
+        host === 'bilibili.com' ||
+        host.endsWith('.bilibili.com'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function extractBilibiliCoverHash(url: URL): string | null {
+  const hash = url.hash.replace(/^#/, '');
+  if (!hash) return null;
+  for (const part of hash.split('&')) {
+    if (!part.startsWith(COVER_HASH_PREFIX)) continue;
+    try {
+      const decoded = decodeURIComponent(part.slice(COVER_HASH_PREFIX.length));
+      if (isTrustedBilibiliCover(decoded)) return decoded;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function attachBilibiliCoverHash(
+  rawUrl: string,
+  coverUrl: string | null | undefined,
+): string {
+  const trimmed = normalizePastedLinkText(rawUrl);
+  try {
+    const parsed = new URL(trimmed);
+    const cleanHashParts = parsed.hash
+      .replace(/^#/, '')
+      .split('&')
+      .filter((p) => p && !p.startsWith(COVER_HASH_PREFIX));
+    if (coverUrl && isTrustedBilibiliCover(coverUrl)) {
+      cleanHashParts.push(
+        `${COVER_HASH_PREFIX}${encodeURIComponent(coverUrl)}`,
+      );
+    }
+    parsed.hash = cleanHashParts.length > 0 ? cleanHashParts.join('&') : '';
+    return parsed.href;
+  } catch {
+    return trimmed;
+  }
+}
 
 export function parseDocumentVideo(input: string): DocumentVideo | null {
+  const normalized = normalizePastedLinkText(input);
+  if (!normalized) return null;
   let url: URL;
   try {
-    url = new URL(input.trim());
+    url = new URL(normalized);
   } catch {
     return null;
   }
@@ -30,6 +101,26 @@ export function parseDocumentVideo(input: string): DocumentVideo | null {
     return null;
   const youtube = parseYouTubeEmbedInput(url.href);
   if (youtube) return { kind: 'youtube', ...youtube };
+
+  const bili = parseBilibiliTextTarget(url.href);
+  if (bili?.kind === 'video') {
+    const parsedId = parseBilibiliVideoId(bili.videoId);
+    if (parsedId) {
+      return {
+        kind: 'bilibili',
+        id: bili.videoId,
+        bvid: parsedId.bvid,
+        page: parsedId.page,
+        startSeconds: bili.startSeconds,
+        url: url.href,
+        coverUrl: extractBilibiliCoverHash(url),
+      };
+    }
+  }
+  if (bili?.kind === 'bili-short-url') {
+    return { kind: 'bilibili-short', url: bili.url };
+  }
+
   return /\.(mp4|webm|ogv|ogg)$/i.test(url.pathname)
     ? { kind: 'file', src: url.href }
     : null;
@@ -151,6 +242,44 @@ export function enhanceDocumentVideos(root: HTMLElement, doc: Document): void {
       thumbnail.draggable = false;
       thumbnail.referrerPolicy = 'no-referrer';
       cover.append(thumbnail);
+    } else if (video.kind === 'bilibili' || video.kind === 'bilibili-short') {
+      trigger.classList.add('is-bilibili');
+      if (video.kind === 'bilibili') {
+        trigger.dataset.biliBvid = video.bvid;
+        trigger.dataset.biliPage = String(video.page);
+      }
+      if (video.kind === 'bilibili' && video.coverUrl) {
+        const thumbnail = doc.createElement('img');
+        thumbnail.src = video.coverUrl;
+        thumbnail.width = 320;
+        thumbnail.height = 180;
+        thumbnail.alt = '';
+        thumbnail.loading = 'lazy';
+        thumbnail.draggable = false;
+        thumbnail.referrerPolicy = 'no-referrer';
+        cover.append(thumbnail);
+        const badge = doc.createElement('span');
+        badge.className = 'workbench-video-bili-badge';
+        badge.textContent =
+          video.page > 1 ? `Bilibili · P${video.page}` : 'Bilibili';
+        cover.append(badge);
+      } else {
+        const placeholder = doc.createElement('span');
+        placeholder.className = 'workbench-video-bili-placeholder';
+        const badge = doc.createElement('span');
+        badge.className = 'workbench-video-bili-tag';
+        badge.textContent =
+          video.kind === 'bilibili'
+            ? video.page > 1
+              ? `Bilibili · ${video.bvid} · P${video.page}`
+              : `Bilibili · ${video.bvid}`
+            : 'Bilibili 视频';
+        const label = doc.createElement('span');
+        label.className = 'workbench-video-bili-title';
+        label.textContent = title;
+        placeholder.append(badge, label);
+        cover.append(placeholder);
+      }
     } else {
       const preview = doc.createElement('video');
       const frame = new URL(video.src);

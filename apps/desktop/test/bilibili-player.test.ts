@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  attachBilibiliCoverHash,
+  parseDocumentVideo,
+} from '../src/knowledge/document-video';
+import {
   bilibiliEmbedUrl,
   bilibiliWatchUrl,
   buildBiliPageVideoInputs,
@@ -190,5 +194,44 @@ describe('Bilibili player integration (Scheme B)', () => {
     expect(inputs[0].videoId).toBe('bili:BV1xx411c7mD');
     expect(inputs[1].videoId).toBe('bili:BV1xx411c7mD:p2');
     expect(inputs[1].title).toBe('线性代数课程 - P2 矩阵乘法');
+  });
+
+  it('parses Bilibili URLs, share text, cover hashes, and short links in Knowledge Base documents', () => {
+    const pasted =
+      'https://www.bilibili.com/video/BV1KmnmzEEEH?share_source=copy_web&p=2&t=35';
+    expect(parseDocumentVideo(pasted)).toEqual({
+      kind: 'bilibili',
+      id: 'bili:BV1KmnmzEEEH:p2',
+      bvid: 'BV1KmnmzEEEH',
+      page: 2,
+      startSeconds: 35,
+      url: pasted,
+      coverUrl: null,
+    });
+
+    const withCover = attachBilibiliCoverHash(
+      pasted,
+      'https://i0.hdslb.com/bfs/archive/test-cover.jpg',
+    );
+    expect(parseDocumentVideo(withCover)).toMatchObject({
+      kind: 'bilibili',
+      id: 'bili:BV1KmnmzEEEH:p2',
+      bvid: 'BV1KmnmzEEEH',
+      coverUrl: 'https://i0.hdslb.com/bfs/archive/test-cover.jpg',
+    });
+
+    const shareText =
+      '【加缪：在这荒诞的世界里】https://www.bilibili.com/video/BV1CQALzCEzA?vd_source=abc';
+    expect(parseDocumentVideo(shareText)).toMatchObject({
+      kind: 'bilibili',
+      id: 'bili:BV1CQALzCEzA',
+      bvid: 'BV1CQALzCEzA',
+      page: 1,
+    });
+
+    expect(parseDocumentVideo('https://b23.tv/abcDEF1')).toEqual({
+      kind: 'bilibili-short',
+      url: 'https://b23.tv/abcDEF1',
+    });
   });
 });

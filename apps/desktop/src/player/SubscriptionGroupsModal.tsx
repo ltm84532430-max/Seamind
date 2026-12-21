@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Avatar from './Avatar';
 import { CloseIcon, PlusIcon } from './icons';
 import {
@@ -19,6 +19,7 @@ export default function SubscriptionGroupsModal({
   channels,
   groups,
   initialGroupId,
+  initialCreate = false,
   onClose,
   onGroupsChange,
 }: {
@@ -26,6 +27,7 @@ export default function SubscriptionGroupsModal({
   channels: PlayerChannel[];
   groups: SubscriptionGroup[];
   initialGroupId?: string | null;
+  initialCreate?: boolean;
   onClose(): void;
   onGroupsChange(next: SubscriptionGroup[]): void;
 }) {
@@ -37,10 +39,38 @@ export default function SubscriptionGroupsModal({
   });
 
   const [newGroupName, setNewGroupName] = useState('');
-  const [isCreating, setIsCreating] = useState(false);
+  const [isCreating, setIsCreating] = useState(initialCreate);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [channelSearch, setChannelSearch] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    if (initialGroupId && groups.some((g) => g.id === initialGroupId)) {
+      setSelectedGroupId(initialGroupId);
+    } else if (
+      !selectedGroupId ||
+      !groups.some((g) => g.id === selectedGroupId)
+    ) {
+      setSelectedGroupId(groups[0]?.id ?? null);
+    }
+    setIsCreating(initialCreate);
+    setNewGroupName('');
+    setEditingGroupId(null);
+    setChannelSearch('');
+  }, [open, initialGroupId, initialCreate]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   // Active group
   const activeGroup = useMemo(() => {

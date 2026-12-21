@@ -58,6 +58,7 @@ import {
 } from './book-rich-pagination';
 import { useBookStage } from './use-book-stage';
 import { parseYouTubeEmbedInput } from '../player/youtube';
+import { playerApi } from '../player/player-api';
 import { resolveDocumentMedia } from '../knowledge/document-media';
 import { mediaIdFromSource } from '../knowledge/knowledge-paste';
 import {
@@ -1380,6 +1381,53 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
 
     useDocumentVideoDrag(rootRef, markup, isPaginated, onRelocateDocumentVideo);
     useDocumentHtmlDrag(rootRef, markup, isPaginated, onRelocateDocumentHtml);
+
+    // Hydrate real Bilibili covers for hand-typed Bilibili video cards lacking `#seamind_cover=`.
+    useEffect(() => {
+      const root = rootRef.current;
+      if (!root) return;
+      const cards = Array.from(
+        root.querySelectorAll<HTMLButtonElement>(
+          'button.workbench-video-card.is-bilibili[data-bili-bvid]',
+        ),
+      ).filter((card) => !card.querySelector('img'));
+      if (cards.length === 0) return;
+
+      let cancelled = false;
+      for (const card of cards) {
+        const bvid = card.dataset.biliBvid;
+        const page = Number(card.dataset.biliPage || '1') || 1;
+        if (!bvid) continue;
+        void playerApi
+          .bilibiliVideoInfo(bvid, page)
+          .then((info) => {
+            if (cancelled || !card.isConnected || !info.thumbnailUrl) return;
+            const cover = card.querySelector<HTMLElement>(
+              '.workbench-video-cover',
+            );
+            const placeholder = cover?.querySelector(
+              '.workbench-video-bili-placeholder',
+            );
+            if (!cover || !placeholder) return;
+            const img = document.createElement('img');
+            img.src = info.thumbnailUrl;
+            img.width = 320;
+            img.height = 180;
+            img.alt = '';
+            img.loading = 'lazy';
+            img.draggable = false;
+            img.referrerPolicy = 'no-referrer';
+            const badge = document.createElement('span');
+            badge.className = 'workbench-video-bili-badge';
+            badge.textContent = page > 1 ? `Bilibili · P${page}` : 'Bilibili';
+            placeholder.replaceWith(img, badge);
+          })
+          .catch(() => undefined);
+      }
+      return () => {
+        cancelled = true;
+      };
+    }, [markup]);
 
     const handleClick = (event: ReactMouseEvent<HTMLElement>) => {
       const target = event.target;

@@ -496,20 +496,80 @@ export default function PlayerWorkspace({
       onOpenTaskVideoRequestHandled?.(request.id);
       return;
     }
-    const { id: videoId, startSeconds } = video;
+
     void (async () => {
       try {
-        let [video] = await playerApi.videoItems([videoId]);
-        if (!video) {
-          [video] = await playerApi.storeVideos([
-            { videoId, title: request.title },
-          ]);
+        let videoId = '';
+        let startSeconds = 0;
+        let biliBvid = '';
+        let biliPage = 1;
+
+        if (video.kind === 'bilibili-short') {
+          const resolved = await playerApi.bilibiliResolveUrl(video.url);
+          if (resolved.target.kind !== 'video') {
+            throw new Error('该 Bilibili 链接不是可播放的视频。');
+          }
+          videoId = resolved.target.videoId;
+          biliBvid = resolved.target.bvid;
+          biliPage = resolved.target.page;
+          startSeconds = resolved.target.startSeconds;
+        } else if (video.kind === 'bilibili') {
+          videoId = video.id;
+          biliBvid = video.bvid;
+          biliPage = video.page;
+          startSeconds = video.startSeconds;
+        } else {
+          videoId = video.id;
+          startSeconds = video.startSeconds;
+          if (isBilibiliVideoId(videoId)) {
+            const parsed = parseBilibiliVideoId(videoId);
+            if (parsed) {
+              biliBvid = parsed.bvid;
+              biliPage = parsed.page;
+            }
+          }
         }
+
+        let [storedVideo] = await playerApi.videoItems([videoId]);
+        let queueItems: VideoItem[] = storedVideo ? [storedVideo] : [];
+
+        if (biliBvid && (!storedVideo || !storedVideo.thumbnailUrl)) {
+          try {
+            const info = await playerApi.bilibiliVideoInfo(biliBvid, biliPage);
+            const storedPages = await playerApi.storeVideos(
+              buildBiliPageVideoInputs(info),
+            );
+            const matched =
+              storedPages.find((p) => p.videoId === videoId) ?? storedPages[0];
+            if (matched) {
+              storedVideo = matched;
+              queueItems = storedPages;
+            }
+          } catch {
+            // Fall through to minimal stored item below.
+          }
+        }
+
+        if (!storedVideo) {
+          [storedVideo] = await playerApi.storeVideos([
+            {
+              videoId,
+              title: request.title,
+              thumbnailUrl:
+                video.kind === 'bilibili' ? (video.coverUrl ?? null) : null,
+            },
+          ]);
+          queueItems = storedVideo ? [storedVideo] : [];
+        }
+
         if (handledTaskVideoRef.current !== request.id) return;
-        if (!video) throw new Error('无法找到关联的视频。');
+        if (!storedVideo) throw new Error('无法找到关联的视频。');
         await openVideo(
-          video,
-          { title: 'video' in request ? '文档视频' : '任务', items: [video] },
+          storedVideo,
+          {
+            title: 'video' in request ? '文档视频' : '任务',
+            items: queueItems.length > 0 ? queueItems : [storedVideo],
+          },
           startSeconds,
         );
       } catch (reason) {
