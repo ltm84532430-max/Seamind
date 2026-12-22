@@ -1,7 +1,8 @@
 import { substringIndex } from '../performance/search/substring-index';
 import { useDebouncedValue } from '../workbench/use-debounced-value';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
+import { useNotebookLmStore } from '../notebooklm/notebooklm-store';
 import {
   EbookContextMenu,
   type BookContextMenuTarget,
@@ -50,8 +51,13 @@ import type { EbookDashboardBook } from './EbookReadingDashboard';
 import EbookReadingHeatmap from './EbookReadingHeatmap';
 import ZlibSearchDialog from './ZlibSearchDialog';
 
+const NotebookStudioWorkspace = lazy(async () => {
+  const studio = await import('../notebooklm/NotebookStudioWorkspace');
+  return { default: memo(studio.NotebookStudioWorkspace) };
+});
+
 type ShelfSort = 'recent' | 'title' | 'added';
-type EbookPage = 'shelf' | 'plan' | 'online' | 'heatmap';
+type EbookPage = 'shelf' | 'notebook' | 'plan' | 'online' | 'heatmap';
 type CategoryTarget =
   | { kind: 'epub'; book: EpubBookDocument }
   | { kind: 'pdf'; book: PdfBookDocument };
@@ -94,6 +100,11 @@ export default function EbookWorkspace({
   const pdfBooks = snapshot?.pdfBooks ?? [];
   const [query, setQuery] = useState('');
   const [page, setPage] = useState<EbookPage>('shelf');
+  const [notebookOpened, setNotebookOpened] = useState(false);
+  function selectPage(next: EbookPage) {
+    if (next === 'notebook') setNotebookOpened(true);
+    setPage(next);
+  }
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [categoryError, setCategoryError] = useState('');
   const [categoryTarget, setCategoryTarget] = useState<CategoryTarget | null>(
@@ -522,6 +533,7 @@ export default function EbookWorkspace({
             {(
               [
                 ['shelf', '我的书架'],
+                ['notebook', '研究笔记本'],
                 ['plan', '阅读计划'],
                 ['online', '在线找书'],
                 ['heatmap', '阅读热力'],
@@ -536,13 +548,14 @@ export default function EbookWorkspace({
                 aria-selected={page === value}
                 tabIndex={page === value ? 0 : -1}
                 className={page === value ? 'is-active' : ''}
-                onClick={() => setPage(value)}
+                onClick={() => selectPage(value)}
                 onKeyDown={(event) => {
                   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')
                     return;
                   event.preventDefault();
                   const pages: EbookPage[] = [
                     'shelf',
+                    'notebook',
                     'plan',
                     'online',
                     'heatmap',
@@ -553,7 +566,7 @@ export default function EbookWorkspace({
                       (pages.indexOf(value) + offset + pages.length) %
                         pages.length
                     ];
-                  setPage(next);
+                  selectPage(next);
                   document.getElementById(`ebook-tab-${next}`)?.focus();
                 }}
               >
@@ -1222,6 +1235,15 @@ export default function EbookWorkspace({
           }}
           onOpenReadingPlan={openReadingPlan}
           onCreateTask={onCreateTask}
+          onSendToNotebook={(target) => {
+            useNotebookLmStore.getState().openSendDialog({
+              kind: target.kind === 'epub' ? 'epub' : 'file',
+              title: target.title,
+              subtitle: target.book.relativePath,
+              relativePath: target.book.relativePath,
+              sourceOrigin: 'ebook',
+            });
+          }}
           onRequestDeleteEpub={(book) => {
             setDeleteError('');
             setDeleteTarget(book);
@@ -1321,6 +1343,24 @@ export default function EbookWorkspace({
       )}
 
       <div
+        className="ebook-notebook-page"
+        id="ebook-panel-notebook"
+        role="tabpanel"
+        aria-labelledby="ebook-tab-notebook"
+        hidden={page !== 'notebook'}
+      >
+        {notebookOpened && (
+          <Suspense fallback={<div role="status">正在打开研究笔记本…</div>}>
+            <NotebookStudioWorkspace
+              active={active && page === 'notebook'}
+              libraryBooks={books}
+              libraryPdfBooks={pdfBooks}
+              onRefreshLibrary={onRefresh}
+            />
+          </Suspense>
+        )}
+      </div>
+      <div
         className="ebook-plan-page"
         id="ebook-panel-plan"
         role="tabpanel"
@@ -1387,6 +1427,14 @@ function EbookTabIcon({ page }: { page: EbookPage }) {
         <svg {...props}>
           <path d="M2.4 3.4h4A1.8 1.8 0 0 1 8.2 5.2v7.6H2.4V3.4Z" />
           <path d="M13.6 3.4h-4a1.8 1.8 0 0 0-1.8 1.8v7.6h5.8V3.4Z" />
+        </svg>
+      );
+    case 'notebook':
+      return (
+        <svg {...props}>
+          <path d="M2.4 11.4a5.6 5.6 0 0 1 11.2 0" />
+          <path d="M4.8 11.4a3.2 3.2 0 0 1 6.4 0" />
+          <path d="M7.2 11.4a.8.8 0 0 1 1.6 0" />
         </svg>
       );
     case 'plan':

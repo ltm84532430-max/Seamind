@@ -8506,6 +8506,19 @@ export function useAppController(options?: {
         error: pendingCliError,
         onResolve: resolvePendingCliProposal,
       },
+      notebookLm: {
+        onRefreshLibrary: () => loadLibrary(false),
+        onOpenMindmap: (markdown: string, title: string) =>
+          openGeneratedMindmapDraft({
+            title: title.trim() || 'NotebookLM 导图',
+            markdown,
+            categoryFallback: 'NotebookLM',
+            mapType: 'NotebookLM 导图',
+            tags: 'NotebookLM, 导图',
+            statusMessage: '已从 NotebookLM 导入思维导图草稿',
+          }),
+        onNotify: setSaveMessage,
+      },
       terminalCommandConfirm: {
         command: terminalCommandConfirmation,
         cwdLabel: librarySnapshot?.rootPath || '当前工作目录',

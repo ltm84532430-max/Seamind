@@ -21,6 +21,7 @@ import { CategoryDialog } from './app/modals/CategoryDialog';
 import { DocumentHistoryModal } from './app/modals/DocumentHistoryModal';
 import { GlobalProposalModals } from './app/modals/GlobalProposalModals';
 import { SettingsModal } from './app/modals/SettingsModal';
+import { NotebookLmHost } from './notebooklm/NotebookLmHost';
 import { TerminalCommandConfirmModal } from './app/modals/TerminalCommandConfirmModal';
 import { PrimaryNavRail } from './app/PrimaryNavRail';
 import { SlimUtilityBar } from './app/SlimUtilityBar';
@@ -310,6 +311,7 @@ function AppShell({
         <VideoEmbedDialog {...overlays.videoEmbed} />
         <NodeNoteDialog {...overlays.nodeNote} />
         <GlobalProposalModals {...overlays.cliProposal} />
+        <NotebookLmHost {...overlays.notebookLm} />
         <TerminalCommandConfirmModal {...overlays.terminalCommandConfirm} />
         <MindmapOverlaysSection {...mindmapOverlays} />
 

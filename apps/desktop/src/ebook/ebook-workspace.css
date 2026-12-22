@@ -4625,6 +4625,7 @@
 }
 
 .ebook-workspace-stage .ebook-shelf[data-ebook-page='shelf'],
+.ebook-workspace-stage .ebook-shelf[data-ebook-page='notebook'],
 .ebook-workspace-stage .ebook-shelf[data-ebook-page='plan'],
 .ebook-workspace-stage .ebook-shelf[data-ebook-page='online'],
 .ebook-workspace-stage .ebook-shelf[data-ebook-page='heatmap'] {
@@ -4727,10 +4728,11 @@
   overscroll-behavior: contain;
 }
 
+.ebook-notebook-page,
 .ebook-plan-page,
 .ebook-online-page,
 .ebook-heatmap-page {
-  grid-column: 1;
+  grid-column: 1 / -1;
   grid-row: 2;
   min-width: 0;
   min-height: 0;

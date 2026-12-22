@@ -40,6 +40,7 @@ export interface EbookContextMenuProps {
   onOpenExams: (bookKey: string) => void;
   onOpenReadingPlan: (book: EpubBookDocument, title: string) => void;
   onCreateTask: (book: EpubBookDocument) => void;
+  onSendToNotebook?: (target: BookContextMenuTarget) => void;
   onRequestDeleteEpub: (book: EpubBookDocument) => void;
   onRequestDeletePdf: (book: PdfBookDocument) => void;
 }
@@ -58,6 +59,7 @@ export function EbookContextMenu({
   onOpenExams,
   onOpenReadingPlan,
   onCreateTask,
+  onSendToNotebook,
   onRequestDeleteEpub,
   onRequestDeletePdf,
 }: EbookContextMenuProps) {
@@ -267,6 +269,21 @@ export function EbookContextMenu({
             </span>
           </button>
 
+          {onSendToNotebook && (
+            <button
+              type="button"
+              role="menuitem"
+              className="ebook-ctx-item"
+              onClick={() => {
+                onSendToNotebook(target);
+                onClose();
+              }}
+            >
+              <CtxIcon kind="notebook" />
+              <span className="ebook-ctx-label">发送到 NotebookLM…</span>
+            </button>
+          )}
+
           {target.kind === 'epub' && (
             <>
               {' '}
@@ -329,7 +346,15 @@ export function EbookContextMenu({
 function CtxIcon({
   kind,
 }: {
-  kind: 'open' | 'folder' | 'exam' | 'plan' | 'task' | 'trash' | 'chevron';
+  kind:
+    | 'open'
+    | 'folder'
+    | 'exam'
+    | 'plan'
+    | 'task'
+    | 'notebook'
+    | 'trash'
+    | 'chevron';
 }) {
   const props = {
     width: kind === 'chevron' ? 12 : 14,
@@ -376,6 +401,13 @@ function CtxIcon({
         <svg {...props}>
           <rect x="2.6" y="2.6" width="10.8" height="10.8" rx="2" />
           <path d="m5.5 8.1 1.7 1.7 3.3-3.5" />
+        </svg>
+      );
+    case 'notebook':
+      return (
+        <svg {...props}>
+          <rect x="2.6" y="2.2" width="10.8" height="11.6" rx="1.6" />
+          <path d="M5.6 2.2v11.6M8.1 6h3.2M8.1 8.8h3.2" />
         </svg>
       );
     case 'trash':

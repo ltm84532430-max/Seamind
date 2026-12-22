@@ -1,4 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { notebookLmApi } from '../../notebooklm/notebooklm-api';
+import { useNotebookLmStore } from '../../notebooklm/notebooklm-store';
+import type { NotebookEnvironment } from '../../notebooklm/types';
 import { browserApi, isTauriDesktopRuntime } from '../../browser/browser-api';
 import { PET_SIZE_OPTIONS, type PetSizePreset } from '../../pet/cat-pet-types';
 import { usePreferencesStore } from '../../stores/use-preferences-store';
@@ -96,6 +99,19 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [activeSection, setActiveSection] =
     useState<SettingsSectionId>('workspace');
+  const [nlmEnv, setNlmEnv] = useState<NotebookEnvironment | null>(null);
+  const [nlmBusy, setNlmBusy] = useState(false);
+  const [nlmNotice, setNlmNotice] = useState('');
+  const nlmProfile = useNotebookLmStore((s) => s.profile);
+  const setNlmProfile = useNotebookLmStore((s) => s.setProfile);
+
+  useEffect(() => {
+    if (!open || activeSection !== 'workspace') return;
+    void notebookLmApi
+      .getEnvironment()
+      .then(setNlmEnv)
+      .catch(() => undefined);
+  }, [open, activeSection]);
 
   // Theme & Pets controls
   const theme = usePreferencesStore((s) => s.theme);
@@ -341,6 +357,133 @@ export function SettingsModal({
                       <span>多开独立终端窗口</span>
                     </button>
                   </div>
+                </div>
+              </div>
+
+              {/* NotebookLM Optional CLI Bridge Card */}
+              <div className="settings-center-card">
+                <div className="settings-center-card-row">
+                  <div className="settings-center-card-info">
+                    <div className="settings-center-title-line">
+                      <strong>NotebookLM 研究笔记本</strong>
+                      <span className="settings-center-status-tag">
+                        {nlmEnv?.installed
+                          ? nlmEnv.hasLogin
+                            ? '已就绪'
+                            : '未登录'
+                          : '未安装'}
+                      </span>
+                    </div>
+                    <span>
+                      可选调用本机 <code>nlm</code> CLI（非官方社区接口，Cookie
+                      由系统密钥环托管）。支持在电子书、论文、播放器与知识库一键发送来源。
+                    </span>
+                  </div>
+                </div>
+                <div className="settings-center-subpanel">
+                  {nlmEnv && !nlmEnv.installed && (
+                    <span className="settings-field-hint">
+                      安装命令：<code>{nlmEnv.installCommand}</code>
+                    </span>
+                  )}
+                  <div className="settings-center-inline-actions">
+                    <button
+                      type="button"
+                      className="settings-center-btn"
+                      onClick={() => {
+                        onClose();
+                        useNotebookLmStore.getState().openHub('notebooks');
+                      }}
+                    >
+                      打开研究笔记本
+                    </button>
+                    <button
+                      type="button"
+                      className="settings-center-btn"
+                      disabled={nlmBusy}
+                      onClick={() => {
+                        setNlmBusy(true);
+                        void notebookLmApi
+                          .getEnvironment()
+                          .then(setNlmEnv)
+                          .finally(() => setNlmBusy(false));
+                      }}
+                    >
+                      {nlmBusy ? '检测中…' : '重新检测'}
+                    </button>
+                    {nlmEnv?.installed && !nlmEnv.hasLogin && (
+                      <>
+                        <button
+                          type="button"
+                          className="settings-center-btn"
+                          disabled={nlmBusy}
+                          onClick={() => {
+                            setNlmBusy(true);
+                            setNlmNotice('');
+                            void notebookLmApi
+                              .pickCookieFile()
+                              .then(async (filePath) => {
+                                if (!filePath) return;
+                                const msg = await notebookLmApi.importCookies(
+                                  filePath,
+                                  nlmProfile,
+                                );
+                                setNlmNotice(msg);
+                                setNlmEnv(await notebookLmApi.getEnvironment());
+                              })
+                              .catch((err: unknown) => {
+                                setNlmNotice(
+                                  err instanceof Error
+                                    ? err.message
+                                    : String(err),
+                                );
+                              })
+                              .finally(() => setNlmBusy(false));
+                          }}
+                        >
+                          导入 Cookie 文件
+                        </button>
+                        <button
+                          type="button"
+                          className="settings-center-btn"
+                          disabled={nlmBusy}
+                          onClick={() => {
+                            setNlmNotice('');
+                            void notebookLmApi
+                              .launchLogin(nlmProfile)
+                              .then(setNlmNotice)
+                              .catch((err: unknown) => {
+                                setNlmNotice(
+                                  err instanceof Error
+                                    ? err.message
+                                    : String(err),
+                                );
+                              });
+                          }}
+                        >
+                          独立 Chrome 登录
+                        </button>
+                      </>
+                    )}
+                    {nlmEnv && nlmEnv.profiles.length > 0 && (
+                      <select
+                        className="settings-center-select"
+                        aria-label="NotebookLM 账号 Profile"
+                        value={nlmProfile}
+                        onChange={(e) => setNlmProfile(e.target.value)}
+                      >
+                        <option value="">默认账号</option>
+                        {nlmEnv.profiles.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                  {nlmNotice && (
+                    <span className="settings-field-hint">{nlmNotice}</span>
+                  )}
                 </div>
               </div>
             </div>

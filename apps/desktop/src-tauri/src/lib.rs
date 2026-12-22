@@ -76,6 +76,9 @@ mod plantuml;
 #[path = "mindmap/xmind.rs"]
 mod xmind;
 
+#[path = "notebooklm/notebooklm_bridge.rs"]
+mod notebooklm_bridge;
+
 #[path = "player/bilibili.rs"]
 mod bilibili;
 #[path = "player/player.rs"]
@@ -457,6 +460,27 @@ pub fn run() {
             zlib_bridge::zlib_logout,
             zlib_bridge::zlib_search,
             zlib_bridge::zlib_download_book,
+            notebooklm_bridge::notebooklm_get_environment,
+            notebooklm_bridge::notebooklm_launch_login,
+            notebooklm_bridge::notebooklm_import_cookies,
+            notebooklm_bridge::notebooklm_login_cdp,
+            notebooklm_bridge::notebooklm_list_notebooks,
+            notebooklm_bridge::notebooklm_create_notebook,
+            notebooklm_bridge::notebooklm_list_sources,
+            notebooklm_bridge::notebooklm_source_content,
+            notebooklm_bridge::notebooklm_add_source_file,
+            notebooklm_bridge::notebooklm_add_source_url,
+            notebooklm_bridge::notebooklm_export_epub_source,
+            notebooklm_bridge::notebooklm_export_markdown_source,
+            notebooklm_bridge::notebooklm_query,
+            notebooklm_bridge::notebooklm_describe_notebook,
+            notebooklm_bridge::notebooklm_list_notes,
+            notebooklm_bridge::notebooklm_create_note,
+            notebooklm_bridge::notebooklm_start_research,
+            notebooklm_bridge::notebooklm_list_artifacts,
+            notebooklm_bridge::notebooklm_create_artifact,
+            notebooklm_bridge::notebooklm_download_artifact,
+            notebooklm_bridge::notebooklm_get_mcp_config,
             literature::literature_overview,
             literature::literature_list,
             literature::literature_get,

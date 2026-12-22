@@ -17,6 +17,7 @@ import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import 'pdfjs-dist/web/pdf_viewer.css';
+import { useNotebookLmStore } from '../notebooklm/notebooklm-store';
 import ReaderHeader from '../ebook/ReaderHeader';
 import { PdfBookTools } from '../ebook/PdfBookTools';
 import { usePdfBookFullscreen } from '../ebook/use-pdf-book-fullscreen';
@@ -1964,6 +1965,31 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
           title={readerTitle}
           actions={
             <>
+              {(book?.relativePath || paper?.pdfPath) && (
+                <button
+                  type="button"
+                  className="paper-reader-side-toggle"
+                  title="将此 PDF 发送至 NotebookLM 笔记本"
+                  onClick={() => {
+                    useNotebookLmStore.getState().openSendDialog({
+                      kind: 'file',
+                      title: readerTitle,
+                      ...(book?.relativePath
+                        ? {
+                            relativePath: book.relativePath,
+                            subtitle: book.relativePath,
+                          }
+                        : {
+                            filePath: paper?.pdfPath ?? undefined,
+                            subtitle: paper?.pdfPath ?? undefined,
+                          }),
+                      sourceOrigin: isBook ? 'ebook' : 'literature',
+                    });
+                  }}
+                >
+                  NotebookLM
+                </button>
+              )}
               {!fullscreen && fullscreenButton}
               <button
                 type="button"

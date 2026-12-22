@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentProviderSettings } from '../agent/runtime';
+import { useNotebookLmStore } from '../notebooklm/notebooklm-store';
 import {
   formatCaptionLine,
   useGlobalMediaOptional,
@@ -942,6 +943,23 @@ export default function WatchView({
             >
               添加任务
             </button>
+            {!isBiliVideo && (
+              <button
+                type="button"
+                className="player-button"
+                title="将此 YouTube 视频链接发送至 NotebookLM 笔记本"
+                onClick={() => {
+                  useNotebookLmStore.getState().openSendDialog({
+                    kind: 'url',
+                    title: item.title,
+                    url: `https://www.youtube.com/watch?v=${videoId}`,
+                    sourceOrigin: 'player',
+                  });
+                }}
+              >
+                NotebookLM
+              </button>
+            )}
             <ResourceTaskLinks
               kind="youtube"
               identity={item.videoId}
