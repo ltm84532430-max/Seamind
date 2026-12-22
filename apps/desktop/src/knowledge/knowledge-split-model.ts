@@ -1,7 +1,9 @@
+import type { DocViewMode } from '../workbench/doc-view-mode';
+
 export type KnowledgeSplitMode =
   'single' | 'vertical' | 'horizontal' | 'tri' | 'quad';
 
-export type KnowledgePaneDocViewMode = 'edit' | 'split' | 'read';
+export type KnowledgePaneDocViewMode = DocViewMode;
 
 export interface KnowledgeTab {
   path: string;

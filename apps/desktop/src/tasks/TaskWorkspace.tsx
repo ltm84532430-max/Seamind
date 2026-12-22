@@ -252,6 +252,7 @@ export default function TaskWorkspace({
 
   const view: TaskViewMode =
     planFilter === 'today' &&
+    planView !== 'timeline' &&
     planView !== 'planner' &&
     planView !== 'matrix' &&
     planView !== 'calendar' &&
@@ -465,7 +466,10 @@ export default function TaskWorkspace({
         return (
           planFilter === 'all' ||
           (planFilter === 'today'
-            ? view === 'matrix' || view === 'planner' || view === 'calendar'
+            ? view === 'matrix' ||
+              view === 'planner' ||
+              view === 'calendar' ||
+              view === 'timeline'
               ? true
               : todayTaskGroup(entry, todayKey) != null
             : planFilter === 'unplanned'
@@ -882,7 +886,10 @@ export default function TaskWorkspace({
 
       // 2) Walk down all descendants: shift/clamp nested subtasks so the whole subtree stays synced
       const allDescendants: LearningTask[] = [];
-      const queue = [...(childrenByTaskId.get(cur.id) ?? [])];
+      const queue =
+        commit.mode === 'move' && commit.deltaDays === 0
+          ? []
+          : [...(childrenByTaskId.get(cur.id) ?? [])];
       const seenDesc = new Set<string>([cur.id]);
       while (queue.length > 0) {
         const nextChild = queue.shift()!;
@@ -985,20 +992,22 @@ export default function TaskWorkspace({
       const existingSubs = (childrenByTaskId.get(parent.id) ?? []).filter(
         (s) => !s.archivedAt,
       );
-      const parentSlot = resolveTimelineSlot(parent, todayKey);
-      const subStartMinute = Math.min(
-        1380,
-        parentSlot.startMinute +
-          Math.max(60, parentSlot.durationMinutes) +
-          30 +
-          existingSubs.length * 60,
-      );
+      const parentSlot = resolveTimelineSlot(parent);
+      const subStartMinute = parentSlot
+        ? Math.min(
+            1380,
+            parentSlot.startMinute +
+              Math.max(60, parentSlot.durationMinutes) +
+              30 +
+              existingSubs.length * 60,
+          )
+        : null;
       await taskApi.saveTask({
         ...blankTask(parent.planId),
         parentId: parent.id,
         title,
-        scheduledDate: parent.scheduledDate ?? parentSlot.startDate,
-        dueDate: parent.scheduledDate ?? parentSlot.startDate,
+        scheduledDate: parentSlot?.startDate ?? null,
+        dueDate: parentSlot?.startDate ?? null,
         scheduledStartMinute: subStartMinute,
         estimateMinutes: 45,
       });

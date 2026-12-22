@@ -9,7 +9,6 @@ export interface ResolvedTimelineSlot {
   startMinute: number;
   durationMinutes: number;
   isExplicitTime: boolean;
-  unscheduledDate: boolean;
 }
 
 export function dateKeyToDayNum(dateKey: string): number {
@@ -46,6 +45,33 @@ export function snapMinute(minute: number, step = 15): number {
   return Math.round(minute / step) * step;
 }
 
+export function timelineDuration(
+  task: Pick<LearningTask, 'estimateMinutes' | 'parentId'>,
+): number {
+  return Math.max(
+    15,
+    Math.min(720, task.estimateMinutes ?? (task.parentId ? 45 : 60)),
+  );
+}
+
+export function timelineDropSlot(
+  x: number,
+  y: number,
+  dayWidth: number,
+  hourHeight: number,
+  days: readonly { key: string }[],
+) {
+  if (x < 0 || y < 0 || y >= 24 * hourHeight) return null;
+  const column = Math.floor(x / dayWidth);
+  const day = days[column];
+  if (!day) return null;
+  return {
+    column,
+    date: day.key,
+    minute: clampMinute(snapMinute((y / hourHeight) * 60)),
+  };
+}
+
 export function formatIntradayRange(
   startMinute: number | null | undefined,
   durationMinutes?: number | null,
@@ -80,9 +106,8 @@ export function parseTimeInputToMinute(value: string): number | null {
 
 export function resolveDateBounds(
   task: Pick<LearningTask, 'scheduledDate' | 'dueDate' | 'estimateMinutes'>,
-  today: string,
   parentBounds?: { startDate: string; endDate: string } | null,
-): { startDate: string; endDate: string; unscheduledDate: boolean } {
+): { startDate: string; endDate: string } | null {
   const hasStart = Boolean(
     task.scheduledDate && parseDateKey(task.scheduledDate),
   );
@@ -90,9 +115,7 @@ export function resolveDateBounds(
   if (hasStart && hasEnd) {
     const s = task.scheduledDate!;
     const e = task.dueDate!;
-    return s <= e
-      ? { startDate: s, endDate: e, unscheduledDate: false }
-      : { startDate: e, endDate: s, unscheduledDate: false };
+    return s <= e ? { startDate: s, endDate: e } : { startDate: e, endDate: s };
   }
   if (hasStart) {
     const s = task.scheduledDate!;
@@ -101,7 +124,7 @@ export function resolveDateBounds(
       s >= parentBounds.startDate &&
       s <= parentBounds.endDate
     ) {
-      return { startDate: s, endDate: s, unscheduledDate: false };
+      return { startDate: s, endDate: s };
     }
     const spanDays = Math.max(
       1,
@@ -110,7 +133,6 @@ export function resolveDateBounds(
     return {
       startDate: s,
       endDate: shiftedDateByDays(s, spanDays - 1),
-      unscheduledDate: false,
     };
   }
   if (hasEnd) {
@@ -120,7 +142,7 @@ export function resolveDateBounds(
       e >= parentBounds.startDate &&
       e <= parentBounds.endDate
     ) {
-      return { startDate: e, endDate: e, unscheduledDate: false };
+      return { startDate: e, endDate: e };
     }
     const spanDays = Math.max(
       1,
@@ -129,21 +151,10 @@ export function resolveDateBounds(
     return {
       startDate: shiftedDateByDays(e, -(spanDays - 1)),
       endDate: e,
-      unscheduledDate: false,
     };
   }
-  if (parentBounds) {
-    return {
-      startDate: parentBounds.startDate,
-      endDate: parentBounds.startDate,
-      unscheduledDate: false,
-    };
-  }
-  return {
-    startDate: today,
-    endDate: shiftedDateByDays(today, 1),
-    unscheduledDate: true,
-  };
+  // Dates are explicit. A stage's start is not a booking for its children.
+  return null;
 }
 
 /**
@@ -158,34 +169,25 @@ export function resolveTimelineSlot(
     | 'estimateMinutes'
     | 'parentId'
   >,
-  today: string,
   options: {
     parentSlot?: ResolvedTimelineSlot | null;
     siblingIndex?: number;
     fallbackRootIndex?: number;
   } = {},
-): ResolvedTimelineSlot {
+): ResolvedTimelineSlot | null {
   const {
     parentSlot = null,
     siblingIndex = 0,
     fallbackRootIndex = 0,
   } = options;
   const isSubtask = Boolean(task.parentId);
-  const bounds = resolveDateBounds(
-    task,
-    today,
-    parentSlot
-      ? { startDate: parentSlot.startDate, endDate: parentSlot.endDate }
-      : null,
-  );
+  const bounds = resolveDateBounds(task, parentSlot);
+  if (!bounds) return null;
   const spanDays = Math.max(
     1,
     diffDateDays(bounds.startDate, bounds.endDate) + 1,
   );
-  const durationMinutes = Math.max(
-    15,
-    Math.min(720, task.estimateMinutes ?? (isSubtask ? 45 : 60)),
-  );
+  const durationMinutes = timelineDuration(task);
   const isExplicitTime =
     task.scheduledStartMinute != null &&
     Number.isFinite(task.scheduledStartMinute);
@@ -217,8 +219,97 @@ export function resolveTimelineSlot(
     startMinute,
     durationMinutes,
     isExplicitTime,
-    unscheduledDate: bounds.unscheduledDate,
   };
+}
+
+export interface TimelineBranch {
+  task: LearningTask;
+  slot: ResolvedTimelineSlot | null;
+  children: TimelineBranch[];
+  pendingCount: number;
+}
+
+/** A parent provides hierarchy even when only some of its children have dates. */
+export function buildTimelineTree(tasks: readonly LearningTask[]) {
+  const visible = tasks.filter(
+    (t) => !t.archivedAt && t.status !== 'cancelled',
+  );
+  const byId = new Map(visible.map((t) => [t.id, t]));
+  const children = new Map<string, LearningTask[]>();
+  const roots: LearningTask[] = [];
+  for (const task of visible) {
+    const parent = task.parentId && byId.get(task.parentId);
+    if (!parent || parent.planId !== task.planId) {
+      roots.push(task);
+      continue;
+    }
+    const siblings = children.get(parent.id) ?? [];
+    siblings.push(task);
+    children.set(parent.id, siblings);
+  }
+
+  roots.sort(
+    (a, b) =>
+      (a.scheduledDate ?? a.dueDate ?? '9999-99-99').localeCompare(
+        b.scheduledDate ?? b.dueDate ?? '9999-99-99',
+      ) ||
+      (a.scheduledStartMinute ?? 540) - (b.scheduledStartMinute ?? 540) ||
+      a.position - b.position,
+  );
+  const visited = new Set<string>();
+  let rootIndex = 0;
+  function build(
+    siblings: LearningTask[],
+    parentSlot: ResolvedTimelineSlot | null,
+  ): TimelineBranch[] {
+    const result: TimelineBranch[] = [];
+    let siblingIndex = 0;
+    for (const task of siblings) {
+      if (visited.has(task.id)) continue;
+      visited.add(task.id);
+      const slot = resolveTimelineSlot(task, {
+        parentSlot,
+        siblingIndex,
+        fallbackRootIndex: rootIndex,
+      });
+      if (slot) {
+        if (parentSlot) siblingIndex++;
+        else rootIndex++;
+      }
+      const nested = children.get(task.id);
+      const branches = nested
+        ? build(
+            nested.sort((a, b) => a.position - b.position),
+            slot,
+          )
+        : [];
+      const pendingCount = branches.reduce(
+        (count, branch) => count + branch.pendingCount,
+        !slot && task.status !== 'done' ? 1 : 0,
+      );
+      if (slot || branches.length || pendingCount) {
+        result.push({ task, slot, children: branches, pendingCount });
+      }
+    }
+    return result;
+  }
+
+  const tree = build(roots, null);
+  const backlog = new Map<
+    string | null,
+    { branches: TimelineBranch[]; count: number }
+  >();
+  let pendingCount = 0;
+  for (const branch of tree) {
+    if (!branch.pendingCount) continue;
+    const key = branch.task.planId;
+    const group = backlog.get(key) ?? { branches: [], count: 0 };
+    group.branches.push(branch);
+    group.count += branch.pendingCount;
+    pendingCount += branch.pendingCount;
+    backlog.set(key, group);
+  }
+  return { tree, backlog, pendingCount };
 }
 
 /**
@@ -237,6 +328,7 @@ export function computeParentExpansionPatch(
   const curEnd =
     parent.dueDate && parseDateKey(parent.dueDate) ? parent.dueDate : null;
 
+  if (!curStart && !curEnd) return null;
   const nextStart =
     !curStart || subStartDate < curStart ? subStartDate : curStart;
   const nextEnd = !curEnd || subEndDate > curEnd ? subEndDate : curEnd;

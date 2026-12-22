@@ -157,6 +157,89 @@ function locateSelectionAnchorBlock(
   };
 }
 
+function previewLines(source: string) {
+  const body = markdownBody(source);
+  const lineOffsets = [
+    0,
+    ...Array.from(body.matchAll(/\n/g), (match) => match.index + 1),
+  ];
+  return { body, bodyOffset: source.length - body.length, lineOffsets };
+}
+
+// Ranges on the rendered blocks are half-open line numbers relative to the body.
+// Keep the following blank lines outside the editable range, including in lists.
+export function readMarkdownBlock(
+  source: string,
+  lines: [number, number] | null,
+  index = previewLines(source),
+) {
+  const { bodyOffset, lineOffsets } = index;
+  if (!lines) {
+    if (source.slice(bodyOffset).trim()) return null;
+    return { from: source.length, to: source.length, text: '' };
+  }
+  const [start, end] = lines;
+  if (start < 0 || start >= end || end > lineOffsets.length) return null;
+  const from = bodyOffset + lineOffsets[start];
+  const limit =
+    end === lineOffsets.length ? source.length : bodyOffset + lineOffsets[end];
+  const text = source.slice(from, limit).replace(/(?:\r?\n[ \t]*)+$/, '');
+  return { from, to: from + text.length, text };
+}
+
+export function replaceMarkdownBlock(
+  source: string,
+  block: { from: number; to: number; text: string },
+  value: string,
+) {
+  if (value === block.text.replaceAll('\r\n', '\n')) return source;
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  const prefix = source.slice(0, block.from);
+  const separator =
+    block.from === block.to && prefix && !prefix.endsWith('\n') ? eol : '';
+  return (
+    prefix + separator + value.replace(/\r?\n/g, eol) + source.slice(block.to)
+  );
+}
+
+export function readPreviewBlockAtPoint(
+  root: HTMLElement,
+  element: HTMLElement,
+  source: string,
+  x: number,
+  y: number,
+) {
+  const index = previewLines(source);
+  const block = readMarkdownBlock(
+    source,
+    previewSourceBlockRange(element),
+    index,
+  );
+  if (!block) return null;
+  const range = element.ownerDocument.caretRangeFromPoint?.(x, y);
+  let caret = block.text.replaceAll('\r\n', '\n').length;
+  if (
+    range?.startContainer instanceof Text &&
+    element.contains(range.startContainer)
+  ) {
+    const pos = findTextSource(
+      range.startContainer,
+      range.startOffset,
+      range.startOffset,
+      root,
+      source,
+      index.bodyOffset,
+      index.lineOffsets,
+    );
+    if (pos && pos.from >= block.from && pos.from <= block.to) {
+      caret = source
+        .slice(block.from, pos.from)
+        .replaceAll('\r\n', '\n').length;
+    }
+  }
+  return { ...block, caret };
+}
+
 export function readMarkdownPreviewSelection(
   root: HTMLElement,
   range: Range,
@@ -166,11 +249,7 @@ export function readMarkdownPreviewSelection(
     return null;
   const text = range.toString().trim();
   if (!text) return null;
-  const body = markdownBody(source);
-  const lineOffsets = [
-    0,
-    ...Array.from(body.matchAll(/\n/g), (match) => match.index + 1),
-  ];
+  const { body, bodyOffset, lineOffsets } = previewLines(source);
   const parts: TextSourceRange[] = [];
   const common = range.commonAncestorContainer;
   const walker = common.ownerDocument!.createTreeWalker(
@@ -199,7 +278,7 @@ export function readMarkdownPreviewSelection(
       to,
       root,
       source,
-      source.length - body.length,
+      bodyOffset,
       lineOffsets,
     );
     if (part && part.from < part.to && (parts.at(-1)?.to ?? -1) <= part.from) {
@@ -208,7 +287,7 @@ export function readMarkdownPreviewSelection(
         node,
         root,
         source,
-        source.length - body.length,
+        bodyOffset,
         lineOffsets,
       );
       const closingMarks = Object.values(part.remove).filter(Boolean);
@@ -224,8 +303,7 @@ export function readMarkdownPreviewSelection(
         block.matches('p, li, blockquote, td, th, h1, h2, h3, h4, h5, h6')
       ) {
         const end = lineOffsets[lines[1]] ?? body.length;
-        footnoteOffset =
-          source.length - body.length + body.slice(0, end).trimEnd().length;
+        footnoteOffset = bodyOffset + body.slice(0, end).trimEnd().length;
       }
     }
   }

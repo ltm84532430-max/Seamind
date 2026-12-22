@@ -13,11 +13,13 @@ import {
   clampMinute,
   diffDateDays,
   formatIntradayRange,
-  resolveTimelineSlot,
+  buildTimelineTree,
+  type TimelineBranch,
   snapMinute,
   type ResolvedTimelineSlot,
 } from '../timeline-sync';
-import { IconCheck, IconPlus } from '../components/TaskIcons';
+import TaskTimelineBacklog from './TaskTimelineBacklog';
+import { IconCheck, IconInbox, IconPlus } from '../components/TaskIcons';
 import type { QuickAddContext } from '../components/TaskInlineQuickAdd';
 import {
   TASK_RESOURCE_LABELS,
@@ -235,6 +237,7 @@ export default function TaskTimelineView({
   const [scale, setScale] = useState<TimelineScale>('normal');
   const [hourDensity, setHourDensity] = useState<HourDensity>('normal');
   const [anchorDate, setAnchorDate] = useState<string>(today);
+  const [backlogOpen, setBacklogOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [linkDrag, setLinkDrag] = useState<LinkDragState | null>(null);
@@ -333,168 +336,76 @@ export default function TaskTimelineView({
     [days, today],
   );
 
-  // Separate active root tasks & subtasks so BOTH render as linkable components
-  const rootTasks = useMemo(() => {
-    const visible = tasks.filter(
-      (t) => !t.archivedAt && !t.parentId && t.status !== 'cancelled',
-    );
-    return visible.sort((a, b) => {
-      const aDate = a.scheduledDate ?? a.dueDate ?? '9999-99-99';
-      const bDate = b.scheduledDate ?? b.dueDate ?? '9999-99-99';
-      return (
-        aDate.localeCompare(bDate) ||
-        (a.scheduledStartMinute ?? 540) - (b.scheduledStartMinute ?? 540) ||
-        a.position - b.position
-      );
-    });
-  }, [tasks]);
+  const { tree, backlog, pendingCount } = useMemo(
+    () => buildTimelineTree(tasks),
+    [tasks],
+  );
 
-  // Build 2D positioned nodes recursively (roots + all nested subtasks at any depth)
   const nodes = useMemo<PositionedNode[]>(() => {
     const list: PositionedNode[] = [];
-    const visited = new Set<string>();
-
-    const visitChildren = (
-      parentTask: LearningTask,
-      parentSlot: ResolvedTimelineSlot,
-      parentTone: BarTone,
-      ancestorMoveDeltaDays: number,
-    ) => {
-      const children = (childrenByTaskId.get(parentTask.id) ?? []).filter(
-        (s) => !s.archivedAt && s.status !== 'cancelled',
-      );
-      children.forEach((child, childIdx) => {
-        if (visited.has(child.id)) return;
-        visited.add(child.id);
-
-        const grandChildren = (childrenByTaskId.get(child.id) ?? []).filter(
-          (s) => !s.archivedAt && s.status !== 'cancelled',
+    function visit(
+      branch: TimelineBranch,
+      parentTone?: BarTone,
+      inheritedDelta = 0,
+    ) {
+      const { task, slot: baseSlot, children } = branch;
+      const tone =
+        task.status === 'done' ? 'sage' : (parentTone ?? resolveBarTone(task));
+      if (baseSlot) {
+        const isSubtask = Boolean(task.parentId);
+        const subtasks = (childrenByTaskId.get(task.id) ?? []).filter(
+          (child) => !child.archivedAt && child.status !== 'cancelled',
         );
-        const baseChildSlot = resolveTimelineSlot(child, today, {
-          parentSlot,
-          siblingIndex: childIdx,
-        });
-        let childSlot = applyDragPreview(baseChildSlot, drag, child.id);
-        if (ancestorMoveDeltaDays !== 0 && drag?.taskId !== child.id) {
-          childSlot = {
-            ...childSlot,
-            startDate: shiftedDateByDays(
-              childSlot.startDate,
-              ancestorMoveDeltaDays,
-            ),
-            endDate: shiftedDateByDays(
-              childSlot.endDate,
-              ancestorMoveDeltaDays,
-            ),
+        let slot = applyDragPreview(baseSlot, drag, task.id);
+        if (inheritedDelta && drag?.taskId !== task.id) {
+          slot = {
+            ...slot,
+            startDate: shiftedDateByDays(slot.startDate, inheritedDelta),
+            endDate: shiftedDateByDays(slot.endDate, inheritedDelta),
           };
         }
-
-        const childStartOffset = diffDateDays(rangeStart, childSlot.startDate);
-        const childSpanLeft = childStartOffset * dayWidth;
-        const childSpanWidth = Math.max(
-          dayWidth,
-          childSlot.spanDays * dayWidth,
-        );
-        const childLeft = childSpanLeft + 4;
-        const childWidth = computeCardVisualWidth(
-          child.title,
-          true,
-          Math.min(2, new Set(child.resources.map((r) => r.kind)).size) +
-            (grandChildren.length > 0 ? 1 : 0),
-        );
-        const childTop = (childSlot.startMinute / 60) * hourHeight;
-        const childHeight = Math.max(
-          32,
-          (childSlot.durationMinutes / 60) * hourHeight,
-        );
-        const childTone: BarTone =
-          child.status === 'done' ? 'sage' : parentTone;
-
+        const spanLeft = diffDateDays(rangeStart, slot.startDate) * dayWidth;
+        const kinds = new Set(task.resources.map((r) => r.kind)).size;
         list.push({
-          task: child,
-          isSubtask: true,
-          parentId: parentTask.id,
-          slot: childSlot,
-          subtasks: grandChildren,
-          tone: childTone,
+          task,
+          isSubtask,
+          parentId: task.parentId,
+          slot,
+          subtasks,
+          tone,
           progress: computeCompositeTaskProgress(
-            child,
-            grandChildren,
+            task,
+            subtasks,
             library,
             watch,
           ),
-          left: childLeft,
-          top: childTop,
-          width: childWidth,
-          height: childHeight,
-          spanLeft: childSpanLeft,
-          spanWidth: childSpanWidth,
+          left: spanLeft + (isSubtask ? 4 : 3),
+          top: (slot.startMinute / 60) * hourHeight,
+          width: computeCardVisualWidth(
+            task.title,
+            isSubtask,
+            Math.min(isSubtask ? 2 : 3, kinds) + Number(subtasks.length > 0),
+          ),
+          height: Math.max(
+            isSubtask ? 32 : 40,
+            (slot.durationMinutes / 60) * hourHeight,
+          ),
+          spanLeft,
+          spanWidth: slot.spanDays * dayWidth,
         });
-
-        const nextMoveDelta =
-          drag && drag.taskId === child.id && drag.mode === 'move'
-            ? drag.deltaDays
-            : ancestorMoveDeltaDays;
-        visitChildren(child, childSlot, childTone, nextMoveDelta);
-      });
-    };
-
-    rootTasks.forEach((task, rootIndex) => {
-      if (visited.has(task.id)) return;
-      visited.add(task.id);
-      const subs = (childrenByTaskId.get(task.id) ?? []).filter(
-        (s) => !s.archivedAt && s.status !== 'cancelled',
-      );
-      const baseSlot = resolveTimelineSlot(task, today, {
-        fallbackRootIndex: rootIndex,
-      });
-      const appliedSlot = applyDragPreview(baseSlot, drag, task.id);
-      const tone = resolveBarTone(task);
-
-      const startOffset = diffDateDays(rangeStart, appliedSlot.startDate);
-      const spanLeft = startOffset * dayWidth;
-      const spanWidth = Math.max(dayWidth, appliedSlot.spanDays * dayWidth);
-      const left = spanLeft + 3;
-      const width = computeCardVisualWidth(
-        task.title,
-        false,
-        Math.min(3, new Set(task.resources.map((r) => r.kind)).size) +
-          (subs.length > 0 ? 1 : 0),
-      );
-      const top = (appliedSlot.startMinute / 60) * hourHeight;
-      const height = Math.max(
-        40,
-        (appliedSlot.durationMinutes / 60) * hourHeight,
-      );
-
-      list.push({
-        task,
-        isSubtask: false,
-        parentId: null,
-        slot: appliedSlot,
-        subtasks: subs,
-        tone,
-        progress: computeCompositeTaskProgress(task, subs, library, watch),
-        left,
-        top,
-        width,
-        height,
-        spanLeft,
-        spanWidth,
-      });
-
-      const rootMoveDelta =
-        drag && drag.taskId === task.id && drag.mode === 'move'
+      }
+      // Scheduled descendants remain visible even when their parent is in the sidebar.
+      const delta =
+        drag?.taskId === task.id && drag.mode === 'move'
           ? drag.deltaDays
-          : 0;
-      visitChildren(task, appliedSlot, tone, rootMoveDelta);
-    });
-
+          : inheritedDelta;
+      for (const child of children) visit(child, tone, delta);
+    }
+    for (const branch of tree) visit(branch);
     return list;
   }, [
-    rootTasks,
+    tree,
     childrenByTaskId,
-    today,
     drag,
     rangeStart,
     dayWidth,
@@ -1010,12 +921,37 @@ export default function TaskTimelineView({
 
         <div className="t-tl-toolbar-right">
           <span className="t-tl-summary">
-            主任务 <b>{rootTasks.length}</b> · 子任务 <b>{totalSubtaskCount}</b>{' '}
-            · 已归档 <b>{archivedTasks.length}</b>
+            主任务 <b>{nodes.length - totalSubtaskCount}</b> · 子任务{' '}
+            <b>{totalSubtaskCount}</b> · 已归档 <b>{archivedTasks.length}</b>
           </span>
-          <span className="t-tl-tip">长按拉出时间轴 · 点击查看时间线</span>
+          <button
+            type="button"
+            className="t-tl-nav-btn t-tl-backlog-toggle"
+            aria-expanded={backlogOpen}
+            onClick={() => setBacklogOpen((open) => !open)}
+            title="展开未排期任务，拖到时间线安排日期和时段"
+          >
+            <IconInbox size={14} />
+            未排期 <b>{pendingCount}</b>
+          </button>
         </div>
       </div>
+
+      {backlogOpen && (
+        <TaskTimelineBacklog
+          groups={backlog}
+          planNames={planNameById}
+          busyTaskIds={busyTaskIds}
+          selectedId={selectedId}
+          canvasRef={canvasRef}
+          dayWidth={dayWidth}
+          hourHeight={hourHeight}
+          days={days}
+          onSelectTask={onSelectTask}
+          onUpdateSchedule={onUpdateSchedule}
+          onClose={() => setBacklogOpen(false)}
+        />
+      )}
 
       {/* Main 2D Scrollable Day × 00:00–24:00 Timeline */}
       <div
@@ -1126,6 +1062,7 @@ export default function TaskTimelineView({
             <div
               ref={canvasRef}
               className="t-tl-canvas"
+              data-drop-zone="timeline"
               style={{ width: totalWidth, height: canvasHeight }}
               onDoubleClick={handleCanvasDoubleClick}
             >
@@ -1276,15 +1213,6 @@ export default function TaskTimelineView({
                   >
                     断开连线 ×
                   </button>
-                </div>
-              )}
-
-              {/* Empty Hint */}
-              {nodes.length === 0 && (
-                <div className="t-tl-empty-overlay">
-                  <p>
-                    双击画布任意日期与时段，或点击右下角「新建任务」添加长线
-                  </p>
                 </div>
               )}
 
@@ -1469,7 +1397,7 @@ export default function TaskTimelineView({
                   <div
                     key={task.id}
                     data-timeline-task-id={task.id}
-                    className={`t-tl-bar is-tone-${tone}${isSelected ? ' is-selected' : ''}${isDraggingThis ? ' is-dragging' : ''}${drag?.taskId === task.id && drag.longPressed ? ' is-axis-pulling' : ''}${slot.unscheduledDate ? ' is-unscheduled' : ''}${isLinkTarget ? ' is-link-target' : ''}`}
+                    className={`t-tl-bar is-tone-${tone}${isSelected ? ' is-selected' : ''}${isDraggingThis ? ' is-dragging' : ''}${drag?.taskId === task.id && drag.longPressed ? ' is-axis-pulling' : ''}${isLinkTarget ? ' is-link-target' : ''}`}
                     style={{
                       left: node.left,
                       top: node.top,
@@ -1619,6 +1547,14 @@ export default function TaskTimelineView({
           </div>
         </div>
       </div>
+
+      {nodes.length === 0 && (
+        <div className="t-tl-empty-overlay">
+          {pendingCount > 0
+            ? '从「未排期」拖入任务，或双击空白时段新建任务'
+            : '双击空白时段新建任务'}
+        </div>
+      )}
 
       {/* Collapsible Bottom Archived Tray */}
       <section className="t-tl-archive" aria-label="已归档任务">

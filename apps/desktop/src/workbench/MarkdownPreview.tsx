@@ -1011,6 +1011,11 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     const handleBookWheel = useCallback(
       (event: ReactWheelEvent<HTMLDivElement>) => {
         if (!isPaginated || !wheelTurnEnabled) return;
+        if (
+          document.activeElement instanceof HTMLTextAreaElement &&
+          frameRef.current?.contains(document.activeElement)
+        )
+          return;
         if (event.ctrlKey || event.metaKey) return;
         if (
           canInnerContainerConsumeWheel(
@@ -1809,6 +1814,7 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
                 <div
                   className="kb-book-viewport"
                   style={{
+                    ...readingTypographyStyle,
                     width: bookMetrics.viewportWidth,
                     height: bookMetrics.viewportHeight,
                   }}

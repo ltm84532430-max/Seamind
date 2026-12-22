@@ -2332,19 +2332,6 @@
 .app-shell.is-knowledge-surface .workbench-pane-heading {
   height: 40px;
 }
-.app-shell.is-knowledge-surface
-  .workbench-split[data-doc-mode='split'].is-outline-hidden {
-  grid-template-columns:
-    minmax(180px, var(--workbench-split-left-fr, 45fr))
-    minmax(180px, var(--workbench-split-right-fr, 55fr));
-}
-.app-shell.is-knowledge-surface
-  .workbench-split[data-doc-mode='split'].has-outline {
-  grid-template-columns:
-    minmax(160px, var(--workbench-split-left-fr, 45fr))
-    minmax(160px, var(--workbench-split-right-fr, 55fr))
-    var(--workbench-outline-width, 240px);
-}
 .app-shell.is-knowledge-surface .knowledge-home-panel,
 .app-shell.is-knowledge-surface .knowledge-setup-card {
   border-radius: 0;

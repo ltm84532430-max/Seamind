@@ -41,7 +41,6 @@ import { formatRelativeDate } from '../knowledge/knowledge-completions';
 export interface LibraryPanelProps {
   snapshot: LibrarySnapshot | null;
   documents: MapDocument[];
-  docCount?: number;
   onSwitchToDocuments?: () => void;
   selectedPath: string | null;
   /** The .puml file open in the PlantUML canvas, if any. */
@@ -428,7 +427,6 @@ type FolderContextMenu = {
 export default function LibraryPanel({
   snapshot,
   documents,
-  docCount = 0,
   onSwitchToDocuments,
   selectedPath,
   selectedPlantUmlPath = null,
@@ -1089,7 +1087,7 @@ export default function LibraryPanel({
                     items: [
                       {
                         key: 'surface:doc',
-                        label: `切换到文档 (${docCount})`,
+                        label: '切换到文档',
                         active: false,
                         thumb: {
                           name: '文',
@@ -1100,7 +1098,7 @@ export default function LibraryPanel({
                       },
                       {
                         key: 'surface:mindmap',
-                        label: `导图 (${documents.length})`,
+                        label: '导图',
                         active: true,
                         thumb: {
                           name: '导',
@@ -1220,7 +1218,6 @@ export default function LibraryPanel({
               onClick={onSwitchToDocuments}
             >
               <span>文档</span>
-              <span className="library-tab-badge">{docCount}</span>
             </button>
           )}
           <button
@@ -1231,7 +1228,6 @@ export default function LibraryPanel({
             onClick={() => setActiveTab('files')}
           >
             <span>导图</span>
-            <span className="library-tab-badge">{documents.length}</span>
           </button>
         </div>
         <div className="library-head-tools">

@@ -1,4 +1,5 @@
 import { useLayoutEffect } from 'react';
+import { readStoredViewMode } from '../workbench/doc-view-mode';
 import { useBookSidebarMotion } from '../workbench/use-book-stage';
 import { latestFrame } from '../performance/scheduler/interaction-scheduler';
 import {
@@ -80,7 +81,6 @@ export interface KnowledgeWorkspaceProps {
   active?: boolean;
   rootPath: string | null;
   documents: MapDocument[];
-  mindmapCount?: number;
   onSwitchToMindmap?(): void;
   categories: string[];
   activeDocument: ActiveDocument | null;
@@ -119,7 +119,6 @@ export interface KnowledgeWorkspaceProps {
   };
 }
 
-const DOC_VIEW_MODE_STORAGE_KEY = 'seamind.docWorkbench.viewMode';
 const GRAPH_MODE_STORAGE_KEY = 'seamind.knowledge.graph-mode.v1';
 type KnowledgeGraphMode = 'vault' | 'prerequisite';
 
@@ -163,22 +162,10 @@ function detectKnowledgeDropFolderAtPoint(
   return null;
 }
 
-function readPreferredDocViewMode(): KnowledgePaneDocViewMode {
-  try {
-    const raw = localStorage.getItem(DOC_VIEW_MODE_STORAGE_KEY);
-    if (raw === 'edit' || raw === 'split' || raw === 'read') return raw;
-    return 'split';
-  } catch {
-    return 'split';
-  }
-}
-
 function defaultCompactPaneViewMode(
   paneIndex: number,
 ): KnowledgePaneDocViewMode {
-  if (paneIndex > 0) return 'read';
-  const preferred = readPreferredDocViewMode();
-  return preferred === 'split' ? 'edit' : preferred;
+  return paneIndex > 0 ? 'read' : readStoredViewMode();
 }
 
 const COLLAPSED_STORAGE_KEY = 'seamind.knowledge.collapsedFolders';
@@ -646,7 +633,6 @@ export default function KnowledgeWorkspace({
   active = true,
   rootPath,
   documents,
-  mindmapCount = 0,
   onSwitchToMindmap,
   categories,
   activeDocument,
@@ -2282,7 +2268,7 @@ export default function KnowledgeWorkspace({
                       items: [
                         {
                           key: 'surface:doc',
-                          label: `文档 (${docNotes.length})`,
+                          label: '文档',
                           active: true,
                           thumb: {
                             name: '文',
@@ -2293,7 +2279,7 @@ export default function KnowledgeWorkspace({
                         },
                         {
                           key: 'surface:mindmap',
-                          label: `切换到导图 (${mindmapCount})`,
+                          label: '切换到导图',
                           active: false,
                           thumb: {
                             name: '导',
@@ -2414,11 +2400,6 @@ export default function KnowledgeWorkspace({
                 trigger={
                   <>
                     <span>文档</span>
-                    <small className="knowledge-count-pill">
-                      {query.trim()
-                        ? `${visibleNoteCount}/${docNotes.length}`
-                        : docNotes.length}
-                    </small>
                     <ChevronDownIcon />
                   </>
                 }
@@ -2448,7 +2429,6 @@ export default function KnowledgeWorkspace({
                   onClick={onSwitchToMindmap}
                 >
                   <span>导图</span>
-                  <small className="knowledge-count-pill">{mindmapCount}</small>
                 </button>
               )}
             </div>

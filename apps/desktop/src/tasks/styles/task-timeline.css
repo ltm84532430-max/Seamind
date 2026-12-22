@@ -1,8 +1,10 @@
 /* Task Timeline View (2D Day × 00:00-24:00 Linked Canvas) & Vertical Composite Flow Graph (100% flat CSS). */
 
 .t-timeline {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  container-type: inline-size;
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -12,6 +14,7 @@
 }
 
 .t-tl-toolbar {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -137,16 +140,181 @@
   color: var(--ui-ink-primary, var(--ink));
 }
 
-.t-tl-tip {
+.t-tl-backlog-toggle {
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.t-tl-backlog-toggle[aria-expanded='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.t-tl-backlog {
+  grid-area: 2 / 2;
+  display: flex;
+  flex-direction: column;
+  width: min(290px, 36cqi);
+  min-height: 0;
+  background: var(--ui-surface-panel, var(--panel));
+  border-left: 1px solid var(--line);
+}
+
+.t-tl-backlog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 10px 0 14px;
+  font-size: 13px;
+}
+
+.t-tl-backlog p {
+  margin: 4px 14px 12px;
   font-size: 11px;
-  color: var(--ui-ink-muted, var(--muted));
-  padding-left: 8px;
-  border-left: 1px solid var(--ui-border-subtle, var(--line));
+  color: var(--muted);
+}
+
+.t-tl-pending-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 50px;
+}
+
+.t-tl-pending-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 3px 7px 6px;
+}
+
+.t-tl-pending-list ul ul {
+  margin-left: 12px;
+  padding: 0 0 2px 5px;
+  border-left: 1px solid var(--line);
+}
+
+.t-tl-backlog button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  min-width: 0;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.t-tl-backlog button.t-tl-pending-plan {
+  width: 100%;
+  padding: 9px 14px;
+  border-block: 1px solid var(--line);
+  font-weight: 600;
+  background: var(--ui-surface-app, var(--bg));
+}
+
+.t-tl-backlog .t-tl-branch-toggle {
+  justify-content: center;
+  padding: 0;
+  flex: 0 0 24px;
+  min-height: 24px;
+  color: var(--muted);
+}
+
+.t-tl-chevron {
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+button[aria-expanded='true'] > .t-tl-chevron {
+  transform: rotate(45deg);
+}
+
+.t-tl-pending-row {
+  display: flex;
+  border-radius: 5px;
+}
+
+.t-tl-pending-task {
+  flex: 1;
+  padding: 8px 6px;
+}
+
+.t-tl-backlog .t-tl-pending-task[data-pending='true'] {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.t-tl-pending-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t-tl-backlog small {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.t-tl-grip {
+  flex: 0 0 8px;
+  height: 12px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.2px) 0 0 /
+    4px 4px;
+  color: var(--muted);
+  opacity: 0.65;
+}
+
+.t-tl-pending-row:hover,
+.t-tl-backlog button:is(:hover, [aria-current='true']) {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.t-tl-pending-task:is(:disabled, [data-dragging]) {
+  opacity: 0.5;
+}
+
+.t-tl-drop-column {
+  position: absolute;
+  inset-block: 0;
+  z-index: 14;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+.t-tl-drop-slot {
+  position: absolute;
+  width: 100%;
+  border-top: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.t-tl-drop-slot span {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  padding: 4px 8px;
+  white-space: nowrap;
+  background: var(--panel);
+  color: var(--accent);
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 2D Scrollable Day × 00:00–24:00 Matrix */
 .t-tl-scroll {
-  flex: 1 1 auto;
+  grid-area: 2 / 1;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   position: relative;
@@ -508,19 +676,15 @@
 }
 
 .t-tl-empty-overlay {
-  position: sticky;
-  left: 0;
-  top: 120px;
-  display: flex;
-  justify-content: center;
-  padding: 24px;
+  grid-area: 2 / 1;
+  place-self: center;
+  z-index: 1;
+  margin-left: 56px;
+  padding: 8px;
+  text-align: center;
   pointer-events: none;
   color: var(--ui-ink-muted, var(--muted));
   font-size: 12.5px;
-}
-
-.t-tl-empty-overlay p {
-  margin: 0;
 }
 
 /* Parent Task Block (Refined 2D Architectural Card) */
@@ -558,10 +722,6 @@
   z-index: 15;
   cursor: grabbing;
   box-shadow: var(--ui-shadow-lg);
-}
-
-.t-tl-bar.is-unscheduled {
-  border-style: dashed;
 }
 
 .t-tl-bar.is-link-target,
@@ -1086,7 +1246,8 @@
 
 /* Collapsible Bottom Archived Tray */
 .t-tl-archive {
-  flex: 0 0 auto;
+  grid-column: 1 / -1;
+  grid-row: 3;
   border-top: 1px solid var(--ui-border-default, var(--line));
   background: var(--ui-surface-panel, var(--panel));
 }

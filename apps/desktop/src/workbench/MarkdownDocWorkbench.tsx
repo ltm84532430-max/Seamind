@@ -19,6 +19,7 @@ import {
 import type { CodeBlockHandlers } from './code-blocks';
 import MarkdownEditor from './MarkdownEditor';
 import type { MarkdownEditorHandle, MarkdownSelection } from './MarkdownEditor';
+import { useNotebookLmStore } from '../notebooklm/notebooklm-store';
 import {
   moveDocumentVideo,
   prependDocumentVideo,
@@ -143,37 +144,20 @@ import {
   writeCodeBlockInfo,
 } from '../knowledge/code-block-meta';
 import {
-  clampDocSplitRatio,
   clampOutlineWidth,
-  DEFAULT_DOC_SPLIT_RATIO,
   DEFAULT_OUTLINE_WIDTH,
-  readStoredDocSplitRatio,
   readStoredOutlineWidth,
-  writeStoredDocSplitRatio,
   writeStoredOutlineWidth,
 } from './workbench-pane-resize';
 
-export type DocViewMode = 'edit' | 'split' | 'read';
+import {
+  readStoredViewMode,
+  writeStoredViewMode,
+  type DocViewMode,
+} from './doc-view-mode';
+import { useReadingBlockEdit } from './use-reading-block-edit';
 
-const VIEW_MODE_STORAGE_KEY = 'seamind.docWorkbench.viewMode';
-
-function readStoredViewMode(): DocViewMode {
-  try {
-    const raw = localStorage.getItem(VIEW_MODE_STORAGE_KEY);
-    if (raw === 'edit' || raw === 'split' || raw === 'read') return raw;
-    return 'split';
-  } catch {
-    return 'split';
-  }
-}
-
-function writeStoredViewMode(mode: DocViewMode): void {
-  try {
-    localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
-  } catch {
-    // Ignore storage quota errors
-  }
-}
+export type { DocViewMode } from './doc-view-mode';
 
 type LinkedNoteFile = Pick<MapDocument, 'relativePath' | 'title'>;
 
@@ -342,10 +326,6 @@ function CodeBlockDraftPreview({
   );
 }
 
-/**
- * Clean, distraction-free Markdown document workbench supporting single-pane Edit (default),
- * side-by-side Split, and focused Read modes, with ref-stabilized CodeMirror completions.
- */
 export default function MarkdownDocWorkbench({
   document,
   dirty,
@@ -462,25 +442,13 @@ export default function MarkdownDocWorkbench({
   const [outlineWidth, setOutlineWidth] = useState<number>(() =>
     readStoredOutlineWidth(),
   );
-  const [splitRatio, setSplitRatio] = useState<number>(() =>
-    readStoredDocSplitRatio(),
-  );
   const [panesWidth, setPanesWidth] = useState<number>(0);
-  const [resizingKind, setResizingKind] = useState<'outline' | 'split' | null>(
-    null,
-  );
+  const [resizingOutline, setResizingOutline] = useState(false);
   const outlineDragRef = useRef<{
     pointerId: number;
     startX: number;
     startWidth: number;
     latestWidth: number;
-  } | null>(null);
-  const splitDragRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startSourceWidth: number;
-    availableWidth: number;
-    latestRatio: number;
   } | null>(null);
   const [railTab, setRailTab] = useState<
     'outline' | 'footnotes' | 'links' | 'graph'
@@ -549,10 +517,9 @@ export default function MarkdownDocWorkbench({
       clampOutlineWidth(
         outlineWidth,
         panesWidth > 0 ? panesWidth : undefined,
-        viewMode,
         Boolean(compactSplit),
       ),
-    [outlineWidth, panesWidth, viewMode, compactSplit],
+    [outlineWidth, panesWidth, compactSplit],
   );
 
   const handleOutlineResizerPointerDown = useCallback(
@@ -567,7 +534,7 @@ export default function MarkdownDocWorkbench({
         startWidth: effectiveOutlineWidth,
         latestWidth: effectiveOutlineWidth,
       };
-      setResizingKind('outline');
+      setResizingOutline(true);
     },
     [effectiveOutlineWidth],
   );
@@ -581,20 +548,19 @@ export default function MarkdownDocWorkbench({
       const nextWidth = clampOutlineWidth(
         drag.startWidth + (drag.startX - event.clientX),
         hostWidth > 0 ? hostWidth : undefined,
-        viewMode,
         Boolean(compactSplit),
       );
       drag.latestWidth = nextWidth;
       setOutlineWidth(nextWidth);
     },
-    [compactSplit, panesWidth, viewMode],
+    [compactSplit, panesWidth],
   );
 
   const finishOutlineResize = useCallback((pointerId: number) => {
     const drag = outlineDragRef.current;
     if (!drag || drag.pointerId !== pointerId) return;
     outlineDragRef.current = null;
-    setResizingKind((current) => (current === 'outline' ? null : current));
+    setResizingOutline(false);
     writeStoredOutlineWidth(drag.latestWidth);
   }, []);
 
@@ -623,92 +589,12 @@ export default function MarkdownDocWorkbench({
       const next = clampOutlineWidth(
         effectiveOutlineWidth + delta,
         hostWidth > 0 ? hostWidth : undefined,
-        viewMode,
         Boolean(compactSplit),
       );
       setOutlineWidth(next);
       writeStoredOutlineWidth(next);
     },
-    [
-      compactSplit,
-      effectiveOutlineWidth,
-      panesWidth,
-      resetOutlineWidth,
-      viewMode,
-    ],
-  );
-
-  const handleSplitResizerPointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (event.button !== 0 || viewMode !== 'split') return;
-      const hostWidth = panesRef.current?.getBoundingClientRect().width ?? 0;
-      const availableWidth = Math.max(
-        240,
-        hostWidth - (outlineOpen ? effectiveOutlineWidth : 0),
-      );
-      event.preventDefault();
-      event.stopPropagation();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      splitDragRef.current = {
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startSourceWidth: availableWidth * splitRatio,
-        availableWidth,
-        latestRatio: splitRatio,
-      };
-      setResizingKind('split');
-    },
-    [effectiveOutlineWidth, outlineOpen, splitRatio, viewMode],
-  );
-
-  const handleSplitResizerPointerMove = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      const drag = splitDragRef.current;
-      if (!drag || drag.pointerId !== event.pointerId) return;
-      const nextRatio = clampDocSplitRatio(
-        (drag.startSourceWidth + (event.clientX - drag.startX)) /
-          drag.availableWidth,
-      );
-      drag.latestRatio = nextRatio;
-      setSplitRatio(nextRatio);
-    },
-    [],
-  );
-
-  const finishSplitResize = useCallback((pointerId: number) => {
-    const drag = splitDragRef.current;
-    if (!drag || drag.pointerId !== pointerId) return;
-    splitDragRef.current = null;
-    setResizingKind((current) => (current === 'split' ? null : current));
-    writeStoredDocSplitRatio(drag.latestRatio);
-  }, []);
-
-  const resetSplitRatio = useCallback(() => {
-    setSplitRatio(DEFAULT_DOC_SPLIT_RATIO);
-    writeStoredDocSplitRatio(DEFAULT_DOC_SPLIT_RATIO);
-  }, []);
-
-  const handleSplitResizerKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      if (
-        event.key !== 'ArrowLeft' &&
-        event.key !== 'ArrowRight' &&
-        event.key !== 'Home'
-      ) {
-        return;
-      }
-      event.preventDefault();
-      if (event.key === 'Home') {
-        resetSplitRatio();
-        return;
-      }
-      const next = clampDocSplitRatio(
-        splitRatio + (event.key === 'ArrowRight' ? 0.04 : -0.04),
-      );
-      setSplitRatio(next);
-      writeStoredDocSplitRatio(next);
-    },
-    [resetSplitRatio, splitRatio],
+    [compactSplit, effectiveOutlineWidth, panesWidth, resetOutlineWidth],
   );
 
   const handleKnowledgePaste = useCallback(
@@ -916,10 +802,11 @@ export default function MarkdownDocWorkbench({
     [onViewModeChange],
   );
 
-  const showEditor = viewMode === 'edit' || viewMode === 'split';
-  const showPreview = viewMode === 'split' || viewMode === 'read';
-
-  const previewMarkdown = useDebouncedValue(document.source, 260);
+  const showEditor = viewMode === 'edit';
+  const showPreview = viewMode === 'read';
+  const blockEdit = useReadingBlockEdit(showPreview, document, onSourceChange);
+  const delayedSource = useDebouncedValue(blockEdit.previewSource, 260);
+  const previewMarkdown = showPreview ? blockEdit.previewSource : delayedSource;
   const editorFiles = useLinkedEditorFiles(previewMarkdown);
   const resolvedLocation = useMemo(
     () =>
@@ -2284,7 +2171,11 @@ export default function MarkdownDocWorkbench({
               ? pdfResult.message
               : statusText)
       }
-      summary={`${lineCount} 行 · ${document.source.length} 字`}
+      summary={
+        blockEdit.active
+          ? '正在编辑段落 · Ctrl+Enter 完成 · Esc 取消'
+          : `${lineCount} 行 · ${document.source.length} 字`
+      }
       layout="source-preview-outline"
       compact={compactSplit}
       fullscreen={viewMode === 'read' && readingFullscreen}
@@ -2308,25 +2199,16 @@ export default function MarkdownDocWorkbench({
                 className={viewMode === 'edit' ? 'is-active' : ''}
                 aria-pressed={viewMode === 'edit'}
                 onClick={() => switchViewMode('edit')}
-                title="清爽单栏写作视图"
+                title="编辑 Markdown 源码"
               >
-                编辑
-              </button>
-              <button
-                type="button"
-                className={viewMode === 'split' ? 'is-active' : ''}
-                aria-pressed={viewMode === 'split'}
-                onClick={() => switchViewMode('split')}
-                title="源码与预览并排对照"
-              >
-                分栏
+                源码
               </button>
               <button
                 type="button"
                 className={viewMode === 'read' ? 'is-active' : ''}
                 aria-pressed={viewMode === 'read'}
                 onClick={() => switchViewMode('read')}
-                title="纯净阅读视图（支持滚动与书籍翻页两种方式）"
+                title="双击正文就地编辑，点击别处或按 Ctrl+Enter 完成，Esc 取消"
               >
                 阅读
               </button>
@@ -2479,6 +2361,20 @@ export default function MarkdownDocWorkbench({
                 >
                   转为导图
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    useNotebookLmStore.getState().openSendDialog({
+                      kind: 'markdown',
+                      title: document.title,
+                      markdown: document.source,
+                      sourceOrigin: 'knowledge',
+                    });
+                  }}
+                >
+                  发送到 NotebookLM…
+                </button>
               </>
             )}
           </WorkspaceMenu>
@@ -2521,12 +2417,10 @@ export default function MarkdownDocWorkbench({
       <div
         ref={panesRef}
         data-doc-mode={viewMode}
-        className={`workbench-split${outlineOpen ? ' has-outline' : ' is-outline-hidden'}${resizingKind ? ' is-resizing' : ''}`}
+        className={`workbench-split${outlineOpen ? ' has-outline' : ' is-outline-hidden'}${resizingOutline ? ' is-resizing' : ''}`}
         style={
           {
             '--workbench-outline-width': `${effectiveOutlineWidth}px`,
-            '--workbench-split-left-fr': `${Math.round(splitRatio * 1000)}fr`,
-            '--workbench-split-right-fr': `${Math.round((1 - splitRatio) * 1000)}fr`,
           } as CSSProperties
         }
         onKeyDown={(event) => {
@@ -2556,16 +2450,9 @@ export default function MarkdownDocWorkbench({
         />
         {showEditor && (
           <section
-            className={`workbench-pane workbench-source-pane${viewMode === 'edit' ? ' is-centered-paper' : ''}`}
+            className="workbench-pane workbench-source-pane is-centered-paper"
             aria-label="Markdown 源码"
           >
-            {viewMode === 'split' && (
-              <div className="workbench-pane-heading">
-                <span className="pane-kicker">SOURCE</span>
-                <strong>Markdown</strong>
-                <span className="workbench-format">.md</span>
-              </div>
-            )}
             {editorSelection &&
               editorSelection.to - editorSelection.from >= 2 && (
                 <div
@@ -2636,46 +2523,24 @@ export default function MarkdownDocWorkbench({
                 hideMinimap
               />
             </div>
-            {viewMode === 'split' && (
-              <div
-                className={`workbench-split-resizer${resizingKind === 'split' ? ' is-dragging' : ''}`}
-                role="separator"
-                tabIndex={0}
-                aria-orientation="vertical"
-                aria-label="拖拽调整源码与预览分栏宽度"
-                title="拖拽调整源码与预览比例，双击恢复默认"
-                onPointerDown={handleSplitResizerPointerDown}
-                onPointerMove={handleSplitResizerPointerMove}
-                onPointerUp={(event) => finishSplitResize(event.pointerId)}
-                onPointerCancel={(event) => finishSplitResize(event.pointerId)}
-                onLostPointerCapture={(event) =>
-                  finishSplitResize(event.pointerId)
-                }
-                onDoubleClick={resetSplitRatio}
-                onKeyDown={handleSplitResizerKeyDown}
-              />
-            )}
           </section>
         )}
 
         {showPreview && (
           <section
-            className={`workbench-pane workbench-preview-pane${viewMode === 'read' ? ' is-centered-paper' : ''}`}
+            className="workbench-pane workbench-preview-pane is-centered-paper"
             aria-label="渲染预览"
+            onDoubleClick={blockEdit.start}
           >
-            {viewMode === 'split' && (
-              <div className="workbench-pane-heading">
-                <span className="pane-kicker">PREVIEW</span>
-                <strong>实时预览</strong>
-              </div>
-            )}
             <MarkdownPreview
               articleCode
               ref={previewRef}
               html={preview.html}
               source={preview.source}
               selectionSource={previewMarkdown}
-              onEditSelection={editPreviewSelection}
+              onEditSelection={
+                blockEdit.active ? undefined : editPreviewSelection
+              }
               onAddSelectionFootnote={openSelectionFootnoteComposer}
               onCreateNoteFromSelection={
                 createLinkedNote && onOpenLinkedNote
@@ -2730,6 +2595,7 @@ export default function MarkdownDocWorkbench({
                 )
               }
             />
+            {blockEdit.editor}
           </section>
         )}
 
@@ -2748,7 +2614,7 @@ export default function MarkdownDocWorkbench({
             }
           >
             <div
-              className={`workbench-outline-resizer${resizingKind === 'outline' ? ' is-dragging' : ''}`}
+              className={`workbench-outline-resizer${resizingOutline ? ' is-dragging' : ''}`}
               role="separator"
               tabIndex={0}
               aria-orientation="vertical"
