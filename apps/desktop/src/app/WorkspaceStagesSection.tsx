@@ -509,9 +509,6 @@ export function WorkspaceStagesSection({
             active={isVisible('knowledge')}
             rootPath={librarySnapshot?.rootPath ?? null}
             documents={catalogDocuments}
-            mindmapCount={
-              catalogDocuments.filter((item) => item.kind === 'mindmap').length
-            }
             onSwitchToMindmap={() => {
               if (
                 universalSplitActive &&

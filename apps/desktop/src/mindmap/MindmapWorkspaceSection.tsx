@@ -429,7 +429,6 @@ export function MindmapWorkspaceSection(props: MindmapWorkspaceSectionProps) {
       <LibraryPanel
         snapshot={librarySnapshot}
         documents={mindmapDocuments}
-        docCount={catalogDocuments.filter((item) => item.kind === 'doc').length}
         onSwitchToDocuments={onSwitchToDocuments}
         currentMarkdown={editorDraft.markdown}
         selectedPath={

@@ -1,4 +1,3 @@
-import { WorkspaceVisual } from '../performance/lifecycle/WorkspaceVisual';
 import React, {
   useCallback,
   useEffect,
@@ -31,7 +30,6 @@ import { FeedArticleList } from './FeedArticleList';
 import { useFeedAudio } from './FeedAudioEngine';
 import { FeedAudioPlayerBar } from './FeedAudioPlayerBar';
 import { FeedCategoryDialog } from './FeedCategoryDialog';
-import { FeedGalaxyGraphView } from './FeedGalaxyGraphView';
 import { FeedHomeView } from './FeedHomeView';
 import { FeedOpmlDialog } from './FeedOpmlDialog';
 import { FeedReaderView } from './FeedReaderView';
@@ -250,7 +248,6 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     searchQuery: string;
     debouncedSearch: string;
     selectedArticle: FeedArticle | null;
-    isGalaxyOpen: boolean;
   };
   const prevSectionRef = useRef<FeedSection>(section);
   const sectionSnapshotsRef = useRef<Record<FeedSection, SectionSnapshot>>({
@@ -262,7 +259,6 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
       searchQuery: '',
       debouncedSearch: '',
       selectedArticle: null,
-      isGalaxyOpen: false,
     },
     podcasts: {
       view: 'list',
@@ -272,7 +268,6 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
       searchQuery: '',
       debouncedSearch: '',
       selectedArticle: null,
-      isGalaxyOpen: false,
     },
   });
 
@@ -318,7 +313,6 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   const [isOpmlOpen, setIsOpmlOpen] = useState(false);
   const [isStorageOpen, setIsStorageOpen] = useState(false);
   const [isCreateCategoryOpen, setIsCreateCategoryOpen] = useState(false);
-  const [isGalaxyOpen, setIsGalaxyOpen] = useState(false);
   const [opmlMode, setOpmlMode] = useState<'import' | 'export'>('import');
   const [exportData, setExportData] = useState('');
 
@@ -333,7 +327,6 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
       searchQuery,
       debouncedSearch,
       selectedArticle: selectedArticleRef.current,
-      isGalaxyOpen,
     };
     const next = sectionSnapshotsRef.current[section];
     prevSectionRef.current = section;
@@ -345,7 +338,6 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     setSearchQuery(next.searchQuery);
     setDebouncedSearch(next.debouncedSearch);
     setSelectedArticle(next.selectedArticle);
-    setIsGalaxyOpen(section === 'podcasts' ? false : next.isGalaxyOpen);
     setFocusReading(false);
   }, [
     section,
@@ -355,7 +347,6 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     selectedCategory,
     searchQuery,
     debouncedSearch,
-    isGalaxyOpen,
   ]);
 
   // ---------------------------------------------------------------------------
@@ -534,16 +525,6 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     hideDuplicates,
     sortOrder,
   ]);
-
-  const loadGalaxyChannelArticles = useCallback(
-    (channelId: string) =>
-      feedApi.listArticles({
-        channelId,
-        hasAudio: section === 'podcasts',
-        limit: 20,
-      }),
-    [section],
-  );
 
   const sectionOverview = useMemo(
     () =>
@@ -734,12 +715,10 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
       ...sectionSnapshotsRef.current[targetSection],
       view: 'list',
       selectedArticle: request.article,
-      isGalaxyOpen: false,
     };
     if (section !== targetSection) {
       setFeedSection(targetSection);
     }
-    setIsGalaxyOpen(false);
     directArticleId.current = request.article.id;
     setView('list');
     setSelectedArticle(request.article);
@@ -1212,7 +1191,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
         setShowShortcuts(true);
         return;
       }
-      if (isGalaxyOpen || view !== 'list') return;
+      if (view !== 'list') return;
       if (e.key === 'Escape' && focusReading) {
         e.preventDefault();
         setFocusReading(false);
@@ -1275,7 +1254,6 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     active,
     view,
     focusReading,
-    isGalaxyOpen,
     isAddOpen,
     isOpmlOpen,
     isStorageOpen,
@@ -1380,10 +1358,9 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
         <nav className="feed-view-nav" aria-label="RSS 视图">
           <button
             type="button"
-            aria-pressed={view === 'home' && !isGalaxyOpen}
+            aria-pressed={view === 'home'}
             onClick={() => {
               setView('home');
-              setIsGalaxyOpen(false);
               setFocusReading(false);
             }}
           >
@@ -1391,20 +1368,10 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           </button>
           <button
             type="button"
-            aria-pressed={view === 'list' && !isGalaxyOpen}
-            onClick={() => {
-              setView('list');
-              setIsGalaxyOpen(false);
-            }}
+            aria-pressed={view === 'list'}
+            onClick={() => setView('list')}
           >
             列表阅读
-          </button>
-          <button
-            type="button"
-            aria-pressed={isGalaxyOpen}
-            onClick={() => setIsGalaxyOpen((current) => !current)}
-          >
-            星系图谱
           </button>
           <button
             type="button"
@@ -1426,8 +1393,8 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           podcastChannelHints={podcastChannelHints}
           podcastCategoryHints={podcastCategoryHints}
           overview={overview}
-          active={active && !isGalaxyOpen}
-          listActive={view === 'list' && !isGalaxyOpen}
+          active={active}
+          listActive={view === 'list'}
           selectedChannelId={selectedChannelId}
           selectedCategory={selectedCategory}
           currentFilterMode={filterMode}
@@ -1521,7 +1488,6 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
                   ...sectionSnapshotsRef.current.podcasts,
                   view: 'list',
                   selectedArticle: article,
-                  isGalaxyOpen: false,
                 };
               } else {
                 setView('list');
@@ -1640,7 +1606,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           {playingArticle && view === 'list' && isPodcastSection && (
             <FeedAudioPlayerBar
               key={playingArticle.id}
-              active={active && !isGalaxyOpen}
+              active={active}
               selectedId={selectedArticle?.id}
               onGenerateMindmap={handleGenerateMindmap}
             />
@@ -1689,44 +1655,6 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           onCreate={handleCreateCategory}
         />
 
-        {isGalaxyOpen && !isPodcastSection && (
-          <WorkspaceVisual id="feed">
-            <FeedGalaxyGraphView
-              categories={sectionOverview.categories}
-              channels={sectionOverview.channels}
-              loadChannelArticles={loadGalaxyChannelArticles}
-              onPlayAudio={(article) => {
-                setView('list');
-                handlePlayAudio(article);
-                setIsGalaxyOpen(false);
-              }}
-              onClose={() => setIsGalaxyOpen(false)}
-              onSelectCategory={(category) => {
-                directArticleId.current = null;
-                setFocusReading(false);
-                setView('list');
-                setSelectedChannelId(null);
-                setSelectedCategory(category);
-                setFilterMode('all');
-                setIsGalaxyOpen(false);
-              }}
-              onSelectChannel={(channelId) => {
-                directArticleId.current = null;
-                setFocusReading(false);
-                setView('list');
-                setSelectedCategory(null);
-                setSelectedChannelId(channelId);
-                setFilterMode('all');
-                setIsGalaxyOpen(false);
-              }}
-              onSelectArticle={(article) => {
-                setView('list');
-                void handleSelectArticle(article, true);
-                setIsGalaxyOpen(false);
-              }}
-            />
-          </WorkspaceVisual>
-        )}
         {showShortcuts && (
           <dialog
             ref={shortcutsDialog}
@@ -1764,7 +1692,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
         <div className="feed-home-listener">
           <FeedAudioPlayerBar
             key={playingArticle.id}
-            active={active && !isGalaxyOpen}
+            active={active}
             onGenerateMindmap={handleGenerateMindmap}
           />
         </div>
