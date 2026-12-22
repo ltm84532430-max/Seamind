@@ -58,13 +58,14 @@ import {
 } from './book-rich-pagination';
 import { useBookStage } from './use-book-stage';
 import { parseYouTubeEmbedInput } from '../player/youtube';
-import { playerApi } from '../player/player-api';
 import { resolveDocumentMedia } from '../knowledge/document-media';
 import { mediaIdFromSource } from '../knowledge/knowledge-paste';
 import {
   parseDocumentVideo,
+  type DocumentVideo,
   type OpenDocumentVideo,
 } from '../knowledge/document-video';
+import DocumentVideoEmbedCard from './DocumentVideoEmbedCard';
 import {
   useDocumentVideoDrag,
   type RelocateDocumentVideo,
@@ -276,8 +277,26 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       );
       const hasImages = html.includes('<img');
       const hasHtmlCards = html.includes('data-seamind-card="html"');
-      if (!hasMedia && !hasImages && !hasHtmlCards) return { __html: html };
+      const hasVideos = html.includes('data-document-video');
+      if (!hasMedia && !hasImages && !hasHtmlCards && !hasVideos)
+        return { __html: html };
       const parsed = new DOMParser().parseFromString(html, 'text/html');
+      if (hasVideos) {
+        parsed
+          .querySelectorAll<HTMLElement>(
+            'button.workbench-video-card[data-document-video]',
+          )
+          .forEach((btn) => {
+            const host = parsed.createElement('span');
+            host.className = 'seamind-doc-video-host';
+            for (const attr of Array.from(btn.attributes)) {
+              if (attr.name.startsWith('data-')) {
+                host.setAttribute(attr.name, attr.value);
+              }
+            }
+            btn.replaceWith(host);
+          });
+      }
       if (hasMedia || hasImages) {
         parsed.querySelectorAll('img[src]').forEach((image) => {
           const rawSrc = image.getAttribute('src') ?? '';
@@ -323,6 +342,15 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     const [inlineHtmlEmbeds, setInlineHtmlEmbeds] = useState<
       Array<{ host: HTMLElement; card: HtmlCardDefinition }>
     >([]);
+    const [inlineVideos, setInlineVideos] = useState<
+      Array<{
+        host: HTMLElement;
+        video: DocumentVideo;
+        source: string;
+        title: string;
+        videoLine?: number;
+      }>
+    >([]);
     useLayoutEffect(() => {
       const blocks = Array.from(
         rootRef.current?.querySelectorAll<HTMLElement>(
@@ -364,6 +392,37 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
         }
       }
       setInlineHtmlEmbeds(nextHtmlEmbeds);
+
+      const videoHosts = Array.from(
+        rootRef.current?.querySelectorAll<HTMLElement>(
+          '.seamind-doc-video-host[data-document-video]',
+        ) ?? [],
+      );
+      const nextVideos: Array<{
+        host: HTMLElement;
+        video: DocumentVideo;
+        source: string;
+        title: string;
+        videoLine?: number;
+      }> = [];
+      for (const host of videoHosts) {
+        const source = host.dataset.documentVideo ?? '';
+        const parsedVideo = parseDocumentVideo(source);
+        if (!parsedVideo) continue;
+        const lineRaw = host.dataset.videoLine;
+        const parsedLine =
+          lineRaw !== undefined && /^\d+$/.test(lineRaw)
+            ? Number(lineRaw)
+            : undefined;
+        nextVideos.push({
+          host,
+          video: parsedVideo,
+          source,
+          title: host.dataset.videoTitle || '文档视频',
+          videoLine: parsedLine,
+        });
+      }
+      setInlineVideos(nextVideos);
     }, [isPaginated, markup]);
 
     // ─── Paginated Reflow & Anchor Lock Engine ─────────────────────────────
@@ -1382,71 +1441,9 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     useDocumentVideoDrag(rootRef, markup, isPaginated, onRelocateDocumentVideo);
     useDocumentHtmlDrag(rootRef, markup, isPaginated, onRelocateDocumentHtml);
 
-    // Hydrate real Bilibili covers for hand-typed Bilibili video cards lacking `#seamind_cover=`.
-    useEffect(() => {
-      const root = rootRef.current;
-      if (!root) return;
-      const cards = Array.from(
-        root.querySelectorAll<HTMLButtonElement>(
-          'button.workbench-video-card.is-bilibili[data-bili-bvid]',
-        ),
-      ).filter((card) => !card.querySelector('img'));
-      if (cards.length === 0) return;
-
-      let cancelled = false;
-      for (const card of cards) {
-        const bvid = card.dataset.biliBvid;
-        const page = Number(card.dataset.biliPage || '1') || 1;
-        if (!bvid) continue;
-        void playerApi
-          .bilibiliVideoInfo(bvid, page)
-          .then((info) => {
-            if (cancelled || !card.isConnected || !info.thumbnailUrl) return;
-            const cover = card.querySelector<HTMLElement>(
-              '.workbench-video-cover',
-            );
-            const placeholder = cover?.querySelector(
-              '.workbench-video-bili-placeholder',
-            );
-            if (!cover || !placeholder) return;
-            const img = document.createElement('img');
-            img.src = info.thumbnailUrl;
-            img.width = 320;
-            img.height = 180;
-            img.alt = '';
-            img.loading = 'lazy';
-            img.draggable = false;
-            img.referrerPolicy = 'no-referrer';
-            const badge = document.createElement('span');
-            badge.className = 'workbench-video-bili-badge';
-            badge.textContent = page > 1 ? `Bilibili · P${page}` : 'Bilibili';
-            placeholder.replaceWith(img, badge);
-          })
-          .catch(() => undefined);
-      }
-      return () => {
-        cancelled = true;
-      };
-    }, [markup]);
-
     const handleClick = (event: ReactMouseEvent<HTMLElement>) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
-
-      const videoTrigger = target.closest<HTMLButtonElement>(
-        'button[data-document-video]',
-      );
-      if (videoTrigger) {
-        const video = parseDocumentVideo(
-          videoTrigger.dataset.documentVideo ?? '',
-        );
-        if (video)
-          onOpenDocumentVideo?.(
-            video,
-            videoTrigger.dataset.videoTitle || '文档视频',
-          );
-        return;
-      }
 
       const footnoteRef = target.closest<HTMLElement>(
         'a[data-footnote-id], a[data-footnote-preview]',
@@ -1909,6 +1906,22 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
             />,
             host,
             `doc-html-embed-${card.assetId}-${index}`,
+          ),
+        )}
+
+        {inlineVideos.map(({ host, video, source, title, videoLine }, index) =>
+          createPortal(
+            <DocumentVideoEmbedCard
+              video={video}
+              source={source}
+              title={title}
+              videoLine={videoLine}
+              documentPath={mediaDocumentPath}
+              active={readingVisible}
+              onOpenInPlayer={onOpenDocumentVideo}
+            />,
+            host,
+            `doc-video-embed-${index}-${source}`,
           ),
         )}
 

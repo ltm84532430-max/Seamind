@@ -118,9 +118,13 @@ export default function RemotePlaylistView({ listId }: { listId: string }) {
                 className="player-button is-primary"
                 disabled={!listing || busy}
                 onClick={() => void saveAsCourse()}
-                title="保存后可以记录学习进度，并在左侧的“课程”里找到它"
+                title="订阅后可按集连续观看并记录进度，在左侧“课程”里随时打开与同步更新"
               >
-                {busy ? '正在保存…' : '保存为课程'}
+                {busy
+                  ? '正在订阅…'
+                  : isBilibiliPlaylistId(listId)
+                    ? '订阅整个合集'
+                    : '保存为课程'}
               </button>
             )}
           </>

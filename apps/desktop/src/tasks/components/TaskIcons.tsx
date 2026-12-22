@@ -75,6 +75,14 @@ export function IconPlus({ size = 15, className }: IconProps) {
   );
 }
 
+export function IconClose({ size = 14, className }: IconProps) {
+  return (
+    <Svg size={size} className={className}>
+      <path d="M5.2 5.2 14.8 14.8M14.8 5.2 5.2 14.8" />
+    </Svg>
+  );
+}
+
 export function IconMore({ size = 15, className }: IconProps) {
   return (
     <svg

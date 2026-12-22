@@ -1,0 +1,113 @@
+/* Right-side long-press 2x speed decaying glow overlay (100% flat CSS). */
+
+.player-hold-boost-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+}
+
+.player-hold-boost-overlay.is-active {
+  opacity: 1;
+  transition: opacity 150ms ease-out;
+}
+
+/* Soft decaying luminous wash anchored to the right edge of the video canvas. */
+.player-hold-boost-glow {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 34%;
+  background: linear-gradient(
+    to left,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0.1) 36%,
+    rgba(255, 255, 255, 0.025) 70%,
+    transparent 100%
+  );
+  -webkit-mask-image: radial-gradient(
+    ellipse 100% 78% at 100% 50%,
+    #000 0%,
+    rgba(0, 0, 0, 0.58) 54%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 100% 78% at 100% 50%,
+    #000 0%,
+    rgba(0, 0, 0, 0.58) 54%,
+    transparent 100%
+  );
+  animation: player-hold-boost-breathe 1.6s ease-in-out infinite;
+}
+
+.player-hold-boost-pill {
+  position: absolute;
+  top: 50%;
+  right: 22px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px 6px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(12, 16, 20, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+}
+
+.player-hold-boost-arrows {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.player-hold-boost-arrow {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-top: 1.7px solid rgba(255, 255, 255, 0.92);
+  border-right: 1.7px solid rgba(255, 255, 255, 0.92);
+  transform: rotate(45deg);
+  animation: player-hold-boost-chevron 900ms ease-in-out infinite;
+}
+
+.player-hold-boost-arrow.is-second {
+  animation-delay: 200ms;
+}
+
+.player-hold-boost-label {
+  white-space: nowrap;
+}
+
+@keyframes player-hold-boost-breathe {
+  0%,
+  100% {
+    opacity: 0.82;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes player-hold-boost-chevron {
+  0%,
+  100% {
+    opacity: 0.38;
+    transform: rotate(45deg) translate(-1px, 1px);
+  }
+  50% {
+    opacity: 1;
+    transform: rotate(45deg) translate(1px, -1px);
+  }
+}

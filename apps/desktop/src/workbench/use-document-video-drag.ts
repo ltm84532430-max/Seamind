@@ -31,7 +31,14 @@ export function useDocumentVideoDrag(
 
   useEffect(() => {
     const root = rootRef.current;
-    if (!root || !enabled || !root.querySelector(cardSelector)) return;
+    if (
+      !root ||
+      !enabled ||
+      !root.querySelector(
+        `${cardSelector}, .seamind-doc-video-host[data-video-line]`,
+      )
+    )
+      return;
     let drag: Drag | undefined;
     let target:
       { block: Element; edge: 'before' | 'after'; line: number } | undefined;

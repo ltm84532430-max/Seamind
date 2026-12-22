@@ -337,6 +337,25 @@ pub async fn bilibili_channel_videos(
 }
 
 #[tauri::command]
+pub async fn bilibili_channel_collections(
+    app: AppHandle,
+    mid: String,
+    page: Option<u32>,
+    page_size: Option<u32>,
+) -> Result<Value, String> {
+    let mut args = vec!["channel-collections".to_string(), "--mid".to_string(), mid];
+    if let Some(p) = page {
+        args.push("--page".to_string());
+        args.push(p.max(1).to_string());
+    }
+    if let Some(ps) = page_size {
+        args.push("--page-size".to_string());
+        args.push(ps.clamp(1, 30).to_string());
+    }
+    run_python(&app, &args).await
+}
+
+#[tauri::command]
 pub async fn bilibili_collection_videos(
     app: AppHandle,
     kind: String,

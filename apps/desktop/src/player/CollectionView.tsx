@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { isBilibiliPlaylistId, parseBilibiliPlaylistId } from './bilibili';
 import { usePlayerHost } from './host';
 import { playerApi, errorText } from './player-api';
 import { firstUnfinished, withOverlay } from './queue';
@@ -273,7 +274,25 @@ export default function CollectionView({
     if (collection.kind !== 'course' || !course?.remoteId || busy) return;
     setBusy(true);
     try {
-      const listing = await fetchPlaylist(course.remoteId);
+      let listing: {
+        title: string;
+        channelName: string | null;
+        videos: import('./types').VideoInput[];
+        truncated: boolean;
+      };
+      if (isBilibiliPlaylistId(course.remoteId)) {
+        const parsed = parseBilibiliPlaylistId(course.remoteId);
+        if (!parsed) throw new Error('无效的 Bilibili 合集编号。');
+        const res = await playerApi.bilibiliCollectionVideos(parsed);
+        listing = {
+          title: res.title || course.name,
+          channelName: res.channelName || course.channelName,
+          videos: res.videos,
+          truncated: res.truncated,
+        };
+      } else {
+        listing = await fetchPlaylist(course.remoteId);
+      }
       await playerApi.saveCourse(
         course.remoteId,
         listing.title,

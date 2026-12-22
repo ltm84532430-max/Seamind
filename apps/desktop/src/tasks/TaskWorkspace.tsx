@@ -91,7 +91,7 @@ import {
   WorkspaceMenu,
 } from './WorkspaceControls';
 import TaskCard from './components/TaskCard';
-import { IconMore, IconSubtask } from './components/TaskIcons';
+import { IconMore, IconPlus, IconSubtask } from './components/TaskIcons';
 import TaskDetailDrawer from './components/TaskDetailDrawer';
 import TaskEditorModal from './components/TaskEditorModal';
 import TaskHeader from './components/TaskHeader';
@@ -103,12 +103,22 @@ import TaskSidebar from './components/TaskSidebar';
 import TaskBoardView from './views/TaskBoardView';
 import type { BoardDragHandlers, TaskBoardColumn } from './views/TaskBoardView';
 import TaskListView from './views/TaskListView';
+import TaskTimelineView from './views/TaskTimelineView';
+import type { TimelineScheduleCommit } from './views/TaskTimelineView';
+import {
+  computeParentExpansionPatch,
+  computeSyncedSubtaskDates,
+  formatIntradayRange,
+  resolveTimelineSlot,
+  wouldCreateDependencyCycle,
+} from './timeline-sync';
 
 import './task-workspace.css';
 import './styles/task-base.css';
 import './styles/task-card.css';
 import './styles/task-views.css';
 import './styles/task-calendar.css';
+import './styles/task-timeline.css';
 import './styles/task-overlays.css';
 
 export interface TaskCreateRequest {
@@ -792,6 +802,213 @@ export default function TaskWorkspace({
     }
   };
 
+  const completeAndArchiveTask = async (entry: LearningTask) => {
+    const cur = byId.get(entry.id) ?? entry;
+    if (!lockTask(entry.id)) return;
+    try {
+      if (cur.status !== 'done') {
+        await taskApi.saveTask({ ...editTask(cur), status: 'done' });
+      }
+      await taskApi.archiveTask(cur.id);
+      await reload();
+      setNotice(`已完成并归档「${cur.title}」`);
+    } catch (reason) {
+      await reload();
+      setError(errorText(reason));
+    } finally {
+      unlockTask(entry.id);
+    }
+  };
+
+  const restoreArchivedTask = async (entry: LearningTask) => {
+    const cur = byId.get(entry.id) ?? entry;
+    if (!lockTask(entry.id)) return;
+    try {
+      await taskApi.unarchiveTask(cur.id);
+      await reload();
+      setNotice(`已恢复「${cur.title}」到时间线`);
+    } catch (reason) {
+      await reload();
+      setError(errorText(reason));
+    } finally {
+      unlockTask(entry.id);
+    }
+  };
+
+  const updateTaskSchedule = async (
+    entry: LearningTask,
+    commit: TimelineScheduleCommit,
+  ) => {
+    const cur = byId.get(entry.id) ?? entry;
+    if (!lockTask(entry.id)) return;
+    try {
+      const saved = await taskApi.saveTask({
+        ...editTask(cur),
+        scheduledDate: commit.scheduledDate,
+        dueDate: commit.dueDate,
+        scheduledStartMinute: commit.scheduledStartMinute,
+        estimateMinutes: commit.estimateMinutes,
+      });
+      updateSavedTask(saved);
+
+      let syncNote = '';
+      // 1) Walk up ancestor chain: expand any ancestor whose date range doesn't enclose this task
+      let ancestorId = cur.parentId;
+      let expandedCount = 0;
+      const seenAncestors = new Set<string>([cur.id]);
+      while (ancestorId && !seenAncestors.has(ancestorId)) {
+        seenAncestors.add(ancestorId);
+        const parent = byId.get(ancestorId);
+        if (!parent || parent.archivedAt) break;
+        const expand = computeParentExpansionPatch(
+          parent,
+          commit.scheduledDate,
+          commit.dueDate,
+        );
+        if (expand) {
+          const savedParent = await taskApi.saveTask({
+            ...editTask(parent),
+            scheduledDate: expand.scheduledDate,
+            dueDate: expand.dueDate,
+          });
+          updateSavedTask(savedParent);
+          expandedCount += 1;
+        }
+        ancestorId = parent.parentId;
+      }
+      if (expandedCount > 0) {
+        syncNote = ` · 已同步扩展上级跨度`;
+      }
+
+      // 2) Walk down all descendants: shift/clamp nested subtasks so the whole subtree stays synced
+      const allDescendants: LearningTask[] = [];
+      const queue = [...(childrenByTaskId.get(cur.id) ?? [])];
+      const seenDesc = new Set<string>([cur.id]);
+      while (queue.length > 0) {
+        const nextChild = queue.shift()!;
+        if (seenDesc.has(nextChild.id)) continue;
+        seenDesc.add(nextChild.id);
+        allDescendants.push(nextChild);
+        const nested = childrenByTaskId.get(nextChild.id);
+        if (nested?.length) queue.push(...nested);
+      }
+      if (allDescendants.length > 0) {
+        const subPatches = computeSyncedSubtaskDates(
+          allDescendants,
+          commit.scheduledDate,
+          commit.dueDate,
+          commit.deltaDays,
+          commit.mode,
+        );
+        for (const patch of subPatches) {
+          const child = byId.get(patch.id);
+          if (!child) continue;
+          const savedChild = await taskApi.saveTask({
+            ...editTask(child),
+            scheduledDate: patch.scheduledDate,
+            dueDate: patch.dueDate,
+          });
+          updateSavedTask(savedChild);
+        }
+        if (subPatches.length > 0) {
+          syncNote += ` · 已同步 ${subPatches.length} 个下级子任务`;
+        }
+      }
+
+      const timeStr = formatIntradayRange(
+        commit.scheduledStartMinute,
+        commit.estimateMinutes,
+      );
+      setNotice(
+        `已同步：${formatCalendarDay(commit.scheduledDate, false)}→${formatCalendarDay(commit.dueDate, false)}${timeStr ? ` ${timeStr}` : ''}${syncNote}`,
+      );
+    } catch (reason) {
+      await reload();
+      setError(errorText(reason));
+    } finally {
+      unlockTask(entry.id);
+    }
+  };
+
+  const linkTasks = async (fromTaskId: string, toTaskId: string) => {
+    const source = byId.get(fromTaskId);
+    const target = byId.get(toTaskId);
+    if (!source || !target) return;
+    if (fromTaskId === toTaskId) return;
+    if (target.prerequisiteIds.includes(fromTaskId)) {
+      setNotice(`「${source.title}」已连接到「${target.title}」`);
+      return;
+    }
+    if (wouldCreateDependencyCycle(fromTaskId, toTaskId, byId)) {
+      setError('无法建立循环连线：这两个任务之间已存在反向依赖。');
+      return;
+    }
+    if (!lockTask(target.id)) return;
+    try {
+      const saved = await taskApi.saveTask({
+        ...editTask(target),
+        prerequisiteIds: [...target.prerequisiteIds, fromTaskId],
+      });
+      updateSavedTask(saved);
+      setNotice(`已连线：${source.title} → ${target.title}`);
+    } catch (reason) {
+      await reload();
+      setError(errorText(reason));
+    } finally {
+      unlockTask(target.id);
+    }
+  };
+
+  const unlinkTasks = async (fromTaskId: string, toTaskId: string) => {
+    const target = byId.get(toTaskId);
+    if (!target || !target.prerequisiteIds.includes(fromTaskId)) return;
+    if (!lockTask(target.id)) return;
+    try {
+      const saved = await taskApi.saveTask({
+        ...editTask(target),
+        prerequisiteIds: target.prerequisiteIds.filter(
+          (id) => id !== fromTaskId,
+        ),
+      });
+      updateSavedTask(saved);
+      setNotice('已断开任务连线');
+    } catch (reason) {
+      await reload();
+      setError(errorText(reason));
+    } finally {
+      unlockTask(target.id);
+    }
+  };
+
+  const createInlineSubtask = async (parent: LearningTask, title: string) => {
+    try {
+      const existingSubs = (childrenByTaskId.get(parent.id) ?? []).filter(
+        (s) => !s.archivedAt,
+      );
+      const parentSlot = resolveTimelineSlot(parent, todayKey);
+      const subStartMinute = Math.min(
+        1380,
+        parentSlot.startMinute +
+          Math.max(60, parentSlot.durationMinutes) +
+          30 +
+          existingSubs.length * 60,
+      );
+      await taskApi.saveTask({
+        ...blankTask(parent.planId),
+        parentId: parent.id,
+        title,
+        scheduledDate: parent.scheduledDate ?? parentSlot.startDate,
+        dueDate: parent.scheduledDate ?? parentSlot.startDate,
+        scheduledStartMinute: subStartMinute,
+        estimateMinutes: 45,
+      });
+      await reload();
+      setNotice(`已添加并连线子任务「${title}」`);
+    } catch (reason) {
+      setError(errorText(reason));
+    }
+  };
+
   const openQuickAdd = (context: QuickAddContext | null = null) => {
     setQuickAddContext(context);
     setQuickAddOpen(true);
@@ -837,7 +1054,8 @@ export default function TaskWorkspace({
           parsed.scheduledDate ??
           ctx?.scheduledDate ??
           (opts.startNow ? todayKey : null),
-        scheduledStartMinute: parsed.scheduledStartMinute,
+        scheduledStartMinute:
+          parsed.scheduledStartMinute ?? ctx?.scheduledStartMinute ?? null,
         estimateMinutes: parsed.estimateMinutes,
         priority: parsed.priority ?? 0,
         isUrgent: Boolean(ctx?.isUrgent),
@@ -1691,9 +1909,6 @@ export default function TaskWorkspace({
               setPlanView(next);
               writeTaskView(next);
             }}
-            onToggleQuickAdd={() =>
-              quickAddOpen ? setQuickAddOpen(false) : openQuickAdd(null)
-            }
             onToggleTimer={() =>
               activeTimer?.running ? void pauseTimer() : resumeTimer()
             }
@@ -1736,22 +1951,6 @@ export default function TaskWorkspace({
                 : undefined
             }
           />
-
-          {quickAddOpen && planFilter !== 'archived' && (
-            <TaskInlineQuickAdd
-              inputRef={quickAddInputRef}
-              plans={snapshot.plans}
-              tags={tagsList}
-              today={todayKey}
-              context={quickAddContext}
-              disabled={databaseConnected === false}
-              onSubmit={handleQuickAddSubmit}
-              onClose={() => {
-                setQuickAddOpen(false);
-                setQuickAddContext(null);
-              }}
-            />
-          )}
 
           {error && (
             <div className="t-notice is-error" role="alert">
@@ -1841,6 +2040,33 @@ export default function TaskWorkspace({
               }
               onOpenResource={(t, r) => void openResource(t, r)}
               onOpenFocus={() => setFocusOverlayOpen(true)}
+            />
+          ) : view === 'timeline' ? (
+            <TaskTimelineView
+              tasks={quickMatchingTasks}
+              archivedTasks={snapshot.tasks
+                .filter((t) => Boolean(t.archivedAt) && !t.parentId)
+                .sort(
+                  (a, b) =>
+                    (b.archivedAt ?? b.updatedAt) -
+                    (a.archivedAt ?? a.updatedAt),
+                )}
+              plans={snapshot.plans}
+              childrenByTaskId={childrenByTaskId}
+              library={library}
+              watch={watch}
+              today={todayKey}
+              selectedId={selectedId}
+              busyTaskIds={busyTaskIds}
+              onSelectTask={(id) => setSelectedId(id)}
+              onToggleCompletion={toggleCompletion}
+              onCompleteAndArchive={completeAndArchiveTask}
+              onRestoreTask={restoreArchivedTask}
+              onUpdateSchedule={updateTaskSchedule}
+              onLinkTasks={linkTasks}
+              onUnlinkTasks={unlinkTasks}
+              onCreateSubtask={createInlineSubtask}
+              onQuickAdd={(ctx) => openQuickAdd(ctx)}
             />
           ) : view === 'matrix' ? (
             <TaskMatrixView
@@ -1959,6 +2185,54 @@ export default function TaskWorkspace({
               }
             />
           )}
+
+          {planFilter !== 'archived' && (
+            <div className="t-quick-add-dock">
+              {quickAddOpen && (
+                <TaskInlineQuickAdd
+                  inputRef={quickAddInputRef}
+                  plans={snapshot.plans}
+                  tags={tagsList}
+                  today={todayKey}
+                  context={quickAddContext}
+                  disabled={databaseConnected === false}
+                  onSubmit={handleQuickAddSubmit}
+                  onOpenFullModal={(prefillTitle) =>
+                    openDraft({
+                      ...blankTask(
+                        snapshot.plans.some((p) => p.id === planFilter)
+                          ? planFilter
+                          : null,
+                      ),
+                      title: prefillTitle,
+                      dueDate: planFilter === 'today' ? todayKey : null,
+                    })
+                  }
+                  onClose={() => {
+                    setQuickAddOpen(false);
+                    setQuickAddContext(null);
+                  }}
+                />
+              )}
+              <button
+                type="button"
+                className={`t-fab-add${quickAddOpen ? ' is-open' : ''}`}
+                title="新建任务 (Shift+A)"
+                aria-label={quickAddOpen ? '关闭新建任务窗口' : '新建任务'}
+                aria-expanded={quickAddOpen}
+                onClick={() =>
+                  quickAddOpen
+                    ? (setQuickAddOpen(false), setQuickAddContext(null))
+                    : openQuickAdd(null)
+                }
+              >
+                <span className="t-fab-add-icon" aria-hidden="true">
+                  <IconPlus size={16} />
+                </span>
+                <span>{quickAddOpen ? '收起' : '新建任务'}</span>
+              </button>
+            </div>
+          )}
         </main>
 
         {selected && (
@@ -1975,8 +2249,53 @@ export default function TaskWorkspace({
             onClose={() => setSelectedId(null)}
             onSelectTask={(id) => setSelectedId(id)}
             onToggleCompletion={toggleCompletion}
+            onCompleteAndArchive={completeAndArchiveTask}
+            onRestoreTask={restoreArchivedTask}
             onChangeStatus={(t, st) => void changeStatus(t, st)}
-            onMoveDate={(t, d) => void moveDate(t, d)}
+            onMoveStartDate={(t, d) => {
+              const nextEnd =
+                d && t.dueDate && d > t.dueDate ? d : (t.dueDate ?? d);
+              if (d && nextEnd) {
+                void updateTaskSchedule(t, {
+                  scheduledDate: d,
+                  dueDate: nextEnd,
+                  scheduledStartMinute: t.scheduledStartMinute ?? 540,
+                  estimateMinutes: t.estimateMinutes ?? (t.parentId ? 45 : 60),
+                  deltaDays: 0,
+                  mode: 'resize',
+                });
+              } else {
+                void patchTask(t, { scheduledDate: d });
+              }
+            }}
+            onMoveDate={(t, d) => {
+              const nextStart =
+                d && t.scheduledDate && t.scheduledDate > d
+                  ? d
+                  : (t.scheduledDate ?? d);
+              if (d && nextStart) {
+                void updateTaskSchedule(t, {
+                  scheduledDate: nextStart,
+                  dueDate: d,
+                  scheduledStartMinute: t.scheduledStartMinute ?? 540,
+                  estimateMinutes: t.estimateMinutes ?? (t.parentId ? 45 : 60),
+                  deltaDays: 0,
+                  mode: 'resize',
+                });
+              } else {
+                void moveDate(t, d);
+              }
+            }}
+            onUpdateIntradayTime={(t, startMinute, estimateMinutes) =>
+              void patchTask(t, {
+                scheduledStartMinute: startMinute,
+                estimateMinutes,
+              })
+            }
+            onLinkTasks={linkTasks}
+            onUnlinkTasks={unlinkTasks}
+            onUpdateResources={(t, resources) => patchTask(t, { resources })}
+            onCreateSubtask={createInlineSubtask}
             onToggleTimer={toggleTimerForTask}
             onEnterFocus={enterFocusForTask}
             onEdit={(t) => openDraft(editTask(t))}

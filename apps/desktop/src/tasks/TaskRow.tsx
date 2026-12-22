@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { DragEvent, ReactNode } from 'react';
+import { IconFocus } from './components/TaskIcons';
 import { formatCalendarDay, parseDateKey } from './calendar-model';
 import { formatElapsedClock, formatMinutesCompact } from './task-short-syntax';
 import { TASK_PRIORITY_LABELS } from './task-list-model';
@@ -362,7 +363,7 @@ export default function TaskRow({
             disabled={busy}
             onClick={onEnterFocus}
           >
-            ⚡
+            <IconFocus size={13} />
           </button>
         )}
         {onMoveToday &&

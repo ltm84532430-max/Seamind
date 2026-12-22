@@ -9,12 +9,14 @@ import {
   SURFACE_BASES,
   SURFACE_PAIRING_OPTIONS,
   THEME_PRESETS,
+  VISUAL_STYLES,
   autoFixPaletteContrast,
   configFromPreset,
   contrastRatio,
   deleteUserThemePreset,
   loadSavedThemePresets,
   loadThemePaletteConfig,
+  paletteContrast,
   parseThemePaletteConfigJson,
   relativeLuminance,
   resolveThemeTokens,
@@ -173,8 +175,8 @@ describe('Unified Theme Palette Engine', () => {
     expect(COLOR_SCALES.ice[300]).toBe('#7DD3FC');
   });
 
-  it('resolves all 16 curated presets into unified 3.0 --ui-* and legacy CSS tokens', () => {
-    expect(THEME_PRESETS).toHaveLength(16);
+  it('resolves all 24 curated presets into unified 3.0 --ui-* and legacy CSS tokens', () => {
+    expect(THEME_PRESETS).toHaveLength(24);
 
     const graphiteDark = resolveThemeTokens(configFromPreset('dark'));
     expect(graphiteDark.colorScheme).toBe('dark');
@@ -228,9 +230,9 @@ describe('Unified Theme Palette Engine', () => {
     expect(skyPreset.cssVars['--ui-accent-ink']).toBe('#246DB2');
   });
 
-  it('guarantees WCAG AA/AAA readability across all 550 Base x Accent x SurfacePairing combinations and all 5 reading papers', () => {
+  it('guarantees WCAG AA/AAA readability across all Base x Accent x SurfacePairing combinations and all 5 reading papers', () => {
     expect(SURFACE_BASES).toHaveLength(11);
-    expect(ACCENT_PALETTES).toHaveLength(10);
+    expect(ACCENT_PALETTES).toHaveLength(14);
     expect(SURFACE_PAIRING_OPTIONS).toHaveLength(5);
     expect(BORDER_CONTRAST_OPTIONS).toHaveLength(3);
 
@@ -410,5 +412,30 @@ describe('Unified Theme Palette Engine', () => {
         fixedResolved.cssVars['--ui-surface-canvas'],
       ),
     ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('computes honest minimum-ratio WCAG level via paletteContrast and supports custom button/input hex and visual styles', () => {
+    // Warm paper teal has button contrast ~5.5:1 — must report AA, never AAA
+    const lightResolved = resolveThemeTokens(configFromPreset('light'));
+    const report = paletteContrast(lightResolved.cssVars);
+    expect(report.minimum).toBeGreaterThanOrEqual(4.5);
+    if (report.minimum < 7) {
+      expect(report.level).toBe('AA');
+    } else {
+      expect(report.level).toBe('AAA');
+    }
+
+    // Independent button/input custom hex + visualStyle (coast/film/orchid)
+    const styled = resolveThemeTokens({
+      presetId: 'custom',
+      baseId: 'obsidian',
+      accentId: 'copper',
+      customButtonHex: '#B84A24',
+      customInputHex: '#0A0D12',
+      visualStyle: 'film',
+    });
+    expect(styled.cssVars['--ui-accent-solid']).toBe('#B84A24');
+    expect(styled.cssVars['--ui-surface-input']).toBe('#0A0D12');
+    expect(styled.cssVars['--ui-viz-1']).toBe(VISUAL_STYLES.film.dark[0]);
   });
 });

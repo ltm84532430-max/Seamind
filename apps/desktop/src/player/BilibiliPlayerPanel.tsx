@@ -21,6 +21,7 @@ import {
   youtubePlaybackStateLabels,
   type YouTubePlaybackState,
 } from './youtube-player';
+import { HoldBoostOverlay, useHoldBoost } from './use-hold-boost';
 
 type Shaka =
   typeof import('shaka-player/dist/shaka-player.compiled.js').default;
@@ -88,6 +89,7 @@ export default function BilibiliPlayerPanel({
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const shakaRef = useRef<ShakaPlayer | null>(null);
+  const holdBoost = useHoldBoost(() => videoRef.current, mode === 'native');
   const resumeRef = useRef(selection.startSeconds);
   const lastStopTokenRef = useRef(stopToken);
   const callbacksRef = useRef({
@@ -510,13 +512,17 @@ export default function BilibiliPlayerPanel({
             sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"
           />
         ) : (
-          <div className="bili-native-stage">
+          <div className="bili-native-stage" {...holdBoost.bind}>
             <video
               ref={videoRef}
               className="youtube-native-video"
               controls
               playsInline
               aria-label={selection.title}
+            />
+            <HoldBoostOverlay
+              active={holdBoost.boosting}
+              rate={holdBoost.activeRate}
             />
             {status === 'resolving' && (
               <div className="bili-stage-overlay" role="status">

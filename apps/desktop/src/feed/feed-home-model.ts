@@ -10,20 +10,25 @@ export const feedHomeLayouts = {
 } as const;
 
 export type FeedHomeLayout = keyof typeof feedHomeLayouts;
-export type FeedHomeWindow = 'today' | 'week' | 'month';
+export const feedHomeRanges = {
+  today: '今日',
+  last7Days: '近 7 天',
+  week: '本周',
+  month: '本月',
+  last30Days: '近 30 天',
+} as const;
+export type FeedHomeWindow = keyof typeof feedHomeRanges;
 
 export interface FeedHomeRules {
   interests: string;
   mutes: string;
+  requireCover?: boolean;
 }
 
-export interface FeedHomeRequest extends FeedHomeRules {
-  today: number;
-  week: number;
-  month: number;
+export interface FeedHomeRequest
+  extends FeedHomeRules, Record<FeedHomeWindow, number> {
   boundaries: number[];
   window: FeedHomeWindow;
-  requireCover?: boolean;
 }
 
 export const MIN_FEED_HOME_COLUMNS = 2;
@@ -91,15 +96,32 @@ export function filterCoverItems(
   );
 }
 
+export function feedHomeFallback(
+  counts: FeedHomeSnapshot['counts'],
+): FeedHomeWindow | undefined {
+  if (counts.today > 0) return;
+  if (counts.last7Days > 0) return 'last7Days';
+  if (counts.month > 0) return 'month';
+  if (counts.last30Days > 0) return 'last30Days';
+}
+
 export function readFeedHomeRules(): FeedHomeRules {
   try {
     const value = JSON.parse(localStorage.getItem(rulesKey) ?? '{}');
-    if (typeof value.interests === 'string' && typeof value.mutes === 'string')
-      return { interests: value.interests, mutes: value.mutes };
+    if (
+      typeof value.interests === 'string' &&
+      typeof value.mutes === 'string'
+    ) {
+      return {
+        interests: value.interests,
+        mutes: value.mutes,
+        requireCover: value.requireCover === true,
+      };
+    }
   } catch {
     // Recover from older or invalid local settings.
   }
-  return { interests: '', mutes: '' };
+  return { interests: '', mutes: '', requireCover: false };
 }
 
 export function saveFeedHomeRules(value: FeedHomeRules): void {
@@ -108,7 +130,7 @@ export function saveFeedHomeRules(value: FeedHomeRules): void {
 
 export function getFeedHomeDates(
   now: Date,
-): Pick<FeedHomeRequest, 'today' | 'week' | 'month' | 'boundaries'> {
+): Pick<FeedHomeRequest, FeedHomeWindow | 'boundaries'> {
   const year = now.getFullYear();
   const month = now.getMonth();
   const day = now.getDate();
@@ -116,8 +138,10 @@ export function getFeedHomeDates(
     Math.floor(new Date(year, month, dayOfMonth).getTime() / 1000);
   return {
     today: midnight(day),
+    last7Days: midnight(day - 6),
     week: midnight(day - ((now.getDay() + 6) % 7)),
     month: midnight(1),
+    last30Days: midnight(day - 29),
     boundaries: Array.from({ length: 15 }, (_, index) =>
       midnight(day - 13 + index),
     ),

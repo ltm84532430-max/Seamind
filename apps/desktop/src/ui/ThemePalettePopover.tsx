@@ -1,76 +1,57 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ACCENT_PALETTES,
-  BORDER_CONTRAST_OPTIONS,
-  READING_PAPER_OPTIONS,
-  SURFACE_BASES,
-  SURFACE_PAIRING_OPTIONS,
+  COLOR_FIELDS,
   THEME_PRESETS,
-  clampTintStrength,
+  autoFixPaletteContrast,
   configFromPreset,
-  contrastRatio,
   deleteUserThemePreset,
   getAccentPalette,
   getSurfaceBase,
-  getSurfacePairing,
   getThemePreset,
   loadSavedThemePresets,
   parseThemePaletteConfigJson,
   resolveThemeTokens,
+  sanitizeThemePaletteConfig,
   saveUserThemePreset,
   serializeThemePaletteConfig,
-  type AccentPaletteId,
-  type BorderContrastId,
-  type ReadingPaperId,
   type SavedThemePreset,
-  type SurfaceBaseId,
-  type SurfacePairingId,
   type ThemePaletteConfig,
   type ThemePresetGroup,
   type ThemePresetId,
 } from './theme-engine';
+import {
+  ComponentControls,
+  VisualControls,
+  type FontSite,
+} from './PaletteControls';
+import {
+  PalettePreview,
+  PaletteReadout,
+  StudioIcon,
+  type Scene,
+} from './PalettePreview';
 import './theme-palette-popover.css';
 
 export interface ThemePalettePopoverProps {
   palette: ThemePaletteConfig;
-  expanded: boolean;
+  expanded?: boolean;
   /** Render studio panel directly inline (e.g. inside Unified Settings Center) instead of a floating trigger + popover */
   embedded?: boolean;
-  onSelectPreset: (presetId: ThemePresetId) => void;
-  onSelectBase: (baseId: SurfaceBaseId) => void;
-  onSelectAccent: (accentId: AccentPaletteId) => void;
-  onSelectSurfacePairing?: (pairing: SurfacePairingId) => void;
-  onSelectBorderContrast?: (borderContrast: BorderContrastId) => void;
-  onSetTintStrength?: (strength: number) => void;
-  onSelectReadingPaper?: (paper: ReadingPaperId) => void;
-  onSetCustomHex: (patch: {
-    customAccentHex?: string;
-    customBgHex?: string;
-    customSurfaceHex?: string;
-    customCardHex?: string;
-  }) => void;
-  onApplyConfig?: (config: ThemePaletteConfig) => void;
-  onAutoFixContrast?: () => void;
-  onResetCustom: () => void;
+  onApplyConfig: (config: ThemePaletteConfig) => void;
+  onSaveFontBookmarks?: (sites: readonly FontSite[]) => Promise<number>;
+  onOpenExternalUrl?: (url: string) => Promise<void>;
 }
 
+type StudioTab = 'presets' | 'components' | 'visual';
 type PresetFilter = 'all' | ThemePresetGroup;
 
 const PRESET_FILTER_TABS: ReadonlyArray<{ id: PresetFilter; label: string }> = [
   { id: 'all', label: '全部' },
-  { id: 'noir-gray', label: '纯黑与高级灰' },
-  { id: 'cool-mix', label: '蓝灰与暖炭' },
+  { id: 'noir-gray', label: '暗黑' },
+  { id: 'cool-mix', label: '灰调' },
   { id: 'immersive', label: '氛围' },
   { id: 'light', label: '日间' },
 ];
-
-const PAIRING_SHORT_BADGE: Record<SurfacePairingId, string> = {
-  balanced: '',
-  elevated: '浮雕',
-  'ice-glaze': '浅蓝釉',
-  'accent-tint': '微染',
-  'noir-frame': '深框',
-};
 
 const PRESET_PREVIEW_CACHE = new Map<
   ThemePresetId,
@@ -85,25 +66,33 @@ function getPresetResolvedPreview(presetId: ThemePresetId) {
   return resolved;
 }
 
+function samePalette(a: ThemePaletteConfig, b: ThemePaletteConfig): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 export function ThemePalettePopover({
   palette,
-  expanded,
+  expanded = false,
   embedded = false,
-  onSelectPreset,
-  onSelectBase,
-  onSelectAccent,
-  onSelectSurfacePairing,
-  onSelectBorderContrast,
-  onSetTintStrength,
-  onSelectReadingPaper,
-  onSetCustomHex,
   onApplyConfig,
-  onAutoFixContrast,
-  onResetCustom,
+  onSaveFontBookmarks,
+  onOpenExternalUrl,
 }: ThemePalettePopoverProps) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'presets' | 'custom'>('presets');
+  const [tab, setTab] = useState<StudioTab>('presets');
+  const [scene, setScene] = useState<Scene>('界面');
   const [presetFilter, setPresetFilter] = useState<PresetFilter>('all');
+
+  // Preview-only draft (isolated to PalettePreview & PaletteReadout — never mutates global theme during hover/drag)
+  const [previewConfig, setPreviewConfig] = useState<ThemePaletteConfig | null>(
+    null,
+  );
+
+  // Undo / Redo / Restore-initial history within this studio session
+  const initialPaletteRef = useRef<ThemePaletteConfig>(palette);
+  const [history, setHistory] = useState<ThemePaletteConfig[]>([palette]);
+  const [historyIndex, setHistoryIndex] = useState(0);
+
   const [savedPresets, setSavedPresets] = useState<SavedThemePreset[]>(() =>
     loadSavedThemePresets(),
   );
@@ -112,11 +101,12 @@ export function ThemePalettePopover({
   const [importOpen, setImportOpen] = useState(false);
   const [importDraft, setImportDraft] = useState('');
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+
   const hostRef = useRef<HTMLDivElement>(null);
   const feedbackTimerRef = useRef<number | null>(null);
 
-  const flashStatus = (msg: string) => {
-    setStatusFeedback(msg);
+  const notify = useCallback((message: string) => {
+    setStatusFeedback(message);
     if (feedbackTimerRef.current !== null) {
       window.clearTimeout(feedbackTimerRef.current);
     }
@@ -124,7 +114,7 @@ export function ThemePalettePopover({
       setStatusFeedback(null);
       feedbackTimerRef.current = null;
     }, 2400);
-  };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -135,13 +125,16 @@ export function ThemePalettePopover({
   }, []);
 
   useEffect(() => {
-    if (!embedded) return;
+    if (!embedded && !open) return;
     setSavedPresets(loadSavedThemePresets());
-  }, [embedded]);
+    initialPaletteRef.current = palette;
+    setHistory([palette]);
+    setHistoryIndex(0);
+    setPreviewConfig(null);
+  }, [embedded, open]);
 
   useEffect(() => {
     if (embedded || !open) return;
-    setSavedPresets(loadSavedThemePresets());
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (hostRef.current && target && !hostRef.current.contains(target)) {
@@ -161,48 +154,103 @@ export function ThemePalettePopover({
     };
   }, [embedded, open]);
 
-  const resolved = useMemo(() => resolveThemeTokens(palette), [palette]);
-  const v = resolved.cssVars;
+  const commitConfig = useCallback(
+    (rawNext: ThemePaletteConfig) => {
+      const next = sanitizeThemePaletteConfig(rawNext) ?? rawNext;
+      setPreviewConfig(null);
+      if (samePalette(next, palette)) return;
+      setHistory((prev) => {
+        const sliced = prev.slice(0, historyIndex + 1);
+        const appended = [...sliced, next].slice(-30);
+        setHistoryIndex(appended.length - 1);
+        return appended;
+      });
+      onApplyConfig(next);
+    },
+    [historyIndex, onApplyConfig, palette],
+  );
+
+  const handlePatchCommit = useCallback(
+    (patch: Partial<ThemePaletteConfig>) => {
+      commitConfig({ ...palette, ...patch });
+    },
+    [commitConfig, palette],
+  );
+
+  const handlePatchPreview = useCallback(
+    (patch: Partial<ThemePaletteConfig> | null) => {
+      if (!patch) {
+        setPreviewConfig(null);
+        return;
+      }
+      const next = sanitizeThemePaletteConfig({ ...palette, ...patch }) ?? {
+        ...palette,
+        ...patch,
+      };
+      setPreviewConfig(next);
+    },
+    [palette],
+  );
+
+  const canUndo = historyIndex > 0;
+  const canRedo = historyIndex < history.length - 1;
+  const canRestoreInitial = !samePalette(palette, initialPaletteRef.current);
+
+  const handleUndo = () => {
+    if (!canUndo) return;
+    const nextIdx = historyIndex - 1;
+    const target = history[nextIdx];
+    if (!target) return;
+    setPreviewConfig(null);
+    setHistoryIndex(nextIdx);
+    onApplyConfig(target);
+  };
+
+  const handleRedo = () => {
+    if (!canRedo) return;
+    const nextIdx = historyIndex + 1;
+    const target = history[nextIdx];
+    if (!target) return;
+    setPreviewConfig(null);
+    setHistoryIndex(nextIdx);
+    onApplyConfig(target);
+  };
+
+  const handleRestoreInitial = () => {
+    if (!canRestoreInitial) return;
+    commitConfig(initialPaletteRef.current);
+    notify('已还原打开前的配色');
+  };
+
+  const committedTokens = useMemo(() => resolveThemeTokens(palette), [palette]);
+  const displayTokens = useMemo(
+    () => (previewConfig ? resolveThemeTokens(previewConfig) : committedTokens),
+    [committedTokens, previewConfig],
+  );
+
   const activeBase = getSurfaceBase(palette.baseId);
   const activeAccent = getAccentPalette(palette.accentId);
-  const activePairing = getSurfacePairing(palette.surfacePairing);
-  const activeBorder: BorderContrastId = palette.borderContrast ?? 'standard';
-  const activeTintStrength = clampTintStrength(palette.componentTintStrength);
   const activePreset =
     palette.presetId !== 'custom' ? getThemePreset(palette.presetId) : null;
   const activeLabel = activePreset
     ? activePreset.label
     : `${activeBase.shortLabel} · ${activeAccent.label}`;
-  const activePaper: ReadingPaperId = palette.readingPaper ?? 'theme';
+
+  const previewPreset =
+    previewConfig && previewConfig.presetId !== 'custom'
+      ? getThemePreset(previewConfig.presetId)
+      : null;
+  const displayLabel = previewConfig
+    ? previewPreset
+      ? previewPreset.label
+      : `${getSurfaceBase(previewConfig.baseId).shortLabel} · ${getAccentPalette(previewConfig.accentId).label}`
+    : activeLabel;
+
   const hasCustomOverrides = Boolean(
-    palette.customAccentHex ||
-    palette.customBgHex ||
-    palette.customSurfaceHex ||
-    palette.customCardHex ||
-    activePaper !== 'theme',
+    COLOR_FIELDS.some(([key]) => Boolean(palette[key])) ||
+    (palette.readingPaper && palette.readingPaper !== 'theme') ||
+    (palette.visualStyle && palette.visualStyle !== 'standard'),
   );
-
-  const currentAccentHex = palette.customAccentHex ?? v['--ui-accent-ink'];
-  const currentBgHex = palette.customBgHex ?? v['--ui-surface-app'];
-  const currentSurfaceHex =
-    palette.customSurfaceHex ?? v['--ui-surface-canvas'];
-  const currentCardHex = palette.customCardHex ?? v['--ui-surface-card'];
-
-  const inkContrast = contrastRatio(v['--ui-prose-ink'], v['--ui-prose-bg']);
-  const cardContrast = contrastRatio(
-    v['--ui-ink-primary'],
-    v['--ui-surface-card'],
-  );
-  const ctaContrast = contrastRatio(
-    v['--ui-accent-solid'],
-    v['--ui-accent-solid-on'],
-  );
-  const contrastLevel =
-    inkContrast >= 7 && cardContrast >= 7 && ctaContrast >= 4.5
-      ? 'AAA'
-      : inkContrast >= 4.5 && cardContrast >= 4.5 && ctaContrast >= 4.5
-        ? 'AA'
-        : 'LOW';
 
   const filteredPresets = useMemo(
     () =>
@@ -212,6 +260,12 @@ export function ThemePalettePopover({
     [presetFilter],
   );
 
+  const handleAutoFix = () => {
+    const fixed = autoFixPaletteContrast(palette);
+    commitConfig(fixed);
+    notify('已修正对比度');
+  };
+
   const handleSaveCurrentPreset = () => {
     const label =
       saveNameDraft.trim() ||
@@ -220,7 +274,7 @@ export function ThemePalettePopover({
     setSavedPresets(nextList);
     setSaveNameDraft('');
     setSavingNameOpen(false);
-    flashStatus(`已收藏「${label}」`);
+    notify(`已收藏「${label}」`);
   };
 
   const handleCopyJson = () => {
@@ -228,23 +282,23 @@ export function ThemePalettePopover({
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       void navigator.clipboard
         .writeText(payload)
-        .then(() => flashStatus('已复制配色 JSON'))
-        .catch(() => flashStatus('复制失败，请手动导出'));
+        .then(() => notify('已复制 JSON'))
+        .catch(() => notify('复制失败'));
     } else {
-      flashStatus('当前环境不支持剪贴板');
+      notify('不支持剪贴板');
     }
   };
 
   const handleApplyImportJson = () => {
     const parsed = parseThemePaletteConfigJson(importDraft);
     if (!parsed) {
-      flashStatus('JSON 格式无效，请检查字段');
+      notify('JSON 格式无效');
       return;
     }
-    onApplyConfig?.(parsed);
+    commitConfig(parsed);
     setImportDraft('');
     setImportOpen(false);
-    flashStatus('已导入并应用配色');
+    notify('已导入配色');
   };
 
   const showStudio = embedded || open;
@@ -309,632 +363,243 @@ export function ThemePalettePopover({
 
       {showStudio && (
         <div
-          className={`theme-palette-popover${embedded ? ' is-embedded' : ''}`}
+          className={`theme-palette-popover tp-studio${embedded ? ' is-embedded' : ''}`}
           role={embedded ? 'region' : 'dialog'}
-          aria-label="Seamind 统一配色工坊"
+          aria-label="Seamind 主题配色工坊"
         >
-          <div className="theme-palette-head">
-            <div className="theme-palette-title-group">
-              <strong>统一配色工坊</strong>
-              <span>全站 13 工作区 · 页面与组件联动</span>
-            </div>
-            <div className="theme-palette-head-badges">
-              <span className="theme-palette-pairing-tag">
-                {activePairing.label}
-              </span>
-              <span className="theme-palette-active-badge">{activeLabel}</span>
-            </div>
-          </div>
-
-          {/* Live Miniature Workbench Stage: Rail + Sidebar + Page Canvas + Component Card + CTA */}
-          <div
-            className="theme-palette-live-stage"
-            style={{
-              background: v['--ui-surface-app'],
-              borderColor: v['--ui-border-default'],
-            }}
-            aria-hidden="true"
-          >
-            <div
-              className="theme-palette-stage-rail"
-              style={{
-                background: v['--ui-surface-rail'],
-                borderRightColor: v['--ui-border-subtle'],
-              }}
-            >
-              <i style={{ background: v['--ui-accent-ink'] }} />
-              <i style={{ background: v['--ui-ink-muted'], opacity: 0.45 }} />
-              <i style={{ background: v['--ui-ink-muted'], opacity: 0.3 }} />
-            </div>
-            <div
-              className="theme-palette-stage-sidebar"
-              style={{
-                background: v['--ui-surface-sidebar'],
-                borderRightColor: v['--ui-border-subtle'],
-              }}
-            >
-              <span
-                className="theme-palette-stage-nav-active"
-                style={{
-                  background: v['--ui-accent-soft'],
-                  borderColor: v['--badge-border'],
-                }}
-              >
-                <i style={{ background: v['--ui-accent-ink'] }} />
-              </span>
-              <i
-                className="theme-palette-stage-line"
-                style={{ background: v['--ui-ink-muted'], opacity: 0.45 }}
-              />
-              <i
-                className="theme-palette-stage-line is-short"
-                style={{ background: v['--ui-ink-muted'], opacity: 0.3 }}
-              />
-            </div>
-            <div
-              className="theme-palette-stage-canvas"
-              style={{ background: v['--ui-surface-canvas'] }}
-            >
-              <div
-                className="theme-palette-stage-card"
-                style={{
-                  background: v['--ui-surface-card'],
-                  borderColor: v['--ui-border-default'],
-                  boxShadow: v['--ui-card-rim'],
-                }}
-              >
-                <div className="theme-palette-stage-card-top">
-                  <i
-                    className="theme-palette-stage-title-bar"
-                    style={{ background: v['--ui-ink-primary'] }}
-                  />
-                  <span
-                    className="theme-palette-stage-pill"
-                    style={{
-                      background: v['--badge-bg'],
-                      borderColor: v['--badge-border'],
-                      color: v['--ui-accent-ink'],
-                    }}
-                  >
-                    组件层
-                  </span>
-                </div>
-                <div className="theme-palette-stage-card-bottom">
-                  <span
-                    className="theme-palette-stage-code"
-                    style={{
-                      background: v['--ui-prose-code-bg'],
-                      borderColor: v['--ui-prose-code-border'],
-                      color: v['--ui-prose-code-ink'],
-                    }}
-                  >
-                    Surface × Card
-                  </span>
-                  <span className="theme-palette-stage-actions">
-                    <span
-                      className="theme-palette-stage-btn-ghost"
-                      style={{
-                        background: v['--ui-surface-subtle'],
-                        borderColor: v['--ui-border-default'],
-                        color: v['--ui-ink-secondary'],
-                      }}
-                    >
-                      次按钮
-                    </span>
-                    <span
-                      className="theme-palette-stage-btn-solid"
-                      style={{
-                        background: v['--ui-accent-solid'],
-                        color: v['--ui-accent-solid-on'],
-                      }}
-                    >
-                      主操作
-                    </span>
-                  </span>
-                </div>
-              </div>
-              <div className="theme-palette-stage-swatches">
-                <i
-                  title={`外框 ${v['--ui-surface-rail']}`}
-                  style={{ background: v['--ui-surface-rail'] }}
-                />
-                <i
-                  title={`页面 ${v['--ui-surface-canvas']}`}
-                  style={{ background: v['--ui-surface-canvas'] }}
-                />
-                <i
-                  title={`组件 ${v['--ui-surface-card']}`}
-                  style={{ background: v['--ui-surface-card'] }}
-                />
-                <i
-                  title={`边框 ${v['--ui-border-strong']}`}
-                  style={{ background: v['--ui-border-strong'] }}
-                />
-                <i
-                  title={`强调 ${v['--ui-accent-ink']}`}
-                  style={{ background: v['--ui-accent-ink'] }}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div
-            className="theme-palette-mode-tabs"
-            role="tablist"
-            aria-label="配色模式"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'presets'}
-              className={`theme-palette-mode-tab${tab === 'presets' ? ' is-active' : ''}`}
-              onClick={() => setTab('presets')}
-            >
-              <span>精选方案</span>
-              <em className="theme-palette-tab-count">
-                {THEME_PRESETS.length}
-              </em>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'custom'}
-              className={`theme-palette-mode-tab${tab === 'custom' ? ' is-active' : ''}`}
-              onClick={() => setTab('custom')}
-            >
-              <span>自由工坊</span>
-              {hasCustomOverrides && (
-                <i className="theme-palette-mode-dot" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-
-          <div className="theme-palette-scroll-body">
-            {tab === 'presets' ? (
+          {/* Unified Preview Stage with integrated Scene Tabs + Active Label + Undo/Redo/Restore */}
+          <PalettePreview
+            tokens={displayTokens}
+            scene={scene}
+            onScene={setScene}
+            rightSlot={
               <>
-                <div
-                  className="theme-palette-filter-row"
-                  role="tablist"
-                  aria-label="精选分类"
+                <span
+                  className={`tp-stage-badge${previewConfig ? ' is-preview' : ''}`}
                 >
-                  {PRESET_FILTER_TABS.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={presetFilter === item.id}
-                      className={`theme-palette-filter-pill${presetFilter === item.id ? ' is-active' : ''}`}
-                      onClick={() => setPresetFilter(item.id)}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+                  {previewConfig ? `预览 · ${displayLabel}` : displayLabel}
+                </span>
+                <div className="tp-history-group">
+                  <button
+                    type="button"
+                    className="tp-stage-icon-btn"
+                    title="撤销"
+                    aria-label="撤销"
+                    disabled={!canUndo}
+                    onClick={handleUndo}
+                  >
+                    <StudioIcon name="undo" />
+                  </button>
+                  <button
+                    type="button"
+                    className="tp-stage-icon-btn"
+                    title="重做"
+                    aria-label="重做"
+                    disabled={!canRedo}
+                    onClick={handleRedo}
+                  >
+                    <StudioIcon name="redo" />
+                  </button>
+                  <button
+                    type="button"
+                    className="tp-stage-icon-btn"
+                    title="还原打开前的配色"
+                    aria-label="还原"
+                    disabled={!canRestoreInitial}
+                    onClick={handleRestoreInitial}
+                  >
+                    <StudioIcon name="reset" />
+                  </button>
                 </div>
+              </>
+            }
+          />
 
-                <section className="theme-palette-section">
-                  <div className="theme-palette-preset-grid">
-                    {filteredPresets.map((preset) => {
-                      const preview = getPresetResolvedPreview(preset.id);
-                      const pv = preview.cssVars;
-                      const isSelected = palette.presetId === preset.id;
-                      const pairingTag =
-                        PAIRING_SHORT_BADGE[
-                          preset.surfacePairing ?? 'balanced'
-                        ];
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          className={`theme-palette-preset-card${isSelected ? ' is-selected' : ''}`}
-                          aria-pressed={isSelected}
-                          onClick={() => onSelectPreset(preset.id)}
+          {/* Single Unified Navigation Row: Primary Tabs (left) + Quiet Category Filters (right) */}
+          <div className="tp-nav-row">
+            <div className="tp-nav-tabs" role="tablist" aria-label="配色分区">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'presets'}
+                className={`tp-nav-tab${tab === 'presets' ? ' is-active' : ''}`}
+                onClick={() => setTab('presets')}
+              >
+                精选
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'components'}
+                className={`tp-nav-tab${tab === 'components' ? ' is-active' : ''}`}
+                onClick={() => setTab('components')}
+              >
+                组件
+                {hasCustomOverrides && (
+                  <span className="tp-mode-dot" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'visual'}
+                className={`tp-nav-tab${tab === 'visual' ? ' is-active' : ''}`}
+                onClick={() => setTab('visual')}
+              >
+                视觉与字体
+              </button>
+            </div>
+
+            {tab === 'presets' && (
+              <div className="tp-filter-row" role="group" aria-label="方案分类">
+                {PRESET_FILTER_TABS.map((filter) => (
+                  <button
+                    key={filter.id}
+                    type="button"
+                    className={`tp-filter-text${presetFilter === filter.id ? ' is-active' : ''}`}
+                    aria-pressed={presetFilter === filter.id}
+                    onClick={() => setPresetFilter(filter.id)}
+                  >
+                    {filter.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Scrollable Main Area */}
+          <div className="tp-scroll-body">
+            {tab === 'presets' && (
+              <>
+                <div className="tp-preset-grid">
+                  {filteredPresets.map((preset) => {
+                    const isSelected = palette.presetId === preset.id;
+                    const pv = getPresetResolvedPreview(preset.id).cssVars;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`tp-preset-card${isSelected ? ' is-selected' : ''}`}
+                        title={`${preset.label} · ${preset.subtitle}`}
+                        aria-pressed={isSelected}
+                        onMouseEnter={() =>
+                          setPreviewConfig(configFromPreset(preset.id))
+                        }
+                        onMouseLeave={() => setPreviewConfig(null)}
+                        onFocus={() =>
+                          setPreviewConfig(configFromPreset(preset.id))
+                        }
+                        onBlur={() => setPreviewConfig(null)}
+                        onClick={() =>
+                          commitConfig(configFromPreset(preset.id))
+                        }
+                      >
+                        <div
+                          className="tp-preset-thumb"
+                          style={{
+                            background: pv['--ui-surface-app'],
+                            borderColor: pv['--ui-border-default'],
+                          }}
+                          aria-hidden="true"
                         >
                           <span
-                            className="theme-palette-preset-preview"
-                            style={{
-                              background: pv['--ui-surface-canvas'],
-                              borderColor: pv['--ui-border-default'],
-                            }}
-                            aria-hidden="true"
+                            className="tp-thumb-rail"
+                            style={{ background: pv['--ui-surface-rail'] }}
+                          />
+                          <span
+                            className="tp-thumb-canvas"
+                            style={{ background: pv['--ui-surface-canvas'] }}
                           >
-                            <i
-                              className="theme-palette-preview-rail"
-                              style={{ background: pv['--ui-surface-rail'] }}
-                            />
-                            <i
-                              className="theme-palette-preview-sidebar"
+                            <span
+                              className="tp-thumb-card"
                               style={{
-                                background: pv['--ui-surface-sidebar'],
-                                borderRightColor: pv['--ui-border-subtle'],
+                                background: pv['--ui-surface-card'],
+                                borderColor: pv['--ui-border-default'],
                               }}
-                            />
-                            <span className="theme-palette-preview-main">
+                            >
                               <i
-                                className="theme-palette-preview-card"
-                                style={{
-                                  background: pv['--ui-surface-card'],
-                                  borderColor: pv['--ui-border-default'],
-                                }}
+                                style={{ background: pv['--ui-ink-primary'] }}
                               />
-                              <span className="theme-palette-preview-accents">
-                                <i
-                                  className="theme-palette-preview-solid"
+                              <span className="tp-thumb-chips">
+                                <em
                                   style={{
                                     background: pv['--ui-accent-solid'],
                                   }}
                                 />
-                                <i
-                                  className="theme-palette-preview-ink"
+                                <em
                                   style={{ background: pv['--ui-accent-ink'] }}
                                 />
                               </span>
                             </span>
                           </span>
-                          <span className="theme-palette-preset-meta">
-                            <span className="theme-palette-preset-copy">
-                              <b>{preset.label}</b>
-                              <small>{preset.subtitle}</small>
+                          {isSelected && (
+                            <span className="tp-thumb-check">
+                              <StudioIcon name="check" />
                             </span>
-                            {pairingTag && (
-                              <span className="theme-palette-preset-tag">
-                                {pairingTag}
-                              </span>
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
+                          )}
+                        </div>
+                        <span className="tp-preset-label">{preset.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
 
-                {savedPresets.length > 0 && onApplyConfig && (
-                  <section className="theme-palette-section">
-                    <div className="theme-palette-section-head">
-                      <span>我的收藏（{savedPresets.length}）</span>
-                      <em>点击一键切换</em>
-                    </div>
-                    <div className="theme-palette-saved-list">
-                      {savedPresets.map((item) => {
-                        const sv = resolveThemeTokens(item.config).cssVars;
-                        return (
-                          <div
-                            key={item.id}
-                            className="theme-palette-saved-item"
-                          >
-                            <button
-                              type="button"
-                              className="theme-palette-saved-apply"
-                              onClick={() => {
-                                onApplyConfig(item.config);
-                                flashStatus(`已切换到「${item.name}」`);
-                              }}
-                            >
-                              <span
-                                className="theme-palette-saved-swatches"
-                                aria-hidden="true"
-                              >
-                                <i
-                                  style={{
-                                    background: sv['--ui-surface-canvas'],
-                                  }}
-                                />
-                                <i
-                                  style={{
-                                    background: sv['--ui-surface-card'],
-                                  }}
-                                />
-                                <i
-                                  style={{ background: sv['--ui-accent-ink'] }}
-                                />
-                              </span>
-                              <span>{item.name}</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="theme-palette-saved-del"
-                              aria-label={`删除收藏 ${item.name}`}
-                              title="删除此收藏"
-                              onClick={() => {
-                                setSavedPresets(deleteUserThemePreset(item.id));
-                                flashStatus(`已删除「${item.name}」`);
-                              }}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                )}
-
-                {onSelectReadingPaper && (
-                  <section className="theme-palette-section">
-                    <div className="theme-palette-section-head">
-                      <span>长文阅读纸面</span>
-                      <em>
-                        {READING_PAPER_OPTIONS.find((o) => o.id === activePaper)
-                          ?.label ?? '随主题'}
-                      </em>
-                    </div>
-                    <div className="theme-palette-paper-row">
-                      {READING_PAPER_OPTIONS.map((opt) => {
-                        const isSelected = activePaper === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={`theme-palette-chip${isSelected ? ' is-selected' : ''}`}
-                            aria-pressed={isSelected}
-                            onClick={() => onSelectReadingPaper(opt.id)}
-                          >
-                            {opt.id !== 'theme' && (
-                              <span
-                                className="theme-palette-dot"
-                                style={{ background: opt.swatch }}
-                              />
-                            )}
-                            <span>{opt.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                )}
-              </>
-            ) : (
-              <>
-                <section className="theme-palette-section">
-                  <div className="theme-palette-section-head">
-                    <span>① 页面基底（11 套灰黑与色相）</span>
-                    <em>{activeBase.label}</em>
-                  </div>
-                  <div className="theme-palette-base-grid">
-                    {SURFACE_BASES.map((base) => {
-                      const isSelected =
-                        palette.baseId === base.id &&
-                        !palette.customBgHex &&
-                        !palette.customSurfaceHex;
-                      return (
-                        <button
-                          key={base.id}
-                          type="button"
-                          className={`theme-palette-chip${isSelected ? ' is-selected' : ''}`}
-                          aria-pressed={isSelected}
-                          title={base.label}
-                          onClick={() => onSelectBase(base.id)}
-                        >
-                          <span
-                            className="theme-palette-dot is-split"
-                            style={{
-                              background: base.swatchBg,
-                              borderColor: base.borderStrong,
-                            }}
-                          >
-                            <i style={{ background: base.swatchSidebar }} />
-                          </span>
-                          <span>{base.shortLabel}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                {onSelectSurfacePairing && (
-                  <section className="theme-palette-section">
-                    <div className="theme-palette-section-head">
-                      <span>② 页面 × 组件组合关系</span>
-                      <em>{activePairing.description}</em>
-                    </div>
-                    <div className="theme-palette-pairing-row">
-                      {SURFACE_PAIRING_OPTIONS.map((opt) => {
-                        const isSelected = activePairing.id === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={`theme-palette-chip${isSelected ? ' is-selected' : ''}`}
-                            aria-pressed={isSelected}
-                            title={opt.description}
-                            onClick={() => onSelectSurfacePairing(opt.id)}
-                          >
-                            <span>{opt.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {activePairing.supportsTintStrength &&
-                      onSetTintStrength && (
-                        <label className="theme-palette-slider-row">
-                          <span>组件染色浓度</span>
-                          <input
-                            type="range"
-                            min={0}
-                            max={24}
-                            step={2}
-                            value={activeTintStrength}
-                            aria-label="组件染色浓度"
-                            onChange={(e) =>
-                              onSetTintStrength(Number(e.target.value))
-                            }
-                          />
-                          <code>{activeTintStrength}%</code>
-                        </label>
-                      )}
-                  </section>
-                )}
-
-                {onSelectBorderContrast && (
-                  <section className="theme-palette-section">
-                    <div className="theme-palette-section-head">
-                      <span>③ 组件边框清晰度</span>
-                      <em>
-                        {BORDER_CONTRAST_OPTIONS.find(
-                          (b) => b.id === activeBorder,
-                        )?.label ?? '标准细线'}
-                      </em>
-                    </div>
-                    <div className="theme-palette-border-row">
-                      {BORDER_CONTRAST_OPTIONS.map((opt) => {
-                        const isSelected = activeBorder === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={`theme-palette-chip${isSelected ? ' is-selected' : ''}`}
-                            aria-pressed={isSelected}
-                            onClick={() => onSelectBorderContrast(opt.id)}
-                          >
-                            <span>{opt.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                )}
-
-                <section className="theme-palette-section">
-                  <div className="theme-palette-section-head">
-                    <span>④ 主强调色（10 色）</span>
-                    <em>
-                      {activeAccent.label} · {activeAccent.enName}
-                    </em>
-                  </div>
-                  <div className="theme-palette-accent-grid">
-                    {ACCENT_PALETTES.map((accent) => {
-                      const isSelected =
-                        palette.accentId === accent.id &&
-                        !palette.customAccentHex;
-                      return (
-                        <button
-                          key={accent.id}
-                          type="button"
-                          className={`theme-palette-chip${isSelected ? ' is-selected' : ''}`}
-                          aria-pressed={isSelected}
-                          title={`${accent.label} (${accent.enName})`}
-                          onClick={() => onSelectAccent(accent.id)}
-                        >
-                          <span
-                            className="theme-palette-dot"
-                            style={{ background: accent.swatch }}
-                          />
-                          <span>{accent.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                <section className="theme-palette-section">
-                  <div className="theme-palette-section-head">
-                    <span>⑤ 自由四层色值微调</span>
-                    <div className="theme-palette-inline-actions">
+                {/* Quiet Footer Tools for Saved Presets & JSON */}
+                <section className="tp-saved-section">
+                  <div className="tp-saved-head">
+                    <h4>
+                      我的收藏
+                      {savedPresets.length > 0
+                        ? ` (${savedPresets.length})`
+                        : ''}
+                    </h4>
+                    <div className="tp-inline-actions">
                       <button
                         type="button"
-                        className="theme-palette-link-btn"
+                        className="tp-link-btn"
                         onClick={() => {
-                          setSavingNameOpen((vOpen) => !vOpen);
+                          setSavingNameOpen((v) => !v);
                           setImportOpen(false);
                         }}
                       >
-                        收藏方案
+                        + 收藏当前
                       </button>
                       <button
                         type="button"
-                        className="theme-palette-link-btn"
+                        className="tp-link-btn"
                         onClick={handleCopyJson}
                       >
-                        复制 JSON
+                        导出 JSON
                       </button>
-                      {onApplyConfig && (
-                        <button
-                          type="button"
-                          className="theme-palette-link-btn"
-                          onClick={() => {
-                            setImportOpen((vOpen) => !vOpen);
-                            setSavingNameOpen(false);
-                          }}
-                        >
-                          导入
-                        </button>
-                      )}
-                      {hasCustomOverrides && (
-                        <button
-                          type="button"
-                          className="theme-palette-reset-btn"
-                          onClick={onResetCustom}
-                        >
-                          重置
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="tp-link-btn"
+                        onClick={() => {
+                          setImportOpen((v) => !v);
+                          setSavingNameOpen(false);
+                        }}
+                      >
+                        导入
+                      </button>
                     </div>
-                  </div>
-                  <div className="theme-palette-custom-grid">
-                    <label className="theme-palette-color-input">
-                      <span>强调色</span>
-                      <input
-                        type="color"
-                        value={currentAccentHex}
-                        aria-label="自定义主强调色"
-                        onChange={(e) =>
-                          onSetCustomHex({ customAccentHex: e.target.value })
-                        }
-                      />
-                      <code>{currentAccentHex}</code>
-                    </label>
-                    <label className="theme-palette-color-input">
-                      <span>外框底</span>
-                      <input
-                        type="color"
-                        value={currentBgHex}
-                        aria-label="自定义外框底色"
-                        onChange={(e) =>
-                          onSetCustomHex({ customBgHex: e.target.value })
-                        }
-                      />
-                      <code>{currentBgHex}</code>
-                    </label>
-                    <label className="theme-palette-color-input">
-                      <span>主页面</span>
-                      <input
-                        type="color"
-                        value={currentSurfaceHex}
-                        aria-label="自定义主页面画布色"
-                        onChange={(e) =>
-                          onSetCustomHex({ customSurfaceHex: e.target.value })
-                        }
-                      />
-                      <code>{currentSurfaceHex}</code>
-                    </label>
-                    <label className="theme-palette-color-input">
-                      <span>组件卡片</span>
-                      <input
-                        type="color"
-                        value={currentCardHex}
-                        aria-label="自定义组件卡片色"
-                        onChange={(e) =>
-                          onSetCustomHex({ customCardHex: e.target.value })
-                        }
-                      />
-                      <code>{currentCardHex}</code>
-                    </label>
                   </div>
 
                   {savingNameOpen && (
-                    <div className="theme-palette-inline-form">
+                    <div className="tp-inline-form">
                       <input
                         type="text"
                         maxLength={24}
-                        value={saveNameDraft}
                         placeholder={`${activeBase.shortLabel} × ${activeAccent.label}`}
+                        value={saveNameDraft}
                         onChange={(e) => setSaveNameDraft(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') handleSaveCurrentPreset();
+                          if (e.key === 'Escape') setSavingNameOpen(false);
                         }}
                       />
                       <button
                         type="button"
-                        className="theme-palette-form-submit"
+                        className="tp-form-submit"
                         onClick={handleSaveCurrentPreset}
                       >
                         保存
@@ -942,55 +607,104 @@ export function ThemePalettePopover({
                     </div>
                   )}
 
-                  {importOpen && onApplyConfig && (
-                    <div className="theme-palette-import-box">
+                  {importOpen && (
+                    <div className="tp-import-box">
                       <textarea
                         rows={3}
+                        placeholder='粘贴配色 JSON（如 {"baseId":"obsidian",...}）'
                         value={importDraft}
-                        placeholder='粘贴配色 JSON，例如 {"baseId":"obsidian","accentId":"ice","surfacePairing":"ice-glaze"}'
                         onChange={(e) => setImportDraft(e.target.value)}
                       />
                       <button
                         type="button"
-                        className="theme-palette-form-submit"
+                        className="tp-form-submit"
                         onClick={handleApplyImportJson}
                       >
-                        应用导入
+                        解析并应用
                       </button>
+                    </div>
+                  )}
+
+                  {savedPresets.length > 0 && (
+                    <div className="tp-saved-list">
+                      {savedPresets.map((item) => {
+                        const sv = resolveThemeTokens(item.config).cssVars;
+                        const active = samePalette(item.config, palette);
+                        return (
+                          <div
+                            key={item.id}
+                            className={`tp-saved-chip${active ? ' is-selected' : ''}`}
+                          >
+                            <button
+                              type="button"
+                              className="tp-saved-apply"
+                              onMouseEnter={() => setPreviewConfig(item.config)}
+                              onMouseLeave={() => setPreviewConfig(null)}
+                              onClick={() => commitConfig(item.config)}
+                            >
+                              <i
+                                style={{
+                                  background: sv['--ui-surface-canvas'],
+                                  borderColor: sv['--ui-accent-ink'],
+                                }}
+                              />
+                              <span>{item.name}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="tp-saved-del"
+                              title={`删除「${item.name}」`}
+                              aria-label={`删除 ${item.name}`}
+                              onClick={() => {
+                                setSavedPresets(deleteUserThemePreset(item.id));
+                                notify(`已删除「${item.name}」`);
+                              }}
+                            >
+                              <StudioIcon name="trash" />
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </section>
               </>
             )}
+
+            {tab === 'components' && (
+              <div className="tp-controls-stack">
+                <ComponentControls
+                  current={committedTokens}
+                  onChange={handlePatchCommit}
+                  onPreview={handlePatchPreview}
+                  onScene={setScene}
+                  notify={notify}
+                />
+              </div>
+            )}
+
+            {tab === 'visual' && (
+              <div className="tp-controls-stack">
+                <VisualControls
+                  current={committedTokens}
+                  onChange={handlePatchCommit}
+                  onPreview={handlePatchPreview}
+                  onScene={setScene}
+                  notify={notify}
+                  onSaveFontBookmarks={onSaveFontBookmarks}
+                  onOpenExternalUrl={onOpenExternalUrl}
+                />
+              </div>
+            )}
           </div>
 
-          <div className="theme-palette-contrast-bar">
-            <span className="theme-palette-contrast-label">
-              {statusFeedback ?? '可读性校验'}
-            </span>
-            <div className="theme-palette-contrast-metrics">
-              <span>正文 {inkContrast.toFixed(1)}:1</span>
-              <span>卡片 {cardContrast.toFixed(1)}:1</span>
-              <span>按钮 {ctaContrast.toFixed(1)}:1</span>
-              <b
-                className={`theme-palette-contrast-badge is-${contrastLevel.toLowerCase()}`}
-              >
-                {contrastLevel === 'LOW' ? '对比偏低' : `WCAG ${contrastLevel}`}
-              </b>
-              {contrastLevel === 'LOW' && onAutoFixContrast && (
-                <button
-                  type="button"
-                  className="theme-palette-autofix-btn"
-                  onClick={() => {
-                    onAutoFixContrast();
-                    flashStatus('已智能修正对比度');
-                  }}
-                >
-                  修正
-                </button>
-              )}
-            </div>
-          </div>
+          {/* Calm Single-Line Contrast Readout */}
+          <PaletteReadout
+            tokens={displayTokens}
+            preview={Boolean(previewConfig)}
+            statusMessage={statusFeedback}
+            onFix={handleAutoFix}
+          />
         </div>
       )}
     </div>

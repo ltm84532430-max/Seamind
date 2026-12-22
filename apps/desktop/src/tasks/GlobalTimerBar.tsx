@@ -4,6 +4,7 @@ import {
   computeSessionElapsedSeconds,
   useTaskTimerStore,
 } from '../stores/use-task-timer-store';
+import { IconFocus } from './components/TaskIcons';
 import { formatElapsedClock, formatMinutesCompact } from './task-short-syntax';
 
 export const TASK_TIMER_ACTION_EVENT = 'seamind:task-timer-action';
@@ -93,11 +94,12 @@ export function GlobalTimerBar() {
         type="button"
         className="global-timer-btn"
         title="打开沉浸专注模式"
+        aria-label="打开沉浸专注模式"
         onClick={() =>
           dispatchTimerAction({ action: 'open-focus', taskId: active.taskId })
         }
       >
-        ⚡
+        <IconFocus size={12} />
       </button>
       <button
         type="button"

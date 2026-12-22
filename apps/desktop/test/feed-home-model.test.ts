@@ -1,14 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   clampFeedHomeColumns,
   DEFAULT_FEED_HOME_COLUMNS,
   feedHomeDensityForColumns,
+  feedHomeFallback,
   filterCoverItems,
   getFeedHomeDates,
   hasFeedCover,
   MAX_FEED_HOME_COLUMNS,
   MIN_FEED_HOME_COLUMNS,
+  readFeedHomeRules,
   resolveFeedHomeLayout,
+  saveFeedHomeRules,
 } from '../src/feed/feed-home-model';
 import type { FeedHomeItem } from '../src/feed/feed-home-model';
 import type { FeedArticle } from '../src/feed/types';
@@ -23,6 +26,47 @@ describe('RSS home', () => {
     expect(result.boundaries).toHaveLength(15);
     expect(result.boundaries[13]).toBe(result.today);
     expect(result.boundaries[14]).toBe(new Date(2026, 11, 3).getTime() / 1000);
+  });
+
+  it('includes the previous weekend on Mondays and crosses calendar years', () => {
+    const monday = getFeedHomeDates(new Date(2026, 11, 21, 18, 45));
+    expect(monday.week).toBe(monday.today);
+    expect(monday.last7Days).toBe(new Date(2026, 11, 15).getTime() / 1000);
+    expect(monday.last7Days).toBe(monday.boundaries[7]);
+    expect(monday.last30Days).toBe(new Date(2026, 10, 22).getTime() / 1000);
+    const january = getFeedHomeDates(new Date(2027, 0, 1));
+    expect(january.month).toBe(january.today);
+    expect(january.last7Days).toBe(new Date(2026, 11, 26).getTime() / 1000);
+    expect(january.last30Days).toBe(new Date(2026, 11, 3).getTime() / 1000);
+  });
+
+  it('falls back to the last seven days first, including at a month boundary', () => {
+    const empty = { today: 0, week: 0, month: 0, last7Days: 0, last30Days: 0 };
+    expect(feedHomeFallback(empty)).toBeUndefined();
+    const older = { ...empty, last30Days: 5 };
+    expect(feedHomeFallback(older)).toBe('last30Days');
+    expect(feedHomeFallback({ ...older, month: 1 })).toBe('month');
+    const recent = { ...older, last7Days: 3 };
+    expect(feedHomeFallback(recent)).toBe('last7Days');
+    expect(feedHomeFallback({ ...recent, today: 1 })).toBeUndefined();
+  });
+
+  it('loads legacy rules with all articles visible and remembers a cover-only preference', () => {
+    const legacy = { interests: '科技', mutes: '广告' };
+    let saved = JSON.stringify(legacy);
+    vi.stubGlobal('localStorage', {
+      getItem: () => saved,
+      setItem: (_key: string, value: string) => {
+        saved = value;
+      },
+    });
+    try {
+      expect(readFeedHomeRules()).toEqual({ ...legacy, requireCover: false });
+      saveFeedHomeRules({ ...legacy, requireCover: true });
+      expect(readFeedHomeRules()).toEqual({ ...legacy, requireCover: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('chooses cards at 50 percent cover coverage and preserves explicit layouts', () => {

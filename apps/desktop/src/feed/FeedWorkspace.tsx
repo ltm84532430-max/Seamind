@@ -406,7 +406,13 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     }
   }, []);
 
-  const listRankRules = sortOrder === 'smart' ? homeRules : null;
+  const listRankRules = useMemo(
+    () =>
+      sortOrder === 'smart'
+        ? { interests: homeRules.interests, mutes: homeRules.mutes }
+        : null,
+    [sortOrder, homeRules.interests, homeRules.mutes],
+  );
   const reloadArticles = useCallback(async () => {
     const reqSeq = ++articleReqSeqRef.current;
     rankRequest.current = listRankRules

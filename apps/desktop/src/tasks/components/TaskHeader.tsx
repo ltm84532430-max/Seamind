@@ -33,7 +33,6 @@ interface Props {
   databaseConnected: boolean | null;
   connectionSummary: string;
   onChangeView(view: TaskViewMode): void;
-  onToggleQuickAdd(): void;
   onToggleTimer(): void;
   onOpenFocus(): void;
   onQueryChange(q: string): void;
@@ -49,6 +48,7 @@ interface Props {
 
 const VIEW_ITEMS: ReadonlyArray<[TaskViewMode, string]> = [
   ['list', '列表'],
+  ['timeline', '时间线'],
   ['board', '看板'],
   ['matrix', '四象限'],
   ['planner', '规划'],
@@ -75,7 +75,6 @@ export default function TaskHeader({
   databaseConnected,
   connectionSummary,
   onChangeView,
-  onToggleQuickAdd,
   onToggleTimer,
   onOpenFocus,
   onQueryChange,
@@ -143,9 +142,9 @@ export default function TaskHeader({
         )}
       </div>
 
-      {/* Center: Prominent Circular Timer Control */}
+      {/* Center: Prominent Circular Timer Control (only shown when a timer is active) */}
       <div className="t-header-center">
-        {activeTimer ? (
+        {activeTimer && (
           <>
             <button
               type="button"
@@ -172,16 +171,6 @@ export default function TaskHeader({
               </span>
             </button>
           </>
-        ) : (
-          <button
-            type="button"
-            className="t-header-timer-fab"
-            title="快速添加任务 (Shift+A)"
-            aria-label="快速添加任务"
-            onClick={onToggleQuickAdd}
-          >
-            <IconPlus size={16} />
-          </button>
         )}
       </div>
 
@@ -196,16 +185,6 @@ export default function TaskHeader({
         >
           <IconFocus size={14} />
           <span>{focusLockActive ? '锁定专注中' : '专注模式'}</span>
-        </button>
-
-        <button
-          type="button"
-          className="t-icon-btn"
-          title="快速添加 (Shift+A)"
-          aria-label="快速添加任务"
-          onClick={onToggleQuickAdd}
-        >
-          <IconPlus size={16} />
         </button>
 
         <button

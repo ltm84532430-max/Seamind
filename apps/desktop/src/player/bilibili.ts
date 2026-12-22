@@ -130,6 +130,27 @@ export interface BiliCollectionResult {
   truncated: boolean;
 }
 
+export interface BiliChannelCollectionItem {
+  listId: string;
+  kind: 'season' | 'series';
+  id: string;
+  mid: string;
+  title: string;
+  description: string | null;
+  coverUrl: string | null;
+  total: number;
+  updatedAt: number | null;
+}
+
+export interface BiliChannelCollectionsResult {
+  mid: string;
+  page: number;
+  pageSize: number;
+  total: number;
+  hasMore: boolean;
+  items: BiliChannelCollectionItem[];
+}
+
 export interface BiliCommentEmote {
   text: string;
   url: string;

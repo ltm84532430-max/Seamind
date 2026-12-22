@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { browserApi, isTauriDesktopRuntime } from '../../browser/browser-api';
 import { PET_SIZE_OPTIONS, type PetSizePreset } from '../../pet/cat-pet-types';
 import { usePreferencesStore } from '../../stores/use-preferences-store';
 import UpdateManager from '../../system/UpdateManager';
@@ -99,23 +100,9 @@ export function SettingsModal({
   // Theme & Pets controls
   const theme = usePreferencesStore((s) => s.theme);
   const themePalette = usePreferencesStore((s) => s.themePalette);
-  const selectThemePreset = usePreferencesStore((s) => s.selectThemePreset);
-  const setThemeBase = usePreferencesStore((s) => s.setThemeBase);
-  const setThemeAccent = usePreferencesStore((s) => s.setThemeAccent);
-  const setSurfacePairing = usePreferencesStore((s) => s.setSurfacePairing);
-  const setBorderContrast = usePreferencesStore((s) => s.setBorderContrast);
-  const setComponentTintStrength = usePreferencesStore(
-    (s) => s.setComponentTintStrength,
-  );
-  const setReadingPaper = usePreferencesStore((s) => s.setReadingPaper);
-  const setThemeCustomHex = usePreferencesStore((s) => s.setThemeCustomHex);
   const applyThemePaletteConfig = usePreferencesStore(
     (s) => s.applyThemePaletteConfig,
   );
-  const autoFixThemeContrast = usePreferencesStore(
-    (s) => s.autoFixThemeContrast,
-  );
-  const resetThemeCustomHex = usePreferencesStore((s) => s.resetThemeCustomHex);
   const catPetPrefs = usePreferencesStore((s) => s.catPetPrefs);
   const dogPetPrefs = usePreferencesStore((s) => s.dogPetPrefs);
   const updateCatPetPrefs = usePreferencesStore((s) => s.updateCatPetPrefs);
@@ -281,7 +268,7 @@ export function SettingsModal({
                   : activeSection === 'pets'
                     ? '独立控制灵猫与代码老师开关、体型及场景互动'
                     : activeSection === 'theme'
-                      ? '统一调节全站 13 个工作区的表面层次、强调色与可读性对比度'
+                      ? '悬停预览，点击应用。可单独调整组件、阅读与图表配色。'
                       : '配置 OpenAI 兼容接口密钥并管理桌面端版本更新'}
               </p>
             </div>
@@ -501,17 +488,41 @@ export function SettingsModal({
                 embedded
                 palette={themePalette}
                 expanded
-                onSelectPreset={selectThemePreset}
-                onSelectBase={setThemeBase}
-                onSelectAccent={setThemeAccent}
-                onSelectSurfacePairing={setSurfacePairing}
-                onSelectBorderContrast={setBorderContrast}
-                onSetTintStrength={setComponentTintStrength}
-                onSelectReadingPaper={setReadingPaper}
-                onSetCustomHex={setThemeCustomHex}
                 onApplyConfig={applyThemePaletteConfig}
-                onAutoFixContrast={autoFixThemeContrast}
-                onResetCustom={resetThemeCustomHex}
+                onSaveFontBookmarks={
+                  isTauriDesktopRuntime()
+                    ? async (sites) => {
+                        const domain = (url: string) => {
+                          try {
+                            return new URL(url).hostname.replace(/^www\./, '');
+                          } catch {
+                            return '';
+                          }
+                        };
+                        const saved = new Set(
+                          (await browserApi.listBookmarks()).map((b) =>
+                            domain(b.url),
+                          ),
+                        );
+                        let count = 0;
+                        for (const site of sites) {
+                          if (saved.has(domain(site.url))) continue;
+                          await browserApi.saveBookmark(
+                            site.url,
+                            site.title,
+                            '字体库',
+                          );
+                          count += 1;
+                        }
+                        return count;
+                      }
+                    : undefined
+                }
+                onOpenExternalUrl={
+                  isTauriDesktopRuntime()
+                    ? (url) => browserApi.openExternal(url)
+                    : undefined
+                }
               />
             </div>
           )}
@@ -611,7 +622,9 @@ export function SettingsModal({
             <span>
               {activeSection === 'model'
                 ? '支持 OpenAI Chat Completions 兼容接口'
-                : '所有设置均实时生效并自动保存'}
+                : activeSection === 'theme'
+                  ? '配色自动保存，离开此页前可还原'
+                  : '所有设置均实时生效并自动保存'}
             </span>
             <button type="button" className="done-button" onClick={onClose}>
               完成

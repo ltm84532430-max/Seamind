@@ -5,7 +5,7 @@ export type TaskResourceKind =
 
 export const TASK_RESOURCE_LABELS: Record<TaskResourceKind, string> = {
   ebook: '电子书',
-  youtube: 'YouTube',
+  youtube: '视频',
   doc: '知识库文档',
   mindmap: '思维导图',
   math: '数学工坊',

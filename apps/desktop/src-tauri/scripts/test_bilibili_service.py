@@ -219,6 +219,46 @@ class TestBilibiliService(unittest.TestCase):
         self.assertEqual(norm["viewCount"], 18400)
         self.assertEqual(norm["danmakuCount"], 16)
 
+    def test_normalize_channel_collections_payload_parses_seasons_and_series(self):
+        payload = {
+            "items_lists": {
+                "page": {"page_num": 1, "page_size": 20, "total": 2},
+                "seasons_list": [
+                    {
+                        "meta": {
+                            "season_id": 1001,
+                            "name": "工业简史",
+                            "description": "硬核工业史系列",
+                            "cover": "http://i0.hdslb.com/bfs/archive/s1.jpg",
+                            "total": 7,
+                            "ptime": 1700001000,
+                        },
+                        "archives": [],
+                    }
+                ],
+                "series_list": [
+                    {
+                        "meta": {
+                            "series_id": 2002,
+                            "name": "数学人物志",
+                            "description": "",
+                            "total": 8,
+                            "mtime": 1700002000,
+                        },
+                        "archives": [{"pic": "//i1.hdslb.com/bfs/archive/s2.jpg"}],
+                    }
+                ],
+            }
+        }
+        res = bs.normalize_channel_collections_payload("3461577801992435", payload, 1, 20)
+        self.assertEqual(res["total"], 2)
+        self.assertFalse(res["hasMore"])
+        self.assertEqual(len(res["items"]), 2)
+        self.assertEqual(res["items"][0]["listId"], "bili:season:3461577801992435:1001")
+        self.assertEqual(res["items"][0]["coverUrl"], "https://i0.hdslb.com/bfs/archive/s1.jpg")
+        self.assertEqual(res["items"][1]["listId"], "bili:series:3461577801992435:2002")
+        self.assertEqual(res["items"][1]["coverUrl"], "https://i1.hdslb.com/bfs/archive/s2.jpg")
+
 
 if __name__ == "__main__":
     unittest.main()

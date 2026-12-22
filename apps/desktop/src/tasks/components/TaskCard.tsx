@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { DragEvent, PointerEventHandler, ReactNode } from 'react';
 import { formatCalendarDay, parseDateKey } from '../calendar-model';
 import { formatElapsedClock, formatMinutesCompact } from '../task-short-syntax';
+import { computeDateSpanDays, formatIntradayRange } from '../timeline-sync';
 import WorkspaceDatePicker from '../WorkspaceDatePicker';
 import type { LearningTask, TaskTag } from '../types';
 import {
@@ -121,6 +122,11 @@ export default function TaskCard({
       ? task.scheduledDate
       : null;
   const displayDate = scheduled ?? due;
+  const spanDays = computeDateSpanDays(scheduled, due);
+  const intradayRange = formatIntradayRange(
+    task.scheduledStartMinute,
+    task.estimateMinutes,
+  );
   const isToday = displayDate === today;
   const overdue = Boolean(
     due && due < today && task.status !== 'done' && task.status !== 'cancelled',
@@ -317,6 +323,36 @@ export default function TaskCard({
               <span>{tag.title}</span>
             </span>
           ))}
+          {spanDays != null && spanDays > 1 && scheduled && due && (
+            <span
+              className="t-card-meta-item"
+              title={`时间线跨度：${scheduled} → ${due}`}
+            >
+              <IconCalendar size={11} />
+              <span>
+                {formatMiniDate(scheduled, today)}–{formatMiniDate(due, today)}{' '}
+                · {spanDays}天
+              </span>
+            </span>
+          )}
+          {intradayRange && (
+            <span
+              className="t-card-meta-item"
+              title="日内时间轴时段（与时间线/日历同步）"
+            >
+              <IconClock size={11} />
+              <span>{intradayRange}</span>
+            </span>
+          )}
+          {task.prerequisiteIds.length > 0 && (
+            <span
+              className="t-card-meta-item"
+              title={`已连线 ${task.prerequisiteIds.length} 个关联任务`}
+            >
+              <IconLink size={11} />
+              <span>连线 {task.prerequisiteIds.length}</span>
+            </span>
+          )}
           {resourceSummary && (
             <span className="t-card-meta-item">
               <IconLink size={11} />

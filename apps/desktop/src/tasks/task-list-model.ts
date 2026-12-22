@@ -244,7 +244,8 @@ export function writeCollapsedTaskState(
   }
 }
 
-export type TaskViewMode = 'list' | 'board' | 'planner' | 'calendar' | 'matrix';
+export type TaskViewMode =
+  'list' | 'timeline' | 'board' | 'planner' | 'calendar' | 'matrix';
 
 export function writeTaskView(view: TaskViewMode): void {
   try {
@@ -381,7 +382,8 @@ export function readCollapsedTaskState() {
 export function readTaskView(): TaskViewMode {
   try {
     const stored = localStorage.getItem(TASK_VIEW_KEY);
-    return stored === 'board' ||
+    return stored === 'timeline' ||
+      stored === 'board' ||
       stored === 'calendar' ||
       stored === 'planner' ||
       stored === 'matrix'

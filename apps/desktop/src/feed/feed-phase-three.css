@@ -95,6 +95,8 @@
 
 .feed-home-range {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   padding: 2px;
   border: 1px solid var(--line);
@@ -488,6 +490,30 @@
   padding: 9px 10px 10px;
 }
 
+.feed-home-card.is-text .feed-home-card-text {
+  padding: 12px;
+  gap: 8px;
+}
+
+.feed-home-card.is-text .feed-home-unread-dot {
+  position: static;
+  flex: none;
+  box-shadow: none;
+}
+
+.feed-home-card.is-text .feed-home-source {
+  margin-inline-end: auto;
+}
+
+.feed-home-card.is-text strong {
+  -webkit-line-clamp: 4;
+}
+
+.feed-home-card.is-text .feed-home-summary {
+  -webkit-line-clamp: 5;
+  overflow-wrap: anywhere;
+}
+
 .feed-home-card-meta {
   display: flex;
   align-items: center;
@@ -615,6 +641,18 @@
   background: var(--panel);
   color: var(--ink);
   resize: vertical;
+}
+
+.feed-home-cover-option {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  cursor: pointer;
+}
+
+.feed-home-cover-option input {
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 .feed-home-rules > button {

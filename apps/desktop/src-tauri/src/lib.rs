@@ -368,6 +368,7 @@ pub fn run() {
             bilibili::bilibili_subtitles_list,
             bilibili::bilibili_subtitle_fetch,
             bilibili::bilibili_channel_videos,
+            bilibili::bilibili_channel_collections,
             bilibili::bilibili_collection_videos,
             bilibili::bilibili_followings,
             bilibili::bilibili_comments,

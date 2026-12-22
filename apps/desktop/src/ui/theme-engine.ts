@@ -1,13 +1,13 @@
 /**
  * Seamind Unified Theme Engine 3.0 (Single Source of Truth)
  *
- * All 13 workspaces, shell chrome, modals, reading surfaces, syntax renderers,
+ * Workspaces, shell chrome, modals, reading surfaces, syntax renderers,
  * and visualizations bind to the semantic CSS custom properties emitted here:
  *  1. 11 Calibrated Surface Bases (Pure OLED Black, Architectural Cool Grays,
  *     Warm Graphite, Steel Slate, Immersive Darks, and Daylight Surfaces)
  *  2. 5 Page × Component Surface Pairing Modes (Balanced, Elevated, Ice Glaze,
  *     Accent Tint, Noir Frame) + 3 Border Clarity Levels
- *  3. 10 Dual-Track Accents (Calm Solid CTAs + High-Contrast Foreground Ink)
+ *  3. Dual-Track Accents (Calm Solid CTAs + High-Contrast Foreground Ink)
  *  4. Editorial Content & Prose Tokens (`--ui-prose-*`) + 5 Reading Papers
  *  5. Syntax & DataViz Tokens (`--ui-syntax-*`, `--ui-viz-1..6`)
  *  6. User Saved Custom Presets, Contrast Auto-Repair & JSON Export/Import
@@ -38,6 +38,10 @@ export type AccentPaletteId =
   | 'amber'
   | 'crimson'
   | 'rose'
+  | 'copper'
+  | 'iris'
+  | 'olive'
+  | 'cobalt'
   | 'violet';
 
 export type SurfacePairingId =
@@ -63,6 +67,14 @@ export type ThemePresetId =
   | 'light'
   | 'cloud-ice'
   | 'ivory'
+  | 'paper-copper'
+  | 'cloud-iris'
+  | 'light-olive'
+  | 'light-cobalt'
+  | 'obsidian-copper'
+  | 'slate-iris'
+  | 'navy-cobalt'
+  | 'pine-olive'
   | 'sky';
 
 export type ReadingPaperId =
@@ -82,6 +94,47 @@ export interface ThemePaletteConfig {
   customBgHex?: string;
   customSurfaceHex?: string;
   customCardHex?: string;
+  customInputHex?: string;
+  customButtonHex?: string;
+  visualStyle?: VisualStyle;
+}
+
+export const COLOR_FIELDS = [
+  ['customAccentHex', '强调文字', '--ui-accent-ink'],
+  ['customButtonHex', '主按钮', '--ui-accent-solid'],
+  ['customInputHex', '输入框', '--ui-surface-input'],
+  ['customBgHex', '外框', '--ui-surface-app'],
+  ['customSurfaceHex', '画布', '--ui-surface-canvas'],
+  ['customCardHex', '卡片', '--ui-surface-card'],
+] as const;
+export type ColorField = (typeof COLOR_FIELDS)[number][0];
+
+export const VISUAL_STYLES = {
+  standard: {
+    label: '经典',
+    light: ['#0B6B8A', '#0F766E', '#B4690E', '#B83764', '#6B4AD9', '#1E7F53'],
+    dark: ['#7DD3FC', '#58D5C2', '#E8B76D', '#EC78A1', '#B49CFF', '#7AD8B0'],
+  },
+  coast: {
+    label: '海岸',
+    light: ['#225BBA', '#007479', '#A44117', '#6846A1', '#915C05', '#34714A'],
+    dark: ['#87B8FF', '#54D2C1', '#FFA071', '#BFA5FF', '#F2D077', '#95DCA1'],
+  },
+  film: {
+    label: '胶片',
+    light: ['#AC402A', '#426896', '#8E5B0F', '#704795', '#16705F', '#A03561'],
+    dark: ['#FF9D7F', '#99BBDF', '#E6C471', '#CFADFF', '#7CD6B5', '#FF95B4'],
+  },
+  orchid: {
+    label: '兰花',
+    light: ['#693FBD', '#B42F67', '#166F90', '#956111', '#167450', '#A0432A'],
+    dark: ['#C4A4FF', '#F698BF', '#69CEF4', '#F9CA67', '#8FD9AB', '#FFA885'],
+  },
+} as const;
+export type VisualStyle = keyof typeof VISUAL_STYLES;
+
+export function isVisualStyle(value: unknown): value is VisualStyle {
+  return typeof value === 'string' && Object.hasOwn(VISUAL_STYLES, value);
 }
 
 export interface SavedThemePreset {
@@ -784,6 +837,78 @@ export const ACCENT_PALETTES: readonly AccentPaletteDefinition[] = [
     darkSolidHover: '#7B60DC',
     darkSolidActive: '#5B40B8',
   },
+  {
+    id: 'copper',
+    label: '赤陶',
+    enName: 'Copper',
+    swatch: '#A24024',
+    lightAccent: '#A24024',
+    lightHover: '#87341E',
+    lightActive: '#742916',
+    lightSolid: '#A24024',
+    lightSolidHover: '#87341E',
+    lightSolidActive: '#742916',
+    darkAccent: '#FFA782',
+    darkHover: '#FFBE9E',
+    darkActive: '#F99265',
+    darkSolid: '#AC4726',
+    darkSolidHover: '#BA522D',
+    darkSolidActive: '#8E371B',
+  },
+  {
+    id: 'iris',
+    label: '鸢尾',
+    enName: 'Iris',
+    swatch: '#6941A3',
+    lightAccent: '#6941A3',
+    lightHover: '#59358F',
+    lightActive: '#4C287F',
+    lightSolid: '#6941A3',
+    lightSolidHover: '#59358F',
+    lightSolidActive: '#4C287F',
+    darkAccent: '#D6A9FF',
+    darkHover: '#E1C0FF',
+    darkActive: '#C298F2',
+    darkSolid: '#7949AF',
+    darkSolidHover: '#8858BE',
+    darkSolidActive: '#66339E',
+  },
+  {
+    id: 'olive',
+    label: '青苔',
+    enName: 'Olive',
+    swatch: '#52691C',
+    lightAccent: '#52691C',
+    lightHover: '#435616',
+    lightActive: '#38490D',
+    lightSolid: '#52691C',
+    lightSolidHover: '#435616',
+    lightSolidActive: '#38490D',
+    darkAccent: '#C1DC79',
+    darkHover: '#D6EC92',
+    darkActive: '#A6C461',
+    darkSolid: '#556F23',
+    darkSolidHover: '#637F2C',
+    darkSolidActive: '#435D12',
+  },
+  {
+    id: 'cobalt',
+    label: '钴蓝',
+    enName: 'Cobalt',
+    swatch: '#214FBB',
+    lightAccent: '#214FBB',
+    lightHover: '#143E9F',
+    lightActive: '#112F83',
+    lightSolid: '#214FBB',
+    lightSolidHover: '#143E9F',
+    lightSolidActive: '#112F83',
+    darkAccent: '#92BCFF',
+    darkHover: '#B4D3FF',
+    darkActive: '#7AAAFF',
+    darkSolid: '#315AC3',
+    darkSolidHover: '#4069D2',
+    darkSolidActive: '#2249AE',
+  },
 ];
 
 export interface SurfacePairingDefinition {
@@ -1027,6 +1152,90 @@ export const THEME_PRESETS: readonly ThemePresetDefinition[] = [
     surfacePairing: 'balanced',
     borderContrast: 'standard',
   },
+  {
+    id: 'paper-copper',
+    label: '陶土宣纸',
+    subtitle: 'Clay · Linen',
+    group: 'light',
+    baseId: 'paper',
+    accentId: 'copper',
+    surfacePairing: 'accent-tint',
+    borderContrast: 'standard',
+    componentTintStrength: 8,
+  },
+  {
+    id: 'cloud-iris',
+    label: '雾紫银杏',
+    subtitle: 'Iris · Cloud',
+    group: 'light',
+    baseId: 'cloud',
+    accentId: 'iris',
+    surfacePairing: 'elevated',
+    borderContrast: 'standard',
+  },
+  {
+    id: 'light-olive',
+    label: '苔绿瓷白',
+    subtitle: 'Olive · Porcelain',
+    group: 'light',
+    baseId: 'light',
+    accentId: 'olive',
+    surfacePairing: 'accent-tint',
+    borderContrast: 'subtle',
+    componentTintStrength: 12,
+  },
+  {
+    id: 'light-cobalt',
+    label: '钴蓝图纸',
+    subtitle: 'Cobalt · Blueprint',
+    group: 'light',
+    baseId: 'cloud',
+    accentId: 'cobalt',
+    surfacePairing: 'balanced',
+    borderContrast: 'crisp',
+  },
+  {
+    id: 'obsidian-copper',
+    label: '黑铜蚀刻',
+    subtitle: 'Copper · Obsidian',
+    group: 'noir-gray',
+    baseId: 'obsidian',
+    accentId: 'copper',
+    surfacePairing: 'elevated',
+    borderContrast: 'standard',
+  },
+  {
+    id: 'slate-iris',
+    label: '雾紫石板',
+    subtitle: 'Iris · Slate',
+    group: 'cool-mix',
+    baseId: 'slate',
+    accentId: 'iris',
+    surfacePairing: 'noir-frame',
+    borderContrast: 'standard',
+  },
+  {
+    id: 'navy-cobalt',
+    label: '深海电蓝',
+    subtitle: 'Cobalt · Abyss',
+    group: 'immersive',
+    baseId: 'navy',
+    accentId: 'cobalt',
+    surfacePairing: 'accent-tint',
+    borderContrast: 'crisp',
+    componentTintStrength: 12,
+  },
+  {
+    id: 'pine-olive',
+    label: '林间微光',
+    subtitle: 'Olive · Pine',
+    group: 'immersive',
+    baseId: 'teal',
+    accentId: 'olive',
+    surfacePairing: 'accent-tint',
+    borderContrast: 'standard',
+    componentTintStrength: 8,
+  },
 ];
 
 export interface ReadingPaperOption {
@@ -1056,7 +1265,7 @@ export function clampTintStrength(value?: number): number {
 }
 
 export function normalizeHex(input?: string | null): string | undefined {
-  if (!input) return undefined;
+  if (typeof input !== 'string') return undefined;
   const trimmed = input.trim();
   const short = /^#([0-9a-fA-F]{3})$/.exec(trimmed);
   if (short) {
@@ -1195,6 +1404,7 @@ export function findMatchingPresetId(
   hasCustomHex: boolean,
   surfacePairing: SurfacePairingId = 'balanced',
   borderContrast: BorderContrastId = 'standard',
+  tintStrength?: number,
 ): ThemePresetId | 'custom' {
   if (hasCustomHex) return 'custom';
   const match = THEME_PRESETS.find(
@@ -1202,7 +1412,11 @@ export function findMatchingPresetId(
       p.baseId === baseId &&
       p.accentId === accentId &&
       (p.surfacePairing ?? 'balanced') === surfacePairing &&
-      (p.borderContrast ?? 'standard') === borderContrast,
+      (p.borderContrast ?? 'standard') === borderContrast &&
+      (tintStrength === undefined ||
+        !getSurfacePairing(surfacePairing).supportsTintStrength ||
+        clampTintStrength(p.componentTintStrength) ===
+          clampTintStrength(tintStrength)),
   );
   return match ? match.id : 'custom';
 }
@@ -1223,48 +1437,80 @@ function deriveCustomSolid(customAccent: string, isDark: boolean): string {
   return customAccent;
 }
 
-/**
- * Ensures custom accent ink maintains >= 4.5:1 readability against the canvas
- * and adjusts solid fill if needed when the user requests contrast auto-fix.
- */
+// Preserve the requested hue whenever it already meets the text contrast floor.
+function legibleTone(
+  color: string,
+  against: string,
+  target: string,
+  minimum = 4.5,
+) {
+  if (contrastRatio(color, against) >= minimum) return color;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 9; i++) {
+    const mid = (lo + hi) / 2;
+    if (contrastRatio(mixHex(color, target, mid), against) >= minimum) hi = mid;
+    else lo = mid;
+  }
+  return mixHex(color, target, hi);
+}
+
+export function paletteContrast(v: Record<string, string>) {
+  const metrics = {
+    正文: contrastRatio(v['--ui-prose-ink'], v['--ui-prose-bg']),
+    画布: contrastRatio(v['--ui-ink-primary'], v['--ui-surface-canvas']),
+    外框: contrastRatio(v['--ui-ink-primary'], v['--ui-surface-app']),
+    卡片: contrastRatio(v['--ui-ink-primary'], v['--ui-surface-card']),
+    输入: contrastRatio(v['--ui-ink-primary'], v['--ui-surface-input']),
+    强调: contrastRatio(v['--ui-accent-ink'], v['--ui-surface-canvas']),
+    按钮: Math.min(
+      ...[
+        '--ui-accent-solid',
+        '--ui-accent-solid-hover',
+        '--ui-accent-solid-active',
+      ].map((key) => contrastRatio(v[key], v['--ui-accent-solid-on'])),
+    ),
+  };
+  const minimum = Math.min(...Object.values(metrics));
+  return {
+    metrics,
+    minimum,
+    level: minimum >= 7 ? 'AAA' : minimum >= 4.5 ? 'AA' : 'LOW',
+  };
+}
+
 export function autoFixPaletteContrast(
   config: ThemePaletteConfig,
 ): ThemePaletteConfig {
-  const resolved = resolveThemeTokens(config);
-  const canvasBg = resolved.cssVars['--ui-surface-canvas'];
-  const isDark = resolved.colorScheme === 'dark';
-  let next: ThemePaletteConfig = { ...config };
-
-  // Fix custom background / canvas if body ink contrast dropped below 7:1
-  if (
-    contrastRatio(resolved.cssVars['--ui-ink-primary'], canvasBg) < 7 &&
-    (next.customBgHex || next.customSurfaceHex)
-  ) {
-    const target = isDark ? '#0E0F12' : '#FFFFFF';
-    if (next.customBgHex) {
-      next = { ...next, customBgHex: mixHex(next.customBgHex, target, 0.55) };
-    }
-    if (next.customSurfaceHex) {
-      next = {
-        ...next,
-        customSurfaceHex: mixHex(next.customSurfaceHex, target, 0.55),
-      };
-    }
+  const { cssVars: v, colorScheme } = resolveThemeTokens(config);
+  const next = { ...config };
+  const dark = colorScheme === 'dark';
+  for (const key of [
+    'customBgHex',
+    'customSurfaceHex',
+    'customCardHex',
+    'customInputHex',
+  ] as const) {
+    const color = next[key];
+    if (color)
+      next[key] = legibleTone(
+        color,
+        v['--ui-ink-primary'],
+        dark ? '#000000' : '#FFFFFF',
+        7,
+      );
   }
-
-  // Fix custom accent hex if contrast on canvas < 4.8:1
-  if (next.customAccentHex) {
-    let candidate = next.customAccentHex;
-    const stepTarget = isDark ? '#FFFFFF' : '#0A0A0C';
-    for (let i = 0; i < 12; i += 1) {
-      const checkBg = next.customSurfaceHex ?? canvasBg;
-      if (contrastRatio(candidate, checkBg) >= 4.8) break;
-      candidate = mixHex(candidate, stepTarget, 0.16);
-    }
-    next = { ...next, customAccentHex: candidate };
-  }
-
-  return next;
+  // A derived canvas can also change when only the outer frame was adjusted.
+  const adjusted = resolveThemeTokens(next).cssVars;
+  const ink = adjusted['--ui-accent-ink'];
+  const fixed = legibleTone(
+    ink,
+    adjusted['--ui-surface-canvas'],
+    dark ? '#FFFFFF' : '#000000',
+    4.8,
+  );
+  if (fixed !== ink) next.customAccentHex = fixed;
+  return sanitizeThemePaletteConfig(next) ?? config;
 }
 
 function resolveProseLayer(
@@ -1483,7 +1729,7 @@ function applySurfacePairingAndBorders(
     cardRim,
   } = surfaces;
 
-  // Normalized tint factor in [0, 0.18] — guarantees WCAG ink legibility even at max strength
+  // Normalize the 0–24% component tint slider.
   const tintWeight = Math.max(0, Math.min(24, tintStrength)) / 100;
 
   if (pairing === 'elevated') {
@@ -1662,22 +1908,35 @@ export function resolveThemeTokens(
       ? accentDef.darkActive
       : accentDef.lightActive;
 
-  const accentSolid = customAccent
-    ? deriveCustomSolid(customAccent, isDark)
-    : isDark
-      ? accentDef.darkSolid
-      : accentDef.lightSolid;
-  const accentSolidHover = customAccent
-    ? mixHex(accentSolid, isDark ? '#FFFFFF' : '#000000', 0.12)
-    : isDark
-      ? accentDef.darkSolidHover
-      : accentDef.lightSolidHover;
-  const accentSolidActive = customAccent
-    ? mixHex(accentSolid, '#000000', 0.12)
-    : isDark
-      ? accentDef.darkSolidActive
-      : accentDef.lightSolidActive;
-  const accentSolidOn = pickReadableOnColor(accentSolid, '#121210', '#FFFFFF');
+  const customButton = normalizeHex(config.customButtonHex);
+  const accentSolid =
+    customButton ??
+    (customAccent
+      ? deriveCustomSolid(customAccent, isDark)
+      : isDark
+        ? accentDef.darkSolid
+        : accentDef.lightSolid);
+  // One foreground is used for normal, hover and pressed buttons throughout the app.
+  const preferredInk = pickReadableOnColor(accentSolid);
+  const accentSolidOn =
+    contrastRatio(accentSolid, preferredInk) >= 4.5 ? preferredInk : '#000000';
+  const stateTarget = accentSolidOn === '#FFFFFF' ? '#000000' : '#FFFFFF';
+  const stateTone = (color: string) =>
+    legibleTone(color, accentSolidOn, stateTarget);
+  const accentSolidHover = stateTone(
+    customButton || customAccent
+      ? mixHex(accentSolid, stateTarget, 0.12)
+      : isDark
+        ? accentDef.darkSolidHover
+        : accentDef.lightSolidHover,
+  );
+  const accentSolidActive = stateTone(
+    customButton || customAccent
+      ? mixHex(accentSolid, stateTarget, 0.22)
+      : isDark
+        ? accentDef.darkSolidActive
+        : accentDef.lightSolidActive,
+  );
   const accentOn = pickReadableOnColor(accentInk, '#121210', '#FFFFFF');
 
   const surfaces = applySurfacePairingAndBorders(
@@ -1704,6 +1963,11 @@ export function resolveThemeTokens(
     Boolean(customCard),
   );
 
+  // Explicit overrides describe the final sampled color, after surface pairing.
+  if (customBg) surfaces.appBg = customBg;
+  if (customSurface) surfaces.canvasBg = customSurface;
+  surfaces.inputBg = normalizeHex(config.customInputHex) ?? surfaces.inputBg;
+
   const accentSoft = hexToRgba(accentInk, isDark ? 0.12 : 0.1);
   const accentRing = hexToRgba(accentInk, isDark ? 0.34 : 0.26);
   const badgeBg = hexToRgba(accentInk, isDark ? 0.12 : 0.09);
@@ -1726,9 +1990,38 @@ export function resolveThemeTokens(
   );
   const syntax = resolveSyntaxLayer(base, surfaces.inputBg, accentInk);
 
-  const viz = isDark
-    ? ['#7DD3FC', '#58D5C2', '#E8B76D', '#EC78A1', '#B49CFF', '#7AD8B0']
-    : ['#0B6B8A', '#0F766E', '#B4690E', '#B83764', '#6B4AD9', '#1E7F53'];
+  const style = isVisualStyle(config.visualStyle)
+    ? config.visualStyle
+    : 'standard';
+  const tones = VISUAL_STYLES[style][base.colorScheme];
+  const viz = tones.map((color) =>
+    legibleTone(
+      color,
+      surfaces.canvasBg,
+      pickReadableOnColor(surfaces.canvasBg, '#000000'),
+      3,
+    ),
+  );
+  if (style !== 'standard') {
+    [syntax.fn, syntax.str, syntax.kw, syntax.prop, syntax.num, syntax.type] =
+      tones;
+  }
+  const syntaxTarget = pickReadableOnColor(syntax.bg, '#000000');
+  for (const key of [
+    'fg',
+    'gutter',
+    'gutterActive',
+    'kw',
+    'fn',
+    'str',
+    'num',
+    'type',
+    'cmt',
+    'op',
+    'prop',
+  ] as const) {
+    syntax[key] = legibleTone(syntax[key], syntax.bg, syntaxTarget);
+  }
 
   const cssVars: Record<string, string> = {
     /* 1. Unified Semantic Surface Ladder (L0 -> L5 + Reading) */
@@ -1897,6 +2190,11 @@ export function sanitizeThemePaletteConfig(
   const customBgHex = normalizeHex(raw.customBgHex);
   const customSurfaceHex = normalizeHex(raw.customSurfaceHex);
   const customCardHex = normalizeHex(raw.customCardHex);
+  const customButtonHex = normalizeHex(raw.customButtonHex);
+  const customInputHex = normalizeHex(raw.customInputHex);
+  const visualStyle = isVisualStyle(raw.visualStyle)
+    ? raw.visualStyle
+    : 'standard';
 
   const validPairing: SurfacePairingId = SURFACE_PAIRING_OPTIONS.some(
     (p) => p.id === raw.surfacePairing,
@@ -1918,21 +2216,21 @@ export function sanitizeThemePaletteConfig(
     ? (raw.readingPaper as ReadingPaperId)
     : 'theme';
 
-  const hasCustom = Boolean(
-    customAccentHex || customBgHex || customSurfaceHex || customCardHex,
+  const presetId = findMatchingPresetId(
+    validBase,
+    validAccent,
+    Boolean(
+      customAccentHex ||
+      customBgHex ||
+      customSurfaceHex ||
+      customCardHex ||
+      customButtonHex ||
+      customInputHex,
+    ),
+    validPairing,
+    validBorder,
+    componentTintStrength,
   );
-  const presetId =
-    raw.presetId === 'custom'
-      ? 'custom'
-      : THEME_PRESETS.some((p) => p.id === raw.presetId) && !hasCustom
-        ? (raw.presetId as ThemePresetId)
-        : findMatchingPresetId(
-            validBase,
-            validAccent,
-            hasCustom,
-            validPairing,
-            validBorder,
-          );
 
   return {
     presetId,
@@ -1946,6 +2244,9 @@ export function sanitizeThemePaletteConfig(
     ...(customBgHex ? { customBgHex } : {}),
     ...(customSurfaceHex ? { customSurfaceHex } : {}),
     ...(customCardHex ? { customCardHex } : {}),
+    ...(customInputHex ? { customInputHex } : {}),
+    ...(customButtonHex ? { customButtonHex } : {}),
+    ...(visualStyle !== 'standard' ? { visualStyle } : {}),
   };
 }
 
@@ -2056,6 +2357,14 @@ export function parseThemePaletteConfigJson(
 ): ThemePaletteConfig | null {
   try {
     const parsed = JSON.parse(text) as Partial<ThemePaletteConfig>;
+    if (
+      COLOR_FIELDS.some(
+        ([key]) => parsed[key] !== undefined && !normalizeHex(parsed[key]),
+      )
+    )
+      return null;
+    if (parsed.visualStyle !== undefined && !isVisualStyle(parsed.visualStyle))
+      return null;
     return sanitizeThemePaletteConfig(parsed);
   } catch {
     return null;

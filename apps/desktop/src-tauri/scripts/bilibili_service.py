@@ -1092,6 +1092,112 @@ def cmd_channel_videos(client: BiliClient, mid: str, page: int = 1, page_size: i
     }
 
 
+def normalize_channel_collections_payload(
+    mid: str,
+    data: dict[str, Any],
+    page: int,
+    page_size: int,
+) -> dict[str, Any]:
+    items_lists = data.get("items_lists") or {}
+    page_info = items_lists.get("page") or {}
+    total = int(page_info.get("total") or 0)
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for raw in items_lists.get("seasons_list") or []:
+        if not isinstance(raw, dict):
+            continue
+        meta = raw.get("meta") or {}
+        sid = str(meta.get("season_id") or "").strip()
+        if not sid or not sid.isdigit():
+            continue
+        list_id = f"bili:season:{mid}:{sid}"
+        if list_id in seen:
+            continue
+        seen.add(list_id)
+        cover = ensure_https(meta.get("cover"))
+        if not cover:
+            archives = raw.get("archives") or []
+            if archives and isinstance(archives[0], dict):
+                cover = ensure_https(archives[0].get("pic"))
+        items.append(
+            {
+                "listId": list_id,
+                "kind": "season",
+                "id": sid,
+                "mid": mid,
+                "title": str(meta.get("name") or f"合集 {sid}"),
+                "description": str(meta.get("description") or "").strip() or None,
+                "coverUrl": cover,
+                "total": int(meta.get("total") or len(raw.get("archives") or [])),
+                "updatedAt": int(meta.get("ptime") or 0) or None,
+            }
+        )
+
+    for raw in items_lists.get("series_list") or []:
+        if not isinstance(raw, dict):
+            continue
+        meta = raw.get("meta") or {}
+        sid = str(meta.get("series_id") or "").strip()
+        if not sid or not sid.isdigit():
+            continue
+        list_id = f"bili:series:{mid}:{sid}"
+        if list_id in seen:
+            continue
+        seen.add(list_id)
+        archives = raw.get("archives") or []
+        cover = None
+        if archives and isinstance(archives[0], dict):
+            cover = ensure_https(archives[0].get("pic"))
+        items.append(
+            {
+                "listId": list_id,
+                "kind": "series",
+                "id": sid,
+                "mid": mid,
+                "title": str(meta.get("name") or f"视频列表 {sid}"),
+                "description": str(meta.get("description") or "").strip() or None,
+                "coverUrl": cover,
+                "total": int(meta.get("total") or len(archives)),
+                "updatedAt": int(meta.get("mtime") or meta.get("ctime") or 0) or None,
+            }
+        )
+
+    effective_total = max(total, len(items))
+    has_more = page * page_size < effective_total and len(items) > 0
+    return {
+        "mid": mid,
+        "page": page,
+        "pageSize": page_size,
+        "total": effective_total,
+        "hasMore": has_more,
+        "items": items,
+    }
+
+
+def cmd_channel_collections(
+    client: BiliClient,
+    mid: str,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict[str, Any]:
+    clean_mid = mid.replace("bili:mid:", "").strip()
+    if not clean_mid.isdigit():
+        raise BiliError(f"无效的 Bilibili UP 主 UID：{mid}", code="invalid_id")
+    pn = max(1, int(page))
+    ps = max(1, min(30, int(page_size)))
+    payload = client.request_json(
+        "https://api.bilibili.com/x/polymer/web-space/seasons_series_list",
+        params={
+            "mid": clean_mid,
+            "page_num": pn,
+            "page_size": ps,
+        },
+    )
+    data = payload.get("data") or {}
+    return normalize_channel_collections_payload(clean_mid, data, pn, ps)
+
+
 def cmd_collection(
     client: BiliClient,
     kind: str,
@@ -1106,43 +1212,64 @@ def cmd_collection(
     channel_name: str | None = None
     truncated = False
 
+    if kind in ("season", "series") and mid and mid.isdigit():
+        try:
+            card_payload = client.request_json(
+                "https://api.bilibili.com/x/web-interface/card",
+                params={"mid": mid, "photo": "false"},
+                allow_nonzero=True,
+            )
+            card = (card_payload.get("data") or {}).get("card") or {}
+            resolved_name = str(card.get("name") or "").strip()
+            if resolved_name:
+                channel_name = resolved_name
+        except Exception:
+            pass
+
     if kind == "season":
         if not mid or not mid.isdigit():
             raise BiliError("读取 Bilibili 合集需要 UP 主 UID。", code="missing_mid")
-        payload = client.request_json(
-            "https://api.bilibili.com/x/polymer/web-space/seasons_archives_list",
-            params={
-                "mid": mid,
-                "season_id": collection_id,
-                "sort_reverse": "false",
-                "page_num": 1,
-                "page_size": 100,
-            },
-        )
-        data = payload.get("data") or {}
-        meta = data.get("meta") or {}
-        title = str(meta.get("name") or title)
-        total = int((data.get("page") or {}).get("total") or 0)
-        archives = data.get("archives") or []
-        truncated = total > len(archives)
-        for item in archives:
-            bvid = str(item.get("bvid") or "")
-            if not bvid:
-                continue
-            videos.append(
-                {
-                    "videoId": format_bili_video_id(bvid, 1),
-                    "channelId": f"bili:mid:{mid}",
-                    "channelName": channel_name,
-                    "title": str(item.get("title") or bvid),
-                    "publishedAt": int(item.get("pubdate") or 0) or None,
-                    "publishedApprox": False,
-                    "durationSeconds": int(item.get("duration") or 0) or None,
-                    "viewCount": int((item.get("stat") or {}).get("view") or 0) or None,
-                    "viewText": None,
-                    "thumbnailUrl": ensure_https(item.get("pic")),
-                }
+        seen_bvids: set[str] = set()
+        for pn in range(1, 4):
+            payload = client.request_json(
+                "https://api.bilibili.com/x/polymer/web-space/seasons_archives_list",
+                params={
+                    "mid": mid,
+                    "season_id": collection_id,
+                    "sort_reverse": "false",
+                    "page_num": pn,
+                    "page_size": 100,
+                },
             )
+            data = payload.get("data") or {}
+            if pn == 1:
+                meta = data.get("meta") or {}
+                title = str(meta.get("name") or title)
+            total = int((data.get("page") or {}).get("total") or 0)
+            archives = data.get("archives") or []
+            for item in archives:
+                bvid = str(item.get("bvid") or "")
+                if not bvid or bvid in seen_bvids:
+                    continue
+                seen_bvids.add(bvid)
+                videos.append(
+                    {
+                        "videoId": format_bili_video_id(bvid, 1),
+                        "channelId": f"bili:mid:{mid}",
+                        "channelName": channel_name,
+                        "title": str(item.get("title") or bvid),
+                        "publishedAt": int(item.get("pubdate") or 0) or None,
+                        "publishedApprox": False,
+                        "durationSeconds": int(item.get("duration") or 0) or None,
+                        "viewCount": int((item.get("stat") or {}).get("view") or 0) or None,
+                        "viewText": None,
+                        "thumbnailUrl": ensure_https(item.get("pic")),
+                    }
+                )
+            if len(videos) >= total or len(archives) < 100:
+                break
+            if pn == 3 and total > len(videos):
+                truncated = True
         list_id = f"bili:season:{mid}:{collection_id}"
 
     elif kind == "series":
@@ -1600,6 +1727,11 @@ def main(argv: list[str] | None = None) -> int:
     p_chan.add_argument("--page", type=int, default=1)
     p_chan.add_argument("--page-size", type=int, default=30)
 
+    p_chan_col = sub.add_parser("channel-collections")
+    p_chan_col.add_argument("--mid", required=True)
+    p_chan_col.add_argument("--page", type=int, default=1)
+    p_chan_col.add_argument("--page-size", type=int, default=20)
+
     p_col = sub.add_parser("collection")
     p_col.add_argument("--kind", required=True, choices=["season", "series", "fav"])
     p_col.add_argument("--id", required=True)
@@ -1656,6 +1788,8 @@ def main(argv: list[str] | None = None) -> int:
             data = cmd_subtitle_fetch(client, args.url)
         elif args.command == "channel-videos":
             data = cmd_channel_videos(client, args.mid, args.page, args.page_size)
+        elif args.command == "channel-collections":
+            data = cmd_channel_collections(client, args.mid, args.page, args.page_size)
         elif args.command == "collection":
             data = cmd_collection(client, args.kind, args.id, args.mid)
         elif args.command == "followings":

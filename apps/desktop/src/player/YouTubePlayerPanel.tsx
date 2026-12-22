@@ -26,6 +26,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import YouTubeDiagnostics from './YouTubeDiagnostics';
+import { HoldBoostOverlay, useHoldBoost } from './use-hold-boost';
 import { buildYouTubeEmbedUrl } from './youtube';
 import type { NativePlayback } from './youtube-native';
 import { resolveNativePlayback } from './youtube-native';
@@ -164,6 +165,10 @@ export default function YouTubePlayerPanel({
   const volumeButtonRef = useRef<HTMLButtonElement | null>(null);
   const embedPlayerRef = useRef<YouTubeIframePlayer | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const holdBoost = useHoldBoost(
+    () => stageRef.current?.querySelector('video') ?? null,
+    mode === 'native' || mode === 'local',
+  );
   const wheelDeltaRef = useRef(0);
   const volumeHudTimerRef = useRef<number | null>(null);
   const nativeAbortRef = useRef<AbortController | null>(null);
@@ -1223,7 +1228,11 @@ export default function YouTubePlayerPanel({
             </button>
           </div>
         )}
-        <div ref={stageRef} className="youtube-player-stage">
+        <div
+          ref={stageRef}
+          className="youtube-player-stage"
+          {...holdBoost.bind}
+        >
           {mode === 'embed' && volumeHudVisible && (
             <span
               className="youtube-player-volume-hud"
@@ -1339,6 +1348,10 @@ export default function YouTubePlayerPanel({
               onError={fallbackFromHtml5}
             />
           )}
+          <HoldBoostOverlay
+            active={holdBoost.boosting}
+            rate={holdBoost.activeRate}
+          />
           {(status === 'loading' || status === 'resolving') && (
             <div className="youtube-player-loading" role="status">
               {loadingText}

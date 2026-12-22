@@ -1,6 +1,7 @@
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import type {
   BiliAccount,
+  BiliChannelCollectionsResult,
   BiliChannelResult,
   BiliCollectionResult,
   BiliCommentRepliesResponse,
@@ -327,6 +328,16 @@ export const playerApi = {
     pageSize?: number;
   }) =>
     invoke<BiliChannelResult>('bilibili_channel_videos', {
+      mid: args.mid,
+      page: args.page ?? null,
+      pageSize: args.pageSize ?? null,
+    }),
+  bilibiliChannelCollections: (args: {
+    mid: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    invoke<BiliChannelCollectionsResult>('bilibili_channel_collections', {
       mid: args.mid,
       page: args.page ?? null,
       pageSize: args.pageSize ?? null,

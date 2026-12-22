@@ -27,12 +27,10 @@ import type { DogPetPrefs } from '../pet/dog-pet-types';
 import {
   applyThemePaletteToDocument,
   autoFixPaletteContrast,
-  clampTintStrength,
   configFromLegacyTheme,
   configFromPreset,
-  findMatchingPresetId,
   loadThemePaletteConfig,
-  normalizeHex,
+  type ColorField,
   sanitizeThemePaletteConfig,
   saveThemePaletteConfig,
   type AccentPaletteId,
@@ -56,6 +54,7 @@ function commitThemePalette(nextConfig: ThemePaletteConfig): {
   theme: Theme;
   themePalette: ThemePaletteConfig;
 } {
+  nextConfig = sanitizeThemePaletteConfig(nextConfig) ?? nextConfig;
   saveThemePaletteConfig(nextConfig);
   const resolved = applyThemePaletteToDocument(nextConfig);
   safeSetItem(themeStorageKey, resolved.legacyTheme);
@@ -92,12 +91,7 @@ export interface PreferencesStoreState {
   setBorderContrast: (borderContrast: BorderContrastId) => void;
   setComponentTintStrength: (strength: number) => void;
   setReadingPaper: (paper: ReadingPaperId) => void;
-  setThemeCustomHex: (patch: {
-    customAccentHex?: string;
-    customBgHex?: string;
-    customSurfaceHex?: string;
-    customCardHex?: string;
-  }) => void;
+  setThemeCustomHex: (patch: Partial<Record<ColorField, string>>) => void;
   applyThemePaletteConfig: (config: ThemePaletteConfig) => void;
   autoFixThemeContrast: () => void;
   resetThemeCustomHex: () => void;
@@ -153,215 +147,69 @@ export const usePreferencesStore = create<PreferencesStoreState>((set) => ({
     set(() => commitThemePalette(configFromPreset(presetId))),
 
   setThemeBase: (baseId) =>
-    set((state) => {
-      const cur = state.themePalette;
-      const surfacePairing = cur.surfacePairing ?? 'balanced';
-      const borderContrast = cur.borderContrast ?? 'standard';
-      const hasCustom = Boolean(cur.customAccentHex || cur.customCardHex);
-      const next: ThemePaletteConfig = {
-        presetId: findMatchingPresetId(
-          baseId,
-          cur.accentId,
-          hasCustom,
-          surfacePairing,
-          borderContrast,
-        ),
+    set(({ themePalette }) =>
+      commitThemePalette({
+        ...themePalette,
         baseId,
-        accentId: cur.accentId,
-        surfacePairing,
-        borderContrast,
-        componentTintStrength: clampTintStrength(cur.componentTintStrength),
-        readingPaper: cur.readingPaper ?? 'theme',
-        ...(cur.customAccentHex
-          ? { customAccentHex: cur.customAccentHex }
-          : {}),
-        ...(cur.customCardHex ? { customCardHex: cur.customCardHex } : {}),
-      };
-      return commitThemePalette(next);
-    }),
+        customBgHex: undefined,
+        customSurfaceHex: undefined,
+      }),
+    ),
 
   setThemeAccent: (accentId) =>
-    set((state) => {
-      const cur = state.themePalette;
-      const surfacePairing = cur.surfacePairing ?? 'balanced';
-      const borderContrast = cur.borderContrast ?? 'standard';
-      const hasCustom = Boolean(
-        cur.customBgHex || cur.customSurfaceHex || cur.customCardHex,
-      );
-      const next: ThemePaletteConfig = {
-        presetId: findMatchingPresetId(
-          cur.baseId,
-          accentId,
-          hasCustom,
-          surfacePairing,
-          borderContrast,
-        ),
-        baseId: cur.baseId,
+    set(({ themePalette }) =>
+      commitThemePalette({
+        ...themePalette,
         accentId,
-        surfacePairing,
-        borderContrast,
-        componentTintStrength: clampTintStrength(cur.componentTintStrength),
-        readingPaper: cur.readingPaper ?? 'theme',
-        ...(cur.customBgHex ? { customBgHex: cur.customBgHex } : {}),
-        ...(cur.customSurfaceHex
-          ? { customSurfaceHex: cur.customSurfaceHex }
-          : {}),
-        ...(cur.customCardHex ? { customCardHex: cur.customCardHex } : {}),
-      };
-      return commitThemePalette(next);
-    }),
+        customAccentHex: undefined,
+      }),
+    ),
 
   setSurfacePairing: (surfacePairing) =>
-    set((state) => {
-      const cur = state.themePalette;
-      const borderContrast = cur.borderContrast ?? 'standard';
-      const hasCustom = Boolean(
-        cur.customAccentHex ||
-        cur.customBgHex ||
-        cur.customSurfaceHex ||
-        cur.customCardHex,
-      );
-      const next: ThemePaletteConfig = {
-        ...cur,
-        presetId: findMatchingPresetId(
-          cur.baseId,
-          cur.accentId,
-          hasCustom,
-          surfacePairing,
-          borderContrast,
-        ),
-        surfacePairing,
-        borderContrast,
-        componentTintStrength: clampTintStrength(cur.componentTintStrength),
-      };
-      return commitThemePalette(next);
-    }),
+    set(({ themePalette }) =>
+      commitThemePalette({ ...themePalette, surfacePairing }),
+    ),
 
   setBorderContrast: (borderContrast) =>
-    set((state) => {
-      const cur = state.themePalette;
-      const surfacePairing = cur.surfacePairing ?? 'balanced';
-      const hasCustom = Boolean(
-        cur.customAccentHex ||
-        cur.customBgHex ||
-        cur.customSurfaceHex ||
-        cur.customCardHex,
-      );
-      const next: ThemePaletteConfig = {
-        ...cur,
-        presetId: findMatchingPresetId(
-          cur.baseId,
-          cur.accentId,
-          hasCustom,
-          surfacePairing,
-          borderContrast,
-        ),
-        surfacePairing,
-        borderContrast,
-      };
-      return commitThemePalette(next);
-    }),
+    set(({ themePalette }) =>
+      commitThemePalette({ ...themePalette, borderContrast }),
+    ),
 
-  setComponentTintStrength: (strength) =>
-    set((state) => {
-      const cur = state.themePalette;
-      const next: ThemePaletteConfig = {
-        ...cur,
-        presetId: 'custom',
-        componentTintStrength: clampTintStrength(strength),
-      };
-      return commitThemePalette(next);
-    }),
+  setComponentTintStrength: (componentTintStrength) =>
+    set(({ themePalette }) =>
+      commitThemePalette({ ...themePalette, componentTintStrength }),
+    ),
 
   setReadingPaper: (readingPaper) =>
-    set((state) => {
-      const cur = state.themePalette;
-      const next: ThemePaletteConfig = {
-        ...cur,
-        readingPaper,
-      };
-      return commitThemePalette(next);
-    }),
+    set(({ themePalette }) =>
+      commitThemePalette({ ...themePalette, readingPaper }),
+    ),
 
   setThemeCustomHex: (patch) =>
-    set((state) => {
-      const cur = state.themePalette;
-      const surfacePairing = cur.surfacePairing ?? 'balanced';
-      const borderContrast = cur.borderContrast ?? 'standard';
-      const customAccentHex =
-        'customAccentHex' in patch
-          ? normalizeHex(patch.customAccentHex)
-          : cur.customAccentHex;
-      const customBgHex =
-        'customBgHex' in patch
-          ? normalizeHex(patch.customBgHex)
-          : cur.customBgHex;
-      const customSurfaceHex =
-        'customSurfaceHex' in patch
-          ? normalizeHex(patch.customSurfaceHex)
-          : cur.customSurfaceHex;
-      const customCardHex =
-        'customCardHex' in patch
-          ? normalizeHex(patch.customCardHex)
-          : cur.customCardHex;
-      const hasCustom = Boolean(
-        customAccentHex || customBgHex || customSurfaceHex || customCardHex,
-      );
-      const next: ThemePaletteConfig = {
-        presetId: findMatchingPresetId(
-          cur.baseId,
-          cur.accentId,
-          hasCustom,
-          surfacePairing,
-          borderContrast,
-        ),
-        baseId: cur.baseId,
-        accentId: cur.accentId,
-        surfacePairing,
-        borderContrast,
-        componentTintStrength: clampTintStrength(cur.componentTintStrength),
-        readingPaper: cur.readingPaper ?? 'theme',
-        ...(customAccentHex ? { customAccentHex } : {}),
-        ...(customBgHex ? { customBgHex } : {}),
-        ...(customSurfaceHex ? { customSurfaceHex } : {}),
-        ...(customCardHex ? { customCardHex } : {}),
-      };
-      return commitThemePalette(next);
-    }),
+    set(({ themePalette }) =>
+      commitThemePalette({ ...themePalette, ...patch }),
+    ),
 
-  applyThemePaletteConfig: (config) =>
-    set(() => {
-      const sanitized = sanitizeThemePaletteConfig(config) ?? config;
-      return commitThemePalette(sanitized);
-    }),
+  applyThemePaletteConfig: (config) => set(() => commitThemePalette(config)),
 
   autoFixThemeContrast: () =>
-    set((state) =>
-      commitThemePalette(autoFixPaletteContrast(state.themePalette)),
+    set(({ themePalette }) =>
+      commitThemePalette(autoFixPaletteContrast(themePalette)),
     ),
 
   resetThemeCustomHex: () =>
-    set((state) => {
-      const cur = state.themePalette;
-      const surfacePairing = cur.surfacePairing ?? 'balanced';
-      const borderContrast = cur.borderContrast ?? 'standard';
-      const next: ThemePaletteConfig = {
-        presetId: findMatchingPresetId(
-          cur.baseId,
-          cur.accentId,
-          false,
+    set(
+      ({
+        themePalette: { baseId, accentId, surfacePairing, borderContrast },
+      }) =>
+        commitThemePalette({
+          presetId: 'custom',
+          baseId,
+          accentId,
           surfacePairing,
           borderContrast,
-        ),
-        baseId: cur.baseId,
-        accentId: cur.accentId,
-        surfacePairing,
-        borderContrast,
-        componentTintStrength: 10,
-        readingPaper: 'theme',
-      };
-      return commitThemePalette(next);
-    }),
+        }),
+    ),
 
   setMindmapStyle: (style) => {
     safeSetItem(mindmapStyleStorageKey, style);
