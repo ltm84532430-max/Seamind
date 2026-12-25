@@ -3,6 +3,11 @@ import { FrameBatch } from '../performance/scheduler/interaction-scheduler';
 import { agentToolDefinitionsFor } from '../agent/tools/registry';
 import { createDevelopmentEvidence } from '../development/development-evidence';
 import { readDevelopmentContext } from '../development/development-context';
+import { processSwarmApi } from '../development/swarm/process-swarm-api';
+import {
+  buildProcessForensics,
+  summarizeSwarmSnapshot,
+} from '../agent/tools/process-swarm-tools';
 import {
   DEVELOPMENT_ANALYSIS_RULES,
   isDevelopmentPrompt,
@@ -989,6 +994,32 @@ export const TerminalAgentView = forwardRef<
           } catch {
             // ignore
           }
+        } else if (m.tag === '#swarm' || m.tag === '#process') {
+          try {
+            const devCtx = readDevelopmentContext();
+            const snap = await processSwarmApi.snapshot(devCtx?.root || null);
+            const selectedPid = devCtx?.swarm?.selectedPid ?? null;
+            const summary = summarizeSwarmSnapshot(snap, {
+              scope: devCtx?.swarm?.scope ?? 'all',
+              limit: 12,
+              selectedPid,
+              visualMode: devCtx?.swarm?.visualMode ?? null,
+            });
+            const focusDetail =
+              selectedPid !== null
+                ? buildProcessForensics(snap, { pid: selectedPid })
+                : null;
+            contextLines.push(
+              `[#swarm 实时进程星图上下文]\n${JSON.stringify(
+                focusDetail
+                  ? { summary, focusedProcess: focusDetail }
+                  : summary,
+              ).slice(0, 8000)}`,
+            );
+            summaryLabels.push('#swarm');
+          } catch {
+            // ignore
+          }
         }
       }
 
@@ -1183,10 +1214,20 @@ export const TerminalAgentView = forwardRef<
         );
         return;
       }
+      const currentDevContext = readDevelopmentContext();
+      const isSwarmIntent =
+        parsed.slashCommand === '/swarm' ||
+        parsed.mentions.some(
+          (m) => m.tag === '#swarm' || m.tag === '#process',
+        ) ||
+        (bridge?.workspaceContext?.targetWorkspace === 'development' &&
+          currentDevContext?.section === 'swarm' &&
+          parsed.slashCommand !== '/dev');
       const development =
         !tab.studyPathId &&
+        !isSwarmIntent &&
         isDevelopmentPrompt(bridge?.workspaceContext?.targetWorkspace, rawText);
-      const developmentSnapshot = development ? readDevelopmentContext() : null;
+      const developmentSnapshot = development ? currentDevContext : null;
       const localProvider = development
         ? readDevelopmentProvider(engineConfig)
         : null;
@@ -1406,7 +1447,12 @@ export const TerminalAgentView = forwardRef<
                 );
                 return selectedOrder
                   .map((name) => byName.get(name))
-                  .filter((t): t is (typeof agentTools)[number] => Boolean(t));
+                  .filter(
+                    (t): t is (typeof agentTools)[number] =>
+                      t !== undefined &&
+                      (Boolean(localProvider) ||
+                        !t.function.name.startsWith('development_')),
+                  );
               })();
 
         const effectiveCaps: AgentCapabilities = {

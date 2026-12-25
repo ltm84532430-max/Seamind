@@ -1,4 +1,4 @@
-use super::workspace_fs::{canonical_root, resolve_existing};
+use super::workspace_fs::{canonical_root, resolve_existing, run_blocking};
 use serde::Serialize;
 use std::fs;
 use std::io::Write;
@@ -392,56 +392,12 @@ pub(crate) fn parse_unified_diff(
     }
 }
 
-#[tauri::command]
-pub fn ide_git_status(root: String) -> Result<IdeGitStatus, String> {
-    let root_path = canonical_root(&root)?;
-    let out = match run_git_raw(&root_path, &["status", "--porcelain=v1", "-b", "-z"], None) {
-        Ok(o) => o,
-        Err(_) => {
-            return Ok(IdeGitStatus {
-                is_repo: false,
-                branch: String::new(),
-                upstream: None,
-                ahead: 0,
-                behind: 0,
-                detached: false,
-                staged: Vec::new(),
-                unstaged: Vec::new(),
-                conflicts: Vec::new(),
-                changes: Vec::new(),
-            });
-        }
-    };
-    if !out.status.success() {
-        return Ok(IdeGitStatus {
-            is_repo: false,
-            branch: String::new(),
-            upstream: None,
-            ahead: 0,
-            behind: 0,
-            detached: false,
-            staged: Vec::new(),
-            unstaged: Vec::new(),
-            conflicts: Vec::new(),
-            changes: Vec::new(),
-        });
-    }
-    Ok(parse_porcelain_z(&out.stdout))
-}
-
-#[tauri::command]
-pub fn ide_git_diff(root: String, relative_path: String) -> Result<String, String> {
-    let parsed = ide_git_diff_parsed(root, relative_path, Some(false))?;
-    Ok(parsed.raw_patch)
-}
-
-#[tauri::command]
-pub fn ide_git_diff_parsed(
-    root: String,
-    relative_path: String,
+fn compute_git_diff_parsed(
+    root: &str,
+    relative_path: &str,
     staged: Option<bool>,
 ) -> Result<IdeGitParsedDiff, String> {
-    let root_path = canonical_root(&root)?;
+    let root_path = canonical_root(root)?;
     let clean = relative_path.replace('\\', "/");
     let want_staged = staged.unwrap_or(false);
 
@@ -457,9 +413,11 @@ pub fn ide_git_diff_parsed(
         return Ok(parse_unified_diff(&clean, false, false, &unstaged_patch));
     }
 
-    // Check if untracked file — synthesize a crisp all-additions diff preview!
-    let ls = run_git_text(&root_path, &["ls-files", "--others", "--exclude-standard", "--", &clean])
-        .unwrap_or_default();
+    let ls = run_git_text(
+        &root_path,
+        &["ls-files", "--others", "--exclude-standard", "--", &clean],
+    )
+    .unwrap_or_default();
     if !ls.trim().is_empty() {
         if let Ok(full) = resolve_existing(&root_path, &clean) {
             if let Ok(bytes) = fs::read(&full) {
@@ -492,10 +450,67 @@ pub fn ide_git_diff_parsed(
         }
     }
 
-    // Fallback to HEAD diff if file only has staged changes
     let head_patch =
         run_git_text(&root_path, &["diff", "HEAD", "-U3", "--", &clean]).unwrap_or_default();
     Ok(parse_unified_diff(&clean, false, false, &head_patch))
+}
+
+#[tauri::command]
+pub async fn ide_git_status(root: String) -> Result<IdeGitStatus, String> {
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let out = match run_git_raw(&root_path, &["status", "--porcelain=v1", "-b", "-z"], None) {
+            Ok(o) => o,
+            Err(_) => {
+                return Ok(IdeGitStatus {
+                    is_repo: false,
+                    branch: String::new(),
+                    upstream: None,
+                    ahead: 0,
+                    behind: 0,
+                    detached: false,
+                    staged: Vec::new(),
+                    unstaged: Vec::new(),
+                    conflicts: Vec::new(),
+                    changes: Vec::new(),
+                });
+            }
+        };
+        if !out.status.success() {
+            return Ok(IdeGitStatus {
+                is_repo: false,
+                branch: String::new(),
+                upstream: None,
+                ahead: 0,
+                behind: 0,
+                detached: false,
+                staged: Vec::new(),
+                unstaged: Vec::new(),
+                conflicts: Vec::new(),
+                changes: Vec::new(),
+            });
+        }
+        Ok(parse_porcelain_z(&out.stdout))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn ide_git_diff(root: String, relative_path: String) -> Result<String, String> {
+    run_blocking(move || {
+        let parsed = compute_git_diff_parsed(&root, &relative_path, Some(false))?;
+        Ok(parsed.raw_patch)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn ide_git_diff_parsed(
+    root: String,
+    relative_path: String,
+    staged: Option<bool>,
+) -> Result<IdeGitParsedDiff, String> {
+    run_blocking(move || compute_git_diff_parsed(&root, &relative_path, staged)).await
 }
 
 #[cfg(test)]

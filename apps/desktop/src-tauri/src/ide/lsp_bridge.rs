@@ -1,13 +1,13 @@
-use super::workspace_fs::{canonical_root, safe_relative_join, to_unix_relative};
+use super::workspace_fs::{canonical_root, run_blocking, safe_relative_join, to_unix_relative};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::State;
 
@@ -70,20 +70,32 @@ pub struct IdeDefinitionLocation {
     pub column: usize,
 }
 
-struct LspSession {
+/// Cheap cloneable RPC handle so LSP requests NEVER hold the global sessions lock while awaiting replies.
+#[derive(Clone)]
+struct LspRpcHandle {
     server_name: String,
     root_path: PathBuf,
     stdin: Arc<Mutex<ChildStdin>>,
     pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
     diagnostics: Arc<Mutex<HashMap<String, Vec<IdeDiagnostic>>>>,
-    opened_versions: HashMap<String, i64>,
     next_id: Arc<AtomicU64>,
+}
+
+struct LspSession {
+    rpc: LspRpcHandle,
+    opened_versions: HashMap<String, i64>,
     _child: Child,
 }
 
 #[derive(Default)]
 pub struct IdeLspState {
-    sessions: Mutex<HashMap<String, LspSession>>,
+    sessions: Arc<Mutex<HashMap<String, LspSession>>>,
+    spawning: Arc<Mutex<HashSet<String>>>,
+}
+
+fn binary_cache() -> &'static Mutex<HashMap<String, Option<PathBuf>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<PathBuf>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn path_to_file_uri(path: &Path) -> String {
@@ -107,6 +119,18 @@ fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
 }
 
 fn locate_binary(root: Option<&Path>, names: &[&str]) -> Option<PathBuf> {
+    let cache_key = format!(
+        "{}::{}",
+        root.map(|r| r.to_string_lossy().to_lowercase())
+            .unwrap_or_default(),
+        names.join(",")
+    );
+    if let Ok(map) = binary_cache().lock() {
+        if let Some(cached) = map.get(&cache_key) {
+            return cached.clone();
+        }
+    }
+
     let mut extra_dirs: Vec<PathBuf> = Vec::new();
     if let Some(r) = root {
         if cfg!(windows) {
@@ -130,22 +154,35 @@ fn locate_binary(root: Option<&Path>, names: &[&str]) -> Option<PathBuf> {
         &[""]
     };
 
-    for name in names {
+    let mut found: Option<PathBuf> = None;
+    'outer: for name in names {
         for dir in &search_dirs {
             for ext in exts {
                 let candidate = dir.join(format!("{name}{ext}"));
                 if candidate.is_file() {
-                    return Some(candidate);
+                    found = Some(candidate);
+                    break 'outer;
                 }
             }
         }
     }
-    None
+
+    if let Ok(mut map) = binary_cache().lock() {
+        if map.len() > 256 {
+            map.clear();
+        }
+        map.insert(cache_key, found.clone());
+    }
+    found
 }
 
 fn resolve_server_spec(root: &Path, language: &str) -> Option<(String, PathBuf, Vec<String>)> {
     match language {
         "python" => {
+            // Prefer Astral's ultra-fast Rust-native `ty` LSP, then basedpyright/pyright, then pylsp fallback.
+            if let Some(p) = locate_binary(Some(root), &["ty"]) {
+                return Some(("ty".into(), p, vec!["server".into()]));
+            }
             if let Some(p) = locate_binary(Some(root), &["basedpyright-langserver"]) {
                 return Some(("basedpyright".into(), p, vec!["--stdio".into()]));
             }
@@ -157,12 +194,11 @@ fn resolve_server_spec(root: &Path, language: &str) -> Option<(String, PathBuf, 
             }
             None
         }
-        "cpp" | "c" | "cuda" => locate_binary(Some(root), &["clangd"])
-            .map(|p| ("clangd".into(), p, vec![])),
-        "typescript" | "javascript" => {
-            locate_binary(Some(root), &["typescript-language-server"])
-                .map(|p| ("tsserver".into(), p, vec!["--stdio".into()]))
+        "cpp" | "c" | "cuda" => {
+            locate_binary(Some(root), &["clangd"]).map(|p| ("clangd".into(), p, vec![]))
         }
+        "typescript" | "javascript" => locate_binary(Some(root), &["typescript-language-server"])
+            .map(|p| ("tsserver".into(), p, vec!["--stdio".into()])),
         "rust" => locate_binary(Some(root), &["rust-analyzer"])
             .map(|p| ("rust-analyzer".into(), p, vec![])),
         _ => None,
@@ -172,7 +208,9 @@ fn resolve_server_spec(root: &Path, language: &str) -> Option<(String, PathBuf, 
 fn send_lsp_message(stdin: &Arc<Mutex<ChildStdin>>, payload: &Value) -> Result<(), String> {
     let body = serde_json::to_string(payload).map_err(|e| e.to_string())?;
     let header = format!("Content-Length: {}\r\n\r\n", body.len());
-    let mut guard = stdin.lock().map_err(|_| "LSP stdin lock poisoned".to_string())?;
+    let mut guard = stdin
+        .lock()
+        .map_err(|_| "LSP stdin lock poisoned".to_string())?;
     guard
         .write_all(header.as_bytes())
         .and_then(|_| guard.write_all(body.as_bytes()))
@@ -181,15 +219,15 @@ fn send_lsp_message(stdin: &Arc<Mutex<ChildStdin>>, payload: &Value) -> Result<(
 }
 
 fn lsp_request(
-    session: &LspSession,
+    rpc: &LspRpcHandle,
     method: &str,
     params: Value,
     timeout_ms: u64,
 ) -> Result<Value, String> {
-    let id = session.next_id.fetch_add(1, Ordering::SeqCst);
+    let id = rpc.next_id.fetch_add(1, Ordering::SeqCst);
     let (tx, rx) = mpsc::channel();
     {
-        let mut map = session
+        let mut map = rpc
             .pending
             .lock()
             .map_err(|_| "LSP pending lock poisoned".to_string())?;
@@ -202,8 +240,8 @@ fn lsp_request(
         "method": method,
         "params": params,
     });
-    if let Err(err) = send_lsp_message(&session.stdin, &req) {
-        if let Ok(mut map) = session.pending.lock() {
+    if let Err(err) = send_lsp_message(&rpc.stdin, &req) {
+        if let Ok(mut map) = rpc.pending.lock() {
             map.remove(&id);
         }
         return Err(err);
@@ -217,7 +255,7 @@ fn lsp_request(
             Ok(resp.get("result").cloned().unwrap_or(Value::Null))
         }
         Err(_) => {
-            if let Ok(mut map) = session.pending.lock() {
+            if let Ok(mut map) = rpc.pending.lock() {
                 map.remove(&id);
             }
             Err(format!("LSP 请求 {method} 超时"))
@@ -225,13 +263,13 @@ fn lsp_request(
     }
 }
 
-fn lsp_notify(session: &LspSession, method: &str, params: Value) -> Result<(), String> {
+fn lsp_notify(rpc: &LspRpcHandle, method: &str, params: Value) -> Result<(), String> {
     let msg = json!({
         "jsonrpc": "2.0",
         "method": method,
         "params": params,
     });
-    send_lsp_message(&session.stdin, &msg)
+    send_lsp_message(&rpc.stdin, &msg)
 }
 
 fn parse_lsp_diagnostics(params: &Value, server_name: &str) -> Option<(String, Vec<IdeDiagnostic>)> {
@@ -393,20 +431,18 @@ fn spawn_lsp_session(root_path: &Path, language: &str) -> Result<LspSession, Str
         }
     });
 
-    let session = LspSession {
+    let rpc = LspRpcHandle {
         server_name,
         root_path: root_path.to_path_buf(),
         stdin: stdin_arc,
         pending,
         diagnostics,
-        opened_versions: HashMap::new(),
         next_id,
-        _child: child,
     };
 
     let root_uri = path_to_file_uri(root_path);
     let _ = lsp_request(
-        &session,
+        &rpc,
         "initialize",
         json!({
             "processId": std::process::id(),
@@ -422,9 +458,13 @@ fn spawn_lsp_session(root_path: &Path, language: &str) -> Result<LspSession, Str
         }),
         4500,
     )?;
-    let _ = lsp_notify(&session, "initialized", json!({}));
+    let _ = lsp_notify(&rpc, "initialized", json!({}));
 
-    Ok(session)
+    Ok(LspSession {
+        rpc,
+        opened_versions: HashMap::new(),
+        _child: child,
+    })
 }
 
 fn session_key(root: &Path, language: &str) -> String {
@@ -467,108 +507,156 @@ fn completion_kind_label(kind_num: u64) -> &'static str {
 }
 
 #[tauri::command]
-pub fn ide_lsp_detect(root: Option<String>) -> Result<IdeLspDetection, String> {
-    let root_path = root
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .and_then(|r| canonical_root(r).ok());
+pub async fn ide_lsp_detect(root: Option<String>) -> Result<IdeLspDetection, String> {
+    run_blocking(move || {
+        let root_path = root
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .and_then(|r| canonical_root(r).ok());
 
-    let mut servers = Vec::new();
-    for (lang, default_name, bins) in [
-        (
-            "python",
-            "basedpyright / pyright",
-            &["basedpyright-langserver", "pyright-langserver", "pylsp"][..],
-        ),
-        ("cpp", "clangd", &["clangd"][..]),
-        (
-            "typescript",
-            "typescript-language-server",
-            &["typescript-language-server"][..],
-        ),
-        ("rust", "rust-analyzer", &["rust-analyzer"][..]),
-    ] {
-        let found = locate_binary(root_path.as_deref(), bins);
-        let server_name = found
-            .as_ref()
-            .and_then(|p| p.file_stem())
-            .and_then(|s| s.to_str())
-            .unwrap_or(default_name)
-            .to_string();
-        servers.push(IdeLspToolStatus {
-            language: lang.to_string(),
-            server_name,
-            binary_path: found.as_ref().map(|p| p.to_string_lossy().to_string()),
-            available: found.is_some(),
-        });
-    }
+        let mut servers = Vec::new();
+        for (lang, default_name, bins) in [
+            (
+                "python",
+                "ty / basedpyright / pyright",
+                &["ty", "basedpyright-langserver", "pyright-langserver", "pylsp"][..],
+            ),
+            ("cpp", "clangd", &["clangd"][..]),
+            (
+                "typescript",
+                "typescript-language-server",
+                &["typescript-language-server"][..],
+            ),
+            ("rust", "rust-analyzer", &["rust-analyzer"][..]),
+        ] {
+            let found = locate_binary(root_path.as_deref(), bins);
+            let server_name = found
+                .as_ref()
+                .and_then(|p| p.file_stem())
+                .and_then(|s| s.to_str())
+                .unwrap_or(default_name)
+                .to_string();
+            servers.push(IdeLspToolStatus {
+                language: lang.to_string(),
+                server_name,
+                binary_path: found.as_ref().map(|p| p.to_string_lossy().to_string()),
+                available: found.is_some(),
+            });
+        }
 
-    let ruff_path = locate_binary(root_path.as_deref(), &["ruff"])
-        .map(|p| p.to_string_lossy().to_string());
+        let ruff_path = locate_binary(root_path.as_deref(), &["ruff"])
+            .map(|p| p.to_string_lossy().to_string());
 
-    Ok(IdeLspDetection { servers, ruff_path })
+        Ok(IdeLspDetection { servers, ruff_path })
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn ide_lsp_sync_document(
+pub async fn ide_lsp_sync_document(
     state: State<'_, IdeLspState>,
     root: String,
     relative_path: String,
     language: String,
     content: String,
 ) -> Result<Option<String>, String> {
-    let root_path = canonical_root(&root)?;
-    let key = session_key(&root_path, &language);
-    let mut guard = state
-        .sessions
-        .lock()
-        .map_err(|_| "LSP state lock poisoned".to_string())?;
+    let sessions = Arc::clone(&state.sessions);
+    let spawning = Arc::clone(&state.spawning);
 
-    if !guard.contains_key(&key) {
-        match spawn_lsp_session(&root_path, &language) {
-            Ok(session) => {
-                guard.insert(key.clone(), session);
-            }
-            Err(_) => return Ok(None),
-        }
-    }
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let key = session_key(&root_path, &language);
 
-    let session = guard.get_mut(&key).unwrap();
-    let full_path = safe_relative_join(&root_path, &relative_path)?;
-    let uri = path_to_file_uri(&full_path);
+        // Check if session already exists; if not, spawn completely OUTSIDE the global sessions lock.
+        let already_exists = sessions
+            .lock()
+            .map_err(|_| "LSP state lock poisoned".to_string())?
+            .contains_key(&key);
 
-    if let Some(ver) = session.opened_versions.get_mut(&uri) {
-        *ver += 1;
-        let next_ver = *ver;
-        let _ = lsp_notify(
-            session,
-            "textDocument/didChange",
-            json!({
-                "textDocument": { "uri": uri, "version": next_ver },
-                "contentChanges": [{ "text": content }]
-            }),
-        );
-    } else {
-        session.opened_versions.insert(uri.clone(), 1);
-        let _ = lsp_notify(
-            session,
-            "textDocument/didOpen",
-            json!({
-                "textDocument": {
-                    "uri": uri,
-                    "languageId": lsp_language_id(&language),
-                    "version": 1,
-                    "text": content
+        if !already_exists {
+            let should_spawn = {
+                let mut sp = spawning
+                    .lock()
+                    .map_err(|_| "LSP spawning lock poisoned".to_string())?;
+                if sp.contains(&key) {
+                    false
+                } else {
+                    sp.insert(key.clone());
+                    true
                 }
-            }),
-        );
-    }
+            };
+            if !should_spawn {
+                return Ok(None);
+            }
 
-    Ok(Some(session.server_name.clone()))
+            let spawn_res = spawn_lsp_session(&root_path, &language);
+            if let Ok(mut sp) = spawning.lock() {
+                sp.remove(&key);
+            }
+            match spawn_res {
+                Ok(session) => {
+                    let mut guard = sessions
+                        .lock()
+                        .map_err(|_| "LSP state lock poisoned".to_string())?;
+                    guard.insert(key.clone(), session);
+                }
+                Err(_) => return Ok(None),
+            }
+        }
+
+        let full_path = safe_relative_join(&root_path, &relative_path)?;
+        let uri = path_to_file_uri(&full_path);
+
+        // Extract lightweight RPC handle & version under microsecond lock, then send notification lock-free.
+        let (rpc, next_ver_opt) = {
+            let mut guard = sessions
+                .lock()
+                .map_err(|_| "LSP state lock poisoned".to_string())?;
+            let Some(session) = guard.get_mut(&key) else {
+                return Ok(None);
+            };
+            let rpc = session.rpc.clone();
+            let ver = if let Some(v) = session.opened_versions.get_mut(&uri) {
+                *v += 1;
+                Some(*v)
+            } else {
+                session.opened_versions.insert(uri.clone(), 1);
+                None
+            };
+            (rpc, ver)
+        };
+
+        if let Some(next_ver) = next_ver_opt {
+            let _ = lsp_notify(
+                &rpc,
+                "textDocument/didChange",
+                json!({
+                    "textDocument": { "uri": uri, "version": next_ver },
+                    "contentChanges": [{ "text": content }]
+                }),
+            );
+        } else {
+            let _ = lsp_notify(
+                &rpc,
+                "textDocument/didOpen",
+                json!({
+                    "textDocument": {
+                        "uri": uri,
+                        "languageId": lsp_language_id(&language),
+                        "version": 1,
+                        "text": content
+                    }
+                }),
+            );
+        }
+
+        Ok(Some(rpc.server_name))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn ide_lsp_complete(
+pub async fn ide_lsp_complete(
     state: State<'_, IdeLspState>,
     root: String,
     relative_path: String,
@@ -576,71 +664,78 @@ pub fn ide_lsp_complete(
     line: usize,
     character: usize,
 ) -> Result<Vec<IdeCompletionItem>, String> {
-    let root_path = canonical_root(&root)?;
-    let key = session_key(&root_path, &language);
-    let guard = state
-        .sessions
-        .lock()
-        .map_err(|_| "LSP state lock poisoned".to_string())?;
-    let session = match guard.get(&key) {
-        Some(s) => s,
-        None => return Ok(Vec::new()),
-    };
+    let sessions = Arc::clone(&state.sessions);
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let key = session_key(&root_path, &language);
+        let rpc = {
+            let guard = sessions
+                .lock()
+                .map_err(|_| "LSP state lock poisoned".to_string())?;
+            match guard.get(&key) {
+                Some(s) => s.rpc.clone(),
+                None => return Ok(Vec::new()),
+            }
+        };
 
-    let full_path = safe_relative_join(&root_path, &relative_path)?;
-    let uri = path_to_file_uri(&full_path);
-    let result = lsp_request(
-        session,
-        "textDocument/completion",
-        json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": line.saturating_sub(1), "character": character.saturating_sub(1) }
-        }),
-        2500,
-    )
-    .unwrap_or(Value::Null);
+        let full_path = safe_relative_join(&root_path, &relative_path)?;
+        let uri = path_to_file_uri(&full_path);
+        let result = lsp_request(
+            &rpc,
+            "textDocument/completion",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line.saturating_sub(1), "character": character.saturating_sub(1) }
+            }),
+            1800,
+        )
+        .unwrap_or(Value::Null);
 
-    let items_arr = result
-        .as_array()
-        .or_else(|| result.get("items").and_then(|v| v.as_array()));
-    let mut out = Vec::new();
-    if let Some(arr) = items_arr {
-        for item in arr.iter().take(60) {
-            let label = match item.get("label").and_then(|v| v.as_str()) {
-                Some(l) if !l.is_empty() => l.to_string(),
-                _ => continue,
-            };
-            let kind = completion_kind_label(
-                item.get("kind").and_then(|v| v.as_u64()).unwrap_or(1),
-            )
-            .to_string();
-            let detail = item
-                .get("detail")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let documentation = item.get("documentation").and_then(|d| {
-                d.as_str()
-                    .map(|s| s.to_string())
-                    .or_else(|| d.get("value").and_then(|v| v.as_str()).map(|s| s.to_string()))
-            });
-            let insert_text = item
-                .get("insertText")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            out.push(IdeCompletionItem {
-                label,
-                kind,
-                detail,
-                documentation,
-                insert_text,
-            });
+        let items_arr = result
+            .as_array()
+            .or_else(|| result.get("items").and_then(|v| v.as_array()));
+        let mut out = Vec::new();
+        if let Some(arr) = items_arr {
+            for item in arr.iter().take(60) {
+                let label = match item.get("label").and_then(|v| v.as_str()) {
+                    Some(l) if !l.is_empty() => l.to_string(),
+                    _ => continue,
+                };
+                let kind = completion_kind_label(
+                    item.get("kind").and_then(|v| v.as_u64()).unwrap_or(1),
+                )
+                .to_string();
+                let detail = item
+                    .get("detail")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let documentation = item.get("documentation").and_then(|d| {
+                    d.as_str().map(|s| s.to_string()).or_else(|| {
+                        d.get("value")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                    })
+                });
+                let insert_text = item
+                    .get("insertText")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                out.push(IdeCompletionItem {
+                    label,
+                    kind,
+                    detail,
+                    documentation,
+                    insert_text,
+                });
+            }
         }
-    }
-    Ok(out)
+        Ok(out)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn ide_lsp_hover(
+pub async fn ide_lsp_hover(
     state: State<'_, IdeLspState>,
     root: String,
     relative_path: String,
@@ -648,58 +743,65 @@ pub fn ide_lsp_hover(
     line: usize,
     character: usize,
 ) -> Result<Option<IdeHoverResult>, String> {
-    let root_path = canonical_root(&root)?;
-    let key = session_key(&root_path, &language);
-    let guard = state
-        .sessions
-        .lock()
-        .map_err(|_| "LSP state lock poisoned".to_string())?;
-    let session = match guard.get(&key) {
-        Some(s) => s,
-        None => return Ok(None),
-    };
+    let sessions = Arc::clone(&state.sessions);
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let key = session_key(&root_path, &language);
+        let rpc = {
+            let guard = sessions
+                .lock()
+                .map_err(|_| "LSP state lock poisoned".to_string())?;
+            match guard.get(&key) {
+                Some(s) => s.rpc.clone(),
+                None => return Ok(None),
+            }
+        };
 
-    let full_path = safe_relative_join(&root_path, &relative_path)?;
-    let uri = path_to_file_uri(&full_path);
-    let result = lsp_request(
-        session,
-        "textDocument/hover",
-        json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": line.saturating_sub(1), "character": character.saturating_sub(1) }
-        }),
-        2000,
-    )
-    .unwrap_or(Value::Null);
+        let full_path = safe_relative_join(&root_path, &relative_path)?;
+        let uri = path_to_file_uri(&full_path);
+        let result = lsp_request(
+            &rpc,
+            "textDocument/hover",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line.saturating_sub(1), "character": character.saturating_sub(1) }
+            }),
+            1200,
+        )
+        .unwrap_or(Value::Null);
 
-    let contents = match result.get("contents") {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Object(map)) => map
-            .get("value")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .filter_map(|v| {
-                v.as_str()
-                    .map(|s| s.to_string())
-                    .or_else(|| v.get("value").and_then(|s| s.as_str()).map(|s| s.to_string()))
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n"),
-        _ => String::new(),
-    };
+        let contents = match result.get("contents") {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Object(map)) => map
+                .get("value")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            Some(Value::Array(arr)) => arr
+                .iter()
+                .filter_map(|v| {
+                    v.as_str().map(|s| s.to_string()).or_else(|| {
+                        v.get("value")
+                            .and_then(|s| s.as_str())
+                            .map(|s| s.to_string())
+                    })
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+            _ => String::new(),
+        };
 
-    if contents.trim().is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(IdeHoverResult { contents }))
-    }
+        if contents.trim().is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(IdeHoverResult { contents }))
+        }
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn ide_lsp_definition(
+pub async fn ide_lsp_definition(
     state: State<'_, IdeLspState>,
     root: String,
     relative_path: String,
@@ -707,257 +809,275 @@ pub fn ide_lsp_definition(
     line: usize,
     character: usize,
 ) -> Result<Option<IdeDefinitionLocation>, String> {
-    let root_path = canonical_root(&root)?;
-    let key = session_key(&root_path, &language);
-    let guard = state
-        .sessions
-        .lock()
-        .map_err(|_| "LSP state lock poisoned".to_string())?;
-    let session = match guard.get(&key) {
-        Some(s) => s,
-        None => return Ok(None),
-    };
+    let sessions = Arc::clone(&state.sessions);
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let key = session_key(&root_path, &language);
+        let rpc = {
+            let guard = sessions
+                .lock()
+                .map_err(|_| "LSP state lock poisoned".to_string())?;
+            match guard.get(&key) {
+                Some(s) => s.rpc.clone(),
+                None => return Ok(None),
+            }
+        };
 
-    let full_path = safe_relative_join(&root_path, &relative_path)?;
-    let uri = path_to_file_uri(&full_path);
-    let result = lsp_request(
-        session,
-        "textDocument/definition",
-        json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": line.saturating_sub(1), "character": character.saturating_sub(1) }
-        }),
-        2500,
-    )
-    .unwrap_or(Value::Null);
+        let full_path = safe_relative_join(&root_path, &relative_path)?;
+        let uri = path_to_file_uri(&full_path);
+        let result = lsp_request(
+            &rpc,
+            "textDocument/definition",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line.saturating_sub(1), "character": character.saturating_sub(1) }
+            }),
+            2000,
+        )
+        .unwrap_or(Value::Null);
 
-    let first_loc = if let Some(arr) = result.as_array() {
-        arr.first().cloned()
-    } else if result.is_object() {
-        Some(result)
-    } else {
-        None
-    };
+        let first_loc = if let Some(arr) = result.as_array() {
+            arr.first().cloned()
+        } else if result.is_object() {
+            Some(result)
+        } else {
+            None
+        };
 
-    let loc = match first_loc {
-        Some(v) => v,
-        None => return Ok(None),
-    };
+        let loc = match first_loc {
+            Some(v) => v,
+            None => return Ok(None),
+        };
 
-    let target_uri = match loc
-        .get("uri")
-        .or_else(|| loc.get("targetUri"))
-        .and_then(|v| v.as_str())
-    {
-        Some(u) => u,
-        None => return Ok(None),
-    };
-    let range = loc
-        .get("range")
-        .or_else(|| loc.get("targetSelectionRange"))
-        .or_else(|| loc.get("targetRange"));
-    let target_line = range
-        .and_then(|r| r.get("start"))
-        .and_then(|s| s.get("line"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0) as usize
-        + 1;
-    let target_col = range
-        .and_then(|r| r.get("start"))
-        .and_then(|s| s.get("character"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0) as usize
-        + 1;
+        let target_uri = match loc
+            .get("uri")
+            .or_else(|| loc.get("targetUri"))
+            .and_then(|v| v.as_str())
+        {
+            Some(u) => u,
+            None => return Ok(None),
+        };
+        let range = loc
+            .get("range")
+            .or_else(|| loc.get("targetSelectionRange"))
+            .or_else(|| loc.get("targetRange"));
+        let target_line = range
+            .and_then(|r| r.get("start"))
+            .and_then(|s| s.get("line"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize
+            + 1;
+        let target_col = range
+            .and_then(|r| r.get("start"))
+            .and_then(|s| s.get("character"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize
+            + 1;
 
-    let target_path = match file_uri_to_path(target_uri) {
-        Some(p) => p,
-        None => return Ok(None),
-    };
-    let canon_target = std::fs::canonicalize(&target_path).unwrap_or(target_path);
-    if !canon_target.starts_with(&session.root_path) {
-        return Ok(None);
-    }
+        let target_path = match file_uri_to_path(target_uri) {
+            Some(p) => p,
+            None => return Ok(None),
+        };
+        let canon_target = std::fs::canonicalize(&target_path).unwrap_or(target_path);
+        if !canon_target.starts_with(&rpc.root_path) {
+            return Ok(None);
+        }
 
-    Ok(Some(IdeDefinitionLocation {
-        relative_path: to_unix_relative(&session.root_path, &canon_target),
-        line: target_line,
-        column: target_col,
-    }))
+        Ok(Some(IdeDefinitionLocation {
+            relative_path: to_unix_relative(&rpc.root_path, &canon_target),
+            line: target_line,
+            column: target_col,
+        }))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn ide_lsp_diagnostics(
+pub async fn ide_lsp_diagnostics(
     state: State<'_, IdeLspState>,
     root: String,
     relative_path: String,
     language: String,
     content: String,
 ) -> Result<Vec<IdeDiagnostic>, String> {
-    let root_path = canonical_root(&root)?;
-    let mut merged: Vec<IdeDiagnostic> = Vec::new();
+    let sessions = Arc::clone(&state.sessions);
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let mut merged: Vec<IdeDiagnostic> = Vec::new();
 
-    // 1) Collect cached LSP diagnostics if server session exists
-    let key = session_key(&root_path, &language);
-    if let Ok(guard) = state.sessions.lock() {
-        if let Some(session) = guard.get(&key) {
+        // 1) Collect cached LSP diagnostics (microsecond lock)
+        let key = session_key(&root_path, &language);
+        let diag_arc = sessions
+            .lock()
+            .ok()
+            .and_then(|g| g.get(&key).map(|s| Arc::clone(&s.rpc.diagnostics)));
+        if let Some(diag_map) = diag_arc {
             if let Ok(full_path) = safe_relative_join(&root_path, &relative_path) {
                 let uri = path_to_file_uri(&full_path);
-                if let Ok(map) = session.diagnostics.lock() {
+                if let Ok(map) = diag_map.lock() {
                     if let Some(diags) = map.get(&uri) {
                         merged.extend(diags.iter().cloned());
                     }
                 }
             }
         }
-    }
 
-    // 2) For Python, also run ultra-fast Ruff check over stdin if installed
-    if language == "python" {
-        if let Some(ruff_bin) = locate_binary(Some(&root_path), &["ruff"]) {
-            let mut cmd = Command::new(ruff_bin);
-            cmd.current_dir(&root_path)
-                .args([
-                    "check",
-                    "--output-format",
-                    "json",
-                    "--stdin-filename",
-                    &relative_path,
-                    "-",
-                ])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null());
-            #[cfg(windows)]
-            cmd.creation_flags(CREATE_NO_WINDOW);
+        // 2) For Python, also run ultra-fast Ruff check over stdin if installed (binary path cached)
+        if language == "python" {
+            if let Some(ruff_bin) = locate_binary(Some(&root_path), &["ruff"]) {
+                let mut cmd = Command::new(ruff_bin);
+                cmd.current_dir(&root_path)
+                    .args([
+                        "check",
+                        "--output-format",
+                        "json",
+                        "--stdin-filename",
+                        &relative_path,
+                        "-",
+                    ])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null());
+                #[cfg(windows)]
+                cmd.creation_flags(CREATE_NO_WINDOW);
 
-            if let Ok(mut child) = cmd.spawn() {
-                if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(content.as_bytes());
-                }
-                if let Ok(out) = child.wait_with_output() {
-                    if let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(&out.stdout) {
-                        for item in items.iter().take(120) {
-                            let loc = item.get("location");
-                            let end_loc = item.get("end_location");
-                            let line = loc
-                                .and_then(|l| l.get("row"))
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(1) as usize;
-                            let column = loc
-                                .and_then(|l| l.get("column"))
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(1) as usize;
-                            let end_line = end_loc
-                                .and_then(|l| l.get("row"))
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(line as u64) as usize;
-                            let end_column = end_loc
-                                .and_then(|l| l.get("column"))
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or((column + 1) as u64) as usize;
-                            let code = item
-                                .get("code")
-                                .and_then(|v| v.as_str())
-                                .map(|s| s.to_string());
-                            let message = item
-                                .get("message")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            let severity = if code
-                                .as_deref()
-                                .map(|c| c.starts_with('E') || c == "F821" || c == "F822")
-                                .unwrap_or(false)
-                            {
-                                "error"
-                            } else {
-                                "warning"
-                            };
-                            merged.push(IdeDiagnostic {
-                                line,
-                                column,
-                                end_line,
-                                end_column,
-                                severity: severity.to_string(),
-                                message,
-                                source: "ruff".to_string(),
-                                code,
-                            });
+                if let Ok(mut child) = cmd.spawn() {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(content.as_bytes());
+                    }
+                    if let Ok(out) = child.wait_with_output() {
+                        if let Ok(Value::Array(items)) =
+                            serde_json::from_slice::<Value>(&out.stdout)
+                        {
+                            for item in items.iter().take(120) {
+                                let loc = item.get("location");
+                                let end_loc = item.get("end_location");
+                                let line = loc
+                                    .and_then(|l| l.get("row"))
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(1) as usize;
+                                let column = loc
+                                    .and_then(|l| l.get("column"))
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(1) as usize;
+                                let end_line = end_loc
+                                    .and_then(|l| l.get("row"))
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(line as u64)
+                                    as usize;
+                                let end_column = end_loc
+                                    .and_then(|l| l.get("column"))
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or((column + 1) as u64)
+                                    as usize;
+                                let code = item
+                                    .get("code")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string());
+                                let message = item
+                                    .get("message")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let severity = if code
+                                    .as_deref()
+                                    .map(|c| c.starts_with('E') || c == "F821" || c == "F822")
+                                    .unwrap_or(false)
+                                {
+                                    "error"
+                                } else {
+                                    "warning"
+                                };
+                                merged.push(IdeDiagnostic {
+                                    line,
+                                    column,
+                                    end_line,
+                                    end_column,
+                                    severity: severity.to_string(),
+                                    message,
+                                    source: "ruff".to_string(),
+                                    code,
+                                });
+                            }
                         }
                     }
                 }
             }
         }
-    }
 
-    Ok(merged)
+        Ok(merged)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn ide_format_document(
+pub async fn ide_format_document(
     root: String,
     relative_path: String,
     language: String,
     content: String,
 ) -> Result<Option<String>, String> {
-    let root_path = canonical_root(&root)?;
-    let (bin, args): (PathBuf, Vec<String>) = match language.as_str() {
-        "python" => {
-            let Some(ruff) = locate_binary(Some(&root_path), &["ruff"]) else {
-                return Err("未检测到 ruff，请先安装 ruff 以启用极速 Python 格式化。".into());
-            };
-            (
-                ruff,
-                vec![
-                    "format".into(),
-                    "--stdin-filename".into(),
-                    relative_path,
-                    "-".into(),
-                ],
-            )
-        }
-        "rust" => {
-            let Some(rustfmt) = locate_binary(Some(&root_path), &["rustfmt"]) else {
-                return Err("未检测到 rustfmt。".into());
-            };
-            (rustfmt, vec!["--emit".into(), "stdout".into()])
-        }
-        "cpp" | "c" | "cuda" => {
-            let Some(cf) = locate_binary(Some(&root_path), &["clang-format"]) else {
-                return Err("未检测到 clang-format。".into());
-            };
-            (cf, vec![format!("--assume-filename={relative_path}")])
-        }
-        _ => return Ok(None),
-    };
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let (bin, args): (PathBuf, Vec<String>) = match language.as_str() {
+            "python" => {
+                let Some(ruff) = locate_binary(Some(&root_path), &["ruff"]) else {
+                    return Err("未检测到 ruff，请先安装 ruff 以启用极速 Python 格式化。".into());
+                };
+                (
+                    ruff,
+                    vec![
+                        "format".into(),
+                        "--stdin-filename".into(),
+                        relative_path,
+                        "-".into(),
+                    ],
+                )
+            }
+            "rust" => {
+                let Some(rustfmt) = locate_binary(Some(&root_path), &["rustfmt"]) else {
+                    return Err("未检测到 rustfmt。".into());
+                };
+                (rustfmt, vec!["--emit".into(), "stdout".into()])
+            }
+            "cpp" | "c" | "cuda" => {
+                let Some(cf) = locate_binary(Some(&root_path), &["clang-format"]) else {
+                    return Err("未检测到 clang-format。".into());
+                };
+                (cf, vec![format!("--assume-filename={relative_path}")])
+            }
+            _ => return Ok(None),
+        };
 
-    let mut cmd = Command::new(bin);
-    cmd.current_dir(&root_path)
-        .args(&args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+        let mut cmd = Command::new(bin);
+        cmd.current_dir(&root_path)
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("启动格式化工具失败：{e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(content.as_bytes())
-            .map_err(|e| format!("发送待格式化代码失败：{e}"))?;
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("等待格式化完成失败：{e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            "格式化失败，请先检查代码语法。".into()
-        } else {
-            stderr
-        });
-    }
-    Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("启动格式化工具失败：{e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(content.as_bytes())
+                .map_err(|e| format!("发送待格式化代码失败：{e}"))?;
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("等待格式化完成失败：{e}"))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if stderr.is_empty() {
+                "格式化失败，请先检查代码语法。".into()
+            } else {
+                stderr
+            });
+        }
+        Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
+    })
+    .await
 }

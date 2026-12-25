@@ -287,6 +287,165 @@ export interface IdeInteractiveRunEntry {
   timestamp: number;
 }
 
-export type IdeActivityPanel = 'explorer' | 'search' | 'git';
+export interface IdeGpuHostMetrics {
+  cpuPercent: number;
+  logicalCores: number;
+  memoryTotalBytes: number;
+  memoryUsedBytes: number;
+  memoryPercent: number;
+}
+
+export interface IdeGpuDeviceMetrics {
+  index: number;
+  name: string;
+  uuid: string;
+  pciBusId: string;
+  memoryTotalBytes: number;
+  memoryUsedBytes: number;
+  memoryFreeBytes: number;
+  memoryPercent: number;
+  gpuUtilPercent: number | null;
+  memUtilPercent: number | null;
+  temperatureC: number | null;
+  fanSpeedPercent: number | null;
+  powerDrawW: number | null;
+  powerLimitW: number | null;
+  pstate: string | null;
+  graphicsClockMhz: number | null;
+  memClockMhz: number | null;
+  computeProcessCount: number;
+  graphicsProcessCount: number;
+}
+
+export interface IdeGpuProcessItem {
+  gpuIndex: number;
+  pid: number;
+  ppid: number;
+  name: string;
+  parentName: string | null;
+  exePath: string | null;
+  contextType: 'C' | 'G' | 'C+G' | string;
+  gpuMemoryBytes: number | null;
+  gpuSmPercent: number | null;
+  gpuMemPercent: number | null;
+  hostMemoryBytes: number;
+  isSeamindTree: boolean;
+}
+
+export interface IdeGpuSnapshot {
+  timestampMs: number;
+  nvmlAvailable: boolean;
+  nvmlError: string | null;
+  driverVersion: string | null;
+  cudaVersion: string | null;
+  seamindPid: number;
+  host: IdeGpuHostMetrics;
+  devices: IdeGpuDeviceMetrics[];
+  processes: IdeGpuProcessItem[];
+}
+
+export interface IdeGitHubAuthStatus {
+  authenticated: boolean;
+  source: 'pat' | 'gh_cli' | 'env' | 'none' | string;
+  hasSavedPat: boolean;
+  hasGhCli: boolean;
+}
+
+export interface IdeGitHubProfile {
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+  bio: string | null;
+  htmlUrl: string;
+  company: string | null;
+  location: string | null;
+  followers: number;
+  following: number;
+  createdAt: string;
+}
+
+export interface IdeGitHubContributionDay {
+  date: string;
+  count: number;
+  level: 0 | 1 | 2 | 3 | 4;
+  weekday: number;
+}
+
+export interface IdeGitHubContributions {
+  totalContributions: number;
+  commitContributions: number;
+  prContributions: number;
+  issueContributions: number;
+  reviewContributions: number;
+  restrictedContributions: number;
+  currentStreak: number;
+  longestStreak: number;
+  activeDays: number;
+  maxDaily: number;
+  busiestDate: string | null;
+  availableYears: number[];
+  selectedYear: number | null;
+  weeks: IdeGitHubContributionDay[][];
+}
+
+export interface IdeGitHubLanguageStat {
+  name: string;
+  color: string;
+  bytes: number;
+  percent: number;
+}
+
+export interface IdeGitHubRepo {
+  name: string;
+  fullName: string;
+  description: string | null;
+  isPrivate: boolean;
+  isFork: boolean;
+  isArchived: boolean;
+  htmlUrl: string;
+  cloneUrl: string;
+  sshUrl: string;
+  defaultBranch: string;
+  stars: number;
+  forks: number;
+  openIssues: number;
+  openPrs: number;
+  pushedAt: string | null;
+  updatedAt: string | null;
+  diskUsageKb: number;
+  primaryLanguage: string | null;
+  primaryLanguageColor: string | null;
+}
+
+export interface IdeGitHubOverview {
+  authSource: string;
+  fetchedAtMs: number;
+  profile: IdeGitHubProfile;
+  contributions: IdeGitHubContributions;
+  totalRepoCount: number;
+  publicRepoCount: number;
+  privateRepoCount: number;
+  totalStars: number;
+  languages: IdeGitHubLanguageStat[];
+  repos: IdeGitHubRepo[];
+}
+
+export interface IdeGitHubLocalRemote {
+  owner: string;
+  repo: string;
+  fullName: string;
+  remoteUrl: string;
+  branch: string | null;
+}
+
+export interface IdeGitHubPublishResult {
+  fullName: string;
+  htmlUrl: string;
+  cloneUrl: string;
+  pushed: boolean;
+  message: string;
+}
+
+export type IdeActivityPanel = 'explorer' | 'search' | 'git' | 'gpu';
 
 export type IdeEditorMode = 'project' | 'notebook';

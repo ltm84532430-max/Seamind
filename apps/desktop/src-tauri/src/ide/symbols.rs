@@ -1,3 +1,4 @@
+use super::workspace_fs::run_blocking;
 use serde::Serialize;
 use tree_sitter::{Node, Parser};
 
@@ -151,62 +152,65 @@ fn collect_rust_symbols(
 }
 
 #[tauri::command]
-pub fn ide_extract_symbols(
+pub async fn ide_extract_symbols(
     relative_path: String,
     content: String,
 ) -> Result<Vec<IdeSymbolItem>, String> {
-    let ext = relative_path
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let mut parser = Parser::new();
-    let mut out = Vec::new();
-    let bytes = content.as_bytes();
+    run_blocking(move || {
+        let ext = relative_path
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let mut parser = Parser::new();
+        let mut out = Vec::new();
+        let bytes = content.as_bytes();
 
-    match ext.as_str() {
-        "py" | "pyi" => {
-            parser
-                .set_language(&tree_sitter_python::LANGUAGE.into())
-                .map_err(|e| e.to_string())?;
-            if let Some(tree) = parser.parse(&content, None) {
-                collect_python_symbols(tree.root_node(), bytes, None, &mut out);
+        match ext.as_str() {
+            "py" | "pyi" => {
+                parser
+                    .set_language(&tree_sitter_python::LANGUAGE.into())
+                    .map_err(|e| e.to_string())?;
+                if let Some(tree) = parser.parse(&content, None) {
+                    collect_python_symbols(tree.root_node(), bytes, None, &mut out);
+                }
             }
-        }
-        "ts" => {
-            parser
-                .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
-                .map_err(|e| e.to_string())?;
-            if let Some(tree) = parser.parse(&content, None) {
-                collect_ts_js_symbols(tree.root_node(), bytes, None, &mut out);
+            "ts" => {
+                parser
+                    .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+                    .map_err(|e| e.to_string())?;
+                if let Some(tree) = parser.parse(&content, None) {
+                    collect_ts_js_symbols(tree.root_node(), bytes, None, &mut out);
+                }
             }
-        }
-        "tsx" => {
-            parser
-                .set_language(&tree_sitter_typescript::LANGUAGE_TSX.into())
-                .map_err(|e| e.to_string())?;
-            if let Some(tree) = parser.parse(&content, None) {
-                collect_ts_js_symbols(tree.root_node(), bytes, None, &mut out);
+            "tsx" => {
+                parser
+                    .set_language(&tree_sitter_typescript::LANGUAGE_TSX.into())
+                    .map_err(|e| e.to_string())?;
+                if let Some(tree) = parser.parse(&content, None) {
+                    collect_ts_js_symbols(tree.root_node(), bytes, None, &mut out);
+                }
             }
-        }
-        "js" | "jsx" | "mjs" | "cjs" => {
-            parser
-                .set_language(&tree_sitter_javascript::LANGUAGE.into())
-                .map_err(|e| e.to_string())?;
-            if let Some(tree) = parser.parse(&content, None) {
-                collect_ts_js_symbols(tree.root_node(), bytes, None, &mut out);
+            "js" | "jsx" | "mjs" | "cjs" => {
+                parser
+                    .set_language(&tree_sitter_javascript::LANGUAGE.into())
+                    .map_err(|e| e.to_string())?;
+                if let Some(tree) = parser.parse(&content, None) {
+                    collect_ts_js_symbols(tree.root_node(), bytes, None, &mut out);
+                }
             }
-        }
-        "rs" => {
-            parser
-                .set_language(&tree_sitter_rust::LANGUAGE.into())
-                .map_err(|e| e.to_string())?;
-            if let Some(tree) = parser.parse(&content, None) {
-                collect_rust_symbols(tree.root_node(), bytes, None, &mut out);
+            "rs" => {
+                parser
+                    .set_language(&tree_sitter_rust::LANGUAGE.into())
+                    .map_err(|e| e.to_string())?;
+                if let Some(tree) = parser.parse(&content, None) {
+                    collect_rust_symbols(tree.root_node(), bytes, None, &mut out);
+                }
             }
+            _ => {}
         }
-        _ => {}
-    }
 
-    Ok(out)
+        Ok(out)
+    })
+    .await
 }

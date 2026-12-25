@@ -281,6 +281,14 @@ export const TERMINAL_SLASH_COMMANDS: TerminalSlashCommandSpec[] = [
     hint: '/dev 分析当前调用热点',
   },
   {
+    id: 'swarm',
+    command: '/swarm',
+    title: '进程星图诊断与解释',
+    description:
+      '调用实时进程星图快照与单进程探查，解释进程职责、IPC 通道与外连',
+    hint: '/swarm 解释当前高内存进程和本地端口通道',
+  },
+  {
     id: 'exec',
     command: '/exec',
     title: '协同同屏终端窗格执行与诊断',
@@ -328,6 +336,13 @@ export const TERMINAL_RESOURCE_MENTIONS: TerminalMentionSpec[] = [
     token: '#dev',
     label: '开发工作台',
     description: '读取当前项目和选中运行记录',
+    category: 'pane',
+  },
+  {
+    id: 'swarm',
+    token: '#swarm',
+    label: '实时进程星图快照',
+    description: '注入当前进程星图资源热点、本地 IPC 通道与选中进程上下文',
     category: 'pane',
   },
   {

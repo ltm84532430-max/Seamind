@@ -24,11 +24,15 @@ export interface NetTraceContextSummary {
 
 interface NetTraceWorkspaceProps {
   active: boolean;
+  pendingHostRequest?: { host: string; nonce: number } | null;
+  onPendingHostConsumed?: () => void;
   onContextChange?: (summary: NetTraceContextSummary) => void;
 }
 
 export function NetTraceWorkspace({
   active,
+  pendingHostRequest,
+  onPendingHostConsumed,
   onContextChange,
 }: NetTraceWorkspaceProps) {
   const [view, setView] = useState<
@@ -130,6 +134,50 @@ export function NetTraceWorkspace({
     if (!active) return;
     void refreshData();
   }, [active, refreshData]);
+
+  // Handle 1-click remote IP/host drill-down from Process Swarm
+  const lastConsumedNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!active || !pendingHostRequest) return;
+    if (lastConsumedNonceRef.current === pendingHostRequest.nonce) return;
+    const host = pendingHostRequest.host.trim();
+    if (!host) return;
+    lastConsumedNonceRef.current = pendingHostRequest.nonce;
+    onPendingHostConsumed?.();
+
+    void (async () => {
+      setBusy(true);
+      setError('');
+      try {
+        await nettraceApi.addTarget(host, 2000).catch(() => {
+          // Target may already exist; still refresh & navigate to it
+        });
+        const ov = await nettraceApi.overview(
+          windowSecs,
+          null,
+          null,
+          null,
+          120,
+        );
+        setOverview(ov);
+        const match = ov.rows.find(
+          (r) =>
+            r.kind === 'target' &&
+            (r.host.toLowerCase() === host.toLowerCase() || r.dst === host),
+        );
+        if (match) {
+          setEndMs(null);
+          setSelectedRange(null);
+          setView({ kind: 'trace', targetId: match.targetId });
+        }
+        setNotice(`已从进程星图接入追踪目标：${host}`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }, [active, onPendingHostConsumed, pendingHostRequest, windowSecs]);
 
   useEffect(() => {
     if (!active) return;

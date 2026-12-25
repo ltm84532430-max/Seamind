@@ -3,6 +3,20 @@ import type {
   ArchitectureNode,
 } from './architecture/architecture-api';
 import type { RuntimeFilter, RuntimeHotspot } from './runtime-analysis';
+import type {
+  SwarmScopeMode,
+  SwarmVisualMode,
+} from './swarm/process-swarm-model';
+
+export interface DevelopmentSwarmContext {
+  scope: SwarmScopeMode;
+  visualMode: SwarmVisualMode;
+  selectedPid: number | null;
+  selectedName: string | null;
+  processCount: number;
+  channelCount: number;
+  totalMemoryBytes: number;
+}
 
 export interface SelectedRuntimeLink {
   source: string;
@@ -15,8 +29,9 @@ export interface SelectedRuntimeLink {
 }
 
 export interface DevelopmentContext {
-  section: 'code' | 'architecture' | 'runs' | 'compare' | 'nettrace';
+  section: 'code' | 'architecture' | 'swarm' | 'runs' | 'compare' | 'nettrace';
   root: string;
+  swarm?: DevelopmentSwarmContext;
   nettrace?: {
     mode: 'real' | 'sim';
     activeHost?: string;
@@ -96,6 +111,7 @@ export function publicDevelopmentContext(snapshot = current) {
     baselineId,
     targetId,
     graph,
+    swarm,
     nettrace,
   } = snapshot;
   return {
@@ -107,6 +123,7 @@ export function publicDevelopmentContext(snapshot = current) {
     baselineId,
     targetId,
     graph,
+    swarm,
     nettrace,
     project: root.split(/[/\\]/).filter(Boolean).at(-1) ?? '',
   };

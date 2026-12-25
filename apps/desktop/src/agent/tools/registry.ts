@@ -16,6 +16,7 @@ import { learningPathHandlers, learningPathToolCatalog } from './learning-path';
 import { mathStudioHandlers, mathStudioToolCatalog } from './math-studio-tools';
 import { mindmapHandlers, mindmapToolCatalog } from './mindmap';
 import { parseObject } from './parse';
+import { PROCESS_SWARM_TOOL_NAMES } from './process-swarm-tools';
 import { readerHandlers, readerToolCatalog } from './reader';
 import {
   terminalBridgeHandlers,
@@ -109,7 +110,10 @@ export function agentToolCatalogForWorkspace(
     case 'literature':
       return catalogEntriesNamed(['literature_list_papers']);
     case 'development':
-      return catalogEntriesNamed(SURFACE_TOOL_NAMES.development);
+      return catalogEntriesNamed([
+        ...SURFACE_TOOL_NAMES.development,
+        ...PROCESS_SWARM_TOOL_NAMES,
+      ]);
     case 'math':
       return catalogEntriesNamed([
         ...SURFACE_TOOL_NAMES.math,

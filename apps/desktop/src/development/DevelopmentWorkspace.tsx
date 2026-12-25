@@ -31,8 +31,12 @@ import {
   NetTraceWorkspace,
   type NetTraceContextSummary,
 } from './nettrace/NetTraceWorkspace';
+import { ProcessSwarmWorkspace } from './swarm/ProcessSwarmWorkspace';
 import { DevelopmentAnalysis } from './DevelopmentAnalysis';
-import { publishDevelopmentContext } from './development-context';
+import {
+  publishDevelopmentContext,
+  type DevelopmentSwarmContext,
+} from './development-context';
 import {
   developmentApi,
   type DevelopmentEntry,
@@ -51,7 +55,8 @@ import {
 } from './TraceRunPanel';
 import './development-workspace.css';
 
-type Section = 'code' | 'architecture' | 'runs' | 'compare' | 'nettrace';
+type Section =
+  'code' | 'architecture' | 'swarm' | 'runs' | 'compare' | 'nettrace';
 type SourceView =
   | { kind: 'project'; root: string }
   | { kind: 'editor' }
@@ -354,9 +359,15 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
   const [indexing, setIndexing] = useState(false);
   const [architectureOpened, setArchitectureOpened] = useState(false);
   const [architectureRoot, setArchitectureRoot] = useState('');
+  const [swarmOpened, setSwarmOpened] = useState(false);
   const [nettraceOpened, setNettraceOpened] = useState(false);
+  const [pendingNettraceHost, setPendingNettraceHost] = useState<{
+    host: string;
+    nonce: number;
+  } | null>(null);
   const [nettraceSummary, setNettraceSummary] =
     useState<NetTraceContextSummary>();
+  const [swarmSummary, setSwarmSummary] = useState<DevelopmentSwarmContext>();
   const [locations, setLocations] = useState<DevelopmentLocations>();
   const [roots, setRoots] = useState(readProjects);
   const [view, setView] = useState<SourceView>(() =>
@@ -648,6 +659,7 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
       runId: section === 'runs' ? chosenRun?.id : undefined,
       baselineId: section === 'compare' ? baseline : undefined,
       targetId: section === 'compare' ? target : undefined,
+      swarm: section === 'swarm' ? swarmSummary : undefined,
       nettrace: section === 'nettrace' ? nettraceSummary : undefined,
     });
   }, [
@@ -663,6 +675,7 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
     baseline,
     target,
     runs,
+    swarmSummary,
     nettraceSummary,
   ]);
   const canRecord = Boolean(
@@ -763,6 +776,7 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
             [
               { id: 'code', label: '代码参考' },
               { id: 'architecture', label: '项目架构' },
+              { id: 'swarm', label: '进程星图' },
               { id: 'runs', label: '运行记录' },
               { id: 'compare', label: '行为对比' },
               { id: 'nettrace', label: '网络追踪' },
@@ -778,6 +792,9 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
                       ? view.root
                       : undefined,
                   );
+                } else if (tab.id === 'swarm') {
+                  setSwarmOpened(true);
+                  setSection('swarm');
                 } else if (tab.id === 'nettrace') {
                   setNettraceOpened(true);
                   setSection('nettrace');
@@ -903,6 +920,25 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
           </section>
         )}
 
+        {swarmOpened && (
+          <section
+            className="dev-body swarm-stage"
+            hidden={section !== 'swarm'}
+            aria-label="进程星图"
+          >
+            <ProcessSwarmWorkspace
+              active={active && section === 'swarm'}
+              projectRoot={architectureRoot || projectRoot}
+              onContextChange={setSwarmSummary}
+              onTraceRemoteHost={(host) => {
+                setNettraceOpened(true);
+                setPendingNettraceHost({ host, nonce: Date.now() });
+                setSection('nettrace');
+              }}
+            />
+          </section>
+        )}
+
         {nettraceOpened && (
           <section
             className="dev-body nettrace-stage"
@@ -911,6 +947,8 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
           >
             <NetTraceWorkspace
               active={active && section === 'nettrace'}
+              pendingHostRequest={pendingNettraceHost}
+              onPendingHostConsumed={() => setPendingNettraceHost(null)}
               onContextChange={setNettraceSummary}
             />
           </section>

@@ -5,6 +5,11 @@ import { systemApi } from '../../system/system-api';
 import { terminalApi } from '../../terminal/terminal-api';
 import { DEVELOPMENT_TOOL_NAMES } from './development';
 import { MATH_STUDIO_TOOL_NAMES } from './math-studio-tools';
+import {
+  PROCESS_SWARM_TOOL_NAMES,
+  processSwarmHandlers,
+  processSwarmToolCatalog,
+} from './process-swarm-tools';
 import type {
   AgentToolScopeMode,
   AgentWorkspaceContextSnapshot,
@@ -162,11 +167,13 @@ const terminalSystemToolCatalog: AgentToolDescriptor[] = [
 
 export const terminalBridgeToolCatalog: AgentToolDescriptor[] = [
   ...datalabToolCatalog,
+  ...processSwarmToolCatalog,
   ...terminalSystemToolCatalog,
 ];
 
 const CROSS_SURFACE_FULL_TOOL_NAMES: readonly string[] = [
   ...DEVELOPMENT_TOOL_NAMES,
+  ...PROCESS_SWARM_TOOL_NAMES,
   ...MATH_STUDIO_TOOL_NAMES,
   ...DATALAB_TOOL_NAMES,
   'code_run_c',
@@ -266,6 +273,7 @@ const SHELL_TOOLS: readonly string[] = [
   'terminal_send_command',
   'code_run_c',
   'code_run_python',
+  ...PROCESS_SWARM_TOOL_NAMES,
   'cli_delegate',
 ];
 
@@ -335,7 +343,10 @@ export function resolveWorkspaceToolNames(
     case 'feed':
       return dedupeToolNames(FEED_TOOLS);
     case 'development':
-      return dedupeToolNames(DEVELOPMENT_TOOL_NAMES);
+      return dedupeToolNames([
+        ...DEVELOPMENT_TOOL_NAMES,
+        ...PROCESS_SWARM_TOOL_NAMES,
+      ]);
     case 'math':
       return dedupeToolNames([...MATH_STUDIO_TOOL_NAMES, 'code_run_python']);
     case 'terminal':
@@ -394,6 +405,10 @@ function extraToolsForMentions(
       case '#pane':
       case '#last-error':
         extra.push(...SHELL_TOOLS);
+        break;
+      case '#swarm':
+      case '#process':
+        extra.push(...PROCESS_SWARM_TOOL_NAMES);
         break;
       default:
         break;
@@ -544,7 +559,7 @@ export function buildWorkspaceContextPrompt(
     }
   } else if (target === 'development') {
     lines.push(
-      '- 当前是开发工作台。先调用 `development_context` 读取所选项目、节点、运行记录与筛选条件。',
+      '- 当前是开发工作台。分析项目代码/架构/运行时先调用 `development_context`；解释本机实时进程、端口监听、本地 IPC 通信或外连诊断时优先调用 `process_swarm_snapshot` 和 `process_swarm_inspect`。',
     );
   } else if (target === 'mindmap') {
     const mm = workspaceContext.activeMindmap;
@@ -665,7 +680,12 @@ export function selectTerminalAgentToolNames(
         'cli_delegate',
       ]);
     case '/dev':
-      return withMentions(DEVELOPMENT_TOOL_NAMES);
+      return withMentions([
+        ...DEVELOPMENT_TOOL_NAMES,
+        ...PROCESS_SWARM_TOOL_NAMES,
+      ]);
+    case '/swarm':
+      return withMentions([...PROCESS_SWARM_TOOL_NAMES, 'cli_delegate']);
     default: {
       const ctx = options?.workspaceContext;
       const scopeMode = options?.scopeMode ?? 'focused';
@@ -718,6 +738,7 @@ export function selectTerminalAgentToolNames(
 
 export const terminalBridgeHandlers: Record<string, ToolHandler> = {
   ...datalabHandlers,
+  ...processSwarmHandlers,
 
   async code_run_c(input, capabilities): Promise<AgentToolResult> {
     assertOnlyKeys(input, ['source', 'stdinInput', 'isCpp']);

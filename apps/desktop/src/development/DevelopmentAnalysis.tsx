@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { agentProfiles, runAgentSession } from '../agent/runtime';
-import { agentToolDefinitionsFor } from '../agent/tools/registry';
+import { agentToolDefinitionsFor, agentTools } from '../agent/tools/registry';
+import { PROCESS_SWARM_TOOL_NAMES } from '../agent/tools/process-swarm-tools';
 import { createFallbackTerminalCapabilities } from '../agent/tools/terminal-bridge';
 import { usePreferencesStore } from '../stores/use-preferences-store';
 import { dispatchOpenSplitPair } from '../terminal/workspace-cross-bus';
@@ -35,6 +36,11 @@ export function DevelopmentAnalysis({ active = true }: { active?: boolean }) {
   const visible = publicDevelopmentContext(snapshot);
   const label = [
     visible?.project,
+    visible?.section === 'swarm'
+      ? visible.swarm?.selectedName
+        ? `进程星图 · ${visible.swarm.selectedName} (PID ${visible.swarm.selectedPid})`
+        : `进程星图 (${visible.swarm?.processCount ?? 0} 进程)`
+      : null,
     visible?.graph?.atlas?.title ??
       (visible?.graph?.runtimeLink
         ? `${visible.graph.runtimeLink.source} → ${visible.graph.runtimeLink.target}`
@@ -80,6 +86,15 @@ export function DevelopmentAnalysis({ active = true }: { active?: boolean }) {
         limit: 6,
       });
       if (task.signal.aborted) return;
+      const swarmTools = agentTools.filter((tool) =>
+        (PROCESS_SWARM_TOOL_NAMES as readonly string[]).includes(
+          tool.function.name,
+        ),
+      );
+      const customTools =
+        snapshot.section === 'swarm'
+          ? [...agentToolDefinitionsFor('development'), ...swarmTools]
+          : agentToolDefinitionsFor('development');
       const response = await runAgentSession({
         profile: agentProfiles['terminal-agent'],
         provider,
@@ -87,15 +102,19 @@ export function DevelopmentAnalysis({ active = true }: { active?: boolean }) {
           ...createFallbackTerminalCapabilities(),
           readDevelopment: evidence,
         },
-        customTools: agentToolDefinitionsFor('development'),
+        customTools,
         systemPromptOverride: DEVELOPMENT_ANALYSIS_RULES,
         prompt:
           prompt.trim() ||
-          (snapshot.graph?.atlas
-            ? '面向刚接手此项目的人解释当前板块的职责、主要入口、与上下游的协作及修改影响。用工具核对代表性源码，给出文件和行号，区分事实、图谱描述与推断。'
-            : snapshot.runId
-              ? '按已记录指标找出最慢环节、数据库与计算的区别，并说明证据边界。'
-              : '解释当前代码结构、调用方向和可能影响的模块，给出源码证据。'),
+          (snapshot.section === 'swarm'
+            ? snapshot.swarm?.selectedPid
+              ? `调用 process_swarm_inspect 解释进程 ${snapshot.swarm.selectedName ?? ''} (PID ${snapshot.swarm.selectedPid}) 的身份、内存与 CPU 占用、本地 IPC 与外连含义，以及安全性建议。`
+              : '调用 process_swarm_snapshot 解释当前进程星图的资源热点、主要进程家族和本地 IPC 通信链路。'
+            : snapshot.graph?.atlas
+              ? '面向刚接手此项目的人解释当前板块的职责、主要入口、与上下游的协作及修改影响。用工具核对代表性源码，给出文件和行号，区分事实、图谱描述与推断。'
+              : snapshot.runId
+                ? '按已记录指标找出最慢环节、数据库与计算的区别，并说明证据边界。'
+                : '解释当前代码结构、调用方向和可能影响的模块，给出源码证据。'),
         contextMessages: [
           {
             role: 'system',
@@ -173,9 +192,11 @@ export function DevelopmentAnalysis({ active = true }: { active?: boolean }) {
         value={prompt}
         onChange={(event) => setPrompt(event.target.value)}
         placeholder={
-          visible?.graph?.atlas
-            ? '例如，修改这个板块时，先读哪些文件？会影响哪些调用方？'
-            : '例如，这次运行主要慢在数据库还是计算？'
+          visible?.section === 'swarm'
+            ? '例如，解释这个进程在做什么？它的本地端口和外连是否安全？'
+            : visible?.graph?.atlas
+              ? '例如，修改这个板块时，先读哪些文件？会影响哪些调用方？'
+              : '例如，这次运行主要慢在数据库还是计算？'
         }
       />
       <div className="dev-toolbar">

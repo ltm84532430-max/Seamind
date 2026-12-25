@@ -36,6 +36,7 @@ import {
   extractInteractiveCellAtLine,
   extractInteractiveCellsUpToLine,
   tokenizeMinimapLine,
+  type MinimapToken,
   type MinimapTokenKind,
 } from './ide-model';
 import type {
@@ -147,7 +148,7 @@ export interface IdeCodeEditorProps {
   showMinimap?: boolean;
   jumpRequest?: IdeJumpRequest | null;
   onChange: (nextValue: string) => void;
-  onSave?: () => void;
+  onSave?: (latestValue: string) => void;
   onFormat?: () => void;
   onCursorChange?: (line: number, column: number) => void;
   onFocus?: () => void;
@@ -262,18 +263,16 @@ function buildIdeEditorTheme(theme: Theme): Extension {
   );
 }
 
-interface MinimapMetrics {
-  scrollTop: number;
-  scrollHeight: number;
-  clientHeight: number;
-}
-
 interface HoverPopupState {
   x: number;
   y: number;
   diags: IdeDiagnostic[];
   docText: string;
 }
+
+const MINIMAP_LINE_PITCH = 2.6;
+const MINIMAP_PAD_TOP = 6;
+const MINIMAP_MAX_LINES = 6000;
 
 export const IdeCodeEditor = memo(function IdeCodeEditor({
   fileKey,
@@ -299,8 +298,31 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   const viewRef = useRef<EditorView | null>(null);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapWrapRef = useRef<HTMLDivElement | null>(null);
+  const minimapSliderRef = useRef<HTMLDivElement | null>(null);
   const minimapDraggingRef = useRef(false);
+  const canvasDimsRef = useRef<{ w: number; h: number; dpr: number }>({
+    w: 0,
+    h: 0,
+    dpr: 0,
+  });
+
+  // Zero-React-re-render hot refs for scroll, cursor, minimap tokens & RAF scheduling
+  const scrollMetricsRef = useRef({
+    scrollTop: 0,
+    scrollHeight: 1,
+    clientHeight: 1,
+  });
+  const cursorLineRef = useRef(1);
+  const tokenizedLinesRef = useRef<MinimapToken[][]>([]);
+  const totalLinesRef = useRef(1);
+  const minimapRafRef = useRef<number | null>(null);
+  const tokenizeTimerRef = useRef<number | null>(null);
+  const changeEmitTimerRef = useRef<number | null>(null);
+  const cursorEmitTimerRef = useRef<number | null>(null);
+  const pendingDocValueRef = useRef<string | null>(null);
+  const lastEmittedValueRef = useRef(value);
   const hoverTimerRef = useRef<number | null>(null);
+  const hoverSeqRef = useRef(0);
 
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -327,16 +349,15 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   lspEnabledRef.current = lspEnabled;
   const diagnosticsRef = useRef(diagnostics);
   diagnosticsRef.current = diagnostics;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const showMinimapRef = useRef(showMinimap);
+  showMinimapRef.current = showMinimap;
   const isPythonRef = useRef(language === 'python');
   isPythonRef.current = language === 'python';
 
-  const [cursorLine, setCursorLine] = useState(1);
+  const [cursorLineForCells, setCursorLineForCells] = useState(1);
   const [hoverPopup, setHoverPopup] = useState<HoverPopupState | null>(null);
-  const [scrollMetrics, setScrollMetrics] = useState<MinimapMetrics>({
-    scrollTop: 0,
-    scrollHeight: 1,
-    clientHeight: 1,
-  });
 
   const highlightStyle = useMemo(() => buildIdeHighlightStyle(), []);
 
@@ -344,10 +365,230 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     () => (language === 'python' ? detectInteractiveCells(value) : []),
     [language, value],
   );
+  const hasInteractiveCellsRef = useRef(interactiveCells.length > 0);
+  hasInteractiveCellsRef.current = interactiveCells.length > 0;
+
+  const computeMinimapGeometry = useCallback(() => {
+    const sm = scrollMetricsRef.current;
+    const totalLines = Math.max(1, totalLinesRef.current);
+    const totalContentH = totalLines * MINIMAP_LINE_PITCH;
+    const viewH = Math.max(120, sm.clientHeight);
+    const usableH = Math.max(60, viewH - MINIMAP_PAD_TOP * 2);
+    const maxEditorScroll = Math.max(0, sm.scrollHeight - sm.clientHeight);
+    const scrollRatio =
+      maxEditorScroll > 0 ? sm.scrollTop / maxEditorScroll : 0;
+    const maxMinimapScroll = Math.max(0, totalContentH - usableH);
+    const minimapScrollY = scrollRatio * maxMinimapScroll;
+    const visibleLineRatio =
+      sm.scrollHeight > 0 ? Math.min(1, sm.clientHeight / sm.scrollHeight) : 1;
+    const sliderHeight = Math.max(
+      18,
+      Math.min(usableH, totalContentH * visibleLineRatio),
+    );
+    const sliderTop =
+      MINIMAP_PAD_TOP +
+      scrollRatio *
+        Math.max(0, Math.min(totalContentH, usableH) - sliderHeight);
+
+    return {
+      totalLines,
+      totalContentH,
+      usableH,
+      minimapScrollY,
+      sliderTop,
+      sliderHeight,
+    };
+  }, []);
+
+  const drawMinimapNow = useCallback(() => {
+    if (!showMinimapRef.current) return;
+    const canvas = minimapCanvasRef.current;
+    const wrap = minimapWrapRef.current;
+    if (!canvas || !wrap) return;
+
+    const geom = computeMinimapGeometry();
+    const slider = minimapSliderRef.current;
+    if (slider) {
+      slider.style.transform = `translate3d(0, ${geom.sliderTop}px, 0)`;
+      slider.style.height = `${geom.sliderHeight}px`;
+    }
+
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const width = wrap.clientWidth || 104;
+    const height = wrap.clientHeight || 400;
+    if (width <= 0 || height <= 0) return;
+
+    // Only reallocate GPU canvas buffer when dimensions actually change!
+    const dims = canvasDimsRef.current;
+    if (dims.w !== width || dims.h !== height || dims.dpr !== dpr) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      canvasDimsRef.current = { w: width, h: height, dpr };
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const isDark = themeRef.current !== 'light';
+    const palette: Record<MinimapTokenKind, string> = isDark
+      ? {
+          keyword: 'rgba(192, 132, 252, 0.88)',
+          string: 'rgba(251, 146, 60, 0.82)',
+          comment: 'rgba(100, 145, 115, 0.62)',
+          number: 'rgba(163, 230, 53, 0.82)',
+          type: 'rgba(56, 189, 248, 0.86)',
+          function: 'rgba(250, 204, 21, 0.86)',
+          ident: 'rgba(196, 214, 238, 0.68)',
+          punct: 'rgba(148, 163, 184, 0.45)',
+        }
+      : {
+          keyword: 'rgba(124, 58, 237, 0.82)',
+          string: 'rgba(15, 118, 110, 0.78)',
+          comment: 'rgba(100, 116, 139, 0.48)',
+          number: 'rgba(180, 83, 9, 0.78)',
+          type: 'rgba(2, 132, 199, 0.82)',
+          function: 'rgba(37, 99, 235, 0.8)',
+          ident: 'rgba(30, 41, 59, 0.56)',
+          punct: 'rgba(100, 116, 139, 0.42)',
+        };
+
+    const { minimapScrollY, totalLines } = geom;
+    const tokensByLine = tokenizedLinesRef.current;
+    const codeAreaLeft = 6;
+    const rulerWidth = 10;
+    const maxCodeX = width - rulerWidth - 3;
+    const charW = 0.86;
+    const glyphH = 1.55;
+
+    const firstVisibleLine = Math.max(
+      0,
+      Math.floor((minimapScrollY - MINIMAP_PAD_TOP) / MINIMAP_LINE_PITCH),
+    );
+    const lastVisibleLine = Math.min(
+      tokensByLine.length - 1,
+      Math.ceil((minimapScrollY + height) / MINIMAP_LINE_PITCH),
+    );
+
+    const curLine = cursorLineRef.current;
+    const curY =
+      MINIMAP_PAD_TOP + (curLine - 1) * MINIMAP_LINE_PITCH - minimapScrollY;
+    if (curY >= 0 && curY <= height) {
+      ctx.fillStyle = isDark
+        ? 'rgba(148, 163, 184, 0.14)'
+        : 'rgba(15, 118, 110, 0.08)';
+      ctx.fillRect(0, curY - 0.5, width - rulerWidth, MINIMAP_LINE_PITCH + 1);
+    }
+
+    for (let i = firstVisibleLine; i <= lastVisibleLine; i += 1) {
+      const tokens = tokensByLine[i];
+      if (!tokens || tokens.length === 0) continue;
+      const y = MINIMAP_PAD_TOP + i * MINIMAP_LINE_PITCH - minimapScrollY;
+      if (y < -MINIMAP_LINE_PITCH || y > height) continue;
+
+      for (const tok of tokens) {
+        const x = codeAreaLeft + tok.start * charW;
+        if (x >= maxCodeX) break;
+        const w = Math.min(maxCodeX - x, Math.max(1.1, tok.length * charW));
+        ctx.fillStyle = palette[tok.kind];
+        ctx.fillRect(x, y, w, glyphH);
+      }
+    }
+
+    // Far-right VS Code Overview Ruler track (cursor + diagnostics)
+    const rulerX = width - rulerWidth + 1;
+    ctx.fillStyle = isDark
+      ? 'rgba(255, 255, 255, 0.04)'
+      : 'rgba(15, 23, 42, 0.03)';
+    ctx.fillRect(rulerX - 1, 0, 1, height);
+
+    const rulerCursorY =
+      MINIMAP_PAD_TOP +
+      ((curLine - 1) / totalLines) * Math.max(1, height - MINIMAP_PAD_TOP * 2);
+    ctx.fillStyle = isDark
+      ? 'rgba(226, 232, 240, 0.72)'
+      : 'rgba(15, 118, 110, 0.65)';
+    ctx.fillRect(rulerX, Math.max(2, rulerCursorY - 1), rulerWidth - 3, 2);
+
+    for (const d of diagnosticsRef.current) {
+      const dy =
+        MINIMAP_PAD_TOP +
+        ((d.line - 1) / totalLines) * Math.max(1, height - MINIMAP_PAD_TOP * 2);
+      ctx.fillStyle =
+        d.severity === 'error'
+          ? 'rgba(239, 68, 68, 0.92)'
+          : 'rgba(245, 158, 11, 0.88)';
+      ctx.fillRect(rulerX, Math.max(2, dy - 1), rulerWidth - 3, 2.5);
+    }
+  }, [computeMinimapGeometry]);
+
+  const scheduleMinimapDraw = useCallback(() => {
+    if (!showMinimapRef.current) return;
+    if (minimapRafRef.current !== null) return;
+    minimapRafRef.current = window.requestAnimationFrame(() => {
+      minimapRafRef.current = null;
+      drawMinimapNow();
+    });
+  }, [drawMinimapNow]);
+
+  const refreshMinimapTokens = useCallback(
+    (docText: string) => {
+      if (!showMinimapRef.current) return;
+      const split = docText.split('\n');
+      totalLinesRef.current = Math.max(1, split.length);
+      const cap = Math.min(split.length, MINIMAP_MAX_LINES);
+      const next: MinimapToken[][] = new Array(cap);
+      for (let i = 0; i < cap; i += 1) {
+        next[i] = tokenizeMinimapLine(split[i], 112);
+      }
+      tokenizedLinesRef.current = next;
+      scheduleMinimapDraw();
+    },
+    [scheduleMinimapDraw],
+  );
+
+  const scheduleMinimapTokenize = useCallback(
+    (docText: string, immediate = false) => {
+      if (tokenizeTimerRef.current !== null) {
+        window.clearTimeout(tokenizeTimerRef.current);
+        tokenizeTimerRef.current = null;
+      }
+      if (immediate) {
+        refreshMinimapTokens(docText);
+        return;
+      }
+      tokenizeTimerRef.current = window.setTimeout(() => {
+        tokenizeTimerRef.current = null;
+        refreshMinimapTokens(docText);
+      }, 180);
+    },
+    [refreshMinimapTokens],
+  );
+
+  const flushPendingChange = useCallback(() => {
+    if (changeEmitTimerRef.current !== null) {
+      window.clearTimeout(changeEmitTimerRef.current);
+      changeEmitTimerRef.current = null;
+    }
+    if (pendingDocValueRef.current !== null) {
+      const nextVal = pendingDocValueRef.current;
+      pendingDocValueRef.current = null;
+      lastEmittedValueRef.current = nextVal;
+      onChangeRef.current(nextVal);
+    }
+  }, []);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+
+    lastEmittedValueRef.current = value;
+    pendingDocValueRef.current = null;
+    cursorLineRef.current = 1;
+    canvasDimsRef.current = { w: 0, h: 0, dpr: 0 };
 
     const triggerGotoDefAtPos = (view: EditorView, pos: number) => {
       const root = projectRootRef.current;
@@ -412,7 +653,21 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
           tr.annotation(externalSyncAnnotation),
         );
         if (!isExternal) {
-          onChangeRef.current(update.state.doc.toString());
+          const docText = update.state.doc.toString();
+          pendingDocValueRef.current = docText;
+          scheduleMinimapTokenize(docText, false);
+          if (changeEmitTimerRef.current !== null) {
+            window.clearTimeout(changeEmitTimerRef.current);
+          }
+          changeEmitTimerRef.current = window.setTimeout(() => {
+            changeEmitTimerRef.current = null;
+            if (pendingDocValueRef.current !== null) {
+              const nextVal = pendingDocValueRef.current;
+              pendingDocValueRef.current = null;
+              lastEmittedValueRef.current = nextVal;
+              onChangeRef.current(nextVal);
+            }
+          }, 140);
         }
       }
       if (update.selectionSet || update.docChanged) {
@@ -420,8 +675,19 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
         const lineObj = update.state.doc.lineAt(pos);
         const lineNum = lineObj.number;
         const colNum = pos - lineObj.from + 1;
-        setCursorLine(lineNum);
-        onCursorChangeRef.current?.(lineNum, colNum);
+        cursorLineRef.current = lineNum;
+        scheduleMinimapDraw();
+
+        if (hasInteractiveCellsRef.current) {
+          setCursorLineForCells(lineNum);
+        }
+        if (cursorEmitTimerRef.current !== null) {
+          window.clearTimeout(cursorEmitTimerRef.current);
+        }
+        cursorEmitTimerRef.current = window.setTimeout(() => {
+          cursorEmitTimerRef.current = null;
+          onCursorChangeRef.current?.(lineNum, colNum);
+        }, 70);
       }
       if (update.focusChanged && update.view.hasFocus) {
         onFocusRef.current?.();
@@ -435,11 +701,22 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
           event.key.toLowerCase() === 's'
         ) {
           event.preventDefault();
-          onSaveRef.current?.();
+          const latest = view.state.doc.toString();
+          pendingDocValueRef.current = null;
+          if (changeEmitTimerRef.current !== null) {
+            window.clearTimeout(changeEmitTimerRef.current);
+            changeEmitTimerRef.current = null;
+          }
+          if (latest !== lastEmittedValueRef.current) {
+            lastEmittedValueRef.current = latest;
+            onChangeRef.current(latest);
+          }
+          onSaveRef.current?.(latest);
           return true;
         }
         if (event.shiftKey && event.altKey && event.key.toLowerCase() === 'f') {
           event.preventDefault();
+          flushPendingChange();
           onFormatRef.current?.();
           return true;
         }
@@ -506,12 +783,19 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
           }
           const lineObj = view.state.doc.lineAt(pos);
           const col = pos - lineObj.from + 1;
+          const ch = view.state.sliceDoc(
+            pos,
+            Math.min(view.state.doc.length, pos + 1),
+          );
           const diags = diagnosticsRef.current.filter(
             (d) => d.line === lineObj.number,
           );
           const root = projectRootRef.current;
           const rel = relativePathRef.current;
-          if (root && rel && lspEnabledRef.current) {
+          const isWordChar = /[\w$]/.test(ch);
+
+          if (root && rel && lspEnabledRef.current && isWordChar) {
+            const seq = ++hoverSeqRef.current;
             void ideApi
               .lspHover({
                 root,
@@ -521,6 +805,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
                 character: col,
               })
               .then((res) => {
+                if (seq !== hoverSeqRef.current) return;
                 const docText = res?.contents ?? '';
                 if (diags.length === 0 && !docText) {
                   setHoverPopup(null);
@@ -529,6 +814,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
                 setHoverPopup({ x: cx, y: cy, diags, docText });
               })
               .catch(() => {
+                if (seq !== hoverSeqRef.current) return;
                 if (diags.length > 0) {
                   setHoverPopup({ x: cx, y: cy, diags, docText: '' });
                 } else {
@@ -540,10 +826,11 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
           } else {
             setHoverPopup(null);
           }
-        }, 380);
+        }, 520);
         return false;
       },
       mouseleave: () => {
+        hoverSeqRef.current += 1;
         if (hoverTimerRef.current !== null) {
           window.clearTimeout(hoverTimerRef.current);
           hoverTimerRef.current = null;
@@ -574,25 +861,44 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     viewRef.current = view;
 
     const scroller = view.scrollDOM;
-    const syncScroll = () => {
-      setScrollMetrics({
+    const syncScrollRefAndPaint = () => {
+      scrollMetricsRef.current = {
         scrollTop: scroller.scrollTop,
         scrollHeight: Math.max(1, scroller.scrollHeight),
         clientHeight: Math.max(1, scroller.clientHeight),
-      });
+      };
+      scheduleMinimapDraw();
     };
-    syncScroll();
-    scroller.addEventListener('scroll', syncScroll, { passive: true });
-    const ro = new ResizeObserver(syncScroll);
+    syncScrollRefAndPaint();
+    scheduleMinimapTokenize(value, true);
+
+    scroller.addEventListener('scroll', syncScrollRefAndPaint, {
+      passive: true,
+    });
+    const ro = new ResizeObserver(syncScrollRefAndPaint);
     ro.observe(scroller);
 
     return () => {
+      flushPendingChange();
+      hoverSeqRef.current += 1;
       if (hoverTimerRef.current !== null) {
         window.clearTimeout(hoverTimerRef.current);
         hoverTimerRef.current = null;
       }
+      if (tokenizeTimerRef.current !== null) {
+        window.clearTimeout(tokenizeTimerRef.current);
+        tokenizeTimerRef.current = null;
+      }
+      if (cursorEmitTimerRef.current !== null) {
+        window.clearTimeout(cursorEmitTimerRef.current);
+        cursorEmitTimerRef.current = null;
+      }
+      if (minimapRafRef.current !== null) {
+        window.cancelAnimationFrame(minimapRafRef.current);
+        minimapRafRef.current = null;
+      }
       ro.disconnect();
-      scroller.removeEventListener('scroll', syncScroll);
+      scroller.removeEventListener('scroll', syncScrollRefAndPaint);
       view.destroy();
       viewRef.current = null;
     };
@@ -601,19 +907,23 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    if (value === lastEmittedValueRef.current) return;
     const cur = view.state.doc.toString();
     if (cur === value) return;
+    lastEmittedValueRef.current = value;
     view.dispatch({
       changes: { from: 0, to: cur.length, insert: value },
       annotations: externalSyncAnnotation.of(true),
     });
-  }, [value]);
+    scheduleMinimapTokenize(value, true);
+  }, [scheduleMinimapTokenize, value]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({ effects: setDiagnosticsEffect.of(diagnostics) });
-  }, [diagnostics]);
+    scheduleMinimapDraw();
+  }, [diagnostics, scheduleMinimapDraw]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -631,7 +941,15 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     view.dispatch({
       effects: themeCompartment.reconfigure(buildIdeEditorTheme(theme)),
     });
-  }, [theme]);
+    scheduleMinimapDraw();
+  }, [scheduleMinimapDraw, theme]);
+
+  useEffect(() => {
+    if (showMinimap) {
+      const view = viewRef.current;
+      scheduleMinimapTokenize(view ? view.state.doc.toString() : value, true);
+    }
+  }, [scheduleMinimapTokenize, showMinimap]);
 
   useEffect(() => {
     if (!jumpRequest) return;
@@ -652,185 +970,6 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     view.focus();
   }, [jumpRequest]);
 
-  // Render VS Code-style syntax-colored micro-token Canvas 2D Minimap
-  const lines = useMemo(() => value.split('\n'), [value]);
-  const tokenizedLines = useMemo(
-    () => lines.map((line) => tokenizeMinimapLine(line, 112)),
-    [lines],
-  );
-
-  // Constant crisp VS Code minimap geometry (proportional scroll when file > viewport)
-  const minimapLayout = useMemo(() => {
-    const linePitch = 2.6;
-    const padTop = 6;
-    const totalLines = Math.max(1, lines.length);
-    const totalContentH = totalLines * linePitch;
-    const viewH = Math.max(120, scrollMetrics.clientHeight);
-    const usableH = Math.max(60, viewH - padTop * 2);
-    const maxEditorScroll = Math.max(
-      0,
-      scrollMetrics.scrollHeight - scrollMetrics.clientHeight,
-    );
-    const scrollRatio =
-      maxEditorScroll > 0 ? scrollMetrics.scrollTop / maxEditorScroll : 0;
-    const maxMinimapScroll = Math.max(0, totalContentH - usableH);
-    const minimapScrollY = scrollRatio * maxMinimapScroll;
-
-    const visibleLineRatio =
-      scrollMetrics.scrollHeight > 0
-        ? Math.min(1, scrollMetrics.clientHeight / scrollMetrics.scrollHeight)
-        : 1;
-    const sliderHeight = Math.max(
-      18,
-      Math.min(usableH, totalContentH * visibleLineRatio),
-    );
-    const sliderTop =
-      padTop +
-      scrollRatio *
-        Math.max(0, Math.min(totalContentH, usableH) - sliderHeight);
-
-    return {
-      linePitch,
-      padTop,
-      totalLines,
-      totalContentH,
-      viewH,
-      usableH,
-      minimapScrollY,
-      sliderTop,
-      sliderHeight,
-    };
-  }, [
-    lines.length,
-    scrollMetrics.clientHeight,
-    scrollMetrics.scrollHeight,
-    scrollMetrics.scrollTop,
-  ]);
-
-  useEffect(() => {
-    if (!showMinimap) return;
-    const canvas = minimapCanvasRef.current;
-    const wrap = minimapWrapRef.current;
-    if (!canvas || !wrap) return;
-
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const width = wrap.clientWidth || 104;
-    const height = wrap.clientHeight || 400;
-    if (width <= 0 || height <= 0) return;
-
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, width, height);
-
-    const isDark = theme !== 'light';
-    const palette: Record<MinimapTokenKind, string> = isDark
-      ? {
-          keyword: 'rgba(192, 132, 252, 0.88)',
-          string: 'rgba(251, 146, 60, 0.82)',
-          comment: 'rgba(100, 145, 115, 0.62)',
-          number: 'rgba(163, 230, 53, 0.82)',
-          type: 'rgba(56, 189, 248, 0.86)',
-          function: 'rgba(250, 204, 21, 0.86)',
-          ident: 'rgba(196, 214, 238, 0.68)',
-          punct: 'rgba(148, 163, 184, 0.45)',
-        }
-      : {
-          keyword: 'rgba(124, 58, 237, 0.82)',
-          string: 'rgba(15, 118, 110, 0.78)',
-          comment: 'rgba(100, 116, 139, 0.48)',
-          number: 'rgba(180, 83, 9, 0.78)',
-          type: 'rgba(2, 132, 199, 0.82)',
-          function: 'rgba(37, 99, 235, 0.8)',
-          ident: 'rgba(30, 41, 59, 0.56)',
-          punct: 'rgba(100, 116, 139, 0.42)',
-        };
-
-    const { linePitch, padTop, minimapScrollY, totalLines } = minimapLayout;
-    const codeAreaLeft = 6;
-    const rulerWidth = 10;
-    const maxCodeX = width - rulerWidth - 3;
-    const charW = 0.86;
-    const glyphH = 1.55;
-
-    const firstVisibleLine = Math.max(
-      0,
-      Math.floor((minimapScrollY - padTop) / linePitch),
-    );
-    const lastVisibleLine = Math.min(
-      totalLines - 1,
-      Math.ceil((minimapScrollY + height) / linePitch),
-    );
-
-    const curY = padTop + (cursorLine - 1) * linePitch - minimapScrollY;
-    if (curY >= 0 && curY <= height) {
-      ctx.fillStyle = isDark
-        ? 'rgba(148, 163, 184, 0.14)'
-        : 'rgba(15, 118, 110, 0.08)';
-      ctx.fillRect(0, curY - 0.5, width - rulerWidth, linePitch + 1);
-    }
-
-    for (let i = firstVisibleLine; i <= lastVisibleLine; i += 1) {
-      const tokens = tokenizedLines[i];
-      if (!tokens || tokens.length === 0) continue;
-      const y = padTop + i * linePitch - minimapScrollY;
-      if (y < -linePitch || y > height) continue;
-
-      for (const tok of tokens) {
-        const x = codeAreaLeft + tok.start * charW;
-        if (x >= maxCodeX) break;
-        const w = Math.min(maxCodeX - x, Math.max(1.1, tok.length * charW));
-        ctx.fillStyle = palette[tok.kind];
-        ctx.fillRect(x, y, w, glyphH);
-        if (w > 4.2) {
-          ctx.fillStyle = isDark
-            ? 'rgba(255, 255, 255, 0.12)'
-            : 'rgba(255, 255, 255, 0.25)';
-          for (let gx = x + 1.8; gx < x + w - 1; gx += 3.2) {
-            ctx.fillRect(gx, y, 0.65, glyphH);
-          }
-        }
-      }
-    }
-
-    // Far-right VS Code Overview Ruler track (cursor indicator + diagnostics)
-    const rulerX = width - rulerWidth + 1;
-    ctx.fillStyle = isDark
-      ? 'rgba(255, 255, 255, 0.04)'
-      : 'rgba(15, 23, 42, 0.03)';
-    ctx.fillRect(rulerX - 1, 0, 1, height);
-
-    const rulerCursorY =
-      padTop +
-      ((cursorLine - 1) / totalLines) * Math.max(1, height - padTop * 2);
-    ctx.fillStyle = isDark
-      ? 'rgba(226, 232, 240, 0.72)'
-      : 'rgba(15, 118, 110, 0.65)';
-    ctx.fillRect(rulerX, Math.max(2, rulerCursorY - 1), rulerWidth - 3, 2);
-
-    for (const d of diagnostics) {
-      const dy =
-        padTop + ((d.line - 1) / totalLines) * Math.max(1, height - padTop * 2);
-      ctx.fillStyle =
-        d.severity === 'error'
-          ? 'rgba(239, 68, 68, 0.92)'
-          : 'rgba(245, 158, 11, 0.88)';
-      ctx.fillRect(rulerX, Math.max(2, dy - 1), rulerWidth - 3, 2.5);
-    }
-  }, [
-    cursorLine,
-    diagnostics,
-    minimapLayout,
-    showMinimap,
-    theme,
-    tokenizedLines,
-  ]);
-
   const scrollEditorFromMinimap = useCallback(
     (clientY: number) => {
       const view = viewRef.current;
@@ -838,14 +977,14 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
       if (!view || !wrap) return;
       const rect = wrap.getBoundingClientRect();
       const localY = clientY - rect.top;
-      const { padTop, usableH, totalContentH, sliderHeight } = minimapLayout;
+      const { usableH, totalContentH, sliderHeight } = computeMinimapGeometry();
       const trackSpan = Math.max(
         1,
         Math.min(totalContentH, usableH) - sliderHeight,
       );
       const ratio = Math.max(
         0,
-        Math.min(1, (localY - padTop - sliderHeight / 2) / trackSpan),
+        Math.min(1, (localY - MINIMAP_PAD_TOP - sliderHeight / 2) / trackSpan),
       );
       const scroller = view.scrollDOM;
       const maxScroll = Math.max(
@@ -854,7 +993,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
       );
       scroller.scrollTop = ratio * maxScroll;
     },
-    [minimapLayout],
+    [computeMinimapGeometry],
   );
 
   const handleMinimapPointerDown = useCallback(
@@ -897,7 +1036,8 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
           <div className="ide-codelens-chips">
             {interactiveCells.map((cell) => {
               const isHere =
-                cursorLine >= cell.startLine && cursorLine <= cell.endLine;
+                cursorLineForCells >= cell.startLine &&
+                cursorLineForCells <= cell.endLine;
               return (
                 <div
                   key={cell.index}
@@ -908,8 +1048,10 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
                     className="ide-codelens-btn is-run"
                     title={`运行第 ${cell.index} 块：${cell.title} (L${cell.startLine}–${cell.endLine})`}
                     onClick={() => {
+                      const docText =
+                        viewRef.current?.state.doc.toString() ?? value;
                       const extracted = extractInteractiveCellAtLine(
-                        value,
+                        docText,
                         cell.startLine,
                       );
                       onRunInteractiveCode(extracted.title, extracted.code);
@@ -922,8 +1064,10 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
                     className="ide-codelens-btn"
                     title="运行至本块（包含上方所有前置代码）"
                     onClick={() => {
+                      const docText =
+                        viewRef.current?.state.doc.toString() ?? value;
                       const upTo = extractInteractiveCellsUpToLine(
-                        value,
+                        docText,
                         cell.startLine,
                       );
                       onRunInteractiveCode(upTo.title, upTo.code);
@@ -952,13 +1096,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
             onPointerCancel={handleMinimapPointerUp}
           >
             <canvas ref={minimapCanvasRef} className="ide-minimap-canvas" />
-            <div
-              className="ide-minimap-slider"
-              style={{
-                top: `${minimapLayout.sliderTop}px`,
-                height: `${minimapLayout.sliderHeight}px`,
-              }}
-            />
+            <div ref={minimapSliderRef} className="ide-minimap-slider" />
           </div>
         )}
       </div>

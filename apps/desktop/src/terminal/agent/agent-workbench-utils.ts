@@ -25,11 +25,13 @@ import type {
 const CLI_MODELS_STORAGE_KEY = 'seamind:terminal-cli-models:v1';
 
 const TIER_SORT_WEIGHT: Record<string, number> = {
+  default: 5,
   low: 10,
   lite: 15,
   medium: 20,
   high: 30,
   xhigh: 40,
+  max: 48,
   argon: 12,
   carbon: 22,
   neon: 32,
@@ -223,6 +225,17 @@ export function applyCliStreamEventToTurn(
   }
 
   const text = payload.text ?? '';
+  if (payload.kind === 'delta') {
+    if (!text) return turn;
+    const prevBuf = turn.streamBuffer ?? '';
+    const nextBuf = `${prevBuf}${text}`;
+    return {
+      ...turn,
+      streamBuffer: nextBuf,
+      reply: nextBuf,
+    };
+  }
+
   if (payload.kind === 'text') {
     const trimmed = text.trim();
     if (!trimmed) return turn;

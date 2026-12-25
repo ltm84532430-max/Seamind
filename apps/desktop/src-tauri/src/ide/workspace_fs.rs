@@ -91,213 +91,250 @@ fn is_low_priority_dir(name: &str) -> bool {
     )
 }
 
-#[tauri::command]
-pub fn ide_list_dir(root: String, relative_dir: Option<String>) -> Result<Vec<IdeDirEntry>, String> {
-    let root_path = canonical_root(&root)?;
-    let target_dir = match relative_dir {
-        Some(rel) if !rel.trim().is_empty() => resolve_existing(&root_path, &rel)?,
-        _ => root_path.clone(),
-    };
-    if !target_dir.is_dir() {
-        return Err("目标路径不是目录。".into());
-    }
+pub(crate) async fn run_blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("后台任务执行中断：{e}"))?
+}
 
-    let mut entries = Vec::new();
-    let rd = fs::read_dir(&target_dir).map_err(|e| format!("读取目录失败：{e}"))?;
-    for item in rd.flatten() {
-        let path = item.path();
-        let name = item.file_name().to_string_lossy().to_string();
-        if name == ".git" {
-            continue;
-        }
-        let meta = match item.metadata() {
-            Ok(m) => m,
-            Err(_) => continue,
+#[tauri::command]
+pub async fn ide_list_dir(
+    root: String,
+    relative_dir: Option<String>,
+) -> Result<Vec<IdeDirEntry>, String> {
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let target_dir = match relative_dir {
+            Some(rel) if !rel.trim().is_empty() => resolve_existing(&root_path, &rel)?,
+            _ => root_path.clone(),
         };
-        let is_dir = meta.is_dir();
-        let size = if is_dir { 0 } else { meta.len() };
-        let is_hidden = name.starts_with('.') || is_low_priority_dir(&name);
-        let relative_path = to_unix_relative(&root_path, &path);
-        entries.push(IdeDirEntry {
-            name,
-            relative_path,
-            is_dir,
-            size,
-            is_hidden,
-        });
-    }
-
-    entries.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    Ok(entries)
-}
-
-#[tauri::command]
-pub fn ide_list_all_files(root: String, limit: Option<usize>) -> Result<IdeFileIndexResult, String> {
-    let root_path = canonical_root(&root)?;
-    let cap = limit.unwrap_or(DEFAULT_FILE_INDEX_LIMIT).clamp(100, 20000);
-    let mut files = Vec::new();
-    let mut truncated = false;
-
-    let walker = WalkBuilder::new(&root_path)
-        .hidden(false)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
-        .filter_entry(|entry| {
-            let name = entry.file_name().to_string_lossy();
-            if entry.depth() > 0 && name == ".git" {
-                return false;
-            }
-            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
-                && matches!(
-                    name.as_ref(),
-                    "node_modules" | "__pycache__" | "target" | ".venv" | "venv" | ".ruff_cache"
-                )
-            {
-                return false;
-            }
-            true
-        })
-        .build();
-
-    for entry in walker.flatten() {
-        if entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            if files.len() >= cap {
-                truncated = true;
-                break;
-            }
-            files.push(to_unix_relative(&root_path, entry.path()));
+        if !target_dir.is_dir() {
+            return Err("目标路径不是目录。".into());
         }
-    }
 
-    files.sort();
-    Ok(IdeFileIndexResult { files, truncated })
-}
+        let mut entries = Vec::new();
+        let rd = fs::read_dir(&target_dir).map_err(|e| format!("读取目录失败：{e}"))?;
+        for item in rd.flatten() {
+            let path = item.path();
+            let name = item.file_name().to_string_lossy().to_string();
+            if name == ".git" {
+                continue;
+            }
+            let meta = match item.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            let is_dir = meta.is_dir();
+            let size = if is_dir { 0 } else { meta.len() };
+            let is_hidden = name.starts_with('.') || is_low_priority_dir(&name);
+            let relative_path = to_unix_relative(&root_path, &path);
+            entries.push(IdeDirEntry {
+                name,
+                relative_path,
+                is_dir,
+                size,
+                is_hidden,
+            });
+        }
 
-#[tauri::command]
-pub fn ide_read_file(root: String, relative_path: String) -> Result<IdeFileContent, String> {
-    let root_path = canonical_root(&root)?;
-    let file_path = resolve_existing(&root_path, &relative_path)?;
-    if !file_path.is_file() {
-        return Err("目标路径不是普通文件。".into());
-    }
-    let meta = fs::metadata(&file_path).map_err(|e| format!("读取文件信息失败：{e}"))?;
-    let size = meta.len();
-    let truncated = size > MAX_IDE_FILE_BYTES;
-
-    let bytes = if truncated {
-        use std::io::Read;
-        let mut f = fs::File::open(&file_path).map_err(|e| format!("打开文件失败：{e}"))?;
-        let mut buf = vec![0u8; MAX_IDE_FILE_BYTES as usize];
-        let n = f.read(&mut buf).map_err(|e| format!("读取文件失败：{e}"))?;
-        buf.truncate(n);
-        buf
-    } else {
-        fs::read(&file_path).map_err(|e| format!("读取文件失败：{e}"))?
-    };
-
-    let sample_len = bytes.len().min(4096);
-    let is_binary = bytes[..sample_len].contains(&0u8);
-    if is_binary {
-        return Ok(IdeFileContent {
-            relative_path: to_unix_relative(&root_path, &file_path),
-            content: String::new(),
-            size,
-            line_count: 0,
-            is_binary: true,
-            truncated,
+        entries.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
-    }
-
-    let content = String::from_utf8_lossy(&bytes).into_owned();
-    let line_count = content.lines().count().max(1);
-
-    Ok(IdeFileContent {
-        relative_path: to_unix_relative(&root_path, &file_path),
-        content,
-        size,
-        line_count,
-        is_binary: false,
-        truncated,
+        Ok(entries)
     })
+    .await
 }
 
 #[tauri::command]
-pub fn ide_write_file(
+pub async fn ide_list_all_files(
+    root: String,
+    limit: Option<usize>,
+) -> Result<IdeFileIndexResult, String> {
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let cap = limit.unwrap_or(DEFAULT_FILE_INDEX_LIMIT).clamp(100, 20000);
+        let mut files = Vec::new();
+        let mut truncated = false;
+
+        let walker = WalkBuilder::new(&root_path)
+            .hidden(false)
+            .git_ignore(true)
+            .git_global(true)
+            .git_exclude(true)
+            .filter_entry(|entry| {
+                let name = entry.file_name().to_string_lossy();
+                if entry.depth() > 0 && name == ".git" {
+                    return false;
+                }
+                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
+                    && matches!(
+                        name.as_ref(),
+                        "node_modules" | "__pycache__" | "target" | ".venv" | "venv" | ".ruff_cache"
+                    )
+                {
+                    return false;
+                }
+                true
+            })
+            .build();
+
+        for entry in walker.flatten() {
+            if entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                if files.len() >= cap {
+                    truncated = true;
+                    break;
+                }
+                files.push(to_unix_relative(&root_path, entry.path()));
+            }
+        }
+
+        files.sort();
+        Ok(IdeFileIndexResult { files, truncated })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn ide_read_file(root: String, relative_path: String) -> Result<IdeFileContent, String> {
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let file_path = resolve_existing(&root_path, &relative_path)?;
+        if !file_path.is_file() {
+            return Err("目标路径不是普通文件。".into());
+        }
+        let meta = fs::metadata(&file_path).map_err(|e| format!("读取文件信息失败：{e}"))?;
+        let size = meta.len();
+        let truncated = size > MAX_IDE_FILE_BYTES;
+
+        let bytes = if truncated {
+            use std::io::Read;
+            let mut f = fs::File::open(&file_path).map_err(|e| format!("打开文件失败：{e}"))?;
+            let mut buf = vec![0u8; MAX_IDE_FILE_BYTES as usize];
+            let n = f.read(&mut buf).map_err(|e| format!("读取文件失败：{e}"))?;
+            buf.truncate(n);
+            buf
+        } else {
+            fs::read(&file_path).map_err(|e| format!("读取文件失败：{e}"))?
+        };
+
+        let sample_len = bytes.len().min(4096);
+        let is_binary = bytes[..sample_len].contains(&0u8);
+        if is_binary {
+            return Ok(IdeFileContent {
+                relative_path: to_unix_relative(&root_path, &file_path),
+                content: String::new(),
+                size,
+                line_count: 0,
+                is_binary: true,
+                truncated,
+            });
+        }
+
+        let content = String::from_utf8_lossy(&bytes).into_owned();
+        let line_count = content.lines().count().max(1);
+
+        Ok(IdeFileContent {
+            relative_path: to_unix_relative(&root_path, &file_path),
+            content,
+            size,
+            line_count,
+            is_binary: false,
+            truncated,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn ide_write_file(
     root: String,
     relative_path: String,
     content: String,
 ) -> Result<u64, String> {
-    let root_path = canonical_root(&root)?;
-    let target = safe_relative_join(&root_path, &relative_path)?;
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败：{e}"))?;
-        let canon_parent =
-            fs::canonicalize(parent).map_err(|e| format!("校验目录失败：{e}"))?;
-        if !canon_parent.starts_with(&root_path) {
-            return Err("路径越界：禁止写入项目目录之外。".into());
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let target = safe_relative_join(&root_path, &relative_path)?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败：{e}"))?;
+            let canon_parent =
+                fs::canonicalize(parent).map_err(|e| format!("校验目录失败：{e}"))?;
+            if !canon_parent.starts_with(&root_path) {
+                return Err("路径越界：禁止写入项目目录之外。".into());
+            }
         }
-    }
-    fs::write(&target, content.as_bytes()).map_err(|e| format!("保存文件失败：{e}"))?;
-    Ok(content.len() as u64)
+        fs::write(&target, content.as_bytes()).map_err(|e| format!("保存文件失败：{e}"))?;
+        Ok(content.len() as u64)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn ide_create_entry(
+pub async fn ide_create_entry(
     root: String,
     relative_path: String,
     is_dir: bool,
 ) -> Result<String, String> {
-    let root_path = canonical_root(&root)?;
-    let target = safe_relative_join(&root_path, &relative_path)?;
-    if target.exists() {
-        return Err("同名文件或目录已存在。".into());
-    }
-    if is_dir {
-        fs::create_dir_all(&target).map_err(|e| format!("新建目录失败：{e}"))?;
-    } else {
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败：{e}"))?;
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let target = safe_relative_join(&root_path, &relative_path)?;
+        if target.exists() {
+            return Err("同名文件或目录已存在。".into());
         }
-        fs::write(&target, b"").map_err(|e| format!("新建文件失败：{e}"))?;
-    }
-    Ok(to_unix_relative(&root_path, &target))
+        if is_dir {
+            fs::create_dir_all(&target).map_err(|e| format!("新建目录失败：{e}"))?;
+        } else {
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败：{e}"))?;
+            }
+            fs::write(&target, b"").map_err(|e| format!("新建文件失败：{e}"))?;
+        }
+        Ok(to_unix_relative(&root_path, &target))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn ide_rename_entry(
+pub async fn ide_rename_entry(
     root: String,
     from_relative: String,
     to_relative: String,
 ) -> Result<String, String> {
-    let root_path = canonical_root(&root)?;
-    let from_path = resolve_existing(&root_path, &from_relative)?;
-    let to_path = safe_relative_join(&root_path, &to_relative)?;
-    if to_path.exists() {
-        return Err("目标名称已存在。".into());
-    }
-    if let Some(parent) = to_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败：{e}"))?;
-    }
-    fs::rename(&from_path, &to_path).map_err(|e| format!("重命名失败：{e}"))?;
-    Ok(to_unix_relative(&root_path, &to_path))
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let from_path = resolve_existing(&root_path, &from_relative)?;
+        let to_path = safe_relative_join(&root_path, &to_relative)?;
+        if to_path.exists() {
+            return Err("目标名称已存在。".into());
+        }
+        if let Some(parent) = to_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败：{e}"))?;
+        }
+        fs::rename(&from_path, &to_path).map_err(|e| format!("重命名失败：{e}"))?;
+        Ok(to_unix_relative(&root_path, &to_path))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn ide_delete_entry(root: String, relative_path: String) -> Result<(), String> {
-    let root_path = canonical_root(&root)?;
-    let target = resolve_existing(&root_path, &relative_path)?;
-    if target == root_path {
-        return Err("不能删除项目根目录。".into());
-    }
-    if target.is_dir() {
-        fs::remove_dir_all(&target).map_err(|e| format!("删除目录失败：{e}"))?;
-    } else {
-        fs::remove_file(&target).map_err(|e| format!("删除文件失败：{e}"))?;
-    }
-    Ok(())
+pub async fn ide_delete_entry(root: String, relative_path: String) -> Result<(), String> {
+    run_blocking(move || {
+        let root_path = canonical_root(&root)?;
+        let target = resolve_existing(&root_path, &relative_path)?;
+        if target == root_path {
+            return Err("不能删除项目根目录。".into());
+        }
+        if target.is_dir() {
+            fs::remove_dir_all(&target).map_err(|e| format!("删除目录失败：{e}"))?;
+        } else {
+            fs::remove_file(&target).map_err(|e| format!("删除文件失败：{e}"))?;
+        }
+        Ok(())
+    })
+    .await
 }

@@ -16,6 +16,11 @@ import type {
   IdeGitStatus,
   IdeGitUndoInfo,
   IdeGitWorktreeItem,
+  IdeGitHubAuthStatus,
+  IdeGitHubLocalRemote,
+  IdeGitHubOverview,
+  IdeGitHubPublishResult,
+  IdeGpuSnapshot,
   IdeHoverResult,
   IdeLspDetection,
   IdeSearchResponse,
@@ -239,4 +244,49 @@ export const ideApi = {
     language: string;
     content: string;
   }) => invoke<string | null>('ide_format_document', args),
+
+  gpuSnapshot: () => invoke<IdeGpuSnapshot>('ide_gpu_snapshot'),
+
+  gpuKillProcess: (pid: number) =>
+    invoke<string>('ide_gpu_kill_process', { pid }),
+
+  githubAuthStatus: () => invoke<IdeGitHubAuthStatus>('ide_github_auth_status'),
+
+  githubSaveToken: (token: string) =>
+    invoke<IdeGitHubAuthStatus>('ide_github_save_token', { token }),
+
+  githubClearToken: () => invoke<IdeGitHubAuthStatus>('ide_github_clear_token'),
+
+  githubOverview: (year?: number | null) =>
+    invoke<IdeGitHubOverview>('ide_github_overview', { year: year ?? null }),
+
+  githubLocalRemote: (root: string) =>
+    invoke<IdeGitHubLocalRemote | null>('ide_github_local_remote', { root }),
+
+  githubCloneRepo: (args: {
+    cloneUrl: string;
+    parentDir: string;
+    folderName?: string | null;
+  }) =>
+    invoke<string>('ide_github_clone_repo', {
+      cloneUrl: args.cloneUrl,
+      parentDir: args.parentDir,
+      folderName: args.folderName ?? null,
+    }),
+
+  githubPublishProject: (args: {
+    root: string;
+    repoName: string;
+    description?: string | null;
+    isPrivate: boolean;
+  }) =>
+    invoke<IdeGitHubPublishResult>('ide_github_publish_project', {
+      root: args.root,
+      repoName: args.repoName,
+      description: args.description ?? null,
+      isPrivate: args.isPrivate,
+    }),
+
+  githubOpenExternal: (url: string) =>
+    invoke<void>('ide_github_open_external', { url }),
 };

@@ -159,6 +159,7 @@ pub fn run() {
         .manage(paper_mineru::MineruState::default())
         .manage(literature::LocalPdfSelections::default())
         .manage(development::NetTraceState::default())
+        .manage(development::ProcessSwarmState::default())
         .manage(ide::IdeLspState::default())
         .manage(ide::IdeGitUndoState::default())
         .manage(focus_activity::FocusActivityState::default())
@@ -258,6 +259,8 @@ pub fn run() {
             development::development_list_files,
             development::development_read_file,
             development::development_create_category,
+            development::dev_process_swarm_snapshot,
+            development::dev_process_swarm_kill,
             development::development_copy_reference,
             development::development_list_runs,
             development::development_import_report,
@@ -338,6 +341,16 @@ pub fn run() {
             ide::ide_lsp_definition,
             ide::ide_lsp_diagnostics,
             ide::ide_format_document,
+            ide::ide_gpu_snapshot,
+            ide::ide_gpu_kill_process,
+            ide::ide_github_auth_status,
+            ide::ide_github_save_token,
+            ide::ide_github_clear_token,
+            ide::ide_github_overview,
+            ide::ide_github_local_remote,
+            ide::ide_github_clone_repo,
+            ide::ide_github_publish_project,
+            ide::ide_github_open_external,
             terminal::terminal_detect_shells,
             terminal::terminal_list_wsl_distros,
             terminal::terminal_terminate_wsl_distro,
@@ -1720,6 +1733,8 @@ async fn agent_completion(
         "literature_list_papers",
         "terminal_read_pane",
         "terminal_send_command",
+        "process_swarm_snapshot",
+        "process_swarm_inspect",
         "study_path_status",
         "study_path_read",
         "study_path_record",

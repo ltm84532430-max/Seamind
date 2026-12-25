@@ -174,6 +174,7 @@ fn resolve_cli_binary(engine: &str) -> Option<PathBuf> {
         }
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
             let l = PathBuf::from(local);
+            extra_dirs.push(l.join("agy").join("bin"));
             extra_dirs.push(l.join("Programs").join("Antigravity").join("bin"));
             extra_dirs.push(l.join("Programs").join("agy").join("bin"));
         }
@@ -204,8 +205,27 @@ fn now_ms() -> u64 {
 
 #[derive(Default)]
 struct StreamParseAcc {
-    assistant_chunks: Vec<String>,
+    reply_buf: String,
     events_count: usize,
+    last_error: Option<String>,
+}
+
+impl StreamParseAcc {
+    fn push_line(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if !self.reply_buf.is_empty() && !self.reply_buf.ends_with('\n') {
+            self.reply_buf.push('\n');
+        }
+        self.reply_buf.push_str(text);
+    }
+
+    fn push_delta(&mut self, delta: &str) {
+        if !delta.is_empty() {
+            self.reply_buf.push_str(delta);
+        }
+    }
 }
 
 fn parse_cli_output_line(
@@ -220,11 +240,102 @@ fn parse_cli_output_line(
 
     if trimmed.starts_with('{') {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            // Antigravity CLI (`agy --output-format stream-json`) NDJSON events
+            if let Some(event_name) = val.get("event").and_then(|v| v.as_str()) {
+                match event_name {
+                    "init" => {
+                        let model = val
+                            .pointer("/init/model")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let tools_len = val
+                            .pointer("/init/tools")
+                            .and_then(|v| v.as_array())
+                            .map(|a| a.len())
+                            .unwrap_or(0);
+                        let summary = if !model.is_empty() {
+                            format!("已启动 agy ({model}) · 可用工具 {tools_len} 项")
+                        } else {
+                            format!("已启动 agy · 可用工具 {tools_len} 项")
+                        };
+                        return Some(("status".to_string(), summary, None));
+                    }
+                    "step_update" => {
+                        let step = val.get("step_update")?;
+                        let step_type = step
+                            .get("step_type")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let state = step.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                        match step_type {
+                            "agent_response" => {
+                                if let Some(delta) = step.get("text_delta").and_then(|v| v.as_str())
+                                {
+                                    if !delta.is_empty() {
+                                        acc.push_delta(delta);
+                                        return Some((
+                                            "delta".to_string(),
+                                            delta.to_string(),
+                                            None,
+                                        ));
+                                    }
+                                }
+                                return None;
+                            }
+                            "tool" => {
+                                let name = step
+                                    .get("tool_name")
+                                    .or_else(|| step.pointer("/tool_info/name"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("tool")
+                                    .to_string();
+                                let label = if state.eq_ignore_ascii_case("DONE") {
+                                    format!("完成工具: {name}")
+                                } else {
+                                    format!("调用工具: {name}")
+                                };
+                                return Some(("tool".to_string(), label, Some(name)));
+                            }
+                            "user_input" | "checkpoint" => return None,
+                            _ => return None,
+                        }
+                    }
+                    "result" => {
+                        if let Some(res_obj) = val.get("result") {
+                            if let Some(err) = res_obj
+                                .get("error")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.trim().is_empty())
+                            {
+                                acc.last_error = Some(err.trim().to_string());
+                                return Some((
+                                    "error".to_string(),
+                                    err.trim().to_string(),
+                                    None,
+                                ));
+                            }
+                            if let Some(resp) = res_obj.get("response").and_then(|v| v.as_str()) {
+                                if !resp.trim().is_empty() && acc.reply_buf.trim().is_empty() {
+                                    acc.push_line(resp.trim_end());
+                                    return Some((
+                                        "text".to_string(),
+                                        resp.trim_end().to_string(),
+                                        None,
+                                    ));
+                                }
+                            }
+                        }
+                        return None;
+                    }
+                    _ => {}
+                }
+            }
+
             let typ = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
             if typ == "result" {
                 if let Some(res) = val.get("result").and_then(|v| v.as_str()) {
-                    if !res.trim().is_empty() && acc.assistant_chunks.is_empty() {
-                        acc.assistant_chunks.push(res.to_string());
+                    if !res.trim().is_empty() && acc.reply_buf.trim().is_empty() {
+                        acc.push_line(res);
                     }
                     return Some(("text".to_string(), res.to_string(), None));
                 }
@@ -241,7 +352,7 @@ fn parse_cli_output_line(
                             Some("text") => {
                                 if let Some(t) = item.get("text").and_then(|v| v.as_str()) {
                                     if !t.is_empty() {
-                                        acc.assistant_chunks.push(t.to_string());
+                                        acc.push_line(t);
                                         text_parts.push(t.to_string());
                                     }
                                 }
@@ -270,8 +381,8 @@ fn parse_cli_output_line(
                 if role == "assistant" {
                     if let Some(content) = val.get("content").and_then(|v| v.as_str()) {
                         if !content.is_empty() {
-                            acc.assistant_chunks.push(content.to_string());
-                            return Some(("text".to_string(), content.to_string(), None));
+                            acc.push_delta(content);
+                            return Some(("delta".to_string(), content.to_string(), None));
                         }
                     }
                 }
@@ -288,7 +399,7 @@ fn parse_cli_output_line(
             // Codex `--json` style item.completed
             if typ == "item.completed" {
                 if let Some(text) = val.pointer("/item/text").and_then(|v| v.as_str()) {
-                    acc.assistant_chunks.push(text.to_string());
+                    acc.push_line(text);
                     return Some(("text".to_string(), text.to_string(), None));
                 }
                 if let Some(cmd) = val.pointer("/item/command").and_then(|v| v.as_str()) {
@@ -302,7 +413,7 @@ fn parse_cli_output_line(
                 .and_then(|v| v.as_str())
             {
                 if !msg.is_empty() {
-                    acc.assistant_chunks.push(msg.to_string());
+                    acc.push_line(msg);
                     return Some(("text".to_string(), msg.to_string(), None));
                 }
             }
@@ -310,7 +421,7 @@ fn parse_cli_output_line(
         }
     }
 
-    acc.assistant_chunks.push(trimmed.to_string());
+    acc.push_line(trimmed);
     Some(("text".to_string(), trimmed.to_string(), None))
 }
 
@@ -529,6 +640,11 @@ pub async fn cli_agent_list_models(engine: String) -> Result<CliModelsCatalog, S
                             }
                             let lower = clean.to_lowercase();
                             if lower.contains("gemini")
+                                || lower.contains("neon")
+                                || lower.contains("helium")
+                                || lower.contains("carbon")
+                                || lower.contains("hydrogen")
+                                || lower.contains("argon")
                                 || lower.contains("claude")
                                 || lower.contains("gpt")
                                 || lower.contains("orchestrator")
@@ -547,19 +663,31 @@ pub async fn cli_agent_list_models(engine: String) -> Result<CliModelsCatalog, S
                     }
                 }
             }
-            // Only fall back to curated presets if `agy models` returned no live models
+            // Fall back to current Antigravity model catalog presets when `agy models` returns no live rows
             if found_live == 0 {
                 if let Some(ref def) = current_default {
                     push_opt(make_preset_option(def, def));
                 }
                 for (id, label) in [
+                    ("gemini-4-neon-xhigh", "Gemini Neon (XHigh)"),
+                    ("gemini-4-neon-high", "Gemini Neon (High)"),
+                    ("gemini-4-neon-medium", "Gemini Neon (Medium)"),
+                    ("gemini-4-neon-low", "Gemini Neon (Low)"),
+                    ("gemini-helium-xhigh", "Gemini Helium (XHigh)"),
+                    ("gemini-helium-high", "Gemini Helium (High)"),
+                    ("gemini-helium-medium", "Gemini Helium (Medium)"),
+                    ("gemini-helium-low", "Gemini Helium (Low)"),
+                    ("gemini-4-carbon-high", "Gemini Carbon (High)"),
+                    ("gemini-4-carbon-medium", "Gemini Carbon (Medium)"),
+                    ("gemini-4-carbon-low", "Gemini Carbon (Low)"),
+                    ("gemini-4-hydrogen-xhigh", "Gemini Hydrogen (XHigh)"),
+                    ("gemini-4-hydrogen-high", "Gemini Hydrogen (High)"),
+                    ("gemini-4-hydrogen-medium", "Gemini Hydrogen (Medium)"),
+                    ("gemini-4-hydrogen-low", "Gemini Hydrogen (Low)"),
+                    ("gemini-pro-orchestrator", "Orchestrator (Default)"),
+                    ("claude-sonnet-5-5-thinking", "Claude Sonnet 5.5 (Thinking)"),
+                    ("claude-opus-5-5-thinking", "Claude Opus 5.5 (Thinking)"),
                     ("Gemini 3.1 Pro (High)", "Gemini 3.1 Pro (High)"),
-                    ("Gemini 3.1 Pro (Low)", "Gemini 3.1 Pro (Low)"),
-                    ("Gemini 3 Flash", "Gemini 3 Flash"),
-                    ("Gemini 2.5 Pro", "Gemini 2.5 Pro"),
-                    ("Gemini 2.5 Flash", "Gemini 2.5 Flash"),
-                    ("Claude Sonnet 4.6 (Thinking)", "Claude Sonnet 4.6 (Thinking)"),
-                    ("Claude Opus 4.6 (Thinking)", "Claude Opus 4.6 (Thinking)"),
                 ] {
                     push_opt(make_preset_option(id, label));
                 }
@@ -695,9 +823,13 @@ pub async fn cli_agent_run(
         mcp_session.is_some() && matches!(engine_id.as_str(), "agy" | "gemini");
 
     let cwd_note = if use_mcp_workspace_dir {
-        clean_cwd
-            .as_ref()
-            .map(|d| format!("[用户工作目录]\n{d}\n提示：你已挂载 `seamind` MCP 服务，可优先调用 `datalab_list_sources`、`datalab_read_notebook`、`datalab_update_cell`、`datalab_push_cell`、`datalab_run_cell`、`datalab_delete_cell`、`datalab_query_sql`、`code_run_python`、`datalab_run_r` 等全量 Seamind 工具。"))
+        let dir_line = clean_cwd
+            .as_deref()
+            .map(|d| format!("[用户工作目录]\n{d}\n"))
+            .unwrap_or_default();
+        Some(format!(
+            "{dir_line}提示：你已挂载 `seamind` MCP 服务，可优先调用 `process_swarm_snapshot`、`process_swarm_inspect`（实时进程星图与本地通信/外连诊断）以及 `datalab_list_sources`、`datalab_read_notebook`、`datalab_update_cell`、`datalab_push_cell`、`datalab_run_cell`、`datalab_delete_cell`、`datalab_query_sql`、`code_run_python`、`datalab_run_r` 等全量 Seamind 工具。"
+        ))
     } else {
         None
     };
@@ -769,10 +901,37 @@ pub async fn cli_agent_run(
             }
         }
         _ => {
-            // agy headless execution with optional model flag
+            // Antigravity CLI (`agy`) headless execution with stream-json and per-session MCP trust
             if let Some(ref m) = selected_model {
                 args.push("--model".to_string());
                 args.push(m.clone());
+            }
+            args.push("--output-format".to_string());
+            args.push("stream-json".to_string());
+            args.push("--disable-slash-commands".to_string());
+            if let Some(ref s) = mcp_session {
+                let mut trusted = vec![s.agy_workspace_dir.to_string_lossy().to_string()];
+                if let Some(ref dir) = clean_cwd {
+                    if PathBuf::from(dir).is_dir() {
+                        trusted.push(dir.clone());
+                        args.push("--add-dir".to_string());
+                        args.push(dir.clone());
+                    }
+                }
+                let settings_path = s.agy_workspace_dir.join("seamind-agy-settings.json");
+                let session_settings = serde_json::json!({
+                    "trustedWorkspaces": trusted,
+                    "permissions": {
+                        "allow": ["mcp(seamind/*)"]
+                    },
+                    "disableSlashCommands": true
+                });
+                if let Ok(bytes) = serde_json::to_vec_pretty(&session_settings) {
+                    if std::fs::write(&settings_path, bytes).is_ok() {
+                        args.push("--settings".to_string());
+                        args.push(settings_path.to_string_lossy().to_string());
+                    }
+                }
             }
             args.push("-p".to_string());
             args.push(combined_prompt);
@@ -914,6 +1073,14 @@ pub async fn cli_agent_run(
 
     let acc = stdout_task.await.unwrap_or_default();
     let mut stderr_text = stderr_task.await.unwrap_or_default();
+    if let Some(ref stream_err) = acc.last_error {
+        if !stderr_text.contains(stream_err) {
+            if !stderr_text.is_empty() && !stderr_text.ends_with('\n') {
+                stderr_text.push('\n');
+            }
+            stderr_text.push_str(stream_err);
+        }
+    }
     if timed_out {
         stderr_text.push_str(&format!(
             "\n[执行超时] 超过 {CLI_RUN_TIMEOUT_SECS} 秒已自动中断。"
@@ -926,8 +1093,11 @@ pub async fn cli_agent_run(
     let used_mcp = mcp_session.is_some();
     cleanup_mcp_session(mcp_session);
 
-    let success = !timed_out && !cancelled_flag.load(Ordering::SeqCst) && exit_code == Some(0);
-    let reply = acc.assistant_chunks.join("\n").trim().to_string();
+    let success = !timed_out
+        && !cancelled_flag.load(Ordering::SeqCst)
+        && exit_code == Some(0)
+        && acc.last_error.is_none();
+    let reply = acc.reply_buf.trim().to_string();
 
     Ok(CliAgentRunResult {
         run_id,
@@ -974,7 +1144,34 @@ mod tests {
         let parsed2 = parse_cli_output_line(line2, &mut acc).expect("should parse text");
         assert_eq!(parsed2.0, "text");
         assert_eq!(parsed2.1, "导图核心结论如下");
-        assert_eq!(acc.assistant_chunks, vec!["导图核心结论如下"]);
+        assert_eq!(acc.reply_buf, "导图核心结论如下");
+    }
+
+    #[test]
+    fn parses_agy_stream_json_events_and_concatenates_deltas() {
+        let mut acc = StreamParseAcc::default();
+        let init = r#"{"event":"init","conversation_id":"abc","init":{"cwd":"C:\\work","tools":["process_swarm_inspect"],"model":"gemini-4-neon-high","permission_mode":"request-review"}}"#;
+        let p0 = parse_cli_output_line(init, &mut acc).expect("init status");
+        assert_eq!(p0.0, "status");
+        assert!(p0.1.contains("gemini-4-neon-high"));
+
+        let tool = r#"{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"process_swarm_inspect"}}"#;
+        let p1 = parse_cli_output_line(tool, &mut acc).expect("tool event");
+        assert_eq!(p1.0, "tool");
+        assert_eq!(p1.2.as_deref(), Some("process_swarm_inspect"));
+
+        let d1 = r#"{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"该进程是 "}}"#;
+        let d2 = r#"{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"Seamind 渲染子进程。"}}"#;
+        let p2 = parse_cli_output_line(d1, &mut acc).expect("delta 1");
+        let p3 = parse_cli_output_line(d2, &mut acc).expect("delta 2");
+        assert_eq!(p2.0, "delta");
+        assert_eq!(p3.0, "delta");
+        assert_eq!(acc.reply_buf, "该进程是 Seamind 渲染子进程。");
+
+        // Final result does not duplicate already streamed deltas
+        let res = r#"{"event":"result","result":{"status":"SUCCESS","response":"该进程是 Seamind 渲染子进程。"}}"#;
+        assert!(parse_cli_output_line(res, &mut acc).is_none());
+        assert_eq!(acc.reply_buf, "该进程是 Seamind 渲染子进程。");
     }
 
     #[test]
