@@ -15,6 +15,7 @@ export type WorkspaceNavIconId =
   | 'exams'
   | 'tasks'
   | 'lab'
+  | 'jupyter'
   | 'math'
   | 'development'
   | 'agent'
@@ -145,12 +146,21 @@ export const WORKSPACE_NAV_ENTRIES: readonly WorkspaceNavEntry[] = [
     keepAlive: true,
   },
   {
-    id: 'lab',
-    matches: ['lab'],
+    id: 'editor',
+    matches: ['editor'],
     label: '编辑器',
     shortLabel: '代码',
     group: 'engineering',
     icon: 'lab',
+    keepAlive: true,
+  },
+  {
+    id: 'lab',
+    matches: ['lab'],
+    label: 'Jupyter',
+    shortLabel: 'Jupyter',
+    group: 'engineering',
+    icon: 'jupyter',
     keepAlive: true,
   },
   {
@@ -201,7 +211,8 @@ export const WORKSPACE_SPLIT_OPTIONS: ReadonlyArray<{
   { value: 'knowledge', label: '知识库·文档' },
   { value: 'mindmap', label: '知识库·导图' },
   { value: 'whiteboard', label: '白板' },
-  { value: 'lab', label: '编辑器' },
+  { value: 'editor', label: '编辑器' },
+  { value: 'lab', label: 'Jupyter' },
   { value: 'math', label: 'Math 工坊' },
   { value: 'development', label: '开发' },
   { value: 'agent', label: 'Agent' },

@@ -15,6 +15,7 @@ export type ActiveWorkspace =
   | 'feed'
   | 'browser'
   | 'whiteboard'
+  | 'editor'
   | 'lab'
   | 'math'
   | 'development'
@@ -204,6 +205,7 @@ export function readActiveWorkspace(): ActiveWorkspace {
       stored === 'feed' ||
       stored === 'browser' ||
       stored === 'whiteboard' ||
+      stored === 'editor' ||
       stored === 'lab' ||
       stored === 'math' ||
       stored === 'development' ||

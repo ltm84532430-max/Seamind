@@ -130,6 +130,16 @@ export function WorkspaceNavIcon({ name, size = 17 }: NavIconProps) {
           <path d="M10.1 4.2 7.9 13.8" />
         </svg>
       );
+    case 'jupyter':
+      return (
+        <svg {...svgBase(size)}>
+          <rect x="3.2" y="2.6" width="11.6" height="12.8" rx="1.8" />
+          <path d="M6.2 2.6v12.8" />
+          <path d="M8.6 6.4h3.6" />
+          <path d="M8.6 9.4h2.6" />
+          <circle cx="11.2" cy="12.4" r="1" fill="currentColor" stroke="none" />
+        </svg>
+      );
     case 'math':
       return (
         <svg {...svgBase(size)}>

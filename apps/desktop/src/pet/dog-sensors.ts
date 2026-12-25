@@ -15,7 +15,8 @@ const DAY_MS = 86_400_000;
 export const WORKSPACE_LABEL_ZH: Record<ActiveWorkspace, string> = {
   knowledge: '知识库',
   mindmap: '思维导图',
-  lab: '代码实验室',
+  editor: '编辑器',
+  lab: 'Jupyter',
   math: 'Math 工坊',
   development: '开发工作台',
   reader: '电子书',

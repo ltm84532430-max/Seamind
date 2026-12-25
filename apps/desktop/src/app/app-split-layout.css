@@ -2,6 +2,7 @@
    Excludes the app shell, media toolbar and redesigned workspaces. */
 .app-shell
   > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
+    .editor-workspace-stage,
     .lab-workspace-stage,
     .math-workspace-stage,
     .task-workspace-stage,
@@ -15,6 +16,7 @@
   ),
 .app-shell
   > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
+    .editor-workspace-stage,
     .lab-workspace-stage,
     .math-workspace-stage,
     .task-workspace-stage,
@@ -29,6 +31,7 @@
   *,
 .app-shell
   > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
+    .editor-workspace-stage,
     .lab-workspace-stage,
     .math-workspace-stage,
     .task-workspace-stage,
@@ -43,6 +46,7 @@
   *::before,
 .app-shell
   > :not(.ebook-workspace-stage):not(.agent-workspace-stage):not(
+    .editor-workspace-stage,
     .lab-workspace-stage,
     .math-workspace-stage,
     .task-workspace-stage,

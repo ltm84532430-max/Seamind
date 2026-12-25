@@ -1115,6 +1115,7 @@ export function useAppController(options?: {
     if (isWorkspaceVisible('whiteboard')) markOpened('whiteboard');
     if (isWorkspaceVisible('reader')) markOpened('reader');
     if (isWorkspaceVisible('knowledge')) markOpened('knowledge');
+    if (isWorkspaceVisible('editor')) markOpened('editor');
     if (isWorkspaceVisible('lab')) markOpened('lab');
     if (isWorkspaceVisible('agent')) markOpened('agent');
     if (isWorkspaceVisible('terminal')) markOpened('terminal');
@@ -2517,7 +2518,7 @@ export function useAppController(options?: {
   useEffect(() => {
     if (standaloneWorkspace) return;
     const isFullToolWs = (ws: ActiveWorkspace | null) =>
-      ws === 'lab' || ws === 'agent' || ws === 'terminal';
+      ws === 'editor' || ws === 'lab' || ws === 'agent' || ws === 'terminal';
     const tools =
       isFullToolWs(activeWorkspace) || isFullToolWs(effectiveSecondaryWorkspace)
         ? agentToolCatalogForWorkspace('terminal')
@@ -7991,7 +7992,7 @@ export function useAppController(options?: {
     onResetReaderSplit: setReaderSplitLayout,
   };
 
-  const shellClassName = `app-shell${slimUtilityBarVisible ? ' is-slim-bar-visible' : ' is-slim-bar-hidden'}${isWorkspaceVisible('lab') || isWorkspaceVisible('agent') || isWorkspaceVisible('terminal') ? ' is-terminal-workspace' : ''}${universalSplitActive ? ' is-universal-split' : ''}${showAppSecondaryLogicDock ? ' is-lg-secondary-bottom' : ''}${readerSplitActive ? ' is-reader-split' : ''}${readerKnowledgeActive ? ' is-reader-knowledge' : ''}${readerKnowledgeActive && galaxyViewActive ? ' is-reader-knowledge-wide' : ''}${isSplitDragging ? ' is-split-dragging' : ''}${isTerminalDrawerOpen ? ' is-terminal-open' : ''}${terminalRightActive ? ' is-terminal-right' : ''}${isKnowledgeSurface ? ' is-knowledge-surface' : ''}`;
+  const shellClassName = `app-shell${slimUtilityBarVisible ? ' is-slim-bar-visible' : ' is-slim-bar-hidden'}${isWorkspaceVisible('editor') || isWorkspaceVisible('lab') || isWorkspaceVisible('agent') || isWorkspaceVisible('terminal') ? ' is-terminal-workspace' : ''}${universalSplitActive ? ' is-universal-split' : ''}${showAppSecondaryLogicDock ? ' is-lg-secondary-bottom' : ''}${readerSplitActive ? ' is-reader-split' : ''}${readerKnowledgeActive ? ' is-reader-knowledge' : ''}${readerKnowledgeActive && galaxyViewActive ? ' is-reader-knowledge-wide' : ''}${isSplitDragging ? ' is-split-dragging' : ''}${isTerminalDrawerOpen ? ' is-terminal-open' : ''}${terminalRightActive ? ' is-terminal-right' : ''}${isKnowledgeSurface ? ' is-knowledge-surface' : ''}`;
 
   const shellStyle: CSSProperties = {
     ...readerSplitStyle,

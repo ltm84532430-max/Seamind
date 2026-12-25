@@ -30,6 +30,7 @@ const ALL_WORKSPACES: readonly ActiveWorkspace[] = [
   'feed',
   'browser',
   'whiteboard',
+  'editor',
   'lab',
   'math',
   'development',
@@ -77,6 +78,7 @@ export function pickDistinctSecondaryWorkspace(
   candidate: ActiveWorkspace,
 ): ActiveWorkspace {
   if (candidate !== primary) return candidate;
+  if (primary === 'editor') return 'terminal';
   if (primary === 'lab') return 'agent';
   if (primary === 'math') return 'agent';
   if (primary === 'agent') return 'lab';

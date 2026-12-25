@@ -493,6 +493,7 @@
   line-height: 1;
 }
 .exam-workspace-stage,
+.editor-workspace-stage,
 .lab-workspace-stage,
 .development-workspace-stage,
 .agent-workspace-stage,

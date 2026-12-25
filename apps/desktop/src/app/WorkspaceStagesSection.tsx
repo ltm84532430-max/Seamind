@@ -92,6 +92,11 @@ const WhiteboardWorkspace = memo(
 const MathStudioWorkspace = memo(
   lazy(() => import('../math/presentation/MathStudioWorkspace')),
 );
+const ProjectIdeWorkspace = lazy(() =>
+  import('../terminal/ide/ProjectIdeWorkspace').then((m) => ({
+    default: m.ProjectIdeWorkspace,
+  })),
+);
 const LabWorkspace = lazy(() =>
   import('../terminal/FocusedWorkspaces').then((m) => ({
     default: m.LabWorkspace,
@@ -566,15 +571,38 @@ export function WorkspaceStagesSection({
       </section>
 
       <section
+        className={`editor-workspace-stage${slotClass('editor')}${!isVisible('editor') ? ' is-workspace-hidden' : ''}`}
+        aria-label="代码编辑器工作区"
+        aria-hidden={!isVisible('editor')}
+        onPointerDownCapture={() => focusSlot('editor')}
+      >
+        {opened.editor && (
+          <Suspense
+            fallback={
+              <div className="terminal-workspace-loading">正在载入编辑器…</div>
+            }
+          >
+            <ProjectIdeWorkspace
+              active={isVisible('editor')}
+              theme={theme}
+              initialRoot={commonTerminalProps.cwd}
+            />
+          </Suspense>
+        )}
+      </section>
+
+      <section
         className={`lab-workspace-stage${slotClass('lab')}${!isVisible('lab') ? ' is-workspace-hidden' : ''}`}
-        aria-label="代码与数据编辑器工作区"
+        aria-label="Jupyter 实验本工作区"
         aria-hidden={!isVisible('lab')}
         onPointerDownCapture={() => focusSlot('lab')}
       >
         {opened.lab && (
           <Suspense
             fallback={
-              <div className="terminal-workspace-loading">正在载入编辑器…</div>
+              <div className="terminal-workspace-loading">
+                正在载入 Jupyter…
+              </div>
             }
           >
             <LabWorkspace

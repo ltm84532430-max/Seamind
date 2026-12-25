@@ -14,6 +14,7 @@ mod browser_manager;
 mod browser_store;
 
 mod development;
+mod ide;
 
 #[path = "exams/c_exam_runner.rs"]
 mod c_exam_runner;
@@ -158,6 +159,8 @@ pub fn run() {
         .manage(paper_mineru::MineruState::default())
         .manage(literature::LocalPdfSelections::default())
         .manage(development::NetTraceState::default())
+        .manage(ide::IdeLspState::default())
+        .manage(ide::IdeGitUndoState::default())
         .manage(focus_activity::FocusActivityState::default())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -290,6 +293,51 @@ pub fn run() {
             development::development_nettrace_clear_history,
             development::development_nettrace_seed_sim_demo,
             development::development_nettrace_ack_alerts,
+            ide::ide_list_dir,
+            ide::ide_list_all_files,
+            ide::ide_read_file,
+            ide::ide_write_file,
+            ide::ide_create_entry,
+            ide::ide_rename_entry,
+            ide::ide_delete_entry,
+            ide::ide_search_workspace,
+            ide::ide_git_status,
+            ide::ide_git_diff,
+            ide::ide_git_diff_parsed,
+            ide::ide_git_stage_paths,
+            ide::ide_git_unstage_paths,
+            ide::ide_git_discard_paths,
+            ide::ide_git_apply_patch,
+            ide::ide_git_commit,
+            ide::ide_git_sync,
+            ide::ide_git_session_undo_info,
+            ide::ide_git_session_undo,
+            ide::ide_git_resolve_conflict,
+            ide::ide_git_graph,
+            ide::ide_git_commit_detail,
+            ide::ide_git_commit_file_diff,
+            ide::ide_git_branches,
+            ide::ide_git_checkout,
+            ide::ide_git_create_branch,
+            ide::ide_git_delete_branch,
+            ide::ide_git_merge,
+            ide::ide_git_cherry_pick,
+            ide::ide_git_revert,
+            ide::ide_git_reset,
+            ide::ide_git_stashes,
+            ide::ide_git_stash_push,
+            ide::ide_git_stash_apply,
+            ide::ide_git_stash_drop,
+            ide::ide_git_blame,
+            ide::ide_git_worktrees,
+            ide::ide_extract_symbols,
+            ide::ide_lsp_detect,
+            ide::ide_lsp_sync_document,
+            ide::ide_lsp_complete,
+            ide::ide_lsp_hover,
+            ide::ide_lsp_definition,
+            ide::ide_lsp_diagnostics,
+            ide::ide_format_document,
             terminal::terminal_detect_shells,
             terminal::terminal_list_wsl_distros,
             terminal::terminal_terminate_wsl_distro,

@@ -405,7 +405,8 @@ function extraToolsForMentions(
 const WORKSPACE_LABEL_ZH: Record<ActiveWorkspace, string> = {
   knowledge: '知识库',
   mindmap: '思维导图',
-  lab: '编辑器',
+  editor: '编辑器',
+  lab: 'Jupyter',
   math: 'Math 工坊',
   development: '开发',
   agent: 'Agent',

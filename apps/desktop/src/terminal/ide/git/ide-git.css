@@ -1,0 +1,1399 @@
+/* ==========================================================================
+   Seamind Gitilla-Aligned Git Studio Styles
+   100% flat CSS rules (zero nested selectors) using unified --ui-* tokens.
+   ========================================================================== */
+
+/* ─── Sidebar: Sync Bar, Confirm Banner & Commit Composer ─────────────────── */
+
+.igit-sidebar {
+  overflow: hidden;
+}
+
+.igit-head-pill {
+  appearance: none;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.igit-head-pill:hover {
+  border-color: var(--ui-accent-solid);
+  color: var(--ui-ink-primary);
+}
+
+.igit-head-pill.is-active {
+  background: var(--ui-surface-active);
+  border-color: var(--ui-accent-solid);
+  color: var(--ui-accent-ink);
+}
+
+.igit-sync-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+  flex-shrink: 0;
+}
+
+.igit-branch-pill {
+  appearance: none;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 148px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.igit-branch-pill:hover {
+  border-color: var(--ui-accent-solid);
+}
+
+.igit-branch-glyph {
+  color: var(--ui-accent-ink);
+  flex-shrink: 0;
+}
+
+.igit-branch-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.igit-sync-counters {
+  font-size: 10.5px;
+  font-family: var(--ui-font-mono);
+  color: var(--ui-accent-ink);
+  flex-shrink: 0;
+}
+
+.igit-sync-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.igit-sync-btn {
+  appearance: none;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.igit-sync-btn:hover:not(:disabled) {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.igit-sync-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.igit-sync-btn.is-attention {
+  border-color: var(--ui-accent-solid);
+  color: var(--ui-accent-ink);
+}
+
+.igit-sync-btn.is-undo {
+  color: var(--ui-accent-ink);
+}
+
+.igit-confirm-banner {
+  margin: 6px 8px 0;
+  padding: 7px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, #ef4444 45%, var(--ui-border-subtle));
+  background: color-mix(in srgb, #ef4444 10%, var(--ui-surface-card));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.igit-confirm-text {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ui-ink-primary);
+}
+
+.igit-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.igit-inline-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.igit-confirm-btn {
+  appearance: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.igit-confirm-btn.is-danger {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+.igit-commit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  flex-shrink: 0;
+}
+
+.igit-commit-input {
+  width: 100%;
+  min-height: 46px;
+  max-height: 110px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-canvas);
+  color: var(--ui-ink-primary);
+  font-family: var(--ui-font);
+  font-size: 12px;
+  line-height: 1.4;
+  resize: vertical;
+  box-sizing: border-box;
+  outline: none;
+}
+
+.igit-commit-input:focus {
+  border-color: var(--ui-accent-solid);
+}
+
+.igit-commit-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.igit-amend-toggle {
+  appearance: none;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.igit-amend-toggle.is-active {
+  background: var(--ui-surface-active);
+  border-color: var(--ui-accent-solid);
+  color: var(--ui-accent-ink);
+}
+
+.igit-commit-btn {
+  appearance: none;
+  flex: 1 1 0;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-accent-solid);
+  background: var(--ui-accent-solid);
+  color: var(--ui-surface-card);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.igit-commit-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ─── Sidebar: Working Tree Sections & Compact File Rows ──────────────────── */
+
+.igit-changes-scroll {
+  padding: 4px 0 8px;
+}
+
+.igit-section {
+  margin-bottom: 4px;
+}
+
+.igit-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+  padding: 0 6px 0 8px;
+}
+
+.igit-section-toggle {
+  appearance: none;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.igit-section-count {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-muted);
+}
+
+.igit-section-count.is-staged {
+  background: color-mix(in srgb, #10b981 18%, transparent);
+  color: #10b981;
+}
+
+.igit-section-count.is-conflict {
+  background: color-mix(in srgb, #ef4444 18%, transparent);
+  color: #ef4444;
+}
+
+.igit-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.igit-section-empty {
+  padding: 8px 14px;
+  font-size: 11.5px;
+  color: var(--ui-ink-muted);
+}
+
+.igit-tree-dir-row,
+.igit-file-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  margin: 0 5px;
+  padding: 0 6px 0 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--ui-ink-primary);
+  cursor: pointer;
+}
+
+.igit-tree-dir-row:hover,
+.igit-file-row:hover {
+  background: var(--ui-surface-hover);
+}
+
+.igit-file-row.is-active {
+  background: var(--ui-surface-active);
+}
+
+.igit-file-row.is-conflict {
+  background: color-mix(in srgb, #ef4444 8%, transparent);
+}
+
+.igit-tree-dir-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--ui-ink-secondary);
+}
+
+.igit-tree-dir-count {
+  font-size: 10px;
+  color: var(--ui-ink-muted);
+  flex-shrink: 0;
+}
+
+.igit-file-labels {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.igit-file-name {
+  font-weight: 500;
+  color: var(--ui-ink-primary);
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.igit-file-dir {
+  font-size: 10.5px;
+  color: var(--ui-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.igit-row-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.igit-row-actions.is-visible {
+  display: inline-flex;
+}
+
+.igit-file-row:hover .igit-row-actions,
+.igit-tree-dir-row:hover .igit-row-actions,
+.igit-branch-row:hover .igit-row-actions {
+  display: inline-flex;
+}
+
+.igit-mini-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.igit-mini-btn:hover:not(:disabled) {
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+}
+
+.igit-mini-btn.is-danger:hover:not(:disabled) {
+  color: #ef4444;
+}
+
+.igit-conflict-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, #ef4444 16%, transparent);
+  color: #ef4444;
+  font-size: 10.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* ─── Sidebar Bottom Accordions: Branches, Stashes, Worktrees ─────────────── */
+
+.igit-acc-bar {
+  display: flex;
+  align-items: center;
+  padding-right: 6px;
+}
+
+.igit-acc-add {
+  flex-shrink: 0;
+}
+
+.igit-acc-body {
+  max-height: 190px;
+}
+
+.igit-inline-create {
+  padding: 4px 8px 6px;
+}
+
+.igit-subtabs {
+  display: flex;
+  gap: 4px;
+  padding: 2px 8px 6px;
+}
+
+.igit-subtab {
+  appearance: none;
+  flex: 1 1 0;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.igit-subtab.is-active {
+  background: var(--ui-surface-card);
+  border-color: var(--ui-accent-solid);
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+}
+
+.igit-branch-folder {
+  appearance: none;
+  border: none;
+  background: transparent;
+  width: 100%;
+  height: 23px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ui-ink-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.igit-branch-folder:hover {
+  background: var(--ui-surface-hover);
+}
+
+.igit-branch-folder em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 10px;
+  color: var(--ui-ink-muted);
+}
+
+.igit-branch-row,
+.igit-worktree-row {
+  appearance: none;
+  border: none;
+  background: transparent;
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px 0 10px;
+  color: var(--ui-ink-primary);
+  font-size: 11.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.igit-branch-row:hover,
+.igit-worktree-row:hover {
+  background: var(--ui-surface-hover);
+}
+
+.igit-branch-row.is-current,
+.igit-worktree-row.is-current {
+  background: var(--ui-surface-active);
+  font-weight: 600;
+}
+
+.igit-branch-dot {
+  font-size: 9px;
+  color: var(--ui-accent-solid);
+  flex-shrink: 0;
+}
+
+.igit-branch-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.igit-branch-hash {
+  font-family: var(--ui-font-mono);
+  font-size: 10.5px;
+  color: var(--ui-ink-muted);
+  flex-shrink: 0;
+}
+
+.igit-stash-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 10px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--ui-border-subtle) 55%, transparent);
+}
+
+.igit-stash-row:hover {
+  background: var(--ui-surface-hover);
+}
+
+.igit-stash-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.igit-stash-msg {
+  font-size: 11.5px;
+  color: var(--ui-ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.igit-stash-meta {
+  font-size: 10px;
+  color: var(--ui-ink-muted);
+}
+
+/* ─── Center Stage: Interactive Hunk & Line Diff Viewer ───────────────────── */
+
+.igit-stage-empty {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: var(--ui-ink-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.igit-diff-root,
+.igit-graph-root,
+.igit-conflict-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  background: var(--ui-surface-canvas);
+  overflow: hidden;
+}
+
+.igit-diff-header,
+.igit-graph-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-sidebar);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.igit-diff-file-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.igit-diff-path-group {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.igit-diff-filename {
+  font-size: 13px;
+  color: var(--ui-ink-primary);
+  white-space: nowrap;
+}
+
+.igit-diff-parent {
+  font-size: 11.5px;
+  color: var(--ui-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.igit-diff-mode-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-secondary);
+  white-space: nowrap;
+}
+
+.igit-diff-mode-badge.is-staged {
+  background: color-mix(in srgb, #10b981 16%, transparent);
+  color: #10b981;
+}
+
+.igit-diff-mode-badge.is-commit {
+  font-family: var(--ui-font-mono);
+  background: var(--ui-surface-active);
+  color: var(--ui-accent-ink);
+}
+
+.igit-diff-stat {
+  font-family: var(--ui-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.igit-diff-stat.is-add {
+  color: #10b981;
+}
+
+.igit-diff-stat.is-del {
+  color: #ef4444;
+}
+
+.igit-diff-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.igit-seg-group {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+}
+
+.igit-seg-btn {
+  appearance: none;
+  border: none;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.igit-seg-btn.is-active {
+  background: var(--ui-surface-card);
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+}
+
+.igit-diff-hint {
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  flex-shrink: 0;
+}
+
+.igit-diff-scroll {
+  flex: 1 1 0;
+  overflow: auto;
+  padding: 10px 12px 24px;
+  user-select: text;
+}
+
+.igit-hunk {
+  margin-bottom: 14px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--ui-surface-card);
+}
+
+.igit-hunk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+}
+
+.igit-hunk-header {
+  font-family: var(--ui-font-mono);
+  font-size: 11.5px;
+  color: var(--ui-accent-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.igit-hunk-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.igit-sel-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ui-accent-ink);
+  padding: 0 4px;
+}
+
+.igit-hunk-btn {
+  appearance: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.igit-hunk-btn:hover:not(:disabled) {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.igit-hunk-btn.is-primary {
+  background: var(--ui-accent-solid);
+  border-color: var(--ui-accent-solid);
+  color: var(--ui-surface-card);
+}
+
+.igit-hunk-btn.is-danger {
+  border-color: color-mix(in srgb, #ef4444 45%, var(--ui-border-subtle));
+  color: #ef4444;
+}
+
+.igit-hunk-lines {
+  font-family: var(--ui-font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.igit-diff-row {
+  display: flex;
+  align-items: stretch;
+  min-height: 20px;
+}
+
+.igit-diff-row.is-add {
+  background: color-mix(in srgb, #10b981 13%, transparent);
+}
+
+.igit-diff-row.is-del {
+  background: color-mix(in srgb, #ef4444 13%, transparent);
+}
+
+.igit-diff-row.is-selected {
+  background: color-mix(in srgb, var(--ui-accent-solid) 20%, transparent);
+}
+
+.igit-diff-gutter {
+  appearance: none;
+  border: none;
+  border-right: 1px solid var(--ui-border-subtle);
+  background: transparent;
+  display: grid;
+  grid-template-columns: 38px 38px 18px;
+  align-items: center;
+  padding: 0 4px;
+  color: var(--ui-ink-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 11px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.igit-diff-gutter.is-selectable {
+  cursor: pointer;
+}
+
+.igit-diff-gutter.is-selectable:hover {
+  background: color-mix(in srgb, var(--ui-accent-solid) 14%, transparent);
+  color: var(--ui-ink-primary);
+}
+
+.igit-ln {
+  text-align: right;
+  padding-right: 5px;
+  opacity: 0.72;
+}
+
+.igit-sig {
+  text-align: center;
+  font-weight: 700;
+}
+
+.igit-diff-code {
+  margin: 0;
+  padding: 0 10px;
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: var(--ui-font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ui-ink-primary);
+}
+
+/* Split Diff Grid */
+
+.igit-split-table {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--ui-font-mono);
+  font-size: 12px;
+}
+
+.igit-split-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.igit-split-cell {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  border-right: 1px solid var(--ui-border-subtle);
+}
+
+.igit-split-cell:last-child {
+  border-right: none;
+}
+
+.igit-split-cell.is-add {
+  background: color-mix(in srgb, #10b981 13%, transparent);
+}
+
+.igit-split-cell.is-del {
+  background: color-mix(in srgb, #ef4444 13%, transparent);
+}
+
+.igit-split-cell.is-empty {
+  background: color-mix(in srgb, var(--ui-surface-subtle) 65%, transparent);
+}
+
+.igit-split-cell.is-selected {
+  background: color-mix(in srgb, var(--ui-accent-solid) 20%, transparent);
+}
+
+.igit-split-gutter {
+  appearance: none;
+  border: none;
+  border-right: 1px solid var(--ui-border-subtle);
+  background: transparent;
+  display: grid;
+  grid-template-columns: 38px 18px;
+  align-items: center;
+  padding: 0 3px;
+  color: var(--ui-ink-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 11px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.igit-split-gutter.is-selectable {
+  cursor: pointer;
+}
+
+/* ─── Center Stage: Commit Graph Studio & Inspector ───────────────────────── */
+
+.igit-graph-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.igit-graph-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ui-surface-active);
+  color: var(--ui-accent-ink);
+}
+
+.igit-graph-count {
+  font-size: 11.5px;
+  color: var(--ui-ink-muted);
+}
+
+.igit-graph-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.igit-graph-select,
+.igit-graph-search {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-canvas);
+  color: var(--ui-ink-primary);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.igit-graph-search {
+  width: 190px;
+}
+
+.igit-graph-search-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.igit-graph-body {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.igit-graph-table-wrap {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: auto;
+  border-right: 1px solid var(--ui-border-subtle);
+}
+
+.igit-graph-row {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px 0 4px;
+  gap: 8px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--ui-border-subtle) 45%, transparent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.igit-graph-row:hover {
+  background: var(--ui-surface-hover);
+}
+
+.igit-graph-row.is-selected {
+  background: var(--ui-surface-active);
+}
+
+.igit-graph-row.is-wip {
+  background: color-mix(in srgb, var(--ui-accent-solid) 6%, transparent);
+}
+
+.igit-graph-lanes {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  flex-shrink: 0;
+}
+
+.igit-graph-subject {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.igit-commit-msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-ink-primary);
+}
+
+.igit-ref-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.igit-ref-badge.is-head {
+  background: var(--ui-accent-solid);
+  color: var(--ui-surface-card);
+}
+
+.igit-ref-badge.is-branch {
+  background: color-mix(in srgb, #10b981 18%, transparent);
+  color: #10b981;
+}
+
+.igit-ref-badge.is-remote {
+  background: color-mix(in srgb, #6366f1 16%, transparent);
+  color: #6366f1;
+}
+
+.igit-ref-badge.is-tag {
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #d97706;
+}
+
+.igit-ref-badge.is-wip {
+  background: color-mix(in srgb, #0ea5e9 18%, transparent);
+  color: #0284c7;
+}
+
+.igit-graph-author {
+  width: 96px;
+  font-size: 11px;
+  color: var(--ui-ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.igit-graph-date {
+  width: 78px;
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  text-align: right;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.igit-graph-hash {
+  width: 66px;
+  font-family: var(--ui-font-mono);
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.igit-graph-more {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+}
+
+/* Right Commit Inspector */
+
+.igit-inspector {
+  width: 340px;
+  flex-shrink: 0;
+  background: var(--ui-surface-sidebar);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.igit-inspector-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 20px;
+}
+
+.igit-inspector-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.igit-inspector-hash {
+  font-family: var(--ui-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ui-surface-active);
+  color: var(--ui-accent-ink);
+}
+
+.igit-inspector-meta {
+  font-size: 11.5px;
+  color: var(--ui-ink-muted);
+}
+
+.igit-inspector-msg {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-canvas);
+  color: var(--ui-ink-primary);
+  font-family: var(--ui-font);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.igit-inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.igit-btn-danger {
+  border-color: color-mix(in srgb, #ef4444 45%, var(--ui-border-subtle));
+  color: #ef4444;
+}
+
+.igit-inspector-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.igit-inspector-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ui-ink-secondary);
+  padding: 4px 2px;
+}
+
+.igit-inspector-label.is-conflict {
+  color: #ef4444;
+}
+
+.igit-inspector-file {
+  appearance: none;
+  border: none;
+  background: transparent;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 25px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--ui-ink-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.igit-inspector-file:hover {
+  background: var(--ui-surface-hover);
+}
+
+/* ─── Center Stage: Side-by-Side Merge Conflict Resolver ──────────────────── */
+
+.igit-conflict-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.igit-conflict-blocks {
+  flex: 1 1 0;
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.igit-conflict-card {
+  border: 1px solid color-mix(in srgb, #ef4444 45%, var(--ui-border-subtle));
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--ui-surface-card);
+}
+
+.igit-conflict-card.is-resolved {
+  border-color: color-mix(in srgb, #10b981 45%, var(--ui-border-subtle));
+}
+
+.igit-conflict-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+}
+
+.igit-conflict-index {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ui-ink-primary);
+}
+
+.igit-conflict-choices {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.igit-conflict-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.igit-conflict-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-right: 1px solid var(--ui-border-subtle);
+}
+
+.igit-conflict-pane:last-child {
+  border-right: none;
+}
+
+.igit-conflict-pane.is-ours {
+  background: color-mix(in srgb, #0ea5e9 7%, transparent);
+}
+
+.igit-conflict-pane.is-theirs {
+  background: color-mix(in srgb, #10b981 7%, transparent);
+}
+
+.igit-conflict-pane.is-picked {
+  box-shadow: inset 0 2px 0 var(--ui-accent-solid);
+}
+
+.igit-conflict-pane-label {
+  padding: 4px 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ui-ink-secondary);
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.igit-conflict-code {
+  margin: 0;
+  padding: 8px 10px;
+  font-family: var(--ui-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--ui-ink-primary);
+  user-select: text;
+}
+
+.igit-conflict-merged {
+  border-top: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-sidebar);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.igit-conflict-merged-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ui-ink-secondary);
+}
+
+.igit-conflict-textarea {
+  height: 170px;
+  padding: 8px 12px;
+  border: none;
+  border-top: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-canvas);
+  color: var(--ui-ink-primary);
+  font-family: var(--ui-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+  box-sizing: border-box;
+}
+
+/* ─── Status Bar Blame Pill & Center Git Tab ──────────────────────────────── */
+
+.igit-blame-status {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-ink-muted);
+}
+
+.igit-palette-badge {
+  font-family: var(--ui-font-mono);
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ui-surface-active);
+  color: var(--ui-accent-ink);
+  flex-shrink: 0;
+}
+
+.ide-git-badge.is-R {
+  color: #0284c7;
+}
+
+.ide-git-badge.is-C {
+  color: #ef4444;
+}

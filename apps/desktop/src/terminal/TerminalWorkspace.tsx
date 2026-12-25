@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { createFallbackTerminalCapabilities } from '../agent/tools/terminal-bridge';
 import {
   buildSmartFooterHints,
@@ -182,6 +189,7 @@ export interface TerminalWorkspaceProps {
   onExternalCodeLabPushConsumed?: (id: number) => void;
   studyRequest?: { id: number; pathId: string; title: string } | null;
   onStudyRequestHandled?: (id: number) => void;
+  topbarLeadingSlot?: ReactNode;
 }
 
 const DEFAULT_SHELLS: TerminalShellOption[] = [
@@ -393,6 +401,7 @@ export function TerminalWorkspace({
   onExternalCodeLabPushConsumed,
   studyRequest,
   onStudyRequestHandled,
+  topbarLeadingSlot,
 }: TerminalWorkspaceProps) {
   const effectiveKind: TerminalTabKind = workspaceFocus ?? initialKind;
   const initialCleanCwd = normalizeDisplayPath(cwd);
@@ -3278,6 +3287,7 @@ export function TerminalWorkspace({
           workspaceFocus === 'lab' ? '编辑器笔记标签栏' : '终端会话与多开控制'
         }
       >
+        {topbarLeadingSlot}
         <div className="terminal-tabs-track" role="tablist">
           {tabs.map((tab, index) => {
             const assignedPane = tabToPaneIndex.get(tab.id);
@@ -4130,7 +4140,7 @@ export function TerminalWorkspace({
                   <div className="terminal-rail-brand-row">
                     <span className="terminal-rail-brand-title">
                       {workspaceFocus === 'lab'
-                        ? '编辑器'
+                        ? 'Jupyter'
                         : workspaceFocus === 'agent'
                           ? 'Agent 中枢'
                           : workspaceFocus === 'shell'
