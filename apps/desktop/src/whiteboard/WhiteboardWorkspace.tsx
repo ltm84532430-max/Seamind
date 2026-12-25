@@ -90,12 +90,16 @@ import {
 import {
   WHITEBOARD_PEN_COLORS,
   WHITEBOARD_FIELD_TEMPLATES,
+  type WhiteboardCanvasMode,
   type WhiteboardColorTone,
   type WhiteboardDocument,
   type WhiteboardEdge,
   type WhiteboardEntityRef,
+  type WhiteboardEraserMode,
   type WhiteboardFocusRequest,
   type WhiteboardNode,
+  type WhiteboardPaperPattern,
+  type WhiteboardPenNib,
   type WhiteboardSide,
   type WhiteboardStroke,
   type WhiteboardStrokePoint,
@@ -103,12 +107,26 @@ import {
   type WhiteboardTool,
 } from './whiteboard-types';
 import {
+  buildSnappedLinePoints,
+  computeStrokesBounds,
+  eraseStrokePartially,
+  recognizeSnappedShape,
+  scaleStrokes,
+  stabilizeStrokePoint,
+  strokeIntersectsPolygon,
+  strokeIntersectsRect,
+  translateStrokes,
+  type StabilizerSample,
+} from './whiteboard-ink';
+import {
   IconClose,
   IconCollapse,
+  IconCopyImage,
   IconEdge,
   IconEraser,
   IconFieldCard,
   IconFit,
+  IconFountainPen,
   IconGlobe,
   IconGrid,
   IconGroupFrame,
@@ -125,6 +143,8 @@ import {
   IconRefresh,
   IconResources,
   IconSelect,
+  IconText,
+  IconTrash,
   IconUndo,
 } from './WhiteboardIcons';
 import {
@@ -490,15 +510,45 @@ export default function WhiteboardWorkspace({
   }, []);
 
   // Tools & drawing settings
+  const [canvasMode, setCanvasMode] = useState<WhiteboardCanvasMode>('diagram');
   const [tool, setTool] = useState<WhiteboardTool>('select');
   const [spacePressed, setSpacePressed] = useState(false);
   const [penColor, setPenColor] = useState<string>(
-    WHITEBOARD_PEN_COLORS[1].value,
+    WHITEBOARD_PEN_COLORS[0].value,
   );
-  const [penWidth, setPenWidth] = useState<number>(2.5);
+  const [penWidth, setPenWidth] = useState<number>(3);
+  const [penNib, setPenNib] = useState<WhiteboardPenNib>('fountain');
+  const [stabilizerOn, setStabilizerOn] = useState<boolean>(true);
+  const [eraserMode, setEraserMode] = useState<WhiteboardEraserMode>('partial');
+  const [snapToast, setSnapToast] = useState<string | null>(null);
+  const snapTimerRef = useRef<number | null>(null);
+  const snapToastTimerRef = useRef<number | null>(null);
+
+  const clearSnapTimer = useCallback(() => {
+    if (snapTimerRef.current !== null) {
+      window.clearTimeout(snapTimerRef.current);
+      snapTimerRef.current = null;
+    }
+  }, []);
+
+  const flashSnapToast = useCallback((label: string) => {
+    setSnapToast(label);
+    if (snapToastTimerRef.current !== null) {
+      window.clearTimeout(snapToastTimerRef.current);
+    }
+    snapToastTimerRef.current = window.setTimeout(() => {
+      snapToastTimerRef.current = null;
+      setSnapToast(null);
+    }, 1500);
+  }, []);
 
   // Selection & focus highlight
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
+  const [selectedStrokeIds, setSelectedStrokeIds] = useState<string[]>([]);
+  const selectedStrokeIdsRef = useRef<string[]>([]);
+  useEffect(() => {
+    selectedStrokeIdsRef.current = selectedStrokeIds;
+  }, [selectedStrokeIds]);
   const [autoFocusNodeId, setAutoFocusNodeId] = useState<string | null>(null);
   const [nodeEditRequest, setNodeEditRequest] = useState<{
     id: number;
@@ -590,8 +640,13 @@ export default function WhiteboardWorkspace({
       mountedRef.current = false;
       loadRequestRef.current += 1;
       initializedRef.current = false;
+      clearSnapTimer();
+      if (snapToastTimerRef.current !== null) {
+        window.clearTimeout(snapToastTimerRef.current);
+        snapToastTimerRef.current = null;
+      }
     };
-  }, []);
+  }, [clearSnapTimer]);
   // Pointer gesture ref (keeps move listeners allocation-light)
   const gestureRef = useRef<
     | { kind: 'pan'; startClient: Point2D; startViewport: Point2D }
@@ -599,6 +654,22 @@ export default function WhiteboardWorkspace({
         kind: 'drag-nodes';
         startWorld: Point2D;
         initialPositions: Map<string, Point2D>;
+        historyPushed: boolean;
+      }
+    | {
+        kind: 'drag-strokes';
+        strokeIds: Set<string>;
+        startWorld: Point2D;
+        initialStrokes: WhiteboardStroke[];
+        historyPushed: boolean;
+      }
+    | {
+        kind: 'scale-strokes';
+        strokeIds: Set<string>;
+        handle: 'nw' | 'ne' | 'sw' | 'se';
+        anchor: Point2D;
+        startBounds: Rect2D;
+        initialStrokes: WhiteboardStroke[];
         historyPushed: boolean;
       }
     | {
@@ -629,8 +700,16 @@ export default function WhiteboardWorkspace({
         points: Point2D[];
         additive: boolean;
         baseSelection: string[];
+        baseStrokeSelection: string[];
       }
-    | { kind: 'stroke'; points: WhiteboardStrokePoint[] }
+    | {
+        kind: 'stroke';
+        points: WhiteboardStrokePoint[];
+        rawPoints: WhiteboardStrokePoint[];
+        lastSample: StabilizerSample;
+        isStylus: boolean;
+        snapped: boolean;
+      }
     | { kind: 'erase'; erasedAny: boolean }
     | {
         kind: 'bend-edge';
@@ -1974,6 +2053,7 @@ export default function WhiteboardWorkspace({
     setImageImportNotice(null);
     setIsImageDropTarget(false);
     setExpandedWebNodeId(null);
+    setSelectedStrokeIds([]);
     return () => {
       imageImportRef.current?.abort();
       imageImportRef.current = null;
@@ -2167,7 +2247,15 @@ export default function WhiteboardWorkspace({
 
   const handlePointerDownNodeHeader = useCallback(
     (e: ReactPointerEvent, node: WhiteboardNode) => {
-      if (e.button !== 0 || spacePressed || tool === 'pan') return;
+      if (
+        e.button !== 0 ||
+        spacePressed ||
+        tool === 'pan' ||
+        tool === 'pen' ||
+        tool === 'highlighter' ||
+        tool === 'eraser'
+      )
+        return;
       if (isEditableEventTarget(e.target)) return;
       e.stopPropagation();
       const current = docRef.current;
@@ -2203,6 +2291,7 @@ export default function WhiteboardWorkspace({
       }
 
       setSelectedNodeIds(dragIds);
+      setSelectedStrokeIds([]);
       setSelectedEdgeId(null);
       if (node.locked) return;
       gestureRef.current = {
@@ -2390,12 +2479,33 @@ export default function WhiteboardWorkspace({
       }
 
       if (tool === 'pen' || tool === 'highlighter') {
+        clearSnapTimer();
+        setSelectedNodeIds([]);
+        setSelectedStrokeIds([]);
+        setSelectedEdgeId(null);
+        const isStylus = e.pointerType === 'pen';
+        const sample = stabilizeStrokePoint(
+          null,
+          world.x,
+          world.y,
+          e.pressure,
+          isStylus,
+          performance.now(),
+          stabilizerOn && tool === 'pen',
+        );
         const pt: WhiteboardStrokePoint = {
-          x: world.x,
-          y: world.y,
-          pressure: e.pressure || 0.5,
+          x: sample.x,
+          y: sample.y,
+          pressure: sample.pressure,
         };
-        gestureRef.current = { kind: 'stroke', points: [pt] };
+        gestureRef.current = {
+          kind: 'stroke',
+          points: [pt],
+          rawPoints: [pt],
+          lastSample: sample,
+          isStylus,
+          snapped: false,
+        };
         setLiveStroke({
           id: 'live',
           tool,
@@ -2403,6 +2513,7 @@ export default function WhiteboardWorkspace({
           width:
             tool === 'highlighter' ? Math.max(12, penWidth * 4.5) : penWidth,
           opacity: tool === 'highlighter' ? 0.34 : 1,
+          nib: tool === 'highlighter' ? undefined : penNib,
           points: [pt],
         });
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -2410,17 +2521,35 @@ export default function WhiteboardWorkspace({
       }
 
       if (tool === 'eraser') {
+        setSelectedStrokeIds([]);
         gestureRef.current = { kind: 'erase', erasedAny: false };
-        const hits = current.strokes.filter((s) =>
-          strokeHitTest(s, world, 14 / current.viewport.zoom),
-        );
-        if (hits.length > 0) {
-          const hitIds = new Set(hits.map((h) => h.id));
-          mutateDoc((prev) => ({
-            ...prev,
-            strokes: prev.strokes.filter((s) => !hitIds.has(s.id)),
-          }));
-          gestureRef.current.erasedAny = true;
+        const eraseRadius = 14 / current.viewport.zoom;
+        if (eraserMode === 'partial') {
+          let changed = false;
+          const nextStrokes: WhiteboardStroke[] = [];
+          for (const s of current.strokes) {
+            const res = eraseStrokePartially(s, world, eraseRadius, () =>
+              makeId('stroke'),
+            );
+            if (res.changed) changed = true;
+            nextStrokes.push(...res.replacements);
+          }
+          if (changed) {
+            mutateDoc((prev) => ({ ...prev, strokes: nextStrokes }));
+            gestureRef.current.erasedAny = true;
+          }
+        } else {
+          const hits = current.strokes.filter((s) =>
+            strokeHitTest(s, world, eraseRadius),
+          );
+          if (hits.length > 0) {
+            const hitIds = new Set(hits.map((h) => h.id));
+            mutateDoc((prev) => ({
+              ...prev,
+              strokes: prev.strokes.filter((s) => !hitIds.has(s.id)),
+            }));
+            gestureRef.current.erasedAny = true;
+          }
         }
         e.currentTarget.setPointerCapture(e.pointerId);
         return;
@@ -2429,8 +2558,12 @@ export default function WhiteboardWorkspace({
       if (tool === 'lasso') {
         const additive = e.shiftKey;
         const baseSelection = additive ? canvasUi.current.selection : [];
+        const baseStrokeSelection = additive
+          ? selectedStrokeIdsRef.current
+          : [];
         if (!additive) {
           setSelectedNodeIds([]);
+          setSelectedStrokeIds([]);
         }
         setSelectedEdgeId(null);
         gestureRef.current = {
@@ -2438,6 +2571,7 @@ export default function WhiteboardWorkspace({
           points: [world],
           additive,
           baseSelection,
+          baseStrokeSelection,
         };
         setLassoPoints([world]);
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -2446,13 +2580,25 @@ export default function WhiteboardWorkspace({
 
       if (tool === 'select') {
         setSelectedNodeIds([]);
+        setSelectedStrokeIds([]);
         setSelectedEdgeId(null);
         gestureRef.current = { kind: 'marquee', startWorld: world };
         setMarqueeRect({ x: world.x, y: world.y, width: 0, height: 0 });
         e.currentTarget.setPointerCapture(e.pointerId);
       }
     },
-    [clientToWorld, mutateDoc, penColor, penWidth, spacePressed, tool],
+    [
+      clearSnapTimer,
+      clientToWorld,
+      eraserMode,
+      mutateDoc,
+      penColor,
+      penNib,
+      penWidth,
+      spacePressed,
+      stabilizerOn,
+      tool,
+    ],
   );
 
   const dragFrame = useMemo(
@@ -2604,6 +2750,84 @@ export default function WhiteboardWorkspace({
         return;
       }
 
+      if (g.kind === 'drag-strokes') {
+        if (e.buttons === 0) {
+          dragFrame.finish();
+          gestureRef.current = null;
+          if (g.historyPushed) scheduleAutosave();
+          setIsDraggingNode(false);
+          return;
+        }
+        const dx = world.x - g.startWorld.x;
+        const dy = world.y - g.startWorld.y;
+        if (!g.historyPushed && Math.hypot(dx, dy) > 2) {
+          if (docRef.current) pushHistorySnapshot(docRef.current);
+          g.historyPushed = true;
+          setIsDraggingNode(true);
+        }
+        if (!g.historyPushed) return;
+        dragFrame.update((prev) =>
+          prev
+            ? {
+                ...prev,
+                strokes: translateStrokes(
+                  g.initialStrokes,
+                  g.strokeIds,
+                  dx,
+                  dy,
+                ),
+              }
+            : prev,
+        );
+        return;
+      }
+
+      if (g.kind === 'scale-strokes') {
+        if (e.buttons === 0) {
+          dragFrame.finish();
+          gestureRef.current = null;
+          if (g.historyPushed) scheduleAutosave();
+          setIsDraggingNode(false);
+          return;
+        }
+        const rawW = Math.max(12, g.startBounds.width);
+        const rawH = Math.max(12, g.startBounds.height);
+        const nextW =
+          g.handle === 'ne' || g.handle === 'se'
+            ? world.x - g.anchor.x
+            : g.anchor.x - world.x;
+        const nextH =
+          g.handle === 'sw' || g.handle === 'se'
+            ? world.y - g.anchor.y
+            : g.anchor.y - world.y;
+        const ratioX = nextW / rawW;
+        const ratioY = nextH / rawH;
+        const dominant =
+          Math.abs(ratioX - 1) >= Math.abs(ratioY - 1) ? ratioX : ratioY;
+        const scale = Math.max(0.2, Math.min(5, dominant));
+        if (!g.historyPushed && Math.abs(scale - 1) > 0.015) {
+          if (docRef.current) pushHistorySnapshot(docRef.current);
+          g.historyPushed = true;
+          setIsDraggingNode(true);
+        }
+        if (!g.historyPushed) return;
+        dragFrame.update((prev) =>
+          prev
+            ? {
+                ...prev,
+                strokes: scaleStrokes(
+                  g.initialStrokes,
+                  g.strokeIds,
+                  g.anchor,
+                  scale,
+                  scale,
+                ),
+              }
+            : prev,
+        );
+        return;
+      }
+
       if (g.kind === 'marquee') {
         const rect: Rect2D = {
           x: Math.min(g.startWorld.x, world.x),
@@ -2618,6 +2842,10 @@ export default function WhiteboardWorkspace({
             .filter((n) => rectIntersects(rect, n))
             .map((n) => n.id);
           setSelectedNodeIds(hitIds);
+          const hitStrokes = current.strokes
+            .filter((s) => strokeIntersectsRect(s, rect))
+            .map((s) => s.id);
+          setSelectedStrokeIds(hitStrokes);
         }
         return;
       }
@@ -2644,22 +2872,104 @@ export default function WhiteboardWorkspace({
                 ? [...new Set([...g.baseSelection, ...hitIds])]
                 : hitIds,
             );
+            const hitStrokes = current.strokes
+              .filter((s) => strokeIntersectsPolygon(s, g.points))
+              .map((s) => s.id);
+            setSelectedStrokeIds(
+              g.additive
+                ? [...new Set([...g.baseStrokeSelection, ...hitStrokes])]
+                : hitStrokes,
+            );
           }
         }
         return;
       }
 
       if (g.kind === 'stroke') {
+        clearSnapTimer();
+        if (e.shiftKey && g.rawPoints.length > 0) {
+          const snappedLine = buildSnappedLinePoints(
+            g.rawPoints[0],
+            { x: world.x, y: world.y, pressure: 0.65 },
+            true,
+          );
+          g.points = snappedLine;
+          g.snapped = true;
+          setLiveStroke((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  nib: prev.tool === 'highlighter' ? undefined : 'monoline',
+                  points: snappedLine,
+                }
+              : prev,
+          );
+          return;
+        }
+
+        const sample = stabilizeStrokePoint(
+          g.lastSample,
+          world.x,
+          world.y,
+          e.pressure,
+          g.isStylus,
+          performance.now(),
+          stabilizerOn && tool === 'pen',
+        );
+        const minStep = Math.max(
+          1.1,
+          1.7 / (docRef.current?.viewport.zoom ?? 1),
+        );
         const last = g.points[g.points.length - 1];
-        if (!last || Math.hypot(world.x - last.x, world.y - last.y) >= 2.2) {
-          g.points.push({
+        if (
+          !last ||
+          Math.hypot(sample.x - last.x, sample.y - last.y) >= minStep
+        ) {
+          if (g.snapped) {
+            g.snapped = false;
+            g.points = [...g.rawPoints];
+          }
+          g.lastSample = sample;
+          const pt: WhiteboardStrokePoint = {
+            x: sample.x,
+            y: sample.y,
+            pressure: sample.pressure,
+          };
+          g.points.push(pt);
+          g.rawPoints.push({
             x: world.x,
             y: world.y,
-            pressure: e.pressure || 0.5,
+            pressure: sample.pressure,
           });
           setLiveStroke((prev) =>
-            prev ? { ...prev, points: [...g.points] } : prev,
+            prev
+              ? {
+                  ...prev,
+                  nib: prev.tool === 'highlighter' ? undefined : penNib,
+                  points: [...g.points],
+                }
+              : prev,
           );
+
+          // Hold still ~360ms to auto-snap straight line / rectangle / ellipse
+          snapTimerRef.current = window.setTimeout(() => {
+            snapTimerRef.current = null;
+            if (gestureRef.current !== g || g.snapped) return;
+            const snapped = recognizeSnappedShape(g.points);
+            if (!snapped) return;
+            g.points = snapped.points;
+            g.snapped = true;
+            setLiveStroke((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    nib: prev.tool === 'highlighter' ? undefined : 'monoline',
+                    points: snapped.points,
+                  }
+                : prev,
+            );
+            flashSnapToast(snapped.label);
+          }, 360);
         }
         return;
       }
@@ -2667,23 +2977,43 @@ export default function WhiteboardWorkspace({
       if (g.kind === 'erase') {
         const current = docRef.current;
         if (!current) return;
-        const hits = current.strokes.filter((s) =>
-          strokeHitTest(s, world, 14 / current.viewport.zoom),
-        );
-        if (hits.length > 0) {
-          const hitIds = new Set(hits.map((h) => h.id));
-          if (!g.erasedAny) {
-            pushHistorySnapshot(current);
-            g.erasedAny = true;
+        const eraseRadius = 14 / current.viewport.zoom;
+        if (eraserMode === 'partial') {
+          let changed = false;
+          const nextStrokes: WhiteboardStroke[] = [];
+          for (const s of current.strokes) {
+            const res = eraseStrokePartially(s, world, eraseRadius, () =>
+              makeId('stroke'),
+            );
+            if (res.changed) changed = true;
+            nextStrokes.push(...res.replacements);
           }
-          setDoc((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  strokes: prev.strokes.filter((s) => !hitIds.has(s.id)),
-                }
-              : prev,
+          if (changed) {
+            if (!g.erasedAny) {
+              pushHistorySnapshot(current);
+              g.erasedAny = true;
+            }
+            setDoc((prev) => (prev ? { ...prev, strokes: nextStrokes } : prev));
+          }
+        } else {
+          const hits = current.strokes.filter((s) =>
+            strokeHitTest(s, world, eraseRadius),
           );
+          if (hits.length > 0) {
+            const hitIds = new Set(hits.map((h) => h.id));
+            if (!g.erasedAny) {
+              pushHistorySnapshot(current);
+              g.erasedAny = true;
+            }
+            setDoc((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    strokes: prev.strokes.filter((s) => !hitIds.has(s.id)),
+                  }
+                : prev,
+            );
+          }
         }
         return;
       }
@@ -2735,13 +3065,25 @@ export default function WhiteboardWorkspace({
         );
       }
     },
-    [dragFrame, clientToWorld, pushHistorySnapshot, scheduleAutosave],
+    [
+      clearSnapTimer,
+      dragFrame,
+      clientToWorld,
+      eraserMode,
+      flashSnapToast,
+      penNib,
+      pushHistorySnapshot,
+      scheduleAutosave,
+      stabilizerOn,
+      tool,
+    ],
   );
 
   const handleViewportPointerUp = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       const g = gestureRef.current;
       if (!g) return;
+      clearSnapTimer();
       dragFrame.finish();
       gestureRef.current = null;
       setIsDraggingNode(false);
@@ -2756,6 +3098,8 @@ export default function WhiteboardWorkspace({
 
       if (
         g.kind === 'drag-nodes' ||
+        g.kind === 'drag-strokes' ||
+        g.kind === 'scale-strokes' ||
         g.kind === 'resize-node' ||
         g.kind === 'bend-edge'
       ) {
@@ -2862,17 +3206,23 @@ export default function WhiteboardWorkspace({
       }
 
       if (g.kind === 'stroke') {
-        const simplified = simplifyPoints(g.points, 1.5);
+        const isHl = tool === 'highlighter';
+        const finalPoints = g.snapped
+          ? g.points
+          : simplifyPoints(
+              g.points,
+              !isHl && penNib === 'fountain' ? 0.65 : 1.1,
+            );
         setLiveStroke(null);
-        if (simplified.length >= 2) {
-          const isHl = tool === 'highlighter';
+        if (finalPoints.length >= 2) {
           const committed: WhiteboardStroke = {
             id: makeId('stroke'),
             tool: isHl ? 'highlighter' : 'pen',
             color: penColor,
             width: isHl ? Math.max(12, penWidth * 4.5) : penWidth,
             opacity: isHl ? 0.34 : 1,
-            points: simplified,
+            nib: isHl ? undefined : g.snapped ? 'monoline' : penNib,
+            points: finalPoints,
           };
           mutateDoc((prev) => ({
             ...prev,
@@ -2979,12 +3329,14 @@ export default function WhiteboardWorkspace({
       }
     },
     [
+      clearSnapTimer,
       dragFrame,
       clientToWorld,
       finalizeConnectionToNode,
       mutateDoc,
       nextZIndex,
       penColor,
+      penNib,
       penWidth,
       scheduleAutosave,
       tool,
@@ -2996,7 +3348,9 @@ export default function WhiteboardWorkspace({
       const mod = e.ctrlKey || e.metaKey;
       if (
         e.target instanceof Element &&
-        e.target.closest('.wb-canvas-dock, .wb-canvas-hierarchy')
+        e.target.closest(
+          '.wb-canvas-dock, .wb-canvas-hierarchy, .wb-stroke-toolbar',
+        )
       )
         return;
       if (isEditableEventTarget(e.target) && !mod) return;
@@ -3390,9 +3744,19 @@ export default function WhiteboardWorkspace({
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedNodeIds.length > 0) {
+        if (selectedNodeIds.length > 0 || selectedStrokeIds.length > 0) {
           e.preventDefault();
-          handleDeleteNodes(selectedNodeIds, !e.shiftKey);
+          if (selectedNodeIds.length > 0) {
+            handleDeleteNodes(selectedNodeIds, !e.shiftKey);
+          }
+          if (selectedStrokeIds.length > 0) {
+            const doomed = new Set(selectedStrokeIds);
+            mutateDoc((prev) => ({
+              ...prev,
+              strokes: prev.strokes.filter((s) => !doomed.has(s.id)),
+            }));
+            setSelectedStrokeIds([]);
+          }
         } else if (selectedEdgeId) {
           e.preventDefault();
           mutateDoc((prev) => ({
@@ -3424,10 +3788,13 @@ export default function WhiteboardWorkspace({
         else if (k === 'f') setTool('group');
         else if (k === 'a') setTool('edge');
         else if (k === 'p') setTool('pen');
+        else if (k === 'x') setTool('highlighter');
+        else if (k === 't') setTool('text');
         else if (k === 'e') setTool('eraser');
         else if (k === 'escape') {
           setTool('select');
           setSelectedNodeIds([]);
+          setSelectedStrokeIds([]);
           setSelectedEdgeId(null);
         }
       }
@@ -3438,6 +3805,7 @@ export default function WhiteboardWorkspace({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     const onBlur = () => {
+      clearSnapTimer();
       setSpacePressed(false);
       setIsPanning(false);
       gestureRef.current = null;
@@ -3455,6 +3823,7 @@ export default function WhiteboardWorkspace({
     };
   }, [
     active,
+    clearSnapTimer,
     fitContentToView,
     handleDeleteNodes,
     handleDuplicateSelected,
@@ -3471,6 +3840,7 @@ export default function WhiteboardWorkspace({
     mutateDoc,
     selectedEdgeId,
     selectedNodeIds,
+    selectedStrokeIds,
   ]);
 
   // ─── Exports ──────────────────────────────────────────────────────────────
@@ -3859,6 +4229,160 @@ export default function WhiteboardWorkspace({
   const effectiveTool: WhiteboardTool = spacePressed ? 'pan' : tool;
   const gridSpacing =
     24 * vp.zoom * Math.pow(2, Math.ceil(Math.log2(18 / (24 * vp.zoom))));
+  const paperPattern: WhiteboardPaperPattern =
+    doc?.paperPattern ?? (showGrid ? 'dots' : 'blank');
+  const handleSetPaperPattern = useCallback(
+    (next: WhiteboardPaperPattern) => {
+      setShowGrid(next !== 'blank');
+      mutateDoc((prev) => ({ ...prev, paperPattern: next }), false);
+    },
+    [mutateDoc],
+  );
+  const handleSwitchCanvasMode = useCallback((next: WhiteboardCanvasMode) => {
+    setCanvasMode(next);
+    setInsertSection(null);
+    if (next === 'manuscript') {
+      setTool((prev) =>
+        prev === 'pen' ||
+        prev === 'highlighter' ||
+        prev === 'eraser' ||
+        prev === 'text' ||
+        prev === 'lasso' ||
+        prev === 'select' ||
+        prev === 'pan'
+          ? prev
+          : 'pen',
+      );
+    }
+  }, []);
+  const selectedStrokeSet = useMemo(
+    () => new Set(selectedStrokeIds),
+    [selectedStrokeIds],
+  );
+  const selectedStrokesBounds = useMemo(() => {
+    if (!doc || selectedStrokeSet.size === 0) return null;
+    const matched = doc.strokes.filter((s) => selectedStrokeSet.has(s.id));
+    if (matched.length === 0) return null;
+    return computeStrokesBounds(matched);
+  }, [doc, selectedStrokeSet]);
+
+  const handleRecolorSelectedStrokes = useCallback(
+    (color: string) => {
+      if (selectedStrokeIds.length === 0) return;
+      const target = new Set(selectedStrokeIds);
+      mutateDoc((prev) => ({
+        ...prev,
+        strokes: prev.strokes.map((s) =>
+          target.has(s.id) ? { ...s, color } : s,
+        ),
+      }));
+    },
+    [mutateDoc, selectedStrokeIds],
+  );
+
+  const handleDuplicateSelectedStrokes = useCallback(() => {
+    if (!docRef.current || selectedStrokeIds.length === 0) return;
+    const target = new Set(selectedStrokeIds);
+    const clones: WhiteboardStroke[] = docRef.current.strokes
+      .filter((s) => target.has(s.id))
+      .map((s) => ({
+        ...s,
+        id: makeId('stroke'),
+        points: s.points.map((pt) => ({
+          ...pt,
+          x: pt.x + 24,
+          y: pt.y + 24,
+        })),
+      }));
+    if (clones.length === 0) return;
+    mutateDoc((prev) => ({
+      ...prev,
+      strokes: [...prev.strokes, ...clones],
+    }));
+    setSelectedStrokeIds(clones.map((c) => c.id));
+  }, [mutateDoc, selectedStrokeIds]);
+
+  const handleDeleteSelectedStrokes = useCallback(() => {
+    if (selectedStrokeIds.length === 0) return;
+    const target = new Set(selectedStrokeIds);
+    mutateDoc((prev) => ({
+      ...prev,
+      strokes: prev.strokes.filter((s) => !target.has(s.id)),
+    }));
+    setSelectedStrokeIds([]);
+  }, [mutateDoc, selectedStrokeIds]);
+
+  const handleStartDragStrokes = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || !docRef.current || selectedStrokeIds.length === 0)
+        return;
+      e.stopPropagation();
+      const world = clientToWorld(e.clientX, e.clientY);
+      gestureRef.current = {
+        kind: 'drag-strokes',
+        strokeIds: new Set(selectedStrokeIds),
+        startWorld: world,
+        initialStrokes: docRef.current.strokes,
+        historyPushed: false,
+      };
+      viewportRef.current?.setPointerCapture(e.pointerId);
+    },
+    [clientToWorld, selectedStrokeIds],
+  );
+
+  const handleStartScaleStrokes = useCallback(
+    (
+      e: ReactPointerEvent<HTMLButtonElement>,
+      handle: 'nw' | 'ne' | 'sw' | 'se',
+    ) => {
+      if (
+        e.button !== 0 ||
+        !docRef.current ||
+        !selectedStrokesBounds ||
+        selectedStrokeIds.length === 0
+      )
+        return;
+      e.stopPropagation();
+      const b = selectedStrokesBounds;
+      const anchor: Point2D = {
+        x: handle === 'ne' || handle === 'se' ? b.x : b.x + b.width,
+        y: handle === 'sw' || handle === 'se' ? b.y : b.y + b.height,
+      };
+      gestureRef.current = {
+        kind: 'scale-strokes',
+        strokeIds: new Set(selectedStrokeIds),
+        handle,
+        anchor,
+        startBounds: b,
+        initialStrokes: docRef.current.strokes,
+        historyPushed: false,
+      };
+      viewportRef.current?.setPointerCapture(e.pointerId);
+    },
+    [selectedStrokeIds, selectedStrokesBounds],
+  );
+
+  const canvasPaperStyle = useMemo(() => {
+    if (paperPattern === 'blank') return undefined;
+    if (paperPattern === 'dots') {
+      return {
+        backgroundSize: `${gridSpacing}px ${gridSpacing}px`,
+        backgroundPosition: `${vp.x % gridSpacing}px ${vp.y % gridSpacing}px`,
+      };
+    }
+    if (paperPattern === 'ruled') {
+      const ruledSpacing = Math.max(18, 32 * vp.zoom);
+      return {
+        backgroundSize: `100% ${ruledSpacing}px`,
+        backgroundPosition: `0px ${vp.y % ruledSpacing}px`,
+      };
+    }
+    const majorSpacing = gridSpacing * 5;
+    return {
+      backgroundSize: `${gridSpacing}px ${gridSpacing}px, ${gridSpacing}px ${gridSpacing}px, ${majorSpacing}px ${majorSpacing}px, ${majorSpacing}px ${majorSpacing}px`,
+      backgroundPosition: `${vp.x % gridSpacing}px ${vp.y % gridSpacing}px, ${vp.x % gridSpacing}px ${vp.y % gridSpacing}px, ${vp.x % majorSpacing}px ${vp.y % majorSpacing}px, ${vp.x % majorSpacing}px ${vp.y % majorSpacing}px`,
+    };
+  }, [gridSpacing, paperPattern, vp.x, vp.y, vp.zoom]);
   const inspectorNode =
     selectedNodeIds.length === 1
       ? (nodeMap.get(selectedNodeIds[0]) ?? null)
@@ -4259,9 +4783,11 @@ export default function WhiteboardWorkspace({
           </button>
           <button
             type="button"
-            className={`wb-tool-btn is-icon-only${showGrid ? ' is-active' : ''}`}
-            title="切换点阵背景"
-            onClick={() => setShowGrid((v) => !v)}
+            className={`wb-tool-btn is-icon-only${paperPattern !== 'blank' ? ' is-active' : ''}`}
+            title="切换纸纹 / 点阵背景"
+            onClick={() =>
+              handleSetPaperPattern(paperPattern === 'blank' ? 'dots' : 'blank')
+            }
           >
             <IconGrid />
           </button>
@@ -4583,7 +5109,7 @@ export default function WhiteboardWorkspace({
           data-whiteboard-drop-zone
           tabIndex={0}
           aria-busy={loadingBoard}
-          className={`wb-canvas-viewport tool-${effectiveTool}${showGrid ? ' is-grid' : ''}${isPanning ? ' is-panning' : ''}${connectDraft ? ' is-connecting' : ''}${isDraggingNode || isPanning || Boolean(connectDraft) || Boolean(marqueeRect) || Boolean(lassoPoints) || Boolean(drawBoxPreview) ? ' is-canvas-interacting' : ''}`}
+          className={`wb-canvas-viewport tool-${effectiveTool}${paperPattern !== 'blank' ? ` is-grid paper-${paperPattern}` : ' paper-blank'}${canvasMode === 'manuscript' ? ' is-manuscript' : ''}${isPanning ? ' is-panning' : ''}${connectDraft ? ' is-connecting' : ''}${isDraggingNode || isPanning || Boolean(connectDraft) || Boolean(marqueeRect) || Boolean(lassoPoints) || Boolean(drawBoxPreview) ? ' is-canvas-interacting' : ''}`}
           inert={Boolean(recovery)}
           onFocusCapture={(event) => {
             if (isEditableEventTarget(event.target))
@@ -4593,18 +5119,12 @@ export default function WhiteboardWorkspace({
             if (isEditableEventTarget(event.target))
               setCanvasInputFocused(false);
           }}
-          style={
-            showGrid
-              ? {
-                  backgroundSize: `${gridSpacing}px ${gridSpacing}px`,
-                  backgroundPosition: `${vp.x % gridSpacing}px ${vp.y % gridSpacing}px`,
-                }
-              : undefined
-          }
+          style={canvasPaperStyle}
           onPointerDown={handleViewportPointerDown}
           onPointerMove={handleViewportPointerMove}
           onPointerUp={handleViewportPointerUp}
           onPointerCancel={() => {
+            clearSnapTimer();
             const gesture = gestureRef.current;
             dragFrame.finish();
             gestureRef.current = null;
@@ -4627,6 +5147,28 @@ export default function WhiteboardWorkspace({
             const current = docRef.current;
             if (!current) return;
             const world = clientToWorld(e.clientX, e.clientY);
+            if (canvasMode === 'manuscript') {
+              const created: WhiteboardNode = {
+                id: makeId('graphic'),
+                type: 'text',
+                title: '',
+                x: Math.round(world.x),
+                y: Math.round(world.y - 16),
+                width: 180,
+                height: 36,
+                tone: 'neutral',
+                zIndex: nextZIndex(current.nodes),
+              };
+              mutateDoc((prev) => ({
+                ...prev,
+                nodes: [...prev.nodes, created],
+              }));
+              setSelectedNodeIds([created.id]);
+              setSelectedStrokeIds([]);
+              setAutoFocusNodeId(created.id);
+              setSelectedEdgeId(null);
+              return;
+            }
             const isFirst = current.nodes.length === 0;
             const tone: WhiteboardColorTone = isFirst
               ? 'neutral'
@@ -4643,6 +5185,7 @@ export default function WhiteboardWorkspace({
             );
             mutateDoc((prev) => ({ ...prev, nodes: [...prev.nodes, created] }));
             setSelectedNodeIds([created.id]);
+            setSelectedStrokeIds([]);
             setAutoFocusNodeId(created.id);
             setSelectedEdgeId(null);
           }}
@@ -5002,7 +5545,75 @@ export default function WhiteboardWorkspace({
             <WhiteboardStrokeLayer
               strokes={doc?.strokes ?? emptyStrokes}
               liveStroke={liveStroke}
+              selectedStrokeIds={selectedStrokeSet}
             />
+
+            {/* Selected Strokes Transform Box & Mini Action Bar */}
+            {selectedStrokesBounds && (
+              <div
+                className="wb-stroke-selection"
+                style={{
+                  left: selectedStrokesBounds.x,
+                  top: selectedStrokesBounds.y,
+                  width: selectedStrokesBounds.width,
+                  height: selectedStrokesBounds.height,
+                }}
+                onPointerDown={handleStartDragStrokes}
+              >
+                {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+                  <button
+                    key={corner}
+                    type="button"
+                    className={`wb-stroke-handle is-${corner}`}
+                    aria-label="等比缩放选中笔迹"
+                    onPointerDown={(e) => handleStartScaleStrokes(e, corner)}
+                  />
+                ))}
+                <div
+                  className="wb-stroke-toolbar"
+                  style={{
+                    transform: `translate(-50%, calc(-100% - 8px)) scale(${1 / vp.zoom})`,
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                >
+                  <div className="wb-stroke-toolbar-colors">
+                    {WHITEBOARD_PEN_COLORS.map((swatch) => (
+                      <button
+                        key={swatch.id}
+                        type="button"
+                        className="wb-ink-swatch"
+                        title={`改为${swatch.label}`}
+                        aria-label={`将选中笔迹改为${swatch.label}`}
+                        style={{ backgroundColor: swatch.value }}
+                        onClick={() =>
+                          handleRecolorSelectedStrokes(swatch.value)
+                        }
+                      />
+                    ))}
+                  </div>
+                  <span className="wb-stroke-toolbar-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="wb-stroke-toolbar-btn"
+                    title="复制选中笔迹"
+                    aria-label="复制选中笔迹"
+                    onClick={handleDuplicateSelectedStrokes}
+                  >
+                    <IconCopyImage size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-stroke-toolbar-btn is-danger"
+                    title="删除选中笔迹 (Delete)"
+                    aria-label="删除选中笔迹"
+                    onClick={handleDeleteSelectedStrokes}
+                  >
+                    <IconTrash size={13} />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Drag-to-draw Box Preview */}
             {drawBoxPreview && (
@@ -5048,7 +5659,7 @@ export default function WhiteboardWorkspace({
 
           {/* Floating Top-Center Drawing Toolbar */}
           <div
-            className={`wb-canvas-dock${viewportSize.width > 0 && viewportSize.width < 820 ? ' is-compact' : ''}`}
+            className={`wb-canvas-dock${canvasMode === 'manuscript' ? ' is-manuscript' : ''}${viewportSize.width > 0 && viewportSize.width < 820 ? ' is-compact' : ''}`}
             role="toolbar"
             aria-label="白板绘制工具"
             onPointerDown={(e) => e.stopPropagation()}
@@ -5056,157 +5667,410 @@ export default function WhiteboardWorkspace({
             onDoubleClick={(e) => e.stopPropagation()}
             onContextMenu={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              className={`wb-tool-btn${effectiveTool === 'select' ? ' is-active' : ''}`}
-              aria-pressed={effectiveTool === 'select'}
-              aria-label="选择"
-              title="选择与框选 (V)"
-              onClick={() => setTool('select')}
+            <div
+              className="wb-mode-switch"
+              role="group"
+              aria-label="画布模式切换"
             >
-              <IconSelect />
-              <span>选择</span>
-            </button>
-            <button
-              type="button"
-              className={`wb-tool-btn${effectiveTool === 'lasso' ? ' is-active' : ''}`}
-              aria-pressed={effectiveTool === 'lasso'}
-              aria-label="套索"
-              title="套索圈选区域，批量修改颜色与虚线状态 (L)"
-              onClick={() => setTool('lasso')}
-            >
-              <IconLasso />
-              <span>套索</span>
-            </button>
-            <button
-              type="button"
-              className={`wb-tool-btn is-icon-only${effectiveTool === 'pan' ? ' is-active' : ''}`}
-              aria-pressed={effectiveTool === 'pan'}
-              aria-label="抓手平移"
-              title="抓手平移 (H / 空格)"
-              onClick={() => setTool('pan')}
-            >
-              <IconPan />
-            </button>
+              <button
+                type="button"
+                className={`wb-mode-btn${canvasMode === 'diagram' ? ' is-active' : ''}`}
+                aria-pressed={canvasMode === 'diagram'}
+                title="构图模式：思维导图、卡片与关系连线"
+                onClick={() => handleSwitchCanvasMode('diagram')}
+              >
+                构图
+              </button>
+              <button
+                type="button"
+                className={`wb-mode-btn${canvasMode === 'manuscript' ? ' is-active' : ''}`}
+                aria-pressed={canvasMode === 'manuscript'}
+                title="手稿模式：沉浸式手写笔盒、防抖与纸纹"
+                onClick={() => handleSwitchCanvasMode('manuscript')}
+              >
+                手稿
+              </button>
+            </div>
 
             <span className="wb-canvas-dock-divider" aria-hidden="true" />
 
-            <button
-              type="button"
-              className={`wb-tool-btn${tool === 'note' ? ' is-active' : ''}`}
-              aria-pressed={tool === 'note'}
-              aria-label="节点"
-              title="新建思维导图节点 (N，或双击空白画布 / 选中节点按 Tab)"
-              onClick={() => setTool('note')}
-            >
-              <IconNoteCard />
-              <span>节点</span>
-            </button>
-            <button
-              type="button"
-              className={`wb-tool-btn${tool === 'memo' ? ' is-active' : ''}`}
-              aria-pressed={tool === 'memo'}
-              aria-label="备注卡"
-              title="点击或拖拽新建备注卡片 (M，选中节点按 Shift+M 快速附加备注)"
-              onClick={() => setTool('memo')}
-            >
-              <IconMemoCard />
-              <span>备注卡</span>
-            </button>
-            <button
-              type="button"
-              className={`wb-tool-btn${tool === 'field' ? ' is-active' : ''}`}
-              aria-pressed={tool === 'field'}
-              aria-label="字段框"
-              title="拖拽拉出结构化字段框 (B)"
-              onClick={() => setTool('field')}
-            >
-              <IconFieldCard />
-              <span>字段框</span>
-            </button>
-            <button
-              type="button"
-              className={`wb-tool-btn${tool === 'group' ? ' is-active' : ''}`}
-              aria-pressed={tool === 'group'}
-              aria-label="分组"
-              title="拖拽拉出分组大框 (F)"
-              onClick={() => setTool('group')}
-            >
-              <IconGroupFrame />
-              <span>分组</span>
-            </button>
-            <button
-              type="button"
-              className={`wb-tool-btn${tool === 'edge' ? ' is-active' : ''}`}
-              aria-pressed={tool === 'edge'}
-              aria-label="连线"
-              title="点击卡片四周锚点拖拽连线 (A)"
-              onClick={() => setTool('edge')}
-            >
-              <IconEdge />
-              <span>连线</span>
-            </button>
-            <button
-              type="button"
-              className="wb-tool-btn"
-              aria-label="网页"
-              title="在画布上嵌入可交互浏览器网页"
-              disabled={!active || !doc || loadingBoard || Boolean(recovery)}
-              onClick={() => handleInsertWebNode()}
-            >
-              <IconGlobe />
-              <span>网页</span>
-            </button>
-            <WhiteboardInsertPanel
-              section={insertSection}
-              disabled={!active || !doc || loadingBoard || Boolean(recovery)}
-              tool={tool}
-              library={libraryItems}
-              canSaveSelection={selectedNodeIds.length > 0}
-              importingImages={Boolean(imageImportNotice?.pending)}
-              onSectionChange={setInsertSection}
-              onDraw={setTool}
-              onPickImage={() => void pickImages()}
-              onInsertWeb={() => handleInsertWebNode()}
-              onInsertScene={(scene) => insertScene(scene, true)}
-              onSaveSelection={() => void saveSelectionToLibrary()}
-              onRemoveItem={(id) => void deleteSelectedTemplate(id)}
-            />
+            {canvasMode === 'manuscript' ? (
+              <>
+                <button
+                  type="button"
+                  className={`wb-tool-btn${tool === 'pen' && penNib === 'fountain' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'pen' && penNib === 'fountain'}
+                  aria-label="钢笔"
+                  title="钢笔（笔锋粗细随速度/压感自然变化 · 停顿0.36秒自动吸附图形 · Shift直线）"
+                  onClick={() => {
+                    setPenNib('fountain');
+                    setTool('pen');
+                  }}
+                >
+                  <IconFountainPen />
+                  <span>钢笔</span>
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn${tool === 'pen' && penNib === 'monoline' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'pen' && penNib === 'monoline'}
+                  aria-label="针管笔"
+                  title="针管笔（等宽清晰线条 · P）"
+                  onClick={() => {
+                    setPenNib('monoline');
+                    setTool('pen');
+                  }}
+                >
+                  <IconPen />
+                  <span>针管笔</span>
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn${tool === 'highlighter' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'highlighter'}
+                  aria-label="荧光笔"
+                  title="荧光标记笔（自动置于墨迹底层 · X）"
+                  onClick={() => setTool('highlighter')}
+                >
+                  <IconHighlighter />
+                  <span>荧光笔</span>
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn${tool === 'text' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'text'}
+                  aria-label="文本"
+                  title="无框自由文本（T，手稿模式下双击空白处也可直接输入）"
+                  onClick={() => setTool('text')}
+                >
+                  <IconText />
+                  <span>文本</span>
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn${tool === 'eraser' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'eraser'}
+                  aria-label="橡皮"
+                  title="橡皮擦除 (E)"
+                  onClick={() => setTool('eraser')}
+                >
+                  <IconEraser />
+                  <span>橡皮</span>
+                </button>
+                {tool === 'eraser' && (
+                  <div
+                    className="wb-eraser-mode"
+                    role="group"
+                    aria-label="橡皮擦模式"
+                  >
+                    <button
+                      type="button"
+                      className={`wb-mini-pill${eraserMode === 'partial' ? ' is-active' : ''}`}
+                      onClick={() => setEraserMode('partial')}
+                      title="仅擦除经过的笔画局部"
+                    >
+                      局部
+                    </button>
+                    <button
+                      type="button"
+                      className={`wb-mini-pill${eraserMode === 'stroke' ? ' is-active' : ''}`}
+                      onClick={() => setEraserMode('stroke')}
+                      title="触碰即擦除整条笔画"
+                    >
+                      整笔
+                    </button>
+                  </div>
+                )}
 
-            <span className="wb-canvas-dock-divider" aria-hidden="true" />
+                <span className="wb-canvas-dock-divider" aria-hidden="true" />
 
-            <button
-              type="button"
-              className={`wb-tool-btn${tool === 'pen' ? ' is-active' : ''}`}
-              aria-pressed={tool === 'pen'}
-              aria-label="画笔"
-              title="手绘自由画笔 (P)"
-              onClick={() => setTool('pen')}
-            >
-              <IconPen />
-              <span>画笔</span>
-            </button>
-            <button
-              type="button"
-              className={`wb-tool-btn is-icon-only${tool === 'highlighter' ? ' is-active' : ''}`}
-              aria-pressed={tool === 'highlighter'}
-              aria-label="荧光标记笔"
-              title="荧光标记笔"
-              onClick={() => setTool('highlighter')}
-            >
-              <IconHighlighter />
-            </button>
-            <button
-              type="button"
-              className={`wb-tool-btn is-icon-only${tool === 'eraser' ? ' is-active' : ''}`}
-              aria-pressed={tool === 'eraser'}
-              aria-label="橡皮擦除"
-              title="橡皮擦除手绘笔画 (E)"
-              onClick={() => setTool('eraser')}
-            >
-              <IconEraser />
-            </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn is-icon-only${effectiveTool === 'lasso' ? ' is-active' : ''}`}
+                  aria-pressed={effectiveTool === 'lasso'}
+                  aria-label="套索"
+                  title="套索圈选手写笔迹，支持拖拽、缩放、改色与复制 (L)"
+                  onClick={() => setTool('lasso')}
+                >
+                  <IconLasso />
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn is-icon-only${effectiveTool === 'select' ? ' is-active' : ''}`}
+                  aria-pressed={effectiveTool === 'select'}
+                  aria-label="框选"
+                  title="选择与框选 (V)"
+                  onClick={() => setTool('select')}
+                >
+                  <IconSelect />
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn is-icon-only${effectiveTool === 'pan' ? ' is-active' : ''}`}
+                  aria-pressed={effectiveTool === 'pan'}
+                  aria-label="抓手平移"
+                  title="抓手平移 (H / 空格)"
+                  onClick={() => setTool('pan')}
+                >
+                  <IconPan />
+                </button>
+
+                <span className="wb-canvas-dock-divider" aria-hidden="true" />
+
+                <div
+                  className="wb-pen-swatches"
+                  role="group"
+                  aria-label="墨水颜色"
+                >
+                  {WHITEBOARD_PEN_COLORS.map((swatch) => (
+                    <button
+                      key={swatch.id}
+                      type="button"
+                      className={`wb-ink-swatch${penColor === swatch.value ? ' is-active' : ''}`}
+                      title={swatch.label}
+                      aria-label={`墨水颜色：${swatch.label}`}
+                      aria-pressed={penColor === swatch.value}
+                      style={{ backgroundColor: swatch.value }}
+                      onClick={() => setPenColor(swatch.value)}
+                    />
+                  ))}
+                </div>
+
+                <div
+                  className="wb-nib-sizes"
+                  role="group"
+                  aria-label="笔尖粗细"
+                >
+                  {(
+                    [
+                      { label: '细笔尖', width: 1.8, dot: 4 },
+                      { label: '中笔尖', width: 3, dot: 6 },
+                      { label: '粗笔尖', width: 5, dot: 9 },
+                    ] as const
+                  ).map((preset) => (
+                    <button
+                      key={preset.width}
+                      type="button"
+                      className={`wb-nib-btn${Math.abs(penWidth - preset.width) < 0.4 ? ' is-active' : ''}`}
+                      title={`${preset.label} (${preset.width}px)`}
+                      aria-label={preset.label}
+                      aria-pressed={Math.abs(penWidth - preset.width) < 0.4}
+                      onClick={() => setPenWidth(preset.width)}
+                    >
+                      <span
+                        className="wb-nib-dot"
+                        style={{
+                          width: preset.dot,
+                          height: preset.dot,
+                          backgroundColor: penColor,
+                        }}
+                      />
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  className={`wb-mini-pill wb-stabilizer-btn${stabilizerOn ? ' is-active' : ''}`}
+                  aria-pressed={stabilizerOn}
+                  title="书写防抖稳笔：过滤鼠标抖动，落笔更顺滑"
+                  onClick={() => setStabilizerOn((v) => !v)}
+                >
+                  稳笔
+                </button>
+
+                <span className="wb-canvas-dock-divider" aria-hidden="true" />
+
+                <div
+                  className="wb-paper-picker"
+                  role="group"
+                  aria-label="纸面底纹"
+                >
+                  {(
+                    [
+                      { id: 'dots', label: '点阵' },
+                      { id: 'ruled', label: '横线' },
+                      { id: 'grid', label: '方格' },
+                      { id: 'blank', label: '纯白' },
+                    ] as const
+                  ).map((paper) => (
+                    <button
+                      key={paper.id}
+                      type="button"
+                      className={`wb-mini-pill${paperPattern === paper.id ? ' is-active' : ''}`}
+                      aria-pressed={paperPattern === paper.id}
+                      onClick={() => handleSetPaperPattern(paper.id)}
+                    >
+                      {paper.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={`wb-tool-btn${effectiveTool === 'select' ? ' is-active' : ''}`}
+                  aria-pressed={effectiveTool === 'select'}
+                  aria-label="选择"
+                  title="选择与框选 (V)"
+                  onClick={() => setTool('select')}
+                >
+                  <IconSelect />
+                  <span>选择</span>
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn${effectiveTool === 'lasso' ? ' is-active' : ''}`}
+                  aria-pressed={effectiveTool === 'lasso'}
+                  aria-label="套索"
+                  title="套索圈选区域，批量修改颜色与虚线状态 (L)"
+                  onClick={() => setTool('lasso')}
+                >
+                  <IconLasso />
+                  <span>套索</span>
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn is-icon-only${effectiveTool === 'pan' ? ' is-active' : ''}`}
+                  aria-pressed={effectiveTool === 'pan'}
+                  aria-label="抓手平移"
+                  title="抓手平移 (H / 空格)"
+                  onClick={() => setTool('pan')}
+                >
+                  <IconPan />
+                </button>
+
+                <span className="wb-canvas-dock-divider" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  className={`wb-tool-btn${tool === 'note' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'note'}
+                  aria-label="节点"
+                  title="新建思维导图节点 (N，或双击空白画布 / 选中节点按 Tab)"
+                  onClick={() => setTool('note')}
+                >
+                  <IconNoteCard />
+                  <span>节点</span>
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn${tool === 'memo' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'memo'}
+                  aria-label="备注卡"
+                  title="点击或拖拽新建备注卡片 (M，选中节点按 Shift+M 快速附加备注)"
+                  onClick={() => setTool('memo')}
+                >
+                  <IconMemoCard />
+                  <span>备注卡</span>
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn${tool === 'field' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'field'}
+                  aria-label="字段框"
+                  title="拖拽拉出结构化字段框 (B)"
+                  onClick={() => setTool('field')}
+                >
+                  <IconFieldCard />
+                  <span>字段框</span>
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn${tool === 'group' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'group'}
+                  aria-label="分组"
+                  title="拖拽拉出分组大框 (F)"
+                  onClick={() => setTool('group')}
+                >
+                  <IconGroupFrame />
+                  <span>分组</span>
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn${tool === 'edge' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'edge'}
+                  aria-label="连线"
+                  title="点击卡片四周锚点拖拽连线 (A)"
+                  onClick={() => setTool('edge')}
+                >
+                  <IconEdge />
+                  <span>连线</span>
+                </button>
+                <button
+                  type="button"
+                  className="wb-tool-btn"
+                  aria-label="网页"
+                  title="在画布上嵌入可交互浏览器网页"
+                  disabled={
+                    !active || !doc || loadingBoard || Boolean(recovery)
+                  }
+                  onClick={() => handleInsertWebNode()}
+                >
+                  <IconGlobe />
+                  <span>网页</span>
+                </button>
+                <WhiteboardInsertPanel
+                  section={insertSection}
+                  disabled={
+                    !active || !doc || loadingBoard || Boolean(recovery)
+                  }
+                  tool={tool}
+                  library={libraryItems}
+                  canSaveSelection={selectedNodeIds.length > 0}
+                  importingImages={Boolean(imageImportNotice?.pending)}
+                  onSectionChange={setInsertSection}
+                  onDraw={setTool}
+                  onPickImage={() => void pickImages()}
+                  onInsertWeb={() => handleInsertWebNode()}
+                  onInsertScene={(scene) => insertScene(scene, true)}
+                  onSaveSelection={() => void saveSelectionToLibrary()}
+                  onRemoveItem={(id) => void deleteSelectedTemplate(id)}
+                />
+
+                <span className="wb-canvas-dock-divider" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  className={`wb-tool-btn${tool === 'pen' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'pen'}
+                  aria-label="画笔"
+                  title="手绘自由画笔 (P · 停顿0.36秒自动吸附直线/矩形/椭圆)"
+                  onClick={() => setTool('pen')}
+                >
+                  <IconPen />
+                  <span>画笔</span>
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn is-icon-only${tool === 'highlighter' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'highlighter'}
+                  aria-label="荧光标记笔"
+                  title="荧光标记笔 (X)"
+                  onClick={() => setTool('highlighter')}
+                >
+                  <IconHighlighter />
+                </button>
+                <button
+                  type="button"
+                  className={`wb-tool-btn is-icon-only${tool === 'eraser' ? ' is-active' : ''}`}
+                  aria-pressed={tool === 'eraser'}
+                  aria-label="橡皮擦除"
+                  title="橡皮擦除手绘笔画 (E)"
+                  onClick={() => setTool('eraser')}
+                >
+                  <IconEraser />
+                </button>
+              </>
+            )}
           </div>
+
+          {snapToast && (
+            <div className="wb-snap-toast" role="status" aria-live="polite">
+              {snapToast}
+            </div>
+          )}
 
           {doc &&
             (canvasTrail.length > 0 ||

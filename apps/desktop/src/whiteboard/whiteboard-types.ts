@@ -108,6 +108,14 @@ export interface WhiteboardEdge {
   tone: WhiteboardColorTone;
 }
 
+export type WhiteboardPaperPattern = 'dots' | 'ruled' | 'grid' | 'blank';
+
+export type WhiteboardPenNib = 'fountain' | 'monoline';
+
+export type WhiteboardCanvasMode = 'diagram' | 'manuscript';
+
+export type WhiteboardEraserMode = 'stroke' | 'partial';
+
 export interface WhiteboardStrokePoint {
   x: number;
   y: number;
@@ -117,6 +125,7 @@ export interface WhiteboardStrokePoint {
 export interface WhiteboardStroke {
   id: string;
   tool: 'pen' | 'highlighter';
+  nib?: WhiteboardPenNib;
   color: string;
   width: number;
   opacity: number;
@@ -131,6 +140,7 @@ export interface WhiteboardViewport {
 
 export interface WhiteboardCanvas {
   viewport: WhiteboardViewport;
+  paperPattern?: WhiteboardPaperPattern;
   nodes: WhiteboardNode[];
   edges: WhiteboardEdge[];
   strokes: WhiteboardStroke[];

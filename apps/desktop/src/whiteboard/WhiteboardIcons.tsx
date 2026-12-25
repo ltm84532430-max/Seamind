@@ -123,6 +123,27 @@ export function IconPen({ size = 14, className }: IconProps) {
   );
 }
 
+export function IconFountainPen({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12.6 2.4 13.6 3.4 9.2 7.8 8.2 6.8Z" />
+      <path d="M8.2 6.8 3.2 8.2 2.4 13.6 7.8 12.8 9.2 7.8" />
+      <path d="M2.4 13.6 6.2 9.8" />
+      <circle cx="6.7" cy="9.3" r="0.8" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconText({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M3.2 4.2V3h9.6v1.2" />
+      <path d="M8 3v10" />
+      <path d="M5.8 13h4.4" />
+    </svg>
+  );
+}
+
 export function IconHighlighter({ size = 14, className }: IconProps) {
   return (
     <svg {...baseProps(size, className)}>

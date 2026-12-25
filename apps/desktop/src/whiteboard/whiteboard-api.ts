@@ -226,6 +226,13 @@ function parseWhiteboardCanvas(
       childCanvas: { ...scene, entryNodeId: child.entryNodeId },
     };
   });
+  const validPattern =
+    parsed.paperPattern === 'dots' ||
+    parsed.paperPattern === 'ruled' ||
+    parsed.paperPattern === 'grid' ||
+    parsed.paperPattern === 'blank'
+      ? parsed.paperPattern
+      : undefined;
   return {
     viewport:
       parsed.viewport &&
@@ -238,6 +245,7 @@ function parseWhiteboardCanvas(
             zoom: Math.min(2.5, Math.max(0.25, parsed.viewport.zoom)),
           }
         : { x: 0, y: 0, zoom: 1 },
+    ...(validPattern ? { paperPattern: validPattern } : {}),
     nodes,
     edges: parsed.edges,
     strokes: parsed.strokes ?? [],
