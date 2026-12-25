@@ -25,6 +25,7 @@ import type {
   IdeLspDetection,
   IdeSearchResponse,
   IdeSymbolItem,
+  IdeWorkspaceSymbol,
 } from './ide-types';
 
 export const ideApi = {
@@ -196,6 +197,12 @@ export const ideApi = {
 
   extractSymbols: (relativePath: string, content: string) =>
     invoke<IdeSymbolItem[]>('ide_extract_symbols', { relativePath, content }),
+
+  indexProjectSymbols: (root: string, limit?: number) =>
+    invoke<IdeWorkspaceSymbol[]>('ide_index_project_symbols', {
+      root,
+      limit: limit ?? null,
+    }),
 
   lspDetect: (root?: string | null) =>
     invoke<IdeLspDetection>('ide_lsp_detect', { root: root || null }),

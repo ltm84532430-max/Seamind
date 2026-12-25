@@ -88,6 +88,7 @@ import type {
   IdeOpenFileBuffer,
   IdeSearchResponse,
   IdeTensorInspectItem,
+  IdeWorkspaceSymbol,
 } from './ide-types';
 import './project-ide.css';
 import './git/ide-git.css';
@@ -134,6 +135,10 @@ export function ProjectIdeWorkspace({
   const [explorerSearchQuery, setExplorerSearchQuery] = useState('');
   const [explorerNewMenuOpen, setExplorerNewMenuOpen] = useState(false);
   const [explorerProjectMenuOpen, setExplorerProjectMenuOpen] = useState(false);
+  const [topbarMenuOpen, setTopbarMenuOpen] = useState<
+    'file' | 'view' | 'run' | 'terminal' | null
+  >(null);
+  const topbarMenuRef = useRef<HTMLDivElement | null>(null);
   const [explorerSettingsOpen, setExplorerSettingsOpen] = useState(false);
   const [explorerSettingsTab, setExplorerSettingsTab] = useState<
     'outline' | 'open' | 'workspace'
@@ -149,8 +154,12 @@ export function ProjectIdeWorkspace({
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
 
-  // Indexed paths for Ctrl+P Quick Open
+  // Indexed paths for Ctrl+P Quick Open & cross-file workspace symbols for autocompletion
   const [indexedFiles, setIndexedFiles] = useState<string[]>([]);
+  const [workspaceSymbols, setWorkspaceSymbols] = useState<
+    IdeWorkspaceSymbol[]
+  >([]);
+  const [lspPopoverOpen, setLspPopoverOpen] = useState(false);
 
   // Open file buffers + isolated cursor coordinates (prevents buffers cloning on cursor moves)
   const [buffers, setBuffers] = useState<Record<string, IdeOpenFileBuffer>>({});
@@ -658,12 +667,16 @@ export function ProjectIdeWorkspace({
 
   const refreshProjectIndex = useCallback(async (root: string) => {
     if (!root || !isTauri()) return;
-    try {
-      const res = await ideApi.listAllFiles(root, 8000);
-      setIndexedFiles(res.files);
-    } catch {
-      setIndexedFiles([]);
-    }
+    const [filesRes, symbolsRes] = await Promise.allSettled([
+      ideApi.listAllFiles(root, 8000),
+      ideApi.indexProjectSymbols(root, 1500),
+    ]);
+    setIndexedFiles(
+      filesRes.status === 'fulfilled' ? filesRes.value.files : [],
+    );
+    setWorkspaceSymbols(
+      symbolsRes.status === 'fulfilled' ? symbolsRes.value : [],
+    );
   }, []);
 
   const openProjectRoot = useCallback((nextRoot: string) => {
@@ -673,6 +686,7 @@ export function ProjectIdeWorkspace({
     setRecentProjects(saveRecentIdeProject(clean));
     setDirEntries({});
     setExpandedDirs({});
+    setWorkspaceSymbols([]);
     setBuffers({});
     setCursorMap({});
     setOpenOrder([]);
@@ -1954,6 +1968,7 @@ export function ProjectIdeWorkspace({
           language={buf.language}
           theme={theme}
           diagnostics={buf.diagnostics}
+          workspaceSymbols={workspaceSymbols}
           lspEnabled={Boolean(
             lspDetection?.servers.some(
               (s) =>
@@ -2002,14 +2017,412 @@ export function ProjectIdeWorkspace({
     );
   };
 
+  useEffect(() => {
+    if (!topbarMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        topbarMenuRef.current &&
+        !topbarMenuRef.current.contains(event.target as Node)
+      ) {
+        setTopbarMenuOpen(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setTopbarMenuOpen(null);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [topbarMenuOpen]);
+
+  const stepOpenTab = useCallback(
+    (delta: -1 | 1) => {
+      if (openOrder.length < 2) return;
+      const curIdx = activePath ? openOrder.indexOf(activePath) : 0;
+      const nextIdx = (curIdx + delta + openOrder.length) % openOrder.length;
+      const nextPath = openOrder[nextIdx];
+      if (nextPath) void openFile(nextPath);
+    },
+    [activePath, openFile, openOrder],
+  );
+
   return (
     <section className="ide-workspace" aria-label="工程代码编辑器">
-      {/* Unified Compact Top Workbench Bar */}
+      {/* VS Code-Aligned Title & Command Center Bar */}
       <header className="ide-topbar">
-        <div className="ide-topbar-left">
+        <div className="ide-topbar-left" ref={topbarMenuRef}>
+          <nav className="ide-menubar" aria-label="编辑器菜单">
+            {(
+              [
+                ['file', '文件'],
+                ['view', '查看'],
+                ['run', '运行'],
+                ['terminal', '终端'],
+              ] as const
+            ).map(([key, label]) => {
+              const isOpen = topbarMenuOpen === key;
+              return (
+                <div className="ide-menu-wrap" key={key}>
+                  <button
+                    type="button"
+                    className={`ide-menu-trigger${isOpen ? ' is-open' : ''}`}
+                    aria-haspopup="menu"
+                    aria-expanded={isOpen}
+                    onClick={() => setTopbarMenuOpen(isOpen ? null : key)}
+                  >
+                    {label}
+                  </button>
+                  {isOpen && (
+                    <div className="ide-menu-popover" role="menu">
+                      {key === 'file' && (
+                        <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              void handleChooseProjectFolder();
+                            }}
+                          >
+                            <span>打开项目目录…</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setPaletteMode('files');
+                              setPaletteQuery('');
+                              setPaletteIdx(0);
+                            }}
+                          >
+                            <span>快速打开文件</span>
+                            <kbd>Ctrl+P</kbd>
+                          </button>
+                          <div className="ide-menu-sep" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            disabled={!projectRoot}
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setSidebarOpen(true);
+                              setActivityPanel('explorer');
+                              setCreatingItem({
+                                parentDir: '',
+                                isDir: false,
+                                draft: '',
+                              });
+                            }}
+                          >
+                            <span>新建文件</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            disabled={!projectRoot}
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setSidebarOpen(true);
+                              setActivityPanel('explorer');
+                              setCreatingItem({
+                                parentDir: '',
+                                isDir: true,
+                                draft: '',
+                              });
+                            }}
+                          >
+                            <span>新建文件夹</span>
+                          </button>
+                          <div className="ide-menu-sep" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            disabled={!activeBuffer}
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              if (activeBuffer) {
+                                void handleSaveFile(activeBuffer.relativePath);
+                              }
+                            }}
+                          >
+                            <span>保存当前文件</span>
+                            <kbd>Ctrl+S</kbd>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            disabled={!activePath}
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              if (activePath) handleCloseTab(activePath);
+                            }}
+                          >
+                            <span>关闭当前标签</span>
+                          </button>
+                        </>
+                      )}
+                      {key === 'view' && (
+                        <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            disabled={!activeBuffer}
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setPaletteMode('symbols');
+                              setPaletteQuery('');
+                              setPaletteIdx(0);
+                            }}
+                          >
+                            <span>跳转符号大纲</span>
+                            <kbd>Ctrl+Shift+O</kbd>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setSidebarOpen(true);
+                              setActivityPanel('search');
+                              setCenterMode('editor');
+                            }}
+                          >
+                            <span>全局搜索</span>
+                            <kbd>Ctrl+Shift+F</kbd>
+                          </button>
+                          <div className="ide-menu-sep" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setSidebarOpen((v) => !v);
+                            }}
+                          >
+                            <span>
+                              {sidebarOpen ? '隐藏侧边栏' : '显示侧边栏'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setShowMinimap((v) => !v);
+                            }}
+                          >
+                            <span>
+                              {showMinimap ? '隐藏缩略图' : '显示缩略图'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              if (centerMode !== 'editor') {
+                                setCenterMode('editor');
+                                setInteractiveOpen(true);
+                              } else {
+                                setInteractiveOpen((v) => !v);
+                              }
+                            }}
+                          >
+                            <span>
+                              {interactiveOpen ? '隐藏交互台' : '显示交互台'}
+                            </span>
+                          </button>
+                          <div className="ide-menu-sep" />
+                          {gitStatus?.isRepo && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="ide-menu-item"
+                              onClick={() => {
+                                setTopbarMenuOpen(null);
+                                setActivityPanel('git');
+                                setSidebarOpen(true);
+                                openGitGraph();
+                              }}
+                            >
+                              <span>Git 提交历史图</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setCenterMode('github');
+                            }}
+                          >
+                            <span>GitHub 主页</span>
+                          </button>
+                        </>
+                      )}
+                      {key === 'run' && (
+                        <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            disabled={activeBuffer?.language !== 'python'}
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              if (activeBuffer?.language === 'python') {
+                                const cell = extractInteractiveCellAtLine(
+                                  activeBuffer.content,
+                                  activeCursor.line,
+                                );
+                                void handleRunInteractiveCode(
+                                  cell.title,
+                                  cell.code,
+                                );
+                              }
+                            }}
+                          >
+                            <span>运行当前区块</span>
+                            <kbd>Shift+Enter</kbd>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            disabled={activeBuffer?.language !== 'python'}
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              handleRunActivePythonFile();
+                            }}
+                          >
+                            <span>在终端运行当前文件</span>
+                          </button>
+                          <div className="ide-menu-sep" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            disabled={
+                              !activeBuffer ||
+                              !(
+                                activeBuffer.language === 'python' ||
+                                activeBuffer.language === 'rust' ||
+                                activeBuffer.language === 'cpp' ||
+                                activeBuffer.language === 'c'
+                              )
+                            }
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              void handleFormatActiveFile();
+                            }}
+                          >
+                            <span>格式化当前代码</span>
+                            <kbd>Shift+Alt+F</kbd>
+                          </button>
+                        </>
+                      )}
+                      {key === 'terminal' && (
+                        <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setBottomTab('terminal');
+                              setTerminalOpen((v) => !v);
+                            }}
+                          >
+                            <span>
+                              {terminalOpen ? '隐藏底部终端' : '打开底部终端'}
+                            </span>
+                            <kbd>Ctrl+`</kbd>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setBottomTab('problems');
+                              setTerminalOpen(true);
+                            }}
+                          >
+                            <span>打开问题面板</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="ide-topbar-center">
           <button
             type="button"
-            className="ide-quickopen-pill"
+            className="ide-nav-arrow"
+            title="上一个打开的文件"
+            aria-label="上一个打开的文件"
+            disabled={openOrder.length < 2}
+            onClick={() => stepOpenTab(-1)}
+          >
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12.5 8h-9M7.2 4.3 3.5 8l3.7 3.7" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="ide-nav-arrow"
+            title="下一个打开的文件"
+            aria-label="下一个打开的文件"
+            disabled={openOrder.length < 2}
+            onClick={() => stepOpenTab(1)}
+          >
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3.5 8h9M8.8 4.3 12.5 8l-3.7 3.7" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="ide-command-center"
             title="快速打开项目文件 (Ctrl+P) · 输入 @ 跳转符号"
             onClick={() => {
               setPaletteMode('files');
@@ -2017,131 +2430,64 @@ export function ProjectIdeWorkspace({
               setPaletteIdx(0);
             }}
           >
-            <span className="ide-quickopen-root">
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <circle cx="7" cy="7" r="4.5" />
+              <path d="m10.5 10.5 3 3" />
+            </svg>
+            <span className="ide-command-center-label">
               {projectRoot ? projectFolderName(projectRoot) : '选择工程目录'}
             </span>
-            <span className="ide-quickopen-hint">Ctrl+P</span>
+            <span className="ide-command-center-kbd">Ctrl+P</span>
           </button>
         </div>
 
-        <div
-          className="ide-tabs-strip"
-          role="tablist"
-          aria-label="已打开工程文件"
-        >
-          {openOrder.map((path) => {
-            const buf = buffers[path];
-            if (!buf) return null;
-            const dirty = buf.content !== buf.savedContent;
-            const isActive = centerMode === 'editor' && path === activePath;
-            return (
-              <div
-                key={path}
-                role="tab"
-                aria-selected={isActive}
-                className={`ide-tab${isActive ? ' is-active' : ''}${dirty ? ' is-dirty' : ''}`}
-                title={path}
-                onClick={() => void openFile(path)}
-              >
-                <IdeFileIcon path={path} />
-                <span className="ide-tab-name">{buf.name}</span>
-                {dirty && (
-                  <span className="ide-tab-dirty" aria-label="未保存" />
-                )}
-                <button
-                  type="button"
-                  className="ide-tab-close"
-                  aria-label={`关闭 ${buf.name}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleCloseTab(path);
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="ide-topbar-right">
-          {activeBuffer?.language === 'python' && (
-            <>
-              <button
-                type="button"
-                className="ide-btn is-primary"
-                title="交互运行当前 # %% 区块 (Shift+Enter)"
-                onClick={() => {
-                  const cell = extractInteractiveCellAtLine(
-                    activeBuffer.content,
-                    activeCursor.line,
-                  );
-                  void handleRunInteractiveCode(cell.title, cell.code);
-                }}
-              >
-                ▶ 运行块
-              </button>
-              <button
-                type="button"
-                className="ide-btn"
-                title="在底部项目终端中整文件运行当前 Python 脚本"
-                onClick={handleRunActivePythonFile}
-              >
-                终端运行
-              </button>
-            </>
-          )}
-          {activeBuffer &&
-            (activeBuffer.language === 'python' ||
-              activeBuffer.language === 'rust' ||
-              activeBuffer.language === 'cpp' ||
-              activeBuffer.language === 'c') && (
-              <button
-                type="button"
-                className="ide-btn"
-                title="格式化当前代码 (Shift+Alt+F · Ruff / rustfmt / clang-format)"
-                onClick={() => void handleFormatActiveFile()}
-              >
-                格式化
-              </button>
-            )}
+        <div className="ide-topbar-right" aria-label="布局切换">
           <button
             type="button"
-            className={`ide-btn${interactiveOpen && centerMode === 'editor' ? ' is-active' : ''}`}
-            title="切换右侧交互执行输出与 ML 张量显微镜"
-            onClick={() => {
-              if (centerMode !== 'editor') {
-                setCenterMode('editor');
-                setInteractiveOpen(true);
-              } else {
-                setInteractiveOpen((v) => !v);
-              }
-            }}
+            className={`ide-layout-icon${sidebarOpen ? ' is-active' : ''}`}
+            title={sidebarOpen ? '隐藏主侧边栏' : '显示主侧边栏'}
+            aria-label={sidebarOpen ? '隐藏主侧边栏' : '显示主侧边栏'}
+            onClick={() => setSidebarOpen((v) => !v)}
           >
-            交互台
-          </button>
-          {gitStatus?.isRepo && (
-            <button
-              type="button"
-              className={`ide-btn${centerMode === 'git-graph' ? ' is-active' : ''}`}
-              title="在编辑器主区切换 Gitilla 多分支提交历史图"
-              onClick={() => {
-                if (centerMode === 'git-graph') {
-                  setCenterMode('editor');
-                } else {
-                  setActivityPanel('git');
-                  setSidebarOpen(true);
-                  openGitGraph();
-                }
-              }}
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinejoin="round"
+              aria-hidden="true"
             >
-              Git 图
-            </button>
-          )}
+              <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
+              <path d="M6 2.5v11" strokeWidth="1.35" />
+              {sidebarOpen && (
+                <rect
+                  x="2.6"
+                  y="3.1"
+                  width="3"
+                  height="9.8"
+                  rx="0.8"
+                  fill="currentColor"
+                  stroke="none"
+                />
+              )}
+            </svg>
+          </button>
           <button
             type="button"
-            className={`ide-btn${splitEditorOpen ? ' is-active' : ''}`}
+            className={`ide-layout-icon${splitEditorOpen ? ' is-active' : ''}`}
             title="左右分屏对照编辑两个文件"
+            aria-label="左右分屏对照编辑"
             onClick={() => {
               setSplitEditorOpen((prev) => {
                 const next = !prev;
@@ -2154,23 +2500,90 @@ export function ProjectIdeWorkspace({
               });
             }}
           >
-            分屏
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
+              <path d="M8 2.5v11" />
+            </svg>
           </button>
           <button
             type="button"
-            className={`ide-btn${showMinimap ? ' is-active' : ''}`}
-            title="显示或隐藏右侧代码缩略图 Minimap"
-            onClick={() => setShowMinimap((v) => !v)}
-          >
-            缩略图
-          </button>
-          <button
-            type="button"
-            className={`ide-btn${terminalOpen ? ' is-active' : ''}`}
-            title="切换底部真实项目终端与问题面板 (Ctrl+`)"
+            className={`ide-layout-icon${terminalOpen ? ' is-active' : ''}`}
+            title="切换底部项目终端 (Ctrl+`)"
+            aria-label="切换底部项目终端"
             onClick={() => setTerminalOpen((v) => !v)}
           >
-            终端
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
+              <path d="M2 9.8h12" />
+              {terminalOpen && (
+                <rect
+                  x="2.6"
+                  y="10.2"
+                  width="10.8"
+                  height="2.7"
+                  rx="0.6"
+                  fill="currentColor"
+                  stroke="none"
+                />
+              )}
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`ide-layout-icon${interactiveOpen && centerMode === 'editor' ? ' is-active' : ''}`}
+            title="切换右侧交互台与张量显微镜"
+            aria-label="切换右侧交互台"
+            onClick={() => {
+              if (centerMode !== 'editor') {
+                setCenterMode('editor');
+                setInteractiveOpen(true);
+              } else {
+                setInteractiveOpen((v) => !v);
+              }
+            }}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
+              <path d="M10 2.5v11" />
+              {interactiveOpen && centerMode === 'editor' && (
+                <rect
+                  x="10.4"
+                  y="3.1"
+                  width="3"
+                  height="9.8"
+                  rx="0.8"
+                  fill="currentColor"
+                  stroke="none"
+                />
+              )}
+            </svg>
           </button>
         </div>
       </header>
@@ -2499,9 +2912,11 @@ export function ProjectIdeWorkspace({
                                   ['untitled.py', 'Python 脚本', 'PY'],
                                   ['main.c', 'C 语言源码', 'C'],
                                   ['main.cpp', 'C++ 源码', 'C++'],
+                                  ['Main.java', 'Java 类文件', 'JAVA'],
+                                  ['analysis.R', 'R 统计脚本', 'R'],
                                   ['index.ts', 'TypeScript 文件', 'TS'],
+                                  ['index.html', 'HTML 页面', 'HTML'],
                                   ['query.sql', 'SQL 查询脚本', 'SQL'],
-                                  ['notes.md', 'Markdown 文档', 'MD'],
                                 ] as const
                               ).map(([seedName, label, tag]) => (
                                 <button
@@ -2570,7 +2985,9 @@ export function ProjectIdeWorkspace({
                           <option value="all">全部</option>
                           <option value="python">Python</option>
                           <option value="c_cpp">C / C++</option>
-                          <option value="ts_js">TS / JS</option>
+                          <option value="java">Java</option>
+                          <option value="ts_js">前端</option>
+                          <option value="r">R 语言</option>
                           <option value="rust">Rust</option>
                           <option value="sql_data">SQL / 数据</option>
                           <option value="changed">Git 变更</option>
@@ -3258,8 +3675,102 @@ export function ProjectIdeWorkspace({
           </aside>
         )}
 
-        {/* Center Editor + Breadcrumbs + Optional Diff + Bottom Terminal */}
+        {/* Center Editor + Tabs + Breadcrumbs + Optional Diff + Bottom Terminal */}
         <div className="ide-center">
+          {centerMode === 'editor' && openOrder.length > 0 && (
+            <div className="ide-editor-tabbar">
+              <div
+                className="ide-tabs-strip"
+                role="tablist"
+                aria-label="已打开工程文件"
+              >
+                {openOrder.map((path) => {
+                  const buf = buffers[path];
+                  if (!buf) return null;
+                  const dirty = buf.content !== buf.savedContent;
+                  const isActive = path === activePath;
+                  return (
+                    <div
+                      key={path}
+                      role="tab"
+                      aria-selected={isActive}
+                      className={`ide-tab${isActive ? ' is-active' : ''}${dirty ? ' is-dirty' : ''}`}
+                      title={path}
+                      onClick={() => void openFile(path)}
+                    >
+                      <IdeFileIcon path={path} />
+                      <span className="ide-tab-name">{buf.name}</span>
+                      {dirty && (
+                        <span className="ide-tab-dirty" aria-label="未保存" />
+                      )}
+                      <button
+                        type="button"
+                        className="ide-tab-close"
+                        aria-label={`关闭 ${buf.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCloseTab(path);
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="ide-tabbar-actions">
+                {activeBuffer?.language === 'python' && (
+                  <>
+                    <button
+                      type="button"
+                      className="ide-tab-action is-accent"
+                      title="交互运行当前 # %% 区块 (Shift+Enter)"
+                      onClick={() => {
+                        const cell = extractInteractiveCellAtLine(
+                          activeBuffer.content,
+                          activeCursor.line,
+                        );
+                        void handleRunInteractiveCode(cell.title, cell.code);
+                      }}
+                    >
+                      ▶ 运行块
+                    </button>
+                    <button
+                      type="button"
+                      className="ide-tab-action"
+                      title="在底部项目终端中整文件运行当前 Python 脚本"
+                      onClick={handleRunActivePythonFile}
+                    >
+                      终端运行
+                    </button>
+                  </>
+                )}
+                {activeBuffer &&
+                  (activeBuffer.language === 'python' ||
+                    activeBuffer.language === 'rust' ||
+                    activeBuffer.language === 'cpp' ||
+                    activeBuffer.language === 'c') && (
+                    <button
+                      type="button"
+                      className="ide-tab-action"
+                      title="格式化当前代码 (Shift+Alt+F · Ruff / rustfmt / clang-format)"
+                      onClick={() => void handleFormatActiveFile()}
+                    >
+                      格式化
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  className={`ide-tab-action${showMinimap ? ' is-active' : ''}`}
+                  title="显示或隐藏右侧代码缩略图 Minimap"
+                  onClick={() => setShowMinimap((v) => !v)}
+                >
+                  缩略图
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* VS Code Breadcrumbs Bar (hidden while full-stage Git Graph/Diff/Conflict is focused) */}
           {centerMode === 'editor' && activeBuffer && (
             <div className="ide-breadcrumbs" aria-label="文件路径与符号面包屑">
@@ -3706,14 +4217,37 @@ export function ProjectIdeWorkspace({
           >
             ✕ {activeErrorCount} · ⚠ {activeWarnCount}
           </button>
-          {(activeLspName || lspDetection?.ruffPath) && (
-            <span className="ide-status-item is-accent">
-              LSP:{' '}
-              {[activeLspName, lspDetection?.ruffPath ? 'ruff' : null]
-                .filter(Boolean)
-                .join(' + ')}
-            </span>
-          )}
+          <button
+            type="button"
+            className="ide-status-item is-accent"
+            title="点击查看多语言自动补全与外部 LSP 语言服务状态"
+            onClick={() => setLspPopoverOpen((v) => !v)}
+          >
+            {(() => {
+              const lang = activeBuffer?.language;
+              const matchedSrv = lang
+                ? lspDetection?.servers.find(
+                    (s) =>
+                      s.available &&
+                      (s.language === lang ||
+                        (s.language === 'cpp' &&
+                          (lang === 'c' || lang === 'cuda')) ||
+                        (s.language === 'typescript' && lang === 'javascript')),
+                  )
+                : undefined;
+              const lspLabel = matchedSrv?.serverName ?? (lang ? null : activeLspName);
+              const showRuff =
+                Boolean(lspDetection?.ruffPath) &&
+                (!lang || lang === 'python');
+              if (lspLabel) {
+                return `LSP: ${[lspLabel, showRuff ? 'ruff' : null].filter(Boolean).join(' + ')}`;
+              }
+              if (showRuff) {
+                return '智能补全 + ruff';
+              }
+              return `智能补全 · ${workspaceSymbols.length > 0 ? `${workspaceSymbols.length} 符号` : '内置'}`;
+            })()}
+          </button>
           <span className="ide-status-item">
             {indexedFiles.length > 0 ? `${indexedFiles.length} 文件` : '未索引'}
           </span>
@@ -3923,6 +4457,123 @@ export function ProjectIdeWorkspace({
                   </button>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {lspPopoverOpen && (
+        <div
+          className="ide-palette-backdrop"
+          onMouseDown={() => setLspPopoverOpen(false)}
+        >
+          <div
+            className="ide-lsp-modal"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="ide-lsp-modal-head">
+              <div>
+                <strong>智能代码补全与 LSP 语言服务</strong>
+                <p>
+                  内置零延迟补全（关键字 / 标准库 / Snippet / 当前文件与工程{' '}
+                  {workspaceSymbols.length} 符号）已全语言默认就绪，装有外部 LSP
+                  时自动融合增强。
+                </p>
+              </div>
+              <button
+                type="button"
+                className="ide-obs-collapse-btn"
+                onClick={() => setLspPopoverOpen(false)}
+                aria-label="关闭语言服务状态面板"
+              >
+                <IdeCloseGlyph size={12} />
+              </button>
+            </div>
+            <div className="ide-lsp-grid">
+              {(
+                [
+                  [
+                    'python',
+                    'Python',
+                    '内置 + NumPy/Pandas/PyTorch',
+                    'pip install basedpyright',
+                  ],
+                  [
+                    'cpp',
+                    'C / C++',
+                    '内置 + stdio/stdlib/STL',
+                    'winget install LLVM.LLVM (clangd)',
+                  ],
+                  [
+                    'java',
+                    'Java',
+                    '内置 + sout/psvm/JDK 集合',
+                    'scoop install jdtls',
+                  ],
+                  [
+                    'typescript',
+                    'JS / TS / React',
+                    '内置 + DOM/Hooks/Utility Types',
+                    'npm i -g typescript-language-server typescript',
+                  ],
+                  [
+                    'html',
+                    'HTML / CSS',
+                    '内置 + 标签/属性/CSS 属性值',
+                    'npm i -g vscode-langservers-extracted',
+                  ],
+                  [
+                    'r',
+                    'R 语言',
+                    '内置 + Base R / dplyr / ggplot2',
+                    'Rscript -e "install.packages(\'languageserver\')"',
+                  ],
+                  [
+                    'rust',
+                    'Rust',
+                    '内置 + 常用宏与标准库',
+                    'rustup component add rust-analyzer',
+                  ],
+                ] as const
+              ).map(([langKey, label, builtinDesc, installCmd]) => {
+                const srv = lspDetection?.servers.find(
+                  (s) => s.language === langKey,
+                );
+                return (
+                  <div key={langKey} className="ide-lsp-row">
+                    <div className="ide-lsp-row-main">
+                      <strong>{label}</strong>
+                      <span>{builtinDesc}</span>
+                    </div>
+                    <div className="ide-lsp-row-status">
+                      <span className="ide-lsp-pill is-ready">内置就绪</span>
+                      {srv?.available ? (
+                        <span
+                          className="ide-lsp-pill is-lsp"
+                          title={srv.binaryPath ?? srv.serverName}
+                        >
+                          LSP: {srv.serverName}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ide-lsp-install-btn"
+                          title={`复制可选深度 LSP 安装命令：${installCmd}`}
+                          onClick={() => {
+                            void navigator.clipboard
+                              ?.writeText(installCmd)
+                              .then(() =>
+                                flashNotice(`已复制安装命令：${installCmd}`),
+                              );
+                          }}
+                        >
+                          复制 LSP 安装命令
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

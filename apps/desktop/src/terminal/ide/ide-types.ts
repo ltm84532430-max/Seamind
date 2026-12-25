@@ -180,6 +180,8 @@ export type IdeLanguageId =
   | 'python'
   | 'typescript'
   | 'javascript'
+  | 'java'
+  | 'r'
   | 'rust'
   | 'cpp'
   | 'c'
@@ -193,6 +195,14 @@ export type IdeLanguageId =
   | 'html'
   | 'shell'
   | 'plaintext';
+
+export interface IdeWorkspaceSymbol {
+  name: string;
+  kind: string;
+  relativePath: string;
+  line: number;
+  parent?: string | null;
+}
 
 export interface IdeOpenFileBuffer {
   relativePath: string;
@@ -238,6 +248,7 @@ export interface IdeCompletionItem {
   detail?: string | null;
   documentation?: string | null;
   insertText?: string | null;
+  insertTextFormat?: number | null;
 }
 
 export interface IdeHoverResult {

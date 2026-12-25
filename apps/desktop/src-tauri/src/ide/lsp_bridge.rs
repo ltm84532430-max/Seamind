@@ -54,6 +54,7 @@ pub struct IdeCompletionItem {
     pub detail: Option<String>,
     pub documentation: Option<String>,
     pub insert_text: Option<String>,
+    pub insert_text_format: Option<u64>,
 }
 
 #[derive(Serialize, Clone)]
@@ -176,6 +177,41 @@ fn locate_binary(root: Option<&Path>, names: &[&str]) -> Option<PathBuf> {
     found
 }
 
+fn r_languageserver_probe_cache() -> &'static Mutex<HashMap<String, bool>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn check_r_languageserver_installed(r_bin: &Path) -> bool {
+    let key = r_bin.to_string_lossy().to_lowercase();
+    if let Ok(map) = r_languageserver_probe_cache().lock() {
+        if let Some(&cached) = map.get(&key) {
+            return cached;
+        }
+    }
+    let mut cmd = Command::new(r_bin);
+    cmd.args([
+        "--slave",
+        "-e",
+        "quit(status = if (requireNamespace('languageserver', quietly = TRUE)) 0 else 1)",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let ok = cmd
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+
+    if let Ok(mut map) = r_languageserver_probe_cache().lock() {
+        map.insert(key, ok);
+    }
+    ok
+}
+
 fn resolve_server_spec(root: &Path, language: &str) -> Option<(String, PathBuf, Vec<String>)> {
     match language {
         "python" => {
@@ -197,8 +233,25 @@ fn resolve_server_spec(root: &Path, language: &str) -> Option<(String, PathBuf, 
         "cpp" | "c" | "cuda" => {
             locate_binary(Some(root), &["clangd"]).map(|p| ("clangd".into(), p, vec![]))
         }
+        "java" => locate_binary(Some(root), &["jdtls"]).map(|p| ("jdtls".into(), p, vec![])),
+        "r" => {
+            let r_bin = locate_binary(Some(root), &["R"])?;
+            if check_r_languageserver_installed(&r_bin) {
+                Some((
+                    "r-languageserver".into(),
+                    r_bin,
+                    vec!["--slave".into(), "-e".into(), "languageserver::run()".into()],
+                ))
+            } else {
+                None
+            }
+        }
         "typescript" | "javascript" => locate_binary(Some(root), &["typescript-language-server"])
             .map(|p| ("tsserver".into(), p, vec!["--stdio".into()])),
+        "html" => locate_binary(Some(root), &["vscode-html-language-server"])
+            .map(|p| ("vscode-html".into(), p, vec!["--stdio".into()])),
+        "css" => locate_binary(Some(root), &["vscode-css-language-server"])
+            .map(|p| ("vscode-css".into(), p, vec!["--stdio".into()])),
         "rust" => locate_binary(Some(root), &["rust-analyzer"])
             .map(|p| ("rust-analyzer".into(), p, vec![])),
         _ => None,
@@ -481,6 +534,10 @@ fn lsp_language_id(language: &str) -> &str {
         "python" => "python",
         "typescript" => "typescript",
         "javascript" => "javascript",
+        "java" => "java",
+        "r" => "r",
+        "html" => "html",
+        "css" => "css",
         "rust" => "rust",
         "cpp" | "cuda" => "cpp",
         "c" => "c",
@@ -492,18 +549,70 @@ fn completion_kind_label(kind_num: u64) -> &'static str {
     match kind_num {
         2 => "method",
         3 => "function",
-        4 => "constructor",
-        5 => "field",
+        4 => "class",
+        5 => "property",
         6 => "variable",
         7 => "class",
         8 => "interface",
-        9 => "module",
+        9 => "namespace",
         10 => "property",
         14 => "keyword",
+        15 => "snippet",
         21 => "constant",
-        22 => "struct",
+        22 => "class",
         _ => "text",
     }
+}
+
+fn parse_lsp_completion_items(result: &Value) -> Vec<IdeCompletionItem> {
+    let items_arr = result
+        .as_array()
+        .or_else(|| result.get("items").and_then(|v| v.as_array()));
+    let mut out = Vec::new();
+    if let Some(arr) = items_arr {
+        for item in arr.iter().take(80) {
+            let label = match item.get("label").and_then(|v| v.as_str()) {
+                Some(l) if !l.is_empty() => l.to_string(),
+                _ => continue,
+            };
+            let kind = completion_kind_label(
+                item.get("kind").and_then(|v| v.as_u64()).unwrap_or(1),
+            )
+            .to_string();
+            let detail = item
+                .get("detail")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let documentation = item.get("documentation").and_then(|d| {
+                d.as_str().map(|s| s.to_string()).or_else(|| {
+                    d.get("value")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                })
+            });
+            let insert_text = item
+                .get("insertText")
+                .and_then(|v| v.as_str())
+                .or_else(|| {
+                    item.get("textEdit")
+                        .and_then(|te| te.get("newText"))
+                        .and_then(|v| v.as_str())
+                })
+                .map(|s| s.to_string());
+            let insert_text_format = item
+                .get("insertTextFormat")
+                .and_then(|v| v.as_u64());
+            out.push(IdeCompletionItem {
+                label,
+                kind,
+                detail,
+                documentation,
+                insert_text,
+                insert_text_format,
+            });
+        }
+    }
+    out
 }
 
 #[tauri::command]
@@ -522,10 +631,21 @@ pub async fn ide_lsp_detect(root: Option<String>) -> Result<IdeLspDetection, Str
                 &["ty", "basedpyright-langserver", "pyright-langserver", "pylsp"][..],
             ),
             ("cpp", "clangd", &["clangd"][..]),
+            ("java", "jdtls", &["jdtls"][..]),
             (
                 "typescript",
                 "typescript-language-server",
                 &["typescript-language-server"][..],
+            ),
+            (
+                "html",
+                "vscode-html-language-server",
+                &["vscode-html-language-server"][..],
+            ),
+            (
+                "css",
+                "vscode-css-language-server",
+                &["vscode-css-language-server"][..],
             ),
             ("rust", "rust-analyzer", &["rust-analyzer"][..]),
         ] {
@@ -543,6 +663,23 @@ pub async fn ide_lsp_detect(root: Option<String>) -> Result<IdeLspDetection, Str
                 available: found.is_some(),
             });
         }
+
+        // Probe R languageserver package only if R is installed
+        let r_bin = locate_binary(root_path.as_deref(), &["R"]);
+        let r_available = r_bin
+            .as_deref()
+            .map(check_r_languageserver_installed)
+            .unwrap_or(false);
+        servers.push(IdeLspToolStatus {
+            language: "r".to_string(),
+            server_name: "r-languageserver".to_string(),
+            binary_path: if r_available {
+                r_bin.map(|p| p.to_string_lossy().to_string())
+            } else {
+                None
+            },
+            available: r_available,
+        });
 
         let ruff_path = locate_binary(root_path.as_deref(), &["ruff"])
             .map(|p| p.to_string_lossy().to_string());
@@ -691,45 +828,7 @@ pub async fn ide_lsp_complete(
         )
         .unwrap_or(Value::Null);
 
-        let items_arr = result
-            .as_array()
-            .or_else(|| result.get("items").and_then(|v| v.as_array()));
-        let mut out = Vec::new();
-        if let Some(arr) = items_arr {
-            for item in arr.iter().take(60) {
-                let label = match item.get("label").and_then(|v| v.as_str()) {
-                    Some(l) if !l.is_empty() => l.to_string(),
-                    _ => continue,
-                };
-                let kind = completion_kind_label(
-                    item.get("kind").and_then(|v| v.as_u64()).unwrap_or(1),
-                )
-                .to_string();
-                let detail = item
-                    .get("detail")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let documentation = item.get("documentation").and_then(|d| {
-                    d.as_str().map(|s| s.to_string()).or_else(|| {
-                        d.get("value")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string())
-                    })
-                });
-                let insert_text = item
-                    .get("insertText")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                out.push(IdeCompletionItem {
-                    label,
-                    kind,
-                    detail,
-                    documentation,
-                    insert_text,
-                });
-            }
-        }
-        Ok(out)
+        Ok(parse_lsp_completion_items(&result))
     })
     .await
 }
@@ -1080,4 +1179,66 @@ pub async fn ide_format_document(
         Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lsp_language_and_session_mapping_covers_java_r_html_css() {
+        let root = Path::new("/tmp/project");
+        assert_eq!(lsp_language_id("java"), "java");
+        assert_eq!(lsp_language_id("r"), "r");
+        assert_eq!(lsp_language_id("html"), "html");
+        assert_eq!(lsp_language_id("css"), "css");
+        assert_eq!(session_key(root, "c"), session_key(root, "cpp"));
+        assert_eq!(session_key(root, "javascript"), session_key(root, "typescript"));
+        assert_ne!(session_key(root, "java"), session_key(root, "r"));
+    }
+
+    #[test]
+    fn parses_lsp_completion_items_with_snippets_and_text_edit() {
+        let payload = json!({
+            "isIncomplete": false,
+            "items": [
+                {
+                    "label": "println",
+                    "kind": 2,
+                    "detail": "void println(String x)",
+                    "documentation": { "kind": "markdown", "value": "Prints a String and terminates the line." },
+                    "insertText": "println(${1:x})",
+                    "insertTextFormat": 2
+                },
+                {
+                    "label": "printf",
+                    "kind": 3,
+                    "detail": "int printf(const char*, ...)",
+                    "textEdit": { "newText": "printf(\"$1\\n\", $2)" },
+                    "insertTextFormat": 2
+                },
+                {
+                    "label": "fori",
+                    "kind": 15,
+                    "insertText": "for (int i = 0; i < $1; i++) {\n  $0\n}",
+                    "insertTextFormat": 2
+                }
+            ]
+        });
+
+        let parsed = parse_lsp_completion_items(&payload);
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].label, "println");
+        assert_eq!(parsed[0].kind, "method");
+        assert_eq!(parsed[0].insert_text_format, Some(2));
+        assert_eq!(
+            parsed[0].documentation.as_deref(),
+            Some("Prints a String and terminates the line.")
+        );
+        assert_eq!(
+            parsed[1].insert_text.as_deref(),
+            Some("printf(\"$1\\n\", $2)")
+        );
+        assert_eq!(parsed[2].kind, "snippet");
+    }
 }

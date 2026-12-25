@@ -6,9 +6,8 @@ import {
   useState,
   type MutableRefObject,
 } from 'react';
-import { cpp } from '@codemirror/lang-cpp';
+import { closeCompletion, completionStatus } from '@codemirror/autocomplete';
 import { markdown } from '@codemirror/lang-markdown';
-import { python } from '@codemirror/lang-python';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import {
   Annotation,
@@ -27,6 +26,9 @@ import {
   useCodeLabAppearance,
   type CodeLabEditorAppearance,
 } from './codelab-appearance';
+import { createCodeLabCompletionExtension } from './ide/completions/engine';
+import { buildIdeLanguageExtension } from './ide/ide-languages';
+import type { IdeLanguageId } from './ide/ide-types';
 import type { TerminalCodeLabLanguage } from './terminal-types';
 
 const externalSyncAnnotation = Annotation.define<boolean>();
@@ -327,9 +329,7 @@ function getLanguageExtension(
   language: TerminalCodeLabLanguage,
 ): Extension {
   if (kind === 'markdown') return markdown();
-  if (language === 'python') return python();
-  if (language === 'c' || language === 'cpp') return cpp();
-  return [];
+  return buildIdeLanguageExtension(language as IdeLanguageId);
 }
 
 function buildCodeLabCmTheme(
@@ -524,6 +524,10 @@ export const CodeLabEditor = memo(function CodeLabEditor({
   const debounceTimerRef = useRef<number | null>(null);
   const pendingClickCoordsRef = useRef<{ x: number; y: number } | null>(null);
   const lastCommittedValueRef = useRef<string>(value);
+  const languageRef = useRef<IdeLanguageId>(language as IdeLanguageId);
+  languageRef.current = language as IdeLanguageId;
+  const kindRef = useRef<'code' | 'markdown'>(kind);
+  kindRef.current = kind;
   const [glowFrame, setGlowFrame] = useState<{
     top: number;
     height: number;
@@ -590,9 +594,10 @@ export const CodeLabEditor = memo(function CodeLabEditor({
             appearance.wordWrap ? EditorView.lineWrapping : [],
           ),
           cellTabSizeCompartment.of(EditorState.tabSize.of(appearance.tabSize)),
+          createCodeLabCompletionExtension(languageRef, kindRef),
           Prec.highest(
             EditorView.domEventHandlers({
-              keydown(event) {
+              keydown(event, view) {
                 if (event.key === 'Enter' && event.shiftKey) {
                   event.preventDefault();
                   flushPendingCommit();
@@ -610,6 +615,11 @@ export const CodeLabEditor = memo(function CodeLabEditor({
                   return true;
                 }
                 if (event.key === 'Escape') {
+                  if (completionStatus(view.state) !== null) {
+                    event.preventDefault();
+                    closeCompletion(view);
+                    return true;
+                  }
                   event.preventDefault();
                   flushPendingCommit();
                   viewRef.current?.contentDOM.blur();

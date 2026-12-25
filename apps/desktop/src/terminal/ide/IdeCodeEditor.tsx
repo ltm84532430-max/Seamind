@@ -7,14 +7,6 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import {
-  autocompletion,
-  type CompletionContext,
-  type CompletionResult,
-} from '@codemirror/autocomplete';
-import { cpp } from '@codemirror/lang-cpp';
-import { markdown } from '@codemirror/lang-markdown';
-import { python } from '@codemirror/lang-python';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import {
   Annotation,
@@ -30,7 +22,9 @@ import {
 import { tags } from '@lezer/highlight';
 import { basicSetup, EditorView } from 'codemirror';
 import type { Theme } from '../../app/app-storage';
+import { createIdeCompletionExtension } from './completions/engine';
 import { ideApi } from './ide-api';
+import { buildIdeLanguageExtension } from './ide-languages';
 import {
   detectInteractiveCells,
   extractInteractiveCellAtLine,
@@ -43,6 +37,7 @@ import type {
   IdeDefinitionLocation,
   IdeDiagnostic,
   IdeLanguageId,
+  IdeWorkspaceSymbol,
 } from './ide-types';
 
 const externalSyncAnnotation = Annotation.define<boolean>();
@@ -143,6 +138,7 @@ export interface IdeCodeEditorProps {
   language: IdeLanguageId;
   theme: Theme;
   diagnostics?: IdeDiagnostic[];
+  workspaceSymbols?: readonly IdeWorkspaceSymbol[];
   lspEnabled?: boolean;
   readOnly?: boolean;
   showMinimap?: boolean;
@@ -154,21 +150,6 @@ export interface IdeCodeEditorProps {
   onFocus?: () => void;
   onGotoDefinition?: (loc: IdeDefinitionLocation) => void;
   onRunInteractiveCode?: (title: string, code: string) => void;
-}
-
-function buildLanguageExtension(language: IdeLanguageId): Extension {
-  switch (language) {
-    case 'python':
-      return python();
-    case 'cpp':
-    case 'c':
-    case 'cuda':
-      return cpp();
-    case 'markdown':
-      return markdown();
-    default:
-      return [];
-  }
 }
 
 function buildIdeHighlightStyle(): HighlightStyle {
@@ -282,6 +263,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   language,
   theme,
   diagnostics = [],
+  workspaceSymbols = [],
   lspEnabled = false,
   readOnly = false,
   showMinimap = true,
@@ -347,6 +329,8 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   languageRef.current = language;
   const lspEnabledRef = useRef(lspEnabled);
   lspEnabledRef.current = lspEnabled;
+  const workspaceSymbolsRef = useRef<readonly IdeWorkspaceSymbol[]>(workspaceSymbols);
+  workspaceSymbolsRef.current = workspaceSymbols;
   const diagnosticsRef = useRef(diagnostics);
   diagnosticsRef.current = diagnostics;
   const themeRef = useRef(theme);
@@ -609,43 +593,13 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
         .catch(() => {});
     };
 
-    const lspCompletionSource = async (
-      context: CompletionContext,
-    ): Promise<CompletionResult | null> => {
-      const root = projectRootRef.current;
-      const rel = relativePathRef.current;
-      if (!root || !rel || !lspEnabledRef.current) return null;
-      const word = context.matchBefore(/[\w$]+/);
-      const isDot =
-        context.pos > 0 &&
-        context.state.sliceDoc(context.pos - 1, context.pos) === '.';
-      if (!context.explicit && !isDot && (!word || word.text.length < 2)) {
-        return null;
-      }
-      const lineObj = context.state.doc.lineAt(context.pos);
-      try {
-        const items = await ideApi.lspComplete({
-          root,
-          relativePath: rel,
-          language: languageRef.current,
-          line: lineObj.number,
-          character: context.pos - lineObj.from + 1,
-        });
-        if (!items.length) return null;
-        return {
-          from: word ? word.from : context.pos,
-          options: items.map((item) => ({
-            label: item.label,
-            type: item.kind,
-            detail: item.detail ?? undefined,
-            info: item.documentation ?? undefined,
-            apply: item.insertText ?? item.label,
-          })),
-        };
-      } catch {
-        return null;
-      }
-    };
+    const completionExt = createIdeCompletionExtension({
+      projectRootRef,
+      relativePathRef,
+      languageRef,
+      lspEnabledRef,
+      workspaceSymbolsRef,
+    });
 
     const updateListener = EditorView.updateListener.of((update) => {
       if (update.docChanged) {
@@ -848,10 +802,12 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
         EditorState.readOnly.of(readOnly),
         EditorView.editable.of(!readOnly),
         syntaxHighlighting(highlightStyle),
-        languageCompartment.of(buildLanguageExtension(language)),
+        languageCompartment.of(
+          buildIdeLanguageExtension(language, relativePath),
+        ),
         themeCompartment.of(buildIdeEditorTheme(theme)),
         diagnosticsField,
-        autocompletion({ override: [lspCompletionSource] }),
+        completionExt,
         updateListener,
         domHandlers,
       ],
@@ -930,10 +886,10 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     if (!view) return;
     view.dispatch({
       effects: languageCompartment.reconfigure(
-        buildLanguageExtension(language),
+        buildIdeLanguageExtension(language, relativePath),
       ),
     });
-  }, [language]);
+  }, [language, relativePath]);
 
   useEffect(() => {
     const view = viewRef.current;

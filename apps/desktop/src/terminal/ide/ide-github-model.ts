@@ -128,3 +128,79 @@ export function authSourceLabel(source: string): string {
   if (source === 'env') return '环境变量令牌';
   return '未连接';
 }
+
+export type GitHubContributionViewMode = '2d' | '3d';
+export type GitHubContributionPalette = 'green' | 'accent';
+
+export const CONTRIBUTION_BAR_STEP = 0.88;
+export const CONTRIBUTION_BAR_BASE_HEIGHT = 0.14;
+export const CONTRIBUTION_BAR_MIN_ACTIVE_HEIGHT = 0.42;
+export const CONTRIBUTION_BAR_MAX_EXTRA_HEIGHT = 6.2;
+
+export interface ContributionBarLayoutItem {
+  day: IdeGitHubContributionDay;
+  weekIndex: number;
+  weekday: number;
+  x: number;
+  z: number;
+  targetHeight: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}
+
+export interface ContributionBarLayout {
+  items: ContributionBarLayoutItem[];
+  weekCount: number;
+  gridWidth: number;
+  gridDepth: number;
+}
+
+/**
+ * Maps daily contribution counts to architectural bar heights using a concave
+ * power curve so low-count days remain clearly visible beside peak commit days.
+ */
+export function computeContributionBarHeight(
+  count: number,
+  maxDaily: number,
+): number {
+  if (!Number.isFinite(count) || count <= 0) {
+    return CONTRIBUTION_BAR_BASE_HEIGHT;
+  }
+  const safeMax = Math.max(1, Number.isFinite(maxDaily) ? maxDaily : 1);
+  const ratio = Math.min(1, count / safeMax);
+  return (
+    CONTRIBUTION_BAR_MIN_ACTIVE_HEIGHT +
+    Math.pow(ratio, 0.56) * CONTRIBUTION_BAR_MAX_EXTRA_HEIGHT
+  );
+}
+
+export function buildContributionBarLayout(
+  weeks: readonly (readonly IdeGitHubContributionDay[])[],
+  maxDaily: number,
+): ContributionBarLayout {
+  const weekCount = Math.max(1, weeks.length);
+  const gridWidth = weekCount * CONTRIBUTION_BAR_STEP;
+  const gridDepth = 7 * CONTRIBUTION_BAR_STEP;
+  const originX = -((weekCount - 1) * CONTRIBUTION_BAR_STEP) / 2;
+  const originZ = -(6 * CONTRIBUTION_BAR_STEP) / 2;
+  const items: ContributionBarLayoutItem[] = [];
+
+  for (let w = 0; w < weeks.length; w += 1) {
+    const week = weeks[w] ?? [];
+    for (const day of week) {
+      const weekday = Math.max(0, Math.min(6, Math.round(day.weekday)));
+      const clampedLevel = Math.max(0, Math.min(4, Math.round(day.level))) as
+        0 | 1 | 2 | 3 | 4;
+      items.push({
+        day,
+        weekIndex: w,
+        weekday,
+        x: originX + w * CONTRIBUTION_BAR_STEP,
+        z: originZ + weekday * CONTRIBUTION_BAR_STEP,
+        targetHeight: computeContributionBarHeight(day.count, maxDaily),
+        level: clampedLevel,
+      });
+    }
+  }
+
+  return { items, weekCount, gridWidth, gridDepth };
+}

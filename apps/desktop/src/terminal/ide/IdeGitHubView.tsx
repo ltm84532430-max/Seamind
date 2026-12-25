@@ -8,9 +8,12 @@ import {
   filterAndSortGitHubRepos,
   formatRelativeIsoTime,
   formatRepoSizeKb,
+  type GitHubContributionPalette,
+  type GitHubContributionViewMode,
   type GitHubRepoFilter,
   type GitHubRepoSort,
 } from './ide-github-model';
+import { IdeGitHubContributions3D } from './IdeGitHubContributions3D';
 import { projectFolderName } from './ide-model';
 import type {
   IdeGitHubAuthStatus,
@@ -36,6 +39,24 @@ const HEATMAP_GAP = 3;
 const HEATMAP_STEP = HEATMAP_CELL + HEATMAP_GAP;
 const HEATMAP_LEFT_PAD = 26;
 const HEATMAP_TOP_PAD = 18;
+const VIEW_MODE_KEY = 'seamind:github-contrib-view:v1';
+const PALETTE_KEY = 'seamind:github-contrib-palette:v1';
+
+function readStoredViewMode(): GitHubContributionViewMode {
+  try {
+    return localStorage.getItem(VIEW_MODE_KEY) === '2d' ? '2d' : '3d';
+  } catch {
+    return '3d';
+  }
+}
+
+function readStoredPalette(): GitHubContributionPalette {
+  try {
+    return localStorage.getItem(PALETTE_KEY) === 'accent' ? 'accent' : 'green';
+  } catch {
+    return 'green';
+  }
+}
 
 export const IdeGitHubView = memo(function IdeGitHubView({
   projectRoot,
@@ -59,6 +80,33 @@ export const IdeGitHubView = memo(function IdeGitHubView({
   const [hoveredDay, setHoveredDay] = useState<IdeGitHubContributionDay | null>(
     null,
   );
+  const [contribView, setContribView] =
+    useState<GitHubContributionViewMode>(readStoredViewMode);
+  const [contribPalette, setContribPalette] =
+    useState<GitHubContributionPalette>(readStoredPalette);
+  const [resetSignal, setResetSignal] = useState(0);
+
+  const changeContribView = useCallback((mode: GitHubContributionViewMode) => {
+    setContribView(mode);
+    setHoveredDay(null);
+    try {
+      localStorage.setItem(VIEW_MODE_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const toggleContribPalette = useCallback(() => {
+    setContribPalette((prev) => {
+      const next = prev === 'green' ? 'accent' : 'green';
+      try {
+        localStorage.setItem(PALETTE_KEY, next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   // Token management drawer (collapsed by default)
   const [tokenPanelOpen, setTokenPanelOpen] = useState(false);
@@ -462,81 +510,153 @@ export const IdeGitHubView = memo(function IdeGitHubView({
                 </div>
               </div>
 
-              {/* 53-Week Contribution Calendar Heatmap */}
+              {/* 53-Week Contribution Calendar (2D Heatmap / 3D Skyline Bars) */}
               <div className="igh-heatmap-block">
                 <div className="igh-heatmap-head">
                   <span className="igh-heatmap-readout">
                     {hoveredDay
                       ? `${hoveredDay.date} · ${hoveredDay.count} 次贡献`
-                      : '悬停任意方格查看当日提交详情'}
+                      : contribView === '3d'
+                        ? '拖拽旋转 · 滚轮缩放 · 悬停查看当日提交'
+                        : '悬停任意方格查看当日提交详情'}
                   </span>
-                  <div className="igh-legend" aria-label="贡献热力图例">
-                    <span>少</span>
-                    <i className="igh-cell-l0" />
-                    <i className="igh-cell-l1" />
-                    <i className="igh-cell-l2" />
-                    <i className="igh-cell-l3" />
-                    <i className="igh-cell-l4" />
-                    <span>多</span>
+                  <div className="igh-heatmap-controls">
+                    <div
+                      className="igh-view-switch"
+                      role="tablist"
+                      aria-label="贡献图视图模式"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={contribView === '2d'}
+                        className={`igh-utab${contribView === '2d' ? ' is-active' : ''}`}
+                        onClick={() => changeContribView('2d')}
+                      >
+                        2D
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={contribView === '3d'}
+                        className={`igh-utab${contribView === '3d' ? ' is-active' : ''}`}
+                        onClick={() => changeContribView('3d')}
+                      >
+                        3D
+                      </button>
+                    </div>
+                    {contribView === '3d' && (
+                      <>
+                        <i className="igh-sep" aria-hidden="true" />
+                        <button
+                          type="button"
+                          className="igh-text-btn"
+                          title="切换 3D 柱体配色（GitHub 绿阶 / 当前主题色）"
+                          onClick={toggleContribPalette}
+                        >
+                          {contribPalette === 'green' ? '绿阶' : '主题色'}
+                        </button>
+                        <button
+                          type="button"
+                          className="igh-text-btn"
+                          title="重置 3D 视角（也可双击画布）"
+                          onClick={() => setResetSignal((v) => v + 1)}
+                        >
+                          重置视角
+                        </button>
+                      </>
+                    )}
+                    <i className="igh-sep" aria-hidden="true" />
+                    <div
+                      className={`igh-legend${contribPalette === 'accent' && contribView === '3d' ? ' is-accent' : ''}`}
+                      aria-label="贡献热力图例"
+                    >
+                      <span>少</span>
+                      <i className="igh-cell-l0" />
+                      <i className="igh-cell-l1" />
+                      <i className="igh-cell-l2" />
+                      <i className="igh-cell-l3" />
+                      <i className="igh-cell-l4" />
+                      <span>多</span>
+                    </div>
                   </div>
                 </div>
 
-                <div className="igh-heatmap-scroll">
-                  <svg
-                    width={svgWidth}
-                    height={svgHeight}
-                    viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-                    className="igh-heatmap-svg"
-                    role="img"
-                    aria-label="GitHub 贡献热力图"
-                    onMouseLeave={() => setHoveredDay(null)}
-                  >
-                    {monthLabels.map((m) => (
-                      <text
-                        key={`${m.weekIndex}-${m.label}`}
-                        x={HEATMAP_LEFT_PAD + m.weekIndex * HEATMAP_STEP}
-                        y={11}
-                        className="igh-svg-axis"
-                      >
-                        {m.label}
-                      </text>
-                    ))}
-                    {[
-                      { row: 1, label: '一' },
-                      { row: 3, label: '三' },
-                      { row: 5, label: '五' },
-                    ].map((wk) => (
-                      <text
-                        key={wk.row}
-                        x={0}
-                        y={HEATMAP_TOP_PAD + wk.row * HEATMAP_STEP + 9}
-                        className="igh-svg-axis"
-                      >
-                        {wk.label}
-                      </text>
-                    ))}
-
-                    {weeks.map((week, wIdx) =>
-                      week.map((day) => {
-                        const x = HEATMAP_LEFT_PAD + wIdx * HEATMAP_STEP;
-                        const y = HEATMAP_TOP_PAD + day.weekday * HEATMAP_STEP;
-                        const isHovered = hoveredDay?.date === day.date;
-                        return (
-                          <rect
-                            key={day.date}
-                            x={x}
-                            y={y}
-                            width={HEATMAP_CELL}
-                            height={HEATMAP_CELL}
-                            rx={2}
-                            ry={2}
-                            className={`igh-hm-cell is-l${day.level}${isHovered ? ' is-hover' : ''}`}
-                            onMouseEnter={() => setHoveredDay(day)}
-                          />
+                <div className="igh-heatmap-stage">
+                  {contribView === '3d' ? (
+                    <IdeGitHubContributions3D
+                      weeks={weeks}
+                      maxDaily={overview.contributions.maxDaily}
+                      palette={contribPalette}
+                      resetSignal={resetSignal}
+                      onHoverDay={setHoveredDay}
+                      onFallbackTo2D={() => {
+                        changeContribView('2d');
+                        onFlashNotice(
+                          '当前 WebGL 不可用，已自动切换至 2D 热力图',
                         );
-                      }),
-                    )}
-                  </svg>
+                      }}
+                    />
+                  ) : (
+                    <div className="igh-heatmap-scroll">
+                      <svg
+                        width={svgWidth}
+                        height={svgHeight}
+                        viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+                        className="igh-heatmap-svg"
+                        role="img"
+                        aria-label="GitHub 贡献热力图"
+                        onMouseLeave={() => setHoveredDay(null)}
+                      >
+                        {monthLabels.map((m) => (
+                          <text
+                            key={`${m.weekIndex}-${m.label}`}
+                            x={HEATMAP_LEFT_PAD + m.weekIndex * HEATMAP_STEP}
+                            y={11}
+                            className="igh-svg-axis"
+                          >
+                            {m.label}
+                          </text>
+                        ))}
+                        {[
+                          { row: 1, label: '一' },
+                          { row: 3, label: '三' },
+                          { row: 5, label: '五' },
+                        ].map((wk) => (
+                          <text
+                            key={wk.row}
+                            x={0}
+                            y={HEATMAP_TOP_PAD + wk.row * HEATMAP_STEP + 9}
+                            className="igh-svg-axis"
+                          >
+                            {wk.label}
+                          </text>
+                        ))}
+
+                        {weeks.map((week, wIdx) =>
+                          week.map((day) => {
+                            const x = HEATMAP_LEFT_PAD + wIdx * HEATMAP_STEP;
+                            const y =
+                              HEATMAP_TOP_PAD + day.weekday * HEATMAP_STEP;
+                            const isHovered = hoveredDay?.date === day.date;
+                            return (
+                              <rect
+                                key={day.date}
+                                x={x}
+                                y={y}
+                                width={HEATMAP_CELL}
+                                height={HEATMAP_CELL}
+                                rx={2}
+                                ry={2}
+                                className={`igh-hm-cell is-l${day.level}${isHovered ? ' is-hover' : ''}`}
+                                onMouseEnter={() => setHoveredDay(day)}
+                              />
+                            );
+                          }),
+                        )}
+                      </svg>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

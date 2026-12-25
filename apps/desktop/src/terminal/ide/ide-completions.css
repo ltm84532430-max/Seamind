@@ -1,0 +1,217 @@
+/* ==========================================================================
+   Seamind IDE & Jupyter Shared IntelliSense Autocomplete Popup (100% Flat CSS)
+   Scoped to `.ide-workspace` and `.codelab-root` so Knowledge Base tooltips
+   remain unaffected. Uses unified semantic `--ui-*` tokens.
+   ========================================================================== */
+
+.ide-workspace .cm-tooltip.cm-tooltip-autocomplete,
+.codelab-root .cm-tooltip.cm-tooltip-autocomplete {
+  border: 1px solid var(--ui-border-default, var(--ui-border-subtle));
+  border-radius: 7px;
+  background: var(--ui-surface-elevated, var(--ui-surface-card));
+  box-shadow: 0 10px 28px
+    color-mix(in srgb, var(--ui-ink-primary) 16%, transparent);
+  overflow: hidden;
+  padding: 3px;
+  font-family: var(--ui-font);
+  z-index: 260;
+}
+
+.ide-workspace .cm-tooltip-autocomplete > ul,
+.codelab-root .cm-tooltip-autocomplete > ul {
+  min-width: 240px;
+  max-width: 380px;
+  max-height: 268px;
+  font-family: var(
+    --font-mono,
+    'JetBrains Mono',
+    'Cascadia Code',
+    Consolas,
+    monospace
+  );
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 0;
+  margin: 0;
+}
+
+.ide-workspace .cm-tooltip-autocomplete > ul > li.ide-cm-opt,
+.codelab-root .cm-tooltip-autocomplete > ul > li.ide-cm-opt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 25px;
+  padding: 3px 8px 3px 6px;
+  border-radius: 5px;
+  color: var(--ui-ink-primary);
+  cursor: pointer;
+}
+
+.ide-workspace .cm-tooltip-autocomplete > ul > li.ide-cm-opt[aria-selected],
+.codelab-root .cm-tooltip-autocomplete > ul > li.ide-cm-opt[aria-selected] {
+  background: color-mix(in srgb, var(--ui-accent-primary) 14%, transparent);
+  color: var(--ui-ink-primary);
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionLabel,
+.codelab-root .cm-tooltip-autocomplete .cm-completionLabel {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionMatchedText,
+.codelab-root .cm-tooltip-autocomplete .cm-completionMatchedText {
+  text-decoration: none;
+  color: var(--ui-accent-primary);
+  font-weight: 700;
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionDetail,
+.codelab-root .cm-tooltip-autocomplete .cm-completionDetail {
+  margin-left: auto;
+  padding-left: 10px;
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--ui-ink-muted);
+  opacity: 0.88;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 170px;
+}
+
+/* Crisp Semantic Completion Kind Badges */
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 16px;
+  padding: 0;
+  margin-right: 0;
+  border-radius: 3.5px;
+  font-family: var(--ui-font);
+  font-size: 9.5px;
+  font-weight: 700;
+  font-style: normal;
+  line-height: 1;
+  opacity: 1;
+  flex: 0 0 auto;
+  background: color-mix(in srgb, var(--ui-ink-muted) 14%, transparent);
+  color: var(--ui-ink-secondary);
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon::after,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon::after {
+  content: 'T';
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-function,
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-method,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-function,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-method {
+  background: color-mix(in srgb, var(--ui-accent-primary) 16%, transparent);
+  color: var(--ui-accent-primary);
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-function::after,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-function::after {
+  content: 'fn';
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-method::after,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-method::after {
+  content: 'm';
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-class,
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-interface,
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-type,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-class,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-interface,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-type {
+  background: color-mix(in srgb, var(--ui-warning) 18%, transparent);
+  color: var(--ui-warning);
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-class::after,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-class::after {
+  content: 'C';
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-interface::after,
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-type::after,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-interface::after,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-type::after {
+  content: 'T';
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-snippet,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-snippet {
+  background: color-mix(in srgb, var(--ui-success) 16%, transparent);
+  color: var(--ui-success);
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-snippet::after,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-snippet::after {
+  content: '{}';
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-keyword::after,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-keyword::after {
+  content: 'kw';
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-variable::after,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-variable::after {
+  content: 'v';
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-property::after,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-property::after {
+  content: 'p';
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-constant::after,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-constant::after {
+  content: 'K';
+}
+
+.ide-workspace .cm-tooltip-autocomplete .cm-completionIcon-namespace::after,
+.codelab-root .cm-tooltip-autocomplete .cm-completionIcon-namespace::after {
+  content: 'M';
+}
+
+/* Right-Side Documentation Info Card */
+.ide-workspace .cm-tooltip.cm-completionInfo,
+.codelab-root .cm-tooltip.cm-completionInfo {
+  border: 1px solid var(--ui-border-default, var(--ui-border-subtle));
+  border-radius: 7px;
+  background: var(--ui-surface-elevated, var(--ui-surface-card));
+  color: var(--ui-ink-secondary);
+  box-shadow: 0 8px 22px
+    color-mix(in srgb, var(--ui-ink-primary) 13%, transparent);
+  font-family: var(--ui-font);
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 7px 10px;
+  max-width: 280px;
+  margin-left: 4px;
+  z-index: 260;
+}
+
+/* Snippet Active Placeholder Highlight */
+.ide-workspace .cm-snippetField,
+.codelab-root .cm-snippetField {
+  background: color-mix(in srgb, var(--ui-accent-primary) 14%, transparent);
+  border-radius: 3px;
+}
+
+.ide-workspace .cm-snippetFieldPosition,
+.codelab-root .cm-snippetFieldPosition {
+  border-left: 2px solid var(--ui-accent-primary);
+}

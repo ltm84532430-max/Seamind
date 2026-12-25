@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   authSourceLabel,
+  buildContributionBarLayout,
+  computeContributionBarHeight,
   computeHeatmapMonthLabels,
+  CONTRIBUTION_BAR_BASE_HEIGHT,
   filterAndSortGitHubRepos,
   formatRelativeIsoTime,
   formatRepoSizeKb,
@@ -123,6 +126,36 @@ describe('IDE GitHub Hub Model', () => {
       query: '',
     });
     expect(forks.map((r) => r.name)).toEqual(['nvitop-fork']);
+  });
+
+  it('maps contribution counts to concave 3D bar heights centered on the tray', () => {
+    expect(computeContributionBarHeight(0, 58)).toBe(
+      CONTRIBUTION_BAR_BASE_HEIGHT,
+    );
+    const low = computeContributionBarHeight(1, 58);
+    const mid = computeContributionBarHeight(12, 58);
+    const peak = computeContributionBarHeight(58, 58);
+    expect(low).toBeGreaterThan(CONTRIBUTION_BAR_BASE_HEIGHT);
+    expect(mid).toBeGreaterThan(low);
+    expect(peak).toBeGreaterThan(mid);
+    // Concave scaling ensures low days remain taller than a naive linear ratio
+    expect(low / peak).toBeGreaterThan(1 / 58);
+
+    const weeks: IdeGitHubContributionDay[][] = [
+      [
+        { date: '2026-12-06', count: 0, level: 0, weekday: 0 },
+        { date: '2026-12-07', count: 5, level: 2, weekday: 1 },
+      ],
+      [{ date: '2026-12-13', count: 20, level: 4, weekday: 0 }],
+    ];
+    const layout = buildContributionBarLayout(weeks, 20);
+    expect(layout.items).toHaveLength(3);
+    expect(layout.weekCount).toBe(2);
+    expect(layout.items[0].x).toBeLessThan(layout.items[2].x);
+    expect(layout.items[0].z).toBeLessThan(layout.items[1].z);
+    expect(layout.items[2].targetHeight).toBeGreaterThan(
+      layout.items[1].targetHeight,
+    );
   });
 
   it('formats relative ISO timestamps, repo sizes, and auth source labels', () => {

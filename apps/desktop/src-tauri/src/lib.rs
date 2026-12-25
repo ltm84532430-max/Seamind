@@ -334,6 +334,7 @@ pub fn run() {
             ide::ide_git_blame,
             ide::ide_git_worktrees,
             ide::ide_extract_symbols,
+            ide::ide_index_project_symbols,
             ide::ide_lsp_detect,
             ide::ide_lsp_sync_document,
             ide::ide_lsp_complete,

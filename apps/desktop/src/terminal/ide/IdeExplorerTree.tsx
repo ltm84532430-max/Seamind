@@ -13,7 +13,15 @@ import { detectIdeLanguage } from './ide-model';
 import type { IdeDirEntry } from './ide-types';
 
 export type IdeExplorerFilter =
-  'all' | 'python' | 'c_cpp' | 'ts_js' | 'rust' | 'sql_data' | 'changed';
+  | 'all'
+  | 'python'
+  | 'c_cpp'
+  | 'java'
+  | 'ts_js'
+  | 'r'
+  | 'rust'
+  | 'sql_data'
+  | 'changed';
 
 export interface IdeExplorerCreatingItem {
   parentDir: string;
@@ -63,8 +71,17 @@ export function matchesIdeExplorerFilter(
       return lang === 'python' || ext === 'ipynb';
     case 'c_cpp':
       return lang === 'c' || lang === 'cpp' || lang === 'cuda';
+    case 'java':
+      return lang === 'java';
     case 'ts_js':
-      return lang === 'typescript' || lang === 'javascript';
+      return (
+        lang === 'typescript' ||
+        lang === 'javascript' ||
+        lang === 'html' ||
+        lang === 'css'
+      );
+    case 'r':
+      return lang === 'r';
     case 'rust':
       return lang === 'rust' || lower.endsWith('cargo.toml');
     case 'sql_data':

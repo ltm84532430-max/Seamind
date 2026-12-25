@@ -29,6 +29,12 @@ export function detectIdeLanguage(relativePath: string): IdeLanguageId {
     case 'mjs':
     case 'cjs':
       return 'javascript';
+    case 'java':
+      return 'java';
+    case 'r':
+    case 'rmd':
+    case 'qmd':
+      return 'r';
     case 'rs':
       return 'rust';
     case 'cpp':
@@ -85,6 +91,10 @@ export function ideLanguageBadge(lang: IdeLanguageId): string {
       return 'TS';
     case 'javascript':
       return 'JS';
+    case 'java':
+      return 'JAVA';
+    case 'r':
+      return 'R';
     case 'rust':
       return 'RS';
     case 'cpp':
@@ -122,6 +132,10 @@ export function ideLanguageLabel(lang: IdeLanguageId): string {
       return 'TypeScript';
     case 'javascript':
       return 'JavaScript';
+    case 'java':
+      return 'Java';
+    case 'r':
+      return 'R';
     case 'rust':
       return 'Rust';
     case 'cpp':
