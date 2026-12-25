@@ -71,6 +71,11 @@ import {
 import KnowledgeHeatmap from './KnowledgeHeatmap';
 import { KnowledgeRelationshipGraph } from './KnowledgeRelationshipGraph';
 import { PrerequisiteGalaxyWorkspace } from './PrerequisiteGalaxyWorkspace';
+import { LogicChainWorkspace } from './LogicChainWorkspace';
+import {
+  SEAMIND_LOGIC_CHAIN_DROP_NOTE_EVENT,
+  type LogicChainDropNoteDetail,
+} from './logic-chain-types';
 import { VaultReadingVisibleContext } from './vault-graph-store';
 import { WorkspaceNavIcon } from '../app/PrimaryNavIcons';
 import type { RelationshipTarget } from './knowledge-relationship-model';
@@ -120,12 +125,13 @@ export interface KnowledgeWorkspaceProps {
 }
 
 const GRAPH_MODE_STORAGE_KEY = 'seamind.knowledge.graph-mode.v1';
-type KnowledgeGraphMode = 'vault' | 'prerequisite';
+type KnowledgeGraphMode = 'vault' | 'prerequisite' | 'logic-chain';
 
 function readKnowledgeGraphMode(): KnowledgeGraphMode {
   try {
     const raw = window.localStorage.getItem(GRAPH_MODE_STORAGE_KEY);
-    return raw === 'prerequisite' ? 'prerequisite' : 'vault';
+    if (raw === 'prerequisite' || raw === 'logic-chain') return raw;
+    return 'vault';
   } catch {
     return 'vault';
   }
@@ -137,6 +143,7 @@ interface KnowledgeNoteDragState {
   clientX: number;
   clientY: number;
   hoverFolder: string | null;
+  hoverLogicChain: boolean;
 }
 
 const KB_LONG_PRESS_MOUSE_MS = 180;
@@ -144,6 +151,22 @@ const KB_LONG_PRESS_TOUCH_MS = 220;
 const KB_MOUSE_DRAG_START_PX = 7;
 const KB_TOUCH_MOVE_CANCEL_PX = 8;
 const KB_AUTO_EXPAND_HOVER_MS = 420;
+
+function detectLogicChainDropZoneAtPoint(
+  clientX: number,
+  clientY: number,
+): boolean {
+  if (typeof document === 'undefined' || !document.elementsFromPoint) {
+    return false;
+  }
+  const elements = document.elementsFromPoint(clientX, clientY);
+  for (const el of elements) {
+    if (el.closest('[data-logic-chain-drop-zone="true"]')) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function detectKnowledgeDropFolderAtPoint(
   clientX: number,
@@ -809,6 +832,23 @@ export default function KnowledgeWorkspace({
       return;
     }
     onOpenNote(doc, { location: target.location, focusExistingPane: true });
+  };
+  const openLogicChainSplitWithDocument = (docPath: string) => {
+    const normalizedTarget = normalizeKnowledgePath(docPath);
+    const doc = documents.find(
+      (item) =>
+        item.relativePath === docPath ||
+        normalizeKnowledgePath(item.relativePath) === normalizedTarget,
+    );
+    if (!doc || doc.kind === 'mindmap') return;
+    setGraphOpen(false);
+    setGraphMode('logic-chain');
+    split.showOverview(false);
+    if (visibleKnowledgePaneCount(split.splitState.splitMode) < 2) {
+      split.switchLayout('vertical');
+    }
+    setPaneGraphModes({ 0: 'logic-chain' });
+    openNote(doc, { targetPaneIndex: 1, focusExistingPane: true });
   };
   const [query, setQuery] = useState('');
   const [activeSource, setActiveSource] =
@@ -1813,12 +1853,17 @@ export default function KnowledgeWorkspace({
         setFabMenuOpen(false);
         setFolderContextMenu(null);
         const hoverFolder = updateHoverAndAutoExpand(latestX, latestY);
+        const hoverLogicChain = detectLogicChainDropZoneAtPoint(
+          latestX,
+          latestY,
+        );
         const nextState: KnowledgeNoteDragState = {
           note,
           sourceFolder,
           clientX: latestX,
           clientY: latestY,
           hoverFolder,
+          hoverLogicChain,
         };
         noteDragStateRef.current = nextState;
         setNoteDragState(nextState);
@@ -1837,7 +1882,18 @@ export default function KnowledgeWorkspace({
         const current = noteDragStateRef.current;
         noteDragStateRef.current = null;
         setNoteDragState(null);
-        if (
+        if (commit && current && current.hoverLogicChain) {
+          const detail: LogicChainDropNoteDetail = {
+            relativePath: current.note.relativePath,
+            title: current.note.title,
+            category: current.note.category,
+            clientX: current.clientX,
+            clientY: current.clientY,
+          };
+          window.dispatchEvent(
+            new CustomEvent(SEAMIND_LOGIC_CHAIN_DROP_NOTE_EVENT, { detail }),
+          );
+        } else if (
           commit &&
           current &&
           current.hoverFolder &&
@@ -1889,12 +1945,17 @@ export default function KnowledgeWorkspace({
         }
         moveEvent.preventDefault();
         const hoverFolder = updateHoverAndAutoExpand(latestX, latestY);
+        const hoverLogicChain = detectLogicChainDropZoneAtPoint(
+          latestX,
+          latestY,
+        );
         const nextState: KnowledgeNoteDragState = {
           note,
           sourceFolder,
           clientX: latestX,
           clientY: latestY,
           hoverFolder,
+          hoverLogicChain,
         };
         noteDragStateRef.current = nextState;
         setNoteDragState(nextState);
@@ -2981,6 +3042,12 @@ export default function KnowledgeWorkspace({
                   visibleCount > 1 && !isStageZoomed && hasDocStage
                     ? `在当前分栏 P${split.safeFocusedPaneIndex + 1} 打开`
                     : null;
+                const activeModeShortLabel =
+                  activeGraphIndicator === 'prerequisite'
+                    ? '前置星系'
+                    : activeGraphIndicator === 'logic-chain'
+                      ? '逻辑导图'
+                      : '文件星图';
 
                 return (
                   <>
@@ -2995,20 +3062,16 @@ export default function KnowledgeWorkspace({
                       title={
                         splitModeTargetHint
                           ? `选择关系图谱视图（${splitModeTargetHint}，保持分屏对照）`
-                          : '选择关系图谱视图（文件星图 / 知识前置星系）'
+                          : '选择关系图谱视图（文件星图 / 知识前置星系 / 文档逻辑导图）'
                       }
                       onClick={() => setGraphMenuOpen((prev) => !prev)}
                     >
                       <WorkspaceNavIcon name="relations" />
                       <span>
                         {activeGraphIndicator
-                          ? activeGraphIndicator === 'prerequisite'
-                            ? focusedGraphMode
-                              ? `P${split.safeFocusedPaneIndex + 1} · 前置星系`
-                              : '关系图谱 · 前置星系'
-                            : focusedGraphMode
-                              ? `P${split.safeFocusedPaneIndex + 1} · 文件星图`
-                              : '关系图谱 · 文件星图'
+                          ? focusedGraphMode
+                            ? `P${split.safeFocusedPaneIndex + 1} · ${activeModeShortLabel}`
+                            : `关系图谱 · ${activeModeShortLabel}`
                           : '关系图谱'}
                       </span>
                       <span className="kb-graph-tab-caret" aria-hidden="true">
@@ -3168,6 +3231,68 @@ export default function KnowledgeWorkspace({
                             <span className="kb-graph-mode-card-desc">
                               以学科为中心拆解理论 / 底层常识 /
                               应用，并反向绑定文档
+                            </span>
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={activeGraphIndicator === 'logic-chain'}
+                          className={`kb-graph-mode-card${activeGraphIndicator === 'logic-chain' ? ' is-selected' : ''}`}
+                          onClick={() => openGraphInWorkspace('logic-chain')}
+                        >
+                          <span
+                            className="kb-graph-mode-card-icon is-logic-chain"
+                            aria-hidden="true"
+                          >
+                            <svg viewBox="0 0 20 20" fill="none">
+                              <rect
+                                x="2"
+                                y="7.5"
+                                width="4.8"
+                                height="5"
+                                rx="1.2"
+                                stroke="currentColor"
+                                strokeWidth="1.35"
+                              />
+                              <rect
+                                x="13.2"
+                                y="3"
+                                width="4.8"
+                                height="4.6"
+                                rx="1.2"
+                                stroke="currentColor"
+                                strokeWidth="1.35"
+                              />
+                              <rect
+                                x="13.2"
+                                y="12.4"
+                                width="4.8"
+                                height="4.6"
+                                rx="1.2"
+                                stroke="currentColor"
+                                strokeWidth="1.35"
+                              />
+                              <path
+                                d="M6.8 10h2.8c1.1 0 1.5-4.7 3-4.7h.6M9.6 10c1.1 0 1.5 4.7 3 4.7h.6"
+                                stroke="currentColor"
+                                strokeWidth="1.35"
+                                strokeLinecap="round"
+                              />
+                            </svg>
+                          </span>
+                          <span className="kb-graph-mode-card-body">
+                            <span className="kb-graph-mode-card-head">
+                              <strong>文档逻辑导图</strong>
+                              {activeGraphIndicator === 'logic-chain' && (
+                                <span className="kb-graph-mode-card-badge">
+                                  当前
+                                </span>
+                              )}
+                            </span>
+                            <span className="kb-graph-mode-card-desc">
+                              非反链接传导链：拖入笔记按推导顺序连线，支持分屏对照阅读
                             </span>
                           </span>
                         </button>
@@ -3387,6 +3512,17 @@ export default function KnowledgeWorkspace({
                   renderMarkdownPreview={workbench.renderMarkdownPreview}
                   onOpen={openGraphTarget}
                 />
+              ) : graphMode === 'logic-chain' ? (
+                <LogicChainWorkspace
+                  active={active && graphOpen && graphMode === 'logic-chain'}
+                  rootPath={rootPath}
+                  documents={documents}
+                  openDocuments={split.documentsByPath}
+                  onOpenDocument={(docPath) =>
+                    openGraphTarget({ path: docPath })
+                  }
+                  onSplitOpenDocument={openLogicChainSplitWithDocument}
+                />
               ) : (
                 <PrerequisiteGalaxyWorkspace
                   active={active && graphOpen && graphMode === 'prerequisite'}
@@ -3435,12 +3571,14 @@ export default function KnowledgeWorkspace({
                       const activePaneTitle =
                         paneGraph === 'prerequisite'
                           ? '知识前置星系'
-                          : paneGraph === 'vault'
-                            ? '文件星图'
-                            : (paneDoc?.title ??
-                              splitState.tabs.find((t) => t.path === panePath)
-                                ?.title ??
-                              '选择文档…');
+                          : paneGraph === 'logic-chain'
+                            ? '逻辑导图'
+                            : paneGraph === 'vault'
+                              ? '文件星图'
+                              : (paneDoc?.title ??
+                                splitState.tabs.find((t) => t.path === panePath)
+                                  ?.title ??
+                                '选择文档…');
 
                       return (
                         <div
@@ -3529,6 +3667,20 @@ export default function KnowledgeWorkspace({
                                       }}
                                     >
                                       知识前置星系
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`kb-pane-switcher-graph-btn${paneGraph === 'logic-chain' ? ' is-selected' : ''}`}
+                                      onClick={() => {
+                                        setGraphMode('logic-chain');
+                                        setPaneGraphModes((prev) => ({
+                                          ...prev,
+                                          [paneIdx]: 'logic-chain',
+                                        }));
+                                        setOpenSwitcherPane(null);
+                                      }}
+                                    >
+                                      逻辑导图
                                     </button>
                                   </div>
                                   <div className="kb-pane-switcher-list">
@@ -3705,6 +3857,17 @@ export default function KnowledgeWorkspace({
                                 }
                                 onOpen={(target) =>
                                   openGraphTarget(target, paneIdx)
+                                }
+                              />
+                            ) : paneGraph === 'logic-chain' ? (
+                              <LogicChainWorkspace
+                                active={active && !graphOpen}
+                                rootPath={rootPath}
+                                documents={documents}
+                                openDocuments={split.documentsByPath}
+                                isSplitPane
+                                onOpenDocument={(docPath) =>
+                                  openGraphTarget({ path: docPath }, paneIdx)
                                 }
                               />
                             ) : (
@@ -4379,8 +4542,9 @@ export default function KnowledgeWorkspace({
         createPortal(
           <div
             className={`knowledge-drag-ghost${
-              noteDragState.hoverFolder &&
-              noteDragState.hoverFolder !== noteDragState.sourceFolder
+              noteDragState.hoverLogicChain ||
+              (noteDragState.hoverFolder &&
+                noteDragState.hoverFolder !== noteDragState.sourceFolder)
                 ? ' is-valid-drop'
                 : ''
             }`}
@@ -4402,12 +4566,14 @@ export default function KnowledgeWorkspace({
               <span>{noteDragState.note.title}</span>
             </div>
             <div className="knowledge-drag-ghost-hint">
-              {noteDragState.hoverFolder &&
-              noteDragState.hoverFolder !== noteDragState.sourceFolder
-                ? `↳ 松手移入「${noteDragState.hoverFolder}」`
-                : noteDragState.hoverFolder === noteDragState.sourceFolder
-                  ? `已在「${noteDragState.sourceFolder}」中`
-                  : '拖到目标文件夹松手放入（Esc 取消）'}
+              {noteDragState.hoverLogicChain
+                ? '↳ 松手加入当前逻辑导图（非反链接）'
+                : noteDragState.hoverFolder &&
+                    noteDragState.hoverFolder !== noteDragState.sourceFolder
+                  ? `↳ 松手移入「${noteDragState.hoverFolder}」`
+                  : noteDragState.hoverFolder === noteDragState.sourceFolder
+                    ? `已在「${noteDragState.sourceFolder}」中`
+                    : '拖到目标文件夹或逻辑导图画布松手放入（Esc 取消）'}
             </div>
           </div>,
           workspaceRef.current ?? document.body,
