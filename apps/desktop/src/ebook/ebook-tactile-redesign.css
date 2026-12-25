@@ -4006,6 +4006,222 @@
   font: 600 9px/11px var(--ui-font-mono);
 }
 
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-sidebar-tabs.is-bottom-nav
+  button:focus-visible,
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-sidebar-tools
+  .epub-reader-sidebar-icon:focus-visible,
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-side-book-info
+  summary:focus-visible {
+  outline: 2px solid var(--ui-accent-ring);
+  outline-offset: -2px;
+}
+
+/* Annotation & Footnote Panel — Calm Rounded Matte Cards */
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-content {
+  background: var(--toc-bg);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-heading {
+  gap: 4px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--toc-border);
+  background: var(--toc-header-bg);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-heading
+  strong {
+  color: var(--toc-ink);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-heading
+  > span {
+  color: var(--toc-muted);
+  font-size: 10.5px;
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-annotation-list {
+  padding: 10px;
+  gap: 8px;
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-annotation-row {
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--toc-border);
+  background: var(--ui-surface-card);
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-row:hover {
+  border-color: var(--ui-border-default);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-row.is-active {
+  border-color: color-mix(in srgb, var(--toc-accent) 42%, var(--toc-border));
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-annotation-jump {
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--toc-ink);
+  gap: 6px;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-jump:hover,
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-row.is-active
+  .epub-reader-annotation-jump {
+  background: transparent;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-meta
+  small {
+  color: var(--toc-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-jump
+  > span {
+  color: var(--toc-ink);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-jump
+  > em {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border-left: 2px solid var(--toc-accent-solid);
+  background: var(--toc-active-bg);
+  color: var(--toc-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-actions {
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--toc-border) 72%, transparent);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-actions
+  button {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--toc-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-actions
+  button:hover {
+  border-color: var(--toc-border);
+  background: var(--toc-hover-bg);
+  color: var(--toc-ink);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-actions
+  button:last-child:hover {
+  border-color: var(--ui-danger-border);
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-editor
+  textarea {
+  border-radius: 7px;
+  border: 1px solid var(--ui-border-default);
+  background: var(--ui-surface-input);
+  color: var(--toc-ink);
+  font-size: 11.5px;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-annotation-editor
+  button {
+  min-height: 25px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border-default);
+  background: var(--ui-surface-card);
+  color: var(--toc-ink);
+  font-size: 11px;
+}
+
 /* ==========================================================================
    7. Responsive Breakpoints (Zero Overflow on Narrow Laptops / Split Panes)
    ========================================================================== */
