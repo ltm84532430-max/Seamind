@@ -196,6 +196,7 @@ export function readTerminalHeight(): number {
 export function readActiveWorkspace(): ActiveWorkspace {
   try {
     const stored = localStorage.getItem(ACTIVE_WORKSPACE_KEY);
+    if (stored === 'publish') return 'editor';
     return stored === 'reader' ||
       stored === 'exams' ||
       stored === 'player' ||

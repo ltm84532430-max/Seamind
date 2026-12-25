@@ -198,6 +198,23 @@ export function IdeGitHubNavIcon() {
   );
 }
 
+export function IdePublishNavIcon() {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M5.6 15.2h8.9a3 3 0 0 0 .45-5.96A4.6 4.6 0 0 0 6.1 8.1a3.5 3.5 0 0 0-.5 7.1Z" />
+      <path d="M10 12.6V8.1" />
+      <path d="M7.9 10.2 10 8.1l2.1 2.1" />
+    </svg>
+  );
+}
+
 export function IdeTerminalNavIcon() {
   return (
     <svg

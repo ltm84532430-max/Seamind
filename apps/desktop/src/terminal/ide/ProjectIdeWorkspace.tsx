@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -9,6 +11,16 @@ import {
 import { isTauri } from '@tauri-apps/api/core';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import type { Theme } from '../../app/app-storage';
+import type { LibrarySnapshot } from '../../library/library';
+import { publishApi } from '../../publish/publish-api';
+import {
+  buildPublishExportPayloads,
+  countPendingPublishItems,
+  formatPublishCommitMessage,
+  loadPublishManifest,
+  PUBLISH_MANIFEST_CHANGED_EVENT,
+  savePublishManifest,
+} from '../../publish/publish-model';
 import {
   TerminalSessionView,
   type TerminalSessionViewHandle,
@@ -44,6 +56,7 @@ import {
   IdeGpuNavIcon,
   IdeImportFolderGlyph,
   IdePlusGlyph,
+  IdePublishNavIcon,
   IdeRefreshIcon,
   IdeSearchNavIcon,
   IdeSettingsGearGlyph,
@@ -95,16 +108,40 @@ import './git/ide-git.css';
 import './ide-gpu.css';
 import './ide-github.css';
 
+const PublishWorkspace = lazy(() =>
+  import('../../publish/PublishWorkspace').then((m) => ({
+    default: m.PublishWorkspace,
+  })),
+);
+
+function defaultPublishPreviewRenderer(markdown: string): {
+  html: string;
+  source: string;
+} {
+  const escaped = markdown
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return { html: `<pre>${escaped}</pre>`, source: markdown };
+}
+
 export interface ProjectIdeWorkspaceProps {
   active: boolean;
   theme: Theme;
   initialRoot?: string;
+  librarySnapshot?: LibrarySnapshot | null;
+  renderDocumentPreview?: (markdown: string) => {
+    html: string;
+    source: string;
+  };
 }
 
 export function ProjectIdeWorkspace({
   active,
   theme,
   initialRoot,
+  librarySnapshot,
+  renderDocumentPreview,
 }: ProjectIdeWorkspaceProps) {
   const [recentProjects, setRecentProjects] = useState<string[]>(() =>
     loadRecentIdeProjects(),
@@ -198,10 +235,24 @@ export function ProjectIdeWorkspace({
   const [gitUndoInfo, setGitUndoInfo] = useState<IdeGitUndoInfo | null>(null);
   const [gitBusyAction, setGitBusyAction] = useState<string | null>(null);
 
-  // Center-stage mode: code editor vs standalone Gitilla Commit Graph / Diff / Conflict / Full-Stage GPU / GitHub
+  // Center-stage mode: code editor vs standalone Gitilla Commit Graph / Diff / Conflict / Full-Stage GPU / GitHub / Publish
   const [centerMode, setCenterMode] = useState<
-    'editor' | 'git-graph' | 'git-diff' | 'git-conflict' | 'gpu' | 'github'
+    | 'editor'
+    | 'git-graph'
+    | 'git-diff'
+    | 'git-conflict'
+    | 'gpu'
+    | 'github'
+    | 'publish'
   >('editor');
+  const [pendingPublishCount, setPendingPublishCount] = useState(() =>
+    countPendingPublishItems(loadPublishManifest()),
+  );
+  const [publishManifestVersion, setPublishManifestVersion] = useState(0);
+  const autoSyncRunningRef = useRef(false);
+  const autoSyncDirtySinceRef = useRef<number | null>(null);
+  const autoSyncLastSigRef = useRef<string>('');
+  const autoSyncSecretNotifiedRef = useRef<string>('');
   const [gitDiffTarget, setGitDiffTarget] = useState<{
     relativePath: string;
     staged: boolean;
@@ -1539,6 +1590,184 @@ export function ProjectIdeWorkspace({
     return () => window.clearInterval(timer);
   }, [active, centerMode, fetchGpuTelemetry, gpuPaused, gpuRefreshMs]);
 
+  // Keep IDE Activity Bar badge & auto-sync config synced with Publish manifest
+  useEffect(() => {
+    const onManifestChanged = () => {
+      setPendingPublishCount(countPendingPublishItems(loadPublishManifest()));
+      setPublishManifestVersion((v) => v + 1);
+    };
+    window.addEventListener(PUBLISH_MANIFEST_CHANGED_EVENT, onManifestChanged);
+    return () =>
+      window.removeEventListener(
+        PUBLISH_MANIFEST_CHANGED_EVENT,
+        onManifestChanged,
+      );
+  }, []);
+
+  // Phase 2 (obsidian-git): background auto-sync scheduler with interval, idle debounce & secret guard
+  useEffect(() => {
+    if (!isTauri()) return;
+    const initial = loadPublishManifest();
+    const cfg = initial.autoSync;
+    if (
+      !cfg.enabled ||
+      !initial.siteConfig.owner.trim() ||
+      !initial.siteConfig.repo.trim() ||
+      initial.items.length === 0
+    ) {
+      autoSyncDirtySinceRef.current = null;
+      autoSyncLastSigRef.current = '';
+      return;
+    }
+
+    const intervalMs = Math.max(1, cfg.intervalMinutes) * 60_000;
+    const pollMs =
+      cfg.idleDebounceMinutes > 0 ? Math.min(intervalMs, 30_000) : intervalMs;
+
+    const runAutoSyncTick = async () => {
+      if (autoSyncRunningRef.current) return;
+      const latest = loadPublishManifest();
+      if (
+        !latest.autoSync.enabled ||
+        !latest.siteConfig.owner.trim() ||
+        !latest.siteConfig.repo.trim() ||
+        latest.items.length === 0
+      ) {
+        return;
+      }
+
+      const requiredIntervalMs =
+        Math.max(1, latest.autoSync.intervalMinutes) * 60_000;
+      if (
+        latest.lastSyncedAt &&
+        Date.now() - latest.lastSyncedAt < requiredIntervalMs
+      ) {
+        return;
+      }
+
+      autoSyncRunningRef.current = true;
+      try {
+        const payloads = buildPublishExportPayloads(latest.items);
+        const preview = await publishApi.previewBuild(
+          latest.siteConfig,
+          payloads,
+        );
+        const changedTotal =
+          preview.addedCount + preview.modifiedCount + preview.removedCount;
+        if (changedTotal === 0) {
+          autoSyncDirtySinceRef.current = null;
+          autoSyncLastSigRef.current = '';
+          return;
+        }
+
+        const hasSecret = preview.findings.some((f) => f.severity === 'secret');
+        if (hasSecret) {
+          const secretSig = preview.findings
+            .filter((f) => f.severity === 'secret')
+            .map((f) => `${f.itemId}:${f.rule}`)
+            .join('|');
+          if (
+            latest.autoSync.notifyOnAutoSync &&
+            secretSig !== autoSyncSecretNotifiedRef.current
+          ) {
+            autoSyncSecretNotifiedRef.current = secretSig;
+            flashNotice('知识发布自动同步已跳过：检测到疑似密钥，请先人工核对');
+          }
+          return;
+        }
+
+        const contentSig = preview.items
+          .map((item) => `${item.id}:${item.status}:${item.contentHash}`)
+          .join('|');
+        if (contentSig !== autoSyncLastSigRef.current) {
+          autoSyncLastSigRef.current = contentSig;
+          autoSyncDirtySinceRef.current = Date.now();
+        }
+        const idleMs =
+          Math.max(0, latest.autoSync.idleDebounceMinutes) * 60_000;
+        if (
+          idleMs > 0 &&
+          Date.now() - (autoSyncDirtySinceRef.current ?? Date.now()) < idleMs
+        ) {
+          return;
+        }
+
+        const commitMessage = formatPublishCommitMessage(
+          latest.autoSync.commitTemplate,
+          {
+            added: preview.addedCount,
+            modified: preview.modifiedCount,
+            removed: preview.removedCount,
+          },
+        );
+        const result = await publishApi.syncNow({
+          config: latest.siteConfig,
+          items: payloads,
+          commitMessage,
+          allowWarnings: false,
+        });
+
+        const fresh = loadPublishManifest();
+        const now = Date.now();
+        const historyEntry = {
+          id: `sync-${now.toString(36)}`,
+          timestamp: now,
+          trigger: 'auto' as const,
+          commitHash: result.commitHash ?? null,
+          changedFiles: result.changedFiles,
+          ok: true,
+          message: result.message,
+        };
+        const updatedItems = fresh.items.map((item) =>
+          result.syncedHashes[item.id]
+            ? { ...item, lastSyncedHash: result.syncedHashes[item.id] }
+            : item,
+        );
+        savePublishManifest({
+          ...fresh,
+          items: updatedItems,
+          lastSyncedAt: now,
+          lastCommitHash: result.commitHash ?? fresh.lastCommitHash,
+          syncHistory: [historyEntry, ...fresh.syncHistory].slice(0, 15),
+        });
+        autoSyncDirtySinceRef.current = null;
+        autoSyncLastSigRef.current = '';
+        autoSyncSecretNotifiedRef.current = '';
+        if (fresh.autoSync.notifyOnAutoSync && result.pushed) {
+          flashNotice(
+            `已自动发布 ${result.changedFiles} 项变更至 ${fresh.siteConfig.owner}/${fresh.siteConfig.repo}`,
+          );
+        }
+      } catch (err) {
+        const fresh = loadPublishManifest();
+        const now = Date.now();
+        const errMsg = err instanceof Error ? err.message : '自动同步失败';
+        savePublishManifest({
+          ...fresh,
+          syncHistory: [
+            {
+              id: `sync-err-${now.toString(36)}`,
+              timestamp: now,
+              trigger: 'auto' as const,
+              commitHash: null,
+              changedFiles: 0,
+              ok: false,
+              message: errMsg,
+            },
+            ...fresh.syncHistory,
+          ].slice(0, 15),
+        });
+      } finally {
+        autoSyncRunningRef.current = false;
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void runAutoSyncTick();
+    }, pollMs);
+    return () => window.clearInterval(timer);
+  }, [flashNotice, publishManifestVersion]);
+
   const handleSelectCuda = useCallback((next: IdeCudaSelection) => {
     setCudaSelection(next);
     saveCudaSelection(next);
@@ -2274,6 +2503,17 @@ export function ProjectIdeWorkspace({
                           >
                             <span>GitHub 主页</span>
                           </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setCenterMode('publish');
+                            }}
+                          >
+                            <span>知识发布与在线知识站</span>
+                          </button>
                         </>
                       )}
                       {key === 'run' && (
@@ -2677,6 +2917,28 @@ export function ProjectIdeWorkspace({
             </button>
             <button
               type="button"
+              className={`ide-activity-btn${centerMode === 'publish' ? ' is-active' : ''}`}
+              title="知识发布与在线知识站 (VitePress + GitHub Pages)"
+              onClick={() => {
+                if (centerMode === 'publish') {
+                  setCenterMode('editor');
+                } else {
+                  setCenterMode('publish');
+                }
+              }}
+            >
+              <IdePublishNavIcon />
+              {pendingPublishCount > 0 && (
+                <span
+                  className="ide-activity-badge"
+                  aria-label={`${pendingPublishCount} 项待同步`}
+                >
+                  {pendingPublishCount > 99 ? '99+' : pendingPublishCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               className={`ide-activity-btn${interactiveOpen && centerMode === 'editor' ? ' is-active' : ''}`}
               title="ML 交互台与张量显微镜"
               onClick={() => {
@@ -2723,204 +2985,152 @@ export function ProjectIdeWorkspace({
           </div>
         </aside>
 
-        {sidebarOpen && centerMode !== 'gpu' && centerMode !== 'github' && (
-          <aside
-            className="ide-sidebar"
-            style={{ width: sidebarWidth }}
-            aria-label="工程侧栏"
-          >
-            {activityPanel === 'explorer' && (
-              <div className="ide-panel ide-obs-sidebar">
-                {/* Single Clean Top Brand Header (mirrors Jupyter sidebar) */}
-                <div className="ide-obs-rail-header">
-                  <div
-                    className="ide-obs-project-wrap"
-                    ref={explorerProjectMenuRef}
-                  >
-                    <button
-                      type="button"
-                      className="ide-obs-rail-title-btn"
-                      title={
-                        projectRoot
-                          ? `${projectRoot}（点击切换或刷新工程）`
-                          : '点击打开本地工程目录'
-                      }
-                      onClick={() => {
-                        if (!projectRoot && recentProjects.length === 0) {
-                          void handleChooseProjectFolder();
-                        } else {
-                          setExplorerProjectMenuOpen((v) => !v);
-                        }
-                      }}
+        {sidebarOpen &&
+          centerMode !== 'gpu' &&
+          centerMode !== 'github' &&
+          centerMode !== 'publish' && (
+            <aside
+              className="ide-sidebar"
+              style={{ width: sidebarWidth }}
+              aria-label="工程侧栏"
+            >
+              {activityPanel === 'explorer' && (
+                <div className="ide-panel ide-obs-sidebar">
+                  {/* Single Clean Top Brand Header (mirrors Jupyter sidebar) */}
+                  <div className="ide-obs-rail-header">
+                    <div
+                      className="ide-obs-project-wrap"
+                      ref={explorerProjectMenuRef}
                     >
-                      <span className="ide-obs-rail-title">
-                        {projectRoot
-                          ? projectFolderName(projectRoot)
-                          : '编辑器'}
-                      </span>
-                    </button>
-
-                    {explorerProjectMenuOpen && (
-                      <div className="ide-obs-project-popover" role="menu">
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setExplorerProjectMenuOpen(false);
+                      <button
+                        type="button"
+                        className="ide-obs-rail-title-btn"
+                        title={
+                          projectRoot
+                            ? `${projectRoot}（点击切换或刷新工程）`
+                            : '点击打开本地工程目录'
+                        }
+                        onClick={() => {
+                          if (!projectRoot && recentProjects.length === 0) {
                             void handleChooseProjectFolder();
-                          }}
-                        >
-                          <IdeImportFolderGlyph size={14} />
-                          <span className="ide-obs-new-label">
-                            打开本地工程目录…
-                          </span>
-                        </button>
-                        {projectRoot && (
+                          } else {
+                            setExplorerProjectMenuOpen((v) => !v);
+                          }
+                        }}
+                      >
+                        <span className="ide-obs-rail-title">
+                          {projectRoot
+                            ? projectFolderName(projectRoot)
+                            : '编辑器'}
+                        </span>
+                      </button>
+
+                      {explorerProjectMenuOpen && (
+                        <div className="ide-obs-project-popover" role="menu">
                           <button
                             type="button"
                             role="menuitem"
                             onClick={() => {
                               setExplorerProjectMenuOpen(false);
-                              void refreshDirectory(projectRoot, '');
-                              void refreshProjectIndex(projectRoot);
-                              void refreshGitStatus(projectRoot);
-                              flashNotice('已刷新工程目录与 Git 状态');
+                              void handleChooseProjectFolder();
                             }}
                           >
-                            <IdeRefreshIcon />
+                            <IdeImportFolderGlyph size={14} />
                             <span className="ide-obs-new-label">
-                              刷新目录与 Git 状态
+                              打开本地工程目录…
                             </span>
                           </button>
-                        )}
-                        {recentProjects.length > 0 && (
-                          <>
-                            <div
-                              className="ide-obs-new-divider"
-                              role="separator"
-                            />
-                            <div className="ide-obs-popover-caption">
-                              最近打开的工程
-                            </div>
-                            {recentProjects.slice(0, 6).map((dir) => (
-                              <button
-                                key={dir}
-                                type="button"
-                                role="menuitem"
-                                className={
-                                  dir === projectRoot ? 'is-current' : ''
-                                }
-                                title={dir}
-                                onClick={() => {
-                                  setExplorerProjectMenuOpen(false);
-                                  openProjectRoot(dir);
-                                }}
-                              >
-                                <span className="ide-obs-new-label">
-                                  {projectFolderName(dir)}
-                                </span>
-                                {dir === projectRoot && (
-                                  <span className="ide-obs-new-tag">当前</span>
-                                )}
-                              </button>
-                            ))}
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    className="ide-obs-collapse-btn"
-                    onClick={() => setSidebarOpen(false)}
-                    title="收起左侧边栏"
-                    aria-label="收起左侧边栏"
-                  >
-                    <IdeCollapseSidebarGlyph />
-                  </button>
-                </div>
-
-                {!explorerSettingsOpen ? (
-                  <>
-                    {/* Compact Obsidian / Jupyter Action Toolbar */}
-                    <div className="ide-obs-toolbar">
-                      <div className="ide-obs-toolbar-left">
-                        <div
-                          className="ide-obs-new-wrap"
-                          ref={explorerNewMenuRef}
-                        >
-                          <button
-                            type="button"
-                            className={`ide-obs-icon-btn ide-obs-plus-btn${explorerNewMenuOpen ? ' is-active' : ''}`}
-                            disabled={!projectRoot}
-                            onClick={() => setExplorerNewMenuOpen((v) => !v)}
-                            title="新建文件或文件夹"
-                            aria-label="新建文件或文件夹"
-                            aria-expanded={explorerNewMenuOpen}
-                          >
-                            <IdePlusGlyph />
-                          </button>
-                          {explorerNewMenuOpen && projectRoot && (
-                            <div className="ide-obs-new-popover" role="menu">
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setExplorerNewMenuOpen(false);
-                                  setCreatingItem({
-                                    parentDir: '',
-                                    isDir: false,
-                                    draft: '',
-                                  });
-                                }}
-                              >
-                                <span className="ide-obs-new-glyph">
-                                  <IdePlusGlyph size={13} />
-                                </span>
-                                <span className="ide-obs-new-label">
-                                  新建空白文件
-                                </span>
-                                <span className="ide-obs-new-tag">FILE</span>
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setExplorerNewMenuOpen(false);
-                                  setCreatingItem({
-                                    parentDir: '',
-                                    isDir: true,
-                                    draft: '',
-                                  });
-                                }}
-                              >
-                                <span className="ide-obs-new-glyph">
-                                  <IdeFolderPlusGlyph size={13} />
-                                </span>
-                                <span className="ide-obs-new-label">
-                                  新建文件夹
-                                </span>
-                                <span className="ide-obs-new-tag">目录</span>
-                              </button>
+                          {projectRoot && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setExplorerProjectMenuOpen(false);
+                                void refreshDirectory(projectRoot, '');
+                                void refreshProjectIndex(projectRoot);
+                                void refreshGitStatus(projectRoot);
+                                flashNotice('已刷新工程目录与 Git 状态');
+                              }}
+                            >
+                              <IdeRefreshIcon />
+                              <span className="ide-obs-new-label">
+                                刷新目录与 Git 状态
+                              </span>
+                            </button>
+                          )}
+                          {recentProjects.length > 0 && (
+                            <>
                               <div
                                 className="ide-obs-new-divider"
                                 role="separator"
                               />
-                              {(
-                                [
-                                  ['untitled.py', 'Python 脚本', 'PY'],
-                                  ['main.c', 'C 语言源码', 'C'],
-                                  ['main.cpp', 'C++ 源码', 'C++'],
-                                  ['Main.java', 'Java 类文件', 'JAVA'],
-                                  ['analysis.R', 'R 统计脚本', 'R'],
-                                  ['index.ts', 'TypeScript 文件', 'TS'],
-                                  ['index.html', 'HTML 页面', 'HTML'],
-                                  ['query.sql', 'SQL 查询脚本', 'SQL'],
-                                ] as const
-                              ).map(([seedName, label, tag]) => (
+                              <div className="ide-obs-popover-caption">
+                                最近打开的工程
+                              </div>
+                              {recentProjects.slice(0, 6).map((dir) => (
                                 <button
-                                  key={seedName}
+                                  key={dir}
+                                  type="button"
+                                  role="menuitem"
+                                  className={
+                                    dir === projectRoot ? 'is-current' : ''
+                                  }
+                                  title={dir}
+                                  onClick={() => {
+                                    setExplorerProjectMenuOpen(false);
+                                    openProjectRoot(dir);
+                                  }}
+                                >
+                                  <span className="ide-obs-new-label">
+                                    {projectFolderName(dir)}
+                                  </span>
+                                  {dir === projectRoot && (
+                                    <span className="ide-obs-new-tag">
+                                      当前
+                                    </span>
+                                  )}
+                                </button>
+                              ))}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      className="ide-obs-collapse-btn"
+                      onClick={() => setSidebarOpen(false)}
+                      title="收起左侧边栏"
+                      aria-label="收起左侧边栏"
+                    >
+                      <IdeCollapseSidebarGlyph />
+                    </button>
+                  </div>
+
+                  {!explorerSettingsOpen ? (
+                    <>
+                      {/* Compact Obsidian / Jupyter Action Toolbar */}
+                      <div className="ide-obs-toolbar">
+                        <div className="ide-obs-toolbar-left">
+                          <div
+                            className="ide-obs-new-wrap"
+                            ref={explorerNewMenuRef}
+                          >
+                            <button
+                              type="button"
+                              className={`ide-obs-icon-btn ide-obs-plus-btn${explorerNewMenuOpen ? ' is-active' : ''}`}
+                              disabled={!projectRoot}
+                              onClick={() => setExplorerNewMenuOpen((v) => !v)}
+                              title="新建文件或文件夹"
+                              aria-label="新建文件或文件夹"
+                              aria-expanded={explorerNewMenuOpen}
+                            >
+                              <IdePlusGlyph />
+                            </button>
+                            {explorerNewMenuOpen && projectRoot && (
+                              <div className="ide-obs-new-popover" role="menu">
+                                <button
                                   type="button"
                                   role="menuitem"
                                   onClick={() => {
@@ -2928,752 +3138,829 @@ export function ProjectIdeWorkspace({
                                     setCreatingItem({
                                       parentDir: '',
                                       isDir: false,
-                                      draft: seedName,
+                                      draft: '',
                                     });
                                   }}
                                 >
-                                  <IdeFileIcon path={seedName} size={14} />
-                                  <span className="ide-obs-new-label">
-                                    {label}
+                                  <span className="ide-obs-new-glyph">
+                                    <IdePlusGlyph size={13} />
                                   </span>
-                                  <span className="ide-obs-new-tag">{tag}</span>
+                                  <span className="ide-obs-new-label">
+                                    新建空白文件
+                                  </span>
+                                  <span className="ide-obs-new-tag">FILE</span>
                                 </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          className={`ide-obs-icon-btn${creatingItem?.isDir && creatingItem.parentDir === '' ? ' is-active' : ''}`}
-                          disabled={!projectRoot}
-                          onClick={() =>
-                            setCreatingItem({
-                              parentDir: '',
-                              isDir: true,
-                              draft: '',
-                            })
-                          }
-                          title="新建文件夹"
-                          aria-label="新建文件夹"
-                        >
-                          <IdeFolderPlusGlyph />
-                        </button>
-
-                        <button
-                          type="button"
-                          className="ide-obs-icon-btn"
-                          onClick={() => void handleChooseProjectFolder()}
-                          title="打开或切换本地工程目录"
-                          aria-label="打开或切换本地工程目录"
-                        >
-                          <IdeImportFolderGlyph />
-                        </button>
-                      </div>
-
-                      <div className="ide-obs-toolbar-right">
-                        <select
-                          className="ide-obs-filter-select"
-                          value={explorerFilter}
-                          aria-label="按文件类型筛选目录"
-                          onChange={(e) =>
-                            setExplorerFilter(
-                              e.target.value as IdeExplorerFilter,
-                            )
-                          }
-                        >
-                          <option value="all">全部</option>
-                          <option value="python">Python</option>
-                          <option value="c_cpp">C / C++</option>
-                          <option value="java">Java</option>
-                          <option value="ts_js">前端</option>
-                          <option value="r">R 语言</option>
-                          <option value="rust">Rust</option>
-                          <option value="sql_data">SQL / 数据</option>
-                          <option value="changed">Git 变更</option>
-                        </select>
-
-                        <button
-                          type="button"
-                          className={`ide-obs-icon-btn${explorerSearchOpen || explorerSearchQuery.trim() ? ' is-active' : ''}`}
-                          onClick={() => {
-                            const next = !(
-                              explorerSearchOpen || explorerSearchQuery.trim()
-                            );
-                            setExplorerSearchOpen(next);
-                            if (!next) {
-                              setExplorerSearchQuery('');
-                            } else {
-                              requestAnimationFrame(() =>
-                                explorerSearchInputRef.current?.focus(),
-                              );
-                            }
-                          }}
-                          title="筛选文件树"
-                          aria-label="筛选文件树"
-                        >
-                          <IdeTreeSearchGlyph />
-                        </button>
-
-                        <button
-                          type="button"
-                          className="ide-obs-icon-btn"
-                          disabled={!projectRoot}
-                          onClick={handleToggleCollapseAllDirs}
-                          title={
-                            allExplorerDirsCollapsed
-                              ? '展开顶层文件夹'
-                              : '折叠全部文件夹'
-                          }
-                          aria-label={
-                            allExplorerDirsCollapsed
-                              ? '展开顶层文件夹'
-                              : '折叠全部文件夹'
-                          }
-                        >
-                          <IdeTreeCollapseGlyph
-                            allCollapsed={allExplorerDirsCollapsed}
-                          />
-                        </button>
-                      </div>
-                    </div>
-
-                    {(explorerSearchOpen || explorerSearchQuery.trim()) && (
-                      <div className="ide-obs-search-wrap">
-                        <input
-                          ref={explorerSearchInputRef}
-                          type="search"
-                          className="ide-obs-search-input"
-                          value={explorerSearchQuery}
-                          onChange={(e) =>
-                            setExplorerSearchQuery(e.target.value)
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape') {
-                              setExplorerSearchQuery('');
-                              setExplorerSearchOpen(false);
-                            }
-                          }}
-                          placeholder="筛选文件夹、文件名或路径…"
-                          aria-label="筛选工程文件"
-                        />
-                      </div>
-                    )}
-
-                    <div className="ide-obs-tree-scroll">
-                      {!projectRoot ? (
-                        <div className="ide-panel-empty">
-                          <p>尚未打开工程目录</p>
-                          <button
-                            type="button"
-                            className="ide-btn is-primary"
-                            onClick={() => void handleChooseProjectFolder()}
-                          >
-                            选择本地文件夹
-                          </button>
-                        </div>
-                      ) : (
-                        <IdeExplorerTree
-                          dirEntries={dirEntries}
-                          indexedFiles={indexedFiles}
-                          expandedDirs={expandedDirs}
-                          activePath={activePath}
-                          dirtyPaths={dirtyPaths}
-                          gitChangeMap={gitChangeMap}
-                          gitDirStatusMap={gitDirStatusMap}
-                          filter={explorerFilter}
-                          searchQuery={explorerSearchQuery}
-                          creatingItem={creatingItem}
-                          renamingPath={renamingPath}
-                          renameDraft={renameDraft}
-                          onToggleDir={toggleExpandDir}
-                          onOpenFile={handleExplorerOpenFile}
-                          onOpenFileSplit={handleExplorerOpenSplit}
-                          onCreateDraftChange={handleExplorerCreateDraft}
-                          onCommitCreate={handleExplorerCommitCreate}
-                          onCancelCreate={handleExplorerCancelCreate}
-                          onStartCreateInDir={handleExplorerStartCreateInDir}
-                          onStartRename={handleExplorerStartRename}
-                          onRenameDraftChange={setRenameDraft}
-                          onCommitRename={handleExplorerCommitRename}
-                          onCancelRename={handleExplorerCancelRename}
-                          onDeleteEntry={handleExplorerDeleteEntry}
-                        />
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  /* Seamless In-Place Settings & Auxiliary Panel (大纲 | 已打开 | 工程) */
-                  <div className="ide-obs-settings-view">
-                    <div className="ide-obs-settings-head">
-                      <button
-                        type="button"
-                        className="ide-obs-settings-back"
-                        onClick={() => setExplorerSettingsOpen(false)}
-                        title="返回工程文件树"
-                      >
-                        <IdeBackChevronGlyph />
-                        <span>文件</span>
-                      </button>
-                      <div
-                        className="ide-obs-settings-tabs"
-                        role="tablist"
-                        aria-label="编辑器侧栏辅助视图"
-                      >
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={explorerSettingsTab === 'outline'}
-                          className={`ide-obs-settings-tab${explorerSettingsTab === 'outline' ? ' is-active' : ''}`}
-                          onClick={() => setExplorerSettingsTab('outline')}
-                        >
-                          大纲
-                          {activeBuffer && activeBuffer.symbols.length > 0 && (
-                            <span className="ide-obs-settings-count">
-                              {activeBuffer.symbols.length}
-                            </span>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={explorerSettingsTab === 'open'}
-                          className={`ide-obs-settings-tab${explorerSettingsTab === 'open' ? ' is-active' : ''}`}
-                          onClick={() => setExplorerSettingsTab('open')}
-                        >
-                          已打开
-                          {openOrder.length > 0 && (
-                            <span className="ide-obs-settings-count">
-                              {openOrder.length}
-                            </span>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={explorerSettingsTab === 'workspace'}
-                          className={`ide-obs-settings-tab${explorerSettingsTab === 'workspace' ? ' is-active' : ''}`}
-                          onClick={() => setExplorerSettingsTab('workspace')}
-                        >
-                          工程
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="ide-obs-settings-body">
-                      {explorerSettingsTab === 'outline' && (
-                        <div className="ide-obs-settings-section">
-                          {!activeBuffer ||
-                          activeBuffer.symbols.length === 0 ? (
-                            <div className="ide-obs-empty-hint">
-                              当前文件暂无可解析符号
-                            </div>
-                          ) : (
-                            activeBuffer.symbols.map((sym, idx) => (
-                              <button
-                                key={`${sym.kind}-${sym.name}-${sym.line}-${idx}`}
-                                type="button"
-                                className="ide-outline-row"
-                                style={{ paddingLeft: sym.parent ? 22 : 8 }}
-                                onClick={() =>
-                                  setJumpRequest({
-                                    path: activeBuffer.relativePath,
-                                    req: {
-                                      line: sym.line,
-                                      column: 1,
-                                      nonce: Date.now(),
-                                    },
-                                  })
-                                }
-                              >
-                                <IdeSymbolGlyph kind={sym.kind} />
-                                <span className="ide-outline-name">
-                                  {sym.name}
-                                </span>
-                                <span className="ide-outline-ln">
-                                  {sym.line}
-                                </span>
-                              </button>
-                            ))
-                          )}
-                        </div>
-                      )}
-
-                      {explorerSettingsTab === 'open' && (
-                        <div className="ide-obs-settings-section">
-                          {openOrder.length === 0 ? (
-                            <div className="ide-obs-empty-hint">
-                              暂未打开文件
-                            </div>
-                          ) : (
-                            openOrder.map((path) => {
-                              const buf = buffers[path];
-                              if (!buf) return null;
-                              const dirty = buf.content !== buf.savedContent;
-                              return (
-                                <div
-                                  key={`oe-${path}`}
-                                  className={`ide-obs-file-row${path === activePath ? ' is-active' : ''}`}
-                                >
-                                  <button
-                                    type="button"
-                                    className="ide-obs-file-main"
-                                    onClick={() => void openFile(path)}
-                                    title={path}
-                                  >
-                                    <span className="ide-obs-file-icon">
-                                      <IdeFileIcon path={path} size={15} />
-                                    </span>
-                                    <span className="ide-obs-file-name">
-                                      {buf.name}
-                                    </span>
-                                    {dirty && (
-                                      <span
-                                        className="ide-obs-dirty-dot"
-                                        title="未保存"
-                                      />
-                                    )}
-                                  </button>
-                                  <div className="ide-obs-row-actions">
-                                    <button
-                                      type="button"
-                                      className="is-danger"
-                                      onClick={() => handleCloseTab(path)}
-                                      title={`关闭 ${buf.name}`}
-                                      aria-label={`关闭 ${buf.name}`}
-                                    >
-                                      <IdeCloseGlyph size={10} />
-                                    </button>
-                                  </div>
-                                </div>
-                              );
-                            })
-                          )}
-                        </div>
-                      )}
-
-                      {explorerSettingsTab === 'workspace' && (
-                        <div className="ide-obs-workspace-settings">
-                          <div className="ide-obs-settings-group">
-                            <div className="ide-obs-settings-caption">
-                              当前工作区
-                            </div>
-                            <div
-                              className="ide-obs-workspace-path"
-                              title={projectRoot || '未选择目录'}
-                            >
-                              {projectRoot || '尚未打开本地目录'}
-                            </div>
-                            <div className="ide-obs-workspace-actions">
-                              <button
-                                type="button"
-                                className="ide-btn"
-                                onClick={() => void handleChooseProjectFolder()}
-                              >
-                                切换目录…
-                              </button>
-                              {projectRoot && (
                                 <button
                                   type="button"
-                                  className="ide-btn"
+                                  role="menuitem"
                                   onClick={() => {
-                                    void refreshDirectory(projectRoot, '');
-                                    void refreshProjectIndex(projectRoot);
-                                    void refreshGitStatus(projectRoot);
-                                    flashNotice('已刷新目录与 Git 状态');
+                                    setExplorerNewMenuOpen(false);
+                                    setCreatingItem({
+                                      parentDir: '',
+                                      isDir: true,
+                                      draft: '',
+                                    });
                                   }}
                                 >
-                                  刷新索引
+                                  <span className="ide-obs-new-glyph">
+                                    <IdeFolderPlusGlyph size={13} />
+                                  </span>
+                                  <span className="ide-obs-new-label">
+                                    新建文件夹
+                                  </span>
+                                  <span className="ide-obs-new-tag">目录</span>
                                 </button>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="ide-obs-settings-group">
-                            <div className="ide-obs-settings-caption">
-                              编辑区显示
-                            </div>
-                            <label className="ide-obs-toggle-row">
-                              <span>代码缩略图（Minimap）</span>
-                              <input
-                                type="checkbox"
-                                checked={showMinimap}
-                                onChange={(e) =>
-                                  setShowMinimap(e.target.checked)
-                                }
-                              />
-                            </label>
-                            <label className="ide-obs-toggle-row">
-                              <span>左右分屏对照编辑</span>
-                              <input
-                                type="checkbox"
-                                checked={splitEditorOpen}
-                                onChange={(e) =>
-                                  setSplitEditorOpen(e.target.checked)
-                                }
-                              />
-                            </label>
-                            <label className="ide-obs-toggle-row">
-                              <span>右侧 ML 交互台</span>
-                              <input
-                                type="checkbox"
-                                checked={interactiveOpen}
-                                onChange={(e) =>
-                                  setInteractiveOpen(e.target.checked)
-                                }
-                              />
-                            </label>
-                            <label className="ide-obs-toggle-row">
-                              <span>底部项目终端</span>
-                              <input
-                                type="checkbox"
-                                checked={terminalOpen}
-                                onChange={(e) =>
-                                  setTerminalOpen(e.target.checked)
-                                }
-                              />
-                            </label>
-                          </div>
-
-                          {recentProjects.length > 0 && (
-                            <div className="ide-obs-settings-group">
-                              <div className="ide-obs-settings-caption">
-                                最近打开的工程
-                              </div>
-                              <div className="ide-obs-recent-stack">
-                                {recentProjects.slice(0, 6).map((dir) => (
+                                <div
+                                  className="ide-obs-new-divider"
+                                  role="separator"
+                                />
+                                {(
+                                  [
+                                    ['untitled.py', 'Python 脚本', 'PY'],
+                                    ['main.c', 'C 语言源码', 'C'],
+                                    ['main.cpp', 'C++ 源码', 'C++'],
+                                    ['Main.java', 'Java 类文件', 'JAVA'],
+                                    ['analysis.R', 'R 统计脚本', 'R'],
+                                    ['index.ts', 'TypeScript 文件', 'TS'],
+                                    ['index.html', 'HTML 页面', 'HTML'],
+                                    ['query.sql', 'SQL 查询脚本', 'SQL'],
+                                  ] as const
+                                ).map(([seedName, label, tag]) => (
                                   <button
-                                    key={dir}
+                                    key={seedName}
                                     type="button"
-                                    className={`ide-obs-recent-btn${dir === projectRoot ? ' is-current' : ''}`}
-                                    title={dir}
+                                    role="menuitem"
                                     onClick={() => {
-                                      openProjectRoot(dir);
-                                      setExplorerSettingsOpen(false);
+                                      setExplorerNewMenuOpen(false);
+                                      setCreatingItem({
+                                        parentDir: '',
+                                        isDir: false,
+                                        draft: seedName,
+                                      });
                                     }}
                                   >
-                                    <strong>{projectFolderName(dir)}</strong>
-                                    <span>{dir}</span>
+                                    <IdeFileIcon path={seedName} size={14} />
+                                    <span className="ide-obs-new-label">
+                                      {label}
+                                    </span>
+                                    <span className="ide-obs-new-tag">
+                                      {tag}
+                                    </span>
                                   </button>
                                 ))}
                               </div>
-                            </div>
-                          )}
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            className={`ide-obs-icon-btn${creatingItem?.isDir && creatingItem.parentDir === '' ? ' is-active' : ''}`}
+                            disabled={!projectRoot}
+                            onClick={() =>
+                              setCreatingItem({
+                                parentDir: '',
+                                isDir: true,
+                                draft: '',
+                              })
+                            }
+                            title="新建文件夹"
+                            aria-label="新建文件夹"
+                          >
+                            <IdeFolderPlusGlyph />
+                          </button>
+
+                          <button
+                            type="button"
+                            className="ide-obs-icon-btn"
+                            onClick={() => void handleChooseProjectFolder()}
+                            title="打开或切换本地工程目录"
+                            aria-label="打开或切换本地工程目录"
+                          >
+                            <IdeImportFolderGlyph />
+                          </button>
+                        </div>
+
+                        <div className="ide-obs-toolbar-right">
+                          <select
+                            className="ide-obs-filter-select"
+                            value={explorerFilter}
+                            aria-label="按文件类型筛选目录"
+                            onChange={(e) =>
+                              setExplorerFilter(
+                                e.target.value as IdeExplorerFilter,
+                              )
+                            }
+                          >
+                            <option value="all">全部</option>
+                            <option value="python">Python</option>
+                            <option value="c_cpp">C / C++</option>
+                            <option value="java">Java</option>
+                            <option value="ts_js">前端</option>
+                            <option value="r">R 语言</option>
+                            <option value="rust">Rust</option>
+                            <option value="sql_data">SQL / 数据</option>
+                            <option value="changed">Git 变更</option>
+                          </select>
+
+                          <button
+                            type="button"
+                            className={`ide-obs-icon-btn${explorerSearchOpen || explorerSearchQuery.trim() ? ' is-active' : ''}`}
+                            onClick={() => {
+                              const next = !(
+                                explorerSearchOpen || explorerSearchQuery.trim()
+                              );
+                              setExplorerSearchOpen(next);
+                              if (!next) {
+                                setExplorerSearchQuery('');
+                              } else {
+                                requestAnimationFrame(() =>
+                                  explorerSearchInputRef.current?.focus(),
+                                );
+                              }
+                            }}
+                            title="筛选文件树"
+                            aria-label="筛选文件树"
+                          >
+                            <IdeTreeSearchGlyph />
+                          </button>
+
+                          <button
+                            type="button"
+                            className="ide-obs-icon-btn"
+                            disabled={!projectRoot}
+                            onClick={handleToggleCollapseAllDirs}
+                            title={
+                              allExplorerDirsCollapsed
+                                ? '展开顶层文件夹'
+                                : '折叠全部文件夹'
+                            }
+                            aria-label={
+                              allExplorerDirsCollapsed
+                                ? '展开顶层文件夹'
+                                : '折叠全部文件夹'
+                            }
+                          >
+                            <IdeTreeCollapseGlyph
+                              allCollapsed={allExplorerDirsCollapsed}
+                            />
+                          </button>
+                        </div>
+                      </div>
+
+                      {(explorerSearchOpen || explorerSearchQuery.trim()) && (
+                        <div className="ide-obs-search-wrap">
+                          <input
+                            ref={explorerSearchInputRef}
+                            type="search"
+                            className="ide-obs-search-input"
+                            value={explorerSearchQuery}
+                            onChange={(e) =>
+                              setExplorerSearchQuery(e.target.value)
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                setExplorerSearchQuery('');
+                                setExplorerSearchOpen(false);
+                              }
+                            }}
+                            placeholder="筛选文件夹、文件名或路径…"
+                            aria-label="筛选工程文件"
+                          />
                         </div>
                       )}
-                    </div>
-                  </div>
-                )}
 
-                {/* Calm Obsidian / Jupyter Bottom Bar */}
-                <div className="ide-obs-bottom-bar">
-                  <button
-                    type="button"
-                    className={`ide-obs-settings-trigger${explorerSettingsOpen ? ' is-active' : ''}`}
-                    aria-pressed={explorerSettingsOpen}
-                    onClick={() => setExplorerSettingsOpen((open) => !open)}
-                    title="工作区设置、大纲与已打开文件"
-                  >
-                    <IdeSettingsGearGlyph />
-                    <span>设置</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="ide-obs-bottom-status"
-                    title={
-                      projectRoot
-                        ? `${projectFolderName(projectRoot)} · ${explorerTotalFileCount} 个文件（点击快速打开 Ctrl+P）`
-                        : '点击打开本地工程目录'
-                    }
-                    onClick={() => {
-                      if (!projectRoot) {
-                        void handleChooseProjectFolder();
-                      } else {
-                        setPaletteMode('files');
-                        setPaletteQuery('');
-                        setPaletteIdx(0);
+                      <div className="ide-obs-tree-scroll">
+                        {!projectRoot ? (
+                          <div className="ide-panel-empty">
+                            <p>尚未打开工程目录</p>
+                            <button
+                              type="button"
+                              className="ide-btn is-primary"
+                              onClick={() => void handleChooseProjectFolder()}
+                            >
+                              选择本地文件夹
+                            </button>
+                          </div>
+                        ) : (
+                          <IdeExplorerTree
+                            dirEntries={dirEntries}
+                            indexedFiles={indexedFiles}
+                            expandedDirs={expandedDirs}
+                            activePath={activePath}
+                            dirtyPaths={dirtyPaths}
+                            gitChangeMap={gitChangeMap}
+                            gitDirStatusMap={gitDirStatusMap}
+                            filter={explorerFilter}
+                            searchQuery={explorerSearchQuery}
+                            creatingItem={creatingItem}
+                            renamingPath={renamingPath}
+                            renameDraft={renameDraft}
+                            onToggleDir={toggleExpandDir}
+                            onOpenFile={handleExplorerOpenFile}
+                            onOpenFileSplit={handleExplorerOpenSplit}
+                            onCreateDraftChange={handleExplorerCreateDraft}
+                            onCommitCreate={handleExplorerCommitCreate}
+                            onCancelCreate={handleExplorerCancelCreate}
+                            onStartCreateInDir={handleExplorerStartCreateInDir}
+                            onStartRename={handleExplorerStartRename}
+                            onRenameDraftChange={setRenameDraft}
+                            onCommitRename={handleExplorerCommitRename}
+                            onCancelRename={handleExplorerCancelRename}
+                            onDeleteEntry={handleExplorerDeleteEntry}
+                          />
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    /* Seamless In-Place Settings & Auxiliary Panel (大纲 | 已打开 | 工程) */
+                    <div className="ide-obs-settings-view">
+                      <div className="ide-obs-settings-head">
+                        <button
+                          type="button"
+                          className="ide-obs-settings-back"
+                          onClick={() => setExplorerSettingsOpen(false)}
+                          title="返回工程文件树"
+                        >
+                          <IdeBackChevronGlyph />
+                          <span>文件</span>
+                        </button>
+                        <div
+                          className="ide-obs-settings-tabs"
+                          role="tablist"
+                          aria-label="编辑器侧栏辅助视图"
+                        >
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={explorerSettingsTab === 'outline'}
+                            className={`ide-obs-settings-tab${explorerSettingsTab === 'outline' ? ' is-active' : ''}`}
+                            onClick={() => setExplorerSettingsTab('outline')}
+                          >
+                            大纲
+                            {activeBuffer &&
+                              activeBuffer.symbols.length > 0 && (
+                                <span className="ide-obs-settings-count">
+                                  {activeBuffer.symbols.length}
+                                </span>
+                              )}
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={explorerSettingsTab === 'open'}
+                            className={`ide-obs-settings-tab${explorerSettingsTab === 'open' ? ' is-active' : ''}`}
+                            onClick={() => setExplorerSettingsTab('open')}
+                          >
+                            已打开
+                            {openOrder.length > 0 && (
+                              <span className="ide-obs-settings-count">
+                                {openOrder.length}
+                              </span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={explorerSettingsTab === 'workspace'}
+                            className={`ide-obs-settings-tab${explorerSettingsTab === 'workspace' ? ' is-active' : ''}`}
+                            onClick={() => setExplorerSettingsTab('workspace')}
+                          >
+                            工程
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="ide-obs-settings-body">
+                        {explorerSettingsTab === 'outline' && (
+                          <div className="ide-obs-settings-section">
+                            {!activeBuffer ||
+                            activeBuffer.symbols.length === 0 ? (
+                              <div className="ide-obs-empty-hint">
+                                当前文件暂无可解析符号
+                              </div>
+                            ) : (
+                              activeBuffer.symbols.map((sym, idx) => (
+                                <button
+                                  key={`${sym.kind}-${sym.name}-${sym.line}-${idx}`}
+                                  type="button"
+                                  className="ide-outline-row"
+                                  style={{ paddingLeft: sym.parent ? 22 : 8 }}
+                                  onClick={() =>
+                                    setJumpRequest({
+                                      path: activeBuffer.relativePath,
+                                      req: {
+                                        line: sym.line,
+                                        column: 1,
+                                        nonce: Date.now(),
+                                      },
+                                    })
+                                  }
+                                >
+                                  <IdeSymbolGlyph kind={sym.kind} />
+                                  <span className="ide-outline-name">
+                                    {sym.name}
+                                  </span>
+                                  <span className="ide-outline-ln">
+                                    {sym.line}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        )}
+
+                        {explorerSettingsTab === 'open' && (
+                          <div className="ide-obs-settings-section">
+                            {openOrder.length === 0 ? (
+                              <div className="ide-obs-empty-hint">
+                                暂未打开文件
+                              </div>
+                            ) : (
+                              openOrder.map((path) => {
+                                const buf = buffers[path];
+                                if (!buf) return null;
+                                const dirty = buf.content !== buf.savedContent;
+                                return (
+                                  <div
+                                    key={`oe-${path}`}
+                                    className={`ide-obs-file-row${path === activePath ? ' is-active' : ''}`}
+                                  >
+                                    <button
+                                      type="button"
+                                      className="ide-obs-file-main"
+                                      onClick={() => void openFile(path)}
+                                      title={path}
+                                    >
+                                      <span className="ide-obs-file-icon">
+                                        <IdeFileIcon path={path} size={15} />
+                                      </span>
+                                      <span className="ide-obs-file-name">
+                                        {buf.name}
+                                      </span>
+                                      {dirty && (
+                                        <span
+                                          className="ide-obs-dirty-dot"
+                                          title="未保存"
+                                        />
+                                      )}
+                                    </button>
+                                    <div className="ide-obs-row-actions">
+                                      <button
+                                        type="button"
+                                        className="is-danger"
+                                        onClick={() => handleCloseTab(path)}
+                                        title={`关闭 ${buf.name}`}
+                                        aria-label={`关闭 ${buf.name}`}
+                                      >
+                                        <IdeCloseGlyph size={10} />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+
+                        {explorerSettingsTab === 'workspace' && (
+                          <div className="ide-obs-workspace-settings">
+                            <div className="ide-obs-settings-group">
+                              <div className="ide-obs-settings-caption">
+                                当前工作区
+                              </div>
+                              <div
+                                className="ide-obs-workspace-path"
+                                title={projectRoot || '未选择目录'}
+                              >
+                                {projectRoot || '尚未打开本地目录'}
+                              </div>
+                              <div className="ide-obs-workspace-actions">
+                                <button
+                                  type="button"
+                                  className="ide-btn"
+                                  onClick={() =>
+                                    void handleChooseProjectFolder()
+                                  }
+                                >
+                                  切换目录…
+                                </button>
+                                {projectRoot && (
+                                  <button
+                                    type="button"
+                                    className="ide-btn"
+                                    onClick={() => {
+                                      void refreshDirectory(projectRoot, '');
+                                      void refreshProjectIndex(projectRoot);
+                                      void refreshGitStatus(projectRoot);
+                                      flashNotice('已刷新目录与 Git 状态');
+                                    }}
+                                  >
+                                    刷新索引
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="ide-obs-settings-group">
+                              <div className="ide-obs-settings-caption">
+                                编辑区显示
+                              </div>
+                              <label className="ide-obs-toggle-row">
+                                <span>代码缩略图（Minimap）</span>
+                                <input
+                                  type="checkbox"
+                                  checked={showMinimap}
+                                  onChange={(e) =>
+                                    setShowMinimap(e.target.checked)
+                                  }
+                                />
+                              </label>
+                              <label className="ide-obs-toggle-row">
+                                <span>左右分屏对照编辑</span>
+                                <input
+                                  type="checkbox"
+                                  checked={splitEditorOpen}
+                                  onChange={(e) =>
+                                    setSplitEditorOpen(e.target.checked)
+                                  }
+                                />
+                              </label>
+                              <label className="ide-obs-toggle-row">
+                                <span>右侧 ML 交互台</span>
+                                <input
+                                  type="checkbox"
+                                  checked={interactiveOpen}
+                                  onChange={(e) =>
+                                    setInteractiveOpen(e.target.checked)
+                                  }
+                                />
+                              </label>
+                              <label className="ide-obs-toggle-row">
+                                <span>底部项目终端</span>
+                                <input
+                                  type="checkbox"
+                                  checked={terminalOpen}
+                                  onChange={(e) =>
+                                    setTerminalOpen(e.target.checked)
+                                  }
+                                />
+                              </label>
+                            </div>
+
+                            {recentProjects.length > 0 && (
+                              <div className="ide-obs-settings-group">
+                                <div className="ide-obs-settings-caption">
+                                  最近打开的工程
+                                </div>
+                                <div className="ide-obs-recent-stack">
+                                  {recentProjects.slice(0, 6).map((dir) => (
+                                    <button
+                                      key={dir}
+                                      type="button"
+                                      className={`ide-obs-recent-btn${dir === projectRoot ? ' is-current' : ''}`}
+                                      title={dir}
+                                      onClick={() => {
+                                        openProjectRoot(dir);
+                                        setExplorerSettingsOpen(false);
+                                      }}
+                                    >
+                                      <strong>{projectFolderName(dir)}</strong>
+                                      <span>{dir}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Calm Obsidian / Jupyter Bottom Bar */}
+                  <div className="ide-obs-bottom-bar">
+                    <button
+                      type="button"
+                      className={`ide-obs-settings-trigger${explorerSettingsOpen ? ' is-active' : ''}`}
+                      aria-pressed={explorerSettingsOpen}
+                      onClick={() => setExplorerSettingsOpen((open) => !open)}
+                      title="工作区设置、大纲与已打开文件"
+                    >
+                      <IdeSettingsGearGlyph />
+                      <span>设置</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ide-obs-bottom-status"
+                      title={
+                        projectRoot
+                          ? `${projectFolderName(projectRoot)} · ${explorerTotalFileCount} 个文件（点击快速打开 Ctrl+P）`
+                          : '点击打开本地工程目录'
                       }
+                      onClick={() => {
+                        if (!projectRoot) {
+                          void handleChooseProjectFolder();
+                        } else {
+                          setPaletteMode('files');
+                          setPaletteQuery('');
+                          setPaletteIdx(0);
+                        }
+                      }}
+                    >
+                      {projectRoot
+                        ? `${projectFolderName(projectRoot)} · ${explorerTotalFileCount}`
+                        : '未打开工程'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activityPanel === 'search' && (
+                <div className="ide-panel">
+                  <div className="ide-obs-rail-header">
+                    <span className="ide-obs-rail-title">全局搜索</span>
+                    <button
+                      type="button"
+                      className="ide-obs-collapse-btn"
+                      onClick={() => setSidebarOpen(false)}
+                      title="收起左侧边栏"
+                      aria-label="收起左侧边栏"
+                    >
+                      <IdeCollapseSidebarGlyph />
+                    </button>
+                  </div>
+                  <form
+                    className="ide-search-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void runSearch();
                     }}
                   >
-                    {projectRoot
-                      ? `${projectFolderName(projectRoot)} · ${explorerTotalFileCount}`
-                      : '未打开工程'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {activityPanel === 'search' && (
-              <div className="ide-panel">
-                <div className="ide-obs-rail-header">
-                  <span className="ide-obs-rail-title">全局搜索</span>
-                  <button
-                    type="button"
-                    className="ide-obs-collapse-btn"
-                    onClick={() => setSidebarOpen(false)}
-                    title="收起左侧边栏"
-                    aria-label="收起左侧边栏"
-                  >
-                    <IdeCollapseSidebarGlyph />
-                  </button>
-                </div>
-                <form
-                  className="ide-search-form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void runSearch();
-                  }}
-                >
-                  <div className="ide-search-input-row">
-                    <input
-                      type="text"
-                      className="ide-input"
-                      placeholder="输入关键词或正则，回车搜索…"
-                      value={searchQuery}
-                      autoFocus
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className={`ide-flag-btn${searchCaseSensitive ? ' is-active' : ''}`}
-                      title="区分大小写"
-                      onClick={() => setSearchCaseSensitive((v) => !v)}
-                    >
-                      Aa
-                    </button>
-                    <button
-                      type="button"
-                      className={`ide-flag-btn${searchRegex ? ' is-active' : ''}`}
-                      title="使用正则表达式"
-                      onClick={() => setSearchRegex((v) => !v)}
-                    >
-                      .*
-                    </button>
-                  </div>
-                  <div className="ide-search-filter-row">
-                    <input
-                      type="text"
-                      className="ide-input"
-                      placeholder="文件过滤（如 .py, models/）"
-                      value={searchInclude}
-                      onChange={(e) => setSearchInclude(e.target.value)}
-                    />
-                    <button
-                      type="submit"
-                      className="ide-btn is-primary"
-                      disabled={searchBusy || !projectRoot}
-                    >
-                      {searchBusy ? '…' : '搜索'}
-                    </button>
-                  </div>
-                </form>
-
-                {searchError && (
-                  <div className="ide-search-error">{searchError}</div>
-                )}
-                {searchResult && (
-                  <div className="ide-search-summary">
-                    {searchResult.totalMatches} 处匹配 ·{' '}
-                    {searchResult.groups.length} 个文件 ·{' '}
-                    {searchResult.durationMs} ms
-                    {searchResult.truncated ? ' (已截断)' : ''}
-                  </div>
-                )}
-                <div className="ide-panel-scroll">
-                  {searchResult?.groups.map((group) => (
-                    <div key={group.relativePath} className="ide-search-group">
-                      <div className="ide-search-file-head">
-                        <span>{group.relativePath}</span>
-                        <em>{group.matches.length}</em>
-                      </div>
-                      {group.matches.map((m, idx) => (
-                        <button
-                          key={`${group.relativePath}-${m.line}-${idx}`}
-                          type="button"
-                          className="ide-search-hit"
-                          onClick={() =>
-                            void openFile(group.relativePath, {
-                              line: m.line,
-                              column: m.column,
-                            })
-                          }
-                        >
-                          <span className="ide-search-ln">{m.line}</span>
-                          <span className="ide-search-text">{m.lineText}</span>
-                        </button>
-                      ))}
+                    <div className="ide-search-input-row">
+                      <input
+                        type="text"
+                        className="ide-input"
+                        placeholder="输入关键词或正则，回车搜索…"
+                        value={searchQuery}
+                        autoFocus
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className={`ide-flag-btn${searchCaseSensitive ? ' is-active' : ''}`}
+                        title="区分大小写"
+                        onClick={() => setSearchCaseSensitive((v) => !v)}
+                      >
+                        Aa
+                      </button>
+                      <button
+                        type="button"
+                        className={`ide-flag-btn${searchRegex ? ' is-active' : ''}`}
+                        title="使用正则表达式"
+                        onClick={() => setSearchRegex((v) => !v)}
+                      >
+                        .*
+                      </button>
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
+                    <div className="ide-search-filter-row">
+                      <input
+                        type="text"
+                        className="ide-input"
+                        placeholder="文件过滤（如 .py, models/）"
+                        value={searchInclude}
+                        onChange={(e) => setSearchInclude(e.target.value)}
+                      />
+                      <button
+                        type="submit"
+                        className="ide-btn is-primary"
+                        disabled={searchBusy || !projectRoot}
+                      >
+                        {searchBusy ? '…' : '搜索'}
+                      </button>
+                    </div>
+                  </form>
 
-            {activityPanel === 'git' && (
-              <IdeGitSidebar
-                projectRoot={projectRoot}
-                gitStatus={gitStatus}
-                branches={gitBranches}
-                stashes={gitStashes}
-                worktrees={gitWorktrees}
-                undoInfo={gitUndoInfo}
-                busyAction={gitBusyAction}
-                activeDiffPath={
-                  centerMode === 'git-diff' && !gitDiffTarget?.commitHash
-                    ? (gitDiffTarget?.relativePath ?? null)
-                    : null
-                }
-                activeDiffStaged={
-                  centerMode === 'git-diff' && !gitDiffTarget?.commitHash
-                    ? (gitDiffTarget?.staged ?? null)
-                    : null
-                }
-                graphActive={centerMode === 'git-graph'}
-                onRefreshAll={() => {
-                  if (projectRoot) void syncAfterGitMutation();
-                }}
-                onOpenGraph={() => openGitGraph()}
-                onOpenFile={(rel) => void openFile(rel)}
-                onOpenDiff={(rel, staged) => void openWorkingDiff(rel, staged)}
-                onOpenConflict={(rel) => void openConflictResolver(rel)}
-                onStagePaths={async (paths) => {
-                  if (!projectRoot) return;
-                  await runGitOp('stage', () =>
-                    ideApi.gitStagePaths(projectRoot, paths),
-                  );
-                }}
-                onUnstagePaths={async (paths) => {
-                  if (!projectRoot) return;
-                  await runGitOp('unstage', () =>
-                    ideApi.gitUnstagePaths(projectRoot, paths),
-                  );
-                }}
-                onDiscardPaths={async (paths, untracked) => {
-                  if (!projectRoot) return;
-                  await runGitOp(
-                    'discard',
-                    () => ideApi.gitDiscardPaths(projectRoot, paths, untracked),
-                    { reloadFiles: true, successMsg: '已丢弃本地更改' },
-                  );
-                }}
-                onCommit={async (message, amend, autoStageAll) => {
-                  if (!projectRoot) return false;
-                  return runGitOp(
-                    'commit',
-                    async () => {
-                      if (autoStageAll && gitStatus) {
-                        const allPaths = gitStatus.unstaged.map(
-                          (f) => f.relativePath,
-                        );
-                        if (allPaths.length > 0) {
-                          await ideApi.gitStagePaths(projectRoot, allPaths);
+                  {searchError && (
+                    <div className="ide-search-error">{searchError}</div>
+                  )}
+                  {searchResult && (
+                    <div className="ide-search-summary">
+                      {searchResult.totalMatches} 处匹配 ·{' '}
+                      {searchResult.groups.length} 个文件 ·{' '}
+                      {searchResult.durationMs} ms
+                      {searchResult.truncated ? ' (已截断)' : ''}
+                    </div>
+                  )}
+                  <div className="ide-panel-scroll">
+                    {searchResult?.groups.map((group) => (
+                      <div
+                        key={group.relativePath}
+                        className="ide-search-group"
+                      >
+                        <div className="ide-search-file-head">
+                          <span>{group.relativePath}</span>
+                          <em>{group.matches.length}</em>
+                        </div>
+                        {group.matches.map((m, idx) => (
+                          <button
+                            key={`${group.relativePath}-${m.line}-${idx}`}
+                            type="button"
+                            className="ide-search-hit"
+                            onClick={() =>
+                              void openFile(group.relativePath, {
+                                line: m.line,
+                                column: m.column,
+                              })
+                            }
+                          >
+                            <span className="ide-search-ln">{m.line}</span>
+                            <span className="ide-search-text">
+                              {m.lineText}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activityPanel === 'git' && (
+                <IdeGitSidebar
+                  projectRoot={projectRoot}
+                  gitStatus={gitStatus}
+                  branches={gitBranches}
+                  stashes={gitStashes}
+                  worktrees={gitWorktrees}
+                  undoInfo={gitUndoInfo}
+                  busyAction={gitBusyAction}
+                  activeDiffPath={
+                    centerMode === 'git-diff' && !gitDiffTarget?.commitHash
+                      ? (gitDiffTarget?.relativePath ?? null)
+                      : null
+                  }
+                  activeDiffStaged={
+                    centerMode === 'git-diff' && !gitDiffTarget?.commitHash
+                      ? (gitDiffTarget?.staged ?? null)
+                      : null
+                  }
+                  graphActive={centerMode === 'git-graph'}
+                  onRefreshAll={() => {
+                    if (projectRoot) void syncAfterGitMutation();
+                  }}
+                  onOpenGraph={() => openGitGraph()}
+                  onOpenFile={(rel) => void openFile(rel)}
+                  onOpenDiff={(rel, staged) =>
+                    void openWorkingDiff(rel, staged)
+                  }
+                  onOpenConflict={(rel) => void openConflictResolver(rel)}
+                  onStagePaths={async (paths) => {
+                    if (!projectRoot) return;
+                    await runGitOp('stage', () =>
+                      ideApi.gitStagePaths(projectRoot, paths),
+                    );
+                  }}
+                  onUnstagePaths={async (paths) => {
+                    if (!projectRoot) return;
+                    await runGitOp('unstage', () =>
+                      ideApi.gitUnstagePaths(projectRoot, paths),
+                    );
+                  }}
+                  onDiscardPaths={async (paths, untracked) => {
+                    if (!projectRoot) return;
+                    await runGitOp(
+                      'discard',
+                      () =>
+                        ideApi.gitDiscardPaths(projectRoot, paths, untracked),
+                      { reloadFiles: true, successMsg: '已丢弃本地更改' },
+                    );
+                  }}
+                  onCommit={async (message, amend, autoStageAll) => {
+                    if (!projectRoot) return false;
+                    return runGitOp(
+                      'commit',
+                      async () => {
+                        if (autoStageAll && gitStatus) {
+                          const allPaths = gitStatus.unstaged.map(
+                            (f) => f.relativePath,
+                          );
+                          if (allPaths.length > 0) {
+                            await ideApi.gitStagePaths(projectRoot, allPaths);
+                          }
                         }
-                      }
-                      const hash = await ideApi.gitCommit(
-                        projectRoot,
-                        message,
-                        amend,
-                      );
-                      return amend ? `已修正提交 ${hash}` : `已提交 ${hash}`;
-                    },
-                    { reloadFiles: false },
-                  );
-                }}
-                onSync={async (action) => {
-                  if (!projectRoot) return;
-                  await runGitOp(
-                    action,
-                    () => ideApi.gitSync(projectRoot, action),
-                    { reloadFiles: action === 'pull' },
-                  );
-                }}
-                onSessionUndo={async (forcePushed) => {
-                  if (!projectRoot) return;
-                  await runGitOp(
-                    'undo',
-                    async () => {
-                      const res = await ideApi.gitSessionUndo(
-                        projectRoot,
-                        forcePushed,
-                      );
-                      return res.message;
-                    },
-                    { reloadFiles: true },
-                  );
-                }}
-                onCheckoutBranch={async (target) => {
-                  if (!projectRoot) return;
-                  await runGitOp(
-                    'checkout',
-                    () => ideApi.gitCheckout(projectRoot, target),
-                    { reloadFiles: true, successMsg: `已切换至 ${target}` },
-                  );
-                }}
-                onCreateBranch={async (name) => {
-                  if (!projectRoot) return false;
-                  return runGitOp(
-                    'create-branch',
-                    () => ideApi.gitCreateBranch(projectRoot, name),
-                    { reloadFiles: true, successMsg: `已创建并切换至 ${name}` },
-                  );
-                }}
-                onDeleteBranch={async (name, force) => {
-                  if (!projectRoot) return;
-                  await runGitOp(
-                    'delete-branch',
-                    () => ideApi.gitDeleteBranch(projectRoot, name, force),
-                    { successMsg: `已删除分支 ${name}` },
-                  );
-                }}
-                onMergeBranch={async (source) => {
-                  if (!projectRoot) return;
-                  await runGitOp(
-                    'merge',
-                    () => ideApi.gitMerge(projectRoot, source),
-                    { reloadFiles: true },
-                  );
-                }}
-                onStashPush={async (msg) => {
-                  if (!projectRoot) return false;
-                  return runGitOp(
-                    'stash-push',
-                    () =>
-                      ideApi.gitStashPush(projectRoot, msg || undefined, true),
-                    { reloadFiles: true, successMsg: '已储藏当前工作区改动' },
-                  );
-                }}
-                onStashApply={async (index, pop) => {
-                  if (!projectRoot) return;
-                  await runGitOp(
-                    'stash-apply',
-                    () => ideApi.gitStashApply(projectRoot, index, pop),
-                    {
-                      reloadFiles: true,
-                      successMsg: pop ? '已弹出储藏改动' : '已应用储藏改动',
-                    },
-                  );
-                }}
-                onStashDrop={async (index) => {
-                  if (!projectRoot) return;
-                  await runGitOp(
-                    'stash-drop',
-                    () => ideApi.gitStashDrop(projectRoot, index),
-                    { successMsg: `已删除 stash@{${index}}` },
-                  );
-                }}
-                onSwitchWorktree={(wtPath) => {
-                  openProjectRoot(wtPath);
-                  flashNotice(`已切换至工作树：${projectFolderName(wtPath)}`);
-                }}
+                        const hash = await ideApi.gitCommit(
+                          projectRoot,
+                          message,
+                          amend,
+                        );
+                        return amend ? `已修正提交 ${hash}` : `已提交 ${hash}`;
+                      },
+                      { reloadFiles: false },
+                    );
+                  }}
+                  onSync={async (action) => {
+                    if (!projectRoot) return;
+                    await runGitOp(
+                      action,
+                      () => ideApi.gitSync(projectRoot, action),
+                      { reloadFiles: action === 'pull' },
+                    );
+                  }}
+                  onSessionUndo={async (forcePushed) => {
+                    if (!projectRoot) return;
+                    await runGitOp(
+                      'undo',
+                      async () => {
+                        const res = await ideApi.gitSessionUndo(
+                          projectRoot,
+                          forcePushed,
+                        );
+                        return res.message;
+                      },
+                      { reloadFiles: true },
+                    );
+                  }}
+                  onCheckoutBranch={async (target) => {
+                    if (!projectRoot) return;
+                    await runGitOp(
+                      'checkout',
+                      () => ideApi.gitCheckout(projectRoot, target),
+                      { reloadFiles: true, successMsg: `已切换至 ${target}` },
+                    );
+                  }}
+                  onCreateBranch={async (name) => {
+                    if (!projectRoot) return false;
+                    return runGitOp(
+                      'create-branch',
+                      () => ideApi.gitCreateBranch(projectRoot, name),
+                      {
+                        reloadFiles: true,
+                        successMsg: `已创建并切换至 ${name}`,
+                      },
+                    );
+                  }}
+                  onDeleteBranch={async (name, force) => {
+                    if (!projectRoot) return;
+                    await runGitOp(
+                      'delete-branch',
+                      () => ideApi.gitDeleteBranch(projectRoot, name, force),
+                      { successMsg: `已删除分支 ${name}` },
+                    );
+                  }}
+                  onMergeBranch={async (source) => {
+                    if (!projectRoot) return;
+                    await runGitOp(
+                      'merge',
+                      () => ideApi.gitMerge(projectRoot, source),
+                      { reloadFiles: true },
+                    );
+                  }}
+                  onStashPush={async (msg) => {
+                    if (!projectRoot) return false;
+                    return runGitOp(
+                      'stash-push',
+                      () =>
+                        ideApi.gitStashPush(
+                          projectRoot,
+                          msg || undefined,
+                          true,
+                        ),
+                      { reloadFiles: true, successMsg: '已储藏当前工作区改动' },
+                    );
+                  }}
+                  onStashApply={async (index, pop) => {
+                    if (!projectRoot) return;
+                    await runGitOp(
+                      'stash-apply',
+                      () => ideApi.gitStashApply(projectRoot, index, pop),
+                      {
+                        reloadFiles: true,
+                        successMsg: pop ? '已弹出储藏改动' : '已应用储藏改动',
+                      },
+                    );
+                  }}
+                  onStashDrop={async (index) => {
+                    if (!projectRoot) return;
+                    await runGitOp(
+                      'stash-drop',
+                      () => ideApi.gitStashDrop(projectRoot, index),
+                      { successMsg: `已删除 stash@{${index}}` },
+                    );
+                  }}
+                  onSwitchWorktree={(wtPath) => {
+                    openProjectRoot(wtPath);
+                    flashNotice(`已切换至工作树：${projectFolderName(wtPath)}`);
+                  }}
+                />
+              )}
+              <div
+                className="ide-sidebar-resizer"
+                onPointerDown={startSidebarResize}
+                onPointerMove={moveSidebarResize}
+                onPointerUp={endSidebarResize}
               />
-            )}
-            <div
-              className="ide-sidebar-resizer"
-              onPointerDown={startSidebarResize}
-              onPointerMove={moveSidebarResize}
-              onPointerUp={endSidebarResize}
-            />
-          </aside>
-        )}
+            </aside>
+          )}
 
         {/* Center Editor + Tabs + Breadcrumbs + Optional Diff + Bottom Terminal */}
         <div className="ide-center">
@@ -3840,6 +4127,25 @@ export function ProjectIdeWorkspace({
                 onFlashNotice={flashNotice}
                 onClose={() => setCenterMode('editor')}
               />
+            ) : centerMode === 'publish' ? (
+              <Suspense
+                fallback={
+                  <div className="ide-empty-stage">
+                    <p>正在载入知识发布工作台…</p>
+                  </div>
+                }
+              >
+                <PublishWorkspace
+                  active={active && centerMode === 'publish'}
+                  librarySnapshot={librarySnapshot ?? null}
+                  activeProjectRoot={projectRoot || undefined}
+                  renderDocumentPreview={
+                    renderDocumentPreview ?? defaultPublishPreviewRenderer
+                  }
+                  onClose={() => setCenterMode('editor')}
+                  onFlashNotice={flashNotice}
+                />
+              </Suspense>
             ) : centerMode === 'gpu' ? (
               <IdeGpuSidebar
                 snapshot={gpuSnapshot}
@@ -4235,10 +4541,10 @@ export function ProjectIdeWorkspace({
                         (s.language === 'typescript' && lang === 'javascript')),
                   )
                 : undefined;
-              const lspLabel = matchedSrv?.serverName ?? (lang ? null : activeLspName);
+              const lspLabel =
+                matchedSrv?.serverName ?? (lang ? null : activeLspName);
               const showRuff =
-                Boolean(lspDetection?.ruffPath) &&
-                (!lang || lang === 'python');
+                Boolean(lspDetection?.ruffPath) && (!lang || lang === 'python');
               if (lspLabel) {
                 return `LSP: ${[lspLabel, showRuff ? 'ruff' : null].filter(Boolean).join(' + ')}`;
               }

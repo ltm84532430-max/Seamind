@@ -586,6 +586,8 @@ export function WorkspaceStagesSection({
               active={isVisible('editor')}
               theme={theme}
               initialRoot={commonTerminalProps.cwd}
+              librarySnapshot={librarySnapshot}
+              renderDocumentPreview={renderDocumentPreview}
             />
           </Suspense>
         )}

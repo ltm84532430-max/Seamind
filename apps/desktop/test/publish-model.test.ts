@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildPublishExportPayloads,
+  countPendingPublishItems,
+  createDefaultAutoSyncConfig,
+  createDefaultPublishManifest,
+  formatPublishCommitMessage,
+  joinLocalFsPath,
+  makePublishItemId,
+  PUBLISH_SITE_THEMES,
+  serializeCodeLabToPublishBundle,
+  slugifyPublishName,
+} from '../src/publish/publish-model';
+import type { CodeLabSavedFile } from '../src/terminal/terminal-codelab-model';
+
+describe('Publish knowledge site model & serializers', () => {
+  it('slugifies filenames cleanly across CJK and ASCII extensions', () => {
+    expect(slugifyPublishName('Attention 机制.md')).toBe('Attention-机制');
+    expect(slugifyPublishName('alpha_model.py')).toBe('alpha_model');
+    expect(slugifyPublishName('///')).toBe('untitled');
+  });
+
+  it('joins local paths consistently for Windows and POSIX roots', () => {
+    expect(joinLocalFsPath('C:\\Users\\demo\\vault\\', 'ml/note.md')).toBe(
+      'C:\\Users\\demo\\vault\\ml\\note.md',
+    );
+    expect(joinLocalFsPath('/home/demo/vault/', 'ml/note.md')).toBe(
+      '/home/demo/vault/ml/note.md',
+    );
+  });
+
+  it('serializes a CodeLab Jupyter notebook into valid nbformat 4.5 ipynb, Markdown, and PNG assets', () => {
+    const fakeNb: CodeLabSavedFile = {
+      id: 'nb-1',
+      title: 'Quant Signal Lab',
+      folder: '量化实验',
+      language: 'python',
+      starred: false,
+      createdAt: 1,
+      updatedAt: 2,
+      cells: [
+        {
+          id: 'c1',
+          kind: 'markdown',
+          language: 'python',
+          source: '## Alpha 回测',
+          stdinInput: '',
+          executionCount: null,
+          status: 'idle',
+          outputs: [],
+        },
+        {
+          id: 'c2',
+          kind: 'code',
+          language: 'python',
+          source: 'print("sharpe:", 2.1)',
+          stdinInput: '',
+          executionCount: 1,
+          status: 'success',
+          outputs: [
+            { kind: 'stream', name: 'stdout', text: 'sharpe: 2.1\n' },
+            {
+              kind: 'image/png',
+              dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==',
+            },
+            {
+              kind: 'table',
+              columns: [
+                { name: 'ticker', type: 'str' },
+                { name: 'ret', type: 'float' },
+              ],
+              rows: [['NVDA', 0.14]],
+            },
+          ],
+        },
+      ],
+    };
+
+    const bundle = serializeCodeLabToPublishBundle(fakeNb, 'pub-jup-123');
+    const parsed = JSON.parse(bundle.ipynbJson) as {
+      nbformat: number;
+      cells: Array<{ cell_type: string; outputs?: unknown[] }>;
+    };
+    expect(parsed.nbformat).toBe(4);
+    expect(parsed.cells).toHaveLength(2);
+    expect(parsed.cells[0].cell_type).toBe('markdown');
+    expect(parsed.cells[1].outputs).toHaveLength(3);
+    expect(bundle.assets).toHaveLength(1);
+    expect(bundle.assets[0].filename).toMatch(/^pubjup12-plot-1\.png$/);
+    expect(bundle.markdown).toContain('## Alpha 回测');
+    expect(bundle.markdown).toContain('```python');
+    expect(bundle.markdown).toContain('| ticker | ret |');
+    expect(bundle.markdown).toContain('![Output Chart 1](/assets/');
+
+    const itemId = makePublishItemId('jupyter', fakeNb.id);
+    const payloads = buildPublishExportPayloads(
+      [
+        {
+          id: itemId,
+          sourceKind: 'jupyter',
+          folder: 'Jupyter 实验',
+          title: fakeNb.title,
+          slug: 'quant-signal-lab',
+          notebookId: fakeNb.id,
+          language: 'python',
+          addedAt: 1,
+        },
+      ],
+      [fakeNb],
+    );
+    expect(payloads[0].inlineAssets).toHaveLength(1);
+    expect(payloads[0].inlineIpynbJson).toContain('"nbformat": 4');
+  });
+
+  it('tracks pending unsynced items accurately', () => {
+    const manifest = createDefaultPublishManifest();
+    manifest.items = [
+      {
+        id: 'a',
+        sourceKind: 'knowledge',
+        folder: '知识笔记',
+        title: 'A',
+        slug: 'a',
+        addedAt: 1,
+      },
+      {
+        id: 'b',
+        sourceKind: 'code',
+        folder: '开源代码',
+        title: 'b.py',
+        slug: 'b',
+        addedAt: 2,
+        lastSyncedHash: 'deadbeef',
+      },
+    ];
+    expect(countPendingPublishItems(manifest)).toBe(1);
+  });
+
+  it('formats obsidian-git commit message templates with date and diff counters', () => {
+    const fixedDate = new Date(2026, 11, 25, 9, 7);
+    const msg = formatPublishCommitMessage(
+      'vault backup {{date}} · {{count}} files (+{{added}} ~{{modified}} -{{removed}})',
+      { added: 2, modified: 3, removed: 1 },
+      fixedDate,
+    );
+    expect(msg).toBe('vault backup 2026-12-25 09:07 · 6 files (+2 ~3 -1)');
+
+    const fallback = formatPublishCommitMessage(
+      '   ',
+      { added: 1, modified: 0, removed: 0 },
+      fixedDate,
+    );
+    expect(fallback).toBe('publish: 2026-12-25 09:07 (+1 ~0 -0)');
+  });
+
+  it('provides Phase 2 auto-sync defaults and editorial site themes', () => {
+    const autoSync = createDefaultAutoSyncConfig();
+    expect(autoSync.enabled).toBe(false);
+    expect(autoSync.intervalMinutes).toBeGreaterThan(0);
+    expect(autoSync.idleDebounceMinutes).toBeGreaterThanOrEqual(0);
+    expect(autoSync.commitTemplate).toContain('{{date}}');
+
+    const manifest = createDefaultPublishManifest();
+    expect(manifest.siteConfig.siteTheme).toBe('warm-paper');
+    expect(manifest.siteConfig.enableMath).toBe(true);
+    expect(manifest.siteConfig.enableSearch).toBe(true);
+    expect(manifest.syncHistory).toEqual([]);
+    expect(PUBLISH_SITE_THEMES.map((t) => t.id)).toEqual([
+      'warm-paper',
+      'editorial-ink',
+      'swiss-slate',
+      'forest-mint',
+    ]);
+  });
+});

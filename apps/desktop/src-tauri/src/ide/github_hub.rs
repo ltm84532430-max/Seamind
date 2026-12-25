@@ -181,7 +181,7 @@ fn read_gh_cli_token() -> Option<String> {
     }
 }
 
-fn resolve_github_token() -> Option<(String, &'static str)> {
+pub(crate) fn resolve_github_token() -> Option<(String, &'static str)> {
     if let Some(pat) = read_saved_pat() {
         return Some((pat, "pat"));
     }
@@ -199,7 +199,7 @@ fn resolve_github_token() -> Option<(String, &'static str)> {
     None
 }
 
-fn build_github_client() -> Result<reqwest::Client, String> {
+pub(crate) fn build_github_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(25))
         .user_agent("seamind-desktop/0.1.9")
