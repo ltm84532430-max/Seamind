@@ -1,13 +1,4 @@
-import {
-  memo,
-  type Dispatch,
-  type SetStateAction,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFeedAudio } from '../feed/FeedAudioEngine';
 import type { FeedArticle } from '../feed/types';
 import type { EpubBookDocument, PdfBookDocument } from '../library/library';
@@ -22,7 +13,6 @@ import {
   convertQuizOrFlashcardsToMarkdown,
   formatQueryAnswerAsMarkdown,
   isArtifactReady,
-  sourceKindBadge,
   studioTileLabel,
 } from './notebooklm-artifacts';
 import { getNotebookHostHandlers } from './notebooklm-host-bridge';
@@ -45,6 +35,7 @@ import {
   type NotebookPreview,
 } from './NotebookContent';
 import type { DownloadedArtifact } from './types';
+import { SourceGlyph, SourcePicker } from './NotebookSourcePicker';
 import './notebooklm-studio.css';
 
 const STUDIO_TILE_ORDER: NotebookArtifactKind[] = [
@@ -456,25 +447,28 @@ export function NotebookStudioWorkspace({
     }
   };
 
-  const saveToKnowledgeBase = async (
-    title: string,
-    markdown: string,
-    category = 'NotebookLM',
-  ) => {
-    await libraryApi.createTextDocument({
-      kind: 'doc',
-      category,
-      title: title.trim() || 'NotebookLM 笔记',
-      source: markdown,
-    });
-    const host = getNotebookHostHandlers();
-    if (host) {
-      await host.onRefreshLibrary();
-    } else {
-      onRefreshLibrary();
-    }
-    notifyHost(`已保存「${title}」到知识库（${category}）`);
-  };
+  const saveToKnowledgeBase = useCallback(
+    async (title: string, markdown: string, category = 'NotebookLM') => {
+      await libraryApi.createTextDocument({
+        kind: 'doc',
+        category,
+        title: title.trim() || 'NotebookLM 笔记',
+        source: markdown,
+      });
+      const host = getNotebookHostHandlers();
+      if (host) {
+        await host.onRefreshLibrary();
+      } else {
+        onRefreshLibrary();
+      }
+      notifyHost(`已保存「${title}」到知识库（${category}）`);
+    },
+    [notifyHost, onRefreshLibrary],
+  );
+
+  const previewNote = useCallback((note: NotebookNote) => {
+    setPreview({ title: note.title, text: note.content });
+  }, []);
 
   const playLocalAudio = (
     id: string,
@@ -1518,32 +1512,42 @@ export function NotebookStudioWorkspace({
                   />
                   <div className="nlm-ws-discover-row">
                     <div className="nlm-ws-discover-pills">
-                      <select
-                        className="nlm-ws-mini-select"
-                        aria-label="来源检索范围"
-                        value={discoverSource}
-                        onChange={(e) =>
-                          setDiscoverSource(
-                            e.target.value === 'drive' ? 'drive' : 'web',
-                          )
-                        }
-                      >
-                        <option value="web">Web</option>
-                        <option value="drive">Drive</option>
-                      </select>
-                      <select
-                        className="nlm-ws-mini-select"
-                        aria-label="检索深度"
-                        value={discoverMode}
-                        onChange={(e) =>
-                          setDiscoverMode(
-                            e.target.value === 'deep' ? 'deep' : 'fast',
-                          )
-                        }
-                      >
-                        <option value="fast">Fast Research</option>
-                        <option value="deep">Deep Research</option>
-                      </select>
+                      <label className="nlm-ws-discover-pill">
+                        <SourceGlyph
+                          kind={discoverSource === 'drive' ? 'GD' : 'WEB'}
+                        />
+                        <select
+                          className="nlm-ws-mini-select"
+                          aria-label="来源检索范围"
+                          value={discoverSource}
+                          onChange={(e) =>
+                            setDiscoverSource(
+                              e.target.value === 'drive' ? 'drive' : 'web',
+                            )
+                          }
+                        >
+                          <option value="web">Web</option>
+                          <option value="drive">Drive</option>
+                        </select>
+                        <ChevronDownGlyph />
+                      </label>
+                      <label className="nlm-ws-discover-pill">
+                        <SourceGlyph kind="research" />
+                        <select
+                          className="nlm-ws-mini-select"
+                          aria-label="检索深度"
+                          value={discoverMode}
+                          onChange={(e) =>
+                            setDiscoverMode(
+                              e.target.value === 'deep' ? 'deep' : 'fast',
+                            )
+                          }
+                        >
+                          <option value="fast">Fast Research</option>
+                          <option value="deep">Deep Research</option>
+                        </select>
+                        <ChevronDownGlyph />
+                      </label>
                     </div>
                     <button
                       type="button"
@@ -1571,43 +1575,10 @@ export function NotebookStudioWorkspace({
                   selectedSourceIds={selectedSourceIds}
                   setSelectedSourceIds={setSelectedSourceIds}
                   previewSource={previewSource}
+                  notes={notes}
+                  previewNote={previewNote}
+                  saveToKnowledgeBase={saveToKnowledgeBase}
                 />
-
-                {notes.length > 0 && (
-                  <div className="nlm-ws-notes-block">
-                    <div className="nlm-ws-notes-title">
-                      笔记（{notes.length}）
-                    </div>
-                    {notes.map((n) => (
-                      <div key={n.id} className="nlm-ws-artifact-item">
-                        <button
-                          type="button"
-                          className="nlm-ws-artifact-meta"
-                          title={n.title}
-                          onClick={() =>
-                            setPreview({ title: n.title, text: n.content })
-                          }
-                        >
-                          <strong>{n.title}</strong>
-                          <span>{n.content.slice(0, 60)}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="nlm-ws-artifact-cta"
-                          disabled={!n.content.trim()}
-                          onClick={() =>
-                            void saveToKnowledgeBase(
-                              n.title,
-                              '# ' + n.title + '\n\n' + n.content,
-                            )
-                          }
-                        >
-                          入库
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             </>
           )}
@@ -2192,157 +2163,6 @@ function QuestionComposer({
     </form>
   );
 }
-
-type PreviewSource = (id: string, title: string) => void;
-
-const SourcePicker = memo(function SourcePicker({
-  sources,
-  sourcesLoading,
-  ready,
-  selectedSourceIds,
-  setSelectedSourceIds,
-  previewSource,
-}: {
-  sources: NotebookSource[];
-  sourcesLoading: boolean;
-  ready: boolean;
-  selectedSourceIds: string[];
-  setSelectedSourceIds: Dispatch<SetStateAction<string[]>>;
-  previewSource: PreviewSource;
-}) {
-  const [sourceFilter, setSourceFilter] = useState('');
-  const selectedIds = useMemo(
-    () => new Set(selectedSourceIds),
-    [selectedSourceIds],
-  );
-  const filteredSources = useMemo(() => {
-    const needle = sourceFilter.trim().toLowerCase();
-    return needle
-      ? sources.filter((s) => s.title.toLowerCase().includes(needle))
-      : sources;
-  }, [sources, sourceFilter]);
-
-  const allChecked =
-    sources.length > 0 && selectedSourceIds.length === sources.length;
-  const toggleAllSources = () => {
-    setSelectedSourceIds(allChecked ? [] : sources.map((s) => s.id));
-  };
-
-  const toggleSourceId = useCallback(
-    (id: string) => {
-      setSelectedSourceIds((prev) =>
-        prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-      );
-    },
-    [setSelectedSourceIds],
-  );
-  return (
-    <>
-      {' '}
-      {sources.length > 8 && (
-        <input
-          type="search"
-          className="nlm-ws-input"
-          aria-label="筛选当前来源"
-          placeholder="筛选当前来源"
-          value={sourceFilter}
-          onChange={(e) => setSourceFilter(e.target.value)}
-        />
-      )}
-      {/* Source Selection Header & List */}
-      <div className="nlm-ws-select-all-row">
-        <span>
-          {sources.length > 0 ? `已选 ${selectedSourceIds.length}` : '暂无来源'}
-        </span>
-        {sourceFilter.trim() && filteredSources.length > 0 && (
-          <button
-            type="button"
-            className="nlm-ws-ghost-btn"
-            title="只勾选匹配当前筛选的来源"
-            onClick={() =>
-              setSelectedSourceIds(filteredSources.map((s) => s.id))
-            }
-          >
-            仅选匹配项 ({filteredSources.length})
-          </button>
-        )}
-        <label className="nlm-ws-check-label">
-          <span>全选</span>
-          <input
-            type="checkbox"
-            checked={allChecked}
-            disabled={sources.length === 0}
-            onChange={toggleAllSources}
-          />
-        </label>
-      </div>
-      {sources.length === 0 ? (
-        <div className="nlm-ws-empty">
-          {sourcesLoading
-            ? '正在读取来源…'
-            : ready
-              ? '此笔记本暂无来源。点击上方「+ 添加来源」或在书架右键发送书籍。'
-              : '登录 NotebookLM 后显示当前笔记本来源。'}
-        </div>
-      ) : (
-        <div className="nlm-ws-source-list">
-          {!filteredSources.length && (
-            <div className="nlm-ws-empty">没有匹配的来源</div>
-          )}
-          {filteredSources.map((src) => (
-            <SourceRow
-              key={src.id}
-              src={src}
-              checked={selectedIds.has(src.id)}
-              toggleSourceId={toggleSourceId}
-              previewSource={previewSource}
-            />
-          ))}
-        </div>
-      )}
-    </>
-  );
-});
-
-const SourceRow = memo(function SourceRow({
-  src,
-  checked,
-  toggleSourceId,
-  previewSource,
-}: {
-  src: NotebookSource;
-  checked: boolean;
-  toggleSourceId: (id: string) => void;
-  previewSource: PreviewSource;
-}) {
-  const badge = sourceKindBadge(src.kind, src.url);
-  const badgeClass =
-    badge === 'PDF'
-      ? 'is-pdf'
-      : badge === 'WEB' || badge === 'YT'
-        ? 'is-web'
-        : '';
-  return (
-    <div className={`nlm-ws-source-row${checked ? ' is-selected' : ''}`}>
-      <span className={`nlm-ws-source-badge ${badgeClass}`}>{badge}</span>
-      <button
-        type="button"
-        className="nlm-ws-source-name"
-        title={'查看来源正文 · ' + src.title}
-        onClick={() => previewSource(src.id, src.title)}
-      >
-        {src.title}
-      </button>
-      <input
-        type="checkbox"
-        aria-label={'选择来源 · ' + src.title}
-        className="nlm-ws-source-check"
-        checked={checked}
-        onChange={() => toggleSourceId(src.id)}
-      />
-    </div>
-  );
-});
 
 function NotebookBrandGlyph({ size = 15 }: { size?: number }) {
   return (
