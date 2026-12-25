@@ -468,24 +468,21 @@ export function PrimaryNavRail({
       className={`primary-nav-rail${navRailExpanded ? ' is-expanded' : ''}`}
       aria-label="主导航栏"
     >
-      <div className="primary-nav-head">
-        {navRailExpanded && (
-          <span className="primary-nav-head-title" aria-hidden="true">
-            导航
-          </span>
-        )}
-        <button
-          type="button"
-          className="primary-nav-collapse-btn"
-          aria-expanded={navRailExpanded}
-          aria-label={navRailExpanded ? '收起导航栏' : '展开导航栏'}
-          data-tooltip={navRailExpanded ? '收起导航栏' : '展开导航栏'}
-          title={navRailExpanded ? '收起为极简图标栏' : '展开显示图标与文字'}
-          onClick={toggleNavRail}
-        >
-          <RailToggleIcon expanded={navRailExpanded} size={14} />
-        </button>
-      </div>
+      {!navRailExpanded && (
+        <div className="primary-nav-head">
+          <button
+            type="button"
+            className="primary-nav-collapse-btn"
+            aria-expanded={false}
+            aria-label="展开导航栏"
+            data-tooltip="展开导航栏"
+            title="展开显示图标与文字"
+            onClick={toggleNavRail}
+          >
+            <RailToggleIcon expanded={false} size={14} />
+          </button>
+        </div>
+      )}
 
       <nav className="primary-nav-groups" aria-label="工作区">
         {WORKSPACE_NAV_GROUPS.map((group, groupIndex) => {
@@ -499,9 +496,27 @@ export function PrimaryNavRail({
               role="group"
               aria-label={group.label}
             >
-              {navRailExpanded && (
-                <div className="primary-nav-group-label">{group.label}</div>
-              )}
+              {navRailExpanded &&
+                (groupIndex === 0 ? (
+                  <div className="primary-nav-group-head">
+                    <span className="primary-nav-group-label">
+                      {group.label}
+                    </span>
+                    <button
+                      type="button"
+                      className="primary-nav-collapse-btn is-inline"
+                      aria-expanded={true}
+                      aria-label="收起导航栏"
+                      data-tooltip="收起导航栏"
+                      title="收起为极简图标栏"
+                      onClick={toggleNavRail}
+                    >
+                      <RailToggleIcon expanded={true} size={13} />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="primary-nav-group-label">{group.label}</div>
+                ))}
               {items.map((entry) => {
                 const isPrimary = matches(entry, activeWorkspace);
                 const isSecondary = Boolean(
