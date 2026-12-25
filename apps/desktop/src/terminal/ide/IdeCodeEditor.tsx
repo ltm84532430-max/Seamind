@@ -329,7 +329,8 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   languageRef.current = language;
   const lspEnabledRef = useRef(lspEnabled);
   lspEnabledRef.current = lspEnabled;
-  const workspaceSymbolsRef = useRef<readonly IdeWorkspaceSymbol[]>(workspaceSymbols);
+  const workspaceSymbolsRef =
+    useRef<readonly IdeWorkspaceSymbol[]>(workspaceSymbols);
   workspaceSymbolsRef.current = workspaceSymbols;
   const diagnosticsRef = useRef(diagnostics);
   diagnosticsRef.current = diagnostics;

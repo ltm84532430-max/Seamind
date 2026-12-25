@@ -45,7 +45,9 @@ const R_ATOMS = new Set([
 /**
  * Lightweight zero-dependency R syntax highlighter via CodeMirror 6 StreamLanguage.
  */
-export const rStreamLanguage = StreamLanguage.define<{ stringChar: string | null }>({
+export const rStreamLanguage = StreamLanguage.define<{
+  stringChar: string | null;
+}>({
   name: 'r',
   startState: () => ({ stringChar: null }),
   token(stream, state) {

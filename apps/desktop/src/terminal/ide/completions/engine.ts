@@ -37,7 +37,12 @@ import {
 } from './frontend';
 import { JAVA_GLOBALS, JAVA_MEMBERS } from './java';
 import { PYTHON_GLOBALS, PYTHON_MEMBERS } from './python';
-import { R_GLOBALS, R_PIPE_VERBS, RUST_GLOBALS, SQL_GLOBALS } from './r-sql-rust';
+import {
+  R_GLOBALS,
+  R_PIPE_VERBS,
+  RUST_GLOBALS,
+  SQL_GLOBALS,
+} from './r-sql-rust';
 import {
   lspSnippetToCodeMirrorTemplate,
   toCodeMirrorCompletion,
@@ -65,7 +70,10 @@ export interface LocalCompletionOutput {
   prefix: string;
 }
 
-function isInsideLineComment(language: IdeLanguageId, textBeforeCursor: string): boolean {
+function isInsideLineComment(
+  language: IdeLanguageId,
+  textBeforeCursor: string,
+): boolean {
   // Naive but fast quote-aware check on the current line
   let inSingle = false;
   let inDouble = false;
@@ -80,7 +88,10 @@ function isInsideLineComment(language: IdeLanguageId, textBeforeCursor: string):
     else if (ch === '"' && !inSingle) inDouble = !inDouble;
     if (inSingle || inDouble) continue;
 
-    if ((language === 'python' || language === 'r' || language === 'shell') && ch === '#') {
+    if (
+      (language === 'python' || language === 'r' || language === 'shell') &&
+      ch === '#'
+    ) {
       return true;
     }
     if (
@@ -212,7 +223,9 @@ export function computeLocalCompletions(
         prefix,
       };
     }
-    const attrMatch = before.match(/<[A-Za-z][\w-]*(?:\s+[^<>]*)?\s+([A-Za-z-]*)$/);
+    const attrMatch = before.match(
+      /<[A-Za-z][\w-]*(?:\s+[^<>]*)?\s+([A-Za-z-]*)$/,
+    );
     if (attrMatch && (explicit || attrMatch[1].length >= 1)) {
       const prefix = attrMatch[1];
       return {
@@ -243,14 +256,12 @@ export function computeLocalCompletions(
       const prefix = valMatch[2];
       const knownVals = CSS_VALUES_BY_PROPERTY[prop] ?? [];
       const entries: IdeCompletionEntry[] = [
-        ...knownVals.map(
-          (v): IdeCompletionEntry => ({
-            label: v,
-            type: 'constant',
-            detail: prop,
-            boost: 26,
-          }),
-        ),
+        ...knownVals.map((v): IdeCompletionEntry => ({
+          label: v,
+          type: 'constant',
+          detail: prop,
+          boost: 26,
+        })),
         ...CSS_VALUE_FUNCTIONS,
       ];
       return {
@@ -311,7 +322,9 @@ export function computeLocalCompletions(
     language === 'javascript' ||
     language === 'typescript'
   ) {
-    const dotMatch = before.match(/([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\.([\w$]*)$/);
+    const dotMatch = before.match(
+      /([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\.([\w$]*)$/,
+    );
     if (dotMatch) {
       const rawObj = dotMatch[1];
       const prefix = dotMatch[2];
@@ -381,7 +394,9 @@ export function computeLocalCompletions(
       builtins = [...JS_TS_GLOBALS, ...TS_EXTRA_GLOBALS];
       break;
     case 'r':
-      builtins = isRPipeContext ? [...R_PIPE_VERBS, ...R_GLOBALS] : [...R_GLOBALS, ...R_PIPE_VERBS];
+      builtins = isRPipeContext
+        ? [...R_PIPE_VERBS, ...R_GLOBALS]
+        : [...R_GLOBALS, ...R_PIPE_VERBS];
       break;
     case 'sql':
       builtins = SQL_GLOBALS;
@@ -416,7 +431,9 @@ export function computeLocalCompletions(
  * Converts a raw Rust LSP `IdeCompletionItem` into a CodeMirror `Completion`,
  * preserving LSP snippet placeholders (`insertTextFormat === 2`).
  */
-export function lspItemToCodeMirrorCompletion(item: IdeCompletionItem): Completion {
+export function lspItemToCodeMirrorCompletion(
+  item: IdeCompletionItem,
+): Completion {
   const rawInsert = item.insertText?.trim();
   const isSnippet =
     item.insertTextFormat === 2 ||
@@ -554,11 +571,18 @@ export function createIdeCompletionExtension(
 
     if (context.aborted) return null;
 
-    const options = mergeLspWithLocalCompletions(local?.options ?? [], lspItems);
+    const options = mergeLspWithLocalCompletions(
+      local?.options ?? [],
+      lspItems,
+    );
     if (options.length === 0) return null;
 
     const fallbackWord = context.matchBefore(/[\w$]+/);
-    const from = local ? local.from : fallbackWord ? fallbackWord.from : context.pos;
+    const from = local
+      ? local.from
+      : fallbackWord
+        ? fallbackWord.from
+        : context.pos;
 
     return {
       from,
