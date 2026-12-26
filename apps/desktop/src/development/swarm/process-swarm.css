@@ -252,16 +252,11 @@
   flex-shrink: 0;
 }
 
-.pswarm-slider-wrap input {
-  width: 96px;
-  accent-color: var(--ui-accent-solid);
-  cursor: pointer;
-}
-
 .pswarm-slider-wrap em {
   font-style: normal;
   font-family: var(--ui-font-mono);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--ui-ink-muted);
   min-width: 30px;
   text-align: right;
@@ -1129,4 +1124,58 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ─── GPU Hardware Overlay & Embedded IDE Observatory Styles (Flat CSS) ──── */
+
+.pswarm-root.is-embedded .pswarm-toprow {
+  height: 33px;
+  padding: 0 12px;
+}
+
+.pswarm-root.is-embedded .pswarm-subrow {
+  height: 30px;
+  padding: 0 12px;
+}
+
+.pswarm-root.is-embedded .pswarm-minimal-search {
+  width: 132px;
+}
+
+.pswarm-tip-gpu {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--ui-border-subtle);
+  font-family: var(--ui-font-mono);
+  font-size: 10.5px;
+  color: #10b981;
+  font-weight: 600;
+}
+
+.pswarm-tag.is-gpu {
+  border-color: color-mix(in srgb, #10b981 42%, transparent);
+  background: color-mix(in srgb, #10b981 12%, transparent);
+  color: #10b981;
+}
+
+.pswarm-gpu-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, #10b981 30%, var(--ui-border-subtle));
+  background: color-mix(in srgb, #10b981 6%, transparent);
+}
+
+.pswarm-legend-gpu {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1.5px dashed #10b981;
 }

@@ -258,7 +258,8 @@ export type CodeLogicHostSlot =
   | 'workspace-drawer-bottom'
   | 'codelab-focus-bottom'
   | 'codelab-pinned-bottom'
-  | 'codelab-right-sidebar';
+  | 'codelab-right-sidebar'
+  | 'ide-right-sidebar';
 
 export interface CodeLogicHostContext {
   universalSplitWithLabPrimary: boolean;

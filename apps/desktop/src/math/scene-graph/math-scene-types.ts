@@ -1,4 +1,5 @@
 import type { Matrix3x3 } from '../step-through/math-process-types';
+import { defaultSurfaceDomain } from './surface-domain';
 import {
   FORMULA_EXPRESSION_PALETTE,
   type FormulaExpressionItem,
@@ -52,6 +53,7 @@ export interface MathObjectStyle {
   opacity: number;
   wireframe?: boolean;
   showContours?: boolean;
+  showSurfaceGrid?: boolean;
   showKeyPoints?: boolean;
   showDerivative?: boolean;
   showIntegral?: boolean;
@@ -65,6 +67,8 @@ export interface MathObjectDomain {
   min2?: number;
   max2?: number;
   samples: number;
+  surfaceBoundary?: 'disk' | 'square' | 'custom';
+  customBounds?: [number, number, number, number];
 }
 
 export interface MathMatrixObjectData {
@@ -282,7 +286,7 @@ export function createSceneObjectByKind(
       lineWidth: kind === 'vector' || kind === 'matrix-transform' ? 2.2 : 1.9,
       stroke: 'solid',
       opacity:
-        kind === 'surface-3d' ? 0.88 : kind === 'inequality-2d' ? 0.28 : 0.96,
+        kind === 'surface-3d' ? 1 : kind === 'inequality-2d' ? 0.28 : 0.96,
       wireframe: false,
       showContours: kind === 'surface-3d',
       showKeyPoints: kind === 'explicit-2d',
@@ -292,26 +296,23 @@ export function createSceneObjectByKind(
       integralB: 3.14,
       ...overrides?.style,
     },
-    domain: {
-      min: kind === 'polar-2d' ? 0 : kind === 'parametric-curve' ? 0 : -5,
-      max:
-        kind === 'polar-2d'
-          ? Number((2 * Math.PI).toFixed(3))
-          : kind === 'parametric-curve'
-            ? Number((4 * Math.PI).toFixed(3))
-            : 5,
-      min2: -3.5,
-      max2: 3.5,
-      samples:
-        kind === 'surface-3d'
-          ? 44
-          : kind === 'implicit-2d'
-            ? 72
-            : kind === 'vector-field'
-              ? 5
-              : 240,
-      ...overrides?.domain,
-    },
+    domain:
+      kind === 'surface-3d'
+        ? defaultSurfaceDomain(overrides?.domain)
+        : {
+            min: kind === 'polar-2d' ? 0 : kind === 'parametric-curve' ? 0 : -5,
+            max:
+              kind === 'polar-2d'
+                ? Number((2 * Math.PI).toFixed(3))
+                : kind === 'parametric-curve'
+                  ? Number((4 * Math.PI).toFixed(3))
+                  : 5,
+            min2: -3.5,
+            max2: 3.5,
+            samples:
+              kind === 'implicit-2d' ? 72 : kind === 'vector-field' ? 5 : 240,
+            ...overrides?.domain,
+          },
   };
 
   if (kind === 'matrix-transform') {

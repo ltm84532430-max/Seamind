@@ -472,8 +472,12 @@ export default function MathStudioWorkspace({
   );
 
   const evaluatedObjectScene = useMemo(
-    () => evaluateMathScene(sceneObjects, formulaParams, coordinateView),
-    [sceneObjects, formulaParams, coordinateView],
+    () =>
+      evaluateMathScene(sceneObjects, formulaParams, {
+        space: coordinateView.space,
+        range: coordinateView.range,
+      }),
+    [sceneObjects, formulaParams, coordinateView.space, coordinateView.range],
   );
 
   // Step-Through Process & Universal StoryDeck Director (parallel page #0)
@@ -1933,6 +1937,7 @@ export default function MathStudioWorkspace({
             onDragHandle={handleDragSceneHandle}
             toolbarSlot={
               <ViewportGuiToolbar
+                items={evaluatedObjectScene.items}
                 view={coordinateView}
                 is3d={evaluatedObjectScene.is3d}
                 toolMode={viewportToolMode}

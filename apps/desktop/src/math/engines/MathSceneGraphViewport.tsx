@@ -25,11 +25,16 @@ import {
   buildHairlineRibbonGeometry,
   buildHairlineSegmentsGeometry,
   coordSpaceToMode,
-  createBentSurfaceShaderMaterial,
   createInfinitePlaneMaterial,
   createMathAdaptiveArrow,
   createMathHairlineMaterial,
 } from './mathbox-glsl-primitives';
+import {
+  SurfaceLayer,
+  fitSurface,
+  surfaceBounds,
+  type SurfacePreset,
+} from './surface-layer';
 import {
   projectToScreen,
   type HudAxisTick,
@@ -447,7 +452,7 @@ function buildCoordinateGridGroup(
         const minorMat = createMathHairlineMaterial({
           color: minorGridColor,
           lineWidth: 0.75,
-          opacity: (dark ? 0.085 : 0.44) * minorAlpha,
+          opacity: (dark ? 0.085 : is3d ? 0.32 : 0.44) * minorAlpha,
           coordSpace: view.space,
           coordBend: view.bend,
           is3dView: is3d,
@@ -493,7 +498,7 @@ function buildCoordinateGridGroup(
         const majorMat = createMathHairlineMaterial({
           color: majorGridColor,
           lineWidth: 1.0,
-          opacity: dark ? 0.21 : 0.52,
+          opacity: dark ? 0.21 : is3d ? 0.4 : 0.52,
           coordSpace: view.space,
           coordBend: view.bend,
           is3dView: is3d,
@@ -600,8 +605,8 @@ function buildCoordinateGridGroup(
 
     const axisMat = createMathHairlineMaterial({
       color: axisColor,
-      lineWidth: 1.45,
-      opacity: dark ? 0.88 : 0.86,
+      lineWidth: is3d ? 1.15 : 1.45,
+      opacity: is3d ? 0.58 : dark ? 0.88 : 0.86,
       coordSpace: 'cartesian-2d',
       coordBend: 0,
       is3dView: is3d,
@@ -1039,42 +1044,6 @@ function buildEvaluatedObjectGroup(
       group.add(hit);
       pickTargetsOut.push(hit);
     }
-  }
-
-  // 6. 3D Surface mesh with MathBox bend + fwidth contours + clipping
-  if (item.surface) {
-    const { nx, ny, positions, rawZ, zMin, zMax } = item.surface;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('aRawZ', new THREE.BufferAttribute(rawZ, 1));
-    const indices: number[] = [];
-    for (let r = 0; r < ny - 1; r += 1) {
-      for (let c = 0; c < nx - 1; c += 1) {
-        const a = r * nx + c;
-        const b = a + 1;
-        const d = (r + 1) * nx + c;
-        const e = d + 1;
-        indices.push(a, b, e, a, e, d);
-      }
-    }
-    geo.setIndex(indices);
-    const mat = createBentSurfaceShaderMaterial({
-      zMin,
-      zMax,
-      dark,
-      showContours: obj.style.showContours !== false,
-      opacity: obj.style.opacity,
-      wireframe: Boolean(obj.style.wireframe),
-      coordSpace: view.space,
-      coordBend: view.bend,
-      clipEnabled: view.clipPlane.enabled,
-      clipAxis,
-      clipValue,
-      tintHex: obj.color,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.userData.isBentSurface = true;
-    group.add(mesh);
   }
 
   // 7. Interactive Vector object (with draggable tip handle)
@@ -1994,6 +1963,18 @@ export function MathSceneGraphViewport({
   const gridGroupRef = useRef<THREE.Group | null>(null);
   const dynamicCurvesGroupRef = useRef<THREE.Group | null>(null);
   const contentGroupRef = useRef<THREE.Group | null>(null);
+  const surfaceLayerRef = useRef<SurfaceLayer | null>(null);
+  const framing = useMemo(
+    () =>
+      view.space.startsWith('cartesian')
+        ? surfaceBounds(evaluatedScene.items)
+        : null,
+    [evaluatedScene.items, view.space],
+  );
+  const framingRef = useRef(framing);
+  framingRef.current = framing;
+  const lastSurfaceKeyRef = useRef<string | null>(null);
+  const fitPresetRef = useRef<SurfacePreset | null>(null);
   const scaleGizmoHitsRef = useRef<THREE.Object3D[]>([]);
   const gizmoSyncRef = useRef<((q: THREE.Quaternion) => void) | null>(null);
   const [gizmoMode, setGizmoMode] = useState<GizmoInteractMode>('rotate');
@@ -2036,7 +2017,6 @@ export function MathSceneGraphViewport({
     is3d: boolean;
   } | null>(null);
   const darkRef = useRef<boolean>(theme !== 'light');
-  const gridVersionRef = useRef<number>(0);
 
   const pickTargetsRef = useRef<THREE.Object3D[]>([]);
   const dragTargetsRef = useRef<THREE.Object3D[]>([]);
@@ -2104,6 +2084,7 @@ export function MathSceneGraphViewport({
   useEffect(() => {
     if (!cameraKeyframe) return;
     invalidateRef.current?.();
+    fitPresetRef.current = null;
     desiredCamPosRef.current = new THREE.Vector3(...cameraKeyframe.position);
     desiredCamTargetRef.current = new THREE.Vector3(...cameraKeyframe.target);
   }, [cameraKeyframe]);
@@ -2152,6 +2133,7 @@ export function MathSceneGraphViewport({
     controls.screenSpacePanning = true;
 
     const handleControlStart = () => {
+      fitPresetRef.current = null;
       desiredCamPosRef.current = null;
       desiredCamTargetRef.current = null;
       setActiveCamPreset(null);
@@ -2167,7 +2149,9 @@ export function MathSceneGraphViewport({
     const gridGroup = new THREE.Group();
     const dynamicCurvesGroup = new THREE.Group();
     const contentGroup = new THREE.Group();
-    worldScaleGroup.add(gridGroup, dynamicCurvesGroup, contentGroup);
+    const surfaces = new SurfaceLayer();
+    surfaceLayerRef.current = surfaces;
+    worldScaleGroup.add(gridGroup, dynamicCurvesGroup, contentGroup, surfaces);
     threeScene.add(worldScaleGroup);
 
     // In-scene 3D Blender X/Y/Z Scale Gizmo (shown when gizmoMode === 'stretch' in 3D)
@@ -2354,6 +2338,15 @@ export function MathSceneGraphViewport({
     };
 
     const onPointerMove = (ev: PointerEvent) => {
+      // OrbitControls owns camera motion. Pure surfaces have no CPU pick targets.
+      if (
+        framingRef.current &&
+        !activeAxisStretch &&
+        !activeDrag &&
+        gizmoModeRef.current === 'rotate' &&
+        !probeActiveRef.current
+      )
+        return;
       const rect = updateNdc(ev);
       if (!rect) return;
       const in2dFloat = isFloat642dMode();
@@ -2377,6 +2370,7 @@ export function MathSceneGraphViewport({
           dx * activeAxisStretch.screenDirX + dy * activeAxisStretch.screenDirY;
         const nextVal = clampAxisStretch(
           activeAxisStretch.startScale * Math.exp(projPx * 0.0085),
+          activeAxisStretch.startScale,
         );
         const nextScale: AxisStretchScale = {
           ...axisScaleRef.current,
@@ -2646,16 +2640,14 @@ export function MathSceneGraphViewport({
       }
       // Generous 3D horizon span so grids and curves expand seamlessly across the 3D plane!
       const span = Math.max(1e-5, halfH * 2.35);
-      const cx = controls.target.x;
-      const cy = -controls.target.z;
-      const cz = controls.target.y;
+      const scale = axisScaleRef.current;
       return {
-        xMin: cx - span,
-        xMax: cx + span,
-        yMin: cy - span,
-        yMax: cy + span,
-        zMin: cz - span * 0.75,
-        zMax: cz + span * 0.75,
+        xMin: (controls.target.x - span) / scale.x,
+        xMax: (controls.target.x + span) / scale.x,
+        yMin: (-controls.target.z - span) / scale.y,
+        yMax: (-controls.target.z + span) / scale.y,
+        zMin: (controls.target.y - span * 0.75) / scale.z,
+        zMax: (controls.target.y + span * 0.75) / scale.z,
       };
     };
 
@@ -2689,7 +2681,10 @@ export function MathSceneGraphViewport({
       const qX1 = Math.ceil((bounds.xMax + padX) / step);
       const qY0 = Math.floor((bounds.yMin - padY) / step);
       const qY1 = Math.ceil((bounds.yMax + padY) / step);
-      const gridKey = `${gridVersionRef.current}:${in2dFloat ? 'f64' : 'p3d'}:${curView.space}:${curView.tickUnit}:${curView.showGrid}:${curView.showAxes}:${curIs3d}:${curDark}:${step.toExponential(3)}:${qX0}:${qX1}:${qY0}:${qY1}:${Math.round(vw / 40)}:${Math.round(vh / 40)}`;
+      const depthKey = curIs3d
+        ? `${Math.floor(bounds.zMin / step)}:${Math.ceil(bounds.zMax / step)}`
+        : '';
+      const gridKey = `${depthKey}:${in2dFloat ? 'f64' : 'p3d'}:${curView.space}:${curView.tickUnit}:${curView.showGrid}:${curView.showAxes}:${curIs3d}:${curDark}:${step.toExponential(3)}:${qX0}:${qX1}:${qY0}:${qY1}:${Math.round(vw / 40)}:${Math.round(vh / 40)}`;
 
       if (gridKey !== lastGridKeyRef.current) {
         lastGridKeyRef.current = gridKey;
@@ -2752,7 +2747,7 @@ export function MathSceneGraphViewport({
       // 2. Live viewport-adaptive curve resampling in BOTH 2D & 3D Cartesian modes!
       const useDynamicCurves =
         curView.space === 'cartesian-2d' || curView.space === 'cartesian-3d';
-      if (!useDynamicCurves) {
+      if (!useDynamicCurves || framingRef.current) {
         if (dynamicCurvesGroup.children.length > 0) {
           disposeObject3D(dynamicCurvesGroup);
           dynamicCurvesGroup.clear();
@@ -2837,6 +2832,7 @@ export function MathSceneGraphViewport({
       THREE.MathUtils.degToRad(FIXED_2D_FOV_DEG * 0.5),
     );
     const planeTmpVec = new THREE.Vector3();
+    const labelPositions: number[] = [];
 
     const animate = () => {
       const in2dFloat = isFloat642dMode();
@@ -3095,6 +3091,7 @@ export function MathSceneGraphViewport({
 
         const tickLayer = hudTicksRef.current;
         if (tickLayer) {
+          labelPositions.length = 0;
           const children = tickLayer.children;
           const list = ticksRef.current;
           for (let i = 0; i < list.length && i < children.length; i += 1) {
@@ -3145,13 +3142,27 @@ export function MathSceneGraphViewport({
                 projScratch.x < vw - 16 &&
                 projScratch.y > 16 &&
                 projScratch.y < vh - 16;
-              if (!inBounds) {
+              const x = projScratch.x + (tick.axisRole === 'y' ? -10 : 0);
+              const y = projScratch.y + (tick.axisRole === 'x' ? 12 : 0);
+              let visible = inBounds;
+              if (visible && curIs3d) {
+                // Off-axis tick labels can collapse onto one point in a front or top view.
+                for (let k = 0; k < labelPositions.length; k += 2) {
+                  if (
+                    Math.abs(labelPositions[k] - x) < 30 &&
+                    Math.abs(labelPositions[k + 1] - y) < 16
+                  ) {
+                    visible = false;
+                    break;
+                  }
+                }
+                if (visible) labelPositions.push(x, y);
+              }
+              if (!visible) {
                 el.style.opacity = '0';
               } else {
                 el.style.opacity = tick.kind === 'axis' ? '0.96' : '0.84';
-                const ox = tick.axisRole === 'y' ? -10 : 0;
-                const oy = tick.axisRole === 'x' ? 12 : 0;
-                el.style.transform = `translate3d(${(projScratch.x + ox).toFixed(1)}px, ${(projScratch.y + oy).toFixed(1)}px, 0) translate(-50%, -50%)`;
+                el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
               }
             }
           }
@@ -3191,15 +3202,34 @@ export function MathSceneGraphViewport({
         ? cam2dRef.current.animating
         : Boolean(desiredCamPosRef.current || desiredCamTargetRef.current);
     };
-    const loop = bindViewport(host, animate);
+    // Hover state changes already invalidate through React. A passive pointer
+    // crossing a stationary surface does not require another full GPU pass.
+    const loop = bindViewport(host, animate, { invalidateOnHover: false });
     invalidateRef.current = loop.invalidate;
     controls.addEventListener('change', loop.invalidate);
     const ro = new ResizeObserver(() => {
-      loop.invalidate();
       const rw = Math.max(1, host.clientWidth);
       const rh = Math.max(1, host.clientHeight);
       const curDpr = renderer.getPixelRatio();
+      // ResizeObserver also fires on mount. Resizing an unchanged canvas clears
+      // its drawing buffer and would force a redundant grid upload.
+      if (
+        rw * curDpr === resolutionRef.current.x &&
+        rh * curDpr === resolutionRef.current.y
+      )
+        return;
+      loop.invalidate();
       camera.aspect = rw / rh;
+      if (framingRef.current && fitPresetRef.current) {
+        const pose = fitSurface(
+          framingRef.current,
+          axisScaleRef.current,
+          camera,
+          fitPresetRef.current,
+        );
+        desiredCamPosRef.current = pose.position;
+        desiredCamTargetRef.current = pose.target;
+      }
       camera.updateProjectionMatrix();
       renderer.setSize(rw, rh);
       resolutionRef.current.set(rw * curDpr, rh * curDpr);
@@ -3239,6 +3269,11 @@ export function MathSceneGraphViewport({
       disposeObject3D(gridGroup);
       disposeObject3D(dynamicCurvesGroup);
       disposeObject3D(contentGroup);
+      surfaces.dispose();
+      surfaceLayerRef.current = null;
+      lastIs3dRef.current = null;
+      lastSurfaceKeyRef.current = null;
+      lastGridKeyRef.current = '';
       disposeObject3D(scaleGizmoGroup);
       renderer.dispose();
       renderer.forceContextLoss();
@@ -3261,6 +3296,7 @@ export function MathSceneGraphViewport({
       gridGroupRef.current,
       dynamicCurvesGroupRef.current,
       contentGroupRef.current,
+      surfaceLayerRef.current,
     ];
     const mode = coordSpaceToMode(view.space);
     const clipEnabled = view.clipPlane.enabled ? 1.0 : 0.0;
@@ -3336,6 +3372,7 @@ export function MathSceneGraphViewport({
 
     disposeObject3D(contentGroup);
     contentGroup.clear();
+    surfaceLayerRef.current?.sync(evaluatedScene.items, viewRef.current, dark);
 
     const nextVertices: HudVertexAnchor[] = [];
     const nextPickTargets: THREE.Object3D[] = [];
@@ -3347,6 +3384,7 @@ export function MathSceneGraphViewport({
 
     // All evaluated MathSceneObjects (Cartesian explicit/implicit curves are resampled dynamically!)
     for (const item of evaluatedScene.items) {
+      if (item.surface) continue;
       contentGroup.add(
         buildEvaluatedObjectGroup(
           item,
@@ -3412,14 +3450,35 @@ export function MathSceneGraphViewport({
     dragTargetsRef.current = nextDragTargets;
     setVertices(nextVertices);
 
-    // Trigger immediate adaptive grid & curve refresh on next frame
-    gridVersionRef.current += 1;
-    lastGridKeyRef.current = '';
     lastCurveSampleRef.current = null;
 
-    // Auto-orient camera cleanly when toggling between 2D and 3D mode
-    if (lastIs3dRef.current !== is3d) {
-      lastIs3dRef.current = is3d;
+    const surfaceChanged = lastSurfaceKeyRef.current !== (framing?.key ?? null);
+    lastSurfaceKeyRef.current = framing?.key ?? null;
+    const modeChanged = lastIs3dRef.current !== is3d;
+    lastIs3dRef.current = is3d;
+    if (cameraKeyframe) return;
+    if (surfaceChanged || modeChanged) {
+      fitPresetRef.current = null;
+      if (surfaceChanged) {
+        const scale = {
+          ...DEFAULT_AXIS_STRETCH,
+          z: framing?.zScale ?? 1,
+        };
+        setAxisScale(scale);
+        axisScaleRef.current = scale;
+        if (framing) {
+          const pose = fitSurface(framing, scale, camera, 'iso');
+          fitPresetRef.current = 'iso';
+          setActiveCamPreset('iso');
+          desiredCamPosRef.current = null;
+          desiredCamTargetRef.current = null;
+          camera.position.copy(pose.position);
+          controls.target.copy(pose.target);
+          controls.update();
+          invalidateRef.current?.();
+          return;
+        }
+      }
       if (is3d) {
         controls.enableRotate = true;
         controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
@@ -3443,7 +3502,16 @@ export function MathSceneGraphViewport({
         desiredCamTargetRef.current = new THREE.Vector3(0, 0, 0);
       }
     }
-  }, [evaluatedScene, gridSignature, is3d, extent, dark, released]);
+  }, [
+    evaluatedScene,
+    gridSignature,
+    is3d,
+    extent,
+    dark,
+    released,
+    framing,
+    cameraKeyframe,
+  ]);
 
   const zoomViewportBy = (factor: number) => {
     if (!is3d && view.space === 'cartesian-2d') {
@@ -3462,6 +3530,7 @@ export function MathSceneGraphViewport({
     const camera = cameraRef.current;
     const controls = controlsRef.current;
     if (!camera || !controls) return;
+    fitPresetRef.current = null;
     const offset = camera.position.clone().sub(controls.target);
     const curDist = offset.length();
     if (curDist <= 1e-8) return;
@@ -3472,7 +3541,28 @@ export function MathSceneGraphViewport({
     desiredCamPosRef.current = controls.target.clone().add(offset);
   };
 
-  const setCameraPreset = (preset: 'iso' | 'top' | 'front' | 'reset') => {
+  const setCameraPreset = (
+    preset: SurfacePreset | 'reset',
+    stretch?: AxisStretchScale,
+  ) => {
+    const camera = cameraRef.current;
+    if (framing && camera) {
+      const orientation = preset === 'reset' ? 'iso' : preset;
+      const scale =
+        stretch ??
+        (preset === 'reset'
+          ? { ...DEFAULT_AXIS_STRETCH, z: framing.zScale }
+          : axisScale);
+      setAxisScale(scale);
+      axisScaleRef.current = scale;
+      fitPresetRef.current = orientation;
+      setActiveCamPreset(orientation);
+      const pose = fitSurface(framing, scale, camera, orientation);
+      desiredCamPosRef.current = pose.position;
+      desiredCamTargetRef.current = pose.target;
+      invalidateRef.current?.();
+      return;
+    }
     if (!is3d && view.space === 'cartesian-2d') {
       const c2 = cam2dRef.current;
       c2.targetCx = 0;
@@ -3509,6 +3599,7 @@ export function MathSceneGraphViewport({
   };
 
   const handleGizmoOrbitDelta = (deltaX: number, deltaY: number) => {
+    fitPresetRef.current = null;
     const camera = cameraRef.current;
     const controls = controlsRef.current;
     if (!camera || !controls || !is3d) return;
@@ -3527,6 +3618,7 @@ export function MathSceneGraphViewport({
   };
 
   const handleGizmoSnapAxis = (axis: GizmoAxisId) => {
+    fitPresetRef.current = null;
     const camera = cameraRef.current;
     const controls = controlsRef.current;
     if (!camera || !controls || !is3d) return;
@@ -3556,7 +3648,12 @@ export function MathSceneGraphViewport({
 
       {/* Screen-space HUD Layer (Crisp MathBox Ticks + Click/Zoom-LOD Vertex Callouts) */}
       <div className="math-three-hud-layer" aria-hidden="true">
-        <div ref={hudTicksRef} className="math-three-hud-ticks">
+        <div
+          ref={hudTicksRef}
+          className={
+            framing ? 'math-three-hud-ticks is-surface' : 'math-three-hud-ticks'
+          }
+        >
           {ticks.map((t) => (
             <span
               key={t.id}
@@ -3665,6 +3762,25 @@ export function MathSceneGraphViewport({
           >
             复位
           </button>
+          {framing && (framing.zScale < 1 || axisScale.z !== 1) && (
+            <button
+              type="button"
+              className="math-vp-btn"
+              title={
+                axisScale.z === 1
+                  ? '均衡曲面高度，保留原始数值'
+                  : '恢复三轴等比例显示'
+              }
+              onClick={() =>
+                setCameraPreset(activeCamPreset ?? 'iso', {
+                  ...DEFAULT_AXIS_STRETCH,
+                  z: axisScale.z === 1 ? framing.zScale : 1,
+                })
+              }
+            >
+              Z ×{axisScale.z}
+            </button>
+          )}
         </div>
         {toolbarSlot}
       </div>
@@ -3678,7 +3794,11 @@ export function MathSceneGraphViewport({
           onChangeMode={setGizmoMode}
           axisScale={axisScale}
           onChangeAxisScale={setAxisScale}
-          onResetAxisScale={() => setAxisScale(DEFAULT_AXIS_STRETCH)}
+          onResetAxisScale={() =>
+            framing
+              ? setCameraPreset(activeCamPreset ?? 'iso', DEFAULT_AXIS_STRETCH)
+              : setAxisScale(DEFAULT_AXIS_STRETCH)
+          }
           onOrbitDelta={handleGizmoOrbitDelta}
           onSnapAxis={handleGizmoSnapAxis}
           syncRef={gizmoSyncRef}
@@ -3735,6 +3855,13 @@ export function MathSceneGraphViewport({
 
       {/* Active Interaction Hint + Live Adaptive Grid Scale Badge */}
       <div className="math-three-hint">
+        {framing?.single && framing.bounds.min.y < framing.bounds.max.y && (
+          <span className="math-surface-legend" title="曲面原始高度范围">
+            Z {Number(framing.bounds.min.y.toPrecision(5))}
+            <span aria-hidden="true" />
+            {Number(framing.bounds.max.y.toPrecision(5))}
+          </span>
+        )}
         <span
           className="math-scale-pill"
           title="当前坐标系主刻度与 5 等分细刻度"

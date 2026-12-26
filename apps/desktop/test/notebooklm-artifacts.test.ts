@@ -7,9 +7,17 @@ import {
   describePendingSource,
   formatQueryAnswerAsMarkdown,
   isArtifactReady,
+  sourceKindBadge,
 } from '../src/notebooklm/notebooklm-artifacts';
 
 describe('notebooklm-artifacts', () => {
+  it('uses the YouTube glyph for abbreviated and embedded video sources', () => {
+    expect(sourceKindBadge(' YT ')).toBe('YT');
+    expect(
+      sourceKindBadge('web', 'https://www.youtube-nocookie.com/embed/video'),
+    ).toBe('YT');
+  });
+
   it('converts mind map JSON payloads into Markmap Markdown hierarchy', () => {
     const json = JSON.stringify({
       title: 'Linear Algebra',

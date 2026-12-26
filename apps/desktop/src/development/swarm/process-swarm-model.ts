@@ -4,7 +4,7 @@ import type {
   SwarmProcessNode,
 } from './process-swarm-api';
 
-export type SwarmScopeMode = 'all' | 'project' | 'seamind';
+export type SwarmScopeMode = 'all' | 'gpu' | 'project' | 'seamind';
 export type SwarmVisualMode = 'tree' | 'channels' | 'traffic' | 'all';
 
 /**
@@ -263,6 +263,7 @@ export function filterSwarmScope(
     query?: string;
     includeSystemNoise?: boolean;
     maxNodes?: number;
+    gpuPids?: ReadonlySet<number>;
   },
 ): {
   processes: SwarmProcessNode[];
@@ -286,7 +287,15 @@ export function filterSwarmScope(
 
   let selectedPids = new Set<number>();
 
-  if (opts.scope === 'seamind') {
+  if (opts.scope === 'gpu') {
+    for (const p of snapshot.processes) {
+      if (opts.gpuPids?.has(p.pid)) {
+        selectedPids.add(p.pid);
+        if (byPid.has(p.ppid)) selectedPids.add(p.ppid);
+        for (const peer of peerMap.get(p.pid) ?? []) selectedPids.add(peer);
+      }
+    }
+  } else if (opts.scope === 'seamind') {
     for (const p of snapshot.processes) {
       if (p.isSeamindTree) {
         selectedPids.add(p.pid);
@@ -347,6 +356,7 @@ export function filterSwarmScope(
     score += p.remoteCount * 24;
     score += p.listenPorts.length * 42;
     if (p.isForeground) score += 600;
+    if (opts.gpuPids?.has(p.pid)) score += 450;
     if (p.isSeamindTree) score += 160;
     if (p.isProjectMatch) score += 90;
     return score;

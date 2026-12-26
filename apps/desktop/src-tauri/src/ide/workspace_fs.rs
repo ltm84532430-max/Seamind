@@ -1,7 +1,31 @@
 use ignore::WalkBuilder;
+use notify::Watcher;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::thread;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
+
+struct IdeWatcherSlot {
+    root: PathBuf,
+    _watcher: notify::RecommendedWatcher,
+}
+
+static IDE_FS_WATCHER: OnceLock<Mutex<Option<IdeWatcherSlot>>> = OnceLock::new();
+
+fn ide_watcher_mutex() -> &'static Mutex<Option<IdeWatcherSlot>> {
+    IDE_FS_WATCHER.get_or_init(|| Mutex::new(None))
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdeWorkspaceFsEvent {
+    pub root: String,
+    pub exists: bool,
+}
 
 const MAX_IDE_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const DEFAULT_FILE_INDEX_LIMIT: usize = 8000;
@@ -337,4 +361,129 @@ pub async fn ide_delete_entry(root: String, relative_path: String) -> Result<(),
         Ok(())
     })
     .await
+}
+
+fn should_ignore_fs_event(event: &notify::Event) -> bool {
+    if event.paths.is_empty() {
+        return false;
+    }
+    event.paths.iter().all(|p| {
+        p.components().any(|c| {
+            let name = c.as_os_str().to_string_lossy();
+            is_low_priority_dir(&name)
+        })
+    })
+}
+
+pub(crate) fn filter_existing_dirs(paths: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut alive = Vec::new();
+    for raw in paths {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = if cfg!(windows) {
+            trimmed.replace('/', "\\").to_lowercase()
+        } else {
+            trimmed.to_string()
+        };
+        if !seen.insert(key) {
+            continue;
+        }
+        if Path::new(trimmed).is_dir() {
+            alive.push(trimmed.to_string());
+        }
+    }
+    alive
+}
+
+#[tauri::command]
+pub async fn ide_prune_existing_dirs(paths: Vec<String>) -> Result<Vec<String>, String> {
+    run_blocking(move || Ok(filter_existing_dirs(paths))).await
+}
+
+#[tauri::command]
+pub async fn ide_watch_workspace(app: AppHandle, root: String) -> Result<(), String> {
+    let root_path = canonical_root(&root)?;
+    let root_display = root.trim().to_string();
+
+    let (tx, rx) = mpsc::channel::<()>();
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(event) = res {
+            if !should_ignore_fs_event(&event) {
+                let _ = tx.send(());
+            }
+        }
+    })
+    .map_err(|e| format!("无法初始化工程目录监听：{e}"))?;
+
+    watcher
+        .watch(&root_path, notify::RecursiveMode::Recursive)
+        .map_err(|e| format!("无法监听工程目录：{e}"))?;
+
+    {
+        let mut guard = ide_watcher_mutex()
+            .lock()
+            .map_err(|_| "工程目录监听状态异常。".to_string())?;
+        *guard = Some(IdeWatcherSlot {
+            root: root_path.clone(),
+            _watcher: watcher,
+        });
+    }
+
+    let watch_root = root_path.clone();
+    thread::spawn(move || {
+        while rx.recv().is_ok() {
+            loop {
+                match rx.recv_timeout(Duration::from_millis(300)) {
+                    Ok(()) => continue,
+                    Err(mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
+            let still_active = ide_watcher_mutex()
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|slot| slot.root == watch_root))
+                .unwrap_or(false);
+            if !still_active {
+                return;
+            }
+            let exists = watch_root.is_dir();
+            let _ = app.emit(
+                "ide-workspace-fs-changed",
+                IdeWorkspaceFsEvent {
+                    root: root_display.clone(),
+                    exists,
+                },
+            );
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn ide_unwatch_workspace() -> Result<(), String> {
+    if let Ok(mut guard) = ide_watcher_mutex().lock() {
+        *guard = None;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prunes_missing_and_duplicate_project_dirs() {
+        let existing = std::env::temp_dir().to_string_lossy().into_owned();
+        let missing = std::env::temp_dir()
+            .join("seamind-nonexistent-dir-999999")
+            .to_string_lossy()
+            .into_owned();
+        let out = filter_existing_dirs(vec![existing.clone(), missing, existing.clone()]);
+        assert_eq!(out, vec![existing]);
+    }
 }

@@ -748,6 +748,8 @@
   align-items: center;
   flex: 1 1 0;
   min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
   gap: 13px;
   height: 33px;
   padding: 0 15px 0 5px;
@@ -762,7 +764,9 @@
   cursor: pointer;
 }
 
-.nlm-ws-source-name span {
+.nlm-ws-source-name > span {
+  display: block;
+  max-inline-size: 34ch;
   min-width: 0;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -771,6 +775,11 @@
 
 .nlm-ws-source-glyph {
   flex: none;
+}
+
+.nlm-ws-source-glyph[data-kind='YT'] {
+  width: 18px;
+  height: 18px;
 }
 
 .nlm-ws-source-glyph[data-kind='PDF'] {

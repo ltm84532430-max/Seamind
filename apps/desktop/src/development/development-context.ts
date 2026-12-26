@@ -8,6 +8,8 @@ import type {
   SwarmVisualMode,
 } from './swarm/process-swarm-model';
 
+export const SEAMIND_OPEN_NETTRACE_HOST_EVENT = 'seamind:open-nettrace-host';
+
 export interface DevelopmentSwarmContext {
   scope: SwarmScopeMode;
   visualMode: SwarmVisualMode;

@@ -165,6 +165,23 @@ export function IdeFlaskNavIcon() {
   );
 }
 
+export function IdeTestNavIcon() {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="9.2" cy="10" r="6.2" />
+      <path d="m6.6 10.1 1.8 1.9 3.6-3.9" />
+      <path d="m14.8 14.8 2.2 2.2" opacity="0.7" />
+    </svg>
+  );
+}
+
 export function IdeGpuNavIcon() {
   return (
     <svg
@@ -535,6 +552,50 @@ export function IdeCloseGlyph({ size = 10 }: { size?: number }) {
       aria-hidden="true"
     >
       <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  );
+}
+
+export function IdeArchitectureNavIcon() {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="10" cy="10" r="2.6" />
+      <circle cx="4.4" cy="5.2" r="1.5" />
+      <circle cx="15.8" cy="5.6" r="1.5" />
+      <circle cx="5.2" cy="15.4" r="1.5" />
+      <circle cx="15.2" cy="14.8" r="1.7" />
+      <path d="M5.7 6.2 8.1 8.2M14.5 6.5 12 8.4M6.4 14.3 8.2 12M13.8 13.7 11.9 11.9" />
+    </svg>
+  );
+}
+
+export function IdeLogicGraphNavIcon() {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2.6" y="3.2" width="5.6" height="4.4" rx="1.1" />
+      <rect x="11.8" y="3.2" width="5.6" height="4.4" rx="1.1" />
+      <rect x="7.2" y="12.4" width="5.6" height="4.4" rx="1.1" />
+      <path d="M8.2 5.4h3.6M5.4 7.6v2.1a1.5 1.5 0 0 0 1.5 1.5h1.6M14.6 7.6v2.1a1.5 1.5 0 0 1-1.5 1.5h-1.6M10 11.2v1.2" />
     </svg>
   );
 }

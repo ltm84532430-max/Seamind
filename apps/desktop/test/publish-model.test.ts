@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildPublishExportPayloads,
+  countAllPendingPublishItems,
   countPendingPublishItems,
   createDefaultAutoSyncConfig,
   createDefaultPublishManifest,
+  createPublishProject,
   formatPublishCommitMessage,
   joinLocalFsPath,
   makePublishItemId,
+  PUBLISH_PROJECT_TEMPLATES,
   PUBLISH_SITE_THEMES,
   serializeCodeLabToPublishBundle,
   slugifyPublishName,
+  suggestGitHubRepoSlug,
 } from '../src/publish/publish-model';
 import type { CodeLabSavedFile } from '../src/terminal/terminal-codelab-model';
 
@@ -171,5 +175,74 @@ describe('Publish knowledge site model & serializers', () => {
       'swiss-slate',
       'forest-mint',
     ]);
+  });
+
+  it('suggests valid GitHub ASCII repo slugs from Chinese and mixed project titles', () => {
+    expect(suggestGitHubRepoSlug('机器学习从0到1')).toBe('ml-from-0-to-1');
+    expect(suggestGitHubRepoSlug('数据分析实战')).toBe(
+      'data-analysis-practice',
+    );
+    expect(suggestGitHubRepoSlug('PyTorch 深度学习笔记')).toBe(
+      'pytorch-deep-learning-notes',
+    );
+    expect(suggestGitHubRepoSlug('随意测试标题')).toMatch(
+      /^seamind-project-[a-z0-9]+$/,
+    );
+  });
+
+  it('keeps multiple independent open-source projects isolated with separate folders, items, and pending counts', () => {
+    const ml = createPublishProject({
+      name: '机器学习从0到1',
+      templateId: 'ml',
+    });
+    const da = createPublishProject({
+      name: '数据分析实战',
+      templateId: 'data',
+    });
+
+    expect(ml.id).not.toBe(da.id);
+    expect(ml.folders).toContain('经典算法');
+    expect(da.folders).toContain('数据清洗');
+    expect(ml.siteConfig.siteTitle).toBe('机器学习从0到1');
+    expect(da.siteConfig.siteTitle).toBe('数据分析实战');
+    expect(PUBLISH_PROJECT_TEMPLATES.length).toBe(4);
+
+    ml.items.push(
+      {
+        id: 'ml-1',
+        sourceKind: 'knowledge',
+        folder: '经典算法',
+        title: '梯度下降',
+        slug: 'gradient-descent',
+        addedAt: 1,
+      },
+      {
+        id: 'ml-2',
+        sourceKind: 'jupyter',
+        folder: '实验 Notebook',
+        title: 'Linear Regression',
+        slug: 'linear-regression',
+        addedAt: 2,
+        lastSyncedHash: 'synced-ok',
+      },
+    );
+    da.items.push({
+      id: 'da-1',
+      sourceKind: 'code',
+      folder: 'SQL 与脚本',
+      title: 'cohort.sql',
+      slug: 'cohort',
+      addedAt: 3,
+    });
+
+    expect(countPendingPublishItems(ml)).toBe(1);
+    expect(countPendingPublishItems(da)).toBe(1);
+    expect(
+      countAllPendingPublishItems({
+        version: 2,
+        activeProjectId: ml.id,
+        projects: [ml, da],
+      }),
+    ).toBe(2);
   });
 });

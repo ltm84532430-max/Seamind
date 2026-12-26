@@ -18,6 +18,10 @@ import {
   type MathScenePreset,
 } from '../scene-graph/math-scene-types';
 import type { EvaluatedMathScene } from '../scene-graph/math-scene-evaluator';
+import {
+  setSurfaceBoundary,
+  surfaceBoundary,
+} from '../scene-graph/surface-domain';
 import { ObjectInspectorDrawer } from './ObjectInspectorDrawer';
 import {
   MathSymbolPopover,
@@ -1194,6 +1198,22 @@ export function FormulaStudioPane({
                   ) : (
                     <span className="math-obj-readout">{evalItem.readout}</span>
                   )}
+                  {obj.kind === 'surface-3d' &&
+                    surfaceBoundary(obj.domain) === 'custom' && (
+                      <button
+                        type="button"
+                        className="math-obj-mini-chip"
+                        title="以原点为中心，按当前最大轴界限绘制圆形曲面。可从自定义切回原范围"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          patchObject(obj.id, {
+                            domain: setSurfaceBoundary(obj.domain, 'disk'),
+                          });
+                        }}
+                      >
+                        一键对称
+                      </button>
+                    )}
                 </div>
 
                 {/* Expandable Rich GUI Inspector Drawer */}

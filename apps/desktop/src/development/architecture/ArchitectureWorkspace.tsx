@@ -22,7 +22,7 @@ import {
 } from '../runtime-analysis';
 import { readTrace } from '../trace-model';
 import { ProjectAtlas } from './atlas/ProjectAtlas';
-import { ArchitectureGalaxy } from './ArchitectureGalaxy';
+import { ArchitectureConstellation } from './ArchitectureConstellation';
 import { ArchitectureLayeredView } from './ArchitectureLayeredView';
 import { ArchitectureGitHistory } from './ArchitectureGitHistory';
 import { ArchitectureInspector } from './ArchitectureInspector';
@@ -143,6 +143,8 @@ function ArchitectureProject({
     history: ArchitectureLocation[];
   }>({ current: overview, history: [] });
   const [link, setLink] = useState<ArchitectureLink | null>(null);
+  const [constellationSelected, setConstellationSelected] =
+    useState<ArchitectureNode | null>(null);
   const [rightPanel, setRightPanel] = useState<
     'node' | 'git' | 'runtime' | null
   >(null);
@@ -484,7 +486,9 @@ function ArchitectureProject({
       });
   }, [currentHits, resultCursor]);
   const inspected =
-    slice && (slice.nodes.find((node) => node.id === selected) ?? slice.focus);
+    (graphViewMode === 'galaxy' ? constellationSelected : null) ??
+    (slice &&
+      (slice.nodes.find((node) => node.id === selected) ?? slice.focus));
   const canFocus =
     slice &&
     (slice.focus.kind === 'file' || slice.focus.kind === 'symbol') &&
@@ -765,7 +769,7 @@ function ArchitectureProject({
                   {focusMode ? '自由星系' : '聚焦视图'}
                 </button>
               )}
-              {meta && (
+              {meta && graphViewMode !== 'galaxy' && (
                 <nav className="architecture-breadcrumb" aria-label="架构层级">
                   <button
                     className="architecture-back"
@@ -1100,31 +1104,24 @@ function ArchitectureProject({
                     containment={filters.containment && !filters.neighbours}
                   />
                 ) : (
-                  <ArchitectureGalaxy
-                    key={`${root}:${slice.focus.id}:${offset}`}
+                  <ArchitectureConstellation
                     root={root}
-                    slice={slice}
-                    links={visibleLinks}
-                    containment={filters.containment}
-                    neighbours={filters.neighbours}
-                    selected={selected}
+                    active={active && graphViewMode === 'galaxy'}
+                    version={version}
                     overlay={overlay}
-                    onSelect={selectNode}
-                    onEnter={enter}
-                    onLink={inspectLink}
-                    onObservedLink={(edge) => {
-                      const nodes = [slice.focus, ...slice.nodes];
-                      selectObservedLink({
-                        source:
-                          nodes.find((node) => node.id === edge.source)?.name ??
-                          edge.source,
-                        target:
-                          nodes.find((node) => node.id === edge.target)?.name ??
-                          edge.target,
-                        count: edge.count,
-                        inferred: edge.inferred ?? 0,
-                      });
+                    selectedId={selected}
+                    onSelectNode={(node) => {
+                      setConstellationSelected(node);
+                      if (node) {
+                        setLink(null);
+                        setRightPanel('node');
+                      }
                     }}
+                    onAiOpenChange={(open) => {
+                      if (open) pane.setHidden(true);
+                    }}
+                    onRequestIndex={() => void index()}
+                    indexing={Boolean(job)}
                   />
                 )
               ) : (

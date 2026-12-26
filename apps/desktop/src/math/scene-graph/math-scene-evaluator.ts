@@ -6,6 +6,8 @@ import {
   type VectorField3dResult,
 } from '../solvers/math-solvers';
 import { gaussKronrod15 } from '../engines/math-bytecode-vm';
+import { sampleSurface, type SurfaceGrid } from '../engines/surface-kernel';
+import { resolveSurfaceDomain } from './surface-domain';
 import {
   extractFreeParameters,
   normalizeLatexToDsl,
@@ -47,15 +49,8 @@ export interface EvaluatedCurveStrip {
   polarDomain?: boolean;
 }
 
-export interface EvaluatedSurfaceMesh {
-  nx: number;
-  ny: number;
-  /** Flat math-space xyz positions */
-  positions: Float32Array;
-  rawZ: Float32Array;
-  zMin: number;
-  zMax: number;
-}
+export type EvaluatedSurfaceMesh = SurfaceGrid;
+type EvaluationView = Pick<MathCoordinateView, 'range' | 'space'>;
 
 export interface EvaluatedSceneObject {
   object: MathSceneObject;
@@ -299,7 +294,7 @@ function buildPolylineStrips(
 function evaluateExplicit2d(
   obj: MathSceneObject,
   params: Record<string, number>,
-  view: MathCoordinateView,
+  view: EvaluationView,
 ): EvaluatedSceneObject {
   const dsl = normalizeLatexToDsl(obj.raw);
   const paramNames = Object.keys(params);
@@ -765,7 +760,7 @@ function evaluateImplicit2d(
 function evaluatePolar2d(
   obj: MathSceneObject,
   params: Record<string, number>,
-  view: MathCoordinateView,
+  view: EvaluationView,
 ): EvaluatedSceneObject {
   const dsl = normalizeLatexToDsl(obj.raw);
   const rhs =
@@ -816,7 +811,7 @@ function evaluatePolar2d(
 function evaluateInequality2d(
   obj: MathSceneObject,
   params: Record<string, number>,
-  view: MathCoordinateView,
+  view: EvaluationView,
 ): EvaluatedSceneObject {
   const dsl = normalizeLatexToDsl(obj.raw);
   const opMatch = dsl.match(/(<=|>=|≤|≥|<|>)/);
@@ -920,47 +915,14 @@ function evaluateSurface3d(
   const rhs =
     dsl.replace(/^(?:z|f\s*\(\s*x\s*,\s*y\s*\))\s*=\s*/i, '').trim() ||
     '0.25 * (x^2 - y^2)';
-  const fn = compileMathExpression(rhs, ['x', 'y', ...Object.keys(params)]);
-
-  const xMin = obj.domain.min ?? -3.2;
-  const xMax = obj.domain.max ?? 3.2;
-  const yMin = obj.domain.min2 ?? xMin;
-  const yMax = obj.domain.max2 ?? xMax;
-  const res = Math.max(16, Math.min(72, Math.round(obj.domain.samples || 44)));
-
-  const count = (res + 1) * (res + 1);
-  const positions = new Float32Array(count * 3);
-  const rawZ = new Float32Array(count);
-  let zMin = Infinity;
-  let zMax = -Infinity;
-
-  let idx = 0;
-  for (let r = 0; r <= res; r += 1) {
-    const y = yMin + ((yMax - yMin) * r) / res;
-    for (let c = 0; c <= res; c += 1) {
-      const x = xMin + ((xMax - xMin) * c) / res;
-      const raw = fn({ ...params, x, y });
-      const z = Number.isFinite(raw) ? Math.max(-24, Math.min(24, raw)) : 0;
-      positions[idx * 3] = x;
-      positions[idx * 3 + 1] = y;
-      positions[idx * 3 + 2] = z;
-      rawZ[idx] = z;
-      if (z < zMin) zMin = z;
-      if (z > zMax) zMax = z;
-      idx += 1;
-    }
-  }
-  if (!Number.isFinite(zMin)) {
-    zMin = -1;
-    zMax = 1;
-  }
-
+  const surface = sampleSurface(rhs, resolveSurfaceDomain(obj.domain), params);
+  const { nx, ny, zMin, zMax } = surface;
   return {
     object: obj,
     ok: true,
     latex: `z = ${exprToLatexSimple(rhs)}`,
-    readout: `z ∈ [${fmtNum(zMin, 2)}, ${fmtNum(zMax, 2)}] · ${res}×${res} 网格`,
-    surface: { nx: res + 1, ny: res + 1, positions, rawZ, zMin, zMax },
+    readout: `z ∈ [${fmtNum(zMin, 2)}, ${fmtNum(zMax, 2)}] · ${nx - 1}×${ny - 1} 网格`,
+    surface,
     keyPoints: [],
   };
 }
@@ -1397,10 +1359,10 @@ function evaluateOdeSystem(
   };
 }
 
-export function evaluateMathScene(
+export function evaluateMathScene<V extends EvaluationView>(
   objects: readonly MathSceneObject[],
   paramsList: readonly FormulaParameterItem[],
-  view: MathCoordinateView,
+  view: V,
 ): EvaluatedMathScene {
   const params: Record<string, number> = {};
   for (const free of extractFreeParameters(objects.map((o) => o.raw))) {

@@ -19,27 +19,38 @@ import {
   IdeTreeSearchGlyph,
 } from '../terminal/ide/IdeFileIcons';
 import type { IdeGitHubAuthStatus } from '../terminal/ide/ide-types';
+import { PublishNewProjectModal } from './PublishNewProjectModal';
 import { PublishPickerModal } from './PublishPickerModal';
 import { publishApi } from './publish-api';
 import {
   buildPublishExportPayloads,
+  countPendingPublishItems,
+  createPublishProject,
   formatPublishCommitMessage,
   formatPublishRelativeTime,
-  loadPublishManifest,
+  loadPublishStore,
   PUBLISH_MANIFEST_CHANGED_EVENT,
+  PUBLISH_PROJECT_TEMPLATES,
   PUBLISH_SITE_THEMES,
-  savePublishManifest,
+  savePublishStore,
+  suggestGitHubRepoSlug,
 } from './publish-model';
 import type {
   PublishItemDiff,
-  PublishManifest,
   PublishManifestItem,
   PublishPagesStatus,
   PublishPreviewResult,
+  PublishProject,
+  PublishProjectTemplateId,
   PublishSourceKind,
+  PublishStore,
   PublishSyncHistoryEntry,
 } from './publish-types';
 import './publish-workspace.css';
+
+const EMPTY_PROJECT_PLACEHOLDER: PublishProject = createPublishProject({
+  name: '公开知识站',
+});
 
 export interface PublishWorkspaceProps {
   active: boolean;
@@ -95,6 +106,26 @@ function ExternalLinkGlyph() {
   );
 }
 
+function RepoBookGlyph({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3.2 2.6h8.2a1.4 1.4 0 0 1 1.4 1.4v9.4H4.6a1.4 1.4 0 0 0-1.4 1.4V2.6Z" />
+      <path d="M3.2 12.2a1.4 1.4 0 0 1 1.4-1.4h8.2" />
+      <path d="M6 5.6h4.2" />
+    </svg>
+  );
+}
+
 export function PublishWorkspace({
   active,
   librarySnapshot,
@@ -103,9 +134,31 @@ export function PublishWorkspace({
   onClose,
   onFlashNotice,
 }: PublishWorkspaceProps) {
-  const [manifest, setManifest] = useState<PublishManifest>(() =>
-    loadPublishManifest(),
+  const [store, setStore] = useState<PublishStore>(() => loadPublishStore());
+  const activeProject = useMemo(
+    () => store.projects.find((p) => p.id === store.activeProjectId) ?? null,
+    [store],
   );
+  const manifest: PublishProject = activeProject ?? EMPTY_PROJECT_PLACEHOLDER;
+  const activeProjectIdRef = useRef<string | null>(store.activeProjectId);
+  activeProjectIdRef.current = store.activeProjectId;
+
+  const [projectSwitcherOpen, setProjectSwitcherOpen] = useState(false);
+  const projectSwitcherRef = useRef<HTMLDivElement | null>(null);
+  const [newProjectModal, setNewProjectModal] = useState<{
+    open: boolean;
+    templateId?: PublishProjectTemplateId;
+    initialName?: string;
+  }>({ open: false });
+  const [hubSearch, setHubSearch] = useState('');
+  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<
+    string | null
+  >(null);
+  const [renamingProjectId, setRenamingProjectId] = useState<string | null>(
+    null,
+  );
+  const [renameProjectDraft, setRenameProjectDraft] = useState('');
+
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [collapsedFolders, setCollapsedFolders] = useState<
     Record<string, boolean>
@@ -178,11 +231,32 @@ export function PublishWorkspace({
     [onFlashNotice],
   );
 
-  const updateManifest = useCallback(
-    (updater: (prev: PublishManifest) => PublishManifest) => {
-      setManifest((prev) => {
+  const updateStore = useCallback(
+    (updater: (prev: PublishStore) => PublishStore) => {
+      setStore((prev) => {
         const next = updater(prev);
-        savePublishManifest(next);
+        savePublishStore(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const updateManifest = useCallback(
+    (updater: (prev: PublishProject) => PublishProject) => {
+      setStore((prev) => {
+        const targetId = prev.activeProjectId;
+        if (!targetId) return prev;
+        let touched = false;
+        const projects = prev.projects.map((proj) => {
+          if (proj.id !== targetId) return proj;
+          touched = true;
+          const updated = updater(proj);
+          return { ...updated, updatedAt: Date.now() };
+        });
+        if (!touched) return prev;
+        const next: PublishStore = { ...prev, projects };
+        savePublishStore(next);
         return next;
       });
     },
@@ -191,11 +265,32 @@ export function PublishWorkspace({
 
   // Sync with external updates (e.g. background auto-sync scheduler running in ProjectIdeWorkspace)
   useEffect(() => {
-    const onChanged = () => setManifest(loadPublishManifest());
+    const onChanged = () => setStore(loadPublishStore());
     window.addEventListener(PUBLISH_MANIFEST_CHANGED_EVENT, onChanged);
     return () =>
       window.removeEventListener(PUBLISH_MANIFEST_CHANGED_EVENT, onChanged);
   }, []);
+
+  useEffect(() => {
+    if (!projectSwitcherOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (
+        projectSwitcherRef.current &&
+        !projectSwitcherRef.current.contains(e.target as Node)
+      ) {
+        setProjectSwitcherOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setProjectSwitcherOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [projectSwitcherOpen]);
 
   const refreshAuthStatus = useCallback(async () => {
     if (!isTauri()) return;
@@ -208,60 +303,250 @@ export function PublishWorkspace({
   }, []);
 
   const runPreviewScan = useCallback(
-    async (targetManifest: PublishManifest) => {
+    async (targetProject: PublishProject) => {
       if (!isTauri()) return;
+      const targetId = targetProject.id;
       setPreviewBusy(true);
       try {
-        const payloads = buildPublishExportPayloads(targetManifest.items);
+        const payloads = buildPublishExportPayloads(targetProject.items);
         const res = await publishApi.previewBuild(
-          targetManifest.siteConfig,
+          targetProject.siteConfig,
           payloads,
         );
-        setPreviewResult(res);
+        if (activeProjectIdRef.current === targetId) {
+          setPreviewResult(res);
+        }
       } catch (err) {
-        flashNotice(err instanceof Error ? err.message : '扫描待同步内容失败');
+        if (activeProjectIdRef.current === targetId) {
+          flashNotice(
+            err instanceof Error ? err.message : '扫描待同步内容失败',
+          );
+        }
       } finally {
-        setPreviewBusy(false);
+        if (activeProjectIdRef.current === targetId) {
+          setPreviewBusy(false);
+        }
       }
     },
     [flashNotice],
   );
 
   const refreshPagesStatus = useCallback(
-    async (owner: string, repo: string) => {
+    async (owner: string, repo: string, targetProjectId?: string) => {
       if (!isTauri() || !owner.trim() || !repo.trim()) return;
       setPagesBusy(true);
       try {
         const st = await publishApi.getPagesStatus(owner, repo);
-        setPagesStatus(st);
+        if (
+          !targetProjectId ||
+          activeProjectIdRef.current === targetProjectId
+        ) {
+          setPagesStatus(st);
+        }
       } catch {
-        setPagesStatus(null);
+        if (
+          !targetProjectId ||
+          activeProjectIdRef.current === targetProjectId
+        ) {
+          setPagesStatus(null);
+        }
       } finally {
-        setPagesBusy(false);
+        if (
+          !targetProjectId ||
+          activeProjectIdRef.current === targetProjectId
+        ) {
+          setPagesBusy(false);
+        }
       }
     },
     [],
   );
 
+  const selectProject = useCallback(
+    (projectId: string | null) => {
+      setProjectSwitcherOpen(false);
+      setSelectedItemId(null);
+      setPreviewResult(null);
+      setPagesStatus(null);
+      setItemDiff(null);
+      setUndoRemoved(null);
+      setRepoFormOpen(false);
+      setCommitDraft('');
+      setAllowWarnings(false);
+      setCollapsedFolders({});
+      setSearchQuery('');
+      setSearchOpen(false);
+      setCreatingFolder(false);
+      setRenamingFolder(null);
+      setConfirmDeleteProjectId(null);
+      setMainTab('manifest');
+
+      const latest = loadPublishStore();
+      const target = projectId
+        ? (latest.projects.find((p) => p.id === projectId) ?? null)
+        : null;
+      const nextStore: PublishStore = {
+        ...latest,
+        activeProjectId: target ? target.id : null,
+      };
+      activeProjectIdRef.current = nextStore.activeProjectId;
+      setStore(nextStore);
+      savePublishStore(nextStore);
+
+      if (target) {
+        setRepoNameDraft(
+          target.siteConfig.repo.trim() || suggestGitHubRepoSlug(target.name),
+        );
+        setRepoDescDraft(
+          target.description.trim() || target.siteConfig.siteDescription,
+        );
+        void runPreviewScan(target);
+        if (target.siteConfig.owner && target.siteConfig.repo) {
+          void refreshPagesStatus(
+            target.siteConfig.owner,
+            target.siteConfig.repo,
+            target.id,
+          );
+        }
+      }
+    },
+    [refreshPagesStatus, runPreviewScan],
+  );
+
+  const handleProjectCreated = useCallback(
+    (created: PublishProject, message: string) => {
+      setNewProjectModal({ open: false });
+      setProjectSwitcherOpen(false);
+      setSelectedItemId(null);
+      setPreviewResult(null);
+      setPagesStatus(null);
+      setItemDiff(null);
+      setUndoRemoved(null);
+      setRepoFormOpen(false);
+      setCommitDraft('');
+      setAllowWarnings(false);
+      setCollapsedFolders({});
+      setSearchQuery('');
+      setMainTab('manifest');
+
+      const latest = loadPublishStore();
+      const nextStore: PublishStore = {
+        ...latest,
+        activeProjectId: created.id,
+        projects: [...latest.projects, created],
+      };
+      activeProjectIdRef.current = created.id;
+      setStore(nextStore);
+      savePublishStore(nextStore);
+      setRepoNameDraft(
+        created.siteConfig.repo.trim() || suggestGitHubRepoSlug(created.name),
+      );
+      setRepoDescDraft(created.description);
+      flashNotice(message);
+      void runPreviewScan(created);
+      if (created.siteConfig.owner && created.siteConfig.repo) {
+        void refreshPagesStatus(
+          created.siteConfig.owner,
+          created.siteConfig.repo,
+          created.id,
+        );
+      }
+    },
+    [flashNotice, refreshPagesStatus, runPreviewScan],
+  );
+
+  const handleRenameProject = useCallback(
+    (projectId: string, rawName: string) => {
+      const clean = rawName.trim();
+      setRenamingProjectId(null);
+      if (!clean) return;
+      updateStore((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => {
+          if (p.id !== projectId) return p;
+          const shouldSyncTitle =
+            !p.siteConfig.siteTitle.trim() ||
+            p.siteConfig.siteTitle.trim() === p.name.trim();
+          return {
+            ...p,
+            name: clean,
+            updatedAt: Date.now(),
+            siteConfig: shouldSyncTitle
+              ? { ...p.siteConfig, siteTitle: clean }
+              : p.siteConfig,
+          };
+        }),
+      }));
+      flashNotice(`已重命名项目为「${clean}」`);
+    },
+    [flashNotice, updateStore],
+  );
+
+  const handleDeleteProject = useCallback(
+    (projectId: string) => {
+      const target = store.projects.find((p) => p.id === projectId);
+      setConfirmDeleteProjectId(null);
+      const leavingActive = store.activeProjectId === projectId;
+      if (leavingActive) {
+        setSelectedItemId(null);
+        setPreviewResult(null);
+        setPagesStatus(null);
+        setItemDiff(null);
+        setUndoRemoved(null);
+      }
+      updateStore((prev) => ({
+        ...prev,
+        activeProjectId:
+          prev.activeProjectId === projectId ? null : prev.activeProjectId,
+        projects: prev.projects.filter((p) => p.id !== projectId),
+      }));
+      flashNotice(
+        `已移除项目「${target?.name ?? '未命名'}」（本地源文件与远端 GitHub 仓库均完好保留）`,
+      );
+    },
+    [flashNotice, store.activeProjectId, store.projects, updateStore],
+  );
+
   useEffect(() => {
     if (!active) return;
-    const latest = loadPublishManifest();
-    setManifest(latest);
+    const latestStore = loadPublishStore();
+    setStore(latestStore);
     void refreshAuthStatus();
-    void runPreviewScan(latest);
-    if (latest.siteConfig.owner && latest.siteConfig.repo) {
-      void refreshPagesStatus(latest.siteConfig.owner, latest.siteConfig.repo);
+    const cur = latestStore.projects.find(
+      (p) => p.id === latestStore.activeProjectId,
+    );
+    if (cur) {
+      setRepoNameDraft(
+        cur.siteConfig.repo.trim() || suggestGitHubRepoSlug(cur.name),
+      );
+      setRepoDescDraft(
+        cur.description.trim() || cur.siteConfig.siteDescription,
+      );
+      void runPreviewScan(cur);
+      if (cur.siteConfig.owner && cur.siteConfig.repo) {
+        void refreshPagesStatus(
+          cur.siteConfig.owner,
+          cur.siteConfig.repo,
+          cur.id,
+        );
+      }
     }
   }, [active, refreshAuthStatus, refreshPagesStatus, runPreviewScan]);
 
   // Load line-by-line diff when user switches to 'diff' tab for a selected file
   useEffect(() => {
-    if (!selectedItemId || previewTab !== 'diff' || !isTauri()) return;
+    if (
+      !activeProject ||
+      !selectedItemId ||
+      previewTab !== 'diff' ||
+      !isTauri()
+    )
+      return;
     let cancelled = false;
     setDiffLoading(true);
-    const payloads = buildPublishExportPayloads(manifest.items);
+    const payloads = buildPublishExportPayloads(activeProject.items);
     void publishApi
-      .itemDiff(manifest.siteConfig, payloads, selectedItemId)
+      .itemDiff(activeProject.siteConfig, payloads, selectedItemId)
       .then((res) => {
         if (!cancelled) setItemDiff(res);
       })
@@ -274,7 +559,7 @@ export function PublishWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [manifest.items, manifest.siteConfig, previewTab, selectedItemId]);
+  }, [activeProject, previewTab, selectedItemId]);
 
   const statusByItemId = useMemo(() => {
     const map = new Map<string, PublishPreviewResult['items'][number]>();
@@ -453,18 +738,18 @@ export function PublishWorkspace({
   };
 
   const handleAddItems = (newItems: PublishManifestItem[]) => {
-    let updatedManifest: PublishManifest | null = null;
+    let updatedManifest: PublishProject | null = null;
     updateManifest((prev) => {
       const existingIds = new Set(prev.items.map((i) => i.id));
       const unique = newItems.filter((i) => !existingIds.has(i.id));
-      const next: PublishManifest = {
+      const next: PublishProject = {
         ...prev,
         items: [...prev.items, ...unique],
       };
       updatedManifest = next;
       return next;
     });
-    flashNotice(`已添加 ${newItems.length} 项文件至同步清单`);
+    flashNotice(`已添加 ${newItems.length} 项文件至「${manifest.name}」`);
     if (updatedManifest) {
       void runPreviewScan(updatedManifest);
     }
@@ -472,9 +757,9 @@ export function PublishWorkspace({
 
   const handleRemoveItem = (id: string) => {
     const removedObj = manifest.items.find((i) => i.id === id) ?? null;
-    let updatedManifest: PublishManifest | null = null;
+    let updatedManifest: PublishProject | null = null;
     updateManifest((prev) => {
-      const next: PublishManifest = {
+      const next: PublishProject = {
         ...prev,
         items: prev.items.filter((i) => i.id !== id),
       };
@@ -497,9 +782,9 @@ export function PublishWorkspace({
   };
 
   const handleMoveItemFolder = (id: string, nextFolder: string) => {
-    let updatedManifest: PublishManifest | null = null;
+    let updatedManifest: PublishProject | null = null;
     updateManifest((prev) => {
-      const next: PublishManifest = {
+      const next: PublishProject = {
         ...prev,
         items: prev.items.map((i) =>
           i.id === id ? { ...i, folder: nextFolder } : i,
@@ -538,9 +823,9 @@ export function PublishWorkspace({
         isPrivate: repoPrivate,
         mode: repoFormMode,
       });
-      let updatedManifest: PublishManifest | null = null;
+      let updatedManifest: PublishProject | null = null;
       updateManifest((prev) => {
-        const next: PublishManifest = {
+        const next: PublishProject = {
           ...prev,
           siteConfig: {
             ...prev.siteConfig,
@@ -548,10 +833,7 @@ export function PublishWorkspace({
             repo: bound.repo,
             branch: bound.defaultBranch || 'main',
             authorName: prev.siteConfig.authorName || bound.owner,
-            siteTitle:
-              prev.siteConfig.siteTitle === 'Seamind 公开知识站'
-                ? `${bound.owner} 的知识站`
-                : prev.siteConfig.siteTitle,
+            siteTitle: prev.siteConfig.siteTitle.trim() || prev.name,
           },
         };
         updatedManifest = next;
@@ -566,7 +848,7 @@ export function PublishWorkspace({
       if (updatedManifest) {
         void runPreviewScan(updatedManifest);
       }
-      void refreshPagesStatus(bound.owner, bound.repo);
+      void refreshPagesStatus(bound.owner, bound.repo, manifest.id);
     } catch (err) {
       flashNotice(err instanceof Error ? err.message : '操作 GitHub 仓库失败');
     } finally {
@@ -608,9 +890,9 @@ export function PublishWorkspace({
         ok: true,
         message: res.message,
       };
-      let updatedManifest: PublishManifest | null = null;
+      let updatedManifest: PublishProject | null = null;
       updateManifest((prev) => {
-        const next: PublishManifest = {
+        const next: PublishProject = {
           ...prev,
           lastSyncedAt: Date.now(),
           lastCommitHash: res.commitHash ?? prev.lastCommitHash,
@@ -636,6 +918,7 @@ export function PublishWorkspace({
       void refreshPagesStatus(
         manifest.siteConfig.owner,
         manifest.siteConfig.repo,
+        manifest.id,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : '同步推送失败';
@@ -660,22 +943,580 @@ export function PublishWorkspace({
     }
   };
 
+  const filteredHubProjects = useMemo(() => {
+    const q = hubSearch.trim().toLowerCase();
+    if (!q) return store.projects;
+    return store.projects.filter((p) => {
+      const hay =
+        `${p.name} ${p.description} ${p.siteConfig.owner}/${p.siteConfig.repo} ${p.folders.join(' ')}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [hubSearch, store.projects]);
+
+  const hubTotals = useMemo(() => {
+    let totalItems = 0;
+    let totalPending = 0;
+    let autoSyncProjects = 0;
+    for (const p of store.projects) {
+      totalItems += p.items.length;
+      totalPending += countPendingPublishItems(p);
+      if (p.autoSync.enabled) autoSyncProjects += 1;
+    }
+    return {
+      projectCount: store.projects.length,
+      totalItems,
+      totalPending,
+      autoSyncProjects,
+    };
+  }, [store.projects]);
+
+  // ─── LEVEL 1: ALL OPEN-SOURCE PROJECTS HUB ────────────────────────────────
+  if (!activeProject) {
+    return (
+      <div className="pub-workspace">
+        {sidebarOpen && (
+          <aside className="pub-sidebar" aria-label="开源项目列表">
+            <div className="pub-sidebar-header">
+              <span className="pub-sidebar-title">开源项目</span>
+              <div className="pub-sidebar-head-actions">
+                <button
+                  type="button"
+                  className="pub-icon-btn pub-plus-btn"
+                  onClick={() => setNewProjectModal({ open: true })}
+                  title="新建独立开源项目"
+                  aria-label="新建独立开源项目"
+                >
+                  <IdePlusGlyph />
+                </button>
+                <button
+                  type="button"
+                  className="pub-icon-btn"
+                  onClick={() => setSidebarOpen(false)}
+                  title="收起项目栏"
+                  aria-label="收起项目栏"
+                >
+                  <IdeCollapseSidebarGlyph />
+                </button>
+              </div>
+            </div>
+
+            {store.projects.length >= 4 && (
+              <div className="pub-search-wrap">
+                <input
+                  type="search"
+                  className="pub-search-input"
+                  value={hubSearch}
+                  onChange={(e) => setHubSearch(e.target.value)}
+                  placeholder="筛选开源项目…"
+                />
+              </div>
+            )}
+
+            <div className="pub-tree-scroll">
+              {filteredHubProjects.length === 0 ? (
+                <div className="pub-hub-side-empty">
+                  {store.projects.length === 0
+                    ? '尚未创建开源项目'
+                    : '没有匹配的项目'}
+                </div>
+              ) : (
+                filteredHubProjects.map((proj) => {
+                  const pending = countPendingPublishItems(proj);
+                  return (
+                    <div key={proj.id} className="pub-hub-side-row">
+                      <button
+                        type="button"
+                        className="pub-hub-side-main"
+                        onClick={() => selectProject(proj.id)}
+                        title={
+                          proj.siteConfig.owner && proj.siteConfig.repo
+                            ? `${proj.name} · ${proj.siteConfig.owner}/${proj.siteConfig.repo}`
+                            : `${proj.name} · 未绑定仓库`
+                        }
+                      >
+                        <span className="pub-hub-side-icon">
+                          <RepoBookGlyph size={14} />
+                        </span>
+                        <span className="pub-hub-side-name">{proj.name}</span>
+                        {pending > 0 && (
+                          <span
+                            className="pub-status-dot is-added"
+                            title={`${pending} 项待同步`}
+                          />
+                        )}
+                        <span className="pub-folder-count">
+                          {proj.items.length}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="pub-bottom-bar">
+              <button
+                type="button"
+                className="pub-bottom-trigger"
+                onClick={() => setNewProjectModal({ open: true })}
+              >
+                <IdePlusGlyph size={13} />
+                <span>新建开源项目</span>
+              </button>
+              <span className="pub-bottom-status">
+                {store.projects.length} 个项目
+              </span>
+            </div>
+          </aside>
+        )}
+
+        <main className="pub-main">
+          <header className="pub-masthead">
+            <div className="pub-masthead-left">
+              {!sidebarOpen && (
+                <button
+                  type="button"
+                  className="pub-icon-btn"
+                  onClick={() => setSidebarOpen(true)}
+                  title="展开项目栏"
+                >
+                  <IdeChevronIcon open={false} />
+                </button>
+              )}
+              <div className="pub-masthead-identity">
+                <div className="pub-masthead-title-row">
+                  <h1>开源项目与知识站</h1>
+                  {authStatus?.authenticated && (
+                    <span className="pub-mono-link">
+                      GitHub 已授权（
+                      {authStatus.source === 'gh_cli' ? 'gh CLI' : 'PAT'}）
+                    </span>
+                  )}
+                </div>
+                <div className="pub-masthead-meta">
+                  <span>
+                    每个项目绑定独立的 GitHub 仓库与 VitePress
+                    在线知识站，内容与同步计划完全隔离
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="pub-masthead-actions">
+              <button
+                type="button"
+                className="pub-ink-cta"
+                onClick={() => setNewProjectModal({ open: true })}
+              >
+                + 新建开源项目
+              </button>
+              {onClose && (
+                <button
+                  type="button"
+                  className="pub-ghost-btn"
+                  onClick={onClose}
+                >
+                  返回代码
+                </button>
+              )}
+            </div>
+          </header>
+
+          <div className="pub-stage-scroll">
+            <div className="pub-overview-stage">
+              <div className="pub-kpi-ruler">
+                <div className="pub-kpi-cell">
+                  <span className="pub-kpi-label">开源项目</span>
+                  <strong className="pub-kpi-num">
+                    {hubTotals.projectCount}
+                  </strong>
+                  <span className="pub-kpi-sub">独立 GitHub 仓库与站点</span>
+                </div>
+                <div className="pub-kpi-cell">
+                  <span className="pub-kpi-label">公开内容总计</span>
+                  <strong className="pub-kpi-num">
+                    {hubTotals.totalItems}
+                  </strong>
+                  <span className="pub-kpi-sub">知识笔记 · Jupyter · 代码</span>
+                </div>
+                <div className="pub-kpi-cell">
+                  <span className="pub-kpi-label">待同步条目</span>
+                  <strong className="pub-kpi-num">
+                    {hubTotals.totalPending}
+                  </strong>
+                  <span className="pub-kpi-sub">跨全部项目汇总</span>
+                </div>
+                <div className="pub-kpi-cell">
+                  <span className="pub-kpi-label">后台自动同步</span>
+                  <strong className="pub-kpi-num">
+                    {hubTotals.autoSyncProjects}
+                  </strong>
+                  <span className="pub-kpi-sub">已开启定时静默推送</span>
+                </div>
+              </div>
+
+              {store.projects.length === 0 ? (
+                <div className="pub-hub-welcome">
+                  <div className="pub-hub-welcome-head">
+                    <h2>创建你的第一个开源知识项目</h2>
+                    <p>
+                      可按主题拆分多个公开仓库（如「机器学习从0到1」「数据分析实战」「算法笔记」），点开每个项目都是独立的目录树、文档清单与在线知识站。
+                    </p>
+                  </div>
+                  <div className="pub-hub-starter-grid">
+                    {PUBLISH_PROJECT_TEMPLATES.map((tpl) => {
+                      const th =
+                        PUBLISH_SITE_THEMES.find(
+                          (t) => t.id === tpl.defaultTheme,
+                        ) ?? PUBLISH_SITE_THEMES[0];
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          className="pub-hub-starter-item"
+                          onClick={() =>
+                            setNewProjectModal({
+                              open: true,
+                              templateId: tpl.id,
+                              initialName:
+                                tpl.id === 'blank' ? '' : tpl.sampleName,
+                            })
+                          }
+                        >
+                          <div className="pub-hub-starter-top">
+                            <span className="pub-hub-swatch-pair">
+                              <i style={{ background: th.canvas }} />
+                              <i style={{ background: th.sidebar }} />
+                              <i style={{ background: th.accent }} />
+                            </span>
+                            <span className="pub-hub-starter-action">
+                              使用模板 →
+                            </span>
+                          </div>
+                          <strong>{tpl.sampleName}</strong>
+                          <p>{tpl.summary}</p>
+                          <span className="pub-hub-starter-folders">
+                            {tpl.folders.join(' · ')}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="pub-hub-list">
+                  <div className="pub-hub-list-head">
+                    <span>全部开源项目（{filteredHubProjects.length}）</span>
+                    <button
+                      type="button"
+                      className="pub-text-action"
+                      onClick={() => setNewProjectModal({ open: true })}
+                    >
+                      + 新增项目
+                    </button>
+                  </div>
+                  {filteredHubProjects.map((proj) => {
+                    const bound = Boolean(
+                      proj.siteConfig.owner.trim() &&
+                      proj.siteConfig.repo.trim(),
+                    );
+                    const pending = countPendingPublishItems(proj);
+                    const th =
+                      PUBLISH_SITE_THEMES.find(
+                        (t) => t.id === proj.siteConfig.siteTheme,
+                      ) ?? PUBLISH_SITE_THEMES[0];
+                    const pagesUrl = bound
+                      ? proj.siteConfig.customDomain.trim()
+                        ? proj.siteConfig.customDomain.startsWith('http')
+                          ? proj.siteConfig.customDomain
+                          : `https://${proj.siteConfig.customDomain}`
+                        : `https://${proj.siteConfig.owner.toLowerCase()}.github.io/${proj.siteConfig.repo}/`
+                      : '';
+                    const isDeleting = confirmDeleteProjectId === proj.id;
+                    const isRenaming = renamingProjectId === proj.id;
+
+                    return (
+                      <div key={proj.id} className="pub-hub-row">
+                        <div
+                          className="pub-hub-row-main"
+                          onClick={() => {
+                            if (!isRenaming && !isDeleting) {
+                              selectProject(proj.id);
+                            }
+                          }}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (
+                              (e.key === 'Enter' || e.key === ' ') &&
+                              !isRenaming &&
+                              !isDeleting
+                            ) {
+                              e.preventDefault();
+                              selectProject(proj.id);
+                            }
+                          }}
+                        >
+                          <div className="pub-hub-row-titleline">
+                            <span
+                              className="pub-hub-swatch-pair"
+                              title={`主题：${th.label}`}
+                            >
+                              <i style={{ background: th.canvas }} />
+                              <i style={{ background: th.sidebar }} />
+                              <i style={{ background: th.accent }} />
+                            </span>
+                            {isRenaming ? (
+                              <form
+                                className="pub-hub-rename-form"
+                                onClick={(e) => e.stopPropagation()}
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  handleRenameProject(
+                                    proj.id,
+                                    renameProjectDraft,
+                                  );
+                                }}
+                              >
+                                <input
+                                  type="text"
+                                  className="pub-underline-input"
+                                  autoFocus
+                                  value={renameProjectDraft}
+                                  onChange={(e) =>
+                                    setRenameProjectDraft(e.target.value)
+                                  }
+                                  onBlur={() =>
+                                    handleRenameProject(
+                                      proj.id,
+                                      renameProjectDraft,
+                                    )
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                      setRenamingProjectId(null);
+                                    }
+                                  }}
+                                />
+                              </form>
+                            ) : (
+                              <strong className="pub-hub-row-title">
+                                {proj.name}
+                              </strong>
+                            )}
+                            {bound ? (
+                              <span className="pub-hub-repo-pill">
+                                {proj.siteConfig.owner}/{proj.siteConfig.repo}
+                              </span>
+                            ) : (
+                              <span className="pub-hub-repo-pill is-unbound">
+                                未绑定仓库
+                              </span>
+                            )}
+                            {proj.autoSync.enabled && (
+                              <span className="pub-pastel-tag is-mint">
+                                自动同步 · {proj.autoSync.intervalMinutes}m
+                              </span>
+                            )}
+                          </div>
+                          <p className="pub-hub-row-desc">
+                            {proj.description ||
+                              proj.siteConfig.siteDescription}
+                          </p>
+                          <div className="pub-hub-row-meta">
+                            <span>{proj.folders.join(' / ')}</span>
+                            <span className="pub-meta-dot" />
+                            <span>{proj.items.length} 篇公开内容</span>
+                            {pending > 0 && (
+                              <>
+                                <span className="pub-meta-dot" />
+                                <span className="pub-hub-pending-text">
+                                  {pending} 待同步
+                                </span>
+                              </>
+                            )}
+                            <span className="pub-meta-dot" />
+                            <span>
+                              {formatPublishRelativeTime(proj.lastSyncedAt)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="pub-hub-row-actions">
+                          {isDeleting ? (
+                            <>
+                              <button
+                                type="button"
+                                className="pub-text-action is-danger"
+                                onClick={() => handleDeleteProject(proj.id)}
+                              >
+                                确认移除
+                              </button>
+                              <button
+                                type="button"
+                                className="pub-text-action"
+                                onClick={() => setConfirmDeleteProjectId(null)}
+                              >
+                                取消
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              {bound &&
+                                proj.siteConfig.enableSite &&
+                                pagesUrl && (
+                                  <button
+                                    type="button"
+                                    className="pub-text-action"
+                                    onClick={() =>
+                                      void publishApi.openExternalUrl(pagesUrl)
+                                    }
+                                    title="访问在线知识站"
+                                  >
+                                    <span>站点</span>
+                                    <ExternalLinkGlyph />
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                className="pub-text-action"
+                                onClick={() => {
+                                  setRenamingProjectId(proj.id);
+                                  setRenameProjectDraft(proj.name);
+                                }}
+                              >
+                                重命名
+                              </button>
+                              <button
+                                type="button"
+                                className="pub-text-action is-danger"
+                                onClick={() =>
+                                  setConfirmDeleteProjectId(proj.id)
+                                }
+                              >
+                                移除
+                              </button>
+                              <button
+                                type="button"
+                                className="pub-ghost-btn is-strong"
+                                onClick={() => selectProject(proj.id)}
+                              >
+                                进入 →
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </main>
+
+        <PublishNewProjectModal
+          open={newProjectModal.open}
+          authStatus={authStatus}
+          initialTemplateId={newProjectModal.templateId}
+          initialName={newProjectModal.initialName}
+          onClose={() => setNewProjectModal({ open: false })}
+          onCreated={handleProjectCreated}
+        />
+
+        {localNotice && (
+          <div className="pub-toast" role="status" aria-live="polite">
+            {localNotice}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ─── LEVEL 2: INDEPENDENT ACTIVE PROJECT WORKSPACE ────────────────────────
   return (
     <div className="pub-workspace">
-      {/* Left Warm Paper Folder Tree Sidebar (exact Jupyter / IDE aesthetic) */}
+      {/* Left Warm Paper Folder Tree Sidebar (with Project Switcher + Back to Hub) */}
       {sidebarOpen && (
         <aside className="pub-sidebar" aria-label="同步内容目录树">
           <div className="pub-sidebar-header">
-            <button
-              type="button"
-              className="pub-sidebar-title-btn"
-              onClick={() => setSelectedItemId(null)}
-              title="回到发布总览"
-            >
-              <span className="pub-sidebar-title">
-                {manifest.siteConfig.repo || '知识发布'}
-              </span>
-            </button>
+            <div className="pub-switcher-wrap" ref={projectSwitcherRef}>
+              <button
+                type="button"
+                className="pub-icon-btn"
+                onClick={() => selectProject(null)}
+                title="返回全部开源项目总览"
+                aria-label="返回全部开源项目总览"
+              >
+                <IdeBackChevronGlyph size={12} />
+              </button>
+              <button
+                type="button"
+                className="pub-sidebar-title-btn is-switcher"
+                onClick={() => setProjectSwitcherOpen((v) => !v)}
+                aria-expanded={projectSwitcherOpen}
+                title="点击切换其他开源项目或新建项目"
+              >
+                <span className="pub-sidebar-title">{manifest.name}</span>
+                <span className="pub-switcher-caret">▾</span>
+              </button>
+
+              {projectSwitcherOpen && (
+                <div className="pub-switcher-popover" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="pub-switcher-item is-hub"
+                    onClick={() => selectProject(null)}
+                  >
+                    <span>← 全部开源项目（{store.projects.length}）</span>
+                  </button>
+                  <div className="pub-switcher-sep" />
+                  <div className="pub-switcher-list">
+                    {store.projects.map((proj) => {
+                      const isCurrent = proj.id === manifest.id;
+                      const pending = countPendingPublishItems(proj);
+                      return (
+                        <button
+                          key={proj.id}
+                          type="button"
+                          role="menuitem"
+                          className={`pub-switcher-item${isCurrent ? ' is-current' : ''}`}
+                          onClick={() => {
+                            if (isCurrent) {
+                              setProjectSwitcherOpen(false);
+                              setSelectedItemId(null);
+                            } else {
+                              selectProject(proj.id);
+                            }
+                          }}
+                        >
+                          <span className="pub-switcher-item-name">
+                            {proj.name}
+                          </span>
+                          <span className="pub-switcher-item-meta">
+                            {proj.items.length} 篇
+                            {pending > 0 ? ` · ${pending}待推` : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="pub-switcher-sep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="pub-switcher-item is-create"
+                    onClick={() => {
+                      setProjectSwitcherOpen(false);
+                      setNewProjectModal({ open: true });
+                    }}
+                  >
+                    <span>+ 新建独立开源项目…</span>
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               className="pub-icon-btn"
@@ -1951,6 +2792,86 @@ export function PublishWorkspace({
               {/* TAB 3: OBSIDIAN-GIT AUTOMATION, REPO & SYNC HISTORY */}
               {mainTab === 'automation' && (
                 <div className="pub-tab-panel pub-auto-panel">
+                  {/* Independent Project Identity & Safe Removal */}
+                  <div className="pub-band">
+                    <div className="pub-band-head">
+                      <div>
+                        <h3>当前开源项目信息</h3>
+                        <span>
+                          此项目的目录树、清单与配置完全独立于其他项目。
+                        </span>
+                      </div>
+                      {confirmDeleteProjectId === manifest.id ? (
+                        <div className="pub-inline-confirm">
+                          <button
+                            type="button"
+                            className="pub-text-action is-danger"
+                            onClick={() => handleDeleteProject(manifest.id)}
+                          >
+                            确认移除项目
+                          </button>
+                          <button
+                            type="button"
+                            className="pub-text-action"
+                            onClick={() => setConfirmDeleteProjectId(null)}
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="pub-text-action is-danger"
+                          onClick={() => setConfirmDeleteProjectId(manifest.id)}
+                        >
+                          移除此项目
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="pub-field-two-col">
+                      <label className="pub-field">
+                        <span>项目名称（支持中文）</span>
+                        <input
+                          type="text"
+                          className="pub-underline-input"
+                          value={manifest.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            updateManifest((prev) => ({
+                              ...prev,
+                              name: val,
+                              siteConfig:
+                                !prev.siteConfig.siteTitle.trim() ||
+                                prev.siteConfig.siteTitle === prev.name
+                                  ? { ...prev.siteConfig, siteTitle: val }
+                                  : prev.siteConfig,
+                            }));
+                          }}
+                        />
+                      </label>
+                      <label className="pub-field">
+                        <span>项目简介</span>
+                        <input
+                          type="text"
+                          className="pub-underline-input"
+                          value={manifest.description}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            updateManifest((prev) => ({
+                              ...prev,
+                              description: val,
+                              siteConfig: {
+                                ...prev.siteConfig,
+                                siteDescription: val,
+                              },
+                            }));
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
                   {/* GitHub Auth & Repo Binding */}
                   <div className="pub-band">
                     <div className="pub-band-head">
@@ -2267,6 +3188,15 @@ export function PublishWorkspace({
         librarySnapshot={librarySnapshot}
         onClose={() => setPickerOpen(false)}
         onAddItems={handleAddItems}
+      />
+
+      <PublishNewProjectModal
+        open={newProjectModal.open}
+        authStatus={authStatus}
+        initialTemplateId={newProjectModal.templateId}
+        initialName={newProjectModal.initialName}
+        onClose={() => setNewProjectModal({ open: false })}
+        onCreated={handleProjectCreated}
       />
 
       {localNotice && (

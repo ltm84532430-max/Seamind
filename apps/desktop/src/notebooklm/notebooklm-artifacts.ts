@@ -37,11 +37,13 @@ export function studioTileLabel(kind: NotebookArtifactKind): string {
 }
 
 export function sourceKindBadge(kind: string, url?: string | null): string {
-  const lower = (kind || '').toLowerCase();
+  const lower = (kind || '').trim().toLowerCase();
   const lowerUrl = (url || '').toLowerCase();
   if (
     lowerUrl.includes('youtube.com') ||
+    lowerUrl.includes('youtube-nocookie.com') ||
     lowerUrl.includes('youtu.be') ||
+    lower === 'yt' ||
     lower.includes('youtube')
   ) {
     return 'YT';

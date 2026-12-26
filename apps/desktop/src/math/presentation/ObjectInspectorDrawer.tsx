@@ -1,4 +1,10 @@
 import { FORMULA_EXPRESSION_PALETTE } from '../domain/math-studio-types';
+import {
+  DEFAULT_SURFACE_RADIUS,
+  MAX_SURFACE_SAMPLES,
+  resolveSurfaceDomain,
+  setSurfaceBoundary,
+} from '../scene-graph/surface-domain';
 import type { Matrix3x3 } from '../step-through/math-process-types';
 import type {
   MathSceneObject,
@@ -131,6 +137,8 @@ export function ObjectInspectorDrawer({
   const patchStyle = (partial: Partial<MathSceneObject['style']>) => {
     onPatch({ style: { ...obj.style, ...partial } });
   };
+  const surface =
+    obj.kind === 'surface-3d' ? resolveSurfaceDomain(obj.domain) : null;
   const patchDomain = (partial: Partial<MathSceneObject['domain']>) => {
     onPatch({ domain: { ...obj.domain, ...partial } });
   };
@@ -230,47 +238,118 @@ export function ObjectInspectorDrawer({
         obj.kind === 'surface-3d' ||
         obj.kind === 'inequality-2d') && (
         <div className="math-obj-drawer-section">
+          {surface && (
+            <div
+              className="math-obj-toggle-row math-surface-boundary"
+              role="group"
+              aria-label="曲面范围"
+            >
+              <span>范围</span>
+              {(
+                [
+                  ['disk', '圆形'],
+                  ['square', '方形'],
+                  ['custom', '自定义'],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`math-obj-toggle-pill${surface.surfaceBoundary === mode ? ' is-active' : ''}`}
+                  aria-pressed={surface.surfaceBoundary === mode}
+                  onClick={() =>
+                    onPatch({ domain: setSurfaceBoundary(surface, mode) })
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="math-obj-mini-chip"
+                title="恢复以原点为中心、半径为 5 的圆形范围"
+                onClick={() =>
+                  onPatch({
+                    domain: setSurfaceBoundary(
+                      surface,
+                      'disk',
+                      DEFAULT_SURFACE_RADIUS,
+                    ),
+                  })
+                }
+              >
+                默认范围
+              </button>
+            </div>
+          )}
           <div className="math-obj-metrics-grid">
-            <div className="math-obj-field">
-              <span>
-                {obj.kind === 'polar-2d'
-                  ? 'θ 下限'
-                  : obj.kind === 'parametric-curve'
-                    ? 't 下限'
-                    : 'X 下限'}
-              </span>
-              <ScrubNumber
-                value={obj.domain.min}
-                min={-40}
-                max={40}
-                step={0.25}
-                precision={2}
-                onChange={(v) => patchDomain({ min: v })}
-              />
-            </div>
-            <div className="math-obj-field">
-              <span>
-                {obj.kind === 'polar-2d'
-                  ? 'θ 上限'
-                  : obj.kind === 'parametric-curve'
-                    ? 't 上限'
-                    : 'X 上限'}
-              </span>
-              <ScrubNumber
-                value={obj.domain.max}
-                min={-40}
-                max={40}
-                step={0.25}
-                precision={2}
-                onChange={(v) => patchDomain({ max: v })}
-              />
-            </div>
+            {surface && surface.surfaceBoundary !== 'custom' ? (
+              <div className="math-obj-field math-surface-radius">
+                <span>
+                  {surface.surfaceBoundary === 'disk' ? '半径' : '半宽'}
+                </span>
+                <ScrubNumber
+                  value={surface.max}
+                  min={0.25}
+                  max={40}
+                  step={0.25}
+                  precision={2}
+                  onChange={(r) =>
+                    onPatch({
+                      domain: setSurfaceBoundary(
+                        surface,
+                        surface.surfaceBoundary,
+                        r,
+                      ),
+                    })
+                  }
+                />
+                <span>X / Y ±{surface.max}</span>
+              </div>
+            ) : (
+              <>
+                <div className="math-obj-field">
+                  <span>
+                    {obj.kind === 'polar-2d'
+                      ? 'θ 下限'
+                      : obj.kind === 'parametric-curve'
+                        ? 't 下限'
+                        : 'X 下限'}
+                  </span>
+                  <ScrubNumber
+                    value={obj.domain.min}
+                    min={-40}
+                    max={40}
+                    step={0.25}
+                    precision={2}
+                    onChange={(v) => patchDomain({ min: v })}
+                  />
+                </div>
+                <div className="math-obj-field">
+                  <span>
+                    {obj.kind === 'polar-2d'
+                      ? 'θ 上限'
+                      : obj.kind === 'parametric-curve'
+                        ? 't 上限'
+                        : 'X 上限'}
+                  </span>
+                  <ScrubNumber
+                    value={obj.domain.max}
+                    min={-40}
+                    max={40}
+                    step={0.25}
+                    precision={2}
+                    onChange={(v) => patchDomain({ max: v })}
+                  />
+                </div>
+              </>
+            )}
             <div className="math-obj-field">
               <span>采样点数</span>
               <ScrubNumber
-                value={obj.domain.samples}
+                value={surface?.samples ?? obj.domain.samples}
                 min={obj.kind === 'surface-3d' ? 16 : 40}
-                max={obj.kind === 'surface-3d' ? 72 : 600}
+                max={obj.kind === 'surface-3d' ? MAX_SURFACE_SAMPLES : 600}
                 step={obj.kind === 'surface-3d' ? 4 : 20}
                 precision={0}
                 onChange={(v) => patchDomain({ samples: Math.round(v) })}
@@ -278,7 +357,8 @@ export function ObjectInspectorDrawer({
             </div>
           </div>
 
-          {(obj.kind === 'surface-3d' || obj.kind === 'implicit-2d') && (
+          {(surface?.surfaceBoundary === 'custom' ||
+            obj.kind === 'implicit-2d') && (
             <div className="math-obj-metrics-grid">
               <div className="math-obj-field">
                 <span>Y 下限</span>
@@ -371,16 +451,32 @@ export function ObjectInspectorDrawer({
             <div className="math-obj-toggle-row">
               <button
                 type="button"
+                className={`math-obj-toggle-pill${obj.style.showSurfaceGrid ? ' is-active' : ''}`}
+                aria-pressed={Boolean(obj.style.showSurfaceGrid)}
+                disabled={obj.style.wireframe}
+                onClick={() =>
+                  patchStyle({
+                    showSurfaceGrid: !obj.style.showSurfaceGrid,
+                  })
+                }
+              >
+                曲面网格
+              </button>
+              <button
+                type="button"
+                aria-pressed={obj.style.showContours !== false}
+                disabled={obj.style.wireframe}
                 className={`math-obj-toggle-pill${obj.style.showContours !== false ? ' is-active' : ''}`}
                 onClick={() =>
                   patchStyle({ showContours: obj.style.showContours === false })
                 }
               >
-                等高线着色
+                等高线
               </button>
               <button
                 type="button"
                 className={`math-obj-toggle-pill${obj.style.wireframe ? ' is-active' : ''}`}
+                aria-pressed={Boolean(obj.style.wireframe)}
                 onClick={() => patchStyle({ wireframe: !obj.style.wireframe })}
               >
                 线框模式

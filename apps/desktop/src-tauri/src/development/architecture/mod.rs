@@ -1,4 +1,5 @@
 mod atlas;
+mod constellation;
 mod cpg;
 mod index;
 mod overlay;
@@ -20,6 +21,7 @@ use tauri::{ipc::Channel, AppHandle};
 use uuid::Uuid;
 
 pub use atlas::*;
+pub use constellation::*;
 pub use cpg::*;
 pub use overlay::*;
 

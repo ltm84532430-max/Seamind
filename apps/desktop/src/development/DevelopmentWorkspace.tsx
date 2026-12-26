@@ -31,11 +31,10 @@ import {
   NetTraceWorkspace,
   type NetTraceContextSummary,
 } from './nettrace/NetTraceWorkspace';
-import { ProcessSwarmWorkspace } from './swarm/ProcessSwarmWorkspace';
 import { DevelopmentAnalysis } from './DevelopmentAnalysis';
 import {
   publishDevelopmentContext,
-  type DevelopmentSwarmContext,
+  SEAMIND_OPEN_NETTRACE_HOST_EVENT,
 } from './development-context';
 import {
   developmentApi,
@@ -46,17 +45,10 @@ import {
   type DevelopmentSource,
   type TraceTool,
 } from './development-api';
-import {
-  formatRunDate,
-  RUN_STATUS,
-  TRACE_TOOL_LABEL,
-  TraceComparePanel,
-  TraceRunPanel,
-} from './TraceRunPanel';
+import { SEAMIND_OPEN_IDE_TESTING_EVENT } from '../terminal/ide/ide-testing-model';
 import './development-workspace.css';
 
-type Section =
-  'code' | 'architecture' | 'swarm' | 'runs' | 'compare' | 'nettrace';
+type Section = 'code' | 'architecture' | 'nettrace';
 type SourceView =
   | { kind: 'project'; root: string }
   | { kind: 'editor' }
@@ -359,7 +351,6 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
   const [indexing, setIndexing] = useState(false);
   const [architectureOpened, setArchitectureOpened] = useState(false);
   const [architectureRoot, setArchitectureRoot] = useState('');
-  const [swarmOpened, setSwarmOpened] = useState(false);
   const [nettraceOpened, setNettraceOpened] = useState(false);
   const [pendingNettraceHost, setPendingNettraceHost] = useState<{
     host: string;
@@ -367,7 +358,20 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
   } | null>(null);
   const [nettraceSummary, setNettraceSummary] =
     useState<NetTraceContextSummary>();
-  const [swarmSummary, setSwarmSummary] = useState<DevelopmentSwarmContext>();
+
+  // Allow IDE Hardware & Process Constellation to jump directly into NetTrace for an external IP
+  useEffect(() => {
+    const onTraceHost = (ev: Event) => {
+      const host = (ev as CustomEvent<{ host?: string }>).detail?.host;
+      if (!host) return;
+      setNettraceOpened(true);
+      setPendingNettraceHost({ host, nonce: Date.now() });
+      setSection('nettrace');
+    };
+    window.addEventListener(SEAMIND_OPEN_NETTRACE_HOST_EVENT, onTraceHost);
+    return () =>
+      window.removeEventListener(SEAMIND_OPEN_NETTRACE_HOST_EVENT, onTraceHost);
+  }, []);
   const [locations, setLocations] = useState<DevelopmentLocations>();
   const [roots, setRoots] = useState(readProjects);
   const [view, setView] = useState<SourceView>(() =>
@@ -387,9 +391,6 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
   const [newCategory, setNewCategory] = useState('');
   const [revision, setRevision] = useState(0);
   const [runs, setRuns] = useState<DevelopmentRun[]>([]);
-  const [runId, setRunId] = useState('');
-  const [baseline, setBaseline] = useState('');
-  const [target, setTarget] = useState('');
   const [recordOpen, setRecordOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [notebookProgress, setNotebookProgress] = useState('');
@@ -417,7 +418,6 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
       ? [view.category, directory].filter(Boolean).join('/')
       : directory;
   const directoryResult = useDirectory(directoryRoot, directoryPath, revision);
-  const chosenRun = runs.find((run) => run.id === runId) ?? runs[0];
   const projectRoot = view.kind === 'project' ? view.root : (roots[0] ?? '');
   const query = filter.trim().toLowerCase();
   const filteredFiles =
@@ -559,6 +559,13 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
     }
   }
 
+  const openIdeTestingHub = () => {
+    openEditor('editor');
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent(SEAMIND_OPEN_IDE_TESTING_EVENT));
+    }, 80);
+  };
+
   async function importReport() {
     const file = await open({
       title: '导入 VizTracer、AppMap、Jaeger 或 OTLP 报告',
@@ -568,16 +575,8 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
     if (typeof file !== 'string') return;
     const run = await developmentApi.importReport(file);
     setRuns((current) => [run, ...current]);
-    setRunId(run.id);
-    setSection('runs');
-  }
-
-  function useBaseline(id: string) {
-    const first = runs.find((run) => run.id === id);
-    const next = runs.find((run) => run.id === target);
-    setBaseline(id);
-    if (!first || !next || first.tool !== next.tool || id === target)
-      setTarget('');
+    setMessage(`已导入「${run.title}」，已跳转至编辑器测试与运行记录`);
+    openIdeTestingHub();
   }
 
   async function record(
@@ -597,9 +596,9 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
         appmapPackages,
       });
       setRuns((current) => [run, ...current]);
-      setRunId(run.id);
       setRecordOpen(false);
-      setSection('runs');
+      setMessage(`录制完成「${run.title}」，已跳转至编辑器测试与运行记录`);
+      openIdeTestingHub();
     } finally {
       setRecording(false);
     }
@@ -656,10 +655,6 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
       notebookTitle: section === 'code' ? notebook?.title : undefined,
       notebookCells: section === 'code' ? notebook?.cells.length : undefined,
       notebookSource: section === 'code' ? notebookSource : undefined,
-      runId: section === 'runs' ? chosenRun?.id : undefined,
-      baselineId: section === 'compare' ? baseline : undefined,
-      targetId: section === 'compare' ? target : undefined,
-      swarm: section === 'swarm' ? swarmSummary : undefined,
       nettrace: section === 'nettrace' ? nettraceSummary : undefined,
     });
   }, [
@@ -671,11 +666,7 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
     selected?.source.path,
     notebook,
     notebookSource,
-    chosenRun?.id,
-    baseline,
-    target,
     runs,
-    swarmSummary,
     nettraceSummary,
   ]);
   const canRecord = Boolean(
@@ -718,9 +709,11 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
       run,
       ...current.filter((item) => item.id !== run.id),
     ]);
-    setRunId(run.id);
     setUnsavedReport(undefined);
-    setSection('runs');
+    setMessage(
+      `实验本录制已保存「${run.title}」，已跳转至编辑器测试与运行记录`,
+    );
+    openIdeTestingHub();
   }
 
   async function recordNotebook(groupId?: string) {
@@ -776,9 +769,6 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
             [
               { id: 'code', label: '代码参考' },
               { id: 'architecture', label: '项目架构' },
-              { id: 'swarm', label: '进程星图' },
-              { id: 'runs', label: '运行记录' },
-              { id: 'compare', label: '行为对比' },
               { id: 'nettrace', label: '网络追踪' },
             ] as const
           ).map((tab) => (
@@ -792,9 +782,6 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
                       ? view.root
                       : undefined,
                   );
-                } else if (tab.id === 'swarm') {
-                  setSwarmOpened(true);
-                  setSection('swarm');
                 } else if (tab.id === 'nettrace') {
                   setNettraceOpened(true);
                   setSection('nettrace');
@@ -804,9 +791,6 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
               }}
             >
               {tab.label}
-              {tab.id === 'runs' && runs.length ? (
-                <span>{runs.length}</span>
-              ) : null}
               {tab.id === 'nettrace' && nettraceSummary?.targetCount ? (
                 <span>{nettraceSummary.targetCount}</span>
               ) : null}
@@ -916,25 +900,6 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
               onRootChange={setArchitectureRoot}
               runs={runs}
               onChooseFolder={openProject}
-            />
-          </section>
-        )}
-
-        {swarmOpened && (
-          <section
-            className="dev-body swarm-stage"
-            hidden={section !== 'swarm'}
-            aria-label="进程星图"
-          >
-            <ProcessSwarmWorkspace
-              active={active && section === 'swarm'}
-              projectRoot={architectureRoot || projectRoot}
-              onContextChange={setSwarmSummary}
-              onTraceRemoteHost={(host) => {
-                setNettraceOpened(true);
-                setPendingNettraceHost({ host, nonce: Date.now() });
-                setSection('nettrace');
-              }}
             />
           </section>
         )}
@@ -1289,64 +1254,6 @@ export default function DevelopmentWorkspace({ active }: { active: boolean }) {
           </div>
         )}
 
-        {section === 'runs' && (
-          <div className="dev-body dev-runs-body">
-            <aside className="dev-sidebar" aria-label="运行记录">
-              <div className="dev-section-title">运行记录</div>
-              {runs.map((run) => (
-                <button
-                  className={`dev-history-row${chosenRun?.id === run.id ? ' is-current' : ''}`}
-                  key={run.id}
-                  onClick={() => setRunId(run.id)}
-                  title={run.title}
-                >
-                  <strong>{run.title}</strong>
-                  <small>
-                    {TRACE_TOOL_LABEL[run.tool]} · {RUN_STATUS[run.status]} ·{' '}
-                    {formatRunDate(run.startedAt)}
-                  </small>
-                </button>
-              ))}
-            </aside>
-            {chosenRun ? (
-              <TraceRunPanel
-                key={chosenRun.id}
-                run={chosenRun}
-                projectRoot={projectRoot}
-                onUseAsBaseline={() => {
-                  useBaseline(chosenRun.id);
-                  setSection('compare');
-                }}
-              />
-            ) : (
-              <div className="dev-empty dev-centered">
-                <div>
-                  <p>运行 Python 录制或导入现有报告。</p>
-                  <button
-                    type="button"
-                    className="dev-accent"
-                    disabled={busy}
-                    onClick={openReport}
-                  >
-                    导入报告
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {section === 'compare' && (
-          <div className="dev-body dev-compare-body">
-            <TraceComparePanel
-              runs={runs}
-              baselineId={baseline}
-              targetId={target}
-              onBaseline={useBaseline}
-              onTarget={setTarget}
-            />
-          </div>
-        )}
         {showAnalysis && (
           <aside className="dev-local-drawer" aria-label="本地 AI">
             <DevelopmentAnalysis active={active} />

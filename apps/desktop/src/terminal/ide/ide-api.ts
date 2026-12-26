@@ -1,5 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
+  IdeCodeRunResult,
+  IdeStaticCheckResult,
+  IdeToolchainStatus,
+} from './ide-testing-types';
+import type {
   IdeCompletionItem,
   IdeDefinitionLocation,
   IdeDiagnostic,
@@ -55,6 +60,14 @@ export const ideApi = {
 
   deleteEntry: (root: string, relativePath: string) =>
     invoke<void>('ide_delete_entry', { root, relativePath }),
+
+  pruneExistingDirs: (paths: string[]) =>
+    invoke<string[]>('ide_prune_existing_dirs', { paths }),
+
+  watchWorkspace: (root: string) =>
+    invoke<void>('ide_watch_workspace', { root }),
+
+  unwatchWorkspace: () => invoke<void>('ide_unwatch_workspace'),
 
   searchWorkspace: (args: {
     root: string;
@@ -251,6 +264,41 @@ export const ideApi = {
     language: string;
     content: string;
   }) => invoke<string | null>('ide_format_document', args),
+
+  testDetectToolchains: (root?: string | null) =>
+    invoke<IdeToolchainStatus[]>('ide_test_detect_toolchains', {
+      root: root || null,
+    }),
+
+  runStaticCheck: (args: {
+    root: string;
+    relativePath?: string | null;
+    language: string;
+    scope: 'file' | 'project';
+  }) =>
+    invoke<IdeStaticCheckResult>('ide_run_static_check', {
+      root: args.root,
+      relativePath: args.relativePath ?? null,
+      language: args.language,
+      scope: args.scope,
+    }),
+
+  runCodeOrTest: (args: {
+    root: string;
+    relativePath?: string | null;
+    language: string;
+    mode: 'run' | 'test';
+    args?: string[];
+    stdinText?: string | null;
+  }) =>
+    invoke<IdeCodeRunResult>('ide_run_code_or_test', {
+      root: args.root,
+      relativePath: args.relativePath ?? null,
+      language: args.language,
+      mode: args.mode,
+      args: args.args ?? [],
+      stdinText: args.stdinText ?? null,
+    }),
 
   gpuSnapshot: () => invoke<IdeGpuSnapshot>('ide_gpu_snapshot'),
 

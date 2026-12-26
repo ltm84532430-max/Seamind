@@ -25,10 +25,23 @@ export function demandFrame(
   };
 }
 
-export function bindViewport(host: HTMLElement, draw: () => boolean) {
+export function bindViewport(
+  host: HTMLElement,
+  draw: () => boolean,
+  { invalidateOnHover = true } = {},
+) {
   const resources = new ResourceRegistry();
   const frame = demandFrame('math', draw);
   resources.add(() => frame.dispose());
+  const invalidateForInput = (event: Event) => {
+    if (
+      !invalidateOnHover &&
+      event.type === 'pointermove' &&
+      !(event as PointerEvent).buttons
+    )
+      return;
+    frame.invalidate();
+  };
   // Capture before OrbitControls or an overlay can consume the event.
   for (const event of [
     'pointermove',
@@ -39,12 +52,12 @@ export function bindViewport(host: HTMLElement, draw: () => boolean) {
     'click',
     'keydown',
   ]) {
-    host.addEventListener(event, frame.invalidate, {
+    host.addEventListener(event, invalidateForInput, {
       capture: true,
       passive: true,
     });
     resources.add(() =>
-      host.removeEventListener(event, frame.invalidate, true),
+      host.removeEventListener(event, invalidateForInput, true),
     );
   }
   frame.invalidate();

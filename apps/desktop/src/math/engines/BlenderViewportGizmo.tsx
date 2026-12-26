@@ -79,8 +79,12 @@ const AXIS_DEFS: ReadonlyArray<{
   },
 ];
 
-export function clampAxisStretch(v: number): number {
+export function clampAxisStretch(v: number, startScale = 1): number {
   if (!Number.isFinite(v)) return 1;
+  // A tall fitted surface can start below the regular manual range.
+  if (startScale < MIN_AXIS_STRETCH && v < MIN_AXIS_STRETCH) {
+    return Math.max(startScale * 0.1, Number(v.toPrecision(3)));
+  }
   return Math.max(
     MIN_AXIS_STRETCH,
     Math.min(MAX_AXIS_STRETCH, Math.round(v * 100) / 100),
@@ -677,6 +681,7 @@ export function BlenderViewportGizmo({
       const effectiveDelta = Math.abs(proj) > 0.15 ? proj : totalDx;
       const nextVal = clampAxisStretch(
         (drag.startScale ?? 1) * Math.exp(effectiveDelta * 0.011),
+        drag.startScale,
       );
       onChangeAxisScale({
         ...axisScaleRef.current,
@@ -746,7 +751,7 @@ export function BlenderViewportGizmo({
       const dx = ev.clientX - startX;
       if (Math.abs(dx) > 2) moved = true;
       if (!moved) return;
-      const nextVal = clampAxisStretch(baseVal * Math.exp(dx * 0.009));
+      const nextVal = clampAxisStretch(baseVal * Math.exp(dx * 0.009), baseVal);
       onChangeAxisScale({
         ...axisScaleRef.current,
         [axis]: nextVal,
@@ -806,8 +811,7 @@ export function BlenderViewportGizmo({
                 backgroundColor: BLENDER_AXIS_COLORS[activeStretchAxis],
               }}
             />
-            {activeStretchAxis.toUpperCase()}{' '}
-            {axisScale[activeStretchAxis].toFixed(2)}×
+            {activeStretchAxis.toUpperCase()} {axisScale[activeStretchAxis]}×
           </div>
         )}
       </div>
@@ -856,9 +860,7 @@ export function BlenderViewportGizmo({
               <span className="math-blender-axis-key">
                 {axis.toUpperCase()}
               </span>
-              <span className="math-blender-axis-val">
-                {axisScale[axis].toFixed(axisScale[axis] >= 10 ? 0 : 1)}×
-              </span>
+              <span className="math-blender-axis-val">{axisScale[axis]}×</span>
             </button>
           ))}
           {stretched && (

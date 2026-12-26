@@ -366,4 +366,17 @@ describe('Process Swarm Pure Model (Daemon-Swarm Aligned)', () => {
     });
     expect(after2.reply).toBe('该进程是 Python 后端服务。');
   });
+
+  it('isolates GPU-holding processes together with parent and IPC peers in gpu scope', () => {
+    const scoped = filterSwarmScope(SAMPLE_SNAPSHOT, {
+      scope: 'gpu',
+      gpuPids: new Set([101]),
+    });
+    const pids = scoped.processes.map((p) => p.pid).sort((a, b) => a - b);
+    // PID 101 (GPU holder) + PID 100 (parent & IPC peer) + PID 200 (redis IPC peer)
+    expect(pids).toContain(101);
+    expect(pids).toContain(100);
+    expect(pids).toContain(200);
+    expect(scoped.channels.length).toBe(2);
+  });
 });

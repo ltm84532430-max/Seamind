@@ -25,6 +25,14 @@ import {
 import { dispatchOpenSplitPair } from '../../terminal/workspace-cross-bus';
 import { readDevelopmentProvider } from '../local-development-provider';
 import type {
+  IdeGpuProcessItem,
+  IdeGpuSnapshot,
+} from '../../terminal/ide/ide-types';
+import {
+  formatGpuBytes,
+  formatGpuVramCell,
+} from '../../terminal/ide/ide-gpu-model';
+import type {
   ProcessSwarmSnapshot,
   SwarmProcessNode,
 } from './process-swarm-api';
@@ -51,6 +59,8 @@ export interface SwarmAiExplainPanelProps {
   mode: 'process' | 'overview';
   snapshot: ProcessSwarmSnapshot | null;
   selectedProc: SwarmProcessNode | null;
+  gpuSnapshot?: IdeGpuSnapshot | null;
+  gpuProcess?: IdeGpuProcessItem | null;
   projectRoot?: string;
   scope: SwarmScopeMode;
   visualMode: SwarmVisualMode;
@@ -79,6 +89,8 @@ export function SwarmAiExplainPanel({
   mode,
   snapshot,
   selectedProc,
+  gpuSnapshot,
+  gpuProcess,
   projectRoot,
   scope,
   visualMode,
@@ -274,7 +286,7 @@ export function SwarmAiExplainPanel({
       setToolSteps([]);
       setMetaNote('');
 
-      const evidencePayload =
+      const baseEvidence =
         mode === 'process' && selectedProc
           ? buildProcessForensics(snapshot, { pid: selectedProc.pid })
           : summarizeSwarmSnapshot(snapshot, {
@@ -284,11 +296,44 @@ export function SwarmAiExplainPanel({
               visualMode,
             });
 
+      const hardwareOverlay = gpuSnapshot
+        ? {
+            host: {
+              cpuPercent: Number(gpuSnapshot.host.cpuPercent.toFixed(1)),
+              ramUsed: formatGpuBytes(gpuSnapshot.host.memoryUsedBytes),
+              ramTotal: formatGpuBytes(gpuSnapshot.host.memoryTotalBytes),
+              ramPercent: Number(gpuSnapshot.host.memoryPercent.toFixed(1)),
+            },
+            gpus: gpuSnapshot.devices.map((d) => ({
+              index: d.index,
+              name: d.name,
+              vramUsed: formatGpuBytes(d.memoryUsedBytes),
+              vramTotal: formatGpuBytes(d.memoryTotalBytes),
+              vramPercent: Number(d.memoryPercent.toFixed(1)),
+              smPercent: d.gpuUtilPercent,
+              tempC: d.temperatureC,
+              powerW: d.powerDrawW,
+            })),
+            selectedGpuProcess: gpuProcess
+              ? {
+                  gpuIndex: gpuProcess.gpuIndex,
+                  contextType: gpuProcess.contextType,
+                  dedicatedVram: formatGpuVramCell(gpuProcess.gpuMemoryBytes),
+                  smPercent: gpuProcess.gpuSmPercent,
+                }
+              : null,
+          }
+        : undefined;
+
+      const evidencePayload = hardwareOverlay
+        ? { ...baseEvidence, hardwareTelemetry: hardwareOverlay }
+        : baseEvidence;
+
       const taskInstruction =
         userQ ||
         (mode === 'process' && selectedProc
-          ? `请解释进程 ${selectedProc.name} (PID ${selectedProc.pid}) 的职责、当前资源占用是否正常、本地 IPC 与外部连接的含义，以及是否安全/能否关闭。`
-          : '请解读当前进程星图的资源热点、主要进程家族、活跃本地 IPC 通信链路以及需要留意的异常项。');
+          ? `请解释进程 ${selectedProc.name} (PID ${selectedProc.pid}) 的职责、当前 CPU/内存${gpuProcess ? '/GPU 显存与算力' : ''}占用是否正常、本地 IPC 与外部连接的含义，以及是否安全/能否关闭。`
+          : '请结合当前主机 CPU/GPU 遥测与进程星图，解读资源热点、GPU 占卡进程、主要进程家族、活跃本地 IPC 通信链路以及需要留意的异常项。');
 
       const fullPrompt = [
         taskInstruction,

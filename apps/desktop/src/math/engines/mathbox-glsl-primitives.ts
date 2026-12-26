@@ -639,144 +639,105 @@ export function createInfinitePlaneMaterial(options: {
   });
 }
 
-/**
- * WebGL2 Surface Material combining:
- * - MathBox continuous Coordinate Space Bending (Cartesian / Spherical / Stereographic)
- * - Screen-space derivative `fwidth()` anti-aliased iso-contours
- * - Optional X/Y/Z Clipping Plane slice
- */
-export function createBentSurfaceShaderMaterial(options: {
-  zMin: number;
-  zMax: number;
-  dark: boolean;
-  showContours: boolean;
-  opacity?: number;
-  wireframe?: boolean;
-  coordSpace?: MathCoordSpace;
-  coordBend?: number;
-  clipEnabled?: boolean;
-  clipAxis?: number;
-  clipValue?: number;
-  tintHex?: string;
-}): THREE.ShaderMaterial {
-  const {
-    zMin,
-    zMax,
-    dark,
-    showContours,
-    opacity = 0.88,
-    wireframe = false,
-    coordSpace = 'cartesian-3d',
-    coordBend = 0,
-    clipEnabled = false,
-    clipAxis = 2,
-    clipValue = 0,
-    tintHex,
-  } = options;
-
+/** Positions and gradient normals stay in mathematical space until the vertex stage. */
+export function createBentSurfaceShaderMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    transparent: true,
-    wireframe,
     side: THREE.DoubleSide,
     uniforms: {
-      uZMin: { value: zMin },
-      uZMax: { value: Math.max(zMin + 1e-4, zMax) },
-      uDark: { value: dark ? 1.0 : 0.0 },
-      uShowContours: { value: showContours ? 1.0 : 0.0 },
-      uContourCount: { value: 12.0 },
-      uOpacity: { value: opacity },
-      uLightDir: { value: new THREE.Vector3(0.55, 0.78, 0.42).normalize() },
-      uCoordMode: { value: coordSpaceToMode(coordSpace) },
-      uCoordBend: { value: coordBend },
-      uIs3dView: { value: 1.0 },
-      uClipEnabled: { value: clipEnabled ? 1.0 : 0.0 },
-      uClipAxis: { value: clipAxis },
-      uClipValue: { value: clipValue },
-      uTint: { value: new THREE.Color(tintHex ?? '#0ea5e9') },
-      uUseTint: { value: tintHex ? 0.22 : 0.0 },
+      uZMin: { value: 0 },
+      uZMax: { value: 1 },
+      uDomain: { value: new THREE.Vector4() },
+      uDark: { value: 0 },
+      uShowContours: { value: 1 },
+      uShowGrid: { value: 0 },
+      uOpacity: { value: 1 },
+      uTint: { value: new THREE.Color() },
+      uCoordMode: { value: 0 },
+      uCoordBend: { value: 0 },
+      uIs3dView: { value: 1 },
+      uClipEnabled: { value: 0 },
+      uClipAxis: { value: 2 },
+      uClipValue: { value: 0 },
     },
     vertexShader: /* glsl */ `
-      attribute float aRawZ;
-      varying vec3 vWorldPos;
+      varying vec3 vNormalView;
       varying vec3 vViewPos;
-      varying float vRawZ;
       varying vec3 vMathPos;
-
       ${GLSL_COORD_BEND_CHUNK}
 
       void main() {
         vMathPos = position;
-        vRawZ = aRawZ;
         vec3 bent = applyMathCoordBend(position, 0.0);
-        vWorldPos = bent;
+        vec3 n = vec3(normal.x, normal.z, -normal.y);
+        // Transform two independent tangents through the nonlinear coordinate map.
+        if (uCoordMode >= 2 && uCoordBend > 0.0001) {
+          vec3 t = normalize(cross(abs(normal.z) > 0.95 ? vec3(0,1,0) : vec3(0,0,1), normal));
+          vec3 b = cross(normal, t);
+          vec3 dt = applyMathCoordBend(position + 0.002*t, 0.0) - bent;
+          vec3 db = applyMathCoordBend(position + 0.002*b, 0.0) - bent;
+          vec3 mapped = cross(dt, db);
+          if (dot(mapped, mapped) > 1e-18) n = mapped;
+        }
+        vNormalView = normalize(normalMatrix * n);
         vec4 mvPos = modelViewMatrix * vec4(bent, 1.0);
         vViewPos = -mvPos.xyz;
         gl_Position = projectionMatrix * mvPos;
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform float uZMin;
-      uniform float uZMax;
-      uniform float uDark;
-      uniform float uShowContours;
-      uniform float uContourCount;
-      uniform float uOpacity;
-      uniform vec3 uLightDir;
-      uniform float uClipEnabled;
+      uniform float uZMin, uZMax, uDark, uShowContours, uShowGrid, uOpacity;
+      uniform vec4 uDomain;
+      uniform float uClipEnabled, uClipValue;
       uniform int uClipAxis;
-      uniform float uClipValue;
       uniform vec3 uTint;
-      uniform float uUseTint;
-
-      varying vec3 vWorldPos;
+      varying vec3 vNormalView;
       varying vec3 vViewPos;
-      varying float vRawZ;
       varying vec3 vMathPos;
 
-      vec3 scientificColormap(float t, float dark) {
-        float x = clamp(t, 0.0, 1.0);
-        vec3 c0 = mix(vec3(0.14, 0.24, 0.56), vec3(0.11, 0.22, 0.52), dark);
-        vec3 c1 = mix(vec3(0.06, 0.52, 0.68), vec3(0.08, 0.58, 0.72), dark);
-        vec3 c2 = mix(vec3(0.10, 0.72, 0.48), vec3(0.14, 0.76, 0.52), dark);
-        vec3 c3 = mix(vec3(0.95, 0.64, 0.14), vec3(0.98, 0.68, 0.18), dark);
-        if (x < 0.35) return mix(c0, c1, x / 0.35);
-        if (x < 0.70) return mix(c1, c2, (x - 0.35) / 0.35);
-        return mix(c2, c3, (x - 0.70) / 0.30);
+      // Width in screen pixels, faded before the curves alias at grazing angles.
+      float isoline(float level, float radius) {
+        float w = fwidth(level);
+        float d = abs(fract(level + 0.5) - 0.5) / max(w, 1e-7);
+        return (1.0 - smoothstep(radius - 0.5, radius + 0.5, d))
+          * (1.0 - smoothstep(0.25, 0.55, w));
+      }
+
+      vec3 palette(float t) {
+        vec3 low = mix(vec3(0.105,0.23,0.58), vec3(0.02,0.59,0.77), min(1.0,t*3.0));
+        vec3 mid = mix(low, vec3(0.20,0.78,0.65), clamp(t*3.0-1.0,0.0,1.0));
+        return mix(mid, vec3(1.0,0.73,0.255), max(0.0,t*3.0-2.0));
       }
 
       void main() {
+        float span = uZMax - uZMin;
+        float h = span > 0.0 ? clamp((vMathPos.z-uZMin)/span,0.0,1.0) : 0.5;
+        vec3 base = mix(palette(h), uTint, 0.12);
+        vec3 N = normalize(vNormalView);
+        vec3 V = normalize(vViewPos);
+        if (dot(N,V) < 0.0) N = -N;
+        vec3 L = normalize(vec3(-0.45,0.72,0.58));
+        float diffuse = dot(N,L)*0.5+0.5;
+        float spec = pow(max(dot(N,normalize(L+V)),0.0),32.0);
+        float rim = pow(clamp(1.0-dot(N,V),0.0,1.0),3.0);
+        vec3 color = base * (0.51 + 0.57*diffuse + 0.05*uDark)
+          + vec3(0.13*spec) + vec3(0.08,0.15,0.18)*rim;
+        if (uShowGrid > 0.5) {
+          vec2 cell = (vMathPos.xy-uDomain.xy) / uDomain.zw * 16.0;
+          float grid = max(isoline(cell.x,0.51),isoline(cell.y,0.51));
+          color = mix(color, vec3(0.03,0.12,0.24), 0.21*grid);
+        }
+        if (uShowContours > 0.5 && span > 0.0) {
+          float lines = max(0.22*isoline(h*8.0,0.56), 0.42*isoline(h*4.0,0.78));
+          color = mix(color, vec3(0.98,1.0,1.0), lines);
+        }
         if (uClipEnabled > 0.5) {
           float coord = uClipAxis == 0 ? vMathPos.x : (uClipAxis == 1 ? vMathPos.y : vMathPos.z);
+          float width = fwidth(coord);
           if (coord > uClipValue) discard;
+          if (width > 0.0) color = mix(color, vec3(1.0,0.87,0.52),
+            1.0-smoothstep(0.5,2.1,(uClipValue-coord)/width));
         }
-
-        float normZ = clamp((vRawZ - uZMin) / max(1e-5, uZMax - uZMin), 0.0, 1.0);
-        vec3 baseCol = mix(scientificColormap(normZ, uDark), uTint, uUseTint);
-
-        // Compute analytic screen-space normal so bent surfaces shade accurately without CPU normal recompute!
-        vec3 dpdx = dFdx(vViewPos);
-        vec3 dpdy = dFdy(vViewPos);
-        vec3 N = normalize(cross(dpdx, dpdy));
-        if (!gl_FrontFacing) N = -N;
-        vec3 V = normalize(vViewPos);
-        vec3 L = normalize(uLightDir);
-        vec3 H = normalize(L + V);
-
-        float diff = max(dot(N, L), 0.0);
-        float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.18;
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.4) * 0.12;
-        vec3 shaded = baseCol * (0.48 + 0.56 * diff) + vec3(spec) + vec3(0.55, 0.80, 1.0) * fresnel;
-
-        if (uShowContours > 0.5) {
-          float level = normZ * uContourCount;
-          float df = fwidth(level);
-          float distToLine = abs(fract(level - 0.5) - 0.5) / max(df, 1e-4);
-          float lineAlpha = 1.0 - smoothstep(0.65, 1.45, distToLine);
-          vec3 lineColor = uDark > 0.5 ? vec3(0.06, 0.09, 0.15) : vec3(1.0, 1.0, 1.0);
-          shaded = mix(shaded, lineColor, lineAlpha * 0.42);
-        }
-
-        gl_FragColor = vec4(shaded, uOpacity);
+        gl_FragColor = vec4(color,uOpacity);
       }
     `,
   });

@@ -337,6 +337,37 @@ export function saveRecentIdeProject(rootPath: string): string[] {
   return next;
 }
 
+export function replaceRecentIdeProjects(paths: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const next: string[] = [];
+  for (const raw of paths) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    next.push(clean);
+    if (next.length >= 8) break;
+  }
+  memoryRecentProjects = next;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+export function removeRecentIdeProject(rootPath: string): string[] {
+  const key = rootPath.trim().toLowerCase();
+  const next = loadRecentIdeProjects().filter(
+    (p) => p.trim().toLowerCase() !== key,
+  );
+  return replaceRecentIdeProjects(next);
+}
+
 export function readStoredIdeEditorMode(): IdeEditorMode {
   try {
     if (typeof localStorage === 'undefined') return 'project';

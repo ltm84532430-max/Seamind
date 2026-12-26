@@ -587,6 +587,7 @@ export function WorkspaceStagesSection({
               theme={theme}
               initialRoot={commonTerminalProps.cwd}
               librarySnapshot={librarySnapshot}
+              provider={commonTerminalProps.bridge?.provider}
               renderDocumentPreview={renderDocumentPreview}
             />
           </Suspense>

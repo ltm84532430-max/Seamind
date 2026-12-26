@@ -7,6 +7,7 @@ mod lsp_bridge;
 mod publish_site;
 mod search;
 mod symbols;
+mod test_runner;
 mod workspace_fs;
 
 pub use git_actions::*;
@@ -18,4 +19,5 @@ pub use lsp_bridge::*;
 pub use publish_site::*;
 pub use search::*;
 pub use symbols::*;
+pub use test_runner::*;
 pub use workspace_fs::*;

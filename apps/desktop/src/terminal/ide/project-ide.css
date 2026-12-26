@@ -1403,8 +1403,16 @@
   font-size: 11.5px;
 }
 
+.ide-recent-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .ide-recent-item {
   appearance: none;
+  flex: 1 1 auto;
+  min-width: 0;
   border: 1px solid var(--ui-border-subtle);
   background: var(--ui-surface-card);
   border-radius: 7px;
@@ -1414,6 +1422,35 @@
   justify-content: space-between;
   gap: 10px;
   cursor: pointer;
+}
+
+.ide-recent-remove {
+  appearance: none;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity 0.12s ease,
+    color 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.ide-recent-row:hover .ide-recent-remove {
+  opacity: 1;
+}
+
+.ide-recent-remove:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-danger);
 }
 
 .ide-recent-item:hover {
@@ -2468,6 +2505,36 @@ button.ide-status-item:hover {
   font-weight: 600;
 }
 
+.ide-obs-recent-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ide-obs-recent-pop-row > button:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ide-obs-project-popover button.ide-obs-pop-del {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  justify-content: center;
+  flex: 0 0 22px;
+  color: var(--ui-ink-muted);
+  opacity: 0;
+}
+
+.ide-obs-recent-pop-row:hover button.ide-obs-pop-del {
+  opacity: 1;
+}
+
+.ide-obs-project-popover button.ide-obs-pop-del:hover {
+  color: var(--ui-danger);
+  background: var(--ui-surface-hover);
+}
+
 .ide-obs-new-glyph {
   display: inline-flex;
   align-items: center;
@@ -3314,4 +3381,47 @@ button.ide-status-item:hover {
 .ide-lsp-install-btn:hover {
   border-color: var(--ui-accent-primary);
   color: var(--ui-accent-primary);
+}
+
+/* ─── Right Logic Graph & Step-Through Dock (shared with Jupyter) ────────── */
+
+.ide-logic-resizer {
+  flex: 0 0 4px;
+  width: 4px;
+  cursor: col-resize;
+  background: transparent;
+  border-left: 1px solid var(--ui-border-subtle);
+  transition: background-color 0.14s ease;
+  z-index: 6;
+}
+
+.ide-logic-resizer:hover {
+  background: color-mix(in srgb, var(--ui-accent-solid) 24%, transparent);
+}
+
+.ide-logic-dock-host {
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--ui-surface-canvas);
+}
+
+.lg-dock-panel.is-slot-ide-right-sidebar {
+  --lg-bg: var(--ui-surface-sidebar);
+  --lg-surface: var(--ui-surface-card);
+  --lg-surface-muted: var(--ui-surface-subtle);
+  --lg-border: var(--ui-border-subtle);
+  --lg-border-strong: var(--ui-border-default);
+  --lg-ink: var(--ui-ink-primary);
+  --lg-muted: var(--ui-ink-muted);
+  --lg-accent: var(--ui-accent-solid);
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
 }

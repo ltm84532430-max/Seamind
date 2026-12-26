@@ -119,12 +119,143 @@ export interface RuntimeOverlay {
   staleSource: string | null;
 }
 
+export interface ConstellationOptions {
+  maxNodes?: number;
+  width?: number;
+  height?: number;
+  focusFamily?: string | null;
+  includeGitChurn?: boolean;
+  activeFilePath?: string | null;
+}
+
+export interface ConstellationNode {
+  idx: number;
+  id: string;
+  name: string;
+  path: string;
+  dir: string;
+  familyKey: string;
+  language: string;
+  kind: 'file' | 'cluster' | 'symbol' | 'external' | string;
+  lines: number;
+  symbolCount: number;
+  topSymbols: [string, number][];
+  memberCount: number;
+  fanIn: number;
+  fanOut: number;
+  couplingHeat: number;
+  pagerank: number;
+  churnCount: number;
+  churnHeat: number;
+  inCycle: boolean;
+  cycleId: number | null;
+  isGodFile: boolean;
+  isHub: boolean;
+  colorIndex: number;
+  radius: number;
+  x0: number;
+  y0: number;
+  xc: number;
+  yc: number;
+  line: number | null;
+  symbolKind: string | null;
+  sourceHash: string | null;
+}
+
+export interface ConstellationEdge {
+  from: number;
+  to: number;
+  kind: 'dir' | 'import' | 'call' | 'ipc' | string;
+  inferred: boolean;
+  count: number;
+  line: number;
+  label: string;
+  isCycle: boolean;
+  isCrossFamily: boolean;
+}
+
+export interface ConstellationFamilyAnchor {
+  key: string;
+  label: string;
+  totalCount: number;
+  visibleCount: number;
+  totalLines: number;
+  cycleCount: number;
+  colorIndex: number;
+  slotRatio: number;
+  barWidth: number;
+  zoneX: number;
+  zoneY: number;
+  memberIndices: number[];
+}
+
+export interface ConstellationCycleSummary {
+  id: number;
+  nodeIndices: number[];
+  paths: string[];
+}
+
+export interface ConstellationStats {
+  totalFiles: number;
+  visibleNodes: number;
+  collapsedClusters: number;
+  totalLines: number;
+  totalSymbols: number;
+  importEdges: number;
+  callEdges: number;
+  ipcEdges: number;
+  dirEdges: number;
+  cycleCount: number;
+  cycleNodeCount: number;
+  godFileCount: number;
+  hubCount: number;
+  crossFamilyEdges: number;
+  gitCommitsScanned: number;
+  computeMs: number;
+  engine: string;
+}
+
+export interface ConstellationSnapshot {
+  indexedAt: number | null;
+  rootName: string;
+  mode: 'repo' | 'symbol' | string;
+  worldWidth: number;
+  worldHeight: number;
+  focusFamily: string | null;
+  focusFileId: string | null;
+  focusFilePath: string | null;
+  nodes: ConstellationNode[];
+  edges: ConstellationEdge[];
+  families: ConstellationFamilyAnchor[];
+  allFamilies: ConstellationFamilyAnchor[];
+  languages: [string, number][];
+  cycles: ConstellationCycleSummary[];
+  stats: ConstellationStats;
+}
+
 export const PROJECT_NODE_ID = 'project';
 export const ARCHITECTURE_PAGE_SIZE = 72;
 
 export const architectureApi = {
   atlas: (root: string) =>
     invoke<AtlasSnapshot>('development_graph_atlas', { root }),
+  constellation: (root: string, options?: ConstellationOptions) =>
+    invoke<ConstellationSnapshot>('development_graph_constellation', {
+      root,
+      options: options ?? null,
+    }),
+  fileSymbols: (
+    root: string,
+    fileId: string,
+    width?: number,
+    height?: number,
+  ) =>
+    invoke<ConstellationSnapshot>('development_graph_file_symbols', {
+      root,
+      fileId,
+      width: width ?? null,
+      height: height ?? null,
+    }),
   status: (root: string) =>
     invoke<ArchitectureMeta | null>('development_graph_status', { root }),
   index: (

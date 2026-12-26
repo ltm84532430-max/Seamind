@@ -7,6 +7,11 @@ import type {
   MathSceneObject,
 } from '../scene-graph/math-scene-types';
 import type { MathStoryDeck } from '../step-through/story-deck-types';
+import { resolveSurfaceDomain } from '../scene-graph/surface-domain';
+
+function pythonDiskCoordinates(u: string, v: string, radius: number) {
+  return `${u} * np.sqrt(1 - 0.5 * (${v} / ${radius})**2), ${v} * np.sqrt(1 - 0.5 * (${u} / ${radius})**2)`;
+}
 
 function toPythonExpr(expr: string): string {
   return expr
@@ -111,18 +116,18 @@ export function generatePythonForSceneObjects(
       const rhs =
         obj.raw.replace(/^(?:z|f\s*\(\s*x\s*,\s*y\s*\))\s*=\s*/i, '').trim() ||
         'x**2 - y**2';
+      const domain = resolveSurfaceDomain(obj.domain);
       lines.push(
-        `xs = np.linspace(${obj.domain.min}, ${obj.domain.max}, ${obj.domain.samples})`,
+        `xs = np.linspace(${domain.min}, ${domain.max}, ${domain.samples + 1})`,
+        `ys = np.linspace(${domain.min2 ?? domain.min}, ${domain.max2 ?? domain.max}, ${domain.samples + 1})`,
+        `X, Y = np.meshgrid(xs, ys)`,
       );
-      lines.push(
-        `ys = np.linspace(${obj.domain.min2 ?? obj.domain.min}, ${obj.domain.max2 ?? obj.domain.max}, ${obj.domain.samples})`,
-      );
-      lines.push(`X, Y = np.meshgrid(xs, ys)`);
+      if (domain.surfaceBoundary === 'disk') {
+        lines.push(`X, Y = ${pythonDiskCoordinates('X', 'Y', domain.max)}`);
+      }
       lines.push(
         `Z = ${toPythonExpr(rhs).replace(/\bx\b/g, 'X').replace(/\by\b/g, 'Y')}`,
-      );
-      lines.push(
-        `ax.plot_surface(X, Y, Z, cmap="viridis", alpha=${obj.style.opacity})`,
+        `ax.plot_surface(X, Y, np.broadcast_to(Z, X.shape), cmap="viridis", alpha=${obj.style.opacity}, rstride=1, cstride=1, linewidth=0)`,
       );
     } else if (obj.kind === 'ode-system' && obj.odeData) {
       const ode = obj.odeData;
@@ -249,8 +254,16 @@ export function generateManimCeScript(
           obj.raw
             .replace(/^(?:z|f\s*\(\s*x\s*,\s*y\s*\))\s*=\s*/i, '')
             .trim() || '0.25*(x**2 - y**2)';
+        const domain = resolveSurfaceDomain(obj.domain);
+        const coordinates =
+          domain.surfaceBoundary === 'disk'
+            ? pythonDiskCoordinates('u', 'v', domain.max)
+            : 'u, v';
         lines.push(
-          `        surf_${idx} = Surface(lambda u, v: axes.c2p(u, v, ${toPythonExpr(rhs).replace(/\bx\b/g, 'u').replace(/\by\b/g, 'v')}), u_range=[${obj.domain.min}, ${obj.domain.max}], v_range=[${obj.domain.min2 ?? obj.domain.min}, ${obj.domain.max2 ?? obj.domain.max}], resolution=(24, 24))`,
+          `        def point_${idx}(u, v):`,
+          `            x, y = ${coordinates}`,
+          `            return axes.c2p(x, y, ${toPythonExpr(rhs)})`,
+          `        surf_${idx} = Surface(point_${idx}, u_range=[${domain.min}, ${domain.max}], v_range=[${domain.min2 ?? domain.min}, ${domain.max2 ?? domain.max}], resolution=(24, 24))`,
         );
         lines.push(`        self.play(Create(surf_${idx}), run_time=2.0)`);
       } else if (obj.kind === 'vector' && obj.vectorData) {

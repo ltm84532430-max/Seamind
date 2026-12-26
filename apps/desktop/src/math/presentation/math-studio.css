@@ -1819,6 +1819,8 @@
   left: 12px;
   bottom: 10px;
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: calc(100% - 80px);
   align-items: center;
   gap: 8px;
   padding: 3px 8px;
@@ -1827,6 +1829,22 @@
   color: var(--ms-muted);
   font-size: 10.5px;
   pointer-events: none;
+}
+
+.math-surface-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ms-ink);
+  font: 600 11px/1.3 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.math-surface-legend > span {
+  width: 84px;
+  height: 7px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #1b3b94, #0596c4, #33c7a6, #ffba41);
 }
 
 .math-scale-pill {
@@ -3453,6 +3471,13 @@
   letter-spacing: 0.04em;
 }
 
+.math-three-hud-ticks.is-surface .math-three-hud-tick {
+  padding: 2px 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ms-surface) 85%, transparent);
+  color: var(--ms-ink);
+}
+
 .math-three-hud-callout {
   position: absolute;
   left: 0;
@@ -3822,8 +3847,32 @@
 .math-obj-readout-row {
   display: flex;
   align-items: center;
+  gap: 6px;
   padding-left: 18px;
   font-size: 10.5px;
+}
+
+.math-obj-readout-row > .math-obj-mini-chip,
+.math-surface-boundary > .math-obj-mini-chip {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.math-surface-boundary {
+  align-items: center;
+  font-size: 10.5px;
+  color: var(--ms-muted);
+}
+
+.math-surface-radius {
+  grid-column: span 2;
+}
+
+.math-surface-radius > span:last-child {
+  font-family: var(--mono);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .math-obj-readout {

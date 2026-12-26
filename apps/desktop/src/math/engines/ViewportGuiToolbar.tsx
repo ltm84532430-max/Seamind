@@ -1,5 +1,7 @@
 import { frames } from '../../performance/scheduler/frame-scheduler';
 import { useEffect, useRef, useState } from 'react';
+import type { EvaluatedSceneObject } from '../scene-graph/math-scene-evaluator';
+import { surfaceClipRange } from './surface-layer';
 import type {
   MathCoordSpace,
   MathCoordinateView,
@@ -8,6 +10,7 @@ import type {
 } from '../scene-graph/math-scene-types';
 
 interface ViewportGuiToolbarProps {
+  items: readonly EvaluatedSceneObject[];
   view: MathCoordinateView;
   is3d: boolean;
   toolMode: MathViewportToolMode;
@@ -30,6 +33,7 @@ const TICK_OPTIONS: ReadonlyArray<{ id: MathTickUnit; label: string }> = [
 ];
 
 export function ViewportGuiToolbar({
+  items,
   view,
   is3d,
   toolMode,
@@ -40,6 +44,20 @@ export function ViewportGuiToolbar({
   const bendDirRef = useRef<1 | -1>(1);
   const viewRef = useRef(view);
   viewRef.current = view;
+  const clipRange = surfaceClipRange(items, view.clipPlane.axis);
+  function changeClipPlane(axis: 'x' | 'y' | 'z', enabled: boolean) {
+    const { min, max } = surfaceClipRange(items, axis);
+    const previous = view.clipPlane.value;
+    const value =
+      enabled &&
+      (axis !== view.clipPlane.axis || previous <= min || previous > max)
+        ? (min + max) / 2
+        : previous;
+    onChangeView({
+      ...view,
+      clipPlane: { ...view.clipPlane, axis, enabled, value },
+    });
+  }
 
   const isBendable =
     view.space === 'polar' ||
@@ -194,13 +212,7 @@ export function ViewportGuiToolbar({
             className={`math-vp-btn${view.clipPlane.enabled ? ' is-active' : ''}`}
             title="开启/关闭三维剖切面"
             onClick={() =>
-              onChangeView({
-                ...view,
-                clipPlane: {
-                  ...view.clipPlane,
-                  enabled: !view.clipPlane.enabled,
-                },
-              })
+              changeClipPlane(view.clipPlane.axis, !view.clipPlane.enabled)
             }
           >
             剖切
@@ -214,14 +226,9 @@ export function ViewportGuiToolbar({
           <select
             className="math-vp-select is-compact"
             value={view.clipPlane.axis}
+            aria-label="剖切轴"
             onChange={(e) =>
-              onChangeView({
-                ...view,
-                clipPlane: {
-                  ...view.clipPlane,
-                  axis: e.target.value as 'x' | 'y' | 'z',
-                },
-              })
+              changeClipPlane(e.target.value as 'x' | 'y' | 'z', true)
             }
           >
             <option value="x">X≤</option>
@@ -231,9 +238,10 @@ export function ViewportGuiToolbar({
           <input
             type="range"
             className="math-vp-bend-slider"
-            min={-4}
-            max={4}
-            step={0.05}
+            min={clipRange.min}
+            max={clipRange.max}
+            step={(clipRange.max - clipRange.min) / 200}
+            aria-label="剖切位置"
             value={view.clipPlane.value}
             onChange={(e) =>
               onChangeView({
@@ -246,7 +254,7 @@ export function ViewportGuiToolbar({
             }
           />
           <span className="math-vp-bend-label">
-            {view.clipPlane.value.toFixed(1)}
+            {Number(view.clipPlane.value.toPrecision(5))}
           </span>
         </div>
       )}

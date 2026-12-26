@@ -92,6 +92,31 @@ export interface PublishManifest {
   lastCommitHash: string | null;
 }
 
+export type PublishProjectTemplateId = 'blank' | 'ml' | 'data' | 'engineering';
+
+export interface PublishProject {
+  id: string;
+  /** Human-readable project name (supports CJK, e.g. "机器学习从0到1"). */
+  name: string;
+  description: string;
+  createdAt: number;
+  updatedAt: number;
+  folders: string[];
+  items: PublishManifestItem[];
+  siteConfig: PublishSiteConfig;
+  autoSync: PublishAutoSyncConfig;
+  syncHistory: PublishSyncHistoryEntry[];
+  lastSyncedAt: number | null;
+  lastCommitHash: string | null;
+}
+
+export interface PublishStore {
+  version: 2;
+  /** Currently opened project id, or null when viewing the All Projects hub. */
+  activeProjectId: string | null;
+  projects: PublishProject[];
+}
+
 export interface PublishExportItemPayload {
   id: string;
   sourceKind: PublishSourceKind;

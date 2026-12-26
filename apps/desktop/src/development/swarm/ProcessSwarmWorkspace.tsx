@@ -32,12 +32,38 @@ import {
   type SwarmVisualMode,
 } from './process-swarm-model';
 import type { DevelopmentSwarmContext } from '../development-context';
+import {
+  formatGpuVramCell,
+  isActiveGpuProcess,
+} from '../../terminal/ide/ide-gpu-model';
+import type {
+  IdeGpuProcessItem,
+  IdeGpuSnapshot,
+} from '../../terminal/ide/ide-types';
+import { PixelMatrixSlider } from '../../components/PixelMatrixSlider';
 import { SwarmAiExplainPanel } from './SwarmAiExplainPanel';
 import './process-swarm.css';
 
 export interface ProcessSwarmWorkspaceProps {
   active: boolean;
   projectRoot?: string;
+  /** Compact embedded mode when mounted inside IDE Hardware & Process Observatory */
+  embedded?: boolean;
+  /** Live NVML GPU telemetry snapshot for canvas GPU halos, GPU scope & inspector */
+  gpuSnapshot?: IdeGpuSnapshot | null;
+  /** External request to center & select a specific PID (e.g. clicked from GPU table) */
+  focusPidRequest?: {
+    pid: number;
+    nonce: number;
+    openDrawer?: boolean;
+  } | null;
+  /** External hover highlight (e.g. hovering a row in the GPU process table) */
+  externalHoverPid?: number | null;
+  /** External scope sync (e.g. clicking GPU VRAM KPI jumps to 'gpu' scope) */
+  scopeRequest?: { scope: SwarmScopeMode; nonce: number } | null;
+  onSelectedPidChange?: (pid: number | null) => void;
+  onHoveredPidChange?: (pid: number | null) => void;
+  onProcessKilled?: (pid: number) => void;
   onTraceRemoteHost?: (host: string) => void;
   onContextChange?: (summary: DevelopmentSwarmContext) => void;
 }
@@ -67,12 +93,20 @@ interface CachedThemeColors {
 export function ProcessSwarmWorkspace({
   active,
   projectRoot,
+  embedded = false,
+  gpuSnapshot = null,
+  focusPidRequest = null,
+  externalHoverPid = null,
+  scopeRequest = null,
+  onSelectedPidChange,
+  onHoveredPidChange,
+  onProcessKilled,
   onTraceRemoteHost,
   onContextChange,
 }: ProcessSwarmWorkspaceProps) {
   const [scope, setScope] = useState<SwarmScopeMode>('all');
   const [visualMode, setVisualMode] = useState<SwarmVisualMode>('tree');
-  const [clusterPct, setClusterPct] = useState(60);
+  const [clusterPct, setClusterPct] = useState(0);
   const [refreshMs, setRefreshMs] = useState(3000);
   const [query, setQuery] = useState('');
   const [paused, setPaused] = useState(false);
@@ -141,15 +175,42 @@ export function ProcessSwarmWorkspace({
   const scheduleTickRef = useRef<() => void>(() => {});
 
   const hoveredPidRef = useRef<number | null>(null);
+  const externalHoverPidRef = useRef<number | null>(null);
+  externalHoverPidRef.current = externalHoverPid;
   const hoveredFamilyRef = useRef<string | null>(null);
   const selectedPidRef = useRef<number | null>(null);
   selectedPidRef.current = selectedPid;
+  const pendingFocusPidRef = useRef<{
+    pid: number;
+    openDrawer: boolean;
+  } | null>(null);
+  const lastFocusNonceRef = useRef<number | null>(null);
+  const lastScopeNonceRef = useRef<number | null>(null);
+
+  const gpuByPid = useMemo(() => {
+    const map = new Map<number, IdeGpuProcessItem>();
+    for (const p of gpuSnapshot?.processes ?? []) {
+      const existing = map.get(p.pid);
+      if (
+        !existing ||
+        (p.gpuSmPercent ?? -1) > (existing.gpuSmPercent ?? -1) ||
+        (p.gpuMemoryBytes ?? -1) > (existing.gpuMemoryBytes ?? -1)
+      ) {
+        map.set(p.pid, p);
+      }
+    }
+    return map;
+  }, [gpuSnapshot]);
+
+  const gpuPids = useMemo(() => new Set<number>(gpuByPid.keys()), [gpuByPid]);
+  const gpuByPidRef = useRef<Map<number, IdeGpuProcessItem>>(gpuByPid);
+  gpuByPidRef.current = gpuByPid;
   const drawerOpenRef = useRef(drawerOpen);
   drawerOpenRef.current = drawerOpen;
   const focusedFamilyRef = useRef<string | null>(null);
   focusedFamilyRef.current = focusedFamilyKey;
 
-  const clusterRef = useRef(0.6);
+  const clusterRef = useRef(0);
   clusterRef.current = clusterPct / 100;
   const visualModeRef = useRef<SwarmVisualMode>(visualMode);
   visualModeRef.current = visualMode;
@@ -287,8 +348,9 @@ export function ProcessSwarmWorkspace({
       query,
       includeSystemNoise: includeNoise,
       maxNodes: 260,
+      gpuPids,
     });
-  }, [includeNoise, query, scope, snapshot]);
+  }, [gpuPids, includeNoise, query, scope, snapshot]);
 
   const channelsRef = useRef(scoped.channels);
   channelsRef.current = scoped.channels;
@@ -332,8 +394,18 @@ export function ProcessSwarmWorkspace({
     selectedPid,
     focusedFamilyKey,
     controlsHidden,
+    externalHoverPid,
+    gpuByPid,
     requestPaint,
   ]);
+
+  useEffect(() => {
+    onSelectedPidChange?.(selectedPid);
+  }, [onSelectedPidChange, selectedPid]);
+
+  useEffect(() => {
+    onHoveredPidChange?.(hoveredPid);
+  }, [hoveredPid, onHoveredPidChange]);
 
   // Keep tooltip position synced immediately when hoveredPid mounts
   useEffect(() => {
@@ -370,9 +442,9 @@ export function ProcessSwarmWorkspace({
   }, [requestPaint]);
 
   const focusNodeByPid = useCallback(
-    (pid: number) => {
+    (pid: number, openDrawer = true) => {
       setSelectedPid(pid);
-      setDrawerOpen(true);
+      if (openDrawer) setDrawerOpen(true);
       setConfirmKillPid(null);
       const node = simNodesRef.current.get(pid);
       if (!node || !Number.isFinite(node.x) || !Number.isFinite(node.y)) return;
@@ -380,10 +452,10 @@ export function ProcessSwarmWorkspace({
       const baseScale = Number.isFinite(cameraRef.current.scale)
         ? cameraRef.current.scale
         : 1;
-      const scale = Math.max(1.1, baseScale);
+      const scale = Math.max(1.15, baseScale);
       cameraRef.current = {
         scale,
-        tx: w * 0.44 - node.x * scale,
+        tx: w * (openDrawer ? 0.42 : 0.5) - node.x * scale,
         ty: h * 0.52 - node.y * scale,
       };
       setZoomPct(Math.round(scale * 100));
@@ -391,6 +463,49 @@ export function ProcessSwarmWorkspace({
     },
     [requestPaint],
   );
+
+  // Sync external scope switch requests (e.g. clicking GPU VRAM KPI in top strip)
+  useEffect(() => {
+    if (!scopeRequest || scopeRequest.nonce === lastScopeNonceRef.current) {
+      return;
+    }
+    lastScopeNonceRef.current = scopeRequest.nonce;
+    setScope(scopeRequest.scope);
+    setFocusedFamilyKey(null);
+    resetCamera();
+  }, [resetCamera, scopeRequest]);
+
+  // Sync external PID focus requests (e.g. clicking a row in the linked GPU process table)
+  useEffect(() => {
+    if (
+      !focusPidRequest ||
+      focusPidRequest.nonce === lastFocusNonceRef.current
+    ) {
+      return;
+    }
+    lastFocusNonceRef.current = focusPidRequest.nonce;
+    const { pid, openDrawer = true } = focusPidRequest;
+    const existing = simNodesRef.current.get(pid);
+    if (existing) {
+      pendingFocusPidRef.current = null;
+      focusNodeByPid(pid, openDrawer);
+    } else {
+      pendingFocusPidRef.current = { pid, openDrawer };
+      if (scope !== 'all') setScope('all');
+      if (query) setQuery('');
+      setSelectedPid(pid);
+      if (openDrawer) setDrawerOpen(true);
+    }
+  }, [focusNodeByPid, focusPidRequest, query, scope]);
+
+  useEffect(() => {
+    const pending = pendingFocusPidRef.current;
+    if (!pending) return;
+    if (simNodesRef.current.has(pending.pid)) {
+      pendingFocusPidRef.current = null;
+      focusNodeByPid(pending.pid, pending.openDrawer);
+    }
+  }, [focusNodeByPid, scoped.processes]);
 
   // Main On-Demand Sleep-on-Rest Canvas 2D Engine (0% CPU when settled, 60fps during interaction!)
   useEffect(() => {
@@ -467,7 +582,10 @@ export function ProcessSwarmWorkspace({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      const focusPid = selectedPidRef.current ?? hoveredPidRef.current;
+      const focusPid =
+        selectedPidRef.current ??
+        hoveredPidRef.current ??
+        externalHoverPidRef.current;
       const focusFam = focusedFamilyRef.current ?? hoveredFamilyRef.current;
       const relatedPids = new Set<number>();
 
@@ -740,8 +858,39 @@ export function ProcessSwarmWorkspace({
       for (let i = 0; i < drawOrder.length; i += 1) {
         const node = drawOrder[i];
         const isSelected = selectedPidRef.current === node.pid;
-        const isHovered = hoveredPidRef.current === node.pid;
+        const isHovered =
+          hoveredPidRef.current === node.pid ||
+          externalHoverPidRef.current === node.pid;
         const dimmed = hasFocus && !relatedPids.has(node.pid);
+        const gpuProc = gpuByPidRef.current.get(node.pid);
+
+        if (gpuProc) {
+          const isGpuHot = isActiveGpuProcess(gpuProc);
+          const gpuR = node.radius + 6.2;
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, gpuR, 0, Math.PI * 2);
+          ctx.strokeStyle = isGpuHot ? '#f59e0b' : '#10b981';
+          ctx.globalAlpha = dimmed
+            ? 0.14
+            : isSelected || isHovered
+              ? 0.96
+              : isGpuHot
+                ? 0.85
+                : 0.52;
+          ctx.lineWidth = (isGpuHot ? 1.85 : 1.25) / cam.scale;
+          ctx.setLineDash([4.2 / cam.scale, 2.6 / cam.scale]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        if (externalHoverPidRef.current === node.pid) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, node.radius + 10.5, 0, Math.PI * 2);
+          ctx.strokeStyle = accent;
+          ctx.globalAlpha = 0.72;
+          ctx.lineWidth = 1.6 / cam.scale;
+          ctx.stroke();
+        }
 
         if (node.cpuSweep > 0.004 || isSelected || node.data.isForeground) {
           const ringR = node.radius + 3.2;
@@ -795,7 +944,7 @@ export function ProcessSwarmWorkspace({
           placedLabelsRef.current = placeSwarmLabels(drawOrder, {
             scale: cam.scale,
             selectedPid: selectedPidRef.current,
-            hoveredPid: hoveredPidRef.current,
+            hoveredPid: hoveredPidRef.current ?? externalHoverPidRef.current,
             maxExternalLabels: 44,
           });
           labelsDirtyRef.current = false;
@@ -1119,8 +1268,12 @@ export function ProcessSwarmWorkspace({
 
   const selectedProc =
     selectedPid !== null ? (processByPid.get(selectedPid) ?? null) : null;
+  const selectedGpuProc =
+    selectedPid !== null ? (gpuByPid.get(selectedPid) ?? null) : null;
   const hoveredProc =
     hoveredPid !== null ? (processByPid.get(hoveredPid) ?? null) : null;
+  const hoveredGpuProc =
+    hoveredPid !== null ? (gpuByPid.get(hoveredPid) ?? null) : null;
 
   const selectedRemotes = useMemo(
     () =>
@@ -1207,6 +1360,7 @@ export function ProcessSwarmWorkspace({
       const msg = await processSwarmApi.killProcess(pid);
       flashNotice(msg);
       if (selectedPid === pid) setSelectedPid(null);
+      onProcessKilled?.(pid);
       window.setTimeout(() => void fetchSnapshot(), 250);
     } catch (err) {
       flashNotice(err instanceof Error ? err.message : `终止 PID ${pid} 失败`);
@@ -1215,17 +1369,39 @@ export function ProcessSwarmWorkspace({
     }
   };
 
+  const scopeOptions: Array<{ id: SwarmScopeMode; label: string }> =
+    useMemo(() => {
+      const base: Array<{ id: SwarmScopeMode; label: string }> = [
+        { id: 'all', label: '全系统' },
+      ];
+      if (gpuPids.size > 0) {
+        base.push({ id: 'gpu', label: `GPU 占卡 (${gpuPids.size})` });
+      }
+      base.push(
+        { id: 'project', label: '当前工程' },
+        { id: 'seamind', label: 'Seamind' },
+      );
+      return base;
+    }, [gpuPids.size]);
+
   return (
-    <section className="pswarm-root" aria-label="实时进程与本地通信星图">
+    <section
+      className={`pswarm-root${embedded ? ' is-embedded' : ''}`}
+      aria-label="实时进程与本地通信星图"
+    >
       {!controlsHidden && (
         <>
           <header className="pswarm-toprow">
-            <div className="pswarm-brand">
-              <strong>进程星图</strong>
-              <span className={`pswarm-live-dot${paused ? ' is-paused' : ''}`}>
-                ● {paused ? '已暂停' : '实时'}
-              </span>
-            </div>
+            {!embedded && (
+              <div className="pswarm-brand">
+                <strong>进程星图</strong>
+                <span
+                  className={`pswarm-live-dot${paused ? ' is-paused' : ''}`}
+                >
+                  ● {paused ? '已暂停' : '实时'}
+                </span>
+              </div>
+            )}
 
             <div className="pswarm-center-controls">
               <div
@@ -1233,13 +1409,7 @@ export function ProcessSwarmWorkspace({
                 role="group"
                 aria-label="监控范围"
               >
-                {(
-                  [
-                    { id: 'all', label: '全系统' },
-                    { id: 'project', label: '当前工程' },
-                    { id: 'seamind', label: 'Seamind' },
-                  ] as const
-                ).map((item) => (
+                {scopeOptions.map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -1378,20 +1548,26 @@ export function ProcessSwarmWorkspace({
               </div>
             </div>
 
-            <label
+            <div
               className="pswarm-slider-wrap"
-              title="调节聚类力度：拉近进程家族与本地通信对端"
+              title="调节聚类力度（拖拽或滚轮微调）：拉近进程家族与本地通信对端"
             >
               <span>聚类</span>
-              <input
-                type="range"
+              <PixelMatrixSlider
+                value={clusterPct}
                 min={0}
                 max={100}
-                value={clusterPct}
-                onChange={(e) => setClusterPct(Number(e.target.value))}
+                step={1}
+                wheelStep={5}
+                width={156}
+                height={24}
+                active={active && !controlsHidden}
+                tipPlacement="bottom"
+                ariaLabel="调节进程星图聚类力度"
+                onChange={setClusterPct}
               />
               <em>{clusterPct}%</em>
-            </label>
+            </div>
           </div>
         </>
       )}
@@ -1444,6 +1620,20 @@ export function ProcessSwarmWorkspace({
               <span>读 {formatBps(hoveredProc.ioReadBps)}</span>
               <span>写 {formatBps(hoveredProc.ioWriteBps)}</span>
             </div>
+            {hoveredGpuProc && (
+              <div className="pswarm-tip-gpu">
+                <span>
+                  GPU {hoveredGpuProc.gpuIndex} · {hoveredGpuProc.contextType}
+                </span>
+                <span>
+                  显存 {formatGpuVramCell(hoveredGpuProc.gpuMemoryBytes)}
+                  {hoveredGpuProc.gpuSmPercent !== null &&
+                  hoveredGpuProc.gpuSmPercent > 0
+                    ? ` · SM ${hoveredGpuProc.gpuSmPercent}%`
+                    : ''}
+                </span>
+              </div>
+            )}
             {(hoveredProc.listenPorts.length > 0 ||
               hoveredProc.localPeerCount > 0 ||
               hoveredProc.remoteCount > 0) && (
@@ -1526,6 +1716,12 @@ export function ProcessSwarmWorkspace({
                 </div>
 
                 <div className="pswarm-tags">
+                  {selectedGpuProc && (
+                    <span className="pswarm-tag is-gpu">
+                      GPU #{selectedGpuProc.gpuIndex} ·{' '}
+                      {selectedGpuProc.contextType}
+                    </span>
+                  )}
                   {selectedProc.isForeground && (
                     <span className="pswarm-tag is-accent">当前输入焦点</span>
                   )}
@@ -1536,6 +1732,26 @@ export function ProcessSwarmWorkspace({
                     <span className="pswarm-tag is-ok">工程相关</span>
                   )}
                 </div>
+
+                {selectedGpuProc && (
+                  <div className="pswarm-gpu-strip">
+                    <div className="pswarm-metric">
+                      <span>独立显存</span>
+                      <strong>
+                        {formatGpuVramCell(selectedGpuProc.gpuMemoryBytes)}
+                      </strong>
+                    </div>
+                    <div className="pswarm-metric">
+                      <span>GPU SM</span>
+                      <strong>
+                        {selectedGpuProc.gpuSmPercent !== null &&
+                        selectedGpuProc.gpuSmPercent > 0
+                          ? `${selectedGpuProc.gpuSmPercent}%`
+                          : '空闲'}
+                      </strong>
+                    </div>
+                  </div>
+                )}
 
                 <div className="pswarm-ai-trigger-bar">
                   <button
@@ -1559,6 +1775,8 @@ export function ProcessSwarmWorkspace({
                     mode="process"
                     snapshot={snapshot}
                     selectedProc={selectedProc}
+                    gpuSnapshot={gpuSnapshot}
+                    gpuProcess={selectedGpuProc}
                     projectRoot={projectRoot}
                     scope={scope}
                     visualMode={visualMode}
@@ -1806,6 +2024,8 @@ export function ProcessSwarmWorkspace({
                     mode="overview"
                     snapshot={snapshot}
                     selectedProc={null}
+                    gpuSnapshot={gpuSnapshot}
+                    gpuProcess={null}
                     projectRoot={projectRoot}
                     scope={scope}
                     visualMode={visualMode}
@@ -1900,6 +2120,12 @@ export function ProcessSwarmWorkspace({
             <i className="pswarm-legend-ring" />
             外环 · CPU
           </span>
+          {gpuPids.size > 0 && (
+            <span className="pswarm-legend-item">
+              <i className="pswarm-legend-gpu" />
+              虚环 · GPU 占卡 ({gpuPids.size})
+            </span>
+          )}
         </div>
 
         <div className="pswarm-footer-center">

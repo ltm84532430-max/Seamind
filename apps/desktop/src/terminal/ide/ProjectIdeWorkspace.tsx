@@ -9,17 +9,20 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
-import type { Theme } from '../../app/app-storage';
+import type { ProviderSettings, Theme } from '../../app/app-storage';
 import type { LibrarySnapshot } from '../../library/library';
+import { useWorkspaceStore } from '../../stores/use-workspace-store';
+import { SEAMIND_OPEN_NETTRACE_HOST_EVENT } from '../../development/development-context';
 import { publishApi } from '../../publish/publish-api';
 import {
   buildPublishExportPayloads,
-  countPendingPublishItems,
+  countAllPendingPublishItems,
   formatPublishCommitMessage,
-  loadPublishManifest,
+  loadPublishStore,
   PUBLISH_MANIFEST_CHANGED_EVENT,
-  savePublishManifest,
+  savePublishStore,
 } from '../../publish/publish-model';
 import {
   TerminalSessionView,
@@ -38,12 +41,15 @@ import {
   ML_TENSOR_PROBE_PYTHON,
   parseTensorProbeStdout,
   projectFolderName,
+  removeRecentIdeProject,
+  replaceRecentIdeProjects,
   resolveActiveSymbolChain,
   saveRecentIdeProject,
 } from './ide-model';
 import { IdeCodeEditor, type IdeJumpRequest } from './IdeCodeEditor';
 import { IdeExplorerTree, type IdeExplorerFilter } from './IdeExplorerTree';
 import {
+  IdeArchitectureNavIcon,
   IdeBackChevronGlyph,
   IdeCloseGlyph,
   IdeCollapseSidebarGlyph,
@@ -55,6 +61,7 @@ import {
   IdeGitNavIcon,
   IdeGpuNavIcon,
   IdeImportFolderGlyph,
+  IdeLogicGraphNavIcon,
   IdePlusGlyph,
   IdePublishNavIcon,
   IdeRefreshIcon,
@@ -62,9 +69,33 @@ import {
   IdeSettingsGearGlyph,
   IdeSymbolGlyph,
   IdeTerminalNavIcon,
+  IdeTestNavIcon,
   IdeTreeCollapseGlyph,
   IdeTreeSearchGlyph,
 } from './IdeFileIcons';
+import {
+  appendIdeCodeRunRecord,
+  formatTestDuration,
+  IDE_TEST_RECORDS_CHANGED_EVENT,
+  isTestableIdeLanguage,
+  loadIdeTestRecords,
+  SEAMIND_OPEN_IDE_TESTING_EVENT,
+} from './ide-testing-model';
+import type { IdeTestingRecord } from './ide-testing-types';
+import {
+  CodeLogicDockPanel,
+  openLogicGraphDock,
+  reportCodeCursorPosition,
+  subscribeLocateCodeAnchor,
+  syncLogicGraphLiveCells,
+  useLogicGraphDockState,
+} from '../logic-graph';
+import {
+  buildIdeLogicGraphCells,
+  IDE_LOGIC_CELL_ID,
+  isIdeLogicOwnerId,
+  makeIdeLogicOwnerId,
+} from './ide-logic-graph-bridge';
 import { IdeInteractivePanel } from './IdeInteractivePanel';
 import { IdeGpuSidebar, type HostHistorySample } from './IdeGpuSidebar';
 import { IdeGitHubView } from './IdeGitHubView';
@@ -113,6 +144,16 @@ const PublishWorkspace = lazy(() =>
     default: m.PublishWorkspace,
   })),
 );
+const IdeTestingWorkspace = lazy(() =>
+  import('./IdeTestingWorkspace').then((m) => ({
+    default: m.IdeTestingWorkspace,
+  })),
+);
+const IdeArchitectureWorkspace = lazy(() =>
+  import('./IdeArchitectureWorkspace').then((m) => ({
+    default: m.IdeArchitectureWorkspace,
+  })),
+);
 
 function defaultPublishPreviewRenderer(markdown: string): {
   html: string;
@@ -130,6 +171,7 @@ export interface ProjectIdeWorkspaceProps {
   theme: Theme;
   initialRoot?: string;
   librarySnapshot?: LibrarySnapshot | null;
+  provider?: ProviderSettings;
   renderDocumentPreview?: (markdown: string) => {
     html: string;
     source: string;
@@ -141,6 +183,7 @@ export function ProjectIdeWorkspace({
   theme,
   initialRoot,
   librarySnapshot,
+  provider,
   renderDocumentPreview,
 }: ProjectIdeWorkspaceProps) {
   const [recentProjects, setRecentProjects] = useState<string[]>(() =>
@@ -151,6 +194,7 @@ export function ProjectIdeWorkspace({
     if (saved.length > 0) return saved[0];
     return initialRoot?.trim() || '';
   });
+  const [projectRootMissing, setProjectRootMissing] = useState(false);
 
   // Activity bar & resizable side panel
   const [activityPanel, setActivityPanel] =
@@ -235,7 +279,7 @@ export function ProjectIdeWorkspace({
   const [gitUndoInfo, setGitUndoInfo] = useState<IdeGitUndoInfo | null>(null);
   const [gitBusyAction, setGitBusyAction] = useState<string | null>(null);
 
-  // Center-stage mode: code editor vs standalone Gitilla Commit Graph / Diff / Conflict / Full-Stage GPU / GitHub / Publish
+  // Center-stage mode: code editor vs standalone Gitilla Commit Graph / Diff / Conflict / Full-Stage GPU / GitHub / Publish / Testing
   const [centerMode, setCenterMode] = useState<
     | 'editor'
     | 'git-graph'
@@ -244,15 +288,20 @@ export function ProjectIdeWorkspace({
     | 'gpu'
     | 'github'
     | 'publish'
+    | 'testing'
+    | 'architecture'
   >('editor');
+  const [latestTestRecord, setLatestTestRecord] =
+    useState<IdeTestingRecord | null>(() => loadIdeTestRecords()[0] ?? null);
+  const [timedRunBusy, setTimedRunBusy] = useState(false);
   const [pendingPublishCount, setPendingPublishCount] = useState(() =>
-    countPendingPublishItems(loadPublishManifest()),
+    countAllPendingPublishItems(loadPublishStore()),
   );
   const [publishManifestVersion, setPublishManifestVersion] = useState(0);
   const autoSyncRunningRef = useRef(false);
-  const autoSyncDirtySinceRef = useRef<number | null>(null);
-  const autoSyncLastSigRef = useRef<string>('');
-  const autoSyncSecretNotifiedRef = useRef<string>('');
+  const autoSyncDirtySinceRef = useRef<Map<string, number>>(new Map());
+  const autoSyncLastSigRef = useRef<Map<string, string>>(new Map());
+  const autoSyncSecretNotifiedRef = useRef<Map<string, string>>(new Map());
   const [gitDiffTarget, setGitDiffTarget] = useState<{
     relativePath: string;
     staged: boolean;
@@ -329,6 +378,11 @@ export function ProjectIdeWorkspace({
 
   // Right-side Interactive Execution & ML Tensor Microscope
   const [interactiveOpen, setInteractiveOpen] = useState(false);
+  // Shared Jupyter Logic Graph & Step-Through right-side dock
+  const logicDock = useLogicGraphDockState();
+  const [logicGraphOpen, setLogicGraphOpen] = useState(false);
+  const [logicGraphWidth, setLogicGraphWidth] = useState(420);
+  const logicDragRef = useRef<{ startX: number; startW: number } | null>(null);
   const [pythonEnvs, setPythonEnvs] = useState<PythonEnvInfo[]>([]);
   const [selectedPythonPath, setSelectedPythonPath] = useState('');
   const [kernelState, setKernelState] = useState<
@@ -447,9 +501,20 @@ export function ProjectIdeWorkspace({
       if (!root || !isTauri()) return;
       try {
         const entries = await ideApi.listDir(root, relativeDir || undefined);
+        if (!relativeDir) setProjectRootMissing(false);
         setDirEntries((prev) => ({ ...prev, [relativeDir]: entries }));
       } catch (err) {
-        flashNotice(err instanceof Error ? err.message : '读取项目目录失败');
+        if (!relativeDir) {
+          setProjectRootMissing(true);
+          setDirEntries({});
+          setIndexedFiles([]);
+          setRecentProjects(removeRecentIdeProject(root));
+        }
+        flashNotice(
+          err instanceof Error
+            ? err.message
+            : '项目目录不存在或已被外部重命名，请重新选择目录',
+        );
       }
     },
     [flashNotice],
@@ -734,8 +799,10 @@ export function ProjectIdeWorkspace({
     const clean = nextRoot.trim();
     if (!clean) return;
     setProjectRoot(clean);
+    setProjectRootMissing(false);
     setRecentProjects(saveRecentIdeProject(clean));
     setDirEntries({});
+    setIndexedFiles([]);
     setExpandedDirs({});
     setWorkspaceSymbols([]);
     setBuffers({});
@@ -1120,6 +1187,251 @@ export function ProjectIdeWorkspace({
     ],
   );
 
+  // Keep refs of live explorer & buffer maps so external fs sync runs without recreating timers
+  const expandedDirsRef = useRef(expandedDirs);
+  expandedDirsRef.current = expandedDirs;
+  const dirEntriesRef = useRef(dirEntries);
+  dirEntriesRef.current = dirEntries;
+  const buffersRef = useRef(buffers);
+  buffersRef.current = buffers;
+  const openOrderRef = useRef(openOrder);
+  openOrderRef.current = openOrder;
+  const fsSyncRunningRef = useRef(false);
+
+  // Prune vanished / renamed folders from recent projects (works immediately + upgrades via Rust IPC)
+  const pruneStaleRecentProjects = useCallback(async () => {
+    if (!isTauri()) return;
+    const stored = loadRecentIdeProjects();
+    if (stored.length === 0) return;
+    let alive: string[] | null = null;
+    try {
+      alive = await ideApi.pruneExistingDirs(stored);
+    } catch {
+      const checks = await Promise.allSettled(
+        stored.map((dir) => ideApi.listDir(dir)),
+      );
+      alive = stored.filter((_, idx) => checks[idx]?.status === 'fulfilled');
+    }
+    if (!alive) return;
+    const same =
+      alive.length === stored.length &&
+      alive.every((p, idx) => p.toLowerCase() === stored[idx]?.toLowerCase());
+    if (!same) {
+      setRecentProjects(replaceRecentIdeProjects(alive));
+    }
+  }, []);
+
+  // Reconcile Explorer tree, expanded subfolders, file index & open tabs with real disk state
+  const syncWorkspaceFromDisk = useCallback(
+    async (root: string, opts?: { force?: boolean; silent?: boolean }) => {
+      if (!root || !isTauri() || fsSyncRunningRef.current) return;
+      fsSyncRunningRef.current = true;
+      try {
+        let rootEntries: IdeDirEntry[];
+        try {
+          rootEntries = await ideApi.listDir(root);
+        } catch {
+          setProjectRootMissing(true);
+          setDirEntries({});
+          setIndexedFiles([]);
+          setRecentProjects(removeRecentIdeProject(root));
+          if (!opts?.silent) {
+            flashNotice(
+              `目录「${projectFolderName(root)}」已在外部重命名或移动，请重新选择目录`,
+            );
+          }
+          return;
+        }
+
+        setProjectRootMissing(false);
+        const expandedKeys = Object.entries(expandedDirsRef.current)
+          .filter(([, isOpen]) => Boolean(isOpen))
+          .map(([k]) => k)
+          .filter((k) => k.length > 0);
+
+        const nextMap: Record<string, IdeDirEntry[]> = { '': rootEntries };
+        const vanishedExpanded = new Set<string>();
+
+        if (expandedKeys.length > 0) {
+          const subResults = await Promise.allSettled(
+            expandedKeys.map((rel) => ideApi.listDir(root, rel)),
+          );
+          expandedKeys.forEach((rel, idx) => {
+            const r = subResults[idx];
+            if (r && r.status === 'fulfilled') {
+              nextMap[rel] = r.value;
+            } else {
+              vanishedExpanded.add(rel);
+            }
+          });
+        }
+
+        const sigOf = (list?: IdeDirEntry[]) =>
+          (list ?? [])
+            .map((e) => `${e.relativePath}|${e.isDir ? 1 : 0}|${e.size}`)
+            .join('\n');
+
+        const prevMap = dirEntriesRef.current;
+        const nextKeys = Object.keys(nextMap);
+        let treeChanged =
+          Boolean(opts?.force) ||
+          vanishedExpanded.size > 0 ||
+          sigOf(prevMap['']) !== sigOf(nextMap['']);
+
+        if (!treeChanged) {
+          for (const k of nextKeys) {
+            if (sigOf(prevMap[k]) !== sigOf(nextMap[k])) {
+              treeChanged = true;
+              break;
+            }
+          }
+        }
+
+        if (vanishedExpanded.size > 0) {
+          setExpandedDirs((prev) => {
+            const next = { ...prev };
+            for (const k of vanishedExpanded) delete next[k];
+            return next;
+          });
+        }
+
+        if (treeChanged) {
+          setDirEntries((prev) => {
+            const merged: Record<string, IdeDirEntry[]> = {
+              ...prev,
+              ...nextMap,
+            };
+            for (const k of vanishedExpanded) delete merged[k];
+            return merged;
+          });
+          void refreshProjectIndex(root);
+          void refreshGitStatusLight(root);
+        }
+
+        // Reconcile open tabs: close vanished clean ghost tabs & reload externally edited clean tabs
+        const openPaths = openOrderRef.current;
+        if (openPaths.length > 0 && (treeChanged || opts?.force)) {
+          const checks = await Promise.allSettled(
+            openPaths.map((rel) => ideApi.readFile(root, rel)),
+          );
+          const vanishedClean: string[] = [];
+          const reloaded: Array<{
+            rel: string;
+            content: string;
+            size: number;
+          }> = [];
+          checks.forEach((res, idx) => {
+            const rel = openPaths[idx];
+            const buf = buffersRef.current[rel];
+            if (!buf) return;
+            const isClean = buf.content === buf.savedContent;
+            if (res.status === 'rejected') {
+              if (isClean) {
+                vanishedClean.push(rel);
+              }
+            } else if (
+              isClean &&
+              !buf.isBinary &&
+              res.value.content !== buf.savedContent
+            ) {
+              reloaded.push({
+                rel,
+                content: res.value.content,
+                size: res.value.size,
+              });
+            }
+          });
+
+          if (reloaded.length > 0) {
+            setBuffers((prev) => {
+              const next = { ...prev };
+              for (const item of reloaded) {
+                const cur = next[item.rel];
+                if (!cur || cur.content !== cur.savedContent) continue;
+                next[item.rel] = {
+                  ...cur,
+                  content: item.content,
+                  savedContent: item.content,
+                  size: item.size,
+                };
+              }
+              return next;
+            });
+          }
+
+          for (const rel of vanishedClean) {
+            handleCloseTab(rel);
+          }
+        }
+      } finally {
+        fsSyncRunningRef.current = false;
+      }
+    },
+    [flashNotice, handleCloseTab, refreshGitStatusLight, refreshProjectIndex],
+  );
+
+  // Prune dead/renamed recent project folders on mount & when Editor becomes active
+  useEffect(() => {
+    if (!active || !isTauri()) return;
+    void pruneStaleRecentProjects();
+  }, [active, pruneStaleRecentProjects]);
+
+  // Real-time Desktop / External FS sync: Rust notify push + window focus + lightweight active check
+  useEffect(() => {
+    if (!active || !projectRoot || !isTauri()) return;
+    let disposed = false;
+    let unlistenFs: (() => void) | null = null;
+
+    // 1) Native OS-level notify watcher (active once Rust binary includes ide_watch_workspace)
+    void ideApi.watchWorkspace(projectRoot).catch(() => {});
+    void listen<{ root: string; exists: boolean }>(
+      'ide-workspace-fs-changed',
+      (ev) => {
+        if (disposed) return;
+        if (
+          ev.payload.root.toLowerCase() === projectRoot.trim().toLowerCase()
+        ) {
+          void syncWorkspaceFromDisk(projectRoot, {
+            force: true,
+            silent: true,
+          });
+          if (!ev.payload.exists) {
+            void pruneStaleRecentProjects();
+          }
+        }
+      },
+    )
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenFs = fn;
+      })
+      .catch(() => {});
+
+    // 2) Instant reconciliation when returning from Windows Desktop / Explorer
+    const onFocusOrVisible = () => {
+      if (document.hidden) return;
+      void syncWorkspaceFromDisk(projectRoot, { silent: true });
+      void pruneStaleRecentProjects();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    // 3) Lightweight 2.5s disk check while visible (handles side-by-side Explorer renames immediately via HMR)
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      void syncWorkspaceFromDisk(projectRoot, { silent: true });
+    }, 2500);
+
+    return () => {
+      disposed = true;
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.clearInterval(timer);
+      unlistenFs?.();
+      void ideApi.unwatchWorkspace().catch(() => {});
+    };
+  }, [active, projectRoot, pruneStaleRecentProjects, syncWorkspaceFromDisk]);
+
   // Ripgrep-grade workspace search (Rust)
   const runSearch = useCallback(async () => {
     if (!projectRoot || !isTauri()) return;
@@ -1165,6 +1477,189 @@ export function ProjectIdeWorkspace({
       })
     : { line: 1, col: 1 };
   const activeIsBinary = activeBuffer?.isBinary ?? false;
+  const ideLogicOwnerId =
+    activeBuffer && !activeIsBinary
+      ? makeIdeLogicOwnerId(projectRoot, activeBuffer.relativePath)
+      : '';
+  const ideLogicDockActive =
+    logicGraphOpen &&
+    centerMode === 'editor' &&
+    logicDock.open &&
+    isIdeLogicOwnerId(logicDock.ownerId);
+
+  const openIdeLogicGraph = useCallback(
+    (panelMode: 'logic-graph' | 'step-through' = 'logic-graph') => {
+      if (!activeBuffer || activeBuffer.isBinary) {
+        flashNotice('请先打开一个代码文件以查看逻辑图');
+        return;
+      }
+      const ownerId = makeIdeLogicOwnerId(
+        projectRoot,
+        activeBuffer.relativePath,
+      );
+      const cells = buildIdeLogicGraphCells(activeBuffer, {
+        kernelState,
+        runs: interactiveRuns,
+        inspectedVars,
+      });
+      setCenterMode('editor');
+      setInteractiveOpen(false);
+      setLogicGraphOpen(true);
+      openLogicGraphDock({
+        ownerKind: 'file',
+        ownerId,
+        tabId: ownerId,
+        title: activeBuffer.name,
+        cells,
+        scope: 'file',
+        panelMode,
+      });
+    },
+    [
+      activeBuffer,
+      flashNotice,
+      inspectedVars,
+      interactiveRuns,
+      kernelState,
+      projectRoot,
+    ],
+  );
+
+  const toggleIdeLogicGraph = useCallback(() => {
+    if (logicGraphOpen && centerMode === 'editor') {
+      setLogicGraphOpen(false);
+      return;
+    }
+    openIdeLogicGraph('logic-graph');
+  }, [centerMode, logicGraphOpen, openIdeLogicGraph]);
+
+  // Keep Logic Graph open state synchronized when user clicks the panel's close button
+  useEffect(() => {
+    if (
+      logicGraphOpen &&
+      !logicDock.open &&
+      isIdeLogicOwnerId(logicDock.ownerId)
+    ) {
+      setLogicGraphOpen(false);
+    }
+  }, [logicDock.open, logicDock.ownerId, logicGraphOpen]);
+
+  // Follow active file switches while the IDE Logic Graph dock is open
+  useEffect(() => {
+    if (!active || !logicGraphOpen || centerMode !== 'editor') return;
+    if (!activeBuffer || activeBuffer.isBinary || !ideLogicOwnerId) return;
+    if (logicDock.open && logicDock.ownerId === ideLogicOwnerId) return;
+    const cells = buildIdeLogicGraphCells(activeBuffer, {
+      kernelState,
+      runs: interactiveRuns,
+      inspectedVars,
+    });
+    openLogicGraphDock({
+      ownerKind: 'file',
+      ownerId: ideLogicOwnerId,
+      tabId: ideLogicOwnerId,
+      title: activeBuffer.name,
+      cells,
+      scope: 'file',
+    });
+  }, [
+    active,
+    activeBuffer,
+    centerMode,
+    ideLogicOwnerId,
+    inspectedVars,
+    interactiveRuns,
+    kernelState,
+    logicDock.open,
+    logicDock.ownerId,
+    logicGraphOpen,
+  ]);
+
+  // Digest-gated sync of source edits and live Python runtime telemetry into the Logic Graph
+  useEffect(() => {
+    if (!active || !ideLogicDockActive || !activeBuffer || !ideLogicOwnerId) {
+      return;
+    }
+    const cells = buildIdeLogicGraphCells(activeBuffer, {
+      kernelState,
+      runs: interactiveRuns,
+      inspectedVars,
+    });
+    syncLogicGraphLiveCells(
+      ideLogicOwnerId,
+      `file:${ideLogicOwnerId}`,
+      activeBuffer.name,
+      cells,
+    );
+  }, [
+    active,
+    activeBuffer,
+    ideLogicDockActive,
+    ideLogicOwnerId,
+    inspectedVars,
+    interactiveRuns,
+    kernelState,
+  ]);
+
+  // Keep Logic Graph active-node indicator synced to editor cursor line
+  useEffect(() => {
+    if (!active || !ideLogicDockActive || !ideLogicOwnerId) return;
+    reportCodeCursorPosition(
+      ideLogicOwnerId,
+      IDE_LOGIC_CELL_ID,
+      activeCursor.line,
+    );
+  }, [active, activeCursor.line, ideLogicDockActive, ideLogicOwnerId]);
+
+  // Bi-directional jump: clicking a node in the Logic Graph scrolls the IDE editor to that line
+  useEffect(() => {
+    if (!active || !ideLogicOwnerId || !activeBuffer) return;
+    return subscribeLocateCodeAnchor((payload) => {
+      if (payload.tabId !== ideLogicOwnerId) return;
+      if (
+        payload.mode === 'clear' ||
+        payload.mode === 'hover' ||
+        payload.scroll === false
+      ) {
+        return;
+      }
+      setJumpRequest({
+        path: activeBuffer.relativePath,
+        req: {
+          line: Math.max(1, payload.startLine),
+          column: 1,
+          nonce: Date.now(),
+        },
+      });
+    });
+  }, [active, activeBuffer, ideLogicOwnerId]);
+
+  const handleLogicResizerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      logicDragRef.current = { startX: e.clientX, startW: logicGraphWidth };
+    },
+    [logicGraphWidth],
+  );
+
+  const handleLogicResizerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = logicDragRef.current;
+      if (!drag) return;
+      const next = Math.max(
+        320,
+        Math.min(760, drag.startW + (drag.startX - e.clientX)),
+      );
+      setLogicGraphWidth(next);
+    },
+    [],
+  );
+
+  const handleLogicResizerUp = useCallback(() => {
+    logicDragRef.current = null;
+  }, []);
+
   const blameCacheRef = useRef(blameCache);
   blameCacheRef.current = blameCache;
 
@@ -1464,6 +1959,50 @@ export function ProjectIdeWorkspace({
     }, 180);
   }, [activeBuffer, handleSaveFile]);
 
+  const handleTimedRunActiveFile = useCallback(
+    async (mode: 'run' | 'test', openPanel = false) => {
+      if (
+        !activeBuffer ||
+        !projectRoot ||
+        !isTauri() ||
+        !isTestableIdeLanguage(activeBuffer.language)
+      ) {
+        return;
+      }
+      if (timedRunBusy) return;
+      setTimedRunBusy(true);
+      try {
+        if (activeBuffer.content !== activeBuffer.savedContent) {
+          await handleSaveFile(activeBuffer.relativePath);
+        }
+        const res = await ideApi.runCodeOrTest({
+          root: projectRoot,
+          relativePath: activeBuffer.relativePath,
+          language: activeBuffer.language,
+          mode,
+          args: [],
+        });
+        appendIdeCodeRunRecord(projectRoot, res);
+        setLatestTestRecord(loadIdeTestRecords()[0] ?? null);
+        const phaseSummary =
+          res.compileMs !== null
+            ? `（编译 ${formatTestDuration(res.compileMs)} + 执行 ${formatTestDuration(res.runMs)}）`
+            : '';
+        flashNotice(
+          `${res.status === 'passed' ? '✓' : '✕'} ${res.title} · ${formatTestDuration(res.totalMs)}${phaseSummary}`,
+        );
+        if (openPanel || mode === 'test' || res.status !== 'passed') {
+          setCenterMode('testing');
+        }
+      } catch (err) {
+        flashNotice(err instanceof Error ? err.message : '运行计时失败');
+      } finally {
+        setTimedRunBusy(false);
+      }
+    },
+    [activeBuffer, flashNotice, handleSaveFile, projectRoot, timedRunBusy],
+  );
+
   const handleFormatActiveFile = useCallback(async () => {
     if (!activeBuffer || !projectRoot || !isTauri()) return;
     try {
@@ -1590,10 +2129,10 @@ export function ProjectIdeWorkspace({
     return () => window.clearInterval(timer);
   }, [active, centerMode, fetchGpuTelemetry, gpuPaused, gpuRefreshMs]);
 
-  // Keep IDE Activity Bar badge & auto-sync config synced with Publish manifest
+  // Keep IDE Activity Bar badge & auto-sync config synced with multi-project Publish store
   useEffect(() => {
     const onManifestChanged = () => {
-      setPendingPublishCount(countPendingPublishItems(loadPublishManifest()));
+      setPendingPublishCount(countAllPendingPublishItems(loadPublishStore()));
       setPublishManifestVersion((v) => v + 1);
     };
     window.addEventListener(PUBLISH_MANIFEST_CHANGED_EVENT, onManifestChanged);
@@ -1604,159 +2143,210 @@ export function ProjectIdeWorkspace({
       );
   }, []);
 
-  // Phase 2 (obsidian-git): background auto-sync scheduler with interval, idle debounce & secret guard
+  // Keep status bar & Activity Bar synced with IDE test / timed run history
+  useEffect(() => {
+    const onTestRecordsChanged = () => {
+      setLatestTestRecord(loadIdeTestRecords()[0] ?? null);
+    };
+    const onOpenTesting = () => {
+      setCenterMode('testing');
+    };
+    window.addEventListener(
+      IDE_TEST_RECORDS_CHANGED_EVENT,
+      onTestRecordsChanged,
+    );
+    window.addEventListener(SEAMIND_OPEN_IDE_TESTING_EVENT, onOpenTesting);
+    return () => {
+      window.removeEventListener(
+        IDE_TEST_RECORDS_CHANGED_EVENT,
+        onTestRecordsChanged,
+      );
+      window.removeEventListener(SEAMIND_OPEN_IDE_TESTING_EVENT, onOpenTesting);
+    };
+  }, []);
+
+  // Phase 2 (obsidian-git): multi-project background auto-sync scheduler with per-project interval, idle debounce & secret guard
   useEffect(() => {
     if (!isTauri()) return;
-    const initial = loadPublishManifest();
-    const cfg = initial.autoSync;
-    if (
-      !cfg.enabled ||
-      !initial.siteConfig.owner.trim() ||
-      !initial.siteConfig.repo.trim() ||
-      initial.items.length === 0
-    ) {
-      autoSyncDirtySinceRef.current = null;
-      autoSyncLastSigRef.current = '';
+    const initialStore = loadPublishStore();
+    const eligible = initialStore.projects.filter(
+      (p) =>
+        p.autoSync.enabled &&
+        p.siteConfig.owner.trim() &&
+        p.siteConfig.repo.trim() &&
+        p.items.length > 0,
+    );
+    if (eligible.length === 0) {
+      autoSyncDirtySinceRef.current.clear();
+      autoSyncLastSigRef.current.clear();
       return;
     }
 
-    const intervalMs = Math.max(1, cfg.intervalMinutes) * 60_000;
-    const pollMs =
-      cfg.idleDebounceMinutes > 0 ? Math.min(intervalMs, 30_000) : intervalMs;
+    const minIntervalMs = Math.min(
+      ...eligible.map((p) => Math.max(1, p.autoSync.intervalMinutes) * 60_000),
+    );
+    const hasDebounce = eligible.some(
+      (p) => p.autoSync.idleDebounceMinutes > 0,
+    );
+    const pollMs = hasDebounce
+      ? Math.min(minIntervalMs, 30_000)
+      : minIntervalMs;
 
     const runAutoSyncTick = async () => {
       if (autoSyncRunningRef.current) return;
-      const latest = loadPublishManifest();
-      if (
-        !latest.autoSync.enabled ||
-        !latest.siteConfig.owner.trim() ||
-        !latest.siteConfig.repo.trim() ||
-        latest.items.length === 0
-      ) {
-        return;
-      }
-
-      const requiredIntervalMs =
-        Math.max(1, latest.autoSync.intervalMinutes) * 60_000;
-      if (
-        latest.lastSyncedAt &&
-        Date.now() - latest.lastSyncedAt < requiredIntervalMs
-      ) {
-        return;
-      }
+      const latestStore = loadPublishStore();
+      const candidates = latestStore.projects.filter(
+        (p) =>
+          p.autoSync.enabled &&
+          p.siteConfig.owner.trim() &&
+          p.siteConfig.repo.trim() &&
+          p.items.length > 0,
+      );
+      if (candidates.length === 0) return;
 
       autoSyncRunningRef.current = true;
       try {
-        const payloads = buildPublishExportPayloads(latest.items);
-        const preview = await publishApi.previewBuild(
-          latest.siteConfig,
-          payloads,
-        );
-        const changedTotal =
-          preview.addedCount + preview.modifiedCount + preview.removedCount;
-        if (changedTotal === 0) {
-          autoSyncDirtySinceRef.current = null;
-          autoSyncLastSigRef.current = '';
-          return;
-        }
-
-        const hasSecret = preview.findings.some((f) => f.severity === 'secret');
-        if (hasSecret) {
-          const secretSig = preview.findings
-            .filter((f) => f.severity === 'secret')
-            .map((f) => `${f.itemId}:${f.rule}`)
-            .join('|');
+        for (const proj of candidates) {
+          const requiredIntervalMs =
+            Math.max(1, proj.autoSync.intervalMinutes) * 60_000;
           if (
-            latest.autoSync.notifyOnAutoSync &&
-            secretSig !== autoSyncSecretNotifiedRef.current
+            proj.lastSyncedAt &&
+            Date.now() - proj.lastSyncedAt < requiredIntervalMs
           ) {
-            autoSyncSecretNotifiedRef.current = secretSig;
-            flashNotice('知识发布自动同步已跳过：检测到疑似密钥，请先人工核对');
+            continue;
           }
-          return;
-        }
 
-        const contentSig = preview.items
-          .map((item) => `${item.id}:${item.status}:${item.contentHash}`)
-          .join('|');
-        if (contentSig !== autoSyncLastSigRef.current) {
-          autoSyncLastSigRef.current = contentSig;
-          autoSyncDirtySinceRef.current = Date.now();
-        }
-        const idleMs =
-          Math.max(0, latest.autoSync.idleDebounceMinutes) * 60_000;
-        if (
-          idleMs > 0 &&
-          Date.now() - (autoSyncDirtySinceRef.current ?? Date.now()) < idleMs
-        ) {
-          return;
-        }
+          try {
+            const payloads = buildPublishExportPayloads(proj.items);
+            const preview = await publishApi.previewBuild(
+              proj.siteConfig,
+              payloads,
+            );
+            const changedTotal =
+              preview.addedCount + preview.modifiedCount + preview.removedCount;
+            if (changedTotal === 0) {
+              autoSyncDirtySinceRef.current.delete(proj.id);
+              autoSyncLastSigRef.current.delete(proj.id);
+              continue;
+            }
 
-        const commitMessage = formatPublishCommitMessage(
-          latest.autoSync.commitTemplate,
-          {
-            added: preview.addedCount,
-            modified: preview.modifiedCount,
-            removed: preview.removedCount,
-          },
-        );
-        const result = await publishApi.syncNow({
-          config: latest.siteConfig,
-          items: payloads,
-          commitMessage,
-          allowWarnings: false,
-        });
+            const hasSecret = preview.findings.some(
+              (f) => f.severity === 'secret',
+            );
+            if (hasSecret) {
+              const secretSig = preview.findings
+                .filter((f) => f.severity === 'secret')
+                .map((f) => `${f.itemId}:${f.rule}`)
+                .join('|');
+              if (
+                proj.autoSync.notifyOnAutoSync &&
+                secretSig !== autoSyncSecretNotifiedRef.current.get(proj.id)
+              ) {
+                autoSyncSecretNotifiedRef.current.set(proj.id, secretSig);
+                flashNotice(
+                  `「${proj.name}」自动同步已跳过：检测到疑似密钥，请先人工核对`,
+                );
+              }
+              continue;
+            }
 
-        const fresh = loadPublishManifest();
-        const now = Date.now();
-        const historyEntry = {
-          id: `sync-${now.toString(36)}`,
-          timestamp: now,
-          trigger: 'auto' as const,
-          commitHash: result.commitHash ?? null,
-          changedFiles: result.changedFiles,
-          ok: true,
-          message: result.message,
-        };
-        const updatedItems = fresh.items.map((item) =>
-          result.syncedHashes[item.id]
-            ? { ...item, lastSyncedHash: result.syncedHashes[item.id] }
-            : item,
-        );
-        savePublishManifest({
-          ...fresh,
-          items: updatedItems,
-          lastSyncedAt: now,
-          lastCommitHash: result.commitHash ?? fresh.lastCommitHash,
-          syncHistory: [historyEntry, ...fresh.syncHistory].slice(0, 15),
-        });
-        autoSyncDirtySinceRef.current = null;
-        autoSyncLastSigRef.current = '';
-        autoSyncSecretNotifiedRef.current = '';
-        if (fresh.autoSync.notifyOnAutoSync && result.pushed) {
-          flashNotice(
-            `已自动发布 ${result.changedFiles} 项变更至 ${fresh.siteConfig.owner}/${fresh.siteConfig.repo}`,
-          );
-        }
-      } catch (err) {
-        const fresh = loadPublishManifest();
-        const now = Date.now();
-        const errMsg = err instanceof Error ? err.message : '自动同步失败';
-        savePublishManifest({
-          ...fresh,
-          syncHistory: [
-            {
-              id: `sync-err-${now.toString(36)}`,
+            const contentSig = preview.items
+              .map((item) => `${item.id}:${item.status}:${item.contentHash}`)
+              .join('|');
+            if (contentSig !== autoSyncLastSigRef.current.get(proj.id)) {
+              autoSyncLastSigRef.current.set(proj.id, contentSig);
+              autoSyncDirtySinceRef.current.set(proj.id, Date.now());
+            }
+            const idleMs =
+              Math.max(0, proj.autoSync.idleDebounceMinutes) * 60_000;
+            const dirtySince =
+              autoSyncDirtySinceRef.current.get(proj.id) ?? Date.now();
+            if (idleMs > 0 && Date.now() - dirtySince < idleMs) {
+              continue;
+            }
+
+            const commitMessage = formatPublishCommitMessage(
+              proj.autoSync.commitTemplate,
+              {
+                added: preview.addedCount,
+                modified: preview.modifiedCount,
+                removed: preview.removedCount,
+              },
+            );
+            const result = await publishApi.syncNow({
+              config: proj.siteConfig,
+              items: payloads,
+              commitMessage,
+              allowWarnings: false,
+            });
+
+            const freshStore = loadPublishStore();
+            const now = Date.now();
+            const historyEntry = {
+              id: `sync-${now.toString(36)}`,
               timestamp: now,
               trigger: 'auto' as const,
-              commitHash: null,
-              changedFiles: 0,
-              ok: false,
-              message: errMsg,
-            },
-            ...fresh.syncHistory,
-          ].slice(0, 15),
-        });
+              commitHash: result.commitHash ?? null,
+              changedFiles: result.changedFiles,
+              ok: true,
+              message: result.message,
+            };
+            savePublishStore({
+              ...freshStore,
+              projects: freshStore.projects.map((p) => {
+                if (p.id !== proj.id) return p;
+                return {
+                  ...p,
+                  updatedAt: now,
+                  items: p.items.map((item) =>
+                    result.syncedHashes[item.id]
+                      ? {
+                          ...item,
+                          lastSyncedHash: result.syncedHashes[item.id],
+                        }
+                      : item,
+                  ),
+                  lastSyncedAt: now,
+                  lastCommitHash: result.commitHash ?? p.lastCommitHash,
+                  syncHistory: [historyEntry, ...p.syncHistory].slice(0, 15),
+                };
+              }),
+            });
+            autoSyncDirtySinceRef.current.delete(proj.id);
+            autoSyncLastSigRef.current.delete(proj.id);
+            autoSyncSecretNotifiedRef.current.delete(proj.id);
+            if (proj.autoSync.notifyOnAutoSync && result.pushed) {
+              flashNotice(
+                `已自动发布「${proj.name}」${result.changedFiles} 项变更至 ${proj.siteConfig.owner}/${proj.siteConfig.repo}`,
+              );
+            }
+          } catch (err) {
+            const freshStore = loadPublishStore();
+            const now = Date.now();
+            const errMsg = err instanceof Error ? err.message : '自动同步失败';
+            savePublishStore({
+              ...freshStore,
+              projects: freshStore.projects.map((p) => {
+                if (p.id !== proj.id) return p;
+                return {
+                  ...p,
+                  syncHistory: [
+                    {
+                      id: `sync-err-${now.toString(36)}`,
+                      timestamp: now,
+                      trigger: 'auto' as const,
+                      commitHash: null,
+                      changedFiles: 0,
+                      ok: false,
+                      message: errMsg,
+                    },
+                    ...p.syncHistory,
+                  ].slice(0, 15),
+                };
+              }),
+            });
+          }
+        }
       } finally {
         autoSyncRunningRef.current = false;
       }
@@ -1886,6 +2476,27 @@ export function ProjectIdeWorkspace({
           timestamp: Date.now(),
         };
         setInteractiveRuns((prev) => [entry, ...prev].slice(0, 40));
+        appendIdeCodeRunRecord(projectRoot || 'interactive', {
+          id: entry.id,
+          title: `${entry.sourceFile} · ${cellTitle}`,
+          language: 'python',
+          mode: 'run',
+          targetPath: activeBuffer?.relativePath ?? null,
+          tool: 'python-kernel',
+          command: `interactive # %% ${cellTitle}`,
+          status: entry.ok ? 'passed' : 'failed',
+          exitCode: entry.ok ? 0 : 1,
+          compileMs: null,
+          runMs: entry.durationMs,
+          totalMs: entry.durationMs,
+          passedCount: 0,
+          failedCount: 0,
+          skippedCount: 0,
+          cases: [],
+          stdout: [entry.stdout, entry.resultText].filter(Boolean).join('\n'),
+          stderr: [entry.stderr, entry.error].filter(Boolean).join('\n'),
+          timestamp: entry.timestamp,
+        });
         await probeKernelTensors(kernelId);
         setKernelState('ready');
       } catch (err) {
@@ -1893,7 +2504,14 @@ export function ProjectIdeWorkspace({
         flashNotice(err instanceof Error ? err.message : '交互执行失败');
       }
     },
-    [activeBuffer?.name, ensurePythonKernel, flashNotice, probeKernelTensors],
+    [
+      activeBuffer?.name,
+      activeBuffer?.relativePath,
+      ensurePythonKernel,
+      flashNotice,
+      probeKernelTensors,
+      projectRoot,
+    ],
   );
 
   const handleResetInteractiveKernel = useCallback(async () => {
@@ -2155,15 +2773,27 @@ export function ProjectIdeWorkspace({
             <div className="ide-recent-list">
               <span>最近打开的工程：</span>
               {recentProjects.slice(0, 5).map((dir) => (
-                <button
-                  key={dir}
-                  type="button"
-                  className="ide-recent-item"
-                  onClick={() => openProjectRoot(dir)}
-                >
-                  <strong>{projectFolderName(dir)}</strong>
-                  <span>{dir}</span>
-                </button>
+                <div key={dir} className="ide-recent-row">
+                  <button
+                    type="button"
+                    className="ide-recent-item"
+                    onClick={() => openProjectRoot(dir)}
+                  >
+                    <strong>{projectFolderName(dir)}</strong>
+                    <span>{dir}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ide-recent-remove"
+                    title="从最近工程列表中移除（不删除磁盘文件）"
+                    aria-label={`移除最近工程 ${projectFolderName(dir)}`}
+                    onClick={() =>
+                      setRecentProjects(removeRecentIdeProject(dir))
+                    }
+                  >
+                    <IdeCloseGlyph size={10} />
+                  </button>
+                </div>
               ))}
             </div>
           )}
@@ -2514,6 +3144,66 @@ export function ProjectIdeWorkspace({
                           >
                             <span>知识发布与在线知识站</span>
                           </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setCenterMode('testing');
+                            }}
+                          >
+                            <span>测试、静态检查与运行记录</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              toggleIdeLogicGraph();
+                            }}
+                          >
+                            <span>
+                              {ideLogicDockActive
+                                ? '隐藏代码逻辑图'
+                                : '代码逻辑图（CPG / AI / 运行状态）'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              openIdeLogicGraph('step-through');
+                            }}
+                          >
+                            <span>分步执行可视化</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setCenterMode('architecture');
+                            }}
+                          >
+                            <span>代码架构星系（全仓依赖与循环检测）</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setCenterMode('gpu');
+                              void fetchGpuTelemetry(false);
+                            }}
+                          >
+                            <span>CPU / GPU 硬件与进程星图</span>
+                          </button>
                         </>
                       )}
                       {key === 'run' && (
@@ -2539,6 +3229,38 @@ export function ProjectIdeWorkspace({
                           >
                             <span>运行当前区块</span>
                             <kbd>Shift+Enter</kbd>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            disabled={
+                              !activeBuffer ||
+                              !isTestableIdeLanguage(activeBuffer.language) ||
+                              timedRunBusy
+                            }
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              void handleTimedRunActiveFile('run', true);
+                            }}
+                          >
+                            <span>运行当前文件并记录时长</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            disabled={
+                              !activeBuffer ||
+                              !isTestableIdeLanguage(activeBuffer.language) ||
+                              timedRunBusy
+                            }
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              void handleTimedRunActiveFile('test', true);
+                            }}
+                          >
+                            <span>运行动态测试套件</span>
                           </button>
                           <button
                             type="button"
@@ -2944,8 +3666,10 @@ export function ProjectIdeWorkspace({
               onClick={() => {
                 if (centerMode !== 'editor') {
                   setCenterMode('editor');
+                  setLogicGraphOpen(false);
                   setInteractiveOpen(true);
                 } else {
+                  setLogicGraphOpen(false);
                   setInteractiveOpen((v) => !v);
                 }
               }}
@@ -2954,8 +3678,54 @@ export function ProjectIdeWorkspace({
             </button>
             <button
               type="button"
+              className={`ide-activity-btn${ideLogicDockActive ? ' is-active' : ''}`}
+              title="代码逻辑图与分步执行（CPG 静态解析 · AI 深度精绘 · 运行状态叠加）"
+              onClick={toggleIdeLogicGraph}
+            >
+              <IdeLogicGraphNavIcon />
+            </button>
+            <button
+              type="button"
+              className={`ide-activity-btn${centerMode === 'testing' ? ' is-active' : ''}`}
+              title="测试、静态检查、运行计时与行为对比 (C++ / R / Java / Python / Rust)"
+              onClick={() => {
+                if (centerMode === 'testing') {
+                  setCenterMode('editor');
+                } else {
+                  setCenterMode('testing');
+                }
+              }}
+            >
+              <IdeTestNavIcon />
+              {latestTestRecord &&
+                ((latestTestRecord.kind === 'code-run' &&
+                  latestTestRecord.result.status !== 'passed') ||
+                  (latestTestRecord.kind === 'static-check' &&
+                    !latestTestRecord.result.passed)) && (
+                  <span
+                    className="igpu-activity-dot"
+                    aria-label="最近一次测试存在失败或错误"
+                  />
+                )}
+            </button>
+            <button
+              type="button"
+              className={`ide-activity-btn${centerMode === 'architecture' ? ' is-active' : ''}`}
+              title="代码架构星系（全仓依赖拓扑 · 循环依赖 · 符号星图）"
+              onClick={() => {
+                if (centerMode === 'architecture') {
+                  setCenterMode('editor');
+                } else {
+                  setCenterMode('architecture');
+                }
+              }}
+            >
+              <IdeArchitectureNavIcon />
+            </button>
+            <button
+              type="button"
               className={`ide-activity-btn${centerMode === 'gpu' ? ' is-active' : ''}`}
-              title="GPU 显存与硬件进程全屏监测 (nvitop)"
+              title="CPU / GPU 硬件与进程星图全屏监测"
               onClick={() => {
                 if (centerMode === 'gpu') {
                   setCenterMode('editor');
@@ -2988,7 +3758,9 @@ export function ProjectIdeWorkspace({
         {sidebarOpen &&
           centerMode !== 'gpu' &&
           centerMode !== 'github' &&
-          centerMode !== 'publish' && (
+          centerMode !== 'publish' &&
+          centerMode !== 'testing' &&
+          centerMode !== 'architecture' && (
             <aside
               className="ide-sidebar"
               style={{ width: sidebarWidth }}
@@ -3068,28 +3840,48 @@ export function ProjectIdeWorkspace({
                                 最近打开的工程
                               </div>
                               {recentProjects.slice(0, 6).map((dir) => (
-                                <button
+                                <div
                                   key={dir}
-                                  type="button"
-                                  role="menuitem"
-                                  className={
-                                    dir === projectRoot ? 'is-current' : ''
-                                  }
-                                  title={dir}
-                                  onClick={() => {
-                                    setExplorerProjectMenuOpen(false);
-                                    openProjectRoot(dir);
-                                  }}
+                                  className="ide-obs-recent-pop-row"
                                 >
-                                  <span className="ide-obs-new-label">
-                                    {projectFolderName(dir)}
-                                  </span>
-                                  {dir === projectRoot && (
-                                    <span className="ide-obs-new-tag">
-                                      当前
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className={
+                                      dir === projectRoot ? 'is-current' : ''
+                                    }
+                                    title={dir}
+                                    onClick={() => {
+                                      setExplorerProjectMenuOpen(false);
+                                      openProjectRoot(dir);
+                                    }}
+                                  >
+                                    <span className="ide-obs-new-label">
+                                      {projectFolderName(dir)}
                                     </span>
+                                    {dir === projectRoot && (
+                                      <span className="ide-obs-new-tag">
+                                        当前
+                                      </span>
+                                    )}
+                                  </button>
+                                  {dir !== projectRoot && (
+                                    <button
+                                      type="button"
+                                      className="ide-obs-pop-del"
+                                      title="从最近列表移除"
+                                      aria-label={`移除 ${projectFolderName(dir)}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setRecentProjects(
+                                          removeRecentIdeProject(dir),
+                                        );
+                                      }}
+                                    >
+                                      <IdeCloseGlyph size={9} />
+                                    </button>
                                   )}
-                                </button>
+                                </div>
                               ))}
                             </>
                           )}
@@ -3238,6 +4030,24 @@ export function ProjectIdeWorkspace({
                           >
                             <IdeImportFolderGlyph />
                           </button>
+
+                          <button
+                            type="button"
+                            className="ide-obs-icon-btn"
+                            disabled={!projectRoot}
+                            onClick={() => {
+                              if (!projectRoot) return;
+                              void syncWorkspaceFromDisk(projectRoot, {
+                                force: true,
+                              });
+                              void pruneStaleRecentProjects();
+                              flashNotice('已与本地磁盘同步最新文件列表');
+                            }}
+                            title="同步本地磁盘最新文件名与目录变更"
+                            aria-label="同步本地磁盘文件列表"
+                          >
+                            <IdeRefreshIcon />
+                          </button>
                         </div>
 
                         <div className="ide-obs-toolbar-right">
@@ -3330,15 +4140,21 @@ export function ProjectIdeWorkspace({
                       )}
 
                       <div className="ide-obs-tree-scroll">
-                        {!projectRoot ? (
+                        {!projectRoot || projectRootMissing ? (
                           <div className="ide-panel-empty">
-                            <p>尚未打开工程目录</p>
+                            <p>
+                              {projectRootMissing
+                                ? `目录「${projectFolderName(projectRoot)}」已在外部重命名或移动`
+                                : '尚未打开工程目录'}
+                            </p>
                             <button
                               type="button"
                               className="ide-btn is-primary"
                               onClick={() => void handleChooseProjectFolder()}
                             >
-                              选择本地文件夹
+                              {projectRootMissing
+                                ? '重新选择目录…'
+                                : '选择本地文件夹'}
                             </button>
                           </div>
                         ) : (
@@ -4006,11 +4822,36 @@ export function ProjectIdeWorkspace({
                 })}
               </div>
               <div className="ide-tabbar-actions">
+                {activeBuffer &&
+                  isTestableIdeLanguage(activeBuffer.language) && (
+                    <>
+                      <button
+                        type="button"
+                        className="ide-tab-action is-accent"
+                        disabled={timedRunBusy}
+                        title="编译/运行当前文件并自动记录编译与运行耗时至测试栏"
+                        onClick={() => void handleTimedRunActiveFile('run')}
+                      >
+                        {timedRunBusy ? '运行中…' : '▶ 运行计时'}
+                      </button>
+                      <button
+                        type="button"
+                        className="ide-tab-action"
+                        disabled={timedRunBusy}
+                        title="在测试栏中运行动态测试套件并记录结果"
+                        onClick={() =>
+                          void handleTimedRunActiveFile('test', true)
+                        }
+                      >
+                        测试
+                      </button>
+                    </>
+                  )}
                 {activeBuffer?.language === 'python' && (
                   <>
                     <button
                       type="button"
-                      className="ide-tab-action is-accent"
+                      className="ide-tab-action"
                       title="交互运行当前 # %% 区块 (Shift+Enter)"
                       onClick={() => {
                         const cell = extractInteractiveCellAtLine(
@@ -4046,6 +4887,14 @@ export function ProjectIdeWorkspace({
                       格式化
                     </button>
                   )}
+                <button
+                  type="button"
+                  className={`ide-tab-action${ideLogicDockActive ? ' is-active' : ''}`}
+                  title="打开代码逻辑图与分步执行（CPG 静态解析 · AI 精绘 · 运行状态）"
+                  onClick={toggleIdeLogicGraph}
+                >
+                  逻辑图
+                </button>
                 <button
                   type="button"
                   className={`ide-tab-action${showMinimap ? ' is-active' : ''}`}
@@ -4146,8 +4995,59 @@ export function ProjectIdeWorkspace({
                   onFlashNotice={flashNotice}
                 />
               </Suspense>
+            ) : centerMode === 'testing' ? (
+              <Suspense
+                fallback={
+                  <div className="ide-empty-stage">
+                    <p>正在载入测试与运行分析工作台…</p>
+                  </div>
+                }
+              >
+                <IdeTestingWorkspace
+                  active={active && centerMode === 'testing'}
+                  projectRoot={projectRoot}
+                  activeFilePath={activeBuffer?.relativePath ?? null}
+                  activeFileLanguage={activeBuffer?.language ?? null}
+                  onSaveActiveFile={async () => {
+                    if (
+                      activeBuffer &&
+                      activeBuffer.content !== activeBuffer.savedContent
+                    ) {
+                      await handleSaveFile(activeBuffer.relativePath);
+                    }
+                  }}
+                  onOpenFileAtLine={(rel, line, column) => {
+                    setCenterMode('editor');
+                    void openFile(rel, { line, column });
+                  }}
+                  onFlashNotice={flashNotice}
+                  onClose={() => setCenterMode('editor')}
+                />
+              </Suspense>
+            ) : centerMode === 'architecture' ? (
+              <Suspense
+                fallback={
+                  <div className="ide-empty-stage">
+                    <p>正在载入 Rust 代码架构星系…</p>
+                  </div>
+                }
+              >
+                <IdeArchitectureWorkspace
+                  active={active && centerMode === 'architecture'}
+                  projectRoot={projectRoot}
+                  activeFilePath={activeBuffer?.relativePath ?? null}
+                  onOpenFileAtLine={(rel, line) => {
+                    setCenterMode('editor');
+                    void openFile(rel, line ? { line, column: 1 } : undefined);
+                  }}
+                  onFlashNotice={flashNotice}
+                  onClose={() => setCenterMode('editor')}
+                />
+              </Suspense>
             ) : centerMode === 'gpu' ? (
               <IdeGpuSidebar
+                active={active && centerMode === 'gpu'}
+                projectRoot={projectRoot}
                 snapshot={gpuSnapshot}
                 historyByGpu={gpuHistoryByIdx}
                 hostHistory={hostHistory}
@@ -4163,6 +5063,18 @@ export function ProjectIdeWorkspace({
                 onInjectTerminalCuda={handleInjectTerminalCuda}
                 onApplyKernelCuda={(sel) => void handleApplyKernelCuda(sel)}
                 onKillProcess={handleKillGpuProcess}
+                onTraceRemoteHost={(host) => {
+                  useWorkspaceStore
+                    .getState()
+                    .setActiveWorkspace('development');
+                  window.setTimeout(() => {
+                    window.dispatchEvent(
+                      new CustomEvent(SEAMIND_OPEN_NETTRACE_HOST_EVENT, {
+                        detail: { host },
+                      }),
+                    );
+                  }, 80);
+                }}
                 onClose={() => setCenterMode('editor')}
               />
             ) : centerMode === 'git-graph' ? (
@@ -4488,6 +5400,32 @@ export function ProjectIdeWorkspace({
             onClose={() => setInteractiveOpen(false)}
           />
         )}
+
+        {/* Right Shared Code Logic Graph & Step-Through Panel */}
+        {ideLogicDockActive && (
+          <>
+            <div
+              className="ide-logic-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整逻辑图面板宽度"
+              onPointerDown={handleLogicResizerDown}
+              onPointerMove={handleLogicResizerMove}
+              onPointerUp={handleLogicResizerUp}
+              onPointerCancel={handleLogicResizerUp}
+            />
+            <div
+              className="ide-logic-dock-host"
+              style={{ width: `${logicGraphWidth}px` }}
+            >
+              <CodeLogicDockPanel
+                theme={theme}
+                hostSlot="ide-right-sidebar"
+                provider={provider}
+              />
+            </div>
+          </>
+        )}
       </div>
 
       {/* Bottom Compact Status Bar */}
@@ -4561,6 +5499,20 @@ export function ProjectIdeWorkspace({
             <span className="ide-status-item is-accent">
               # %% {interactiveCellCount} 个交互区块
             </span>
+          )}
+          {latestTestRecord && (
+            <button
+              type="button"
+              className="ide-status-item"
+              title="点击打开测试、静态检查与运行记录工作台"
+              onClick={() =>
+                setCenterMode((m) => (m === 'testing' ? 'editor' : 'testing'))
+              }
+            >
+              {latestTestRecord.kind === 'code-run'
+                ? `${latestTestRecord.result.status === 'passed' ? '✓' : '✕'} ${formatTestDuration(latestTestRecord.result.totalMs)} · ${latestTestRecord.result.title}`
+                : `${latestTestRecord.result.passed ? '✓ 静态通过' : `✕ 静态 ${latestTestRecord.result.errorCount}错`} · ${formatTestDuration(latestTestRecord.result.durationMs)}`}
+            </button>
           )}
           {gpuSnapshot && (
             <button
