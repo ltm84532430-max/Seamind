@@ -2,6 +2,9 @@ import type { MathObjectDomain } from './math-scene-types';
 
 export type SurfaceBoundary = NonNullable<MathObjectDomain['surfaceBoundary']>;
 export const DEFAULT_SURFACE_RADIUS = 5;
+// Keep off-axis rim samples just inside the analytic disk. A few ulps of
+// outward roundoff would turn sqrt(R² - x² - y²) into NaN along the edge.
+export const DISK_WARP_INSET = 1 - 4 * Number.EPSILON;
 export const MAX_SURFACE_SAMPLES = 192;
 
 export function defaultSurfaceDomain(

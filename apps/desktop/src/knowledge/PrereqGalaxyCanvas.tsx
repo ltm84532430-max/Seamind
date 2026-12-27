@@ -1,11 +1,11 @@
 import {
+  useLayoutEffect,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from 'react';
 import {
   canNodeExpandPrerequisite,
@@ -22,7 +22,12 @@ import {
   type PrereqGalaxyNode,
   type PrereqNodeKind,
 } from './prerequisite-galaxy-types';
-
+import { GalaxyToolbar, GalaxyIcon } from './PrereqGalaxyTools';
+import {
+  paintGalaxyMarks,
+  type GalaxyMark,
+  type LabelTarget,
+} from './prereq-canvas-marks';
 export interface PrereqGalaxyCanvasProps {
   galaxy: PrereqGalaxyDoc;
   selectedNodeId: string | null;
@@ -109,37 +114,6 @@ function distToQuadCurveSq(
   return minSq;
 }
 
-function drawHexagon(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  r: number,
-) {
-  ctx.beginPath();
-  for (let i = 0; i < 6; i += 1) {
-    const angle = (Math.PI / 3) * i - Math.PI / 6;
-    const px = cx + Math.cos(angle) * r;
-    const py = cy + Math.sin(angle) * r;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-}
-
-function drawDiamond(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  r: number,
-) {
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - r);
-  ctx.lineTo(cx + r, cy);
-  ctx.lineTo(cx, cy + r);
-  ctx.lineTo(cx - r, cy);
-  ctx.closePath();
-}
-
 function distToSegmentSq(
   px: number,
   py: number,
@@ -190,7 +164,14 @@ export function PrereqGalaxyCanvas({
   const [zoomPct, setZoomPct] = useState(100);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  const [kindFilter, setKindFilter] = useState<PrereqNodeKind | 'all'>('all');
+  const [kindFilter, setKindFilter] = useState<
+    Exclude<PrereqNodeKind, 'root'> | 'all'
+  >('all');
+  const [guides, setGuides] = useState(true);
+  const labelTargets = useRef<LabelTarget[]>([]);
+  const fitRequested = useRef(false);
+  const autoFit = useRef(true);
+  const lastFocus = useRef<typeof focusNodeNonce>(null);
   const [linkingFrom, setLinkingFrom] = useState<{
     sourceId: string;
     mode: 'prerequisite' | 'support';
@@ -243,15 +224,29 @@ export function PrereqGalaxyCanvas({
     [nodeDepths],
   );
 
-  const countsByKind = useMemo(() => {
-    const counts = { theory: 0, foundation: 0, application: 0 };
-    for (const n of galaxy.nodes) {
-      if (n.kind === 'theory') counts.theory += 1;
-      else if (n.kind === 'foundation') counts.foundation += 1;
-      else if (n.kind === 'application') counts.application += 1;
+  const { counts, docCount, isolated } = useMemo(() => {
+    const counts = {
+      all: galaxy.nodes.length,
+      theory: 0,
+      foundation: 0,
+      application: 0,
+    };
+    const docs = new Set<string>();
+    const linked = new Set<string>();
+    for (const edge of galaxy.edges) {
+      linked.add(edge.sourceId);
+      linked.add(edge.targetId);
     }
-    return counts;
-  }, [galaxy.nodes]);
+    const isolated: PrereqGalaxyNode[] = [];
+    for (const n of galaxy.nodes) {
+      if (n.kind !== 'root') {
+        counts[n.kind]++;
+        if (!linked.has(n.id)) isolated.push(n);
+      }
+      for (const path of n.boundDocPaths) docs.add(path);
+    }
+    return { counts, docCount: docs.size, isolated };
+  }, [galaxy.nodes, galaxy.edges]);
 
   const activeFocusId = hoveredNodeId ?? selectedNodeId;
   const lineage = useMemo(
@@ -260,6 +255,7 @@ export function PrereqGalaxyCanvas({
   );
 
   const fitView = useCallback(() => {
+    autoFit.current = true;
     const { w, h } = boundsRef.current;
     if (w <= 0 || h <= 0 || galaxy.nodes.length === 0) return;
     let minX = Infinity;
@@ -276,8 +272,8 @@ export function PrereqGalaxyCanvas({
     const spanX = Math.max(240, maxX - minX);
     const spanY = Math.max(200, maxY - minY);
     const zoom = Math.max(
-      0.35,
-      Math.min(1.35, Math.min((w - 110) / spanX, (h - 110) / spanY)),
+      0.18,
+      Math.min(1.55, (w - 48) / spanX, (h - 52) / spanY),
     );
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
@@ -286,28 +282,45 @@ export function PrereqGalaxyCanvas({
     setViewportTick((t) => t + 1);
   }, [galaxy.nodes, getRadius]);
 
-  // Fit whenever switching to a different galaxy
-  useEffect(() => {
-    if (lastGalaxyIdRef.current !== galaxy.id) {
-      lastGalaxyIdRef.current = galaxy.id;
-      setLinkingFrom(null);
-      setSelectedEdgeId(null);
-      setKindFilter('all');
-      window.requestAnimationFrame(() => fitView());
-    }
-  }, [galaxy.id, fitView]);
-
-  // Focus smoothly on a requested node (e.g. clicking a related node in drawer)
-  useEffect(() => {
-    if (!focusNodeNonce) return;
-    const target = galaxy.nodes.find((n) => n.id === focusNodeNonce.nodeId);
-    if (!target) return;
-    const vp = viewportRef.current;
-    const zoom = Math.max(0.85, Math.min(1.4, vp.zoom));
+  const centerNode = useCallback((target: PrereqGalaxyNode) => {
+    autoFit.current = false;
+    const zoom = Math.max(0.92, Math.min(1.5, viewportRef.current.zoom));
     viewportRef.current = { x: -target.x * zoom, y: -target.y * zoom, zoom };
     setZoomPct(Math.round(zoom * 100));
     setViewportTick((t) => t + 1);
-  }, [focusNodeNonce, galaxy.nodes]);
+    setHoveredNodeId(null);
+    setSelectedEdgeId(null);
+    setLinkingFrom(null);
+    setKindFilter('all');
+  }, []);
+
+  useLayoutEffect(() => {
+    const switched = lastGalaxyIdRef.current !== galaxy.id;
+    if (switched) {
+      lastGalaxyIdRef.current = galaxy.id;
+      setLinkingFrom(null);
+      setSelectedEdgeId(null);
+      setHoveredNodeId(null);
+      setContextMenu(null);
+      setKindFilter('all');
+    }
+    // A navigation request is consumed once, even when editing or moving its node.
+    if (focusNodeNonce !== lastFocus.current) {
+      lastFocus.current = focusNodeNonce;
+      const target = galaxy.nodes.find((n) => n.id === focusNodeNonce?.nodeId);
+      if (target) {
+        centerNode(target);
+        return;
+      }
+    }
+    if (switched || fitRequested.current) {
+      fitRequested.current = false;
+      const host = hostRef.current;
+      if (host?.clientWidth && host.clientHeight)
+        boundsRef.current = { w: host.clientWidth, h: host.clientHeight };
+      fitView();
+    }
+  }, [galaxy.id, galaxy.nodes, fitView, centerNode, focusNodeNonce]);
 
   // Escape cancels linking or context menu
   useEffect(() => {
@@ -315,6 +328,7 @@ export function PrereqGalaxyCanvas({
       if (e.key === 'Escape') {
         setLinkingFrom(null);
         setContextMenu(null);
+        setPointerWorld(null);
         setSelectedEdgeId(null);
       }
     };
@@ -361,9 +375,13 @@ export function PrereqGalaxyCanvas({
           return n;
         }
       }
-      return null;
+      const { sx, sy } = worldToScreen(wx, wy);
+      const label = labelTargets.current.find(
+        (b) => sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h,
+      );
+      return label ? (nodeMap.get(label.id) ?? null) : null;
     },
-    [galaxy.nodes, nodeMap, getRadius],
+    [galaxy.nodes, nodeMap, getRadius, worldToScreen],
   );
 
   const hitTestEdge = useCallback(
@@ -393,7 +411,6 @@ export function PrereqGalaxyCanvas({
     [galaxy.edges, nodeMap],
   );
 
-  // ResizeObserver for crisp HiDPI canvas sizing
   const paint = useCallback(() => {
     const canvas = canvasRef.current;
     const host = hostRef.current;
@@ -416,8 +433,6 @@ export function PrereqGalaxyCanvas({
       styles.getPropertyValue('--ui-accent-solid').trim() || '#3b82f6';
     const ink = styles.getPropertyValue('--ui-ink-primary').trim() || '#1f2937';
     const muted = styles.getPropertyValue('--ui-ink-muted').trim() || '#64748b';
-    const border =
-      styles.getPropertyValue('--ui-border-default').trim() || '#cbd5e1';
     const cardBg =
       styles.getPropertyValue('--ui-surface-card').trim() || '#ffffff';
     const canvasBg =
@@ -425,126 +440,48 @@ export function PrereqGalaxyCanvas({
       styles.getPropertyValue('--ui-surface-canvas').trim() ||
       cardBg;
 
-    // Institutional calibrated matte-precision colors (zero neon / zero plastic)
-    const KIND_STROKE: Record<Exclude<PrereqNodeKind, 'root'>, string> = {
-      theory: '#4a88d8',
-      foundation: '#19a278',
-      application: '#d4902a',
+    const colors = {
+      root: accent,
+      theory: PREREQ_NODE_META.theory.color,
+      foundation: PREREQ_NODE_META.foundation.color,
+      application: PREREQ_NODE_META.application.color,
     };
-    const KIND_TINT: Record<Exclude<PrereqNodeKind, 'root'>, string> = {
-      theory: 'rgba(74, 136, 216, 0.14)',
-      foundation: 'rgba(25, 162, 120, 0.14)',
-      application: 'rgba(212, 144, 42, 0.14)',
-    };
-
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
     const { x, y, zoom } = viewportRef.current;
     const px = 1 / zoom;
 
-    // 0. Strict pixel-aligned architectural micro-grid (1px hairlines & crosshairs)
-    const gridStep = Math.max(28, Math.min(56, Math.round(36 * zoom)));
-    const offsetX = (((w / 2 + x) % gridStep) + gridStep) % gridStep;
-    const offsetY = (((h / 2 + y) % gridStep) + gridStep) % gridStep;
-    ctx.save();
-    ctx.fillStyle = border;
-    ctx.strokeStyle = border;
-    ctx.lineWidth = 1;
-    let colIdx = 0;
-    for (let gx = offsetX; gx < w; gx += gridStep) {
-      const sx = Math.round(gx) + 0.5;
-      let rowIdx = 0;
-      for (let gy = offsetY; gy < h; gy += gridStep) {
-        const sy = Math.round(gy) + 0.5;
-        if (colIdx % 4 === 0 && rowIdx % 4 === 0) {
-          ctx.globalAlpha = 0.22;
-          ctx.beginPath();
-          ctx.moveTo(sx - 2.5, sy);
-          ctx.lineTo(sx + 2.5, sy);
-          ctx.moveTo(sx, sy - 2.5);
-          ctx.lineTo(sx, sy + 2.5);
-          ctx.stroke();
-        } else {
-          ctx.globalAlpha = 0.14;
-          ctx.fillRect(Math.round(gx), Math.round(gy), 1, 1);
-        }
-        rowIdx += 1;
-      }
-      colIdx += 1;
+    if (guides) {
+      const step = Math.max(20, Math.min(36, Math.round(24 * zoom)));
+      ctx.save();
+      ctx.fillStyle = muted;
+      ctx.globalAlpha = 0.18;
+      ctx.beginPath();
+      for (let gx = (w / 2 + x) % step; gx < w; gx += step)
+        for (let gy = (h / 2 + y) % step; gy < h; gy += step)
+          ctx.rect(Math.round(gx), Math.round(gy), 1.25, 1.25);
+      ctx.fill();
+      ctx.restore();
     }
-    ctx.restore();
-
     ctx.save();
     ctx.translate(w / 2 + x, h / 2 + y);
     ctx.scale(zoom, zoom);
 
-    // 1. Institutional polar coordinate reticle centered on root (zero fuzzy glow)
     const rootNode = nodeMap.get(galaxy.rootNodeId);
-    if (rootNode) {
-      const maxDepth = Math.max(
-        2,
-        ...galaxy.nodes.map((n) => nodeDepths.get(n.id) ?? 1),
-      );
-      const ringCount = Math.min(4, maxDepth);
-      const outerR = 175 + (ringCount - 1) * 145;
-
-      // Subtle hairline orthogonal reference axes through center origin
+    if (guides && rootNode) {
       ctx.save();
-      ctx.strokeStyle = border;
       ctx.lineWidth = px;
-      ctx.globalAlpha = 0.14;
-      ctx.setLineDash([3 * px, 5 * px]);
-      ctx.beginPath();
-      ctx.moveTo(rootNode.x - outerR - 24, rootNode.y);
-      ctx.lineTo(rootNode.x + outerR + 24, rootNode.y);
-      ctx.moveTo(rootNode.x, rootNode.y - outerR - 24);
-      ctx.lineTo(rootNode.x, rootNode.y + outerR + 24);
-      ctx.stroke();
-      ctx.restore();
-
-      // Concentric 1px technical orbital rings with cardinal caliper ticks
-      ctx.save();
-      ctx.strokeStyle = border;
-      ctx.fillStyle = muted;
-      for (let lv = 1; lv <= ringCount; lv += 1) {
-        const ringR = 175 + (lv - 1) * 145;
-        ctx.globalAlpha = lv === 1 ? 0.34 : Math.max(0.14, 0.28 - lv * 0.04);
-        ctx.lineWidth = px;
-        ctx.setLineDash([3 * px, 5 * px]);
+      ctx.strokeStyle = muted;
+      ctx.setLineDash([3 * px, 6 * px]);
+      for (let i = 0; i < 3; i++) {
+        ctx.globalAlpha = 0.18 - i * 0.045;
         ctx.beginPath();
-        ctx.arc(rootNode.x, rootNode.y, ringR, 0, Math.PI * 2);
+        ctx.arc(rootNode.x, rootNode.y, 175 + i * 145, 0, Math.PI * 2);
         ctx.stroke();
-
-        // Crisp 3px meridian ticks
-        ctx.setLineDash([]);
-        ctx.globalAlpha = 0.36;
-        const tLen = 3 * px;
-        ctx.beginPath();
-        ctx.moveTo(rootNode.x, rootNode.y - ringR - tLen);
-        ctx.lineTo(rootNode.x, rootNode.y - ringR + tLen);
-        ctx.moveTo(rootNode.x, rootNode.y + ringR - tLen);
-        ctx.lineTo(rootNode.x, rootNode.y + ringR + tLen);
-        ctx.moveTo(rootNode.x - ringR - tLen, rootNode.y);
-        ctx.lineTo(rootNode.x - ringR + tLen, rootNode.y);
-        ctx.moveTo(rootNode.x + ringR - tLen, rootNode.y);
-        ctx.lineTo(rootNode.x + ringR + tLen, rootNode.y);
-        ctx.stroke();
-
-        // Monospaced engineering ring label
-        ctx.globalAlpha = 0.48;
-        ctx.font = `600 ${Math.max(8, 9 * px)}px var(--ui-font-mono, monospace)`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(
-          `L${lv}`,
-          rootNode.x + 6 * px,
-          rootNode.y - ringR - 6 * px,
-        );
       }
       ctx.restore();
     }
-
     // 2. Draw crisp 1px vector edges with precision technical arrowheads
     for (const edge of galaxy.edges) {
       const a = nodeMap.get(edge.sourceId);
@@ -558,15 +495,20 @@ export function PrereqGalaxyCanvas({
       const isSelectedEdge = selectedEdgeId === edge.id;
       const isInLineage = lineage?.highlightedEdgeIds.has(edge.id) ?? false;
       const isDimmed =
-        Boolean(activeFocusId) && !isInLineage && !isSelectedEdge;
+        !isSelectedEdge &&
+        !isInLineage &&
+        ((!!activeFocusId && !linkingFrom) ||
+          (kindFilter !== 'all' &&
+            a.kind !== kindFilter &&
+            b.kind !== kindFilter));
 
       const edgeColor =
         edge.relation === 'prerequisite'
           ? b.kind === 'foundation'
-            ? KIND_STROKE.foundation
-            : KIND_STROKE.theory
+            ? colors.foundation
+            : colors.theory
           : edge.relation === 'application'
-            ? KIND_STROKE.application
+            ? colors.application
             : muted;
 
       const { cpx, cpy } = edgeCurveControlPoint(
@@ -600,10 +542,10 @@ export function PrereqGalaxyCanvas({
           ? 0.92
           : isDimmed
             ? 0.14
-            : 0.58;
+            : 0.76;
       ctx.strokeStyle = isSelectedEdge ? accent : edgeColor;
       ctx.fillStyle = isSelectedEdge ? accent : edgeColor;
-      ctx.lineWidth = (isSelectedEdge ? 1.75 : isInLineage ? 1.4 : 1.0) * px;
+      ctx.lineWidth = (isSelectedEdge ? 1.75 : isInLineage ? 1.8 : 1.3) * px;
       ctx.lineCap = 'butt';
       if (edge.relation === 'prerequisite') {
         ctx.setLineDash([4 * px, 3 * px]);
@@ -618,7 +560,7 @@ export function PrereqGalaxyCanvas({
       ctx.setLineDash([]);
 
       // Razor-sharp 1px engineering arrowhead
-      const arrowLen = (isInLineage || isSelectedEdge ? 6.8 : 5.6) * px;
+      const arrowLen = (isInLineage || isSelectedEdge ? 8 : 6.8) * px;
       const arrowW = arrowLen * 0.42;
       ctx.beginPath();
       ctx.moveTo(endX, endY);
@@ -640,9 +582,7 @@ export function PrereqGalaxyCanvas({
       const src = nodeMap.get(linkingFrom.sourceId);
       if (src) {
         const isSupport = linkingFrom.mode === 'support';
-        const lineColor = isSupport
-          ? KIND_STROKE.foundation
-          : KIND_STROKE.theory;
+        const lineColor = isSupport ? colors.foundation : colors.theory;
         ctx.save();
         ctx.strokeStyle = lineColor;
         ctx.fillStyle = lineColor;
@@ -683,290 +623,51 @@ export function PrereqGalaxyCanvas({
       }
     }
 
-    // Helper: draw 4 crisp institutional corner caliper brackets around focused nodes
-    const drawCornerBrackets = (
-      cx: number,
-      cy: number,
-      halfBox: number,
-      color: string,
-    ) => {
-      const leg = Math.max(4, Math.min(6.5, halfBox * 0.34));
-      ctx.save();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.2 * px;
-      ctx.beginPath();
-      // Top-left
-      ctx.moveTo(cx - halfBox, cy - halfBox + leg);
-      ctx.lineTo(cx - halfBox, cy - halfBox);
-      ctx.lineTo(cx - halfBox + leg, cy - halfBox);
-      // Top-right
-      ctx.moveTo(cx + halfBox - leg, cy - halfBox);
-      ctx.lineTo(cx + halfBox, cy - halfBox);
-      ctx.lineTo(cx + halfBox, cy - halfBox + leg);
-      // Bottom-right
-      ctx.moveTo(cx + halfBox, cy + halfBox - leg);
-      ctx.lineTo(cx + halfBox, cy + halfBox);
-      ctx.lineTo(cx + halfBox - leg, cy + halfBox);
-      // Bottom-left
-      ctx.moveTo(cx - halfBox + leg, cy + halfBox);
-      ctx.lineTo(cx - halfBox, cy + halfBox);
-      ctx.lineTo(cx - halfBox, cy + halfBox - leg);
-      ctx.stroke();
-      ctx.restore();
-    };
-
-    // 4. Draw strict-pixel institutional schematic nodes (matte interior, 1px crisp perimeter, depth-scaled)
-    for (const rawNode of galaxy.nodes) {
-      const node = nodeMap.get(rawNode.id) ?? rawNode;
-      const depth = nodeDepths.get(node.id) ?? 1;
-      const r = getRadius(node);
-      const isSelected = node.id === selectedNodeId;
-      const isHovered = node.id === hoveredNodeId;
-      const isLinkingSrc = linkingFrom?.sourceId === node.id;
-      const isSupportCandidate =
-        linkingFrom?.mode === 'support' &&
-        node.id !== linkingFrom.sourceId &&
-        node.kind !== 'foundation';
-      const isInLineage =
-        node.id === activeFocusId ||
-        Boolean(lineage?.prerequisiteNodeIds.has(node.id)) ||
-        Boolean(lineage?.dependentNodeIds.has(node.id));
-      const matchesFilter =
-        kindFilter === 'all' ||
-        node.kind === kindFilter ||
-        node.kind === 'root';
-      const dimmed =
-        !matchesFilter ||
-        (Boolean(activeFocusId) && !isInLineage && !linkingFrom);
-
-      const strokeColor =
-        node.kind === 'root' ? accent : KIND_STROKE[node.kind];
-      const tintFill =
-        node.kind === 'root' ? `${accent}1c` : KIND_TINT[node.kind];
-
-      ctx.save();
-      ctx.globalAlpha = dimmed ? 0.18 : 1;
-
-      // Crisp selection / hover caliper frame (NO blurry glow)
-      if (
-        isSelected ||
-        isHovered ||
-        isLinkingSrc ||
-        (isSupportCandidate && isHovered)
-      ) {
-        drawCornerBrackets(
-          node.x,
-          node.y,
-          r * 1.18 + 5 * px,
-          isSelected || isLinkingSrc ? strokeColor : border,
-        );
-      }
-
-      const lineW = (isSelected || isLinkingSrc ? 1.75 : 1.25) * px;
-
-      if (node.kind === 'root') {
-        // Institutional optical reticle center star
-        ctx.fillStyle = canvasBg;
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = tintFill;
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Outer precision dashed reticle
-        ctx.save();
-        ctx.strokeStyle = strokeColor;
-        ctx.globalAlpha = dimmed ? 0.15 : 0.48;
-        ctx.lineWidth = px;
-        ctx.setLineDash([2.5 * px, 2.5 * px]);
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r + 4.5, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-
-        // Primary 1.5px ring
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = 1.5 * px;
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
-        ctx.stroke();
-
-        // Inner concentric crosshair ring + 4 ticks
-        ctx.lineWidth = px;
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r * 0.56, 0, Math.PI * 2);
-        ctx.stroke();
-
-        const tickIn = r * 0.72;
-        const tickOut = r + 2.5;
-        ctx.beginPath();
-        ctx.moveTo(node.x, node.y - tickOut);
-        ctx.lineTo(node.x, node.y - tickIn);
-        ctx.moveTo(node.x, node.y + tickIn);
-        ctx.lineTo(node.x, node.y + tickOut);
-        ctx.moveTo(node.x - tickOut, node.y);
-        ctx.lineTo(node.x - tickIn, node.y);
-        ctx.moveTo(node.x + tickIn, node.y);
-        ctx.lineTo(node.x + tickOut, node.y);
-        ctx.stroke();
-
-        // Solid crisp center core
-        ctx.fillStyle = strokeColor;
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, 2.8, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (node.kind === 'foundation') {
-        // Atomic bedrock schematic diamond with inner core + flat terminal floor bar
-        const dr = r * 1.12;
-        ctx.fillStyle = canvasBg;
-        drawDiamond(ctx, node.x, node.y, dr);
-        ctx.fill();
-
-        ctx.fillStyle = tintFill;
-        drawDiamond(ctx, node.x, node.y, dr);
-        ctx.fill();
-
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = lineW;
-        drawDiamond(ctx, node.x, node.y, dr);
-        ctx.stroke();
-
-        // Inner crisp diamond core
-        ctx.lineWidth = px;
-        drawDiamond(ctx, node.x, node.y, Math.max(2.6, dr * 0.42));
-        ctx.stroke();
-
-        ctx.fillStyle = strokeColor;
-        ctx.fillRect(node.x - 1.2, node.y - 1.2, 2.4, 2.4);
-
-        // Terminal atomic bedrock horizontal floor tick below bottom vertex
-        ctx.lineWidth = 1.2 * px;
-        const barY = node.y + dr + 2.5 * px;
-        const barHalf = Math.max(3.5, dr * 0.36);
-        ctx.beginPath();
-        ctx.moveTo(node.x - barHalf, barY);
-        ctx.lineTo(node.x + barHalf, barY);
-        ctx.stroke();
-      } else if (node.kind === 'application') {
-        // Precision institutional amber hexagon (matte interior + crisp 1px rim + center pin)
-        const hr = r * 1.06;
-        ctx.fillStyle = canvasBg;
-        drawHexagon(ctx, node.x, node.y, hr);
-        ctx.fill();
-
-        ctx.fillStyle = tintFill;
-        drawHexagon(ctx, node.x, node.y, hr);
-        ctx.fill();
-
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = lineW;
-        drawHexagon(ctx, node.x, node.y, hr);
-        ctx.stroke();
-
-        ctx.lineWidth = 0.85 * px;
-        ctx.globalAlpha = dimmed ? 0.14 : 0.45;
-        drawHexagon(ctx, node.x, node.y, hr * 0.52);
-        ctx.stroke();
-        ctx.globalAlpha = dimmed ? 0.18 : 1;
-
-        ctx.fillStyle = strokeColor;
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, Math.max(1.6, r * 0.17), 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        // Precision institutional steel-blue theory node (matte flat interior + 1px ring + center pin)
-        ctx.fillStyle = canvasBg;
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = tintFill;
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = lineW;
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.fillStyle = strokeColor;
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, Math.max(1.8, r * 0.2), 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Bound Knowledge document count: strict rectangular monospaced telemetry tag
-      if (node.boundDocPaths.length > 0) {
-        const tagText = String(node.boundDocPaths.length);
-        const tagH = Math.max(12 * px, 10);
-        const tagW = Math.max(tagH, (tagText.length * 6.5 + 6) * px);
-        const tx = node.x + r * 0.78;
-        const ty = node.y - r * 0.78 - tagH * 0.5;
-        ctx.fillStyle = canvasBg;
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = px;
-        ctx.fillRect(tx, ty, tagW, tagH);
-        ctx.strokeRect(tx, ty, tagW, tagH);
-
-        ctx.fillStyle = ink;
-        ctx.font = `600 ${Math.max(8, 8.8 * px)}px var(--ui-font-mono, monospace)`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(tagText, tx + tagW * 0.5, ty + tagH * 0.5 + 0.3 * px);
-      }
-
-      // Depth-scaled crisp institutional typography with clean flat backdrop plate
-      const baseFont =
-        node.kind === 'root'
-          ? 12.5
-          : depth <= 1
-            ? 11.2
-            : depth === 2
-              ? 10.4
-              : 9.6;
-      const fontSize = baseFont * px;
-      ctx.font = `${node.kind === 'root' || isSelected ? 600 : 500} ${fontSize}px var(--ui-font, system-ui, sans-serif)`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      const chars = Array.from(node.title);
-      const label =
-        chars.length > 18 ? `${chars.slice(0, 17).join('')}…` : node.title;
-      const labelY =
-        node.y + (node.kind === 'foundation' ? r * 1.12 + 7 * px : r + 7 * px);
-
-      const textMetrics = ctx.measureText(label);
-      const padX = 3.5 * px;
-      const padY = 1.5 * px;
-      ctx.fillStyle = canvasBg;
-      ctx.globalAlpha = dimmed ? 0.14 : 0.86;
-      ctx.fillRect(
-        node.x - textMetrics.width * 0.5 - padX,
-        labelY - padY,
-        textMetrics.width + padX * 2,
-        fontSize + padY * 2,
-      );
-
-      ctx.globalAlpha = dimmed
-        ? 0.24
-        : isSelected || isHovered || node.kind === 'root'
-          ? 1
-          : 0.88;
-      ctx.fillStyle = ink;
-      ctx.fillText(label, node.x, labelY);
-
-      ctx.restore();
-    }
-
     ctx.restore();
+    const marks: GalaxyMark[] = [];
+    for (const node of nodeMap.values()) {
+      const sx = w / 2 + x + node.x * zoom,
+        sy = h / 2 + y + node.y * zoom;
+      const r = getRadius(node) * zoom;
+      if (sx < -r - 8 || sy < -r - 8 || sx > w + r + 8 || sy > h + r + 8)
+        continue;
+      const focused =
+        node.id === selectedNodeId ||
+        node.id === hoveredNodeId ||
+        node.id === linkingFrom?.sourceId;
+      const related = !!(
+        lineage?.prerequisiteNodeIds.has(node.id) ||
+        lineage?.dependentNodeIds.has(node.id)
+      );
+      const filtered =
+        kindFilter !== 'all' &&
+        node.kind !== 'root' &&
+        node.kind !== kindFilter;
+      marks.push({
+        node,
+        x: sx,
+        y: sy,
+        r,
+        focused,
+        related,
+        color: colors[node.kind],
+        muted:
+          !focused &&
+          (filtered || !!(activeFocusId && !related && !linkingFrom)),
+      });
+    }
+    labelTargets.current = paintGalaxyMarks(ctx, marks, w, h, {
+      paper: canvasBg,
+      ink,
+      muted,
+      onAccent:
+        styles.getPropertyValue('--ui-accent-solid-on').trim() || '#fff',
+      font: styles.fontFamily || 'system-ui,sans-serif',
+    });
   }, [
     galaxy,
     nodeMap,
-    nodeDepths,
+    guides,
     getRadius,
     selectedNodeId,
     hoveredNodeId,
@@ -978,32 +679,84 @@ export function PrereqGalaxyCanvas({
     pointerWorld,
   ]);
 
-  useEffect(() => {
+  // Subscribe once. Pan, hover and pointer events share a single draw per frame.
+  const drawRef = useRef(paint);
+  const resizeView = useRef({ fitView, selectedNodeId, nodeMap, getRadius });
+  useLayoutEffect(() => {
+    resizeView.current = { fitView, selectedNodeId, nodeMap, getRadius };
+  }, [fitView, selectedNodeId, nodeMap, getRadius]);
+  const frameRef = useRef<number | null>(null);
+  const schedulePaint = useCallback(() => {
+    if (frameRef.current !== null) return;
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = null;
+      drawRef.current();
+    });
+  }, []);
+  useLayoutEffect(() => {
+    drawRef.current = paint;
+    schedulePaint();
+  }, [paint, viewportTick, schedulePaint]);
+
+  useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const syncBounds = () => {
-      const rect = host.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        boundsRef.current = { w: rect.width, h: rect.height };
-        paint();
+    const resize = () => {
+      const w = host.clientWidth,
+        h = host.clientHeight;
+      if (!w || !h || (w === boundsRef.current.w && h === boundsRef.current.h))
+        return;
+      boundsRef.current = { w, h };
+      const view = resizeView.current;
+      if (autoFit.current) {
+        view.fitView();
+        return;
       }
+      // Keep a custom zoom when opening the inspector. Pan only as far as
+      // necessary to keep the chosen node inside the resized canvas.
+      const selected =
+        view.selectedNodeId && view.nodeMap.get(view.selectedNodeId);
+      if (selected && !dragRef.current) {
+        const vp = viewportRef.current;
+        const radius = view.getRadius(selected) * vp.zoom;
+        const shift = (offset: number, limit: number) =>
+          Math.max(-limit, Math.min(limit, offset)) - offset;
+        vp.x += shift(
+          selected.x * vp.zoom + vp.x,
+          Math.max(0, w / 2 - radius - 10),
+        );
+        vp.y += shift(
+          selected.y * vp.zoom + vp.y,
+          Math.max(0, h / 2 - radius - 10),
+        );
+      }
+      setViewportTick((t) => t + 1);
+      schedulePaint();
     };
-    syncBounds();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(syncBounds);
-    ro.observe(host);
-    return () => ro.disconnect();
-  }, [paint]);
-
-  useEffect(() => {
-    paint();
-  }, [paint, viewportTick]);
+    resize();
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+    observer?.observe(host);
+    const themes = new MutationObserver(schedulePaint);
+    for (let el: HTMLElement | null = host; el; el = el.parentElement)
+      themes.observe(el, {
+        attributes: true,
+        attributeFilter: ['data-theme', 'style', 'class'],
+      });
+    return () => {
+      observer?.disconnect();
+      themes.disconnect();
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+    };
+  }, [schedulePaint]);
 
   const zoomAt = useCallback(
     (factor: number, screenX?: number, screenY?: number) => {
       const { w, h } = boundsRef.current;
       const vp = viewportRef.current;
-      const nextZoom = Math.max(0.28, Math.min(2.6, vp.zoom * factor));
+      autoFit.current = false;
+      const nextZoom = Math.max(0.18, Math.min(2.6, vp.zoom * factor));
       const sx = screenX ?? w / 2;
       const sy = screenY ?? h / 2;
       const wx = (sx - w / 2 - vp.x) / vp.zoom;
@@ -1019,16 +772,28 @@ export function PrereqGalaxyCanvas({
     [],
   );
 
-  const handleWheel = (e: ReactWheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const rect = canvasRef.current?.getBoundingClientRect();
-    const sx = rect ? e.clientX - rect.left : undefined;
-    const sy = rect ? e.clientY - rect.top : undefined;
-    zoomAt(e.deltaY < 0 ? 1.12 : 0.89, sx, sy);
-  };
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const wheel = (e: WheelEvent) => {
+      if (!e.deltaY || dragRef.current) return;
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+      const delta = Math.max(-160, Math.min(160, e.deltaY * unit));
+      zoomAt(
+        Math.exp(-delta * 0.00125),
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+      );
+      setHoveredNodeId(null);
+    };
+    canvas.addEventListener('wheel', wheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', wheel);
+  }, [zoomAt]);
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || dragRef.current) return;
     const { wx, wy } = screenToWorld(e.clientX, e.clientY);
     const hit = hitTestNode(wx, wy);
 
@@ -1099,6 +864,7 @@ export function PrereqGalaxyCanvas({
       const nextY = drag.baseY + dy / viewportRef.current.zoom;
       setLiveDragPos({ nodeId: drag.nodeId, x: nextX, y: nextY });
     } else if (drag.kind === 'pan') {
+      autoFit.current = false;
       viewportRef.current = {
         ...viewportRef.current,
         x: drag.baseX + dx,
@@ -1110,8 +876,8 @@ export function PrereqGalaxyCanvas({
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
-    dragRef.current = null;
     if (!drag || drag.pointerId !== e.pointerId) return;
+    dragRef.current = null;
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -1121,8 +887,14 @@ export function PrereqGalaxyCanvas({
     }
 
     if (drag.kind === 'node' && drag.nodeId) {
-      if (drag.moved && liveDragPos && liveDragPos.nodeId === drag.nodeId) {
-        onMoveNode(drag.nodeId, liveDragPos.x, liveDragPos.y);
+      if (drag.moved) {
+        autoFit.current = false;
+        const { zoom } = viewportRef.current;
+        onMoveNode(
+          drag.nodeId,
+          drag.baseX + (e.clientX - drag.startClientX) / zoom,
+          drag.baseY + (e.clientY - drag.startClientY) / zoom,
+        );
       } else if (!drag.moved) {
         onSelectNode(drag.nodeId);
         setSelectedEdgeId(null);
@@ -1147,9 +919,7 @@ export function PrereqGalaxyCanvas({
   const selectedNode = selectedNodeId
     ? (nodeMap.get(selectedNodeId) ?? null)
     : null;
-  const selectedNodeScreen = selectedNode
-    ? worldToScreen(selectedNode.x, selectedNode.y)
-    : null;
+
   const hoveredNode = hoveredNodeId
     ? (nodeMap.get(hoveredNodeId) ?? null)
     : null;
@@ -1160,531 +930,364 @@ export function PrereqGalaxyCanvas({
     ? (galaxy.edges.find((e) => e.id === selectedEdgeId) ?? null)
     : null;
 
-  const canSelectedExpandPrereq = selectedNode
-    ? canNodeExpandPrerequisite(selectedNode)
-    : false;
-
+  const source = selectedNode ?? nodeMap.get(galaxy.rootNodeId);
+  const stopLink = () => {
+    setLinkingFrom(null);
+    setPointerWorld(null);
+  };
   return (
-    <div className="pg-canvas-host" ref={hostRef}>
-      <canvas
-        ref={canvasRef}
-        className={`pg-canvas${linkingFrom ? ' is-linking' : ''}`}
-        aria-label={`知识前置星系画布：${galaxy.title}`}
-        onWheel={handleWheel}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onPointerLeave={() => {
-          if (!dragRef.current) setHoveredNodeId(null);
-        }}
-        onDoubleClick={(e) => {
-          const { wx, wy } = screenToWorld(e.clientX, e.clientY);
-          const hit = hitTestNode(wx, wy);
-          if (!hit) {
-            onAddFreeNode('theory', wx, wy);
-          }
-        }}
-        onContextMenu={(e) => {
-          const { wx, wy } = screenToWorld(e.clientX, e.clientY);
-          const hit = hitTestNode(wx, wy);
-          if (!hit) return;
-          e.preventDefault();
-          onSelectNode(hit.id);
-          setContextMenu({ node: hit, x: e.clientX, y: e.clientY });
-        }}
-      />
+    <div className="pg-graph">
+      {source && (
+        <GalaxyToolbar
+          key={galaxy.id}
+          title={galaxy.title}
+          counts={counts}
+          filter={kindFilter}
+          choose={setKindFilter}
+          source={source}
+          linking={!!linkingFrom}
+          link={(mode) => {
+            if (linkingFrom) {
+              stopLink();
+              return;
+            }
+            setSelectedEdgeId(null);
+            setPointerWorld(null);
+            setKindFilter('all');
+            setLinkingFrom({ sourceId: source.id, mode });
+          }}
+          add={(kind) => {
+            stopLink();
+            setKindFilter('all');
+            if (source.kind === 'foundation' && kind === 'theory')
+              onAddUpperTheory(source.id);
+            else onExpandChild(source.id, kind);
+          }}
+          arrange={() => {
+            stopLink();
+            fitRequested.current = true;
+            onAutoLayout();
+          }}
+        />
+      )}
+      <div className="pg-canvas-host" ref={hostRef}>
+        <canvas
+          ref={canvasRef}
+          className={`pg-canvas${linkingFrom ? ' is-linking' : hoveredNodeId ? ' is-hovered' : ''}`}
+          aria-label={`知识前置星系画布：${galaxy.title}`}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={() => {
+            dragRef.current = null;
+            setLiveDragPos(null);
+            setHoveredNodeId(null);
+          }}
+          onPointerLeave={() => {
+            if (!dragRef.current) setHoveredNodeId(null);
+            setPointerWorld(null);
+          }}
+          onDoubleClick={(e) => {
+            const { wx, wy } = screenToWorld(e.clientX, e.clientY);
+            const hit = hitTestNode(wx, wy);
+            if (!linkingFrom && !hit && !hitTestEdge(wx, wy)) {
+              onAddFreeNode('theory', wx, wy);
+            }
+          }}
+          onContextMenu={(e) => {
+            const { wx, wy } = screenToWorld(e.clientX, e.clientY);
+            const hit = hitTestNode(wx, wy);
+            if (!hit) return;
+            e.preventDefault();
+            stopLink();
+            setHoveredNodeId(null);
+            setSelectedEdgeId(null);
+            setContextMenu({ node: hit, x: e.clientX, y: e.clientY });
+          }}
+        />
 
-      {/* Top-Left Legend & Semantic Type Filter Strip */}
-      <div className="pg-hud-left">
-        <span className="pg-hud-title">{galaxy.title}</span>
-        <div
-          className="pg-legend-pills"
-          role="group"
-          aria-label="按节点类型筛选高亮"
-        >
-          <button
-            type="button"
-            className={`pg-legend-pill${kindFilter === 'all' ? ' is-active' : ''}`}
-            onClick={() => setKindFilter('all')}
-          >
-            全部 {galaxy.nodes.length}
-          </button>
-          <button
-            type="button"
-            className={`pg-legend-pill is-theory${kindFilter === 'theory' ? ' is-active' : ''}`}
-            onClick={() =>
-              setKindFilter((f) => (f === 'theory' ? 'all' : 'theory'))
-            }
-          >
-            <i className="pg-legend-dot is-theory" />
-            理论 {countsByKind.theory}
-          </button>
-          <button
-            type="button"
-            className={`pg-legend-pill is-foundation${kindFilter === 'foundation' ? ' is-active' : ''}`}
-            onClick={() =>
-              setKindFilter((f) => (f === 'foundation' ? 'all' : 'foundation'))
-            }
-          >
-            <i className="pg-legend-dot is-foundation" />
-            底层常识 {countsByKind.foundation}
-          </button>
-          <button
-            type="button"
-            className={`pg-legend-pill is-application${kindFilter === 'application' ? ' is-active' : ''}`}
-            onClick={() =>
-              setKindFilter((f) =>
-                f === 'application' ? 'all' : 'application',
-              )
-            }
-          >
-            <i className="pg-legend-dot is-application" />
-            应用 {countsByKind.application}
-          </button>
-        </div>
-      </div>
-
-      {/* Top-Right Canvas GUI Operations */}
-      <div className="pg-hud-right">
-        <div className="pg-hud-group" role="group" aria-label="星系快捷操作">
-          {selectedNode?.kind === 'foundation' ? (
-            <>
-              <button
-                type="button"
-                className="pg-hud-btn is-theory"
-                title="基于当前底层常识向上新建一个被它支撑的理论节点"
-                onClick={() => onAddUpperTheory(selectedNode.id)}
-              >
-                + 支撑理论
-              </button>
-              <button
-                type="button"
-                className={`pg-hud-btn is-foundation${linkingFrom?.mode === 'support' ? ' is-active' : ''}`}
-                title="连续点击多个已有上层理论/应用节点，反向建立「底层支撑」关系（点击空白或 Esc 结束）"
-                onClick={() => {
-                  if (linkingFrom) {
-                    setLinkingFrom(null);
-                    return;
-                  }
-                  setLinkingFrom({
-                    sourceId: selectedNode.id,
-                    mode: 'support',
-                  });
-                }}
-              >
-                {linkingFrom?.mode === 'support' ? '完成反连' : '反向连理论'}
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="pg-hud-btn is-theory"
-                title="向当前选中节点（或中心主题）扩展一个理论节点"
-                onClick={() =>
-                  onExpandChild(selectedNode?.id ?? galaxy.rootNodeId, 'theory')
-                }
-              >
-                + 理论
-              </button>
-              <button
-                type="button"
-                className="pg-hud-btn is-foundation"
-                title="向当前选中节点（或中心主题）扩展一个终结底层常识前置节点"
-                onClick={() =>
-                  onExpandChild(
-                    selectedNode?.id ?? galaxy.rootNodeId,
-                    'foundation',
-                  )
-                }
-              >
-                + 常识
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            className="pg-hud-btn is-application"
-            title="向当前选中节点（或中心主题）扩展一个应用节点"
-            onClick={() =>
-              onExpandChild(
-                selectedNode?.id ?? galaxy.rootNodeId,
-                'application',
-              )
-            }
-          >
-            + 应用
-          </button>
-          {selectedNode?.kind !== 'foundation' && (
+        {linkingFrom && (
+          <div className="pg-linking-banner" role="status">
+            <GalaxyIcon name="link" />
+            <span>
+              {linkingFrom.mode === 'support'
+                ? '依次选择需要此支撑的上层节点'
+                : '点击一个节点，设为「' +
+                  (nodeMap.get(linkingFrom.sourceId)?.title ?? '当前节点') +
+                  '」的前置'}
+            </span>
+            <button type="button" className="pg-ghost-btn" onClick={stopLink}>
+              结束 · Esc
+            </button>
+          </div>
+        )}
+        {/* Selected Edge Quick Action Pill */}
+        {selectedEdge && (
+          <div className="pg-edge-pill">
+            <span>
+              {nodeMap.get(selectedEdge.sourceId)?.title ?? '?'} →{' '}
+              {nodeMap.get(selectedEdge.targetId)?.title ?? '?'} ·{' '}
+              {PREREQ_EDGE_LABEL[selectedEdge.relation]}
+            </span>
             <button
               type="button"
-              className={`pg-hud-btn${linkingFrom ? ' is-active' : ''}`}
-              title={
-                linkingFrom
-                  ? '点击目标节点完成前置连线（Esc 取消）'
-                  : '先选中源节点，再点击此按钮连接多前置 DAG 依赖'
-              }
+              className="pg-ghost-btn is-danger"
               onClick={() => {
-                if (linkingFrom) {
-                  setLinkingFrom(null);
-                  return;
-                }
-                const src = selectedNode ?? nodeMap.get(galaxy.rootNodeId);
-                if (!src || !canNodeExpandPrerequisite(src)) return;
-                setLinkingFrom({ sourceId: src.id, mode: 'prerequisite' });
+                onRemoveEdge(selectedEdge.id);
+                setSelectedEdgeId(null);
               }}
             >
-              {linkingFrom ? '取消连线' : '连前置'}
+              断开连线
             </button>
+            <button
+              type="button"
+              className="pg-ghost-btn"
+              aria-label="取消选中连线"
+              onClick={() => setSelectedEdgeId(null)}
+            >
+              <GalaxyIcon name="close" />
+            </button>
+          </div>
+        )}
+
+        {/* Hover Tooltip */}
+        {!contextMenu &&
+          hoveredNode &&
+          hoveredScreen &&
+          !liveDragPos &&
+          !linkingFrom &&
+          hoveredNode.id !== selectedNodeId && (
+            <div
+              className="pg-tooltip"
+              style={{
+                left: Math.min(
+                  Math.max(
+                    8,
+                    hoveredScreen.sx +
+                      12 +
+                      getRadius(hoveredNode) * viewportRef.current.zoom,
+                  ),
+                  Math.max(12, boundsRef.current.w - 250),
+                ),
+                top: Math.min(
+                  Math.max(8, hoveredScreen.sy + 16),
+                  Math.max(12, boundsRef.current.h - 132),
+                ),
+              }}
+            >
+              <div className="pg-tooltip-head">
+                <span className={`pg-kind-badge is-${hoveredNode.kind}`}>
+                  {PREREQ_NODE_META[hoveredNode.kind].shortLabel}
+                </span>
+                <strong>{hoveredNode.title}</strong>
+              </div>
+              <span className="pg-tooltip-meta">
+                {hoveredNode.kind === 'root'
+                  ? '中心主题星 · L0'
+                  : `第 ${nodeDepths.get(hoveredNode.id) ?? 1} 级 · ${
+                      hoveredNode.kind === 'foundation'
+                        ? '底层常识（可反向支撑上层理论）'
+                        : PREREQ_NODE_META[hoveredNode.kind].label
+                    }`}
+                {hoveredNode.boundDocPaths.length > 0
+                  ? ` · 已绑 ${hoveredNode.boundDocPaths.length} 篇文档`
+                  : ' · 点击查看知识面板'}
+              </span>
+              {hoveredNode.summaryMarkdown.trim() && (
+                <p className="pg-tooltip-excerpt">
+                  {stripSummaryExcerpt(hoveredNode.summaryMarkdown)}
+                </p>
+              )}
+            </div>
           )}
-        </div>
-        <button
-          type="button"
-          className="pg-hud-btn is-surface"
-          title="按星系层级轨道自动整理全部节点位置"
-          onClick={() => {
-            onAutoLayout();
-            window.requestAnimationFrame(() => fitView());
-          }}
-        >
-          整理星系
-        </button>
-      </div>
 
-      {/* Active Linking Mode Banner */}
-      {linkingFrom && (
-        <div className="pg-linking-banner" role="status">
-          <span>
-            {linkingFrom.mode === 'support'
-              ? `反向支撑模式：连续点击上层理论或应用节点，让「${nodeMap.get(linkingFrom.sourceId)?.title ?? '节点'}」成为它们的前置支撑（点击空白或 Esc 结束）`
-              : `正在为「${nodeMap.get(linkingFrom.sourceId)?.title ?? '节点'}」连接前置依赖：请点击目标节点（Esc 取消）`}
-          </span>
-          <button
-            type="button"
-            className="pg-ghost-btn"
-            onClick={() => setLinkingFrom(null)}
-          >
-            {linkingFrom.mode === 'support' ? '完成' : '取消'}
-          </button>
-        </div>
-      )}
-
-      {/* Selected-Node Quick Floating Expansion Bar */}
-      {selectedNode &&
-        selectedNodeScreen &&
-        !linkingFrom &&
-        !liveDragPos &&
-        selectedNodeScreen.sx > 40 &&
-        selectedNodeScreen.sx < boundsRef.current.w - 40 &&
-        selectedNodeScreen.sy > 60 &&
-        selectedNodeScreen.sy < boundsRef.current.h - 40 && (
+        {/* Right-Click Node Context Menu */}
+        {contextMenu && (
           <div
-            className="pg-node-quickbar"
+            className="pg-sb-ctx-menu"
             style={{
               left: Math.max(
-                148,
-                Math.min(boundsRef.current.w - 155, selectedNodeScreen.sx),
+                6,
+                Math.min(contextMenu.x, window.innerWidth - 182),
               ),
               top: Math.max(
-                54,
-                selectedNodeScreen.sy -
-                  getRadius(selectedNode) * viewportRef.current.zoom -
-                  40,
+                6,
+                Math.min(contextMenu.y, window.innerHeight - 201),
               ),
             }}
-            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
           >
-            {selectedNode.kind === 'foundation' ? (
+            {canNodeExpandPrerequisite(contextMenu.node) ? (
               <>
                 <button
                   type="button"
-                  title="基于此底层常识向上新建一个理论节点（理论 → 常识）"
-                  onClick={() => onAddUpperTheory(selectedNode.id)}
+                  onClick={() => {
+                    onExpandChild(contextMenu.node.id, 'theory');
+                    setContextMenu(null);
+                  }}
                 >
-                  +上层理论
+                  添加前置理论
                 </button>
                 <button
                   type="button"
-                  title="连续点击多个已有上层理论/应用节点，反向建立底层支撑"
-                  onClick={() =>
+                  onClick={() => {
+                    onExpandChild(contextMenu.node.id, 'foundation');
+                    setContextMenu(null);
+                  }}
+                >
+                  添加底层常识
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectNode(contextMenu.node.id);
+                    setKindFilter('all');
                     setLinkingFrom({
-                      sourceId: selectedNode.id,
-                      mode: 'support',
-                    })
-                  }
+                      sourceId: contextMenu.node.id,
+                      mode: 'prerequisite',
+                    });
+                    setContextMenu(null);
+                  }}
                 >
-                  连上层理论
-                </button>
-                <button
-                  type="button"
-                  title="扩展下游应用节点"
-                  onClick={() => onExpandChild(selectedNode.id, 'application')}
-                >
-                  +应用
+                  连接已有前置
                 </button>
               </>
             ) : (
               <>
                 <button
                   type="button"
-                  disabled={!canSelectedExpandPrereq}
-                  title="扩展下级前置理论节点"
-                  onClick={() => onExpandChild(selectedNode.id, 'theory')}
+                  onClick={() => {
+                    onAddUpperTheory(contextMenu.node.id);
+                    setContextMenu(null);
+                  }}
                 >
-                  +理论
+                  新建上层理论
                 </button>
                 <button
                   type="button"
-                  disabled={!canSelectedExpandPrereq}
-                  title="添加底层常识（终结原子前置）"
-                  onClick={() => onExpandChild(selectedNode.id, 'foundation')}
-                >
-                  +常识
-                </button>
-                <button
-                  type="button"
-                  title="扩展下游应用节点"
-                  onClick={() => onExpandChild(selectedNode.id, 'application')}
-                >
-                  +应用
-                </button>
-                <button
-                  type="button"
-                  title="点击另一个已有前置节点建立多前置 DAG 依赖"
-                  onClick={() =>
+                  onClick={() => {
+                    onSelectNode(contextMenu.node.id);
+                    setKindFilter('all');
                     setLinkingFrom({
-                      sourceId: selectedNode.id,
-                      mode: 'prerequisite',
-                    })
-                  }
+                      sourceId: contextMenu.node.id,
+                      mode: 'support',
+                    });
+                    setContextMenu(null);
+                  }}
                 >
-                  连前置
+                  连接上层节点
                 </button>
-                {selectedNode.kind === 'theory' && (
-                  <button
-                    type="button"
-                    title="将此理论反向连向需要它的更上层理论/应用"
-                    onClick={() =>
-                      setLinkingFrom({
-                        sourceId: selectedNode.id,
-                        mode: 'support',
-                      })
-                    }
-                  >
-                    支撑上层
-                  </button>
-                )}
               </>
             )}
-            {selectedNode.kind !== 'root' && (
-              <button
-                type="button"
-                className="is-danger"
-                title="删除此节点"
-                onClick={() => onDeleteNode(selectedNode.id)}
-              >
-                ×
-              </button>
-            )}
-          </div>
-        )}
-
-      {/* Selected Edge Quick Action Pill */}
-      {selectedEdge && (
-        <div className="pg-edge-pill">
-          <span>
-            {nodeMap.get(selectedEdge.sourceId)?.title ?? '?'} →{' '}
-            {nodeMap.get(selectedEdge.targetId)?.title ?? '?'} ·{' '}
-            {PREREQ_EDGE_LABEL[selectedEdge.relation]}
-          </span>
-          <button
-            type="button"
-            className="pg-ghost-btn is-danger"
-            onClick={() => {
-              onRemoveEdge(selectedEdge.id);
-              setSelectedEdgeId(null);
-            }}
-          >
-            断开连线
-          </button>
-          <button
-            type="button"
-            className="pg-ghost-btn"
-            onClick={() => setSelectedEdgeId(null)}
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      {/* Hover Tooltip */}
-      {hoveredNode &&
-        hoveredScreen &&
-        !liveDragPos &&
-        hoveredNode.id !== selectedNodeId && (
-          <div
-            className="pg-tooltip"
-            style={{
-              left: Math.min(
-                hoveredScreen.sx + 18,
-                Math.max(12, boundsRef.current.w - 250),
-              ),
-              top: Math.min(
-                hoveredScreen.sy + 14,
-                Math.max(12, boundsRef.current.h - 110),
-              ),
-            }}
-          >
-            <div className="pg-tooltip-head">
-              <span className={`pg-kind-badge is-${hoveredNode.kind}`}>
-                {PREREQ_NODE_META[hoveredNode.kind].shortLabel}
-              </span>
-              <strong>{hoveredNode.title}</strong>
-            </div>
-            <span className="pg-tooltip-meta">
-              {hoveredNode.kind === 'root'
-                ? '中心主题星 · L0'
-                : `第 ${nodeDepths.get(hoveredNode.id) ?? 1} 级 · ${
-                    hoveredNode.kind === 'foundation'
-                      ? '底层常识（可反向支撑上层理论）'
-                      : PREREQ_NODE_META[hoveredNode.kind].label
-                  }`}
-              {hoveredNode.boundDocPaths.length > 0
-                ? ` · 已绑 ${hoveredNode.boundDocPaths.length} 篇文档`
-                : ' · 点击查看知识面板'}
-            </span>
-            {hoveredNode.summaryMarkdown.trim() && (
-              <p className="pg-tooltip-excerpt">
-                {stripSummaryExcerpt(hoveredNode.summaryMarkdown)}
-              </p>
-            )}
-          </div>
-        )}
-
-      {/* Bottom-Left Subtle Interaction Hint */}
-      <div className="pg-bottom-hint">
-        双击空白处新建节点 · 拖拽节点调整星系 · 点击节点展开知识与绑定文档
-      </div>
-
-      {/* Bottom-Right Zoom Pill */}
-      <div className="pg-zoom-pill" aria-label="星系缩放控制">
-        <button type="button" title="缩小" onClick={() => zoomAt(0.84)}>
-          −
-        </button>
-        <button
-          type="button"
-          className="pg-zoom-readout"
-          title="适配全部节点"
-          onClick={fitView}
-        >
-          {zoomPct}%
-        </button>
-        <button type="button" title="放大" onClick={() => zoomAt(1.18)}>
-          +
-        </button>
-      </div>
-
-      {/* Right-Click Node Context Menu */}
-      {contextMenu && (
-        <div
-          className="pg-sb-ctx-menu"
-          style={{
-            left: Math.min(contextMenu.x, window.innerWidth - 190),
-            top: Math.min(contextMenu.y, window.innerHeight - 210),
-          }}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          {canNodeExpandPrerequisite(contextMenu.node) ? (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  onExpandChild(contextMenu.node.id, 'theory');
-                  setContextMenu(null);
-                }}
-              >
-                + 扩展前置理论节点
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onExpandChild(contextMenu.node.id, 'foundation');
-                  setContextMenu(null);
-                }}
-              >
-                + 添加底层常识前置
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setLinkingFrom({
-                    sourceId: contextMenu.node.id,
-                    mode: 'prerequisite',
-                  });
-                  setContextMenu(null);
-                }}
-              >
-                连线到已有前置节点…
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  onAddUpperTheory(contextMenu.node.id);
-                  setContextMenu(null);
-                }}
-              >
-                + 新建被支撑的上层理论
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setLinkingFrom({
-                    sourceId: contextMenu.node.id,
-                    mode: 'support',
-                  });
-                  setContextMenu(null);
-                }}
-              >
-                反向连线至上层理论（可连多个）…
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              onExpandChild(contextMenu.node.id, 'application');
-              setContextMenu(null);
-            }}
-          >
-            + 扩展应用节点
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onSelectNode(contextMenu.node.id);
-              setContextMenu(null);
-            }}
-          >
-            打开右侧知识与绑定文档面板
-          </button>
-          {contextMenu.node.kind !== 'root' && (
             <button
               type="button"
-              className="is-danger"
               onClick={() => {
-                onDeleteNode(contextMenu.node.id);
+                onExpandChild(contextMenu.node.id, 'application');
                 setContextMenu(null);
               }}
             >
-              删除节点
+              延伸应用
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onSelectNode(contextMenu.node.id);
+                setContextMenu(null);
+              }}
+            >
+              查看节点详情
+            </button>
+            {contextMenu.node.kind !== 'root' && (
+              <button
+                type="button"
+                className="is-danger"
+                onClick={() => {
+                  onDeleteNode(contextMenu.node.id);
+                  setContextMenu(null);
+                }}
+              >
+                删除节点
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      <footer className="pg-status">
+        <div className="pg-totals">
+          <span title="节点总数">
+            <GalaxyIcon name="graph" size={14} />
+            {counts.all} 节点
+          </span>
+          <span title="连线总数">
+            <GalaxyIcon name="link" size={13} />
+            {galaxy.edges.length} 连线
+          </span>
+          <span title="已绑定的不同文档">
+            <GalaxyIcon name="doc" size={13} />
+            {docCount} 文档
+          </span>
+          {!!isolated.length && (
+            <button
+              type="button"
+              title="定位下一个未连接的节点"
+              onClick={() => {
+                const index = isolated.findIndex(
+                  (n) => n.id === selectedNodeId,
+                );
+                const target = isolated[(index + 1) % isolated.length]!;
+                centerNode(target);
+                onSelectNode(target.id);
+              }}
+            >
+              {isolated.length} 未连接
             </button>
           )}
         </div>
-      )}
+        <span className="pg-hint">双击空白新建 · 拖动平移 · 滚轮缩放</span>
+        <div className="pg-view-tools" role="group" aria-label="星系视图">
+          <button
+            type="button"
+            title="网格与轨道"
+            aria-label="网格与轨道"
+            aria-pressed={guides}
+            onClick={() => setGuides((v) => !v)}
+          >
+            <GalaxyIcon name="orbit" />
+          </button>
+          <button
+            type="button"
+            aria-label="缩小"
+            title="缩小"
+            onClick={() => zoomAt(1 / 1.2)}
+          >
+            <GalaxyIcon name="minus" />
+          </button>
+          <button
+            type="button"
+            className="pg-zoom-readout"
+            title="适配全部节点"
+            onClick={fitView}
+          >
+            {zoomPct}%
+          </button>
+          <button
+            type="button"
+            aria-label="放大"
+            title="放大"
+            onClick={() => zoomAt(1.2)}
+          >
+            <GalaxyIcon name="plus" />
+          </button>
+          <button
+            type="button"
+            aria-label="适配全部节点"
+            title="适配全部节点"
+            onClick={fitView}
+          >
+            <GalaxyIcon name="fit" />
+          </button>
+        </div>
+      </footer>
     </div>
   );
 }

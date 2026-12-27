@@ -518,7 +518,8 @@ export const QuantDataGrid = memo(function QuantDataGrid({
                 type="text"
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
-                placeholder="筛选…"
+                placeholder="筛选当前页…"
+                title="仅筛选当前页，完整数据请在编辑器「数据」中查询"
                 aria-label="筛选当前页结果"
               />
               {filterText && (

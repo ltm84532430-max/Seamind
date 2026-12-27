@@ -143,6 +143,7 @@ export interface IdeCodeEditorProps {
   readOnly?: boolean;
   showMinimap?: boolean;
   jumpRequest?: IdeJumpRequest | null;
+  focusNonce?: number;
   onChange: (nextValue: string) => void;
   onSave?: (latestValue: string) => void;
   onFormat?: () => void;
@@ -268,6 +269,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   readOnly = false,
   showMinimap = true,
   jumpRequest,
+  focusNonce = 0,
   onChange,
   onSave,
   onFormat,
@@ -907,6 +909,19 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
       scheduleMinimapTokenize(view ? view.state.doc.toString() : value, true);
     }
   }, [scheduleMinimapTokenize, showMinimap]);
+
+  useEffect(() => {
+    if (!focusNonce) return;
+    const view = viewRef.current;
+    if (!view) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (viewRef.current !== view) return;
+      view.requestMeasure();
+      view.focus();
+      scheduleMinimapDraw();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [focusNonce, scheduleMinimapDraw]);
 
   useEffect(() => {
     if (!jumpRequest) return;

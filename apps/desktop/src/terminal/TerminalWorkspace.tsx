@@ -4329,6 +4329,11 @@ export function TerminalWorkspace({
                         setCodeLabFiles(deleteCodeLabFile(fileId))
                       }
                       mountedDataFiles={mountedDataFiles}
+                      onOpenDataExplorer={() => {
+                        const handle = labRefs.current.get(activeTabId);
+                        if (handle) handle.openDataExplorer();
+                        else showTempNotice('请先打开要分析的实验本');
+                      }}
                       dbConnections={dbConnections}
                       pythonEnvs={pythonEnvs}
                       rEnvs={rEnvs}

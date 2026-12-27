@@ -81,6 +81,7 @@ export interface EditorWorkspaceSidebarProps {
   onDeleteFile: (fileId: string) => void;
   // Data & Env props for unified Settings panel
   mountedDataFiles: DataLabMountedFile[];
+  onOpenDataExplorer?: () => void;
   dbConnections: DataLabDbConnection[];
   pythonEnvs: PythonEnvInfo[];
   rEnvs: REnvInfo[];
@@ -360,6 +361,7 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
   onToggleStarFile,
   onDeleteFile,
   mountedDataFiles,
+  onOpenDataExplorer,
   dbConnections,
   pythonEnvs,
   rEnvs,
@@ -1308,6 +1310,28 @@ export const EditorWorkspaceSidebar = memo(function EditorWorkspaceSidebar({
 
       {/* Subtle Obsidian-Style Bottom-Left Unified Settings Trigger */}
       <div className="obsidian-bottom-bar">
+        {onOpenDataExplorer && (
+          <button
+            type="button"
+            className="obsidian-settings-trigger"
+            title="数据集 · 打开当前实验本的数据探索器"
+            onClick={onOpenDataExplorer}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden="true"
+            >
+              <ellipse cx="10" cy="5" rx="7" ry="3" />
+              <path d="M3 5v10c0 4 14 4 14 0V5M3 10c0 4 14 4 14 0" />
+            </svg>
+            <span>数据集</span>
+          </button>
+        )}
         <button
           type="button"
           className={`obsidian-settings-trigger${settingsOpen ? ' is-active' : ''}`}

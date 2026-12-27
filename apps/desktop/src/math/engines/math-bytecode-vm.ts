@@ -63,6 +63,7 @@ const enum OpCode {
   MEAN_N = 41,
   STDEV_N = 42,
   STDEVP_N = 43,
+  SQUARE = 44,
 }
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -631,6 +632,15 @@ export function compileToBytecode(
         return;
       case 'bin':
         emit(node.left);
+        if (
+          node.op === '^' &&
+          node.right.kind === 'num' &&
+          node.right.value === 2
+        ) {
+          ops.push(OpCode.SQUARE);
+          operands.push(0);
+          return;
+        }
         emit(node.right);
         ops.push(
           node.op === '+'
@@ -719,6 +729,9 @@ export function runBytecodeFast(
         break;
       case OpCode.NEG:
         st[sp - 1] = -st[sp - 1]!;
+        break;
+      case OpCode.SQUARE:
+        st[sp - 1] *= st[sp - 1];
         break;
       case OpCode.ADD: {
         const b = st[--sp]!;
@@ -890,6 +903,89 @@ export function runBytecodeFast(
 
   const out = sp > 0 ? st[0]! : NaN;
   return Number.isFinite(out) ? out : NaN;
+}
+
+// Dispatch once per tile instead of once per point. Keep the usual short
+// arithmetic stack in L1, and leave uncommon functions to the scalar VM.
+const TILE = 128;
+const tileStack = new Float64Array(TILE * 16);
+
+export function evaluateSurfaceBatch(
+  program: CompiledBytecodeProgram,
+  slots: Float64Array,
+  xs: Float64Array,
+  ys: Float64Array,
+  out: Float64Array,
+) {
+  const { opcodes, operands, constants } = program;
+  const stack = tileStack;
+  for (let offset = 0; offset < out.length; offset += TILE) {
+    const n = Math.min(TILE, out.length - offset);
+    let top = -TILE;
+    for (let pc = 0; pc < opcodes.length; pc++) {
+      const arg = operands[pc];
+      const op = opcodes[pc];
+      const prev = top - TILE;
+      switch (op) {
+        case OpCode.PUSH_CONST:
+        case OpCode.LOAD_VAR: {
+          top += TILE;
+          if (top >= stack.length) return false;
+          if (op === OpCode.LOAD_VAR && arg < 2) {
+            const coords = arg === 0 ? xs : ys;
+            for (let j = 0; j < n; j++) stack[top + j] = coords[offset + j];
+          } else {
+            stack.fill(
+              op === OpCode.PUSH_CONST ? constants[arg] : slots[arg],
+              top,
+              top + n,
+            );
+          }
+          break;
+        }
+        case OpCode.NEG:
+          for (let j = top; j < top + n; j++) stack[j] = -stack[j];
+          break;
+        case OpCode.SQUARE:
+          for (let j = top; j < top + n; j++) stack[j] *= stack[j];
+          break;
+        case OpCode.ADD:
+          for (let j = prev; j < prev + n; j++) stack[j] += stack[j + TILE];
+          top = prev;
+          break;
+        case OpCode.SUB:
+          for (let j = prev; j < prev + n; j++) stack[j] -= stack[j + TILE];
+          top = prev;
+          break;
+        case OpCode.MUL:
+          for (let j = prev; j < prev + n; j++) stack[j] *= stack[j + TILE];
+          top = prev;
+          break;
+        case OpCode.DIV:
+          for (let j = prev; j < prev + n; j++)
+            stack[j] = stack[j + TILE] === 0 ? NaN : stack[j] / stack[j + TILE];
+          top = prev;
+          break;
+        case OpCode.SIN:
+          for (let j = top; j < top + n; j++) stack[j] = Math.sin(stack[j]);
+          break;
+        case OpCode.COS:
+          for (let j = top; j < top + n; j++) stack[j] = Math.cos(stack[j]);
+          break;
+        case OpCode.SQRT:
+          for (let j = top; j < top + n; j++) stack[j] = Math.sqrt(stack[j]);
+          break;
+        case OpCode.EXP:
+          for (let j = top; j < top + n; j++) stack[j] = Math.exp(stack[j]);
+          break;
+        default:
+          return false;
+      }
+    }
+    if (top !== 0) return false;
+    for (let j = 0; j < n; j++) out[offset + j] = stack[j];
+  }
+  return true;
 }
 
 export function createBytecodeEvaluator(

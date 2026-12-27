@@ -7,10 +7,15 @@ import type {
   MathSceneObject,
 } from '../scene-graph/math-scene-types';
 import type { MathStoryDeck } from '../step-through/story-deck-types';
-import { resolveSurfaceDomain } from '../scene-graph/surface-domain';
+import {
+  DISK_WARP_INSET,
+  resolveSurfaceDomain,
+} from '../scene-graph/surface-domain';
 
 function pythonDiskCoordinates(u: string, v: string, radius: number) {
-  return `${u} * np.sqrt(1 - 0.5 * (${v} / ${radius})**2), ${v} * np.sqrt(1 - 0.5 * (${u} / ${radius})**2)`;
+  const coord = (a: string, b: string) =>
+    `${a} * np.sqrt(1 - 0.5 * (${b} / ${radius})**2) * np.where(${b} == 0, 1, ${DISK_WARP_INSET})`;
+  return `${coord(u, v)}, ${coord(v, u)}`;
 }
 
 function toPythonExpr(expr: string): string {

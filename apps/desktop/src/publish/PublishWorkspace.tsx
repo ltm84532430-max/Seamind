@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { isTauri } from '@tauri-apps/api/core';
 import { CodeLanguageIcon } from '../development/DevelopmentFileIcon';
 import type { LibrarySnapshot } from '../library/library';
@@ -19,23 +27,42 @@ import {
   IdeTreeSearchGlyph,
 } from '../terminal/ide/IdeFileIcons';
 import type { IdeGitHubAuthStatus } from '../terminal/ide/ide-types';
+import { PublishGitPipelinePanel } from './PublishGitPipelinePanel';
 import { PublishNewProjectModal } from './PublishNewProjectModal';
 import { PublishPickerModal } from './PublishPickerModal';
+import { PublishRepoHeatmapPanel } from './PublishRepoHeatmap';
 import { publishApi } from './publish-api';
 import {
+  addPublishFolderPath,
   buildPublishExportPayloads,
+  buildPublishFolderTree,
+  computeFallbackPublishTargetPath,
   countPendingPublishItems,
   createPublishProject,
+  deletePublishFolderPaths,
+  detectCustomFileLanguage,
+  expandPublishFolderAncestors,
+  flattenPublishFolderTree,
   formatPublishCommitMessage,
+  formatPublishFolderOptionLabel,
   formatPublishRelativeTime,
   loadPublishStore,
+  normalizePublishFolderPath,
   PUBLISH_MANIFEST_CHANGED_EVENT,
   PUBLISH_PROJECT_TEMPLATES,
   PUBLISH_SITE_THEMES,
+  renamePublishFolderPaths,
+  resolveNewPublishFolderPath,
+  sanitizeCustomRepoPath,
   savePublishStore,
+  slugifyPublishName,
   suggestGitHubRepoSlug,
+  type PublishFolderTreeNode,
 } from './publish-model';
 import type {
+  PublishGitActionKind,
+  PublishGitRepoState,
+  PublishGitStep,
   PublishItemDiff,
   PublishManifestItem,
   PublishPagesStatus,
@@ -62,12 +89,13 @@ export interface PublishWorkspaceProps {
 }
 
 type SidebarFilter = 'all' | PublishSourceKind | 'pending';
-type MainTab = 'manifest' | 'site' | 'automation';
-type ItemPreviewTab = 'rendered' | 'diff' | 'source';
+type MainTab = 'manifest' | 'git' | 'site' | 'automation';
+type ItemPreviewTab = 'edit' | 'rendered' | 'diff' | 'source';
 
 function sourceKindLabel(kind: PublishSourceKind): string {
   if (kind === 'jupyter') return 'Jupyter';
   if (kind === 'code') return '代码';
+  if (kind === 'custom') return '自建';
   return '知识库';
 }
 
@@ -169,12 +197,26 @@ export function PublishWorkspace({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [creatingFolder, setCreatingFolder] = useState(false);
+  /** When set alongside `creatingFolder`, opens the inline creator directly inside that parent folder. */
+  const [creatingFolderAnchor, setCreatingFolderAnchor] = useState<
+    string | null
+  >(null);
   const [newFolderDraft, setNewFolderDraft] = useState('');
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
+  const [folderContextMenu, setFolderContextMenu] = useState<{
+    path: string;
+    name: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const folderContextMenuRef = useRef<HTMLDivElement | null>(null);
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   const [renameFolderDraft, setRenameFolderDraft] = useState('');
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerFolder, setPickerFolder] = useState('');
+  const [pickerInitialTab, setPickerInitialTab] =
+    useState<PublishSourceKind>('knowledge');
   const [mainTab, setMainTab] = useState<MainTab>('manifest');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [previewTab, setPreviewTab] = useState<ItemPreviewTab>('rendered');
@@ -183,6 +225,24 @@ export function PublishWorkspace({
   const [undoRemoved, setUndoRemoved] = useState<PublishManifestItem | null>(
     null,
   );
+  const customScanTimerRef = useRef<number | null>(null);
+
+  const openPicker = useCallback(
+    (folder: string, tab: PublishSourceKind = 'knowledge') => {
+      setPickerFolder(folder);
+      setPickerInitialTab(tab);
+      setPickerOpen(true);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (customScanTimerRef.current !== null) {
+        window.clearTimeout(customScanTimerRef.current);
+      }
+    };
+  }, []);
 
   // GitHub auth & repo binding
   const [authStatus, setAuthStatus] = useState<IdeGitHubAuthStatus | null>(
@@ -210,6 +270,18 @@ export function PublishWorkspace({
   const [commitDraft, setCommitDraft] = useState('');
   const [allowWarnings, setAllowWarnings] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [gitState, setGitState] = useState<PublishGitRepoState | null>(null);
+  const [gitInspectBusy, setGitInspectBusy] = useState(false);
+  const [gitActionBusy, setGitActionBusy] = useState<string | null>(null);
+  const [heatmapRefreshNonce, setHeatmapRefreshNonce] = useState(0);
+  const [lastPipelineSteps, setLastPipelineSteps] = useState<PublishGitStep[]>(
+    [],
+  );
+  const [lastPipelineError, setLastPipelineError] = useState<{
+    message: string;
+    errorCode?: string | null;
+    missingWorkflowScope?: boolean;
+  } | null>(null);
   const [localNotice, setLocalNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
@@ -331,6 +403,26 @@ export function PublishWorkspace({
     [flashNotice],
   );
 
+  const refreshGitState = useCallback(async (targetProject: PublishProject) => {
+    if (!isTauri()) return;
+    const targetId = targetProject.id;
+    setGitInspectBusy(true);
+    try {
+      const st = await publishApi.gitInspect(targetProject.siteConfig);
+      if (activeProjectIdRef.current === targetId) {
+        setGitState(st);
+      }
+    } catch {
+      if (activeProjectIdRef.current === targetId) {
+        setGitState(null);
+      }
+    } finally {
+      if (activeProjectIdRef.current === targetId) {
+        setGitInspectBusy(false);
+      }
+    }
+  }, []);
+
   const refreshPagesStatus = useCallback(
     async (owner: string, repo: string, targetProjectId?: string) => {
       if (!isTauri() || !owner.trim() || !repo.trim()) return;
@@ -362,12 +454,64 @@ export function PublishWorkspace({
     [],
   );
 
+  useEffect(() => {
+    if (!folderContextMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        folderContextMenuRef.current &&
+        !folderContextMenuRef.current.contains(e.target as Node)
+      ) {
+        setFolderContextMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFolderContextMenu(null);
+    };
+    const onScroll = () => setFolderContextMenu(null);
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [folderContextMenu]);
+
+  useEffect(() => {
+    if (
+      !active ||
+      !selectedFolder ||
+      folderContextMenu ||
+      creatingFolder ||
+      renamingFolder
+    ) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedFolder(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    active,
+    creatingFolder,
+    folderContextMenu,
+    renamingFolder,
+    selectedFolder,
+  ]);
+
   const selectProject = useCallback(
     (projectId: string | null) => {
       setProjectSwitcherOpen(false);
       setSelectedItemId(null);
       setPreviewResult(null);
       setPagesStatus(null);
+      setGitState(null);
+      setLastPipelineSteps([]);
+      setLastPipelineError(null);
       setItemDiff(null);
       setUndoRemoved(null);
       setRepoFormOpen(false);
@@ -377,6 +521,9 @@ export function PublishWorkspace({
       setSearchQuery('');
       setSearchOpen(false);
       setCreatingFolder(false);
+      setCreatingFolderAnchor(null);
+      setSelectedFolder(null);
+      setFolderContextMenu(null);
       setRenamingFolder(null);
       setConfirmDeleteProjectId(null);
       setMainTab('manifest');
@@ -401,6 +548,7 @@ export function PublishWorkspace({
           target.description.trim() || target.siteConfig.siteDescription,
         );
         void runPreviewScan(target);
+        void refreshGitState(target);
         if (target.siteConfig.owner && target.siteConfig.repo) {
           void refreshPagesStatus(
             target.siteConfig.owner,
@@ -410,7 +558,7 @@ export function PublishWorkspace({
         }
       }
     },
-    [refreshPagesStatus, runPreviewScan],
+    [refreshGitState, refreshPagesStatus, runPreviewScan],
   );
 
   const handleProjectCreated = useCallback(
@@ -420,6 +568,9 @@ export function PublishWorkspace({
       setSelectedItemId(null);
       setPreviewResult(null);
       setPagesStatus(null);
+      setGitState(null);
+      setLastPipelineSteps([]);
+      setLastPipelineError(null);
       setItemDiff(null);
       setUndoRemoved(null);
       setRepoFormOpen(false);
@@ -427,6 +578,10 @@ export function PublishWorkspace({
       setAllowWarnings(false);
       setCollapsedFolders({});
       setSearchQuery('');
+      setCreatingFolder(false);
+      setCreatingFolderAnchor(null);
+      setSelectedFolder(null);
+      setFolderContextMenu(null);
       setMainTab('manifest');
 
       const latest = loadPublishStore();
@@ -444,6 +599,7 @@ export function PublishWorkspace({
       setRepoDescDraft(created.description);
       flashNotice(message);
       void runPreviewScan(created);
+      void refreshGitState(created);
       if (created.siteConfig.owner && created.siteConfig.repo) {
         void refreshPagesStatus(
           created.siteConfig.owner,
@@ -452,7 +608,7 @@ export function PublishWorkspace({
         );
       }
     },
-    [flashNotice, refreshPagesStatus, runPreviewScan],
+    [flashNotice, refreshGitState, refreshPagesStatus, runPreviewScan],
   );
 
   const handleRenameProject = useCallback(
@@ -523,6 +679,7 @@ export function PublishWorkspace({
         cur.description.trim() || cur.siteConfig.siteDescription,
       );
       void runPreviewScan(cur);
+      void refreshGitState(cur);
       if (cur.siteConfig.owner && cur.siteConfig.repo) {
         void refreshPagesStatus(
           cur.siteConfig.owner,
@@ -531,7 +688,13 @@ export function PublishWorkspace({
         );
       }
     }
-  }, [active, refreshAuthStatus, refreshPagesStatus, runPreviewScan]);
+  }, [
+    active,
+    refreshAuthStatus,
+    refreshGitState,
+    refreshPagesStatus,
+    runPreviewScan,
+  ]);
 
   // Load line-by-line diff when user switches to 'diff' tab for a selected file
   useEffect(() => {
@@ -600,8 +763,11 @@ export function PublishWorkspace({
   const filteredItemsByFolder = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const map = new Map<string, PublishManifestItem[]>();
-    for (const folder of manifest.folders) {
-      map.set(folder, []);
+    for (const rawFolder of manifest.folders) {
+      const folder = normalizePublishFolderPath(rawFolder);
+      if (folder && !map.has(folder)) {
+        map.set(folder, []);
+      }
     }
     for (const item of manifest.items) {
       const liveSt = statusByItemId.get(item.id)?.status;
@@ -610,14 +776,15 @@ export function PublishWorkspace({
       } else if (sidebarFilter !== 'all' && item.sourceKind !== sidebarFilter) {
         continue;
       }
+      const normFolder = normalizePublishFolderPath(item.folder) || item.folder;
       if (q) {
         const hay =
-          `${item.title} ${item.folder} ${item.sourcePath ?? ''}`.toLowerCase();
+          `${item.title} ${normFolder} ${item.sourcePath ?? ''}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
-      const bucket = map.get(item.folder) ?? [];
+      const bucket = map.get(normFolder) ?? [];
       bucket.push(item);
-      map.set(item.folder, bucket);
+      map.set(normFolder, bucket);
     }
     return map;
   }, [
@@ -627,6 +794,48 @@ export function PublishWorkspace({
     sidebarFilter,
     statusByItemId,
   ]);
+
+  const fullFolderTree = useMemo(() => {
+    const emptyMap = new Map<string, PublishManifestItem[]>();
+    for (const item of manifest.items) {
+      const folder = normalizePublishFolderPath(item.folder) || item.folder;
+      const arr = emptyMap.get(folder) ?? [];
+      arr.push(item);
+      emptyMap.set(folder, arr);
+    }
+    return buildPublishFolderTree(manifest.folders, emptyMap);
+  }, [manifest.folders, manifest.items]);
+
+  const folderOptions = useMemo(
+    () => flattenPublishFolderTree(fullFolderTree),
+    [fullFolderTree],
+  );
+
+  const visibleFolderTree = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) {
+      return buildPublishFolderTree(manifest.folders, filteredItemsByFolder);
+    }
+    const matchingFolders: string[] = [];
+    for (const opt of folderOptions) {
+      const hasItems = (filteredItemsByFolder.get(opt.path)?.length ?? 0) > 0;
+      if (hasItems || opt.path.toLowerCase().includes(q)) {
+        matchingFolders.push(opt.path);
+      }
+    }
+    return buildPublishFolderTree(matchingFolders, filteredItemsByFolder);
+  }, [filteredItemsByFolder, folderOptions, manifest.folders, searchQuery]);
+
+  const allTreeFolderPaths = useMemo(
+    () => folderOptions.map((o) => o.path),
+    [folderOptions],
+  );
+
+  const effectiveSelectedFolder = useMemo(() => {
+    if (!selectedFolder) return null;
+    const norm = normalizePublishFolderPath(selectedFolder);
+    return norm && allTreeFolderPaths.includes(norm) ? norm : null;
+  }, [allTreeFolderPaths, selectedFolder]);
 
   const selectedItem = useMemo(
     () => manifest.items.find((i) => i.id === selectedItemId) ?? null,
@@ -638,13 +847,35 @@ export function PublishWorkspace({
     : null;
 
   const renderedPreviewHtml = useMemo(() => {
-    if (!selectedItemPreview?.previewMarkdown) return '';
-    return renderDocumentPreview(selectedItemPreview.previewMarkdown).html;
-  }, [renderDocumentPreview, selectedItemPreview?.previewMarkdown]);
+    if (!selectedItem) return '';
+    const rawMd =
+      selectedItem.sourceKind === 'custom'
+        ? (selectedItem.inlineContent ??
+          selectedItemPreview?.previewMarkdown ??
+          '')
+        : (selectedItemPreview?.previewMarkdown ?? '');
+    if (!rawMd) return '';
+    if (selectedItem.sourceKind === 'custom') {
+      const lang =
+        selectedItem.language ?? detectCustomFileLanguage(selectedItem.title);
+      const isMd =
+        lang === 'markdown' || /\.mdx?$|\.markdown$/i.test(selectedItem.title);
+      if (!isMd) {
+        const fence = rawMd.includes('```') ? '~~~~' : '```';
+        return renderDocumentPreview(`${fence}${lang}\n${rawMd}\n${fence}`)
+          .html;
+      }
+    }
+    return renderDocumentPreview(rawMd).html;
+  }, [
+    renderDocumentPreview,
+    selectedItem,
+    selectedItemPreview?.previewMarkdown,
+  ]);
 
   const allCollapsed =
-    manifest.folders.length > 0 &&
-    manifest.folders.every((f) => Boolean(collapsedFolders[f]));
+    allTreeFolderPaths.length > 0 &&
+    allTreeFolderPaths.every((f) => Boolean(collapsedFolders[f]));
 
   const isRepoBound = Boolean(
     manifest.siteConfig.owner.trim() && manifest.siteConfig.repo.trim(),
@@ -688,60 +919,164 @@ export function PublishWorkspace({
     ],
   );
 
-  // Folder CRUD
-  const handleCreateFolder = () => {
-    const clean = newFolderDraft.trim();
-    if (!clean) {
-      setCreatingFolder(false);
-      return;
-    }
-    if (!manifest.folders.includes(clean)) {
-      updateManifest((prev) => ({
-        ...prev,
-        folders: [...prev.folders, clean],
-      }));
-    }
-    setNewFolderDraft('');
-    setCreatingFolder(false);
-  };
+  // Folder CRUD (supports arbitrary nested subfolders, matching Knowledge Base UX)
+  const expandFolderChain = useCallback((folderPath: string) => {
+    const ancestors = expandPublishFolderAncestors(folderPath);
+    if (ancestors.length === 0) return;
+    setCollapsedFolders((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const anc of ancestors) {
+        if (next[anc]) {
+          delete next[anc];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
 
-  const handleRenameFolder = () => {
-    if (!renamingFolder) return;
-    const clean = renameFolderDraft.trim();
-    if (!clean || clean === renamingFolder) {
+  const openInlineSubfolderCreator = useCallback(
+    (parentPath: string | null) => {
+      const cleanParent = parentPath
+        ? normalizePublishFolderPath(parentPath)
+        : null;
+      setFolderContextMenu(null);
       setRenamingFolder(null);
+      setNewFolderDraft('');
+      setCreatingFolder(true);
+      setCreatingFolderAnchor(cleanParent);
+      if (cleanParent) {
+        setSelectedFolder(cleanParent);
+        expandFolderChain(cleanParent);
+      }
+    },
+    [expandFolderChain],
+  );
+
+  const cancelCreateFolder = useCallback(() => {
+    setCreatingFolder(false);
+    setCreatingFolderAnchor(null);
+    setNewFolderDraft('');
+  }, []);
+
+  const handleCreateFolder = (overrideParent?: string | null) => {
+    const parentScope =
+      overrideParent !== undefined
+        ? overrideParent
+        : creatingFolderAnchor !== null
+          ? creatingFolderAnchor
+          : effectiveSelectedFolder;
+    const targetPath = resolveNewPublishFolderPath(newFolderDraft, parentScope);
+    if (!targetPath) {
+      cancelCreateFolder();
       return;
     }
     updateManifest((prev) => ({
       ...prev,
-      folders: prev.folders.map((f) => (f === renamingFolder ? clean : f)),
-      items: prev.items.map((item) =>
-        item.folder === renamingFolder ? { ...item, folder: clean } : item,
-      ),
+      folders: addPublishFolderPath(prev.folders, targetPath),
     }));
+    expandFolderChain(targetPath);
+    setSelectedFolder(targetPath);
+    cancelCreateFolder();
+  };
+
+  const handleRenameFolder = () => {
+    if (!renamingFolder) return;
+    const oldPath = renamingFolder;
+    const result = renamePublishFolderPaths(
+      manifest.folders,
+      manifest.items,
+      oldPath,
+      renameFolderDraft,
+    );
+    if (!result.nextPath || result.nextPath === oldPath) {
+      setRenamingFolder(null);
+      return;
+    }
+    updateManifest((prev) => {
+      const applied = renamePublishFolderPaths(
+        prev.folders,
+        prev.items,
+        oldPath,
+        renameFolderDraft,
+      );
+      return {
+        ...prev,
+        folders: applied.folders,
+        items: applied.items,
+      };
+    });
+    setSelectedFolder((prev) => {
+      if (!prev) return prev;
+      if (prev === oldPath) return result.nextPath;
+      if (prev.startsWith(`${oldPath}/`)) {
+        return `${result.nextPath}${prev.slice(oldPath.length)}`;
+      }
+      return prev;
+    });
+    setCollapsedFolders((prev) => {
+      const next: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (k === oldPath) {
+          next[result.nextPath] = v;
+        } else if (k.startsWith(`${oldPath}/`)) {
+          next[`${result.nextPath}${k.slice(oldPath.length)}`] = v;
+        } else {
+          next[k] = v;
+        }
+      }
+      return next;
+    });
     setRenamingFolder(null);
   };
 
   const handleDeleteFolder = (folder: string) => {
-    const fallback = manifest.folders.find((f) => f !== folder) ?? '精选内容';
+    const cleanTarget = normalizePublishFolderPath(folder);
+    const preview = deletePublishFolderPaths(
+      manifest.folders,
+      manifest.items,
+      cleanTarget,
+    );
     updateManifest((prev) => {
-      const remaining = prev.folders.filter((f) => f !== folder);
-      const nextFolders = remaining.length > 0 ? remaining : [fallback];
+      const applied = deletePublishFolderPaths(
+        prev.folders,
+        prev.items,
+        cleanTarget,
+      );
       return {
         ...prev,
-        folders: nextFolders,
-        items: prev.items.map((item) =>
-          item.folder === folder ? { ...item, folder: nextFolders[0] } : item,
-        ),
+        folders: applied.folders,
+        items: applied.items,
       };
     });
+    setSelectedFolder((prev) => {
+      if (!prev) return prev;
+      if (prev === cleanTarget || prev.startsWith(`${cleanTarget}/`)) {
+        return null;
+      }
+      return prev;
+    });
+    setCollapsedFolders((prev) => {
+      const next: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (k === cleanTarget || k.startsWith(`${cleanTarget}/`)) continue;
+        next[k] = v;
+      }
+      return next;
+    });
+    flashNotice(
+      `已删除文件夹「${cleanTarget}」（内部条目已移至「${preview.fallbackFolder}」）`,
+    );
   };
 
   const handleAddItems = (newItems: PublishManifestItem[]) => {
     let updatedManifest: PublishProject | null = null;
+    let addedUnique: PublishManifestItem[] = [];
     updateManifest((prev) => {
       const existingIds = new Set(prev.items.map((i) => i.id));
       const unique = newItems.filter((i) => !existingIds.has(i.id));
+      addedUnique = unique;
       const next: PublishProject = {
         ...prev,
         items: [...prev.items, ...unique],
@@ -749,9 +1084,62 @@ export function PublishWorkspace({
       updatedManifest = next;
       return next;
     });
+    if (addedUnique.length === 1 && addedUnique[0].sourceKind === 'custom') {
+      setSelectedItemId(addedUnique[0].id);
+      setPreviewTab('edit');
+    }
     flashNotice(`已添加 ${newItems.length} 项文件至「${manifest.name}」`);
     if (updatedManifest) {
       void runPreviewScan(updatedManifest);
+    }
+  };
+
+  const handleUpdateCustomItem = (
+    id: string,
+    patch: {
+      title?: string;
+      inlineContent?: string;
+      customTargetPath?: string | undefined;
+    },
+  ) => {
+    let updatedManifest: PublishProject | null = null;
+    updateManifest((prev) => {
+      const next: PublishProject = {
+        ...prev,
+        items: prev.items.map((item) => {
+          if (item.id !== id || item.sourceKind !== 'custom') return item;
+          const nextTitle =
+            patch.title !== undefined ? patch.title : item.title;
+          const nextCustomPath =
+            'customTargetPath' in patch
+              ? patch.customTargetPath
+              : item.customTargetPath;
+          return {
+            ...item,
+            title: nextTitle,
+            slug: slugifyPublishName(nextTitle || item.title),
+            language: detectCustomFileLanguage(nextTitle || item.title),
+            inlineContent:
+              patch.inlineContent !== undefined
+                ? patch.inlineContent
+                : item.inlineContent,
+            customTargetPath: nextCustomPath,
+          };
+        }),
+      };
+      updatedManifest = next;
+      return next;
+    });
+
+    if (customScanTimerRef.current !== null) {
+      window.clearTimeout(customScanTimerRef.current);
+    }
+    const latest = updatedManifest;
+    if (latest) {
+      customScanTimerRef.current = window.setTimeout(() => {
+        customScanTimerRef.current = null;
+        void runPreviewScan(latest);
+      }, 420);
     }
   };
 
@@ -796,6 +1184,29 @@ export function PublishWorkspace({
     if (updatedManifest) {
       void runPreviewScan(updatedManifest);
     }
+  };
+
+  const handleToggleEnableSite = (enableSite: boolean) => {
+    let updatedManifest: PublishProject | null = null;
+    updateManifest((prev) => {
+      const next: PublishProject = {
+        ...prev,
+        siteConfig: {
+          ...prev.siteConfig,
+          enableSite,
+        },
+      };
+      updatedManifest = next;
+      return next;
+    });
+    if (updatedManifest) {
+      void runPreviewScan(updatedManifest);
+    }
+    flashNotice(
+      enableSite
+        ? '已切换为「VitePress 在线知识站」模式（将生成 docs/ 与站点配置）'
+        : '已切换为「纯净仓库 1:1」模式（下次同步将严格按左侧目录推送并清理多余脚手架）',
+    );
   };
 
   const handleSavePat = async () => {
@@ -847,7 +1258,9 @@ export function PublishWorkspace({
       );
       if (updatedManifest) {
         void runPreviewScan(updatedManifest);
+        void refreshGitState(updatedManifest);
       }
+      setHeatmapRefreshNonce((n) => n + 1);
       void refreshPagesStatus(bound.owner, bound.repo, manifest.id);
     } catch (err) {
       flashNotice(err instanceof Error ? err.message : '操作 GitHub 仓库失败');
@@ -856,7 +1269,70 @@ export function PublishWorkspace({
     }
   };
 
-  const handleSyncNow = async () => {
+  const handleRunGitAction = async (
+    action: PublishGitActionKind,
+    opts?: { skipWorkflow?: boolean },
+  ) => {
+    if (!isTauri()) return;
+    if (action !== 'grant_workflow_scope' && !isRepoBound) {
+      setSelectedItemId(null);
+      setMainTab('automation');
+      setRepoFormOpen(true);
+      flashNotice('请先在「自动同步与仓库」中创建或绑定 GitHub 仓库');
+      return;
+    }
+    setGitActionBusy(action);
+    try {
+      const payloads = buildPublishExportPayloads(manifest.items);
+      const effectiveMessage = commitDraft.trim() || previewCommitText;
+      const report = await publishApi.gitAction({
+        config: manifest.siteConfig,
+        items: payloads,
+        action,
+        commitMessage: effectiveMessage,
+        allowWarnings,
+        skipWorkflow: opts?.skipWorkflow ?? false,
+      });
+      if (report.steps.length > 0) {
+        setLastPipelineSteps(report.steps);
+      }
+      if (report.state) {
+        setGitState(report.state);
+      } else {
+        void refreshGitState(manifest);
+      }
+      if (report.ok) {
+        setLastPipelineError(null);
+        if (action === 'commit') setCommitDraft('');
+        if (
+          action === 'push' ||
+          action === 'commit' ||
+          action === 'pull' ||
+          action === 'reset_mirror'
+        ) {
+          setHeatmapRefreshNonce((n) => n + 1);
+        }
+        if (action === 'push' || action === 'reset_mirror') {
+          void runPreviewScan(manifest);
+        }
+      } else {
+        setLastPipelineError({
+          message: report.message,
+          errorCode: report.errorCode ?? null,
+          missingWorkflowScope: report.errorCode === 'missing_workflow_scope',
+        });
+      }
+      flashNotice(report.message);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Git 操作执行失败';
+      setLastPipelineError({ message: msg });
+      flashNotice(msg);
+    } finally {
+      setGitActionBusy(null);
+    }
+  };
+
+  const handleSyncNow = async (opts?: { skipWorkflow?: boolean }) => {
     if (!isTauri()) return;
     if (!isRepoBound) {
       setSelectedItemId(null);
@@ -880,16 +1356,35 @@ export function PublishWorkspace({
         items: payloads,
         commitMessage: effectiveMessage,
         allowWarnings,
+        skipWorkflow: opts?.skipWorkflow ?? false,
       });
+      if (res.steps && res.steps.length > 0) {
+        setLastPipelineSteps(res.steps);
+      }
       const historyEntry: PublishSyncHistoryEntry = {
         id: `sync-${Date.now()}`,
         timestamp: Date.now(),
         trigger: 'manual',
         commitHash: res.commitHash ?? null,
         changedFiles: res.changedFiles,
-        ok: true,
+        ok: res.pushed,
         message: res.message,
       };
+      if (!res.pushed) {
+        setLastPipelineError({
+          message: res.message,
+          errorCode: res.errorCode ?? null,
+          missingWorkflowScope: Boolean(res.missingWorkflowScope),
+        });
+        updateManifest((prev) => ({
+          ...prev,
+          syncHistory: [historyEntry, ...prev.syncHistory].slice(0, 15),
+        }));
+        flashNotice(res.message);
+        void refreshGitState(manifest);
+        return;
+      }
+      setLastPipelineError(null);
       let updatedManifest: PublishProject | null = null;
       updateManifest((prev) => {
         const next: PublishProject = {
@@ -914,7 +1409,9 @@ export function PublishWorkspace({
       );
       if (updatedManifest) {
         void runPreviewScan(updatedManifest);
+        void refreshGitState(updatedManifest);
       }
+      setHeatmapRefreshNonce((n) => n + 1);
       void refreshPagesStatus(
         manifest.siteConfig.owner,
         manifest.siteConfig.repo,
@@ -922,6 +1419,7 @@ export function PublishWorkspace({
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : '同步推送失败';
+      setLastPipelineError({ message: msg });
       updateManifest((prev) => {
         const errEntry: PublishSyncHistoryEntry = {
           id: `sync-${Date.now()}`,
@@ -938,6 +1436,7 @@ export function PublishWorkspace({
         };
       });
       flashNotice(msg);
+      void refreshGitState(manifest);
     } finally {
       setSyncBusy(false);
     }
@@ -1533,11 +2032,19 @@ export function PublishWorkspace({
               <button
                 type="button"
                 className="pub-icon-btn pub-plus-btn"
-                onClick={() => {
-                  setPickerFolder(manifest.folders[0] ?? '知识笔记');
-                  setPickerOpen(true);
-                }}
-                title="添加同步文件（知识库 / Jupyter / 代码）"
+                onClick={() =>
+                  openPicker(
+                    effectiveSelectedFolder ??
+                      manifest.folders[0] ??
+                      '知识笔记',
+                    'knowledge',
+                  )
+                }
+                title={
+                  effectiveSelectedFolder
+                    ? `向「${effectiveSelectedFolder}」添加同步文件`
+                    : '添加同步文件（知识库 / Jupyter / 代码 / 自建文件）'
+                }
                 aria-label="添加同步文件"
               >
                 <IdePlusGlyph />
@@ -1546,11 +2053,26 @@ export function PublishWorkspace({
                 type="button"
                 className={`pub-icon-btn${creatingFolder ? ' is-active' : ''}`}
                 onClick={() => {
-                  setCreatingFolder(true);
-                  setNewFolderDraft('');
+                  if (creatingFolder && creatingFolderAnchor === null) {
+                    cancelCreateFolder();
+                  } else {
+                    setFolderContextMenu(null);
+                    setRenamingFolder(null);
+                    setCreatingFolderAnchor(null);
+                    setNewFolderDraft('');
+                    setCreatingFolder(true);
+                  }
                 }}
-                title="新建同步分类目录"
-                aria-label="新建同步分类目录"
+                title={
+                  effectiveSelectedFolder
+                    ? `在「${effectiveSelectedFolder}」下新建子文件夹`
+                    : '新建根目录文件夹（支持 a/b 多级路径）'
+                }
+                aria-label={
+                  effectiveSelectedFolder
+                    ? `在 ${effectiveSelectedFolder} 下新建子文件夹`
+                    : '新建分类目录'
+                }
               >
                 <IdeFolderPlusGlyph />
               </button>
@@ -1578,6 +2100,7 @@ export function PublishWorkspace({
                 <option value="knowledge">知识库</option>
                 <option value="jupyter">Jupyter</option>
                 <option value="code">代码</option>
+                <option value="custom">自建</option>
                 <option value="pending">待同步</option>
               </select>
               <button
@@ -1605,7 +2128,7 @@ export function PublishWorkspace({
                     setCollapsedFolders({});
                   } else {
                     const next: Record<string, boolean> = {};
-                    for (const f of manifest.folders) next[f] = true;
+                    for (const f of allTreeFolderPaths) next[f] = true;
                     setCollapsedFolders(next);
                   }
                 }}
@@ -1617,37 +2140,93 @@ export function PublishWorkspace({
             </div>
           </div>
 
-          {creatingFolder && (
-            <form
-              className="pub-inline-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleCreateFolder();
-              }}
-            >
-              <IdeFolderIcon size={15} />
-              <input
-                type="text"
-                className="pub-inline-input"
-                autoFocus
-                placeholder="输入分类名称…"
-                value={newFolderDraft}
-                onChange={(e) => setNewFolderDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') setCreatingFolder(false);
-                }}
-              />
-              <button type="submit" className="pub-inline-ok">
-                创建
+          {effectiveSelectedFolder && !creatingFolder && (
+            <div className="pub-scope-bar">
+              <span className="pub-scope-dot" aria-hidden="true" />
+              <span
+                className="pub-scope-text"
+                title={`当前已选中目录「${effectiveSelectedFolder}」，新建文件夹将自动作为其子文件夹`}
+              >
+                目录 · <strong>{effectiveSelectedFolder}</strong>
+              </span>
+              <button
+                type="button"
+                className="pub-scope-action"
+                title={`在「${effectiveSelectedFolder}」下新建子文件夹`}
+                onClick={() =>
+                  openInlineSubfolderCreator(effectiveSelectedFolder)
+                }
+              >
+                + 子目录
               </button>
               <button
                 type="button"
-                className="pub-inline-cancel"
-                onClick={() => setCreatingFolder(false)}
+                className="pub-scope-clear"
+                title="取消目录选中，恢复根目录新建"
+                onClick={() => setSelectedFolder(null)}
               >
-                ×
+                置空
               </button>
-            </form>
+            </div>
+          )}
+
+          {creatingFolder && creatingFolderAnchor === null && (
+            <div className="pub-create-folder-box">
+              <div className="pub-create-folder-scope">
+                <span className="pub-create-folder-prefix">
+                  <IdeFolderPlusGlyph size={12} />
+                  <span>
+                    {effectiveSelectedFolder
+                      ? `${effectiveSelectedFolder} /`
+                      : '根目录 /'}
+                  </span>
+                </span>
+                {effectiveSelectedFolder && (
+                  <button
+                    type="button"
+                    className="pub-scope-clear"
+                    title="切换为在根目录新建文件夹"
+                    onClick={() => setSelectedFolder(null)}
+                  >
+                    改为根目录
+                  </button>
+                )}
+              </div>
+              <form
+                className="pub-inline-form is-nested"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleCreateFolder(effectiveSelectedFolder);
+                }}
+              >
+                <IdeFolderIcon size={15} />
+                <input
+                  type="text"
+                  className="pub-inline-input"
+                  autoFocus
+                  placeholder={
+                    effectiveSelectedFolder
+                      ? '输入子文件夹名称（支持 a/b）…'
+                      : '输入根目录名称（支持 a/b）…'
+                  }
+                  value={newFolderDraft}
+                  onChange={(e) => setNewFolderDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') cancelCreateFolder();
+                  }}
+                />
+                <button type="submit" className="pub-inline-ok">
+                  创建
+                </button>
+                <button
+                  type="button"
+                  className="pub-inline-cancel"
+                  onClick={cancelCreateFolder}
+                >
+                  ×
+                </button>
+              </form>
+            </div>
           )}
 
           {(searchOpen || searchQuery.trim()) && (
@@ -1663,176 +2242,400 @@ export function PublishWorkspace({
             </div>
           )}
 
-          <div className="pub-tree-scroll">
-            {manifest.folders.map((folder) => {
-              const items = filteredItemsByFolder.get(folder) ?? [];
-              const isCollapsed =
-                !searchQuery.trim() && Boolean(collapsedFolders[folder]);
-              const isRenaming = renamingFolder === folder;
+          <div
+            className="pub-tree-scroll"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) {
+                setSelectedFolder(null);
+              }
+            }}
+          >
+            {(() => {
+              const renderFolderNode = (
+                node: PublishFolderTreeNode,
+              ): ReactNode => {
+                const isCollapsed =
+                  !searchQuery.trim() && Boolean(collapsedFolders[node.path]);
+                const isRenaming = renamingFolder === node.path;
+                const isSelected = effectiveSelectedFolder === node.path;
+                const isCreatingInside =
+                  creatingFolder && creatingFolderAnchor === node.path;
+                const canDeleteFolder =
+                  node.depth > 0 || fullFolderTree.length > 1;
 
-              return (
-                <div key={folder} className="pub-folder-group">
-                  <div className="pub-folder-row-wrap">
-                    {isRenaming ? (
-                      <form
-                        className="pub-rename-form"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          handleRenameFolder();
-                        }}
-                      >
-                        <IdeFolderIcon size={15} />
-                        <input
-                          type="text"
-                          className="pub-rename-input"
-                          autoFocus
-                          value={renameFolderDraft}
-                          onChange={(e) => setRenameFolderDraft(e.target.value)}
-                          onBlur={handleRenameFolder}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape') setRenamingFolder(null);
+                return (
+                  <div
+                    key={node.path}
+                    className={`pub-folder-group${node.depth > 0 ? ' is-subfolder' : ''}`}
+                  >
+                    <div
+                      className={`pub-folder-row-wrap${isSelected ? ' is-selected' : ''}`}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setSelectedFolder(node.path);
+                        setFolderContextMenu({
+                          path: node.path,
+                          name: node.name,
+                          x: Math.min(e.clientX, window.innerWidth - 220),
+                          y: Math.min(e.clientY, window.innerHeight - 230),
+                        });
+                      }}
+                    >
+                      {isRenaming ? (
+                        <form
+                          className="pub-rename-form"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleRenameFolder();
                           }}
-                        />
-                      </form>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="pub-folder-row"
-                          onClick={() =>
-                            setCollapsedFolders((prev) => ({
-                              ...prev,
-                              [folder]: !prev[folder],
-                            }))
-                          }
-                          aria-expanded={!isCollapsed}
                         >
-                          <span className="pub-folder-chevron">
-                            <IdeChevronIcon open={!isCollapsed} />
-                          </span>
-                          <span className="pub-folder-icon">
-                            <IdeFolderIcon size={15} />
-                          </span>
-                          <span className="pub-folder-name" title={folder}>
-                            {folder}
-                          </span>
-                          <span className="pub-folder-count">
-                            {items.length}
-                          </span>
-                        </button>
+                          <IdeFolderIcon size={15} />
+                          <input
+                            type="text"
+                            className="pub-rename-input"
+                            autoFocus
+                            value={renameFolderDraft}
+                            onChange={(e) =>
+                              setRenameFolderDraft(e.target.value)
+                            }
+                            onBlur={handleRenameFolder}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') setRenamingFolder(null);
+                            }}
+                          />
+                        </form>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="pub-folder-row"
+                            onClick={() => {
+                              setSelectedFolder(node.path);
+                              setCollapsedFolders((prev) => ({
+                                ...prev,
+                                [node.path]: !prev[node.path],
+                              }));
+                            }}
+                            aria-expanded={!isCollapsed}
+                            title={`${node.path}（点击选中或折叠 · 右键新建子文件夹或重命名）`}
+                          >
+                            <span className="pub-folder-chevron">
+                              <IdeChevronIcon open={!isCollapsed} />
+                            </span>
+                            <span className="pub-folder-icon">
+                              <IdeFolderIcon size={15} />
+                            </span>
+                            <span className="pub-folder-name">{node.name}</span>
+                            <span className="pub-folder-count">
+                              {node.totalItemsCount}
+                            </span>
+                          </button>
 
-                        <div className="pub-row-actions">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPickerFolder(folder);
-                              setPickerOpen(true);
-                            }}
-                            title={`向「${folder}」添加同步文件`}
-                          >
-                            <IdePlusGlyph size={11} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRenamingFolder(folder);
-                              setRenameFolderDraft(folder);
-                            }}
-                            title="重命名分类"
-                          >
-                            <IdeRenameGlyph />
-                          </button>
-                          {manifest.folders.length > 1 && (
+                          <div className="pub-row-actions">
                             <button
                               type="button"
-                              className="is-danger"
-                              onClick={() => handleDeleteFolder(folder)}
-                              title="删除分类"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedFolder(node.path);
+                                openPicker(node.path, 'knowledge');
+                              }}
+                              title={`向「${node.path}」添加同步文件`}
                             >
-                              <IdeCloseGlyph size={10} />
+                              <IdePlusGlyph size={11} />
                             </button>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-
-                  {!isCollapsed && (
-                    <div className="pub-folder-children">
-                      {items.length === 0 ? (
-                        <button
-                          type="button"
-                          className="pub-empty-folder-btn"
-                          onClick={() => {
-                            setPickerFolder(folder);
-                            setPickerOpen(true);
-                          }}
-                        >
-                          + 添加同步文件
-                        </button>
-                      ) : (
-                        items.map((item) => {
-                          const liveSt =
-                            statusByItemId.get(item.id)?.status ??
-                            (item.lastSyncedHash ? 'unchanged' : 'added');
-                          const isCurrent = selectedItemId === item.id;
-                          return (
-                            <div
-                              key={item.id}
-                              className={`pub-file-row${isCurrent ? ' is-active' : ''}`}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openInlineSubfolderCreator(node.path);
+                              }}
+                              title={`在「${node.path}」下新建子文件夹`}
                             >
+                              <IdeFolderPlusGlyph size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setRenamingFolder(node.path);
+                                setRenameFolderDraft(node.name);
+                              }}
+                              title="重命名文件夹"
+                            >
+                              <IdeRenameGlyph />
+                            </button>
+                            {canDeleteFolder && (
                               <button
                                 type="button"
-                                className="pub-file-main"
-                                onClick={() => {
-                                  setSelectedItemId(item.id);
-                                  setPreviewTab('rendered');
+                                className="is-danger"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteFolder(node.path);
                                 }}
-                                title={`${item.title} · ${sourceKindLabel(item.sourceKind)} · ${statusLabel(liveSt)}`}
+                                title="删除文件夹"
                               >
-                                <span className="pub-file-icon">
-                                  {item.sourceKind === 'jupyter' ? (
-                                    <CodeLanguageIcon
-                                      language={item.language ?? 'python'}
-                                      size={15}
-                                    />
-                                  ) : (
-                                    <IdeFileIcon
-                                      path={
-                                        item.sourcePath ?? `${item.slug}.md`
-                                      }
-                                      size={15}
-                                    />
-                                  )}
-                                </span>
-                                <span className="pub-file-name">
-                                  {item.title}
-                                </span>
-                                <span
-                                  className={`pub-status-dot is-${liveSt}`}
-                                  title={statusLabel(liveSt)}
-                                />
+                                <IdeCloseGlyph size={10} />
                               </button>
-                              <div className="pub-row-actions">
-                                <button
-                                  type="button"
-                                  className="is-danger"
-                                  onClick={() => handleRemoveItem(item.id)}
-                                  title="撤回公开（不删本地文件）"
-                                >
-                                  <IdeCloseGlyph size={10} />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })
+                            )}
+                          </div>
+                        </>
                       )}
                     </div>
-                  )}
-                </div>
-              );
-            })}
+
+                    {(!isCollapsed || isCreatingInside) && (
+                      <div className="pub-folder-children">
+                        {isCreatingInside && (
+                          <form
+                            className="pub-inline-form is-child"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              handleCreateFolder(node.path);
+                            }}
+                          >
+                            <IdeFolderIcon size={14} />
+                            <input
+                              type="text"
+                              className="pub-inline-input"
+                              autoFocus
+                              placeholder="子文件夹名称（支持 a/b）…"
+                              value={newFolderDraft}
+                              onChange={(e) =>
+                                setNewFolderDraft(e.target.value)
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  e.stopPropagation();
+                                  cancelCreateFolder();
+                                }
+                              }}
+                            />
+                            <button type="submit" className="pub-inline-ok">
+                              创建
+                            </button>
+                            <button
+                              type="button"
+                              className="pub-inline-cancel"
+                              onClick={cancelCreateFolder}
+                            >
+                              ×
+                            </button>
+                          </form>
+                        )}
+
+                        {node.children.length > 0 &&
+                          node.children.map((child) => renderFolderNode(child))}
+
+                        {node.items.length === 0 &&
+                        node.children.length === 0 &&
+                        !isCreatingInside ? (
+                          <div className="pub-empty-folder-actions">
+                            <button
+                              type="button"
+                              className="pub-empty-folder-btn"
+                              onClick={() => openPicker(node.path, 'knowledge')}
+                            >
+                              + 添加同步文件
+                            </button>
+                            <button
+                              type="button"
+                              className="pub-empty-folder-btn"
+                              onClick={() => openPicker(node.path, 'custom')}
+                            >
+                              + 新建自建文件
+                            </button>
+                            <button
+                              type="button"
+                              className="pub-empty-folder-btn"
+                              onClick={() =>
+                                openInlineSubfolderCreator(node.path)
+                              }
+                            >
+                              + 新建子文件夹
+                            </button>
+                          </div>
+                        ) : (
+                          node.items.map((item) => {
+                            const liveSt =
+                              statusByItemId.get(item.id)?.status ??
+                              (item.lastSyncedHash ? 'unchanged' : 'added');
+                            const isCurrent = selectedItemId === item.id;
+                            return (
+                              <div
+                                key={item.id}
+                                className={`pub-file-row${isCurrent ? ' is-active' : ''}`}
+                              >
+                                <button
+                                  type="button"
+                                  className="pub-file-main"
+                                  onClick={() => {
+                                    setSelectedItemId(item.id);
+                                    setSelectedFolder(
+                                      normalizePublishFolderPath(item.folder) ||
+                                        null,
+                                    );
+                                    setPreviewTab(
+                                      item.sourceKind === 'custom'
+                                        ? 'edit'
+                                        : 'rendered',
+                                    );
+                                  }}
+                                  title={`${item.title} · ${sourceKindLabel(item.sourceKind)} · ${statusLabel(liveSt)}`}
+                                >
+                                  <span className="pub-file-icon">
+                                    {item.sourceKind === 'jupyter' ? (
+                                      <CodeLanguageIcon
+                                        language={item.language ?? 'python'}
+                                        size={15}
+                                      />
+                                    ) : (
+                                      <IdeFileIcon
+                                        path={
+                                          item.customTargetPath ??
+                                          item.sourcePath ??
+                                          (item.title.includes('.')
+                                            ? item.title
+                                            : `${item.slug}.md`)
+                                        }
+                                        size={15}
+                                      />
+                                    )}
+                                  </span>
+                                  <span className="pub-file-name">
+                                    {item.title}
+                                  </span>
+                                  <span
+                                    className={`pub-status-dot is-${liveSt}`}
+                                    title={statusLabel(liveSt)}
+                                  />
+                                </button>
+                                <div className="pub-row-actions">
+                                  <button
+                                    type="button"
+                                    className="is-danger"
+                                    onClick={() => handleRemoveItem(item.id)}
+                                    title="撤回公开（不删本地文件）"
+                                  >
+                                    <IdeCloseGlyph size={10} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              };
+
+              return visibleFolderTree.map((node) => renderFolderNode(node));
+            })()}
           </div>
+
+          {folderContextMenu &&
+            createPortal(
+              <div
+                ref={folderContextMenuRef}
+                className="pub-folder-context-menu"
+                role="menu"
+                aria-label={`文件夹 ${folderContextMenu.path} 操作菜单`}
+                style={{
+                  left: `${folderContextMenu.x}px`,
+                  top: `${folderContextMenu.y}px`,
+                }}
+              >
+                <div className="pub-folder-context-head">
+                  <IdeFolderIcon size={13} />
+                  <span>{folderContextMenu.path}</span>
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetPath = folderContextMenu.path;
+                    setFolderContextMenu(null);
+                    openInlineSubfolderCreator(targetPath);
+                  }}
+                >
+                  <IdeFolderPlusGlyph size={13} />
+                  <span>在此新建子文件夹…</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetPath = folderContextMenu.path;
+                    setFolderContextMenu(null);
+                    setSelectedFolder(targetPath);
+                    openPicker(targetPath, 'knowledge');
+                  }}
+                >
+                  <IdePlusGlyph size={12} />
+                  <span>在此添加同步文件…</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetPath = folderContextMenu.path;
+                    setFolderContextMenu(null);
+                    setSelectedFolder(targetPath);
+                    openPicker(targetPath, 'custom');
+                  }}
+                >
+                  <IdePlusGlyph size={12} />
+                  <span>在此新建自建文件…</span>
+                </button>
+                <div className="pub-folder-context-sep" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetPath = folderContextMenu.path;
+                    const targetName = folderContextMenu.name;
+                    setFolderContextMenu(null);
+                    setRenamingFolder(targetPath);
+                    setRenameFolderDraft(targetName);
+                  }}
+                >
+                  <IdeRenameGlyph />
+                  <span>重命名文件夹…</span>
+                </button>
+                {(folderContextMenu.path.includes('/') ||
+                  fullFolderTree.length > 1) && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="is-danger"
+                    onClick={() => {
+                      const targetPath = folderContextMenu.path;
+                      setFolderContextMenu(null);
+                      handleDeleteFolder(targetPath);
+                    }}
+                  >
+                    <IdeCloseGlyph size={11} />
+                    <span>删除文件夹</span>
+                  </button>
+                )}
+                {effectiveSelectedFolder && (
+                  <>
+                    <div className="pub-folder-context-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setFolderContextMenu(null);
+                        setSelectedFolder(null);
+                      }}
+                    >
+                      <span>取消选中（恢复根目录态）</span>
+                    </button>
+                  </>
+                )}
+              </div>,
+              document.querySelector('.app-shell') ?? document.body,
+            )}
 
           <div className="pub-bottom-bar">
             <button
@@ -1971,12 +2774,30 @@ export function PublishWorkspace({
             <button
               type="button"
               className="pub-ghost-btn"
-              onClick={() => {
-                setPickerFolder(
-                  selectedItem?.folder ?? manifest.folders[0] ?? '知识笔记',
-                );
-                setPickerOpen(true);
-              }}
+              onClick={() =>
+                openPicker(
+                  selectedItem?.folder ??
+                    effectiveSelectedFolder ??
+                    manifest.folders[0] ??
+                    '知识笔记',
+                  'custom',
+                )
+              }
+            >
+              + 新建自建文件
+            </button>
+            <button
+              type="button"
+              className="pub-ghost-btn"
+              onClick={() =>
+                openPicker(
+                  selectedItem?.folder ??
+                    effectiveSelectedFolder ??
+                    manifest.folders[0] ??
+                    '知识笔记',
+                  'knowledge',
+                )
+              }
             >
               + 添加文件
             </button>
@@ -1989,7 +2810,9 @@ export function PublishWorkspace({
               {syncBusy
                 ? '同步中…'
                 : pendingChangeCount > 0
-                  ? `同步并部署 (${pendingChangeCount})`
+                  ? manifest.siteConfig.enableSite
+                    ? `同步并部署 (${pendingChangeCount})`
+                    : `同步到 GitHub (${pendingChangeCount})`
                   : '同步到 GitHub'}
             </button>
             {onClose && (
@@ -2006,16 +2829,98 @@ export function PublishWorkspace({
         </header>
 
         <div className="pub-stage-scroll">
+          {lastPipelineError && (selectedItem || mainTab !== 'git') && (
+            <div className="pub-stage-error-strip">
+              <div className="pub-alert-line is-danger">
+                <div className="pub-alert-head">
+                  <strong>
+                    {lastPipelineError.missingWorkflowScope
+                      ? '同步推送被 GitHub 拦截：当前令牌缺少 workflow 权限'
+                      : '同步推送失败'}
+                  </strong>
+                  <div className="pub-git-fix-actions">
+                    {lastPipelineError.missingWorkflowScope &&
+                      gitState?.canRefreshGhWorkflow && (
+                        <button
+                          type="button"
+                          className="pub-ink-cta is-compact"
+                          disabled={syncBusy || Boolean(gitActionBusy)}
+                          onClick={() =>
+                            void handleRunGitAction('grant_workflow_scope')
+                          }
+                        >
+                          一键补充 workflow 权限
+                        </button>
+                      )}
+                    {lastPipelineError.missingWorkflowScope && (
+                      <button
+                        type="button"
+                        className="pub-ghost-btn"
+                        disabled={syncBusy || Boolean(gitActionBusy)}
+                        onClick={() =>
+                          void handleSyncNow({ skipWorkflow: true })
+                        }
+                      >
+                        跳过 Workflow 立即推送
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="pub-inline-link"
+                      onClick={() => {
+                        setSelectedItemId(null);
+                        setMainTab('git');
+                      }}
+                    >
+                      查看 Git 流水线 →
+                    </button>
+                    <button
+                      type="button"
+                      className="pub-text-action"
+                      onClick={() => setLastPipelineError(null)}
+                    >
+                      收起
+                    </button>
+                  </div>
+                </div>
+                <span className="pub-git-error-text">
+                  {lastPipelineError.message}
+                </span>
+              </div>
+            </div>
+          )}
+
           {selectedItem ? (
             /* Single-Item Editorial Preview + Line-by-Line Diff + Raw Source */
             <div className="pub-doc-stage">
               <div className="pub-doc-subbar">
                 <div className="pub-underline-tabs" role="tablist">
+                  {selectedItem.sourceKind === 'custom' && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={previewTab === 'edit'}
+                      className={previewTab === 'edit' ? 'is-active' : ''}
+                      onClick={() => setPreviewTab('edit')}
+                    >
+                      编辑内容
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={previewTab === 'rendered'}
-                    className={previewTab === 'rendered' ? 'is-active' : ''}
+                    aria-selected={
+                      previewTab === 'rendered' ||
+                      (previewTab === 'edit' &&
+                        selectedItem.sourceKind !== 'custom')
+                    }
+                    className={
+                      previewTab === 'rendered' ||
+                      (previewTab === 'edit' &&
+                        selectedItem.sourceKind !== 'custom')
+                        ? 'is-active'
+                        : ''
+                    }
                     onClick={() => setPreviewTab('rendered')}
                   >
                     页面预览
@@ -2049,19 +2954,22 @@ export function PublishWorkspace({
                 <div className="pub-doc-subbar-right">
                   <span className="pub-mono-path">
                     {selectedItemPreview?.targetDocPath ??
-                      `docs/${selectedItem.folder}/${selectedItem.slug}.md`}
+                      computeFallbackPublishTargetPath(
+                        selectedItem,
+                        manifest.siteConfig.enableSite,
+                      )}
                   </span>
                   <select
                     className="pub-minimal-select"
-                    value={selectedItem.folder}
+                    value={normalizePublishFolderPath(selectedItem.folder)}
                     aria-label="调整分类目录"
                     onChange={(e) =>
                       handleMoveItemFolder(selectedItem.id, e.target.value)
                     }
                   >
-                    {manifest.folders.map((f) => (
-                      <option key={f} value={f}>
-                        {f}
+                    {folderOptions.map((opt) => (
+                      <option key={opt.path} value={opt.path}>
+                        {formatPublishFolderOptionLabel(opt)}
                       </option>
                     ))}
                   </select>
@@ -2086,7 +2994,117 @@ export function PublishWorkspace({
                 </div>
               )}
 
-              {previewTab === 'rendered' && (
+              {selectedItem.sourceKind === 'custom' &&
+                previewTab === 'edit' && (
+                  <div className="pub-custom-editor-pane">
+                    <div className="pub-custom-editor-bar">
+                      <label className="pub-custom-inline-field">
+                        <span>文件名</span>
+                        <input
+                          type="text"
+                          className="pub-input"
+                          value={selectedItem.title}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const isRootMode = Boolean(
+                              selectedItem.customTargetPath,
+                            );
+                            const nextPath = isRootMode
+                              ? sanitizeCustomRepoPath(val) || val.trim()
+                              : undefined;
+                            handleUpdateCustomItem(selectedItem.id, {
+                              title: val,
+                              customTargetPath: nextPath,
+                            });
+                          }}
+                        />
+                      </label>
+
+                      <div className="pub-custom-loc-toggle" role="radiogroup">
+                        <button
+                          type="button"
+                          className={`pub-custom-loc-btn${selectedItem.customTargetPath ? ' is-active' : ''}`}
+                          onClick={() => {
+                            const path =
+                              sanitizeCustomRepoPath(selectedItem.title) ||
+                              'README.md';
+                            handleUpdateCustomItem(selectedItem.id, {
+                              customTargetPath: path,
+                            });
+                          }}
+                        >
+                          仓库路径
+                        </button>
+                        <button
+                          type="button"
+                          className={`pub-custom-loc-btn${!selectedItem.customTargetPath ? ' is-active' : ''}`}
+                          onClick={() =>
+                            handleUpdateCustomItem(selectedItem.id, {
+                              customTargetPath: undefined,
+                            })
+                          }
+                        >
+                          分类文档
+                        </button>
+                      </div>
+
+                      {selectedItem.customTargetPath && (
+                        <label className="pub-custom-inline-field is-path">
+                          <span>仓库路径</span>
+                          <input
+                            type="text"
+                            className="pub-input"
+                            value={selectedItem.customTargetPath}
+                            placeholder="如 README.md 或 scripts/run.py"
+                            onChange={(e) =>
+                              handleUpdateCustomItem(selectedItem.id, {
+                                customTargetPath: e.target.value,
+                              })
+                            }
+                          />
+                        </label>
+                      )}
+
+                      <span className="pub-custom-editor-meta">
+                        {(selectedItem.inlineContent ?? '').split('\n').length}{' '}
+                        行 · {(selectedItem.inlineContent ?? '').length} 字 ·
+                        自动保存
+                      </span>
+                    </div>
+
+                    <textarea
+                      className="pub-custom-workspace-editor"
+                      value={selectedItem.inlineContent ?? ''}
+                      placeholder="在此编写自建文件内容（支持 Markdown、公式、代码块或任意纯文本）…"
+                      onChange={(e) =>
+                        handleUpdateCustomItem(selectedItem.id, {
+                          inlineContent: e.target.value,
+                        })
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Tab') {
+                          e.preventDefault();
+                          const el = e.currentTarget;
+                          const cur = selectedItem.inlineContent ?? '';
+                          const start = el.selectionStart;
+                          const end = el.selectionEnd;
+                          const next = `${cur.slice(0, start)}  ${cur.slice(end)}`;
+                          handleUpdateCustomItem(selectedItem.id, {
+                            inlineContent: next,
+                          });
+                          requestAnimationFrame(() => {
+                            el.selectionStart = start + 2;
+                            el.selectionEnd = start + 2;
+                          });
+                        }
+                      }}
+                    />
+                  </div>
+                )}
+
+              {(previewTab === 'rendered' ||
+                (previewTab === 'edit' &&
+                  selectedItem.sourceKind !== 'custom')) && (
                 <article
                   className="pub-editorial-prose"
                   dangerouslySetInnerHTML={{
@@ -2157,7 +3175,9 @@ export function PublishWorkspace({
 
               {previewTab === 'source' && (
                 <pre className="pub-source-code">
-                  {selectedItemPreview?.previewMarkdown ?? ''}
+                  {selectedItemPreview?.previewMarkdown ??
+                    selectedItem.inlineContent ??
+                    ''}
                 </pre>
               )}
             </div>
@@ -2200,10 +3220,12 @@ export function PublishWorkspace({
                   </span>
                 </div>
                 <div className="pub-kpi-cell">
-                  <span className="pub-kpi-label">在线知识站</span>
+                  <span className="pub-kpi-label">
+                    {manifest.siteConfig.enableSite ? '在线知识站' : '仓库结构'}
+                  </span>
                   <strong className="pub-kpi-val">
                     {!manifest.siteConfig.enableSite
-                      ? '未启用'
+                      ? '纯净 1:1'
                       : pagesStatus?.status === 'built'
                         ? '已上线'
                         : pagesStatus?.status === 'building' ||
@@ -2214,7 +3236,9 @@ export function PublishWorkspace({
                             : '未绑定'}
                   </strong>
                   <span className="pub-kpi-sub">
-                    VitePress · {activeThemeMeta.label}
+                    {manifest.siteConfig.enableSite
+                      ? `VitePress · ${activeThemeMeta.label}`
+                      : '严格对应左侧目录，无多余文件'}
                   </span>
                 </div>
               </div>
@@ -2231,6 +3255,29 @@ export function PublishWorkspace({
                   >
                     发布清单
                     <em>{manifest.items.length}</em>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mainTab === 'git'}
+                    className={mainTab === 'git' ? 'is-active' : ''}
+                    onClick={() => {
+                      setMainTab('git');
+                      void refreshGitState(manifest);
+                    }}
+                  >
+                    Git 流水线
+                    {gitState &&
+                      (!gitState.isInitialized ? (
+                        <em>未初始化</em>
+                      ) : manifest.siteConfig.enableSite &&
+                        gitState.authSource !== 'none' &&
+                        !gitState.isFineGrainedToken &&
+                        !gitState.hasWorkflowScope ? (
+                        <em className="pub-tab-warn">缺权限</em>
+                      ) : gitState.ahead > 0 ? (
+                        <em>待推 {gitState.ahead}</em>
+                      ) : null)}
                   </button>
                   <button
                     type="button"
@@ -2257,12 +3304,46 @@ export function PublishWorkspace({
                     type="button"
                     className="pub-text-action"
                     disabled={previewBusy}
-                    onClick={() => void runPreviewScan(manifest)}
+                    onClick={() => {
+                      void runPreviewScan(manifest);
+                      void refreshGitState(manifest);
+                    }}
                   >
                     {previewBusy ? '检测中…' : '检测变更'}
                   </button>
                 </div>
               </div>
+
+              {/* TAB: GIT PIPELINE WORKBENCH */}
+              {mainTab === 'git' && (
+                <PublishGitPipelinePanel
+                  repoBound={isRepoBound}
+                  owner={manifest.siteConfig.owner}
+                  repo={manifest.siteConfig.repo}
+                  branch={manifest.siteConfig.branch || 'main'}
+                  siteEnabled={manifest.siteConfig.enableSite}
+                  hasItems={manifest.items.length > 0}
+                  secretBlocked={secretBlockerCount > 0 && !allowWarnings}
+                  commitDraft={commitDraft}
+                  commitPlaceholder={previewCommitText}
+                  onChangeCommitDraft={setCommitDraft}
+                  gitState={gitState}
+                  inspectBusy={gitInspectBusy}
+                  actionBusy={gitActionBusy}
+                  syncBusy={syncBusy}
+                  lastSteps={lastPipelineSteps}
+                  lastError={lastPipelineError}
+                  onRefreshInspect={() => void refreshGitState(manifest)}
+                  onRunGitAction={(action, opts) =>
+                    void handleRunGitAction(action, opts)
+                  }
+                  onRunFullPipeline={(opts) => void handleSyncNow(opts)}
+                  onOpenRepoSettings={() => {
+                    setMainTab('automation');
+                    setRepoFormOpen(true);
+                  }}
+                />
+              )}
 
               {/* TAB 1: MANIFEST & PRE-PUSH */}
               {mainTab === 'manifest' && (
@@ -2324,6 +3405,63 @@ export function PublishWorkspace({
                     </div>
                   )}
 
+                  {/* Single-Repository 2D/3D Commit Contribution Heatmap */}
+                  <PublishRepoHeatmapPanel
+                    projectId={manifest.id}
+                    siteConfig={manifest.siteConfig}
+                    repoBound={isRepoBound}
+                    refreshNonce={heatmapRefreshNonce}
+                    onFlashNotice={flashNotice}
+                    onBindRepo={() => {
+                      setMainTab('automation');
+                      setRepoFormOpen(true);
+                    }}
+                  />
+
+                  {/* Minimal Hairline Commit Bar + Repository Structure Switcher */}
+                  <div className="pub-mode-strip">
+                    <div className="pub-mode-strip-info">
+                      <strong>仓库结构</strong>
+                      <span>
+                        {manifest.siteConfig.enableSite
+                          ? 'VitePress 站点模式：会额外生成 docs/、raw/、package.json 与自动部署工作流'
+                          : '纯净 1:1 仓库：GitHub 仓库严格只包含你左侧列出的文件，不生成任何多余脚手架'}
+                      </span>
+                    </div>
+                    <div
+                      className="pub-seg-minimal"
+                      role="group"
+                      aria-label="仓库导出结构"
+                    >
+                      <button
+                        type="button"
+                        className={
+                          !manifest.siteConfig.enableSite ? 'is-active' : ''
+                        }
+                        onClick={() => {
+                          if (manifest.siteConfig.enableSite) {
+                            handleToggleEnableSite(false);
+                          }
+                        }}
+                      >
+                        纯净仓库 1:1
+                      </button>
+                      <button
+                        type="button"
+                        className={
+                          manifest.siteConfig.enableSite ? 'is-active' : ''
+                        }
+                        onClick={() => {
+                          if (!manifest.siteConfig.enableSite) {
+                            handleToggleEnableSite(true);
+                          }
+                        }}
+                      >
+                        VitePress 知识站
+                      </button>
+                    </div>
+                  </div>
+
                   {/* Minimal Hairline Commit Bar (no heavy gray box!) */}
                   <div className="pub-commit-line">
                     <span className="pub-commit-label">提交说明</span>
@@ -2341,18 +3479,35 @@ export function PublishWorkspace({
                       <h3>清单中还没有待公开文件</h3>
                       <p>
                         按「文档知识库 / Jupyter 实验本 /
-                        编辑器代码」自由勾选需要分享的内容。所有文件在独立镜像目录转换，绝不修改本地原文件。
+                        编辑器代码」自由勾选需要分享的内容，或直接新建独立的
+                        README、说明文档与配置文件。所有文件在独立镜像目录转换，绝不修改本地原文件。
                       </p>
-                      <button
-                        type="button"
-                        className="pub-ghost-btn"
-                        onClick={() => {
-                          setPickerFolder(manifest.folders[0] ?? '知识笔记');
-                          setPickerOpen(true);
-                        }}
-                      >
-                        + 挑选第一批同步文件
-                      </button>
+                      <div className="pub-empty-cta-row">
+                        <button
+                          type="button"
+                          className="pub-ghost-btn"
+                          onClick={() =>
+                            openPicker(
+                              manifest.folders[0] ?? '知识笔记',
+                              'knowledge',
+                            )
+                          }
+                        >
+                          + 挑选已有文件
+                        </button>
+                        <button
+                          type="button"
+                          className="pub-ghost-btn"
+                          onClick={() =>
+                            openPicker(
+                              manifest.folders[0] ?? '知识笔记',
+                              'custom',
+                            )
+                          }
+                        >
+                          + 新建 README / 自建文件
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <div className="pub-table-wrap">
@@ -2378,7 +3533,11 @@ export function PublishWorkspace({
                                 key={item.id}
                                 onClick={() => {
                                   setSelectedItemId(item.id);
-                                  setPreviewTab('rendered');
+                                  setPreviewTab(
+                                    item.sourceKind === 'custom'
+                                      ? 'edit'
+                                      : 'rendered',
+                                  );
                                 }}
                               >
                                 <td className="pub-td-muted">{item.folder}</td>
@@ -2392,7 +3551,11 @@ export function PublishWorkspace({
                                     ) : (
                                       <IdeFileIcon
                                         path={
-                                          item.sourcePath ?? `${item.slug}.md`
+                                          item.customTargetPath ??
+                                          item.sourcePath ??
+                                          (item.title.includes('.')
+                                            ? item.title
+                                            : `${item.slug}.md`)
                                         }
                                         size={14}
                                       />
@@ -2407,7 +3570,10 @@ export function PublishWorkspace({
                                 </td>
                                 <td className="pub-td-mono">
                                   {st?.targetDocPath ??
-                                    `docs/${item.folder}/${item.slug}.md`}
+                                    computeFallbackPublishTargetPath(
+                                      item,
+                                      manifest.siteConfig.enableSite,
+                                    )}
                                 </td>
                                 <td>
                                   <span
@@ -2456,7 +3622,10 @@ export function PublishWorkspace({
                       <div>
                         <strong>开启 VitePress 在线知识站</strong>
                         <span>
-                          推送时自动生成站点工程与 GitHub Actions 自动部署流程
+                          关闭时为「纯净 1:1
+                          仓库」模式（只推送左侧列出的文件，无
+                          docs/、raw/、package.json）；开启后会生成 VitePress
+                          工程与 GitHub Pages 部署工作流
                         </span>
                       </div>
                       <input
@@ -2464,13 +3633,7 @@ export function PublishWorkspace({
                         className="pub-switch"
                         checked={manifest.siteConfig.enableSite}
                         onChange={(e) =>
-                          updateManifest((prev) => ({
-                            ...prev,
-                            siteConfig: {
-                              ...prev.siteConfig,
-                              enableSite: e.target.checked,
-                            },
-                          }))
+                          handleToggleEnableSite(e.target.checked)
                         }
                       />
                     </div>
@@ -2703,21 +3866,14 @@ export function PublishWorkspace({
                           </div>
                         </div>
                         <div className="pub-mini-grid">
-                          {manifest.folders.slice(0, 3).map((folder) => (
+                          {fullFolderTree.slice(0, 3).map((node) => (
                             <div
-                              key={folder}
+                              key={node.path}
                               className="pub-mini-card"
                               style={{ background: activeThemeMeta.sidebar }}
                             >
-                              <strong>{folder}</strong>
-                              <span>
-                                {
-                                  manifest.items.filter(
-                                    (i) => i.folder === folder,
-                                  ).length
-                                }{' '}
-                                篇
-                              </span>
+                              <strong>{node.name}</strong>
+                              <span>{node.totalItemsCount} 篇</span>
                             </div>
                           ))}
                         </div>
@@ -3181,9 +4337,13 @@ export function PublishWorkspace({
 
       <PublishPickerModal
         open={pickerOpen}
+        initialTab={pickerInitialTab}
         folders={manifest.folders}
         defaultFolder={pickerFolder}
         defaultProjectRoot={activeProjectRoot}
+        projectName={manifest.name}
+        projectDescription={manifest.description}
+        authorName={manifest.siteConfig.authorName || manifest.siteConfig.owner}
         existingItems={manifest.items}
         librarySnapshot={librarySnapshot}
         onClose={() => setPickerOpen(false)}

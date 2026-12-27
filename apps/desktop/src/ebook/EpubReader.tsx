@@ -180,6 +180,7 @@ type FoliateViewElement = HTMLElement & {
     color: string;
     style?: EpubAnnotationStyle;
     note?: string;
+    targetDoc?: Document;
   }) => Promise<void>;
   deleteAnnotation?: (annotation: { value: string }) => Promise<void>;
   showAnnotation?: (annotation: { value: string }) => Promise<void>;
@@ -1913,6 +1914,7 @@ export default function EpubReader({
 
   useEffect(() => {
     let cancelled = false;
+    const cancelSignal = { cancelled: false };
     let view: FoliateViewElement | null = null;
     const pageDocuments = new WeakSet<Document>();
     const wheelListenerController = new AbortController();
@@ -1920,10 +1922,51 @@ export default function EpubReader({
     let wheelAccumulator = 0;
     let wheelGestureLocked = false;
     let wheelResetTimer: number | undefined;
+    let wordCountTimer: number | undefined;
+    let postInitTimer: number | undefined;
+    const overlayRafIds = new Set<number>();
+    let cachedFlatTocSource: FoliateTocItem[] | null = null;
+    let cachedFlatToc: FoliateTocItem[] = [];
     let restoringBookLocation = true;
     let deferredRelocation: FoliateLocation | null = null;
     let hasInitialActivityBaseline = false;
     const progressKey = savedLocationKey(selection.progressKey);
+
+    const getFlatToc = (currentToc: FoliateTocItem[]) => {
+      if (cachedFlatTocSource !== currentToc) {
+        cachedFlatTocSource = currentToc;
+        cachedFlatToc = flattenTocItems(currentToc);
+      }
+      return cachedFlatToc;
+    };
+
+    const ensureTocSectionByHref = (flatToc: FoliateTocItem[]) => {
+      if (
+        Object.keys(tocSectionByHrefRef.current).length > 0 ||
+        flatToc.length === 0 ||
+        !viewRef.current?.book?.resolveHref
+      ) {
+        return;
+      }
+      const book = viewRef.current.book;
+      const sectionByBasePath = new Map<string, number | null>();
+      const nextMap: Record<string, number> = {};
+      for (const item of flatToc) {
+        if (!item.href) continue;
+        const basePath = item.href.split('#')[0];
+        let resolvedIndex = sectionByBasePath.get(basePath);
+        if (resolvedIndex === undefined) {
+          const resolved = book.resolveHref?.(item.href);
+          resolvedIndex =
+            typeof resolved?.index === 'number' ? resolved.index : null;
+          sectionByBasePath.set(basePath, resolvedIndex);
+        }
+        if (resolvedIndex !== null) {
+          nextMap[item.href] = resolvedIndex;
+        }
+      }
+      tocSectionByHrefRef.current = nextMap;
+    };
 
     const onReaderWheel = (event: WheelEvent) => {
       if (
@@ -2204,19 +2247,45 @@ export default function EpubReader({
     };
 
     const onCreateOverlay = (event: Event) => {
-      const detail = (event as CustomEvent<{ index?: number }>).detail;
+      const detail = (event as CustomEvent<{ index?: number; doc?: Document }>)
+        .detail;
       if (typeof detail?.index !== 'number' || !view?.addAnnotation) return;
-      for (const annotation of annotationsRef.current) {
-        if (annotation.sectionIndex !== detail.index) continue;
-        void view
-          .addAnnotation({
-            value: annotation.cfi,
-            color: annotation.color,
-            style: annotation.style,
-            note: annotation.note,
-          })
-          .catch(() => undefined);
-      }
+      const matching = annotationsRef.current.filter(
+        (annotation) => annotation.sectionIndex === detail.index,
+      );
+      if (matching.length === 0) return;
+      const activeView = view;
+      const targetDoc = detail.doc;
+      const BATCH_SIZE = 8;
+      let cursor = 0;
+      const flushBatch = () => {
+        if (cancelled || viewRef.current !== activeView) return;
+        const end = Math.min(matching.length, cursor + BATCH_SIZE);
+        for (; cursor < end; cursor += 1) {
+          const annotation = matching[cursor];
+          void activeView
+            .addAnnotation?.({
+              value: annotation.cfi,
+              color: annotation.color,
+              style: annotation.style,
+              note: annotation.note,
+              targetDoc,
+            })
+            .catch(() => undefined);
+        }
+        if (cursor < matching.length) {
+          const nextId = window.requestAnimationFrame(() => {
+            overlayRafIds.delete(nextId);
+            flushBatch();
+          });
+          overlayRafIds.add(nextId);
+        }
+      };
+      const firstId = window.requestAnimationFrame(() => {
+        overlayRafIds.delete(firstId);
+        flushBatch();
+      });
+      overlayRafIds.add(firstId);
     };
 
     const onDrawAnnotation = (event: Event) => {
@@ -2269,12 +2338,10 @@ export default function EpubReader({
       }
     };
 
-    const onRelocate = (event: Event) => {
-      const detail = (event as CustomEvent<FoliateLocation>).detail;
-      if (restoringBookLocation) {
-        deferredRelocation = detail;
-        return;
-      }
+    const applyRelocation = (
+      detail: FoliateLocation,
+      deferHeavySideEffects = false,
+    ) => {
       if (
         !agentSelectionPinnedRef.current ||
         (typeof detail.section?.current === 'number' &&
@@ -2284,7 +2351,7 @@ export default function EpubReader({
       }
       setActiveAiFootnote(null);
       const currentToc = viewRef.current?.book?.toc ?? tocRef.current;
-      const flatToc = flattenTocItems(currentToc);
+      const flatToc = getFlatToc(currentToc);
       const tocHref = detail.tocItem?.href ?? '';
       const hrefIndex = tocHref
         ? flatToc.findIndex(
@@ -2319,54 +2386,14 @@ export default function EpubReader({
       currentSectionIndexRef.current = relSec;
       setSectionIndex(relSec);
       setSectionHref(chapterHref);
-      getChapterTranslation(selection.progressKey, relSec)
-        .then((record) => {
-          if (currentSectionIndexRef.current === relSec) {
-            setHasTranslation(
-              !!(record && record.paragraphs && record.paragraphs.length > 0),
-            );
-            currentChapterTransRef.current = record;
-          }
-        })
-        .catch(() => {});
-      if (typeof detail.fraction === 'number') {
-        if (Number.isFinite(detail.fraction)) {
-          setFraction(Math.min(1, Math.max(0, detail.fraction)));
-        }
-        if (!hasInitialActivityBaseline) {
-          const existingActivity = loadEpubReadingActivity(
-            selection.progressKey,
-          );
-          if (!existingActivity) {
-            activityBaselineRef.current = Math.max(
-              activityBaselineRef.current,
-              Math.min(1, Math.max(0, detail.fraction)),
-            );
-          }
-          hasInitialActivityBaseline = true;
-        }
-        recordEpubReadingProgress(
-          selection.progressKey,
-          detail.fraction,
-          activityBaselineRef.current,
-        );
-        recordEpubChapterProgress(
-          selection.progressKey,
-          chapterIndex,
-          chapterCount,
-          detail.fraction,
-          chapterHref,
-          label,
-        );
-        notifyResourceProgress();
+      if (
+        typeof detail.fraction === 'number' &&
+        Number.isFinite(detail.fraction)
+      ) {
+        setFraction(Math.min(1, Math.max(0, detail.fraction)));
       }
       if (detail.cfi) {
         setCurrentCfi(detail.cfi);
-        try {
-          localStorage.setItem(progressKey, detail.cfi);
-        } catch {
-          // The current page still works when browser storage is unavailable.
-        }
       }
       const current = detail.location?.current;
       const total = detail.location?.total;
@@ -2387,56 +2414,110 @@ export default function EpubReader({
         }
       }
       if (label) setChapterTitle(label);
-      const metadataUpdate: {
-        title: string;
-        author: string;
-        progress?: number;
-        lastReadAt?: number;
-        currentChapterHref?: string;
-        currentChapterLabel?: string;
-        currentChapterIndex?: number;
-        chapterCount?: number;
-      } = { ...metadataRef.current };
-      if (typeof detail.fraction === 'number') {
-        metadataUpdate.progress = Math.min(1, Math.max(0, detail.fraction));
-        metadataUpdate.lastReadAt = Date.now();
-      }
-      if (chapterCount > 0) metadataUpdate.chapterCount = chapterCount;
-      metadataUpdate.currentChapterIndex = chapterIndex;
-      metadataUpdate.currentChapterHref = chapterHref;
-      metadataUpdate.currentChapterLabel = label;
-      saveEpubBookMetadata(selection.progressKey, metadataUpdate);
-      const hierarchy = resolveTocHierarchy(
-        currentToc,
-        currentTocId,
-        chapterHref,
-      );
-      if (
-        Object.keys(tocSectionByHrefRef.current).length === 0 &&
-        flatToc.length > 0 &&
-        viewRef.current?.book?.resolveHref
-      ) {
-        const nextMap: Record<string, number> = {};
-        for (const item of flatToc) {
-          if (!item.href) continue;
-          const resolvedHref = viewRef.current.book.resolveHref(item.href);
-          if (typeof resolvedHref?.index === 'number') {
-            nextMap[item.href] = resolvedHref.index;
+
+      const runSideEffects = () => {
+        if (cancelled) return;
+        getChapterTranslation(selection.progressKey, relSec)
+          .then((record) => {
+            if (!cancelled && currentSectionIndexRef.current === relSec) {
+              setHasTranslation(
+                !!(record && record.paragraphs && record.paragraphs.length > 0),
+              );
+              currentChapterTransRef.current = record;
+            }
+          })
+          .catch(() => {});
+        if (typeof detail.fraction === 'number') {
+          if (!hasInitialActivityBaseline) {
+            const existingActivity = loadEpubReadingActivity(
+              selection.progressKey,
+            );
+            if (!existingActivity) {
+              activityBaselineRef.current = Math.max(
+                activityBaselineRef.current,
+                Math.min(1, Math.max(0, detail.fraction)),
+              );
+            }
+            hasInitialActivityBaseline = true;
+          }
+          recordEpubReadingProgress(
+            selection.progressKey,
+            detail.fraction,
+            activityBaselineRef.current,
+          );
+          recordEpubChapterProgress(
+            selection.progressKey,
+            chapterIndex,
+            chapterCount,
+            detail.fraction,
+            chapterHref,
+            label,
+          );
+          notifyResourceProgress();
+        }
+        if (detail.cfi) {
+          try {
+            localStorage.setItem(progressKey, detail.cfi);
+          } catch {
+            // The current page still works when browser storage is unavailable.
           }
         }
-        tocSectionByHrefRef.current = nextMap;
+        const metadataUpdate: {
+          title: string;
+          author: string;
+          progress?: number;
+          lastReadAt?: number;
+          currentChapterHref?: string;
+          currentChapterLabel?: string;
+          currentChapterIndex?: number;
+          chapterCount?: number;
+        } = { ...metadataRef.current };
+        if (typeof detail.fraction === 'number') {
+          metadataUpdate.progress = Math.min(1, Math.max(0, detail.fraction));
+          metadataUpdate.lastReadAt = Date.now();
+        }
+        if (chapterCount > 0) metadataUpdate.chapterCount = chapterCount;
+        metadataUpdate.currentChapterIndex = chapterIndex;
+        metadataUpdate.currentChapterHref = chapterHref;
+        metadataUpdate.currentChapterLabel = label;
+        saveEpubBookMetadata(selection.progressKey, metadataUpdate);
+        const hierarchy = resolveTocHierarchy(
+          currentToc,
+          currentTocId,
+          chapterHref,
+        );
+        ensureTocSectionByHref(flatToc);
+        onChapterChange?.({
+          chapterIndex,
+          chapterHref,
+          chapterLabel: label,
+          chapterHierarchy:
+            hierarchy.length > 0 ? hierarchy : label ? [label] : [],
+          cfi: detail.cfi || '',
+          fraction: typeof detail.fraction === 'number' ? detail.fraction : 0,
+          toc: currentToc,
+          tocSectionByHref: tocSectionByHrefRef.current,
+        });
+      };
+
+      if (deferHeavySideEffects) {
+        if (postInitTimer !== undefined) window.clearTimeout(postInitTimer);
+        postInitTimer = window.setTimeout(() => {
+          postInitTimer = undefined;
+          runSideEffects();
+        }, 0);
+      } else {
+        runSideEffects();
       }
-      onChapterChange?.({
-        chapterIndex,
-        chapterHref,
-        chapterLabel: label,
-        chapterHierarchy:
-          hierarchy.length > 0 ? hierarchy : label ? [label] : [],
-        cfi: detail.cfi || '',
-        fraction: typeof detail.fraction === 'number' ? detail.fraction : 0,
-        toc: currentToc,
-        tocSectionByHref: tocSectionByHrefRef.current,
-      });
+    };
+
+    const onRelocate = (event: Event) => {
+      const detail = (event as CustomEvent<FoliateLocation>).detail;
+      if (restoringBookLocation) {
+        deferredRelocation = detail;
+        return;
+      }
+      applyRelocation(detail, false);
     };
     const blockExternalLink = (event: Event) => event.preventDefault();
 
@@ -2446,19 +2527,28 @@ export default function EpubReader({
       setReadingLocation(null);
       setLocationText('正在载入…');
       setError('');
-      activityBaselineRef.current =
-        loadEpubBookMetadata(selection.progressKey)?.progress ?? 0;
-      setCoverDataUrl(
-        loadEpubBookMetadata(selection.progressKey)?.coverDataUrl ?? '',
-      );
+      tocSectionByHrefRef.current = {};
+      const cachedMetadata = loadEpubBookMetadata(selection.progressKey);
+      const hasCachedCover = Boolean(cachedMetadata?.coverDataUrl);
+      activityBaselineRef.current = cachedMetadata?.progress ?? 0;
+      setCoverDataUrl(cachedMetadata?.coverDataUrl ?? '');
       setExpandedTocNodes(new Set());
       setActiveTocId(null);
       setActiveTocHref('');
       setPageList([]);
       const initialSettings = loadReaderSettings(selection.progressKey, theme);
       settingsOwnerKeyRef.current = selection.progressKey;
+      const previousSettings = readerSettingsRef.current;
       readerSettingsRef.current = initialSettings;
-      setReaderSettings(initialSettings);
+      if (
+        previousSettings.fontSize !== initialSettings.fontSize ||
+        previousSettings.lineHeight !== initialSettings.lineHeight ||
+        previousSettings.palette !== initialSettings.palette ||
+        previousSettings.paletteCustom !== initialSettings.paletteCustom ||
+        previousSettings.flow !== initialSettings.flow
+      ) {
+        setReaderSettings(initialSettings);
+      }
       setIsFixedLayout(false);
       try {
         // @ts-expect-error Foliate ships as an untyped JavaScript submodule.
@@ -2496,46 +2586,9 @@ export default function EpubReader({
         tocRef.current = loadedToc;
         setToc(loadedToc);
         setPageList(view.book?.pageList ?? []);
-        saveEpubBookMetadata(selection.progressKey, {
-          title: bookTitle,
-          author: bookAuthor,
-          chapterCount:
-            flattenTocItems(loadedToc).length ||
-            view.book?.sections?.length ||
-            0,
-        });
+        const flatTocCount =
+          getFlatToc(loadedToc).length || view.book?.sections?.length || 0;
         const book = view.book;
-        const existingActivity = loadEpubReadingActivity(selection.progressKey);
-        if (
-          !existingActivity ||
-          existingActivity.estimatedTotalWords === null
-        ) {
-          void estimateBookWordCount(book?.sections ?? []).then(
-            (totalWords) => {
-              if (!cancelled) {
-                saveEpubReadingWordEstimate(
-                  selection.progressKey,
-                  totalWords,
-                  activityBaselineRef.current,
-                );
-              }
-            },
-          );
-        }
-        if (book?.getCover) {
-          void book
-            .getCover()
-            .then((cover) => (cover ? createCoverThumbnail(cover) : ''))
-            .then((coverDataUrl) => {
-              if (!cancelled && coverDataUrl) {
-                setCoverDataUrl(coverDataUrl);
-                saveEpubBookMetadata(selection.progressKey, { coverDataUrl });
-              }
-            })
-            .catch(() => {
-              // Books without an extractable cover keep the generated cover tile.
-            });
-        }
 
         let savedCfi = '';
         try {
@@ -2559,9 +2612,55 @@ export default function EpubReader({
         if (deferredRelocation) {
           const initialLocation = deferredRelocation;
           deferredRelocation = null;
-          onRelocate(new CustomEvent('relocate', { detail: initialLocation }));
+          applyRelocation(initialLocation, true);
+        } else {
+          saveEpubBookMetadata(selection.progressKey, {
+            title: bookTitle,
+            author: bookAuthor,
+            chapterCount: flatTocCount,
+          });
         }
         setLoading(false);
+
+        // Defer non-critical background enrichment (cover thumbnail if not cached
+        // and full-book word-count scan) until after the reader is interactive.
+        if (!hasCachedCover && book?.getCover) {
+          void book
+            .getCover()
+            .then((cover) => (cover ? createCoverThumbnail(cover) : ''))
+            .then((nextCoverDataUrl) => {
+              if (!cancelled && nextCoverDataUrl) {
+                setCoverDataUrl(nextCoverDataUrl);
+                saveEpubBookMetadata(selection.progressKey, {
+                  coverDataUrl: nextCoverDataUrl,
+                });
+              }
+            })
+            .catch(() => {
+              // Books without an extractable cover keep the generated cover tile.
+            });
+        }
+        const existingActivity = loadEpubReadingActivity(selection.progressKey);
+        if (
+          !existingActivity ||
+          existingActivity.estimatedTotalWords === null
+        ) {
+          wordCountTimer = window.setTimeout(() => {
+            wordCountTimer = undefined;
+            if (cancelled) return;
+            void estimateBookWordCount(book?.sections ?? [], cancelSignal).then(
+              (totalWords) => {
+                if (!cancelled) {
+                  saveEpubReadingWordEstimate(
+                    selection.progressKey,
+                    totalWords,
+                    activityBaselineRef.current,
+                  );
+                }
+              },
+            );
+          }, 1500);
+        }
       } catch (cause) {
         if (!cancelled) {
           setError(
@@ -2577,6 +2676,17 @@ export default function EpubReader({
     void openBook();
     return () => {
       cancelled = true;
+      cancelSignal.cancelled = true;
+      for (const rafId of overlayRafIds) {
+        window.cancelAnimationFrame(rafId);
+      }
+      overlayRafIds.clear();
+      if (wordCountTimer !== undefined) {
+        window.clearTimeout(wordCountTimer);
+      }
+      if (postInitTimer !== undefined) {
+        window.clearTimeout(postInitTimer);
+      }
       if (view) {
         view.clearSearch?.();
         view.removeEventListener('relocate', onRelocate);

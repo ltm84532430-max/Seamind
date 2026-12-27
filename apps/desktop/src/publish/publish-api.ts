@@ -1,10 +1,14 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   PublishExportItemPayload,
+  PublishGitActionKind,
+  PublishGitActionReport,
+  PublishGitRepoState,
   PublishItemDiff,
   PublishPagesStatus,
   PublishPreviewResult,
   PublishRepoBinding,
+  PublishRepoHeatmap,
   PublishSiteConfig,
   PublishSyncResult,
 } from './publish-types';
@@ -49,11 +53,40 @@ export const publishApi = {
       itemId,
     }),
 
+  gitInspect: (config: PublishSiteConfig) =>
+    invoke<PublishGitRepoState>('publish_git_inspect', {
+      config: {
+        ...config,
+        customDomain: config.customDomain.trim() || null,
+      },
+    }),
+
+  gitAction: (args: {
+    config: PublishSiteConfig;
+    items: PublishExportItemPayload[];
+    action: PublishGitActionKind;
+    commitMessage?: string;
+    allowWarnings?: boolean;
+    skipWorkflow?: boolean;
+  }) =>
+    invoke<PublishGitActionReport>('publish_git_action', {
+      config: {
+        ...args.config,
+        customDomain: args.config.customDomain.trim() || null,
+      },
+      items: args.items,
+      action: args.action,
+      commitMessage: args.commitMessage?.trim() || null,
+      allowWarnings: args.allowWarnings ?? false,
+      skipWorkflow: args.skipWorkflow ?? false,
+    }),
+
   syncNow: (args: {
     config: PublishSiteConfig;
     items: PublishExportItemPayload[];
     commitMessage?: string;
     allowWarnings?: boolean;
+    skipWorkflow?: boolean;
   }) =>
     invoke<PublishSyncResult>('publish_sync_now', {
       config: {
@@ -63,10 +96,20 @@ export const publishApi = {
       items: args.items,
       commitMessage: args.commitMessage?.trim() || null,
       allowWarnings: args.allowWarnings ?? false,
+      skipWorkflow: args.skipWorkflow ?? false,
     }),
 
   getPagesStatus: (owner: string, repo: string) =>
     invoke<PublishPagesStatus>('publish_get_pages_status', { owner, repo }),
+
+  getRepoHeatmap: (config: PublishSiteConfig, year?: number | null) =>
+    invoke<PublishRepoHeatmap>('publish_repo_heatmap', {
+      config: {
+        ...config,
+        customDomain: config.customDomain.trim() || null,
+      },
+      year: year ?? null,
+    }),
 
   readSourcePreview: (sourcePath: string) =>
     invoke<string>('publish_read_source_preview', { sourcePath }),

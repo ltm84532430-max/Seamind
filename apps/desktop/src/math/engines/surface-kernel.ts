@@ -1,6 +1,13 @@
 import type { MathObjectDomain } from '../scene-graph/math-scene-types';
-import { surfaceResolution } from '../scene-graph/surface-domain';
-import { compileToBytecode, runBytecodeFast } from './math-bytecode-vm';
+import {
+  DISK_WARP_INSET,
+  surfaceResolution,
+} from '../scene-graph/surface-domain';
+import {
+  compileToBytecode,
+  evaluateSurfaceBatch,
+  runBytecodeFast,
+} from './math-bytecode-vm';
 
 export { MAX_SURFACE_SAMPLES } from '../scene-graph/surface-domain';
 
@@ -21,6 +28,21 @@ export interface SurfaceGrid {
 
 // Eight worst-case grids occupy < 11 MiB. Never key geometry on camera or presentation state.
 const grids = new Map<string, SurfaceGrid>();
+const programs = new Map<string, ReturnType<typeof compileToBytecode>>();
+
+// Scratch belongs only to the synchronous sampler, never to a returned mesh.
+// Keep one parameter-independent lattice for animation and slider edits.
+function createScratch(count: number) {
+  return {
+    lattice: '',
+    xs: new Float64Array(count),
+    ys: new Float64Array(count),
+    heights: new Float64Array(count),
+    right: new Uint8Array(count),
+    up: new Uint8Array(count),
+  };
+}
+let scratch = createScratch(0);
 
 export function sampleSurface(
   expression: string,
@@ -46,15 +68,12 @@ export function sampleSurface(
   const names = Object.keys(params)
     .filter((key) => !/^[xy]$/i.test(key) && identifiers.has(key.toLowerCase()))
     .sort();
+  const programKey = JSON.stringify([expression, names]);
+  const lattice = JSON.stringify([disk, xMin, xMax, yMin, yMax, res]);
   const key = JSON.stringify([
-    expression,
-    disk,
-    xMin,
-    xMax,
-    yMin,
-    yMax,
-    res,
-    names.map((n) => [n, params[n]]),
+    programKey,
+    lattice,
+    names.map((n) => params[n]),
   ]);
   const hit = grids.get(key);
   if (hit) {
@@ -63,7 +82,12 @@ export function sampleSurface(
     return hit;
   }
 
-  const program = compileToBytecode(expression, ['x', 'y', ...names]);
+  let program = programs.get(programKey);
+  if (!program) {
+    program = compileToBytecode(expression, ['x', 'y', ...names]);
+    if (programs.size >= 16) programs.delete(programs.keys().next().value!);
+    programs.set(programKey, program);
+  }
   const slots = Float64Array.from([0, 0, ...names.map((n) => params[n])]);
   const evaluate = (x: number, y: number) => {
     slots[0] = x;
@@ -74,35 +98,52 @@ export function sampleSurface(
   const positions = new Float32Array(n * n * 3);
   let zMin = Infinity,
     zMax = -Infinity;
-  const heights = new Float64Array(n * n);
+  if (scratch.xs.length !== n * n) scratch = createScratch(n * n);
+  const { xs, ys, heights, right, up } = scratch;
   const dx = (xMax - xMin) / res;
   const dy = (yMax - yMin) / res;
-  // Map the whole square onto the disk. Every outer edge follows the rim,
-  // with no discarded cells, seam or repeated vertices at the origin.
-  const warp = disk
-    ? Float64Array.from({ length: n }, (_, i) =>
-        Math.sqrt(1 - 0.5 * ((2 * i) / res - 1) ** 2),
-      )
-    : null;
-  for (let row = 0; row < n; row++) {
-    const v = yMin + ((yMax - yMin) * row) / res;
-    for (let col = 0; col < n; col++) {
-      const u = xMin + ((xMax - xMin) * col) / res;
-      const x = warp ? u * warp[row] : u;
-      const y = warp ? v * warp[col] : v;
-      const i = row * n + col;
-      const z = evaluate(x, y);
-      positions[3 * i] = x;
-      positions[3 * i + 1] = y;
-      // Invalid vertices stay unreferenced. Keep GPU attributes finite even for sqrt/log domains.
-      if (Number.isFinite(Math.fround(z))) {
-        heights[i] = z;
-        positions[3 * i + 2] = z;
-        zMin = Math.min(zMin, z);
-        zMax = Math.max(zMax, z);
-      } else {
-        heights[i] = NaN;
+  if (scratch.lattice !== lattice) {
+    // The four square edges map continuously to the rim of the disk.
+    const warp = disk
+      ? Float64Array.from({ length: n }, (_, i) =>
+          i === res / 2
+            ? 1
+            : DISK_WARP_INSET * Math.sqrt(1 - 0.5 * ((2 * i - res) / res) ** 2),
+        )
+      : null;
+    for (let row = 0; row < n; row++) {
+      const v = disk
+        ? yMax * ((2 * row - res) / res)
+        : yMin + ((yMax - yMin) * row) / res;
+      for (let col = 0; col < n; col++) {
+        const u = disk
+          ? xMax * ((2 * col - res) / res)
+          : xMin + ((xMax - xMin) * col) / res;
+        const i = row * n + col;
+        xs[i] = warp ? u * warp[row] : u;
+        ys[i] = warp ? v * warp[col] : v;
       }
+    }
+    scratch.lattice = lattice;
+  }
+
+  if (!evaluateSurfaceBatch(program, slots, xs, ys, heights)) {
+    for (let i = 0; i < heights.length; i++)
+      heights[i] = evaluate(xs[i], ys[i]);
+  }
+  let valid = true;
+  for (let i = 0; i < heights.length; i++) {
+    const z = heights[i];
+    positions[3 * i] = xs[i];
+    positions[3 * i + 1] = ys[i];
+    // Invalid vertices stay unreferenced. Keep GPU attributes finite even for sqrt/log domains.
+    if (Number.isFinite(Math.fround(z))) {
+      positions[3 * i + 2] = z;
+      zMin = Math.min(zMin, z);
+      zMax = Math.max(zMax, z);
+    } else {
+      valid = false;
+      heights[i] = NaN;
     }
   }
 
@@ -114,25 +155,29 @@ export function sampleSurface(
     if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
     if (a * b >= 0 || Math.abs(b - a) < step) return true;
     const mid = evaluate(
-      (positions[i * 3] + positions[(i + stride) * 3]) / 2,
-      (positions[i * 3 + 1] + positions[(i + stride) * 3 + 1]) / 2,
+      (xs[i] + xs[i + stride]) / 2,
+      (ys[i] + ys[i + stride]) / 2,
     );
     return (
       Number.isFinite(mid) && mid >= Math.min(a, b) && mid <= Math.max(a, b)
     );
   }
 
-  const right = new Uint8Array(n * n);
-  const up = new Uint8Array(n * n);
   let continuous = true;
-  for (let i = 0; i < n * n; i++) {
-    if (i % n < res) {
-      if (connected(i, 1, dx)) right[i] = 1;
-      else continuous = false;
-    }
-    if (i < n * res) {
-      if (connected(i, n, dy)) up[i] = 1;
-      else continuous = false;
+  // With finite heights of one sign there are no candidate pole crossings.
+  right.fill(1);
+  up.fill(1, 0, n * res);
+  for (let i = res; i < n * n; i += n) right[i] = 0;
+  if (!valid || (zMin < 0 && zMax > 0)) {
+    for (let i = 0; i < n * n; i++) {
+      if (right[i] && !connected(i, 1, dx)) {
+        right[i] = 0;
+        continuous = false;
+      }
+      if (up[i] && !connected(i, n, dy)) {
+        up[i] = 0;
+        continuous = false;
+      }
     }
   }
   // All complete grids of the same resolution share one immutable index buffer.
@@ -198,10 +243,10 @@ export function sampleSurface(
     let gy = sy ? vz / (sy * dy) : 0;
     if (disk && sx && sy) {
       // Tangents are no longer axis-aligned. Solve for the gradient in math space.
-      const ux = positions[b * 3] - positions[a * 3];
-      const uy = positions[b * 3 + 1] - positions[a * 3 + 1];
-      const vx = positions[d * 3] - positions[c * 3];
-      const vy = positions[d * 3 + 1] - positions[c * 3 + 1];
+      const ux = xs[b] - xs[a];
+      const uy = ys[b] - ys[a];
+      const vx = xs[d] - xs[c];
+      const vy = ys[d] - ys[c];
       const det = ux * vy - uy * vx;
       if (det !== 0) {
         gx = (uz * vy - vz * uy) / det;

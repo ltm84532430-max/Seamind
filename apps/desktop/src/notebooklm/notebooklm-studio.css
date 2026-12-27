@@ -1630,3 +1630,832 @@ button.nlm-ws-artifact-meta:hover:not(:disabled) strong {
     max-height: 300px;
   }
 }
+
+/* ==========================================================================
+   NotebookLM Card Grid Entry Hub (Google NotebookLM-inspired · 100% Flat CSS)
+   ========================================================================== */
+
+.nlm-ws-back-hub-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px 0 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.nlm-ws-back-hub-btn:hover {
+  background: var(--ui-surface-hover);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink-primary);
+}
+
+.nlm-ws-topbar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--ui-border-subtle);
+  flex-shrink: 0;
+}
+
+.nlm-ws-nb-option.is-hub-entry {
+  color: var(--ui-ink-secondary);
+  font-weight: 550;
+}
+
+.nlm-ws-nb-popover-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--ui-border-subtle);
+}
+
+.nlm-hub {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--ui-surface-app);
+  color: var(--ui-ink-primary);
+}
+
+.nlm-hub-inner {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 26px 32px 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.nlm-hub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.nlm-hub-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.nlm-hub-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--ui-ink-primary);
+}
+
+.nlm-hub-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  min-width: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--ui-surface-subtle);
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-ink-muted);
+  font: 600 11px/1 var(--ui-font-mono);
+}
+
+.nlm-hub-sort-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px 0 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.nlm-hub-sort-wrap:hover {
+  background: var(--ui-surface-hover);
+  border-color: var(--ui-border-subtle);
+}
+
+.nlm-hub-sort-select {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  outline: none;
+  cursor: pointer;
+}
+
+.nlm-hub-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.nlm-hub-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  width: 220px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-muted);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.nlm-hub-search:focus-within {
+  border-color: var(--ui-accent-solid);
+  box-shadow: 0 0 0 2px var(--ui-accent-soft);
+}
+
+.nlm-hub-search-input {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink-primary);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.nlm-hub-create-cta {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ui-accent-solid) 24%, transparent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 120ms ease;
+}
+
+.nlm-hub-create-cta:hover:not(:disabled) {
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+}
+
+.nlm-hub-create-cta:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.nlm-hub-create-cta:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Category Filter Pills */
+.nlm-hub-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nlm-hub-filter-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease;
+}
+
+.nlm-hub-filter-pill:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.nlm-hub-filter-pill.is-active {
+  border-color: var(--ui-accent-solid);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+}
+
+.nlm-hub-filter-pill em {
+  font-style: normal;
+  font-family: var(--ui-font-mono);
+  font-size: 10.5px;
+  opacity: 0.72;
+}
+
+/* Inline Create Notebook Strip */
+.nlm-hub-create-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--ui-border-default);
+  background: var(--ui-surface-card);
+  box-shadow: var(--ui-shadow-sm, 0 2px 10px rgba(0, 0, 0, 0.04));
+}
+
+.nlm-hub-create-input {
+  flex: 1 1 0;
+  min-width: 180px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-input, var(--ui-surface-app));
+  color: var(--ui-ink-primary);
+  font-size: 13px;
+  outline: none;
+}
+
+.nlm-hub-create-input:focus {
+  border-color: var(--ui-accent-solid);
+}
+
+.nlm-hub-create-select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-primary);
+  font-size: 12px;
+  outline: none;
+  cursor: pointer;
+}
+
+/* Card Grid */
+.nlm-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(226px, 1fr));
+  gap: 16px;
+}
+
+.nlm-hub-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 160px;
+  padding: 18px 18px 16px;
+  border-radius: 18px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  cursor: pointer;
+  box-sizing: border-box;
+  transition:
+    transform 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    background-color 150ms ease;
+}
+
+.nlm-hub-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--ui-border-strong);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.07);
+}
+
+.nlm-hub-card:focus-visible {
+  outline: 2px solid var(--ui-accent-solid);
+  outline-offset: 2px;
+}
+
+.nlm-hub-card.is-elevated {
+  z-index: 25;
+}
+
+.nlm-hub-card.is-pinned {
+  border-color: color-mix(
+    in srgb,
+    var(--ui-accent-solid) 32%,
+    var(--ui-border-subtle)
+  );
+}
+
+.nlm-hub-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.nlm-hub-topic-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-secondary);
+  flex-shrink: 0;
+}
+
+.nlm-hub-topic-icon.is-topic-ai {
+  background: color-mix(
+    in srgb,
+    var(--ui-accent-solid) 14%,
+    var(--ui-surface-subtle)
+  );
+  color: var(--ui-accent-ink);
+}
+
+.nlm-hub-topic-icon.is-topic-code {
+  background: color-mix(
+    in srgb,
+    var(--ui-info, var(--ui-accent-solid)) 14%,
+    var(--ui-surface-subtle)
+  );
+  color: var(--ui-info, var(--ui-accent-ink));
+}
+
+.nlm-hub-topic-icon.is-topic-finance {
+  background: color-mix(
+    in srgb,
+    var(--ui-success, var(--ui-accent-solid)) 14%,
+    var(--ui-surface-subtle)
+  );
+  color: var(--ui-success, var(--ui-accent-ink));
+}
+
+.nlm-hub-topic-icon.is-topic-video {
+  background: color-mix(
+    in srgb,
+    var(--ui-warning, var(--ui-accent-solid)) 16%,
+    var(--ui-surface-subtle)
+  );
+  color: var(--ui-warning, var(--ui-accent-ink));
+}
+
+.nlm-hub-topic-icon.is-topic-book {
+  background: color-mix(
+    in srgb,
+    var(--ui-accent-solid) 11%,
+    var(--ui-surface-subtle)
+  );
+  color: var(--ui-accent-ink);
+}
+
+.nlm-hub-topic-icon.is-topic-science {
+  background: color-mix(
+    in srgb,
+    var(--ui-info, var(--ui-accent-solid)) 12%,
+    var(--ui-surface-subtle)
+  );
+  color: var(--ui-info, var(--ui-accent-ink));
+}
+
+.nlm-hub-card-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.nlm-hub-pin-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--ui-accent-ink);
+  opacity: 0.85;
+}
+
+.nlm-hub-card-more {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  opacity: 0.65;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    opacity 120ms ease;
+}
+
+.nlm-hub-card:hover .nlm-hub-card-more,
+.nlm-hub-card-more.is-open {
+  opacity: 1;
+}
+
+.nlm-hub-card-more:hover,
+.nlm-hub-card-more.is-open {
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+/* Compact Category Pill on Card */
+.nlm-hub-cat-wrap {
+  position: relative;
+  display: inline-flex;
+  align-self: flex-start;
+  margin-bottom: 8px;
+}
+
+.nlm-hub-cat-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease,
+    background-color 120ms ease;
+}
+
+.nlm-hub-cat-pill:hover {
+  border-color: var(--ui-border-strong);
+  color: var(--ui-ink-primary);
+}
+
+.nlm-hub-cat-pill.is-assigned {
+  border-color: color-mix(
+    in srgb,
+    var(--ui-accent-solid) 28%,
+    var(--ui-border-subtle)
+  );
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+}
+
+.nlm-hub-cat-caret {
+  font-size: 9px;
+  opacity: 0.72;
+}
+
+.nlm-hub-cat-popover {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 40;
+  min-width: 176px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border-default);
+  background: var(--ui-surface-card);
+  box-shadow: var(--ui-shadow-lg, 0 12px 28px rgba(15, 23, 42, 0.16));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nlm-hub-cat-option {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nlm-hub-cat-option:hover {
+  background: var(--ui-surface-hover);
+}
+
+.nlm-hub-cat-option.is-active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+  font-weight: 600;
+}
+
+.nlm-hub-cat-option em {
+  font-style: normal;
+  font-size: 11px;
+}
+
+.nlm-hub-cat-add {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px solid var(--ui-border-subtle);
+}
+
+.nlm-hub-cat-add input {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-input, var(--ui-surface-app));
+  color: var(--ui-ink-primary);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.nlm-hub-cat-add input:focus {
+  border-color: var(--ui-accent-solid);
+}
+
+.nlm-hub-cat-add button {
+  appearance: none;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--ui-accent-solid);
+  color: var(--ui-accent-solid-on);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.nlm-hub-cat-add button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Card Title & Footer */
+.nlm-hub-card-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 12px;
+}
+
+.nlm-hub-card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 620;
+  line-height: 1.42;
+  color: var(--ui-ink-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.nlm-hub-rename-form {
+  width: 100%;
+}
+
+.nlm-hub-rename-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-accent-solid);
+  background: var(--ui-surface-input, var(--ui-surface-app));
+  color: var(--ui-ink-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.nlm-hub-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nlm-hub-meta-dot {
+  opacity: 0.6;
+}
+
+/* Overflow Action Menu on Card */
+.nlm-hub-card-menu {
+  position: absolute;
+  top: 44px;
+  right: 12px;
+  z-index: 45;
+  min-width: 156px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border-default);
+  background: var(--ui-surface-card);
+  box-shadow: var(--ui-shadow-lg, 0 12px 28px rgba(15, 23, 42, 0.16));
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.nlm-hub-card-menu > button {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 29px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-ink-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nlm-hub-card-menu > button:hover {
+  background: var(--ui-surface-hover);
+}
+
+.nlm-hub-menu-sep {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--ui-border-subtle);
+}
+
+/* Empty & Setup Panel */
+.nlm-hub-empty-panel {
+  margin: 28px auto;
+  max-width: 480px;
+  padding: 36px 28px;
+  border-radius: 18px;
+  border: 1px dashed var(--ui-border-default);
+  background: var(--ui-surface-card);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.nlm-hub-empty-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+  margin-bottom: 2px;
+}
+
+.nlm-hub-empty-panel h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 620;
+  color: var(--ui-ink-primary);
+}
+
+.nlm-hub-empty-panel p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ui-ink-muted);
+}
+
+.nlm-hub-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* Skeleton Loading Cards */
+@keyframes nlm-hub-shimmer {
+  0% {
+    opacity: 0.48;
+  }
+  50% {
+    opacity: 0.82;
+  }
+  100% {
+    opacity: 0.48;
+  }
+}
+
+.nlm-hub-card.is-skeleton {
+  cursor: default;
+  pointer-events: none;
+  animation: nlm-hub-shimmer 1.5s ease-in-out infinite;
+}
+
+.nlm-hub-skeleton-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--ui-surface-subtle);
+  margin-bottom: 12px;
+}
+
+.nlm-hub-skeleton-pill {
+  width: 58px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--ui-surface-subtle);
+  margin-bottom: 10px;
+}
+
+.nlm-hub-skeleton-title {
+  width: 78%;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--ui-surface-subtle);
+  margin-bottom: auto;
+}
+
+.nlm-hub-skeleton-meta {
+  width: 56%;
+  height: 13px;
+  border-radius: 4px;
+  background: var(--ui-surface-subtle);
+  margin-top: 16px;
+}
+
+@media (max-width: 720px) {
+  .nlm-hub-inner {
+    padding: 18px 16px 36px;
+  }
+
+  .nlm-hub-search {
+    width: 170px;
+  }
+
+  .nlm-hub-grid {
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 12px;
+  }
+}

@@ -138,30 +138,74 @@ export function countReadableWords(source: string) {
   return cjk + nonCjk;
 }
 
+const WORD_COUNT_CHUNK_CHARS = 120_000;
+
+function stripHtmlBlockNoise(source: string) {
+  return source
+    .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, ' ')
+    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ');
+}
+
+function stripHtmlTagsAndEntities(source: string) {
+  return source.replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ');
+}
+
 export async function estimateBookWordCount(
   sections: Array<{ loadText?: () => Promise<string | null | undefined> }>,
+  signal?: { cancelled?: boolean },
 ) {
   let total = 0;
   for (const [index, section] of sections.entries()) {
+    if (signal?.cancelled) return total;
     if (!section.loadText) continue;
     try {
       const source = await section.loadText();
+      if (signal?.cancelled) return total;
       if (source) {
-        const document = new DOMParser().parseFromString(source, 'text/html');
-        document
-          .querySelectorAll('script,style,noscript')
-          .forEach((node) => node.remove());
-        total += countReadableWords(
-          document.body?.textContent ||
-            document.documentElement?.textContent ||
-            '',
-        );
+        const sanitized = stripHtmlBlockNoise(source);
+        if (sanitized.length <= WORD_COUNT_CHUNK_CHARS) {
+          total += countReadableWords(stripHtmlTagsAndEntities(sanitized));
+        } else {
+          let offset = 0;
+          while (offset < sanitized.length) {
+            if (signal?.cancelled) return total;
+            let end = Math.min(
+              sanitized.length,
+              offset + WORD_COUNT_CHUNK_CHARS,
+            );
+            if (end < sanitized.length) {
+              const lastTagOpen = sanitized.lastIndexOf('<', end);
+              const lastTagClose = sanitized.lastIndexOf('>', end);
+              if (lastTagOpen > lastTagClose) {
+                const tagClose = sanitized.indexOf('>', end);
+                if (tagClose !== -1 && tagClose - end < 1024) {
+                  end = tagClose + 1;
+                }
+              } else {
+                const ws = sanitized.indexOf(' ', end);
+                if (ws !== -1 && ws - end < 64) {
+                  end = ws + 1;
+                }
+              }
+            }
+            total += countReadableWords(
+              stripHtmlTagsAndEntities(sanitized.slice(offset, end)),
+            );
+            offset = end;
+            if (offset < sanitized.length) {
+              await new Promise<void>((resolve) =>
+                globalThis.setTimeout(resolve, 0),
+              );
+            }
+          }
+        }
       }
     } catch {
       // A malformed or image-only section does not prevent the rest of the book from being counted.
     }
-    if (index > 0 && index % 8 === 0) {
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    if (index > 0) {
+      await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0));
     }
   }
   return total;

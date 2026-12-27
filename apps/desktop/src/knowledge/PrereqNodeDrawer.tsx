@@ -5,6 +5,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
+import { GalaxyIcon } from './PrereqGalaxyTools';
 import type { MapDocument } from '../library/library';
 import { libraryApi } from '../library/library-api';
 import type { OpenKnowledgeDocuments } from './document-backlinks';
@@ -343,7 +344,7 @@ export function PrereqNodeDrawer({
             aria-label={wide ? '恢复标准面板宽度' : '加宽阅读面板'}
             onClick={() => setWide((v) => !v)}
           >
-            {wide ? '⤡' : '⤢'}
+            <GalaxyIcon name={wide ? 'narrow' : 'wide'} />
           </button>
           <button
             type="button"
@@ -352,7 +353,7 @@ export function PrereqNodeDrawer({
             aria-label="关闭节点面板"
             onClick={onClose}
           >
-            ×
+            <GalaxyIcon name="close" />
           </button>
         </div>
       </header>
@@ -361,7 +362,10 @@ export function PrereqNodeDrawer({
         {/* 2. Node Semantic Kind & Terminal Foundation Guard */}
         <section className="pg-drawer-section">
           <div className="pg-section-head">
-            <span>节点语义类型</span>
+            <span>
+              <GalaxyIcon name="type" />
+              节点类型
+            </span>
             {node.kind !== 'root' && (
               <button
                 type="button"
@@ -375,10 +379,8 @@ export function PrereqNodeDrawer({
 
           {node.kind === 'root' ? (
             <div className="pg-root-banner">
-              <strong>中心主题星</strong>
-              <span>
-                当前星系的核心主题节点，作为全部理论与应用的辐射原点。
-              </span>
+              <strong>中心主题</strong>
+              <span>从这里添加前置知识或延伸应用。</span>
             </div>
           ) : (
             <div
@@ -408,9 +410,7 @@ export function PrereqNodeDrawer({
 
           {node.kind === 'foundation' && (
             <div className="pg-foundation-lock-note">
-              已标记为<strong>底层常识（终结前置）</strong>
-              ：不可继续向下拆解前置，但可
-              <strong>向上反向支撑多个理论与应用节点</strong>。
+              常识是前置知识的最底层，可以支撑多个理论和应用。
             </div>
           )}
         </section>
@@ -418,7 +418,10 @@ export function PrereqNodeDrawer({
         {/* 3. Prerequisite & Downstream Relations */}
         <section className="pg-drawer-section">
           <div className="pg-section-head">
-            <span>前置依赖与延伸关系</span>
+            <span>
+              <GalaxyIcon name="graph" />
+              关联节点
+            </span>
             <div className="pg-section-mini-actions">
               {node.kind === 'foundation' ? (
                 <>
@@ -521,7 +524,7 @@ export function PrereqNodeDrawer({
                       onClick={() => onFocusNode(target.id)}
                     >
                       <i className={`pg-legend-dot is-${target.kind}`} />
-                      <span>{target.title}</span>
+                      <span title={target.title}>{target.title}</span>
                     </button>
                     <button
                       type="button"
@@ -536,7 +539,7 @@ export function PrereqNodeDrawer({
               </div>
             ) : (
               <span className="pg-rel-empty">
-                {canExpandPrereq ? '暂无前置依赖' : '底层常识（终结原子层）'}
+                {canExpandPrereq ? '暂无前置依赖' : '常识无需再添加前置'}
               </span>
             )}
           </div>
@@ -555,7 +558,7 @@ export function PrereqNodeDrawer({
                       onClick={() => onFocusNode(other.id)}
                     >
                       <i className={`pg-legend-dot is-${other.kind}`} />
-                      <span>{other.title}</span>
+                      <span title={other.title}>{other.title}</span>
                     </button>
                     <button
                       type="button"
@@ -577,7 +580,10 @@ export function PrereqNodeDrawer({
         {/* 4. Inline Definition & KaTeX Formula Summary */}
         <section className="pg-drawer-section">
           <div className="pg-section-head">
-            <span>节点定义与公式摘要</span>
+            <span>
+              <GalaxyIcon name="pen" />
+              定义与公式
+            </span>
             <div className="pg-mini-seg" role="tablist" aria-label="摘要模式">
               <button
                 type="button"
@@ -698,7 +704,10 @@ export function PrereqNodeDrawer({
         {/* 5. Reverse-Bound Knowledge Base Documents & Live Preview */}
         <section className="pg-drawer-section is-docs">
           <div className="pg-section-head">
-            <span>反向绑定知识库文档 ({node.boundDocPaths.length})</span>
+            <span>
+              <GalaxyIcon name="doc" />
+              绑定文档 · {node.boundDocPaths.length}
+            </span>
             <button
               type="button"
               className={`pg-mini-pill-btn${pickerOpen ? ' is-active' : ''}`}
@@ -820,8 +829,7 @@ export function PrereqNodeDrawer({
             </>
           ) : (
             <div className="pg-empty-hint">
-              尚未绑定文档。点击「+
-              绑定文档」即可把知识库中的讲义或笔记反向挂载到此节点，点击节点即可直接阅读。
+              绑定知识库文档后，可在这里直接阅读原文。
             </div>
           )}
         </section>

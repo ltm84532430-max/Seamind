@@ -246,9 +246,11 @@ export function PrerequisiteGalaxyWorkspace({
         folders={vault.folders}
         galaxies={vault.galaxies}
         activeGalaxyId={activeGalaxy.id}
-        onSelectGalaxy={(id) => {
+        selectedNodeId={selectedNodeId}
+        onSelectGalaxy={(id, nodeId) => {
           setActivePrereqGalaxy(id);
-          setSelectedNodeId(null);
+          setSelectedNodeId(nodeId ?? null);
+          setFocusNodeNonce(nodeId ? { nodeId, nonce: Date.now() } : null);
         }}
         onCreateGalaxy={({ title, folderId }) => {
           const created = createPrereqGalaxy({ title, folderId });

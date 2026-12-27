@@ -530,9 +530,13 @@ export function createSeedMathStudioVault(): MathStudioVault {
 }
 
 let memoryFallbackVault: MathStudioVault | null = null;
+// Compare the persisted bytes on each read so other windows still invalidate
+// the snapshot. Local edits preserve the identities of untouched scene objects.
+let storedVaultText: string | null = null;
 
 export function resetMathStudioVaultForTest(): void {
   memoryFallbackVault = null;
+  storedVaultText = null;
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(MATH_STUDIO_STORAGE_KEY);
@@ -567,6 +571,8 @@ export function loadMathStudioVault(): MathStudioVault {
         ? localStorage.getItem(MATH_STUDIO_STORAGE_KEY)
         : null;
     if (raw) {
+      if (raw === storedVaultText && memoryFallbackVault)
+        return memoryFallbackVault;
       const parsed = JSON.parse(raw) as Partial<MathStudioVault>;
       if (
         parsed &&
@@ -589,6 +595,7 @@ export function loadMathStudioVault(): MathStudioVault {
           activeExperimentId: activeId,
         };
         memoryFallbackVault = vault;
+        storedVaultText = raw;
         return vault;
       }
     }
@@ -605,7 +612,9 @@ export function saveMathStudioVault(vault: MathStudioVault): void {
   memoryFallbackVault = vault;
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(MATH_STUDIO_STORAGE_KEY, JSON.stringify(vault));
+      const raw = JSON.stringify(vault);
+      localStorage.setItem(MATH_STUDIO_STORAGE_KEY, raw);
+      storedVaultText = raw;
     }
   } catch {
     // ignore storage quota errors
@@ -1086,9 +1095,11 @@ export function createSeedMathFavorites(): MathFavoriteItem[] {
 }
 
 let memoryFallbackFavorites: MathFavoriteItem[] | null = null;
+let storedFavoritesText: string | null = null;
 
 export function resetMathFavoritesForTest(): void {
   memoryFallbackFavorites = null;
+  storedFavoritesText = null;
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(MATH_FAVORITES_STORAGE_KEY);
@@ -1105,6 +1116,8 @@ export function loadMathFavorites(): MathFavoriteItem[] {
         ? localStorage.getItem(MATH_FAVORITES_STORAGE_KEY)
         : null;
     if (raw !== null) {
+      if (raw === storedFavoritesText && memoryFallbackFavorites)
+        return memoryFallbackFavorites;
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed)) {
         const valid = parsed.filter(
@@ -1116,6 +1129,7 @@ export function loadMathFavorites(): MathFavoriteItem[] {
             Boolean((item as MathFavoriteItem).object),
         );
         memoryFallbackFavorites = valid;
+        storedFavoritesText = raw;
         return valid;
       }
     }
@@ -1132,7 +1146,9 @@ export function saveMathFavorites(items: MathFavoriteItem[]): void {
   memoryFallbackFavorites = items;
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(MATH_FAVORITES_STORAGE_KEY, JSON.stringify(items));
+      const raw = JSON.stringify(items);
+      localStorage.setItem(MATH_FAVORITES_STORAGE_KEY, raw);
+      storedFavoritesText = raw;
     }
   } catch {
     // ignore storage quota errors

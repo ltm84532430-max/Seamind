@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { GalaxyIcon } from './PrereqGalaxyTools';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   RailFolderIcon,
   RailPlusIcon,
@@ -18,7 +19,8 @@ export interface PrereqGalaxySidebarProps {
   folders: readonly PrereqGalaxyFolder[];
   galaxies: readonly PrereqGalaxyDoc[];
   activeGalaxyId: string;
-  onSelectGalaxy: (galaxyId: string) => void;
+  selectedNodeId?: string | null;
+  onSelectGalaxy: (galaxyId: string, nodeId?: string) => void;
   onCreateGalaxy: (opts: { title: string; folderId?: string }) => void;
   onRenameGalaxy: (galaxyId: string, title: string) => void;
   onDuplicateGalaxy: (galaxyId: string) => void;
@@ -110,6 +112,7 @@ export function PrereqGalaxySidebar({
   folders,
   galaxies,
   activeGalaxyId,
+  selectedNodeId,
   onSelectGalaxy,
   onCreateGalaxy,
   onRenameGalaxy,
@@ -123,9 +126,12 @@ export function PrereqGalaxySidebar({
   onImportJson,
 }: PrereqGalaxySidebarProps) {
   const [query, setQuery] = useState('');
-  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(
-    new Set(),
-  );
+  const [normalFolders, setNormalFolders] = useState(new Set<string>());
+  const [searchFolders, setSearchFolders] = useState(new Set<string>());
+  const collapsedFolders = query.trim() ? searchFolders : normalFolders;
+  const setCollapsedFolders = query.trim()
+    ? setSearchFolders
+    : setNormalFolders;
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [dragGalaxyId, setDragGalaxyId] = useState<string | null>(null);
   const [dropFolderId, setDropFolderId] = useState<string | null>(null);
@@ -141,13 +147,13 @@ export function PrereqGalaxySidebar({
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
   const [renamingGalaxyId, setRenamingGalaxyId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
-  const [ctxMenu, setCtxMenu] = useState<{
-    x: number;
-    y: number;
-    folderId: string;
-    folderName: string;
-  } | null>(null);
-
+  const [ctxMenu, setCtxMenu] = useState<
+    | ({ x: number; y: number } & (
+        | { folderId: string; folderName: string }
+        | { galaxyId: string; title: string }
+      ))
+    | null
+  >(null);
   useSidebarCollapseShortcut(onToggleCollapse, active);
 
   useEffect(() => {
@@ -158,27 +164,46 @@ export function PrereqGalaxySidebar({
       }
       setCtxMenu(null);
     };
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCtxMenu(null);
+        setFabOpen(false);
+      }
+    };
     document.addEventListener('mousedown', onDocDown);
-    return () => document.removeEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onEscape);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onEscape);
+    };
   }, []);
 
-  const filteredGalaxies = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return galaxies;
-    return galaxies.filter(
-      (g) =>
-        g.title.toLowerCase().includes(q) ||
-        g.description.toLowerCase().includes(q) ||
-        g.nodes.some(
-          (n) =>
-            n.title.toLowerCase().includes(q) ||
-            n.summaryMarkdown.toLowerCase().includes(q),
-        ),
-    );
-  }, [galaxies, query]);
+  const term = query.trim().toLowerCase();
+  const { filteredGalaxies, nodeMatches } = useMemo(() => {
+    const nodeMatches = new Map<string, PrereqGalaxyDoc['nodes']>();
+    const filteredGalaxies = term
+      ? galaxies.filter((g) => {
+          const matches: PrereqGalaxyDoc['nodes'] = [];
+          const summaries: PrereqGalaxyDoc['nodes'] = [];
+          for (const n of g.nodes) {
+            if (n.title.toLowerCase().includes(term)) matches.push(n);
+            else if (n.summaryMarkdown.toLowerCase().includes(term))
+              summaries.push(n);
+          }
+          nodeMatches.set(g.id, matches.concat(summaries));
+          return (
+            matches.length + summaries.length > 0 ||
+            g.title.toLowerCase().includes(term) ||
+            g.description.toLowerCase().includes(term)
+          );
+        })
+      : galaxies;
+    return { filteredGalaxies, nodeMatches };
+  }, [term, galaxies]);
 
   const allCollapsed =
-    collapsedFolders.size >= folders.length && folders.length > 0;
+    folders.length > 0 &&
+    folders.every((folder) => collapsedFolders.has(folder.id));
   const toggleAllFolders = () => {
     if (allCollapsed) {
       setCollapsedFolders(new Set());
@@ -192,7 +217,15 @@ export function PrereqGalaxySidebar({
   const submitNewGalaxy = () => {
     const name = draftName.trim();
     if (!name) return;
-    onCreateGalaxy({ title: name, folderId: selectedFolder?.id });
+    const folderId = selectedFolder?.id ?? folders[0]?.id;
+    if (folderId)
+      setNormalFolders((prev) => {
+        const next = new Set(prev);
+        next.delete(folderId);
+        return next;
+      });
+    setQuery('');
+    onCreateGalaxy({ title: name, folderId });
     setDraftName('');
     setFabMode('menu');
     setFabOpen(false);
@@ -201,6 +234,7 @@ export function PrereqGalaxySidebar({
   const submitNewFolder = () => {
     const name = draftName.trim();
     if (!name) return;
+    setQuery('');
     onCreateFolder(name);
     setDraftName('');
     setFabMode('menu');
@@ -244,6 +278,11 @@ export function PrereqGalaxySidebar({
                 onClick: () => {
                   onToggleCollapse();
                   setSelectedFolderId(f.id);
+                  setCollapsedFolders((prev) => {
+                    const next = new Set(prev);
+                    next.delete(f.id);
+                    return next;
+                  });
                 },
               })),
             },
@@ -269,6 +308,210 @@ export function PrereqGalaxySidebar({
         </div>
 
         <div className="pg-sb-head-tools">
+          <div className="pg-sb-fab-wrap" ref={fabRef}>
+            {fabOpen && (
+              <div
+                className="pg-sb-fab-popover"
+                role="dialog"
+                aria-label="新建知识星系或分组"
+              >
+                <div className="pg-sb-fab-context">
+                  <span
+                    className={`pg-sb-fab-dot${selectedFolder ? ' is-scoped' : ''}`}
+                  />
+                  <span className="pg-sb-fab-context-label">
+                    {selectedFolder ? (
+                      <>
+                        分组 · <strong>{selectedFolder.name}</strong>
+                      </>
+                    ) : (
+                      <>
+                        默认 · <strong>{folders[0]?.name ?? '学科分组'}</strong>
+                      </>
+                    )}
+                  </span>
+                  {selectedFolder && (
+                    <button
+                      type="button"
+                      className="pg-sb-fab-clear"
+                      onClick={() => setSelectedFolderId(null)}
+                    >
+                      置空
+                    </button>
+                  )}
+                </div>
+
+                {fabMode === 'galaxy' ? (
+                  <div className="pg-sb-fab-form">
+                    <input
+                      type="text"
+                      className="pg-input"
+                      placeholder="主题名称，如微积分"
+                      value={draftName}
+                      autoFocus
+                      onChange={(e) => setDraftName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') submitNewGalaxy();
+                        if (e.key === 'Escape') setFabMode('menu');
+                      }}
+                    />
+                    <div className="pg-sb-fab-form-actions">
+                      <button
+                        type="button"
+                        className="pg-ghost-btn"
+                        onClick={() => setFabMode('menu')}
+                      >
+                        返回
+                      </button>
+                      <button
+                        type="button"
+                        className="pg-primary-btn"
+                        disabled={!draftName.trim()}
+                        onClick={submitNewGalaxy}
+                      >
+                        创建星系
+                      </button>
+                    </div>
+                  </div>
+                ) : fabMode === 'folder' ? (
+                  <div className="pg-sb-fab-form">
+                    <input
+                      type="text"
+                      className="pg-input"
+                      placeholder="分组名称"
+                      value={draftName}
+                      autoFocus
+                      onChange={(e) => setDraftName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') submitNewFolder();
+                        if (e.key === 'Escape') setFabMode('menu');
+                      }}
+                    />
+                    <div className="pg-sb-fab-form-actions">
+                      <button
+                        type="button"
+                        className="pg-ghost-btn"
+                        onClick={() => setFabMode('menu')}
+                      >
+                        返回
+                      </button>
+                      <button
+                        type="button"
+                        className="pg-primary-btn"
+                        disabled={!draftName.trim()}
+                        onClick={submitNewFolder}
+                      >
+                        创建分组
+                      </button>
+                    </div>
+                  </div>
+                ) : fabMode === 'import' ? (
+                  <div className="pg-sb-fab-form">
+                    <textarea
+                      className="pg-textarea"
+                      rows={4}
+                      placeholder="粘贴导出的知识星系 JSON 备份…"
+                      value={importDraft}
+                      autoFocus
+                      onChange={(e) => setImportDraft(e.target.value)}
+                    />
+                    <div className="pg-sb-fab-form-actions">
+                      <button
+                        type="button"
+                        className="pg-ghost-btn"
+                        onClick={() => setFabMode('menu')}
+                      >
+                        返回
+                      </button>
+                      <button
+                        type="button"
+                        className="pg-primary-btn"
+                        disabled={!importDraft.trim()}
+                        onClick={() => {
+                          onImportJson(importDraft);
+                          setImportDraft('');
+                          setFabMode('menu');
+                          setFabOpen(false);
+                        }}
+                      >
+                        导入恢复
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="pg-sb-fab-actions">
+                    <button
+                      type="button"
+                      className="pg-sb-fab-action"
+                      onClick={() => {
+                        setDraftName('');
+                        setFabMode('galaxy');
+                      }}
+                    >
+                      <strong>新建星系</strong>
+                      <span>从一个中心主题开始</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="pg-sb-fab-action"
+                      onClick={() => {
+                        setDraftName('');
+                        setFabMode('folder');
+                      }}
+                    >
+                      <strong>新建分组</strong>
+                      <span>按学科或研究方向归类</span>
+                    </button>
+                    <div className="pg-sb-fab-backup-row">
+                      <button
+                        type="button"
+                        className="pg-ghost-btn"
+                        onClick={() => {
+                          onExportJson();
+                          setFabOpen(false);
+                        }}
+                      >
+                        复制 JSON
+                      </button>
+                      <button
+                        type="button"
+                        className="pg-ghost-btn"
+                        onClick={() => setFabMode('import')}
+                      >
+                        导入 JSON
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className={`pg-sb-icon-btn pg-sb-fab-btn${fabOpen ? ' is-open' : ''}`}
+              aria-expanded={fabOpen}
+              title="新建星系或分组"
+              aria-label="新建知识前置星系或分组"
+              onClick={() => {
+                setFabMode('menu');
+                setFabOpen((v) => !v);
+              }}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                width={15}
+                height={15}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.65}
+                strokeLinecap="round"
+                className="pg-sb-fab-plus"
+                aria-hidden="true"
+              >
+                <path d="M8 3.2v9.6M3.2 8h9.6" />
+              </svg>
+            </button>
+          </div>
           <button
             type="button"
             className="pg-sb-icon-btn"
@@ -321,9 +564,12 @@ export function PrereqGalaxySidebar({
           <input
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索星系名称或知识点…"
-            aria-label="搜索知识前置星系"
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSearchFolders(new Set());
+            }}
+            placeholder="搜索星系或知识点"
+            aria-label="搜索星系或知识点"
           />
           {query && (
             <button
@@ -341,6 +587,9 @@ export function PrereqGalaxySidebar({
       {/* 3. Folder Tree */}
       <div
         className="pg-sb-groups"
+        onScroll={() => {
+          if (ctxMenu) setCtxMenu(null);
+        }}
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) setSelectedFolderId(null);
         }}
@@ -378,8 +627,14 @@ export function PrereqGalaxySidebar({
                 onContextMenu={(e) => {
                   e.preventDefault();
                   setCtxMenu({
-                    x: e.clientX,
-                    y: e.clientY,
+                    x: Math.max(
+                      4,
+                      Math.min(e.clientX, window.innerWidth - 182),
+                    ),
+                    y: Math.max(
+                      4,
+                      Math.min(e.clientY, window.innerHeight - 116),
+                    ),
                     folderId: folder.id,
                     folderName: folder.name,
                   });
@@ -414,6 +669,8 @@ export function PrereqGalaxySidebar({
                     <button
                       type="button"
                       className="pg-sb-folder-toggle"
+                      aria-expanded={!isCollapsed}
+                      title={folder.name}
                       onClick={() => {
                         setSelectedFolderId(folder.id);
                         setCollapsedFolders((prev) => {
@@ -457,105 +714,126 @@ export function PrereqGalaxySidebar({
                     const isRenamingThis = renamingGalaxyId === galaxy.id;
 
                     return (
-                      <div
-                        key={galaxy.id}
-                        draggable={!isRenamingThis}
-                        onDragStart={() => setDragGalaxyId(galaxy.id)}
-                        onDragEnd={() => {
-                          setDragGalaxyId(null);
-                          setDropFolderId(null);
-                        }}
-                        className={`pg-sb-item${isActive ? ' is-active' : ''}`}
-                      >
-                        {isRenamingThis ? (
-                          <input
-                            type="text"
-                            className="pg-sb-inline-rename"
-                            value={renameDraft}
-                            autoFocus
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onBlur={() => {
-                              if (renameDraft.trim()) {
-                                onRenameGalaxy(galaxy.id, renameDraft.trim());
-                              }
-                              setRenamingGalaxyId(null);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
+                      <Fragment key={galaxy.id}>
+                        <div
+                          draggable={!isRenamingThis}
+                          onDragStart={() => setDragGalaxyId(galaxy.id)}
+                          onDragEnd={() => {
+                            setDragGalaxyId(null);
+                            setDropFolderId(null);
+                          }}
+                          className={`pg-sb-item${isActive ? ' is-active' : ''}`}
+                        >
+                          {isRenamingThis ? (
+                            <input
+                              type="text"
+                              className="pg-sb-inline-rename"
+                              value={renameDraft}
+                              autoFocus
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onBlur={() => {
                                 if (renameDraft.trim()) {
                                   onRenameGalaxy(galaxy.id, renameDraft.trim());
                                 }
                                 setRenamingGalaxyId(null);
-                              } else if (e.key === 'Escape') {
-                                setRenamingGalaxyId(null);
-                              }
-                            }}
-                          />
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className="pg-sb-item-main"
-                              onClick={() => onSelectGalaxy(galaxy.id)}
-                            >
-                              <span className="pg-sb-item-line">
-                                <GalaxyGlyph />
-                                <span
-                                  className="pg-sb-item-title"
-                                  title={galaxy.title}
-                                >
-                                  {galaxy.title}
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  if (renameDraft.trim()) {
+                                    onRenameGalaxy(
+                                      galaxy.id,
+                                      renameDraft.trim(),
+                                    );
+                                  }
+                                  setRenamingGalaxyId(null);
+                                } else if (e.key === 'Escape') {
+                                  setRenamingGalaxyId(null);
+                                }
+                              }}
+                            />
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="pg-sb-item-main"
+                                aria-current={isActive ? 'true' : undefined}
+                                onClick={() => onSelectGalaxy(galaxy.id)}
+                              >
+                                <span className="pg-sb-item-line">
+                                  <GalaxyGlyph />
+                                  <span
+                                    className="pg-sb-item-title"
+                                    title={galaxy.title}
+                                  >
+                                    {galaxy.title}
+                                  </span>
                                 </span>
-                              </span>
-                              <span className="pg-sb-item-meta">
-                                {galaxy.nodes.length} 节点
-                                {boundDocTotal > 0
-                                  ? ` · ${boundDocTotal} 文档`
-                                  : ''}{' '}
-                                · {formatShortTime(galaxy.updatedAt)}
-                              </span>
-                            </button>
-                            <div className="pg-sb-item-actions">
-                              <button
-                                type="button"
-                                className="pg-sb-item-act-btn"
-                                title="重命名星系"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setRenamingGalaxyId(galaxy.id);
-                                  setRenameDraft(galaxy.title);
-                                }}
-                              >
-                                ✎
+                                <span className="pg-sb-item-meta">
+                                  {galaxy.nodes.length} 节点
+                                  {boundDocTotal > 0
+                                    ? ` · ${boundDocTotal} 文档`
+                                    : ''}{' '}
+                                  · {formatShortTime(galaxy.updatedAt)}
+                                </span>
                               </button>
                               <button
                                 type="button"
-                                className="pg-sb-item-act-btn"
-                                title="复制星系"
+                                className="pg-sb-icon-btn pg-item-more"
+                                title="更多操作"
+                                aria-label={'管理星系 ' + galaxy.title}
+                                aria-expanded={
+                                  !!ctxMenu &&
+                                  'galaxyId' in ctxMenu &&
+                                  ctxMenu.galaxyId === galaxy.id
+                                }
+                                onMouseDown={(e) => e.stopPropagation()}
                                 onClick={(e) => {
-                                  e.stopPropagation();
-                                  onDuplicateGalaxy(galaxy.id);
+                                  const rect =
+                                    e.currentTarget.getBoundingClientRect();
+                                  setFabOpen(false);
+                                  setCtxMenu((prev) =>
+                                    prev &&
+                                    'galaxyId' in prev &&
+                                    prev.galaxyId === galaxy.id
+                                      ? null
+                                      : {
+                                          galaxyId: galaxy.id,
+                                          title: galaxy.title,
+                                          x: Math.max(4, rect.right - 170),
+                                          y: Math.max(
+                                            4,
+                                            Math.min(
+                                              rect.bottom + 2,
+                                              window.innerHeight - 116,
+                                            ),
+                                          ),
+                                        },
+                                  );
                                 }}
                               >
-                                ⧉
+                                <GalaxyIcon name="more" />
                               </button>
-                              {galaxies.length > 1 && (
-                                <button
-                                  type="button"
-                                  className="pg-sb-item-act-btn is-danger"
-                                  title="删除星系"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onDeleteGalaxy(galaxy.id);
-                                  }}
-                                >
-                                  ×
-                                </button>
-                              )}
-                            </div>
-                          </>
-                        )}
-                      </div>
+                            </>
+                          )}
+                        </div>
+                        {nodeMatches.get(galaxy.id)?.map((n) => (
+                          <button
+                            type="button"
+                            className="pg-node-match"
+                            aria-current={
+                              isActive && selectedNodeId === n.id
+                                ? 'true'
+                                : undefined
+                            }
+                            key={n.id}
+                            title={n.title}
+                            onClick={() => onSelectGalaxy(galaxy.id, n.id)}
+                          >
+                            <i className={'pg-legend-dot is-' + n.kind} />
+                            <span>{n.title}</span>
+                          </button>
+                        ))}
+                      </Fragment>
                     );
                   })}
                 </div>
@@ -578,8 +856,40 @@ export function PrereqGalaxySidebar({
         )}
       </div>
 
-      {/* Folder Context Menu */}
-      {ctxMenu && (
+      {ctxMenu && 'galaxyId' in ctxMenu && (
+        <div
+          className="pg-sb-ctx-menu"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => setCtxMenu(null)}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setRenamingGalaxyId(ctxMenu.galaxyId);
+              setRenameDraft(ctxMenu.title);
+            }}
+          >
+            重命名星系
+          </button>
+          <button
+            type="button"
+            onClick={() => onDuplicateGalaxy(ctxMenu.galaxyId)}
+          >
+            复制星系
+          </button>
+          {galaxies.length > 1 && (
+            <button
+              type="button"
+              className="is-danger"
+              onClick={() => onDeleteGalaxy(ctxMenu.galaxyId)}
+            >
+              删除星系
+            </button>
+          )}
+        </div>
+      )}
+      {ctxMenu && 'folderId' in ctxMenu && (
         <div
           className="pg-sb-ctx-menu"
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
@@ -621,211 +931,6 @@ export function PrereqGalaxySidebar({
           )}
         </div>
       )}
-
-      {/* 4. Knowledge-Style Bottom-Right Floating Action Button */}
-      <div className="pg-sb-fab-wrap" ref={fabRef}>
-        {fabOpen && (
-          <div
-            className="pg-sb-fab-popover"
-            role="dialog"
-            aria-label="新建知识星系或分组"
-          >
-            <div className="pg-sb-fab-context">
-              <span
-                className={`pg-sb-fab-dot${selectedFolder ? ' is-scoped' : ''}`}
-              />
-              <span className="pg-sb-fab-context-label">
-                {selectedFolder ? (
-                  <>
-                    分组 · <strong>{selectedFolder.name}</strong>
-                  </>
-                ) : (
-                  <>
-                    默认 · <strong>{folders[0]?.name ?? '学科分组'}</strong>
-                  </>
-                )}
-              </span>
-              {selectedFolder && (
-                <button
-                  type="button"
-                  className="pg-sb-fab-clear"
-                  onClick={() => setSelectedFolderId(null)}
-                >
-                  置空
-                </button>
-              )}
-            </div>
-
-            {fabMode === 'galaxy' ? (
-              <div className="pg-sb-fab-form">
-                <input
-                  type="text"
-                  className="pg-input"
-                  placeholder="输入主题名（如：微积分、概率论）后回车…"
-                  value={draftName}
-                  autoFocus
-                  onChange={(e) => setDraftName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') submitNewGalaxy();
-                    if (e.key === 'Escape') setFabMode('menu');
-                  }}
-                />
-                <div className="pg-sb-fab-form-actions">
-                  <button
-                    type="button"
-                    className="pg-ghost-btn"
-                    onClick={() => setFabMode('menu')}
-                  >
-                    返回
-                  </button>
-                  <button
-                    type="button"
-                    className="pg-primary-btn"
-                    disabled={!draftName.trim()}
-                    onClick={submitNewGalaxy}
-                  >
-                    创建星系
-                  </button>
-                </div>
-              </div>
-            ) : fabMode === 'folder' ? (
-              <div className="pg-sb-fab-form">
-                <input
-                  type="text"
-                  className="pg-input"
-                  placeholder="输入分组名称后回车…"
-                  value={draftName}
-                  autoFocus
-                  onChange={(e) => setDraftName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') submitNewFolder();
-                    if (e.key === 'Escape') setFabMode('menu');
-                  }}
-                />
-                <div className="pg-sb-fab-form-actions">
-                  <button
-                    type="button"
-                    className="pg-ghost-btn"
-                    onClick={() => setFabMode('menu')}
-                  >
-                    返回
-                  </button>
-                  <button
-                    type="button"
-                    className="pg-primary-btn"
-                    disabled={!draftName.trim()}
-                    onClick={submitNewFolder}
-                  >
-                    创建分组
-                  </button>
-                </div>
-              </div>
-            ) : fabMode === 'import' ? (
-              <div className="pg-sb-fab-form">
-                <textarea
-                  className="pg-textarea"
-                  rows={4}
-                  placeholder="粘贴导出的知识星系 JSON 备份…"
-                  value={importDraft}
-                  autoFocus
-                  onChange={(e) => setImportDraft(e.target.value)}
-                />
-                <div className="pg-sb-fab-form-actions">
-                  <button
-                    type="button"
-                    className="pg-ghost-btn"
-                    onClick={() => setFabMode('menu')}
-                  >
-                    返回
-                  </button>
-                  <button
-                    type="button"
-                    className="pg-primary-btn"
-                    disabled={!importDraft.trim()}
-                    onClick={() => {
-                      onImportJson(importDraft);
-                      setImportDraft('');
-                      setFabMode('menu');
-                      setFabOpen(false);
-                    }}
-                  >
-                    导入恢复
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="pg-sb-fab-actions">
-                <button
-                  type="button"
-                  className="pg-sb-fab-action"
-                  onClick={() => {
-                    setDraftName('');
-                    setFabMode('galaxy');
-                  }}
-                >
-                  <strong>新建知识前置星系</strong>
-                  <span>创建以学科为核心节点的星系图</span>
-                </button>
-                <button
-                  type="button"
-                  className="pg-sb-fab-action"
-                  onClick={() => {
-                    setDraftName('');
-                    setFabMode('folder');
-                  }}
-                >
-                  <strong>新建学科分组文件夹</strong>
-                  <span>按课程、专题或研究方向归档星系</span>
-                </button>
-                <div className="pg-sb-fab-backup-row">
-                  <button
-                    type="button"
-                    className="pg-ghost-btn"
-                    onClick={() => {
-                      onExportJson();
-                      setFabOpen(false);
-                    }}
-                  >
-                    复制备份 JSON
-                  </button>
-                  <button
-                    type="button"
-                    className="pg-ghost-btn"
-                    onClick={() => setFabMode('import')}
-                  >
-                    导入 JSON
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        <button
-          type="button"
-          className={`knowledge-fab-btn pg-sb-fab-btn${fabOpen ? ' is-open' : ''}`}
-          title="新建知识前置星系或分组"
-          aria-label="新建知识前置星系或分组"
-          onClick={() => {
-            setFabMode('menu');
-            setFabOpen((v) => !v);
-          }}
-        >
-          <svg
-            viewBox="0 0 16 16"
-            width={15}
-            height={15}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.65}
-            strokeLinecap="round"
-            className="pg-sb-fab-plus"
-            aria-hidden="true"
-          >
-            <path d="M8 3.2v9.6M3.2 8h9.6" />
-          </svg>
-        </button>
-      </div>
     </aside>
   );
 }

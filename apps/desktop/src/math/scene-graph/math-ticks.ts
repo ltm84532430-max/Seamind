@@ -114,6 +114,18 @@ function pickPiMajorStep(
   return { step: best, subdivisions: 4 };
 }
 
+/** Choose the spacing without generating and formatting ticks on camera movement. */
+export function gridMajorStep(
+  span: number,
+  pixels: number,
+  unit: MathTickUnit,
+  target: number,
+) {
+  if (unit === 'log') return 10;
+  if (unit === 'pi') return pickPiMajorStep(span, pixels, target).step;
+  return pickGeoGebraMajorStep(span, pixels, target);
+}
+
 /**
  * Generates GeoGebra-grade major ticks + 5-subdivision minor grid coordinates
  * adapted directly to the live viewport bounds and pixel dimensions.

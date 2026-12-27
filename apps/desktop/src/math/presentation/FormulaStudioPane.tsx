@@ -1,5 +1,5 @@
 import { useWorkspacePhase } from '../../performance/lifecycle/use-workspace-runtime';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
 import type {
   FormulaParameterItem,
@@ -96,6 +96,21 @@ function renderKatexSafe(tex: string): string {
   }
 }
 
+const FormulaMarkup = memo(function FormulaMarkup({
+  tex,
+  className,
+}: {
+  tex: string;
+  className: string;
+}) {
+  return (
+    <span
+      className={className}
+      dangerouslySetInnerHTML={{ __html: renderKatexSafe(tex) }}
+    />
+  );
+});
+
 export function FormulaStudioPane({
   objects,
   view,
@@ -171,10 +186,13 @@ export function FormulaStudioPane({
   }, [freeParamNames, params]);
 
   const awake = useWorkspacePhase('math') === 'active';
+  const playback = useRef({ syncedParams, onChangeParams });
+  playback.current = { syncedParams, onChangeParams };
   // Smooth parameter playback loop supporting oscillate / loop / once & variable speed
   useEffect(() => {
     if (!awake || !playingParam) return;
     const timer = window.setInterval(() => {
+      const { syncedParams, onChangeParams } = playback.current;
       const target = syncedParams.find((p) => p.name === playingParam);
       if (!target) {
         setPlayingParam(null);
@@ -210,7 +228,7 @@ export function FormulaStudioPane({
       );
     }, 36);
     return () => window.clearInterval(timer);
-  }, [awake, playingParam, syncedParams, onChangeParams]);
+  }, [awake, playingParam]);
 
   const editingObj =
     objects.find((o) => o.id === editingId) ?? objects[0] ?? null;
@@ -1040,11 +1058,9 @@ export function FormulaStudioPane({
                         }}
                       >
                         {obj.raw.trim() ? (
-                          <span
+                          <FormulaMarkup
                             className="math-obj-katex-inline"
-                            dangerouslySetInnerHTML={{
-                              __html: renderKatexSafe(evalItem.latex),
-                            }}
+                            tex={evalItem.latex}
                           />
                         ) : (
                           <span className="math-obj-placeholder">
@@ -1182,11 +1198,9 @@ export function FormulaStudioPane({
                 {/* Right-aligned Desmos KaTeX Matrix / Scalar Result Output */}
                 {evalItem.ok && evalItem.resultLatex && (
                   <div className="math-obj-result-katex-row">
-                    <span
+                    <FormulaMarkup
                       className="math-obj-result-katex"
-                      dangerouslySetInnerHTML={{
-                        __html: renderKatexSafe(evalItem.resultLatex),
-                      }}
+                      tex={evalItem.resultLatex}
                     />
                   </div>
                 )}

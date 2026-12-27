@@ -19,17 +19,30 @@ import {
   type CodeLabSavedFile,
 } from '../terminal/terminal-codelab-model';
 import {
+  buildPublishFolderTree,
+  detectCustomFileLanguage,
+  flattenPublishFolderTree,
+  formatPublishFolderOptionLabel,
+  isRootConventionFilename,
   joinLocalFsPath,
   makePublishItemId,
+  normalizePublishFolderPath,
+  PUBLISH_CUSTOM_FILE_TEMPLATES,
+  sanitizeCustomRepoPath,
   slugifyPublishName,
+  type PublishCustomFileTemplate,
 } from './publish-model';
 import type { PublishManifestItem, PublishSourceKind } from './publish-types';
 
 export interface PublishPickerModalProps {
   open: boolean;
+  initialTab?: PublishSourceKind;
   folders: readonly string[];
   defaultFolder: string;
   defaultProjectRoot?: string;
+  projectName?: string;
+  projectDescription?: string;
+  authorName?: string;
   existingItems: readonly PublishManifestItem[];
   librarySnapshot: LibrarySnapshot | null;
   onClose: () => void;
@@ -38,20 +51,33 @@ export interface PublishPickerModalProps {
 
 export function PublishPickerModal({
   open,
+  initialTab = 'knowledge',
   folders,
   defaultFolder,
   defaultProjectRoot,
+  projectName = '',
+  projectDescription = '',
+  authorName = '',
   existingItems,
   librarySnapshot,
   onClose,
   onAddItems,
 }: PublishPickerModalProps) {
-  const [sourceTab, setSourceTab] = useState<PublishSourceKind>('knowledge');
+  const [sourceTab, setSourceTab] = useState<PublishSourceKind>(initialTab);
   const [targetFolder, setTargetFolder] = useState(
     defaultFolder || folders[0] || '知识笔记',
   );
   const [query, setQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+
+  // Custom standalone file draft state (README.md, CHANGELOG.md, LICENSE, custom docs/scripts)
+  const [customTplId, setCustomTplId] =
+    useState<PublishCustomFileTemplate['id']>('readme');
+  const [customFilename, setCustomFilename] = useState('README.md');
+  const [customToRepoRoot, setCustomToRepoRoot] = useState(true);
+  const [customRootTouched, setCustomRootTouched] = useState(false);
+  const [customContent, setCustomContent] = useState('');
+  const [customError, setCustomError] = useState('');
 
   // Jupyter notebooks snapshot
   const [notebooks, setNotebooks] = useState<CodeLabSavedFile[]>([]);
@@ -62,11 +88,48 @@ export function PublishPickerModal({
   const [projectFiles, setProjectFiles] = useState<string[]>([]);
   const [projectLoading, setProjectLoading] = useState(false);
 
+  const applyCustomTemplate = (tpl: PublishCustomFileTemplate) => {
+    setCustomTplId(tpl.id);
+    setCustomFilename(tpl.defaultFilename);
+    setCustomToRepoRoot(tpl.defaultToRepoRoot);
+    setCustomRootTouched(false);
+    setCustomContent(
+      tpl.buildContent({
+        projectName,
+        projectDescription,
+        authorName,
+      }),
+    );
+    setCustomError('');
+  };
+
   useEffect(() => {
     if (!open) return;
+    setSourceTab(initialTab);
     setTargetFolder(defaultFolder || folders[0] || '知识笔记');
     setQuery('');
     setSelectedIds(new Set());
+    const hasRootReadme = existingItems.some(
+      (it) =>
+        it.sourceKind === 'custom' &&
+        it.customTargetPath?.trim().toLowerCase() === 'readme.md',
+    );
+    const defaultTpl =
+      PUBLISH_CUSTOM_FILE_TEMPLATES.find(
+        (t) => t.id === (hasRootReadme ? 'markdown' : 'readme'),
+      ) ?? PUBLISH_CUSTOM_FILE_TEMPLATES[0];
+    setCustomTplId(defaultTpl.id);
+    setCustomFilename(defaultTpl.defaultFilename);
+    setCustomToRepoRoot(defaultTpl.defaultToRepoRoot);
+    setCustomRootTouched(false);
+    setCustomContent(
+      defaultTpl.buildContent({
+        projectName,
+        projectDescription,
+        authorName,
+      }),
+    );
+    setCustomError('');
     setNotebooks(loadCodeLabCollection());
     const projects = loadRecentIdeProjects();
     const mergedProjects =
@@ -77,7 +140,17 @@ export function PublishPickerModal({
     setSelectedProject(
       (prev) => defaultProjectRoot || prev || mergedProjects[0] || '',
     );
-  }, [open, defaultFolder, defaultProjectRoot, folders]);
+  }, [
+    open,
+    initialTab,
+    defaultFolder,
+    defaultProjectRoot,
+    folders,
+    existingItems,
+    projectName,
+    projectDescription,
+    authorName,
+  ]);
 
   useEffect(() => {
     if (!open || sourceTab !== 'code' || !selectedProject || !isTauri()) return;
@@ -98,6 +171,11 @@ export function PublishPickerModal({
       cancelled = true;
     };
   }, [open, sourceTab, selectedProject]);
+
+  const folderOptions = useMemo(() => {
+    const tree = buildPublishFolderTree(folders, new Map());
+    return flattenPublishFolderTree(tree);
+  }, [folders]);
 
   const existingKeys = useMemo(() => {
     const set = new Set<string>();
@@ -298,6 +376,56 @@ export function PublishPickerModal({
     onClose();
   };
 
+  const handleConfirmCreateCustom = () => {
+    const cleanName = customFilename.trim();
+    if (!cleanName) {
+      setCustomError(
+        '请输入文件名，例如 README.md、学习路线.md 或 requirements.txt',
+      );
+      return;
+    }
+    const sanitizedPath = sanitizeCustomRepoPath(cleanName);
+    if (!sanitizedPath) {
+      setCustomError('文件名包含非法路径片段，请重新输入。');
+      return;
+    }
+    const baseTitle = sanitizedPath.split('/').pop() || cleanName;
+    const targetRepoPath = customToRepoRoot ? sanitizedPath : undefined;
+    if (
+      targetRepoPath &&
+      existingItems.some(
+        (it) =>
+          it.sourceKind === 'custom' &&
+          it.customTargetPath?.trim().toLowerCase() ===
+            targetRepoPath.toLowerCase(),
+      )
+    ) {
+      setCustomError(
+        `同步清单中已存在目标路径「${targetRepoPath}」，请更换文件名或直接编辑现有文件。`,
+      );
+      return;
+    }
+    const now = Date.now();
+    const uniqueKey = `${targetRepoPath ?? `${targetFolder}/${baseTitle}`}::${now}-${Math.random().toString(36).slice(2, 6)}`;
+    const newItem: PublishManifestItem = {
+      id: makePublishItemId('custom', uniqueKey),
+      sourceKind: 'custom',
+      folder: targetFolder,
+      title: baseTitle,
+      slug: slugifyPublishName(baseTitle),
+      language: detectCustomFileLanguage(baseTitle),
+      inlineContent: customContent,
+      customTargetPath: targetRepoPath,
+      addedAt: now,
+    };
+    onAddItems([newItem]);
+    onClose();
+  };
+
+  const customResolvedPreviewPath = customToRepoRoot
+    ? sanitizeCustomRepoPath(customFilename) || 'README.md'
+    : `docs/${targetFolder}/${slugifyPublishName(customFilename || 'untitled')}.md`;
+
   return (
     <div className="pub-modal-backdrop" onMouseDown={onClose}>
       <div
@@ -310,7 +438,8 @@ export function PublishPickerModal({
           <div className="pub-picker-head-title">
             <strong>添加同步文件</strong>
             <span>
-              选择文档知识库、Jupyter 实验本或编辑器代码加入远端同步清单
+              选择文档知识库、Jupyter 实验本、编辑器代码，或直接新建独立 README
+              / 文档 / 配置文件
             </span>
           </div>
           <button
@@ -354,6 +483,15 @@ export function PublishPickerModal({
             >
               编辑器代码
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sourceTab === 'custom'}
+              className={`pub-picker-tab${sourceTab === 'custom' ? ' is-active' : ''}`}
+              onClick={() => setSourceTab('custom')}
+            >
+              新建自建文件
+            </button>
           </div>
 
           <div className="pub-picker-target-row">
@@ -361,29 +499,35 @@ export function PublishPickerModal({
               <span>存入分类</span>
               <select
                 className="pub-select"
-                value={targetFolder}
+                value={normalizePublishFolderPath(targetFolder) || targetFolder}
                 onChange={(e) => setTargetFolder(e.target.value)}
               >
-                {folders.map((f) => (
-                  <option key={f} value={f}>
-                    {f}
+                {folderOptions.map((opt) => (
+                  <option key={opt.path} value={opt.path}>
+                    {formatPublishFolderOptionLabel(opt)}
                   </option>
                 ))}
               </select>
             </label>
-            <input
-              type="search"
-              className="pub-input pub-picker-search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={
-                sourceTab === 'knowledge'
-                  ? '搜索知识库笔记标题、分类或标签…'
-                  : sourceTab === 'jupyter'
-                    ? '搜索 Jupyter 实验本名称或分组…'
-                    : '按文件名或路径筛选工程代码…'
-              }
-            />
+            {sourceTab !== 'custom' ? (
+              <input
+                type="search"
+                className="pub-input pub-picker-search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={
+                  sourceTab === 'knowledge'
+                    ? '搜索知识库笔记标题、分类或标签…'
+                    : sourceTab === 'jupyter'
+                      ? '搜索 Jupyter 实验本名称或分组…'
+                      : '按文件名或路径筛选工程代码…'
+                }
+              />
+            ) : (
+              <span className="pub-custom-path-hint">
+                无需依赖知识库或磁盘文件，创建后可随时在线编辑并同步推送
+              </span>
+            )}
           </div>
         </div>
 
@@ -619,26 +763,156 @@ export function PublishPickerModal({
               )}
             </div>
           )}
+
+          {sourceTab === 'custom' && (
+            <div className="pub-custom-create-wrap">
+              <div className="pub-custom-tpl-row">
+                {PUBLISH_CUSTOM_FILE_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className={`pub-custom-tpl-chip${customTplId === tpl.id ? ' is-active' : ''}`}
+                    title={tpl.summary}
+                    onClick={() => applyCustomTemplate(tpl)}
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="pub-custom-field-grid">
+                <label className="pub-custom-field">
+                  <span>文件名（支持相对路径）</span>
+                  <input
+                    type="text"
+                    className="pub-input"
+                    value={customFilename}
+                    autoFocus
+                    placeholder="如 README.md、学习路线.md、requirements.txt"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCustomFilename(val);
+                      setCustomError('');
+                      if (!customRootTouched) {
+                        setCustomToRepoRoot(isRootConventionFilename(val));
+                      }
+                    }}
+                  />
+                </label>
+
+                <div className="pub-custom-field">
+                  <span>发布位置</span>
+                  <div className="pub-custom-loc-toggle" role="radiogroup">
+                    <button
+                      type="button"
+                      className={`pub-custom-loc-btn${customToRepoRoot ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setCustomRootTouched(true);
+                        setCustomToRepoRoot(true);
+                        setCustomError('');
+                      }}
+                    >
+                      仓库路径
+                    </button>
+                    <button
+                      type="button"
+                      className={`pub-custom-loc-btn${!customToRepoRoot ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setCustomRootTouched(true);
+                        setCustomToRepoRoot(false);
+                        setCustomError('');
+                      }}
+                    >
+                      分类文档
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pub-custom-path-bar">
+                <span>目标路径</span>
+                <code>{customResolvedPreviewPath}</code>
+                {customToRepoRoot &&
+                  customResolvedPreviewPath.toLowerCase() === 'readme.md' && (
+                    <em>将作为 GitHub 仓库主页 README.md（替代自动索引页）</em>
+                  )}
+              </div>
+
+              <label className="pub-custom-field is-grow">
+                <span>初始内容（创建后仍可在工作区继续实时编辑）</span>
+                <textarea
+                  className="pub-custom-modal-editor"
+                  value={customContent}
+                  placeholder="在此编写 README、说明文档或配置文件内容…"
+                  onChange={(e) => setCustomContent(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Tab') {
+                      e.preventDefault();
+                      const el = e.currentTarget;
+                      const start = el.selectionStart;
+                      const end = el.selectionEnd;
+                      const next = `${customContent.slice(0, start)}  ${customContent.slice(end)}`;
+                      setCustomContent(next);
+                      requestAnimationFrame(() => {
+                        el.selectionStart = start + 2;
+                        el.selectionEnd = start + 2;
+                      });
+                    }
+                  }}
+                />
+              </label>
+
+              {customError && (
+                <div className="pub-modal-error" role="alert">
+                  {customError}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="pub-picker-foot">
-          <span className="pub-picker-count">
-            已勾选 <strong>{selectedIds.size}</strong> 项，将加入「
-            {targetFolder}」
-          </span>
-          <div className="pub-picker-foot-actions">
-            <button type="button" className="pub-btn" onClick={onClose}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="pub-btn is-primary"
-              disabled={selectedIds.size === 0}
-              onClick={handleConfirmAdd}
-            >
-              加入同步清单 ({selectedIds.size})
-            </button>
-          </div>
+          {sourceTab === 'custom' ? (
+            <>
+              <span className="pub-picker-count">
+                将新建自建文件并归入「<strong>{targetFolder}</strong>」·{' '}
+                <code>{customResolvedPreviewPath}</code>
+              </span>
+              <div className="pub-picker-foot-actions">
+                <button type="button" className="pub-btn" onClick={onClose}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="pub-btn is-primary"
+                  disabled={!customFilename.trim()}
+                  onClick={handleConfirmCreateCustom}
+                >
+                  创建并加入同步清单
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <span className="pub-picker-count">
+                已勾选 <strong>{selectedIds.size}</strong> 项，将加入「
+                {targetFolder}」
+              </span>
+              <div className="pub-picker-foot-actions">
+                <button type="button" className="pub-btn" onClick={onClose}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="pub-btn is-primary"
+                  disabled={selectedIds.size === 0}
+                  onClick={handleConfirmAdd}
+                >
+                  加入同步清单 ({selectedIds.size})
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

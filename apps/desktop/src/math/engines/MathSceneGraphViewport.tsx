@@ -15,6 +15,7 @@ import {
 } from '../scene-graph/math-scene-evaluator';
 import {
   computeAdaptiveGridAxis,
+  gridMajorStep,
   formatTickLabel,
 } from '../scene-graph/math-ticks';
 import type {
@@ -1973,7 +1974,7 @@ export function MathSceneGraphViewport({
   );
   const framingRef = useRef(framing);
   framingRef.current = framing;
-  const lastSurfaceKeyRef = useRef<string | null>(null);
+  const previousFramingRef = useRef<typeof framing>(null);
   const fitPresetRef = useRef<SurfacePreset | null>(null);
   const scaleGizmoHitsRef = useRef<THREE.Object3D[]>([]);
   const gizmoSyncRef = useRef<((q: THREE.Quaternion) => void) | null>(null);
@@ -2665,15 +2666,10 @@ export function MathSceneGraphViewport({
       const ySpan = Math.max(1e-13, bounds.yMax - bounds.yMin);
 
       // 1. GeoGebra-style multi-scale grid & tick cascade (supports 1E-11 -> 1E+11!)
-      const gridSpecProbe = computeAdaptiveGridAxis({
-        min: bounds.xMin,
-        max: bounds.xMax,
-        pixelSpan: vw,
-        tickUnit: curView.tickUnit,
-        targetMajorPx: curIs3d ? 82 : 72,
-        includeZero: false,
-      });
-      const step = Math.max(1e-14, gridSpecProbe.majorStep);
+      const step = Math.max(
+        1e-14,
+        gridMajorStep(xSpan, vw, curView.tickUnit, curIs3d ? 86 : 72),
+      );
       lastMajorStepRef.current = step;
       const padX = curIs3d ? 0 : xSpan * 0.08;
       const padY = curIs3d ? 0 : ySpan * 0.08;
@@ -2681,8 +2677,12 @@ export function MathSceneGraphViewport({
       const qX1 = Math.ceil((bounds.xMax + padX) / step);
       const qY0 = Math.floor((bounds.yMin - padY) / step);
       const qY1 = Math.ceil((bounds.yMax + padY) / step);
+      // Quantize depth in displayed units. A small automatic Z scale must not
+      // force a new grid for every sub-pixel zoom increment.
+      const depthStep =
+        (step * axisScaleRef.current.x) / axisScaleRef.current.z;
       const depthKey = curIs3d
-        ? `${Math.floor(bounds.zMin / step)}:${Math.ceil(bounds.zMax / step)}`
+        ? `${axisScaleRef.current.z}:${Math.floor(bounds.zMin / depthStep)}:${Math.ceil(bounds.zMax / depthStep)}`
         : '';
       const gridKey = `${depthKey}:${in2dFloat ? 'f64' : 'p3d'}:${curView.space}:${curView.tickUnit}:${curView.showGrid}:${curView.showAxes}:${curIs3d}:${curDark}:${step.toExponential(3)}:${qX0}:${qX1}:${qY0}:${qY1}:${Math.round(vw / 40)}:${Math.round(vh / 40)}`;
 
@@ -3272,7 +3272,7 @@ export function MathSceneGraphViewport({
       surfaces.dispose();
       surfaceLayerRef.current = null;
       lastIs3dRef.current = null;
-      lastSurfaceKeyRef.current = null;
+      previousFramingRef.current = null;
       lastGridKeyRef.current = '';
       disposeObject3D(scaleGizmoGroup);
       renderer.dispose();
@@ -3448,16 +3448,48 @@ export function MathSceneGraphViewport({
 
     pickTargetsRef.current = nextPickTargets;
     dragTargetsRef.current = nextDragTargets;
-    setVertices(nextVertices);
+    setVertices((prev) =>
+      !prev.length && !nextVertices.length ? prev : nextVertices,
+    );
 
     lastCurveSampleRef.current = null;
 
-    const surfaceChanged = lastSurfaceKeyRef.current !== (framing?.key ?? null);
-    lastSurfaceKeyRef.current = framing?.key ?? null;
+    const previous = previousFramingRef.current;
+    const surfaceChanged = previous?.key !== framing?.key;
+    previousFramingRef.current = framing;
     const modeChanged = lastIs3dRef.current !== is3d;
     lastIs3dRef.current = is3d;
     if (cameraKeyframe) return;
+    // Keep parameter playback on the same scale. Only back out if a taller
+    // surface outgrows the fitted view. Never override a manual pan or zoom.
+    if (
+      !surfaceChanged &&
+      framing &&
+      previous &&
+      fitPresetRef.current &&
+      !framing.bounds.equals(previous.bounds)
+    ) {
+      const pose = fitSurface(
+        framing,
+        axisScaleRef.current,
+        camera,
+        fitPresetRef.current,
+      );
+      const distance = camera.position.distanceTo(controls.target);
+      if (
+        pose.position.distanceTo(pose.target) +
+          controls.target.distanceTo(pose.target) >
+        distance * 1.06
+      ) {
+        camera.position.copy(pose.position);
+        controls.target.copy(pose.target);
+        desiredCamPosRef.current = null;
+        desiredCamTargetRef.current = null;
+        controls.update();
+      }
+    }
     if (surfaceChanged || modeChanged) {
+      const orientation = previous ? fitPresetRef.current : 'iso';
       fitPresetRef.current = null;
       if (surfaceChanged) {
         const scale = {
@@ -3467,9 +3499,17 @@ export function MathSceneGraphViewport({
         setAxisScale(scale);
         axisScaleRef.current = scale;
         if (framing) {
-          const pose = fitSurface(framing, scale, camera, 'iso');
-          fitPresetRef.current = 'iso';
-          setActiveCamPreset('iso');
+          const pose = fitSurface(framing, scale, camera, orientation ?? 'iso');
+          if (!orientation) {
+            // Keep a hand-rotated viewing direction while scrubbing the radius.
+            const distance = pose.position.distanceTo(pose.target);
+            pose.position
+              .subVectors(camera.position, controls.target)
+              .setLength(distance)
+              .add(pose.target);
+          }
+          fitPresetRef.current = orientation;
+          setActiveCamPreset(orientation);
           desiredCamPosRef.current = null;
           desiredCamTargetRef.current = null;
           camera.position.copy(pose.position);

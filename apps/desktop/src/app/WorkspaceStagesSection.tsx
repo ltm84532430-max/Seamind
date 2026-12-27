@@ -583,6 +583,15 @@ export function WorkspaceStagesSection({
             }
           >
             <ProjectIdeWorkspace
+              saveNote={
+                commonTerminalProps.bridge?.onSaveMarkdownNote &&
+                ((title, source) =>
+                  commonTerminalProps.bridge!.onSaveMarkdownNote!({
+                    title,
+                    source,
+                    category: '数据分析',
+                  }))
+              }
               active={isVisible('editor')}
               theme={theme}
               initialRoot={commonTerminalProps.cwd}

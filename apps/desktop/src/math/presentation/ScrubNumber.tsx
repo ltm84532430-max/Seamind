@@ -1,8 +1,10 @@
 import {
+  useEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { frames } from '../../performance/scheduler/frame-scheduler';
 
 interface ScrubNumberProps {
   value: number;
@@ -33,6 +35,27 @@ export function ScrubNumber({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const dragRef = useRef<{ startX: number; startVal: number } | null>(null);
+  const queued = useRef<number | null>(null);
+  const pending = useRef<number | null>(null);
+  const latest = useRef({ value, onChange });
+  latest.current = { value, onChange };
+
+  // A high-rate pointer can cross several steps between paints. Sample the last
+  // value once per frame, and commit it synchronously on release.
+  const flush = () => {
+    if (queued.current !== null) frames.cancel(queued.current);
+    queued.current = null;
+    const next = pending.current;
+    pending.current = null;
+    if (next !== null && next !== latest.current.value)
+      latest.current.onChange(next);
+  };
+  useEffect(
+    () => () => {
+      if (queued.current !== null) frames.cancel(queued.current);
+    },
+    [],
+  );
 
   const clampAndSnap = (raw: number) => {
     const clamped = Math.max(min, Math.min(max, raw));
@@ -53,12 +76,15 @@ export function ScrubNumber({
     const scale = e.shiftKey ? 0.25 : 1;
     const deltaSteps = Math.round((dx / 6) * scale);
     const next = clampAndSnap(dragRef.current.startVal + deltaSteps * step);
-    if (next !== value) onChange(next);
+    pending.current = next;
+    if (queued.current === null && next !== value)
+      queued.current = frames.request('math', flush);
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLSpanElement>) => {
     if (!dragRef.current) return;
     dragRef.current = null;
+    flush();
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
@@ -99,6 +125,7 @@ export function ScrubNumber({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onLostPointerCapture={handlePointerUp}
       onDoubleClick={() => {
         setDraft(String(Number(value.toFixed(precision))));
         setEditing(true);

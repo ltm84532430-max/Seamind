@@ -471,13 +471,28 @@ export default function MathStudioWorkspace({
     [activeDoc.formulaParams],
   );
 
+  const changeCoordinateView = useCallback(
+    (next: MathCoordinateView) => {
+      mutateActiveDoc((doc) => ({ ...doc, coordinateView: next }));
+    },
+    [mutateActiveDoc],
+  );
+
   const evaluatedObjectScene = useMemo(
     () =>
-      evaluateMathScene(sceneObjects, formulaParams, {
-        space: coordinateView.space,
-        range: coordinateView.range,
-      }),
-    [sceneObjects, formulaParams, coordinateView.space, coordinateView.range],
+      activeTab === 'formula'
+        ? evaluateMathScene(sceneObjects, formulaParams, {
+            space: coordinateView.space,
+            range: coordinateView.range,
+          })
+        : null,
+    [
+      activeTab,
+      sceneObjects,
+      formulaParams,
+      coordinateView.space,
+      coordinateView.range,
+    ],
   );
 
   // Step-Through Process & Universal StoryDeck Director (parallel page #0)
@@ -485,10 +500,8 @@ export default function MathStudioWorkspace({
     () => activeDoc.processConfig ?? createDefaultMathProcessConfig(),
     [activeDoc.processConfig],
   );
-  const isStoryDeckMode =
-    activeTab === 'process' && processConfig.kind === 'story-deck';
-
-  const activeStoryDeck = useMemo<MathStoryDeck>(() => {
+  const activeStoryDeck = useMemo<MathStoryDeck | null>(() => {
+    if (activeTab !== 'process') return null;
     if (activeDoc.storyDeck && activeDoc.storyDeck.slides.length > 0) {
       return activeDoc.storyDeck;
     }
@@ -499,6 +512,7 @@ export default function MathStudioWorkspace({
       formulaParams,
     );
   }, [
+    activeTab,
     activeDoc.storyDeck,
     activeDoc.title,
     sceneObjects,
@@ -506,6 +520,8 @@ export default function MathStudioWorkspace({
     formulaParams,
   ]);
 
+  const isStoryDeckMode =
+    activeStoryDeck !== null && processConfig.kind === 'story-deck';
   const storyProcessTrace = useMemo<MathProcessTrace | null>(() => {
     if (!isStoryDeckMode) return null;
     return {
@@ -1525,36 +1541,41 @@ export default function MathStudioWorkspace({
           </div>
 
           {/* Parallel Page #0: Universal Story Director + Matrix Chain + Classic Tracers */}
-          {activeTab === 'process' && processTrace && currentProcessStep && (
-            <div className="math-editor-scroll">
-              <MathProcessPane
-                config={processConfig}
-                trace={processTrace}
-                currentStep={currentProcessStep}
-                storyDeck={activeStoryDeck}
-                onChangeStoryDeck={(nextDeck) => {
-                  setProcessPlaying(false);
-                  mutateActiveDoc((d) => ({ ...d, storyDeck: nextDeck }));
-                }}
-                onImportDeckFromWorkbench={handleComposeStoryDeckFromWorkbench}
-                onCaptureCamera={() =>
-                  storyCameraCaptureRef.current?.() ?? null
-                }
-                onChangeConfig={(updater) => {
-                  setProcessPlaying(false);
-                  setPendingGuess(null);
-                  mutateProcessConfig(updater);
-                }}
-                onSelectStep={(idx) => {
-                  setProcessPlaying(false);
-                  goToProcessStep(idx, { animateMorph: true });
-                }}
-              />
-            </div>
-          )}
+          {activeTab === 'process' &&
+            activeStoryDeck &&
+            processTrace &&
+            currentProcessStep && (
+              <div className="math-editor-scroll">
+                <MathProcessPane
+                  config={processConfig}
+                  trace={processTrace}
+                  currentStep={currentProcessStep}
+                  storyDeck={activeStoryDeck}
+                  onChangeStoryDeck={(nextDeck) => {
+                    setProcessPlaying(false);
+                    mutateActiveDoc((d) => ({ ...d, storyDeck: nextDeck }));
+                  }}
+                  onImportDeckFromWorkbench={
+                    handleComposeStoryDeckFromWorkbench
+                  }
+                  onCaptureCamera={() =>
+                    storyCameraCaptureRef.current?.() ?? null
+                  }
+                  onChangeConfig={(updater) => {
+                    setProcessPlaying(false);
+                    setPendingGuess(null);
+                    mutateProcessConfig(updater);
+                  }}
+                  onSelectStep={(idx) => {
+                    setProcessPlaying(false);
+                    goToProcessStep(idx, { animateMorph: true });
+                  }}
+                />
+              </div>
+            )}
 
           {/* Parallel Page #2: Object & Formula Studio Workbench */}
-          {activeTab === 'formula' && (
+          {activeTab === 'formula' && evaluatedObjectScene && (
             <FormulaStudioPane
               objects={sceneObjects}
               view={coordinateView}
@@ -1566,9 +1587,7 @@ export default function MathStudioWorkspace({
               onChangeObjects={(next) =>
                 mutateActiveDoc((d) => ({ ...d, sceneObjects: next }))
               }
-              onChangeView={(next) =>
-                mutateActiveDoc((d) => ({ ...d, coordinateView: next }))
-              }
+              onChangeView={changeCoordinateView}
               onChangeParams={(next) =>
                 mutateActiveDoc((d) => ({ ...d, formulaParams: next }))
               }
@@ -1928,7 +1947,7 @@ export default function MathStudioWorkspace({
               }}
             />
           </div>
-        ) : activeTab === 'formula' ? (
+        ) : activeTab === 'formula' && evaluatedObjectScene ? (
           <MathSceneGraphViewport
             theme={theme}
             view={coordinateView}
@@ -1941,9 +1960,7 @@ export default function MathStudioWorkspace({
                 view={coordinateView}
                 is3d={evaluatedObjectScene.is3d}
                 toolMode={viewportToolMode}
-                onChangeView={(next) =>
-                  mutateActiveDoc((d) => ({ ...d, coordinateView: next }))
-                }
+                onChangeView={changeCoordinateView}
                 onChangeToolMode={setViewportToolMode}
               />
             }

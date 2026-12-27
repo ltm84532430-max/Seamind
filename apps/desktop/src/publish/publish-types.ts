@@ -1,4 +1,6 @@
-export type PublishSourceKind = 'knowledge' | 'jupyter' | 'code';
+import type { IdeGitHubContributionDay } from '../terminal/ide/ide-types';
+
+export type PublishSourceKind = 'knowledge' | 'jupyter' | 'code' | 'custom';
 
 export type PublishSiteThemeId =
   'warm-paper' | 'editorial-ink' | 'swiss-slate' | 'forest-mint';
@@ -58,8 +60,12 @@ export interface PublishManifestItem {
   sourceRoot?: string;
   /** CodeLabSavedFile.id when sourceKind === 'jupyter'. */
   notebookId?: string;
-  /** Language tag for code files (python, cpp, java, typescript, r, ...). */
+  /** Language tag for code or custom files (markdown, python, cpp, java, typescript, r, ...). */
   language?: string;
+  /** Directly authored content when sourceKind === 'custom' (isolated per publish project). */
+  inlineContent?: string;
+  /** Optional explicit repo-relative path for custom files (e.g. "README.md", "LICENSE", "CHANGELOG.md"). */
+  customTargetPath?: string;
   addedAt: number;
   lastSyncedHash?: string;
 }
@@ -126,6 +132,7 @@ export interface PublishExportItemPayload {
   sourcePath?: string | null;
   sourceRoot?: string | null;
   language?: string | null;
+  customTargetPath?: string | null;
   inlineMarkdown?: string | null;
   inlineIpynbJson?: string | null;
   inlineAssets: PublishInlineAsset[];
@@ -171,6 +178,79 @@ export interface PublishPreviewResult {
   pagesUrl: string;
 }
 
+export type PublishGitStepStatus = 'ok' | 'skipped' | 'warn' | 'error';
+
+export interface PublishGitStep {
+  id: string;
+  label: string;
+  command: string;
+  status: PublishGitStepStatus | string;
+  detail: string;
+  durationMs: number;
+}
+
+export interface PublishGitStatusFile {
+  path: string;
+  status: string;
+  staged: boolean;
+}
+
+export interface PublishGitCommitEntry {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  author: string;
+  date: string;
+  pushed: boolean;
+}
+
+export interface PublishGitRepoState {
+  gitInstalled: boolean;
+  gitVersion: string;
+  mirrorDir: string;
+  isInitialized: boolean;
+  branch: string;
+  headHash?: string | null;
+  headSubject?: string | null;
+  userName?: string | null;
+  userEmail?: string | null;
+  remoteUrl?: string | null;
+  hasRemoteTracking: boolean;
+  ahead: number;
+  behind: number;
+  stagedFiles: PublishGitStatusFile[];
+  unstagedFiles: PublishGitStatusFile[];
+  recentCommits: PublishGitCommitEntry[];
+  authSource: string;
+  authLogin?: string | null;
+  tokenScopes: string[];
+  hasRepoScope: boolean;
+  hasWorkflowScope: boolean;
+  isFineGrainedToken: boolean;
+  canRefreshGhWorkflow: boolean;
+  localUnpushedHasWorkflow: boolean;
+}
+
+export type PublishGitActionKind =
+  | 'init'
+  | 'fetch'
+  | 'pull'
+  | 'stage'
+  | 'commit'
+  | 'push'
+  | 'reset_mirror'
+  | 'grant_workflow_scope'
+  | 'open_mirror';
+
+export interface PublishGitActionReport {
+  ok: boolean;
+  action: PublishGitActionKind | string;
+  message: string;
+  errorCode?: string | null;
+  steps: PublishGitStep[];
+  state?: PublishGitRepoState | null;
+}
+
 export interface PublishSyncResult {
   pushed: boolean;
   commitHash?: string | null;
@@ -180,6 +260,10 @@ export interface PublishSyncResult {
   pagesEnabled: boolean;
   message: string;
   syncedHashes: Record<string, string>;
+  workflowSkipped?: boolean;
+  missingWorkflowScope?: boolean;
+  errorCode?: string | null;
+  steps?: PublishGitStep[];
 }
 
 export interface PublishPagesStatus {
@@ -196,4 +280,20 @@ export interface PublishPagesStatus {
   workflowRunUrl?: string | null;
   updatedAt?: string | null;
   message: string;
+}
+
+export interface PublishRepoHeatmap {
+  owner: string;
+  repo: string;
+  branch: string;
+  totalCommits: number;
+  currentStreak: number;
+  longestStreak: number;
+  activeDays: number;
+  maxDaily: number;
+  busiestDate?: string | null;
+  availableYears: number[];
+  selectedYear?: number | null;
+  weeks: IdeGitHubContributionDay[][];
+  source: 'github+local' | 'github' | 'local' | 'empty' | string;
 }

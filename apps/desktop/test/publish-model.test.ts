@@ -6,11 +6,15 @@ import {
   createDefaultAutoSyncConfig,
   createDefaultPublishManifest,
   createPublishProject,
+  detectCustomFileLanguage,
   formatPublishCommitMessage,
+  isRootConventionFilename,
   joinLocalFsPath,
   makePublishItemId,
+  PUBLISH_CUSTOM_FILE_TEMPLATES,
   PUBLISH_PROJECT_TEMPLATES,
   PUBLISH_SITE_THEMES,
+  sanitizeCustomRepoPath,
   serializeCodeLabToPublishBundle,
   slugifyPublishName,
   suggestGitHubRepoSlug,
@@ -244,5 +248,55 @@ describe('Publish knowledge site model & serializers', () => {
         projects: [ml, da],
       }),
     ).toBe(2);
+  });
+
+  it('builds standalone custom file payloads including repo-root README.md and category docs', () => {
+    expect(PUBLISH_CUSTOM_FILE_TEMPLATES.some((t) => t.id === 'readme')).toBe(
+      true,
+    );
+    expect(isRootConventionFilename('README.md')).toBe(true);
+    expect(isRootConventionFilename('LICENSE')).toBe(true);
+    expect(isRootConventionFilename('学习路线.md')).toBe(false);
+    expect(detectCustomFileLanguage('requirements.txt')).toBe('text');
+    expect(detectCustomFileLanguage('README.md')).toBe('markdown');
+    expect(detectCustomFileLanguage('scripts/train.py')).toBe('python');
+    expect(sanitizeCustomRepoPath('/../evil/./README.md')).toBe(
+      'evil/README.md',
+    );
+
+    const payloads = buildPublishExportPayloads([
+      {
+        id: 'pub-cus-readme',
+        sourceKind: 'custom',
+        folder: 'Python基本知识',
+        title: 'README.md',
+        slug: 'README',
+        language: 'markdown',
+        customTargetPath: 'README.md',
+        inlineContent: '# 数据分析实战\n\n自定义首页说明。',
+        addedAt: 1,
+      },
+      {
+        id: 'pub-cus-guide',
+        sourceKind: 'custom',
+        folder: 'Python基本知识',
+        title: '环境配置.md',
+        slug: '环境配置',
+        language: 'markdown',
+        inlineContent: '# 环境配置\n\n安装 Python 3.11。',
+        addedAt: 2,
+      },
+    ]);
+
+    expect(payloads[0]).toMatchObject({
+      sourceKind: 'custom',
+      customTargetPath: 'README.md',
+      inlineMarkdown: '# 数据分析实战\n\n自定义首页说明。',
+    });
+    expect(payloads[1]).toMatchObject({
+      sourceKind: 'custom',
+      customTargetPath: null,
+      inlineMarkdown: '# 环境配置\n\n安装 Python 3.11。',
+    });
   });
 });

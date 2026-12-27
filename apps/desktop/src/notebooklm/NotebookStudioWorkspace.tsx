@@ -35,6 +35,16 @@ import {
   type NotebookPreview,
 } from './NotebookContent';
 import type { DownloadedArtifact } from './types';
+import { NotebookHubView } from './NotebookHubView';
+import {
+  loadNotebookHubCategories,
+  loadNotebookHubMeta,
+  resolveNotebookDisplayTitle,
+  saveNotebookHubCategories,
+  saveNotebookHubMeta,
+  type NotebookHubMetaEntry,
+  type NotebookHubMetaMap,
+} from './notebooklm-hub-model';
 import { SourceGlyph, SourcePicker } from './NotebookSourcePicker';
 import './notebooklm-studio.css';
 
@@ -78,7 +88,15 @@ export function NotebookStudioWorkspace({
 
   const [env, setEnv] = useState<NotebookEnvironment | null>(null);
   const [envLoading, setEnvLoading] = useState(false);
+  const [viewMode, setViewMode] = useState<'hub' | 'studio'>('hub');
   const [notebooks, setNotebooks] = useState<NotebookSummary[]>([]);
+  const [notebooksLoading, setNotebooksLoading] = useState(false);
+  const [hubMeta, setHubMeta] = useState<NotebookHubMetaMap>(() =>
+    loadNotebookHubMeta(profile),
+  );
+  const [hubCategories, setHubCategories] = useState<string[]>(() =>
+    loadNotebookHubCategories(profile),
+  );
   const [sources, setSources] = useState<NotebookSource[]>([]);
   const [selectedSourceIds, setSelectedSourceIds] = useState<string[]>([]);
   const [artifacts, setArtifacts] = useState<NotebookArtifact[]>([]);
@@ -145,6 +163,62 @@ export function NotebookStudioWorkspace({
   const ready = Boolean(env?.installed && env?.hasLogin);
   const selectedNotebook =
     notebooks.find((n) => n.id === selectedNotebookId) ?? null;
+  const selectedNotebookDisplayTitle = selectedNotebook
+    ? resolveNotebookDisplayTitle(
+        selectedNotebook,
+        hubMeta[selectedNotebook.id],
+      )
+    : '';
+
+  useEffect(() => {
+    setHubMeta(loadNotebookHubMeta(profile));
+    setHubCategories(loadNotebookHubCategories(profile));
+  }, [profile]);
+
+  const updateHubMeta = useCallback(
+    (notebookId: string, patch: Partial<NotebookHubMetaEntry>) => {
+      setHubMeta((prev) => {
+        const nextEntry: NotebookHubMetaEntry = {
+          ...(prev[notebookId] ?? {}),
+          ...patch,
+        };
+        const next: NotebookHubMetaMap = { ...prev, [notebookId]: nextEntry };
+        saveNotebookHubMeta(profile, next);
+        return next;
+      });
+    },
+    [profile],
+  );
+
+  const addHubCategory = useCallback(
+    (category: string) => {
+      const clean = category.trim();
+      if (!clean) return;
+      setHubCategories((prev) => {
+        if (prev.includes(clean)) return prev;
+        const next = [...prev, clean];
+        saveNotebookHubCategories(profile, next);
+        return next;
+      });
+    },
+    [profile],
+  );
+
+  const openNotebookFromHub = useCallback(
+    (notebookId: string) => {
+      updateHubMeta(notebookId, { lastOpenedAt: Date.now() });
+      setNbMenuOpen(false);
+      setSelectedNotebookId(notebookId);
+      setViewMode('studio');
+    },
+    [setSelectedNotebookId, updateHubMeta],
+  );
+
+  const backToHub = useCallback(() => {
+    setNbMenuOpen(false);
+    setCreateNbOpen(false);
+    setViewMode('hub');
+  }, []);
 
   const notifyHost = useCallback((message: string) => {
     setNotice(message);
@@ -166,19 +240,20 @@ export function NotebookStudioWorkspace({
   }, []);
 
   const refreshNotebooks = useCallback(async () => {
+    setNotebooksLoading(true);
     try {
       const list = await notebookLmApi.listNotebooks(profile);
       if (profile !== useNotebookLmStore.getState().profile) return;
       setNotebooks(list);
-      if (!list.length) setSelectedNotebookId(null);
-      if (list.length > 0) {
-        const current = useNotebookLmStore.getState().selectedNotebookId;
-        if (!current || !list.some((item) => item.id === current)) {
-          setSelectedNotebookId(list[0].id);
-        }
+      const current = useNotebookLmStore.getState().selectedNotebookId;
+      if (current && !list.some((item) => item.id === current)) {
+        setSelectedNotebookId(null);
+        setViewMode('hub');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setNotebooksLoading(false);
     }
   }, [profile, setSelectedNotebookId]);
 
@@ -290,14 +365,20 @@ export function NotebookStudioWorkspace({
         const prevId = useNotebookLmStore.getState().selectedNotebookId;
         await refreshNotebooks();
         const nextId = useNotebookLmStore.getState().selectedNotebookId;
-        if (nextId && nextId === prevId) {
+        if (viewMode === 'studio' && nextId && nextId === prevId) {
           await refreshNotebookDetails(nextId, true);
         }
       }
     } finally {
       setRefreshing(false);
     }
-  }, [refreshing, refreshEnv, refreshNotebooks, refreshNotebookDetails]);
+  }, [
+    refreshing,
+    refreshEnv,
+    refreshNotebooks,
+    refreshNotebookDetails,
+    viewMode,
+  ]);
 
   useEffect(() => {
     if (!nbMenuOpen) return;
@@ -384,9 +465,10 @@ export function NotebookStudioWorkspace({
   }, [profile, selectedNotebookId, reads]);
 
   useEffect(() => {
-    if (!active || !ready || !selectedNotebookId) return;
+    if (!active || !ready || viewMode !== 'studio' || !selectedNotebookId)
+      return;
     void refreshNotebookDetails(selectedNotebookId);
-  }, [active, ready, selectedNotebookId, refreshNotebookDetails]);
+  }, [active, ready, viewMode, selectedNotebookId, refreshNotebookDetails]);
 
   // Uploads from the shelf bypass this component. Do not hide those writes
   // behind the short window used for ordinary tab switches.
@@ -549,15 +631,23 @@ export function NotebookStudioWorkspace({
     }
   };
 
-  const handleCreateNotebook = async () => {
-    const title = newNbTitle.trim();
+  const handleCreateNotebook = async (
+    titleOverride?: string,
+    category?: string,
+  ) => {
+    const title = (titleOverride ?? newNbTitle).trim();
     if (!title) return;
     setError('');
     setBusy(true);
     try {
       const created = await notebookLmApi.createNotebook(title, profile);
       setNotebooks((prev) => [created, ...prev]);
+      updateHubMeta(created.id, {
+        ...(category?.trim() ? { category: category.trim() } : {}),
+        lastOpenedAt: Date.now(),
+      });
       setSelectedNotebookId(created.id);
+      setViewMode('studio');
       setNewNbTitle('');
       setCreateNbOpen(false);
       notifyHost(`已创建笔记本「${created.title}」`);
@@ -913,14 +1003,14 @@ export function NotebookStudioWorkspace({
   const suggestedPrompts = useMemo(() => {
     const raw = description?.suggestedTopics ?? [];
     if (raw.length >= 3) return raw.slice(0, 3);
-    const title = selectedNotebook?.title ?? '这些资料';
+    const title = selectedNotebookDisplayTitle || '这些资料';
     const fallbacks = [
       `概括「${title}」的核心概念与知识脉络？`,
       `这些来源之间有哪些关键联系与前置依赖？`,
       `列出最值得复习的 5 个要点与常见误区。`,
     ];
     return [...raw, ...fallbacks].slice(0, 3);
-  }, [description?.suggestedTopics, selectedNotebook?.title]);
+  }, [description?.suggestedTopics, selectedNotebookDisplayTitle]);
 
   const filteredBooks = useMemo(() => {
     if (!addSourceOpen) return [];
@@ -980,66 +1070,98 @@ export function NotebookStudioWorkspace({
       {/* Slim Notebook Header Bar */}
       <header className="nlm-ws-topbar">
         <div className="nlm-ws-topbar-left">
-          <span className="nlm-ws-brand" aria-hidden="true">
-            <NotebookBrandGlyph />
-          </span>
-          {notebooks.length > 0 ? (
-            <div className="nlm-ws-nb-picker" ref={nbMenuRef}>
+          {viewMode === 'studio' ? (
+            <>
               <button
                 type="button"
-                className={`nlm-ws-nb-trigger${nbMenuOpen ? ' is-open' : ''}`}
-                aria-label="切换研究笔记本"
-                aria-haspopup="listbox"
-                aria-expanded={nbMenuOpen}
-                onClick={() => setNbMenuOpen((v) => !v)}
+                className="nlm-ws-back-hub-btn"
+                title="返回研究笔记本卡片总览"
+                onClick={backToHub}
               >
-                <span className="nlm-ws-nb-trigger-label">
-                  {selectedNotebook?.title ?? '选择笔记本'}
+                <BackChevronGlyph />
+                <span className="nlm-ws-brand" aria-hidden="true">
+                  <NotebookBrandGlyph />
                 </span>
-                <ChevronDownGlyph />
+                <span>全部笔记本</span>
               </button>
-              {nbMenuOpen && (
-                <div
-                  className="nlm-ws-nb-popover"
-                  role="listbox"
-                  aria-label="笔记本列表"
-                >
-                  {notebooks.map((nb) => {
-                    const isActive = nb.id === selectedNotebookId;
-                    return (
+              <span className="nlm-ws-topbar-sep" aria-hidden="true" />
+              {notebooks.length > 0 ? (
+                <div className="nlm-ws-nb-picker" ref={nbMenuRef}>
+                  <button
+                    type="button"
+                    className={`nlm-ws-nb-trigger${nbMenuOpen ? ' is-open' : ''}`}
+                    aria-label="切换研究笔记本"
+                    aria-haspopup="listbox"
+                    aria-expanded={nbMenuOpen}
+                    onClick={() => setNbMenuOpen((v) => !v)}
+                  >
+                    <span className="nlm-ws-nb-trigger-label">
+                      {selectedNotebookDisplayTitle || '选择笔记本'}
+                    </span>
+                    <ChevronDownGlyph />
+                  </button>
+                  {nbMenuOpen && (
+                    <div
+                      className="nlm-ws-nb-popover"
+                      role="listbox"
+                      aria-label="笔记本列表"
+                    >
                       <button
-                        key={nb.id}
                         type="button"
-                        role="option"
-                        aria-selected={isActive}
-                        className={`nlm-ws-nb-option${isActive ? ' is-active' : ''}`}
-                        onClick={() => {
-                          setNbMenuOpen(false);
-                          if (nb.id !== selectedNotebookId) {
-                            setSelectedNotebookId(nb.id);
-                          }
-                        }}
+                        className="nlm-ws-nb-option is-hub-entry"
+                        onClick={backToHub}
                       >
-                        <span
-                          className="nlm-ws-nb-option-title"
-                          title={nb.title}
-                        >
-                          {nb.title}
-                        </span>
-                        <span className="nlm-ws-nb-option-meta">
-                          {typeof nb.sourceCount === 'number'
-                            ? `${nb.sourceCount} 源`
-                            : ''}
-                          {isActive ? ' ✓' : ''}
+                        <span className="nlm-ws-nb-option-title">
+                          ← 返回卡片总览（{notebooks.length}）
                         </span>
                       </button>
-                    );
-                  })}
+                      <div className="nlm-ws-nb-popover-sep" />
+                      {notebooks.map((nb) => {
+                        const isActive = nb.id === selectedNotebookId;
+                        const label = resolveNotebookDisplayTitle(
+                          nb,
+                          hubMeta[nb.id],
+                        );
+                        return (
+                          <button
+                            key={nb.id}
+                            type="button"
+                            role="option"
+                            aria-selected={isActive}
+                            className={`nlm-ws-nb-option${isActive ? ' is-active' : ''}`}
+                            onClick={() => {
+                              openNotebookFromHub(nb.id);
+                            }}
+                          >
+                            <span
+                              className="nlm-ws-nb-option-title"
+                              title={label}
+                            >
+                              {label}
+                            </span>
+                            <span className="nlm-ws-nb-option-meta">
+                              {typeof nb.sourceCount === 'number'
+                                ? `${nb.sourceCount} 源`
+                                : ''}
+                              {isActive ? ' ✓' : ''}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
+              ) : (
+                <span className="nlm-ws-title-static">研究笔记本</span>
               )}
-            </div>
+            </>
           ) : (
-            <span className="nlm-ws-title-static">研究笔记本</span>
+            <>
+              <span className="nlm-ws-brand" aria-hidden="true">
+                <NotebookBrandGlyph />
+              </span>
+              <span className="nlm-ws-title-static">研究笔记本</span>
+            </>
           )}
           <button
             type="button"
@@ -1054,47 +1176,48 @@ export function NotebookStudioWorkspace({
         </div>
 
         <div className="nlm-ws-topbar-right">
-          {createNbOpen ? (
-            <>
-              <input
-                type="text"
-                className="nlm-ws-input"
-                style={{ width: '170px', height: '28px' }}
-                placeholder="新笔记本标题…"
-                value={newNbTitle}
-                onChange={(e) => setNewNbTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleCreateNotebook();
-                  if (e.key === 'Escape') setCreateNbOpen(false);
-                }}
-                autoFocus
-              />
-              <button
-                type="button"
-                className="nlm-ws-pill-btn is-primary"
-                disabled={!ready || busy || !newNbTitle.trim()}
-                onClick={() => void handleCreateNotebook()}
-              >
-                确认
-              </button>
+          {viewMode === 'studio' &&
+            (createNbOpen ? (
+              <>
+                <input
+                  type="text"
+                  className="nlm-ws-input"
+                  style={{ width: '170px', height: '28px' }}
+                  placeholder="新笔记本标题…"
+                  value={newNbTitle}
+                  onChange={(e) => setNewNbTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleCreateNotebook();
+                    if (e.key === 'Escape') setCreateNbOpen(false);
+                  }}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className="nlm-ws-pill-btn is-primary"
+                  disabled={!ready || busy || !newNbTitle.trim()}
+                  onClick={() => void handleCreateNotebook()}
+                >
+                  确认
+                </button>
+                <button
+                  type="button"
+                  className="nlm-ws-pill-btn"
+                  onClick={() => setCreateNbOpen(false)}
+                >
+                  取消
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
                 className="nlm-ws-pill-btn"
-                onClick={() => setCreateNbOpen(false)}
+                disabled={!ready || busy}
+                onClick={() => setCreateNbOpen(true)}
               >
-                取消
+                + 创建笔记本
               </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="nlm-ws-pill-btn"
-              disabled={!ready || busy}
-              onClick={() => setCreateNbOpen(true)}
-            >
-              + 创建笔记本
-            </button>
-          )}
+            ))}
 
           <button
             type="button"
@@ -1112,6 +1235,7 @@ export function NotebookStudioWorkspace({
               onChange={(e) => {
                 setNotebooks([]);
                 setSelectedNotebookId(null);
+                setViewMode('hub');
                 setProfile(e.target.value);
               }}
             >
@@ -1300,800 +1424,826 @@ export function NotebookStudioWorkspace({
         </div>
       )}
 
-      {/* 3-Column Studio Layout */}
-      <div className="nlm-ws-columns">
-        {/* LEFT COLUMN: 来源 */}
-        <aside
-          className={`nlm-ws-col nlm-ws-col-sources${leftCollapsed ? ' is-collapsed' : ''}`}
-          aria-label="笔记本来源"
-        >
-          {leftCollapsed ? (
-            <>
-              <button
-                type="button"
-                className="nlm-ws-icon-btn"
-                title="展开来源栏"
-                aria-label="展开来源栏"
-                onClick={() => setLeftCollapsed(false)}
-              >
-                <PanelGlyph />
-              </button>
-              <span className="nlm-ws-collapsed-label">来源</span>
-            </>
-          ) : (
-            <>
-              <div className="nlm-ws-col-head">
-                <h3>来源</h3>
+      {/* Entry Hub Card Grid vs 3-Column Studio Layout */}
+      {viewMode === 'hub' || !selectedNotebook ? (
+        <NotebookHubView
+          notebooks={notebooks}
+          loading={notebooksLoading || envLoading}
+          ready={ready}
+          busy={busy}
+          env={env}
+          metaMap={hubMeta}
+          categories={hubCategories}
+          onOpenNotebook={openNotebookFromHub}
+          onCreateNotebook={(title, cat) => handleCreateNotebook(title, cat)}
+          onUpdateMeta={updateHubMeta}
+          onAddCategory={addHubCategory}
+          onCopyText={(text, label) => void copyText(text, label)}
+          onImportCookies={() => void handleImportCookies()}
+          onLaunchLogin={() => void handleLaunchLogin()}
+          onToggleCdp={() => setCdpOpen((v) => !v)}
+        />
+      ) : (
+        <div className="nlm-ws-columns">
+          {/* LEFT COLUMN: 来源 */}
+          <aside
+            className={`nlm-ws-col nlm-ws-col-sources${leftCollapsed ? ' is-collapsed' : ''}`}
+            aria-label="笔记本来源"
+          >
+            {leftCollapsed ? (
+              <>
                 <button
                   type="button"
                   className="nlm-ws-icon-btn"
-                  title="收起来源栏"
-                  aria-label="收起来源栏"
-                  onClick={() => setLeftCollapsed(true)}
+                  title="展开来源栏"
+                  aria-label="展开来源栏"
+                  onClick={() => setLeftCollapsed(false)}
                 >
                   <PanelGlyph />
                 </button>
-              </div>
-              <div className="nlm-ws-col-body">
-                <div className="nlm-ws-dual-actions">
-                  <button
-                    type="button"
-                    className={`nlm-ws-action-pill${addSourceOpen ? ' is-active' : ''}`}
-                    disabled={!ready || !selectedNotebookId || busy}
-                    onClick={() => {
-                      setAddSourceOpen((v) => !v);
-                      setAddNoteOpen(false);
-                    }}
-                  >
-                    + 添加来源
-                  </button>
-                  <button
-                    type="button"
-                    className={`nlm-ws-action-pill${addNoteOpen ? ' is-active' : ''}`}
-                    disabled={!ready || !selectedNotebookId || busy}
-                    onClick={() => {
-                      setAddNoteOpen((v) => !v);
-                      setAddSourceOpen(false);
-                    }}
-                  >
-                    + 创建笔记
-                  </button>
-                </div>
-
-                {addSourceOpen && (
-                  <div className="nlm-ws-drawer-card">
-                    <div className="nlm-ws-drawer-head">
-                      <span>添加来源至当前笔记本</span>
-                      <button
-                        type="button"
-                        className="nlm-ws-icon-btn"
-                        aria-label="关闭添加来源面板"
-                        onClick={() => setAddSourceOpen(false)}
-                      >
-                        ×
-                      </button>
-                    </div>
-                    <div className="nlm-ws-discover-row">
-                      <input
-                        type="url"
-                        className="nlm-ws-input"
-                        placeholder="粘贴网页或 YouTube 链接…"
-                        value={addUrlDraft}
-                        onChange={(e) => setAddUrlDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleAddUrlSource();
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="nlm-ws-artifact-cta"
-                        disabled={busy || !addUrlDraft.trim()}
-                        onClick={() => void handleAddUrlSource()}
-                      >
-                        添加
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      className="nlm-ws-action-pill"
-                      disabled={busy}
-                      onClick={() => void handleAddLocalFile()}
-                    >
-                      上传本地文件（PDF/MD/TXT）
-                    </button>
-                    {libraryBooks.length + libraryPdfBooks.length > 0 && (
-                      <>
-                        <input
-                          type="search"
-                          className="nlm-ws-input"
-                          placeholder="从当前书架挑选书籍…"
-                          value={libraryFilter}
-                          onChange={(e) => setLibraryFilter(e.target.value)}
-                        />
-                        <div className="nlm-ws-book-picker">
-                          {filteredBooks.map((item) => (
-                            <div
-                              className="nlm-ws-book-pick-row"
-                              key={item.key}
-                            >
-                              <span title={item.title}>{item.title}</span>
-                              <button
-                                type="button"
-                                className="nlm-ws-artifact-cta"
-                                disabled={busy}
-                                onClick={() =>
-                                  void handleAddLibraryBook(
-                                    item.kind,
-                                    item.relativePath,
-                                    item.title,
-                                  )
-                                }
-                              >
-                                发送
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {addNoteOpen && (
-                  <div className="nlm-ws-drawer-card">
-                    <div className="nlm-ws-drawer-head">
-                      <span>新建笔记本笔记</span>
-                      <button
-                        type="button"
-                        className="nlm-ws-icon-btn"
-                        aria-label="关闭新建笔记面板"
-                        onClick={() => setAddNoteOpen(false)}
-                      >
-                        ×
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      className="nlm-ws-input"
-                      placeholder="笔记标题"
-                      value={noteTitleDraft}
-                      onChange={(e) => setNoteTitleDraft(e.target.value)}
-                    />
-                    <textarea
-                      className="nlm-ws-textarea"
-                      placeholder="输入笔记内容…"
-                      value={noteContentDraft}
-                      onChange={(e) => setNoteContentDraft(e.target.value)}
-                    />
-                    <div className="nlm-ws-discover-row">
-                      <button
-                        type="button"
-                        className="nlm-ws-pill-btn is-primary"
-                        style={{ height: '26px' }}
-                        disabled={busy || !noteContentDraft.trim()}
-                        onClick={() =>
-                          void handleCreateNote(
-                            noteTitleDraft,
-                            noteContentDraft,
-                          )
-                        }
-                      >
-                        保存至云端
-                      </button>
-                      <button
-                        type="button"
-                        className="nlm-ws-artifact-cta"
-                        disabled={!noteContentDraft.trim()}
-                        onClick={() => {
-                          void saveToKnowledgeBase(
-                            noteTitleDraft || 'NotebookLM 笔记',
-                            `# ${noteTitleDraft || 'NotebookLM 笔记'}\n\n${noteContentDraft}`,
-                          );
-                        }}
-                      >
-                        存到知识库
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Web Discovery Card */}
-                <div className="nlm-ws-discover-card">
-                  <input
-                    type="text"
-                    className="nlm-ws-discover-input"
-                    placeholder="在网络中搜索新来源"
-                    value={discoverQuery}
-                    disabled={!ready || !selectedNotebookId || busy}
-                    onChange={(e) => setDiscoverQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleResearchStart();
-                    }}
-                  />
-                  <div className="nlm-ws-discover-row">
-                    <div className="nlm-ws-discover-pills">
-                      <label className="nlm-ws-discover-pill">
-                        <SourceGlyph
-                          kind={discoverSource === 'drive' ? 'GD' : 'WEB'}
-                        />
-                        <select
-                          className="nlm-ws-mini-select"
-                          aria-label="来源检索范围"
-                          value={discoverSource}
-                          onChange={(e) =>
-                            setDiscoverSource(
-                              e.target.value === 'drive' ? 'drive' : 'web',
-                            )
-                          }
-                        >
-                          <option value="web">Web</option>
-                          <option value="drive">Drive</option>
-                        </select>
-                        <ChevronDownGlyph />
-                      </label>
-                      <label className="nlm-ws-discover-pill">
-                        <SourceGlyph kind="research" />
-                        <select
-                          className="nlm-ws-mini-select"
-                          aria-label="检索深度"
-                          value={discoverMode}
-                          onChange={(e) =>
-                            setDiscoverMode(
-                              e.target.value === 'deep' ? 'deep' : 'fast',
-                            )
-                          }
-                        >
-                          <option value="fast">Fast Research</option>
-                          <option value="deep">Deep Research</option>
-                        </select>
-                        <ChevronDownGlyph />
-                      </label>
-                    </div>
-                    <button
-                      type="button"
-                      className="nlm-ws-icon-btn"
-                      title="开始搜索新来源"
-                      aria-label="开始搜索新来源"
-                      disabled={
-                        !ready ||
-                        !selectedNotebookId ||
-                        !discoverQuery.trim() ||
-                        busy
-                      }
-                      onClick={() => void handleResearchStart()}
-                    >
-                      <ArrowRightGlyph />
-                    </button>
-                  </div>
-                </div>
-
-                <SourcePicker
-                  key={JSON.stringify([profile, selectedNotebookId])}
-                  sources={sources}
-                  sourcesLoading={sourcesLoading}
-                  ready={ready}
-                  selectedSourceIds={selectedSourceIds}
-                  setSelectedSourceIds={setSelectedSourceIds}
-                  previewSource={previewSource}
-                  notes={notes}
-                  previewNote={previewNote}
-                  saveToKnowledgeBase={saveToKnowledgeBase}
-                />
-              </div>
-            </>
-          )}
-        </aside>
-
-        {/* CENTER COLUMN: Overview & Grounded Chat */}
-        <section
-          className="nlm-ws-col nlm-ws-col-chat"
-          aria-label="笔记本概览与问答"
-        >
-          <div
-            ref={chatScrollRef}
-            className="nlm-ws-chat-scroll"
-            onScroll={handleChatScroll}
-          >
-            <div className="nlm-ws-chat-inner">
-              {!ready ? (
-                <div className="nlm-ws-empty-center">
-                  <span className="nlm-ws-hero-badge" aria-hidden="true">
-                    <NotebookBrandGlyph size={22} />
-                  </span>
-                  <h2>连接 Google NotebookLM 研究笔记本</h2>
-                  <p>
-                    在 Seamind
-                    内整合来源管理、跨源引用问答、音频概览、思维导图与测验生成。请先完成上方提示的安装或登录步骤。
-                  </p>
-                  {env?.installed && !env.hasLogin && (
-                    <div className="nlm-ws-strip-actions">
-                      <button
-                        type="button"
-                        className="nlm-ws-pill-btn is-primary"
-                        disabled={busy}
-                        onClick={() => void handleImportCookies()}
-                      >
-                        导入 Cookie 文件
-                      </button>
-                      <button
-                        type="button"
-                        className="nlm-ws-pill-btn"
-                        disabled={busy}
-                        onClick={() => void handleLaunchLogin()}
-                      >
-                        独立 Chrome 登录
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : !selectedNotebook ? (
-                <div className="nlm-ws-empty-center">
-                  <span className="nlm-ws-hero-badge" aria-hidden="true">
-                    <NotebookBrandGlyph size={22} />
-                  </span>
-                  <h2>还没有选中的研究笔记本</h2>
-                  <p>
-                    点击右上角「+
-                    创建笔记本」新建一个笔记本，或从书架、论文、播放器与知识库一键发送资料。
-                  </p>
-                  <button
-                    type="button"
-                    className="nlm-ws-pill-btn is-primary"
-                    onClick={() => setCreateNbOpen(true)}
-                  >
-                    + 创建第一个笔记本
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div className="nlm-ws-hero">
-                    <span className="nlm-ws-hero-badge" aria-hidden="true">
-                      <BookCoverGlyph />
-                    </span>
-                    <h1>{selectedNotebook.title}</h1>
-                    <span className="nlm-ws-hero-meta">{notebookMetaLine}</span>
-                  </div>
-
-                  {description?.summary && (
-                    <div className="nlm-ws-overview">
-                      <NotebookMarkdown text={description.summary} />
-                    </div>
-                  )}
-                  {descriptionError ? (
-                    <p className="nlm-ws-overview is-muted" role="status">
-                      {descriptionError}
-                    </p>
-                  ) : descriptionLoading && !description?.summary ? (
-                    <p className="nlm-ws-overview is-muted">
-                      正在读取摘要与推荐问题…
-                    </p>
-                  ) : !description?.summary &&
-                    !sourcesLoading &&
-                    !sources.length ? (
-                    <p className="nlm-ws-overview is-muted">
-                      添加来源后即可生成摘要并提问。
-                    </p>
-                  ) : null}
-
-                  <div className="nlm-ws-overview-actions">
-                    <button
-                      type="button"
-                      className="nlm-ws-ghost-btn"
-                      disabled={!description?.summary || busy}
-                      onClick={() => {
-                        if (!description?.summary) return;
-                        void handleCreateNote(
-                          `${selectedNotebook.title} · 概览`,
-                          description.summary,
-                        );
-                      }}
-                    >
-                      <PinGlyph />
-                      <span>保存到笔记</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="nlm-ws-ghost-btn"
-                      disabled={!description?.summary}
-                      onClick={() => {
-                        if (description?.summary) {
-                          void copyText(description.summary, '笔记本摘要');
-                        }
-                      }}
-                    >
-                      <CopyGlyph />
-                      <span>复制</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="nlm-ws-ghost-btn"
-                      disabled={descriptionLoading || busy}
-                      onClick={() =>
-                        void refreshDescription(selectedNotebook.id)
-                      }
-                    >
-                      <RefreshGlyph />
-                      <span>刷新摘要</span>
-                    </button>
-                    {descriptionError &&
-                      !description?.summary &&
-                      selectedSourceIds.length > 0 && (
-                        <button
-                          type="button"
-                          className="nlm-ws-ghost-btn"
-                          disabled={querying}
-                          onClick={() =>
-                            void handleAsk(
-                              '请基于已选来源，概括主要内容、核心概念和它们之间的关系，并标注引用来源。',
-                            )
-                          }
-                        >
-                          在对话中生成摘要
-                        </button>
-                      )}
-                  </div>
-
-                  <div className="nlm-ws-prompt-grid">
-                    {suggestedPrompts.map((prompt) => (
-                      <button
-                        key={prompt}
-                        type="button"
-                        className="nlm-ws-prompt-card"
-                        disabled={querying || !selectedSourceIds.length}
-                        onClick={() => void handleAsk(prompt)}
-                      >
-                        <span>{prompt}</span>
-                        <PromptArrowGlyph />
-                      </button>
-                    ))}
-                  </div>
-
-                  {(turns.length > 0 || pending) && (
-                    <div className="nlm-ws-turn-list">
-                      {turns.map((turn) => (
-                        <article className="nlm-ws-turn" key={turn.id}>
-                          <div className="nlm-ws-turn-q">{turn.question}</div>
-                          <div className="nlm-ws-turn-a">
-                            {turn.answer && (
-                              <NotebookMarkdown text={turn.answer} />
-                            )}
-                            {turn.failure && (
-                              <div className="nlm-ws-retry" role="alert">
-                                <span>
-                                  {turn.answer
-                                    ? '回答中断，已保留收到的部分'
-                                    : '提问失败'}{' '}
-                                  · {turn.failure}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="nlm-ws-ghost-btn"
-                                  disabled={
-                                    querying || !selectedSourceIds.length
-                                  }
-                                  onClick={() => void handleAsk(turn.question)}
-                                >
-                                  重新提问
-                                </button>
-                              </div>
-                            )}
-                            {turn.citations.length > 0 && (
-                              <details className="nlm-ws-citations">
-                                <summary>
-                                  引用来源 · {turn.citations.length}
-                                </summary>
-                                {turn.citations.map((c, idx) => {
-                                  const id = c.sourceId;
-                                  const name = id && sourceNames.get(id);
-                                  return (
-                                    <div key={idx}>
-                                      <strong>
-                                        {c.label}{' '}
-                                        {name && id ? (
-                                          <button
-                                            type="button"
-                                            className="nlm-ws-citation-link"
-                                            title="查看来源正文"
-                                            onClick={() =>
-                                              previewSource(id, name)
-                                            }
-                                          >
-                                            {name}
-                                          </button>
-                                        ) : (
-                                          !c.text && id
-                                        )}
-                                      </strong>
-                                      {c.text && name !== c.text && (
-                                        <p>{c.text}</p>
-                                      )}
-                                    </div>
-                                  );
-                                })}
-                              </details>
-                            )}
-                            {turn.answer && (
-                              <div className="nlm-ws-turn-actions">
-                                <button
-                                  type="button"
-                                  className="nlm-ws-ghost-btn"
-                                  onClick={() => {
-                                    const md = formatQueryAnswerAsMarkdown(
-                                      turn.question,
-                                      turn.answer,
-                                      turn.citations,
-                                    );
-                                    void saveToKnowledgeBase(
-                                      turn.question.slice(0, 36),
-                                      md,
-                                    );
-                                  }}
-                                >
-                                  <PinGlyph />
-                                  <span>存为知识库</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="nlm-ws-ghost-btn"
-                                  onClick={() =>
-                                    void handleCreateNote(
-                                      turn.question.slice(0, 36),
-                                      turn.answer,
-                                    )
-                                  }
-                                >
-                                  保存到笔记
-                                </button>
-                                <button
-                                  type="button"
-                                  className="nlm-ws-ghost-btn"
-                                  onClick={() =>
-                                    void copyText(turn.answer, '回答内容')
-                                  }
-                                >
-                                  复制
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </article>
-                      ))}
-                      {pending && (
-                        <PendingNotebookAnswer
-                          active={active}
-                          ref={answerRef}
-                          prompt={pending.prompt}
-                          count={pending.count}
-                        />
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Floating Composer Dock */}
-          <div className="nlm-ws-composer-dock">
-            {showScrollBottom && (
-              <button
-                type="button"
-                className="nlm-ws-scroll-btn"
-                title="滚动到底部"
-                aria-label="滚动到底部"
-                onClick={scrollToBottom}
-              >
-                <ChevronDownGlyph />
-              </button>
-            )}
-            <QuestionComposer
-              key={JSON.stringify([profile, selectedNotebookId])}
-              ready={ready && !!selectedNotebookId}
-              hasSelection={selectedSourceIds.length > 0}
-              querying={querying}
-              checkedCount={checkedCount}
-              onAsk={handleAsk}
-              onToggleFocus={() => {
-                setRightCollapsed(false);
-                setFocusOpen((v) => !v);
-              }}
-            />
-            <span className="nlm-ws-footnote">
-              Gemini Notebook 可能会出错，请注意核查。
-            </span>
-          </div>
-        </section>
-
-        {/* RIGHT COLUMN: Studio */}
-        <aside
-          className={`nlm-ws-col nlm-ws-col-studio${rightCollapsed ? ' is-collapsed' : ''}`}
-          aria-label="Studio 创作产物"
-        >
-          {rightCollapsed ? (
-            <>
-              <button
-                type="button"
-                className="nlm-ws-icon-btn"
-                title="展开 Studio"
-                aria-label="展开 Studio"
-                onClick={() => setRightCollapsed(false)}
-              >
-                <PanelGlyph />
-              </button>
-              <span className="nlm-ws-collapsed-label">Studio</span>
-            </>
-          ) : (
-            <>
-              <div className="nlm-ws-col-head">
-                <h3>Studio</h3>
-                <div className="nlm-ws-strip-actions">
+                <span className="nlm-ws-collapsed-label">来源</span>
+              </>
+            ) : (
+              <>
+                <div className="nlm-ws-col-head">
+                  <h3>来源</h3>
                   <button
                     type="button"
                     className="nlm-ws-icon-btn"
-                    title="自定义生成重点提示词"
-                    aria-label="自定义生成重点提示词"
-                    onClick={() => setFocusOpen((v) => !v)}
-                  >
-                    <SlidersGlyph />
-                  </button>
-                  <button
-                    type="button"
-                    className="nlm-ws-icon-btn"
-                    title="收起 Studio"
-                    aria-label="收起 Studio"
-                    onClick={() => setRightCollapsed(true)}
+                    title="收起来源栏"
+                    aria-label="收起来源栏"
+                    onClick={() => setLeftCollapsed(true)}
                   >
                     <PanelGlyph />
                   </button>
                 </div>
-              </div>
-              <div className="nlm-ws-col-body">
-                {focusOpen && (
-                  <input
-                    type="text"
-                    className="nlm-ws-input"
-                    placeholder="可选：聚焦主题或导图标题…"
-                    value={studioFocus}
-                    onChange={(e) => setStudioFocus(e.target.value)}
-                  />
-                )}
-
-                <div className="nlm-ws-studio-tiles">
-                  {STUDIO_TILE_ORDER.map((kind) => (
+                <div className="nlm-ws-col-body">
+                  <div className="nlm-ws-dual-actions">
                     <button
-                      key={kind}
                       type="button"
-                      className={`nlm-ws-studio-tile is-${kind}`}
-                      disabled={
-                        !ready ||
-                        !selectedNotebookId ||
-                        !selectedSourceIds.length ||
-                        busy
-                      }
-                      title={`生成${artifactKindLabel(kind)}`}
-                      onClick={() => void handleCreateArtifact(kind)}
+                      className={`nlm-ws-action-pill${addSourceOpen ? ' is-active' : ''}`}
+                      disabled={!ready || !selectedNotebookId || busy}
+                      onClick={() => {
+                        setAddSourceOpen((v) => !v);
+                        setAddNoteOpen(false);
+                      }}
                     >
-                      <span
-                        className="nlm-ws-studio-tile-icon"
-                        aria-hidden="true"
-                      >
-                        <StudioKindGlyph kind={kind} />
-                      </span>
-                      <span className="nlm-ws-studio-tile-label">
-                        {studioTileLabel(kind)}
-                      </span>
+                      + 添加来源
                     </button>
-                  ))}
-                </div>
-
-                <div className="nlm-ws-artifacts-head">
-                  <span>已生成产物 ({artifacts.length})</span>
-                  <button
-                    type="button"
-                    className="nlm-ws-icon-btn"
-                    title="刷新产物状态"
-                    aria-label="刷新产物状态"
-                    disabled={!ready || !selectedNotebookId || busy}
-                    onClick={() => {
-                      if (selectedNotebookId) {
-                        void refreshArtifacts(selectedNotebookId);
-                      }
-                    }}
-                  >
-                    <RefreshGlyph />
-                  </button>
-                </div>
-
-                {artifacts.length === 0 ? (
-                  <div className="nlm-ws-empty">
-                    点击上方任意卡片，基于已选来源生成 Studio
-                    产物并回流到播客、导图或知识库。
+                    <button
+                      type="button"
+                      className={`nlm-ws-action-pill${addNoteOpen ? ' is-active' : ''}`}
+                      disabled={!ready || !selectedNotebookId || busy}
+                      onClick={() => {
+                        setAddNoteOpen((v) => !v);
+                        setAddSourceOpen(false);
+                      }}
+                    >
+                      + 创建笔记
+                    </button>
                   </div>
-                ) : (
-                  <div className="nlm-ws-artifact-list">
-                    {artifacts.map((art, index) => {
-                      const readyArt = isArtifactReady(art.status);
-                      const title =
-                        art.title && art.title !== art.kind
-                          ? art.title
-                          : studioTileLabel(art.kind) +
-                            ' ' +
-                            (artifacts.length - index);
-                      const item = { ...art, title };
-                      return (
-                        <div className="nlm-ws-artifact-item" key={art.id}>
-                          <button
-                            type="button"
-                            className="nlm-ws-artifact-meta"
-                            title={'预览 · ' + title}
-                            disabled={busy || !readyArt}
-                            onClick={() => void handleReuseArtifact(item, true)}
-                          >
-                            <strong>{title}</strong>
-                            <span>
-                              {studioTileLabel(art.kind)} ·{' '}
-                              {artifactStatusLabel(art.status)}
-                              {readyArt && ' · 预览'}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            className="nlm-ws-artifact-cta"
-                            disabled={busy || !readyArt}
-                            onClick={() => void handleReuseArtifact(item)}
-                          >
-                            {loadingArtifact === art.id
-                              ? '读取中…'
-                              : actionLabelForArtifact(art.kind)}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
 
-                {downloadedAudios.length > 0 && (
-                  <>
-                    <div className="nlm-ws-artifacts-head">
-                      <span>本地音频 ({downloadedAudios.length})</span>
-                    </div>
-                    <div className="nlm-ws-artifact-list">
-                      {downloadedAudios.map((item) => (
-                        <div
-                          className="nlm-ws-artifact-item"
-                          key={item.localPath}
+                  {addSourceOpen && (
+                    <div className="nlm-ws-drawer-card">
+                      <div className="nlm-ws-drawer-head">
+                        <span>添加来源至当前笔记本</span>
+                        <button
+                          type="button"
+                          className="nlm-ws-icon-btn"
+                          aria-label="关闭添加来源面板"
+                          onClick={() => setAddSourceOpen(false)}
                         >
-                          <div className="nlm-ws-artifact-meta">
-                            <strong title={item.title}>{item.title}</strong>
-                            <span>
-                              {(item.byteSize / (1024 * 1024)).toFixed(1)} MB ·
-                              已缓存
-                            </span>
+                          ×
+                        </button>
+                      </div>
+                      <div className="nlm-ws-discover-row">
+                        <input
+                          type="url"
+                          className="nlm-ws-input"
+                          placeholder="粘贴网页或 YouTube 链接…"
+                          value={addUrlDraft}
+                          onChange={(e) => setAddUrlDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleAddUrlSource();
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="nlm-ws-artifact-cta"
+                          disabled={busy || !addUrlDraft.trim()}
+                          onClick={() => void handleAddUrlSource()}
+                        >
+                          添加
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="nlm-ws-action-pill"
+                        disabled={busy}
+                        onClick={() => void handleAddLocalFile()}
+                      >
+                        上传本地文件（PDF/MD/TXT）
+                      </button>
+                      {libraryBooks.length + libraryPdfBooks.length > 0 && (
+                        <>
+                          <input
+                            type="search"
+                            className="nlm-ws-input"
+                            placeholder="从当前书架挑选书籍…"
+                            value={libraryFilter}
+                            onChange={(e) => setLibraryFilter(e.target.value)}
+                          />
+                          <div className="nlm-ws-book-picker">
+                            {filteredBooks.map((item) => (
+                              <div
+                                className="nlm-ws-book-pick-row"
+                                key={item.key}
+                              >
+                                <span title={item.title}>{item.title}</span>
+                                <button
+                                  type="button"
+                                  className="nlm-ws-artifact-cta"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void handleAddLibraryBook(
+                                      item.kind,
+                                      item.relativePath,
+                                      item.title,
+                                    )
+                                  }
+                                >
+                                  发送
+                                </button>
+                              </div>
+                            ))}
                           </div>
-                          <button
-                            type="button"
-                            className="nlm-ws-artifact-cta"
-                            onClick={() =>
-                              playLocalAudio(
-                                `nlm-audio-${item.id}`,
-                                item.title,
-                                item.localPath,
-                                'NotebookLM 音频概览',
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {addNoteOpen && (
+                    <div className="nlm-ws-drawer-card">
+                      <div className="nlm-ws-drawer-head">
+                        <span>新建笔记本笔记</span>
+                        <button
+                          type="button"
+                          className="nlm-ws-icon-btn"
+                          aria-label="关闭新建笔记面板"
+                          onClick={() => setAddNoteOpen(false)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        className="nlm-ws-input"
+                        placeholder="笔记标题"
+                        value={noteTitleDraft}
+                        onChange={(e) => setNoteTitleDraft(e.target.value)}
+                      />
+                      <textarea
+                        className="nlm-ws-textarea"
+                        placeholder="输入笔记内容…"
+                        value={noteContentDraft}
+                        onChange={(e) => setNoteContentDraft(e.target.value)}
+                      />
+                      <div className="nlm-ws-discover-row">
+                        <button
+                          type="button"
+                          className="nlm-ws-pill-btn is-primary"
+                          style={{ height: '26px' }}
+                          disabled={busy || !noteContentDraft.trim()}
+                          onClick={() =>
+                            void handleCreateNote(
+                              noteTitleDraft,
+                              noteContentDraft,
+                            )
+                          }
+                        >
+                          保存至云端
+                        </button>
+                        <button
+                          type="button"
+                          className="nlm-ws-artifact-cta"
+                          disabled={!noteContentDraft.trim()}
+                          onClick={() => {
+                            void saveToKnowledgeBase(
+                              noteTitleDraft || 'NotebookLM 笔记',
+                              `# ${noteTitleDraft || 'NotebookLM 笔记'}\n\n${noteContentDraft}`,
+                            );
+                          }}
+                        >
+                          存到知识库
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Web Discovery Card */}
+                  <div className="nlm-ws-discover-card">
+                    <input
+                      type="text"
+                      className="nlm-ws-discover-input"
+                      placeholder="在网络中搜索新来源"
+                      value={discoverQuery}
+                      disabled={!ready || !selectedNotebookId || busy}
+                      onChange={(e) => setDiscoverQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleResearchStart();
+                      }}
+                    />
+                    <div className="nlm-ws-discover-row">
+                      <div className="nlm-ws-discover-pills">
+                        <label className="nlm-ws-discover-pill">
+                          <SourceGlyph
+                            kind={discoverSource === 'drive' ? 'GD' : 'WEB'}
+                          />
+                          <select
+                            className="nlm-ws-mini-select"
+                            aria-label="来源检索范围"
+                            value={discoverSource}
+                            onChange={(e) =>
+                              setDiscoverSource(
+                                e.target.value === 'drive' ? 'drive' : 'web',
                               )
                             }
                           >
-                            播放
+                            <option value="web">Web</option>
+                            <option value="drive">Drive</option>
+                          </select>
+                          <ChevronDownGlyph />
+                        </label>
+                        <label className="nlm-ws-discover-pill">
+                          <SourceGlyph kind="research" />
+                          <select
+                            className="nlm-ws-mini-select"
+                            aria-label="检索深度"
+                            value={discoverMode}
+                            onChange={(e) =>
+                              setDiscoverMode(
+                                e.target.value === 'deep' ? 'deep' : 'fast',
+                              )
+                            }
+                          >
+                            <option value="fast">Fast Research</option>
+                            <option value="deep">Deep Research</option>
+                          </select>
+                          <ChevronDownGlyph />
+                        </label>
+                      </div>
+                      <button
+                        type="button"
+                        className="nlm-ws-icon-btn"
+                        title="开始搜索新来源"
+                        aria-label="开始搜索新来源"
+                        disabled={
+                          !ready ||
+                          !selectedNotebookId ||
+                          !discoverQuery.trim() ||
+                          busy
+                        }
+                        onClick={() => void handleResearchStart()}
+                      >
+                        <ArrowRightGlyph />
+                      </button>
+                    </div>
+                  </div>
+
+                  <SourcePicker
+                    key={JSON.stringify([profile, selectedNotebookId])}
+                    sources={sources}
+                    sourcesLoading={sourcesLoading}
+                    ready={ready}
+                    selectedSourceIds={selectedSourceIds}
+                    setSelectedSourceIds={setSelectedSourceIds}
+                    previewSource={previewSource}
+                    notes={notes}
+                    previewNote={previewNote}
+                    saveToKnowledgeBase={saveToKnowledgeBase}
+                  />
+                </div>
+              </>
+            )}
+          </aside>
+
+          {/* CENTER COLUMN: Overview & Grounded Chat */}
+          <section
+            className="nlm-ws-col nlm-ws-col-chat"
+            aria-label="笔记本概览与问答"
+          >
+            <div
+              ref={chatScrollRef}
+              className="nlm-ws-chat-scroll"
+              onScroll={handleChatScroll}
+            >
+              <div className="nlm-ws-chat-inner">
+                {!ready ? (
+                  <div className="nlm-ws-empty-center">
+                    <span className="nlm-ws-hero-badge" aria-hidden="true">
+                      <NotebookBrandGlyph size={22} />
+                    </span>
+                    <h2>连接 Google NotebookLM 研究笔记本</h2>
+                    <p>
+                      在 Seamind
+                      内整合来源管理、跨源引用问答、音频概览、思维导图与测验生成。请先完成上方提示的安装或登录步骤。
+                    </p>
+                    {env?.installed && !env.hasLogin && (
+                      <div className="nlm-ws-strip-actions">
+                        <button
+                          type="button"
+                          className="nlm-ws-pill-btn is-primary"
+                          disabled={busy}
+                          onClick={() => void handleImportCookies()}
+                        >
+                          导入 Cookie 文件
+                        </button>
+                        <button
+                          type="button"
+                          className="nlm-ws-pill-btn"
+                          disabled={busy}
+                          onClick={() => void handleLaunchLogin()}
+                        >
+                          独立 Chrome 登录
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : !selectedNotebook ? (
+                  <div className="nlm-ws-empty-center">
+                    <span className="nlm-ws-hero-badge" aria-hidden="true">
+                      <NotebookBrandGlyph size={22} />
+                    </span>
+                    <h2>还没有选中的研究笔记本</h2>
+                    <p>
+                      点击右上角「+
+                      创建笔记本」新建一个笔记本，或从书架、论文、播放器与知识库一键发送资料。
+                    </p>
+                    <button
+                      type="button"
+                      className="nlm-ws-pill-btn is-primary"
+                      onClick={() => setCreateNbOpen(true)}
+                    >
+                      + 创建第一个笔记本
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="nlm-ws-hero">
+                      <span className="nlm-ws-hero-badge" aria-hidden="true">
+                        <BookCoverGlyph />
+                      </span>
+                      <h1>{selectedNotebookDisplayTitle}</h1>
+                      <span className="nlm-ws-hero-meta">
+                        {notebookMetaLine}
+                      </span>
+                    </div>
+
+                    {description?.summary && (
+                      <div className="nlm-ws-overview">
+                        <NotebookMarkdown text={description.summary} />
+                      </div>
+                    )}
+                    {descriptionError ? (
+                      <p className="nlm-ws-overview is-muted" role="status">
+                        {descriptionError}
+                      </p>
+                    ) : descriptionLoading && !description?.summary ? (
+                      <p className="nlm-ws-overview is-muted">
+                        正在读取摘要与推荐问题…
+                      </p>
+                    ) : !description?.summary &&
+                      !sourcesLoading &&
+                      !sources.length ? (
+                      <p className="nlm-ws-overview is-muted">
+                        添加来源后即可生成摘要并提问。
+                      </p>
+                    ) : null}
+
+                    <div className="nlm-ws-overview-actions">
+                      <button
+                        type="button"
+                        className="nlm-ws-ghost-btn"
+                        disabled={!description?.summary || busy}
+                        onClick={() => {
+                          if (!description?.summary) return;
+                          void handleCreateNote(
+                            `${selectedNotebook.title} · 概览`,
+                            description.summary,
+                          );
+                        }}
+                      >
+                        <PinGlyph />
+                        <span>保存到笔记</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="nlm-ws-ghost-btn"
+                        disabled={!description?.summary}
+                        onClick={() => {
+                          if (description?.summary) {
+                            void copyText(description.summary, '笔记本摘要');
+                          }
+                        }}
+                      >
+                        <CopyGlyph />
+                        <span>复制</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="nlm-ws-ghost-btn"
+                        disabled={descriptionLoading || busy}
+                        onClick={() =>
+                          void refreshDescription(selectedNotebook.id)
+                        }
+                      >
+                        <RefreshGlyph />
+                        <span>刷新摘要</span>
+                      </button>
+                      {descriptionError &&
+                        !description?.summary &&
+                        selectedSourceIds.length > 0 && (
+                          <button
+                            type="button"
+                            className="nlm-ws-ghost-btn"
+                            disabled={querying}
+                            onClick={() =>
+                              void handleAsk(
+                                '请基于已选来源，概括主要内容、核心概念和它们之间的关系，并标注引用来源。',
+                              )
+                            }
+                          >
+                            在对话中生成摘要
                           </button>
-                        </div>
+                        )}
+                    </div>
+
+                    <div className="nlm-ws-prompt-grid">
+                      {suggestedPrompts.map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          className="nlm-ws-prompt-card"
+                          disabled={querying || !selectedSourceIds.length}
+                          onClick={() => void handleAsk(prompt)}
+                        >
+                          <span>{prompt}</span>
+                          <PromptArrowGlyph />
+                        </button>
                       ))}
                     </div>
+
+                    {(turns.length > 0 || pending) && (
+                      <div className="nlm-ws-turn-list">
+                        {turns.map((turn) => (
+                          <article className="nlm-ws-turn" key={turn.id}>
+                            <div className="nlm-ws-turn-q">{turn.question}</div>
+                            <div className="nlm-ws-turn-a">
+                              {turn.answer && (
+                                <NotebookMarkdown text={turn.answer} />
+                              )}
+                              {turn.failure && (
+                                <div className="nlm-ws-retry" role="alert">
+                                  <span>
+                                    {turn.answer
+                                      ? '回答中断，已保留收到的部分'
+                                      : '提问失败'}{' '}
+                                    · {turn.failure}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="nlm-ws-ghost-btn"
+                                    disabled={
+                                      querying || !selectedSourceIds.length
+                                    }
+                                    onClick={() =>
+                                      void handleAsk(turn.question)
+                                    }
+                                  >
+                                    重新提问
+                                  </button>
+                                </div>
+                              )}
+                              {turn.citations.length > 0 && (
+                                <details className="nlm-ws-citations">
+                                  <summary>
+                                    引用来源 · {turn.citations.length}
+                                  </summary>
+                                  {turn.citations.map((c, idx) => {
+                                    const id = c.sourceId;
+                                    const name = id && sourceNames.get(id);
+                                    return (
+                                      <div key={idx}>
+                                        <strong>
+                                          {c.label}{' '}
+                                          {name && id ? (
+                                            <button
+                                              type="button"
+                                              className="nlm-ws-citation-link"
+                                              title="查看来源正文"
+                                              onClick={() =>
+                                                previewSource(id, name)
+                                              }
+                                            >
+                                              {name}
+                                            </button>
+                                          ) : (
+                                            !c.text && id
+                                          )}
+                                        </strong>
+                                        {c.text && name !== c.text && (
+                                          <p>{c.text}</p>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </details>
+                              )}
+                              {turn.answer && (
+                                <div className="nlm-ws-turn-actions">
+                                  <button
+                                    type="button"
+                                    className="nlm-ws-ghost-btn"
+                                    onClick={() => {
+                                      const md = formatQueryAnswerAsMarkdown(
+                                        turn.question,
+                                        turn.answer,
+                                        turn.citations,
+                                      );
+                                      void saveToKnowledgeBase(
+                                        turn.question.slice(0, 36),
+                                        md,
+                                      );
+                                    }}
+                                  >
+                                    <PinGlyph />
+                                    <span>存为知识库</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="nlm-ws-ghost-btn"
+                                    onClick={() =>
+                                      void handleCreateNote(
+                                        turn.question.slice(0, 36),
+                                        turn.answer,
+                                      )
+                                    }
+                                  >
+                                    保存到笔记
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="nlm-ws-ghost-btn"
+                                    onClick={() =>
+                                      void copyText(turn.answer, '回答内容')
+                                    }
+                                  >
+                                    复制
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </article>
+                        ))}
+                        {pending && (
+                          <PendingNotebookAnswer
+                            active={active}
+                            ref={answerRef}
+                            prompt={pending.prompt}
+                            count={pending.count}
+                          />
+                        )}
+                      </div>
+                    )}
                   </>
                 )}
               </div>
-            </>
-          )}
-        </aside>
-      </div>
+            </div>
+
+            {/* Floating Composer Dock */}
+            <div className="nlm-ws-composer-dock">
+              {showScrollBottom && (
+                <button
+                  type="button"
+                  className="nlm-ws-scroll-btn"
+                  title="滚动到底部"
+                  aria-label="滚动到底部"
+                  onClick={scrollToBottom}
+                >
+                  <ChevronDownGlyph />
+                </button>
+              )}
+              <QuestionComposer
+                key={JSON.stringify([profile, selectedNotebookId])}
+                ready={ready && !!selectedNotebookId}
+                hasSelection={selectedSourceIds.length > 0}
+                querying={querying}
+                checkedCount={checkedCount}
+                onAsk={handleAsk}
+                onToggleFocus={() => {
+                  setRightCollapsed(false);
+                  setFocusOpen((v) => !v);
+                }}
+              />
+              <span className="nlm-ws-footnote">
+                Gemini Notebook 可能会出错，请注意核查。
+              </span>
+            </div>
+          </section>
+
+          {/* RIGHT COLUMN: Studio */}
+          <aside
+            className={`nlm-ws-col nlm-ws-col-studio${rightCollapsed ? ' is-collapsed' : ''}`}
+            aria-label="Studio 创作产物"
+          >
+            {rightCollapsed ? (
+              <>
+                <button
+                  type="button"
+                  className="nlm-ws-icon-btn"
+                  title="展开 Studio"
+                  aria-label="展开 Studio"
+                  onClick={() => setRightCollapsed(false)}
+                >
+                  <PanelGlyph />
+                </button>
+                <span className="nlm-ws-collapsed-label">Studio</span>
+              </>
+            ) : (
+              <>
+                <div className="nlm-ws-col-head">
+                  <h3>Studio</h3>
+                  <div className="nlm-ws-strip-actions">
+                    <button
+                      type="button"
+                      className="nlm-ws-icon-btn"
+                      title="自定义生成重点提示词"
+                      aria-label="自定义生成重点提示词"
+                      onClick={() => setFocusOpen((v) => !v)}
+                    >
+                      <SlidersGlyph />
+                    </button>
+                    <button
+                      type="button"
+                      className="nlm-ws-icon-btn"
+                      title="收起 Studio"
+                      aria-label="收起 Studio"
+                      onClick={() => setRightCollapsed(true)}
+                    >
+                      <PanelGlyph />
+                    </button>
+                  </div>
+                </div>
+                <div className="nlm-ws-col-body">
+                  {focusOpen && (
+                    <input
+                      type="text"
+                      className="nlm-ws-input"
+                      placeholder="可选：聚焦主题或导图标题…"
+                      value={studioFocus}
+                      onChange={(e) => setStudioFocus(e.target.value)}
+                    />
+                  )}
+
+                  <div className="nlm-ws-studio-tiles">
+                    {STUDIO_TILE_ORDER.map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        className={`nlm-ws-studio-tile is-${kind}`}
+                        disabled={
+                          !ready ||
+                          !selectedNotebookId ||
+                          !selectedSourceIds.length ||
+                          busy
+                        }
+                        title={`生成${artifactKindLabel(kind)}`}
+                        onClick={() => void handleCreateArtifact(kind)}
+                      >
+                        <span
+                          className="nlm-ws-studio-tile-icon"
+                          aria-hidden="true"
+                        >
+                          <StudioKindGlyph kind={kind} />
+                        </span>
+                        <span className="nlm-ws-studio-tile-label">
+                          {studioTileLabel(kind)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="nlm-ws-artifacts-head">
+                    <span>已生成产物 ({artifacts.length})</span>
+                    <button
+                      type="button"
+                      className="nlm-ws-icon-btn"
+                      title="刷新产物状态"
+                      aria-label="刷新产物状态"
+                      disabled={!ready || !selectedNotebookId || busy}
+                      onClick={() => {
+                        if (selectedNotebookId) {
+                          void refreshArtifacts(selectedNotebookId);
+                        }
+                      }}
+                    >
+                      <RefreshGlyph />
+                    </button>
+                  </div>
+
+                  {artifacts.length === 0 ? (
+                    <div className="nlm-ws-empty">
+                      点击上方任意卡片，基于已选来源生成 Studio
+                      产物并回流到播客、导图或知识库。
+                    </div>
+                  ) : (
+                    <div className="nlm-ws-artifact-list">
+                      {artifacts.map((art, index) => {
+                        const readyArt = isArtifactReady(art.status);
+                        const title =
+                          art.title && art.title !== art.kind
+                            ? art.title
+                            : studioTileLabel(art.kind) +
+                              ' ' +
+                              (artifacts.length - index);
+                        const item = { ...art, title };
+                        return (
+                          <div className="nlm-ws-artifact-item" key={art.id}>
+                            <button
+                              type="button"
+                              className="nlm-ws-artifact-meta"
+                              title={'预览 · ' + title}
+                              disabled={busy || !readyArt}
+                              onClick={() =>
+                                void handleReuseArtifact(item, true)
+                              }
+                            >
+                              <strong>{title}</strong>
+                              <span>
+                                {studioTileLabel(art.kind)} ·{' '}
+                                {artifactStatusLabel(art.status)}
+                                {readyArt && ' · 预览'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="nlm-ws-artifact-cta"
+                              disabled={busy || !readyArt}
+                              onClick={() => void handleReuseArtifact(item)}
+                            >
+                              {loadingArtifact === art.id
+                                ? '读取中…'
+                                : actionLabelForArtifact(art.kind)}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {downloadedAudios.length > 0 && (
+                    <>
+                      <div className="nlm-ws-artifacts-head">
+                        <span>本地音频 ({downloadedAudios.length})</span>
+                      </div>
+                      <div className="nlm-ws-artifact-list">
+                        {downloadedAudios.map((item) => (
+                          <div
+                            className="nlm-ws-artifact-item"
+                            key={item.localPath}
+                          >
+                            <div className="nlm-ws-artifact-meta">
+                              <strong title={item.title}>{item.title}</strong>
+                              <span>
+                                {(item.byteSize / (1024 * 1024)).toFixed(1)} MB
+                                · 已缓存
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="nlm-ws-artifact-cta"
+                              onClick={() =>
+                                playLocalAudio(
+                                  `nlm-audio-${item.id}`,
+                                  item.title,
+                                  item.localPath,
+                                  'NotebookLM 音频概览',
+                                )
+                              }
+                            >
+                              播放
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </aside>
+        </div>
+      )}
     </div>
   );
 }
@@ -2161,6 +2311,24 @@ function QuestionComposer({
         <ArrowUpGlyph />
       </button>
     </form>
+  );
+}
+
+function BackChevronGlyph() {
+  return (
+    <svg
+      width={14}
+      height={14}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.65}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M10 3.5 5.5 8l4.5 4.5" />
+    </svg>
   );
 }
 

@@ -1,6 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import {
+  compileToBytecode,
+  evaluateSurfaceBatch,
+  runBytecodeFast,
+} from '../src/math/engines/math-bytecode-vm';
+import {
+  loadMathStudioVault,
+  loadMathFavorites,
+  MATH_STUDIO_STORAGE_KEY,
+  MATH_FAVORITES_STORAGE_KEY,
+  resetMathFavoritesForTest,
+  resetMathStudioVaultForTest,
+  updateMathExperiment,
+} from '../src/math/persistence/math-studio-store';
+import {
+  computeAdaptiveGridAxis,
+  gridMajorStep,
+} from '../src/math/scene-graph/math-ticks';
+import {
   MAX_SURFACE_SAMPLES,
   sampleSurface,
 } from '../src/math/engines/surface-kernel';
@@ -34,6 +52,100 @@ function scene(raw = 'z=x^2+y^2', samples = 72) {
   });
   return evaluateMathScene([object], [], view).items;
 }
+
+describe('interactive surface calculations', () => {
+  it.each(['-a*(x^2+y^2)', 'sin(a*x)*cos(y)+exp(-x^2)-sqrt(x)', '(x-y)/(x+y)'])(
+    'agrees with the scalar VM including the last partial tile for %s',
+    (expression) => {
+      const xs = Float64Array.from({ length: 263 }, (_, i) => (i - 130) / 15);
+      const ys = xs.map((x) => 2 * x);
+      const out = new Float64Array(xs.length);
+      const slots = new Float64Array([0, 0, 1.25]);
+      const program = compileToBytecode(expression, ['x', 'y', 'a']);
+      expect(evaluateSurfaceBatch(program, slots, xs, ys, out)).toBe(true);
+      const expected = xs.map((x, i) => {
+        slots[0] = x;
+        slots[1] = ys[i];
+        return runBytecodeFast(program, slots);
+      });
+      expect(out).toEqual(expected);
+    },
+  );
+
+  it('falls back for uncommon operations and never leaks scratch data across grids', () => {
+    const d = { ...domain, samples: 48 };
+    const half = sampleSurface('sqrt(x)', d, {});
+    const saved = half.positions.slice();
+    const next = sampleSurface('abs(x)+abs(y)', d, {});
+    expect(next.zMax).toBe(8.5);
+    expect(next.indices.length).toBe(48 * 48 * 6);
+    expect(half.positions).toEqual(saved);
+    expect(half.indices.length).toBe(48 * 24 * 6);
+  });
+
+  it.each(['decimal', 'pi', 'log'] as const)(
+    'matches %s tick spacing without allocating labels',
+    (unit) => {
+      for (const span of [0.00005, 2, 100, 5000]) {
+        const spec = computeAdaptiveGridAxis({
+          min: 0,
+          max: span,
+          pixelSpan: 880,
+          tickUnit: unit,
+          targetMajorPx: 86,
+        });
+        expect(gridMajorStep(span, 880, unit, 86)).toBe(spec.majorStep);
+      }
+    },
+  );
+
+  it('keeps geometry inputs stable on display edits and detects new cross-window snapshots', () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+      removeItem: (key: string) => data.delete(key),
+    });
+    try {
+      resetMathStudioVaultForTest();
+      resetMathFavoritesForTest();
+      const initial = loadMathStudioVault();
+      const doc = initial.experiments[0];
+      const favorites = loadMathFavorites();
+      updateMathExperiment(doc.id, (prev) => ({
+        ...prev,
+        coordinateView: {
+          ...view,
+          clipPlane: { enabled: true, axis: 'z', value: 3 },
+        },
+      }));
+      const current = loadMathStudioVault();
+      expect(current.experiments[0].sceneObjects).toBe(doc.sceneObjects);
+      expect(current.experiments[1]).toBe(initial.experiments[1]);
+      expect(loadMathFavorites()).toBe(favorites);
+      expect(
+        JSON.parse(data.get(MATH_STUDIO_STORAGE_KEY)!).experiments[0]
+          .coordinateView.clipPlane.value,
+      ).toBe(3);
+      data.set(
+        MATH_STUDIO_STORAGE_KEY,
+        JSON.stringify({
+          ...current,
+          activeExperimentId: current.experiments[1].id,
+        }),
+      );
+      data.set(MATH_FAVORITES_STORAGE_KEY, '[]');
+      expect(loadMathStudioVault().activeExperimentId).toBe(
+        current.experiments[1].id,
+      );
+      expect(loadMathFavorites()).toEqual([]);
+    } finally {
+      resetMathStudioVaultForTest();
+      resetMathFavoritesForTest();
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe('height field geometry', () => {
   it('creates a centered disk with a level, unbroken rim and correct gradients', () => {
@@ -74,6 +186,21 @@ describe('height field geometry', () => {
       'u * np.sqrt(1 - 0.5 * (v / 5)**2)',
     );
   });
+
+  it.each([5, 7.5, 13, 15])(
+    'keeps the entire hemisphere of radius %s including its equator',
+    (radius) => {
+      const bounds = setSurfaceBoundary(
+        { ...domain, samples: 192 },
+        'disk',
+        radius,
+      );
+      const mesh = sampleSurface('sqrt(r^2-x^2-y^2)', bounds, { r: radius });
+      expect(mesh.indices.length).toBe(6 * 192 * 192);
+      expect([mesh.zMin, mesh.zMax]).toEqual([0, radius]);
+      expect(mesh.normals.every(Number.isFinite)).toBe(true);
+    },
+  );
 
   it('upgrades only old defaults and can restore saved manual bounds', () => {
     expect(resolveSurfaceDomain(domain)).toMatchObject({

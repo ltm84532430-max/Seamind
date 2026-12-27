@@ -44,6 +44,8 @@ import type {
 import { CellOutputList, CodeLabCellRow } from './CodeLabCellRow';
 import { CodeLabDataPanel } from './CodeLabDataPanel';
 import { CodeLabKnowledgePanel } from './CodeLabKnowledgePanel';
+import { DataPanel, DataTools } from './data-lab/DataTools';
+import { CellDependencies } from './data-lab/CellDependencies';
 import { CodeLabLearningPlayer } from './CodeLabLearningPlayer';
 import { CodeLabDropdown, CodeLabMenuItem } from './codelab-ui/CodeLabDropdown';
 import { OFFLINE_ER_CONNECTION_ID } from './db-er-model';
@@ -166,6 +168,7 @@ import type {
 export type CodeLabCanvasViewMode = 'notebook' | 'script';
 
 export interface TerminalCodeLabViewHandle {
+  openDataExplorer: () => void;
   focus: () => void;
   insertAndRunCell: (
     language: TerminalCodeLabLanguage,
@@ -588,6 +591,12 @@ export const TerminalCodeLabView = forwardRef<
   );
   const profilingRef = useRef(false);
   const activeCellRunsRef = useRef(0);
+  const [labTool, setLabTool] = useState<'data' | 'dependencies' | null>(null);
+  const [dependencyPanel, setDependencyPanel] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const dependenciesOpen =
+    labTool === 'dependencies' && canvasViewMode === 'notebook';
   const [localKernelId, setLocalKernelId] = useState<string | null>(null);
   const [localKernelStarting, setLocalKernelStarting] = useState(false);
   const [localKernelStartError, setLocalKernelStartError] = useState('');
@@ -1726,6 +1735,7 @@ export const TerminalCodeLabView = forwardRef<
       sqlPageOverride?: number,
       paramsOverride?: Record<string, DataScalarValue>,
       timing?: NotebookCellTiming,
+      onResult?: (ok: boolean) => void,
     ) => {
       if (profilingRef.current && !timing) return;
       const targetIndex = cellsRef.current.findIndex((c) => c.id === cellId);
@@ -1787,6 +1797,7 @@ export const TerminalCodeLabView = forwardRef<
               timing.hotspots = res.profile.hotspots;
             }
           }
+          onResult?.(res.ok);
           setVariables(res.vars);
           setCells((prev) =>
             prev.map((item) =>
@@ -1820,6 +1831,7 @@ export const TerminalCodeLabView = forwardRef<
             timing.ok = res.ok;
             if (!res.ok) timing.error = notebookError(res.plainError);
           }
+          onResult?.(res.ok);
           setVariables(res.vars);
           setCells((prev) =>
             prev.map((item) =>
@@ -1948,6 +1960,7 @@ export const TerminalCodeLabView = forwardRef<
               activeSqlQueryIdsRef.current.delete(cellId);
             }
           }
+          let transferred = true;
           if (timing) {
             timing.phases = res.phaseMs ?? {};
             timing.ok = res.ok;
@@ -1982,6 +1995,7 @@ export const TerminalCodeLabView = forwardRef<
               const transferStart = performance.now();
               try {
                 const injected = await executePythonSnippet(injectPy);
+                transferred = injected.ok && !!res.busTablePath;
                 if (injected.ok) {
                   setVariables(injected.vars);
                   boundVarName = res.busTablePath
@@ -1993,6 +2007,7 @@ export const TerminalCodeLabView = forwardRef<
                   timing.error = `Python 结果绑定失败。${notebookError(injected.plainError)}`;
                 }
               } catch (error) {
+                transferred = false;
                 if (timing) {
                   timing.ok = false;
                   timing.error = `Python 结果绑定失败。${notebookError(error)}`;
@@ -2023,6 +2038,7 @@ export const TerminalCodeLabView = forwardRef<
               message: res.error || 'SQL 查询失败',
             });
           }
+          onResult?.(res.ok && transferred);
           setCells((prev) =>
             prev.map((item) =>
               item.id === cellId
@@ -2056,6 +2072,7 @@ export const TerminalCodeLabView = forwardRef<
             stdinInput: cell.stdinInput ? cell.stdinInput : null,
             isCpp,
           });
+          onResult?.(res.success);
           if (timing) {
             timing.ok = res.success;
             timing.engine = res.stage;
@@ -2107,6 +2124,7 @@ export const TerminalCodeLabView = forwardRef<
           );
         }
       } catch (err) {
+        onResult?.(false);
         const msg = err instanceof Error ? err.message : String(err);
         if (timing) {
           timing.ok = false;
@@ -2972,7 +2990,12 @@ export const TerminalCodeLabView = forwardRef<
   );
 
   const handleInsertSnippetCell = useCallback(
-    (lang: TerminalCodeLabLanguage, code: string) => {
+    (
+      lang: TerminalCodeLabLanguage,
+      code: string,
+      sqlConnectionId?: string,
+      sqlResultVar?: string,
+    ) => {
       const idx = cellsRef.current.findIndex(
         (c) => c.id === focusedCellIdRef.current,
       );
@@ -2982,6 +3005,8 @@ export const TerminalCodeLabView = forwardRef<
         kind: 'code',
         language: lang,
         source: code,
+        sqlConnectionId,
+        sqlResultVar,
         stdinInput: '',
         executionCount: null,
         status: 'idle',
@@ -3371,6 +3396,7 @@ export const TerminalCodeLabView = forwardRef<
   useImperativeHandle(
     ref,
     () => ({
+      openDataExplorer: () => setLabTool('data'),
       focus: () => {
         rootContainerRef.current?.focus();
       },
@@ -5255,6 +5281,44 @@ export const TerminalCodeLabView = forwardRef<
             )}
           </div>
 
+          <DataTools
+            className="codelab-tool-btn"
+            active={labTool === 'data'}
+            toggle={() =>
+              setLabTool((tool) => (tool === 'data' ? null : 'data'))
+            }
+            disabled={isAnyRunning}
+          />
+          {canvasViewMode === 'notebook' && (
+            <CellDependencies
+              panel={dependencyPanel}
+              open={dependenciesOpen}
+              setOpen={(open) => setLabTool(open ? 'dependencies' : null)}
+              className="codelab-tool-btn"
+              active={active}
+              cells={cells}
+              readCells={getCellsWithLiveSources}
+              busy={isAnyRunning || profilingRef.current}
+              identity={tab.id + ':' + activeFileId + ':' + selectedPyRuntime}
+              focus={setFocusedCellId}
+              run={async (id) => {
+                if (activeCellRunsRef.current || profilingRef.current)
+                  return false;
+                let ok = false;
+                await runCellById(
+                  id,
+                  false,
+                  undefined,
+                  undefined,
+                  undefined,
+                  (success) => {
+                    ok = success;
+                  },
+                );
+                return ok && !runAbortRef.current;
+              }}
+            />
+          )}
           <button
             type="button"
             className={`codelab-tool-btn codelab-logic-graph-btn${isLogicDockOpenForThisTab ? ' is-active' : ''}`}
@@ -5720,8 +5784,55 @@ export const TerminalCodeLabView = forwardRef<
         </div>
       )}
 
+      {dependenciesOpen && (
+        <div className="dl-panel-slot" ref={setDependencyPanel} />
+      )}
+      {labTool === 'data' && (
+        <DataPanel
+          key={executionSessionId + ':' + selectedPyRuntime}
+          visible={active}
+          close={() => setLabTool(null)}
+          provider={bridge?.provider}
+          origin={`实验本 ${activeFileId ?? tab.id} · 单元格 ${focusedCellId}`}
+          ensureKernel={ensureLocalPythonKernel}
+          kernelId={localKernelId}
+          sessionId={executionSessionId}
+          files={effectiveMountedFiles}
+          connections={effectiveDbConnections}
+          locked={!!boundContext}
+          unavailable={
+            selectedPyRuntime === 'pyodide'
+              ? '请先切换到本地 Python 环境。'
+              : undefined
+          }
+          insertPython={(code) => {
+            setCanvasViewMode('notebook');
+            handleInsertSnippetCell('python', code);
+          }}
+          insertSql={(code, id, resultName) => {
+            setCanvasViewMode('notebook');
+            handleInsertSnippetCell('sql', code, id, resultName);
+          }}
+          saveNote={
+            bridge?.onSaveMarkdownNote &&
+            ((title, source) =>
+              bridge.onSaveMarkdownNote!({
+                title,
+                source,
+                category: '数据分析',
+              }))
+          }
+        />
+      )}
       {/* Main Notebook / Script Stage + Dedicated Right Pinned Output Panel */}
-      <div className="codelab-main-area">
+      <div
+        className="codelab-main-area"
+        style={
+          labTool === 'data' || dependenciesOpen
+            ? { display: 'none' }
+            : undefined
+        }
+      >
         <div className="codelab-cells-scroll" ref={cellsScrollRef}>
           <div
             className={`codelab-paper-column${fullWidth || isSplitView ? ' is-full-width' : ''}`}
@@ -6398,33 +6509,40 @@ export const TerminalCodeLabView = forwardRef<
                   })}
                 </div>
 
-                {/* Quiet bottom append affordance */}
+                {/* Editorial unified bottom append dock */}
                 <div className="codelab-append-strip">
-                  <button
-                    type="button"
-                    className="codelab-append-btn is-primary"
-                    onClick={() => handleAddAnalysisBlock('empty')}
-                    title="新建一个可嵌套 SQL / Python / R / 结论的复合分析区块"
+                  <div
+                    className="codelab-append-dock"
+                    role="group"
+                    aria-label="新增笔记本单元格"
                   >
-                    <LabCellsIcon size={11} />
-                    <span>新建复合分析区块</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="codelab-append-btn"
-                    onClick={() => insertCell('below', 'code')}
-                  >
-                    <LabPlusIcon size={11} />
-                    <span>新增代码格</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="codelab-append-btn"
-                    onClick={() => insertCell('below', 'markdown')}
-                  >
-                    <LabNoteIcon size={11} />
-                    <span>新增笔记格</span>
-                  </button>
+                    <button
+                      type="button"
+                      className="codelab-append-btn is-primary"
+                      onClick={() => handleAddAnalysisBlock('empty')}
+                      title="新建一个可嵌套 SQL / Python / R / 结论的复合分析区块"
+                    >
+                      <LabCellsIcon size={12.5} />
+                      <span>新建复合分析区块</span>
+                    </button>
+                    <span className="codelab-append-sep" aria-hidden="true" />
+                    <button
+                      type="button"
+                      className="codelab-append-btn"
+                      onClick={() => insertCell('below', 'code')}
+                    >
+                      <LabPlusIcon size={12.5} />
+                      <span>新增代码格</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="codelab-append-btn"
+                      onClick={() => insertCell('below', 'markdown')}
+                    >
+                      <LabNoteIcon size={12.5} />
+                      <span>新增笔记格</span>
+                    </button>
+                  </div>
                 </div>
               </>
             )}

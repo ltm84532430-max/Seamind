@@ -1,0 +1,301 @@
+.ml-dialog .ml-executable {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
+  user-select: text;
+}
+.ml-body {
+  --lab-left: clamp(234px, 21%, 288px);
+  --lab-right: clamp(202px, 18%, 258px);
+}
+.ml-config,
+.ml-scroll {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ml-scroll {
+  overflow: auto;
+  gap: 7px;
+  padding: 9px 10px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}
+.ml-scroll > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+.ml-scroll small,
+.ml-scroll summary,
+.ml-ranks button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ml-config,
+.ml-side {
+  background: var(--bg);
+}
+.ml-config {
+  border-inline-end: 1px solid var(--line);
+}
+.ml-side {
+  border-inline-start: 1px solid var(--line);
+}
+.ml-config .ml-scroll {
+  flex: 1;
+}
+.ml-launch {
+  padding: 7px 10px;
+  border-top: 1px solid var(--line);
+}
+.ml-launch button {
+  width: 100%;
+}
+.ml-launch small {
+  margin-bottom: 5px;
+  white-space: normal;
+}
+.ml-dialog label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ml-dialog input[type='number'],
+.ml-dialog select {
+  width: 0;
+  flex: 1;
+}
+.ml-dialog input[type='range'] {
+  flex: 1;
+}
+.ml-dialog input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--accent);
+  width: 13px;
+  height: 13px;
+  min-height: 0;
+  flex-shrink: 0;
+  padding: 0;
+}
+.ml-fields {
+  overflow: auto;
+  max-height: 160px;
+  border-block: 1px solid var(--line);
+  padding: 2px 0;
+}
+.ml-fields label {
+  cursor: pointer;
+  padding: 3px;
+}
+.ml-fields label:hover {
+  background: var(--dl-soft);
+}
+.ml-fields span,
+.ml-weight span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.ml-fields small {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  max-width: 44%;
+}
+.ml-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.ml-pair label {
+  min-width: 0;
+  gap: 4px;
+}
+.ml-pair input[type='number'] {
+  padding-inline: 4px;
+}
+.ml-tasks,
+.ml-nav {
+  display: grid;
+  grid-auto-columns: auto;
+  grid-auto-flow: column;
+}
+.ml-dialog .ml-tasks button,
+.ml-dialog .ml-nav button {
+  padding-inline: 3px;
+}
+.ml-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ml-dialog .ml-options button {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 7px;
+  min-height: 25px;
+  font-weight: 500;
+}
+.ml-dialog .ml-options button[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.ml-dialog .ml-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 5px;
+  row-gap: 2px;
+  text-align: left;
+  align-items: center;
+  padding: 6px 8px;
+  background: transparent;
+  border: 0;
+  border-inline-start: 2px solid transparent;
+  border-radius: 0 3px 3px 0;
+}
+.ml-history b,
+.ml-dialog .ml-history small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ml-history .ml-models {
+  grid-column: 1/-1;
+}
+.ml-history small:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ml-state {
+  color: var(--muted);
+  font-size: 11px;
+}
+.ml-state[data-state='running'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.ml-state[data-state='failed'] {
+  color: var(--mark);
+}
+.ml-state[data-state='running']::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  margin-inline-end: 5px;
+  vertical-align: middle;
+}
+.ml-ranks button {
+  text-align: left;
+  display: grid;
+  gap: 3px;
+  padding: 7px 9px;
+}
+.ml-ranks {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+}
+.ml-dialog details {
+  border-top: 1px solid var(--line);
+  padding: 6px 0;
+}
+.ml-dialog summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--muted);
+}
+.ml-dialog summary:hover {
+  color: var(--accent);
+}
+.ml-dialog summary::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  display: inline-block;
+  margin: 0 9px 2px 3px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: rotate(-45deg);
+}
+.ml-dialog details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.ml-dialog p {
+  margin: 5px 0;
+}
+.ml-dialog pre,
+.ml-reply {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ml-dialog pre {
+  max-height: 270px;
+  overflow: auto;
+}
+.ml-dialog textarea {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  resize: vertical;
+  color: inherit;
+  background: var(--panel);
+  font: inherit;
+  padding: 8px;
+}
+.ml-empty {
+  margin: auto;
+  max-width: 390px;
+  padding: 18px;
+}
+.ml-test {
+  background: var(--dl-soft);
+  color: var(--accent);
+  padding: 10px 12px;
+  border-inline-start: 3px solid;
+}
+.ml-plots {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(265px, 100%), 1fr));
+}
+.ml-plots:empty {
+  display: none;
+}
+.ml-plot {
+  margin: 0;
+  border: 1px solid var(--line);
+  padding: 10px;
+}
+.ml-plot svg {
+  width: 100%;
+  display: block;
+  max-height: 280px;
+  margin: 7px 0;
+}
+.ml-weight {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44% 80px;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 0;
+}
+.ml-weight meter {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.ml-table {
+  max-height: 290px;
+  overflow: auto;
+}
+.ml-table th,
+.ml-table td {
+  max-width: 220px;
+  white-space: nowrap;
+}
+.ml-scroll code {
+  padding: 3px 6px;
+  background: var(--dl-soft);
+}

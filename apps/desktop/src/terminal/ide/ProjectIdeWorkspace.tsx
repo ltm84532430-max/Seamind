@@ -48,6 +48,17 @@ import {
 } from './ide-model';
 import { IdeCodeEditor, type IdeJumpRequest } from './IdeCodeEditor';
 import { IdeExplorerTree, type IdeExplorerFilter } from './IdeExplorerTree';
+import { IdeMarkdownPreview } from './IdeMarkdownPreview';
+import {
+  isIdeMarkdownFile,
+  toggleIdeMarkdownViewMode,
+  type IdeMarkdownViewMode,
+} from './ide-markdown-model';
+import { IdeNotebookEditor } from './IdeNotebookEditor';
+import {
+  createStarterIdeNotebookJson,
+  isIpynbPath,
+} from './ide-notebook-model';
 import {
   IdeArchitectureNavIcon,
   IdeBackChevronGlyph,
@@ -97,6 +108,7 @@ import {
   makeIdeLogicOwnerId,
 } from './ide-logic-graph-bridge';
 import { IdeInteractivePanel } from './IdeInteractivePanel';
+import { DataPanel, DataTools } from '../data-lab/DataTools';
 import { IdeGpuSidebar, type HostHistorySample } from './IdeGpuSidebar';
 import { IdeGitHubView } from './IdeGitHubView';
 import {
@@ -167,6 +179,7 @@ function defaultPublishPreviewRenderer(markdown: string): {
 }
 
 export interface ProjectIdeWorkspaceProps {
+  saveNote?: import('../data-lab/DataTools').ExplorerProps['saveNote'];
   active: boolean;
   theme: Theme;
   initialRoot?: string;
@@ -179,6 +192,7 @@ export interface ProjectIdeWorkspaceProps {
 }
 
 export function ProjectIdeWorkspace({
+  saveNote,
   active,
   theme,
   initialRoot,
@@ -255,6 +269,22 @@ export function ProjectIdeWorkspace({
     'primary',
   );
   const [showMinimap, setShowMinimap] = useState(true);
+  const [rawJsonNotebookPaths, setRawJsonNotebookPaths] = useState<
+    Record<string, boolean>
+  >({});
+  const [mdViewModes, setMdViewModes] = useState<
+    Record<string, IdeMarkdownViewMode>
+  >({});
+  const [mdSplitRatio, setMdSplitRatio] = useState(0.5);
+  const mdSplitDragRef = useRef<{
+    startX: number;
+    startRatio: number;
+    width: number;
+  } | null>(null);
+  const [mdFocusNonce, setMdFocusNonce] = useState<{
+    path: string;
+    nonce: number;
+  } | null>(null);
   const [jumpRequest, setJumpRequest] = useState<{
     path: string;
     req: IdeJumpRequest;
@@ -291,6 +321,8 @@ export function ProjectIdeWorkspace({
     | 'testing'
     | 'architecture'
   >('editor');
+  const [dataTab, setDataTab] = useState<'active' | 'background' | null>(null);
+  const dataActive = centerMode === 'editor' && dataTab === 'active';
   const [latestTestRecord, setLatestTestRecord] =
     useState<IdeTestingRecord | null>(() => loadIdeTestRecords()[0] ?? null);
   const [timedRunBusy, setTimedRunBusy] = useState(false);
@@ -808,6 +840,7 @@ export function ProjectIdeWorkspace({
     setBuffers({});
     setCursorMap({});
     setOpenOrder([]);
+    setDataTab(null);
     setPrimaryPath(null);
     setSecondaryPath(null);
     setSplitEditorOpen(false);
@@ -915,6 +948,7 @@ export function ProjectIdeWorkspace({
     ) => {
       if (!projectRoot || !isTauri()) return;
       const pane = options?.targetPane ?? focusedPane;
+      setDataTab((tab) => tab && 'background');
       setCenterMode('editor');
 
       if (!buffers[relativePath]) {
@@ -1066,6 +1100,12 @@ export function ProjectIdeWorkspace({
         delete next[relativePath];
         return next;
       });
+      setMdViewModes((prev) => {
+        if (!(relativePath in prev)) return prev;
+        const next = { ...prev };
+        delete next[relativePath];
+        return next;
+      });
     },
     [primaryPath, secondaryPath],
   );
@@ -1087,6 +1127,12 @@ export function ProjectIdeWorkspace({
         rel,
         creatingItem.isDir,
       );
+      if (!creatingItem.isDir && isIpynbPath(created)) {
+        const starterJson = createStarterIdeNotebookJson(created);
+        await ideApi
+          .writeFile(projectRoot, created, starterJson)
+          .catch(() => undefined);
+      }
       setCreatingItem(null);
       await refreshDirectory(projectRoot, creatingItem.parentDir);
       void refreshProjectIndex(projectRoot);
@@ -1141,6 +1187,13 @@ export function ProjectIdeWorkspace({
         setOpenOrder((prev) =>
           prev.map((p) => (p === renamingPath ? moved : p)),
         );
+        setMdViewModes((prev) => {
+          if (!(renamingPath in prev)) return prev;
+          const next = { ...prev };
+          next[moved] = next[renamingPath];
+          delete next[renamingPath];
+          return next;
+        });
         if (primaryPath === renamingPath) setPrimaryPath(moved);
         if (secondaryPath === renamingPath) setSecondaryPath(moved);
       }
@@ -1756,6 +1809,114 @@ export function ProjectIdeWorkspace({
     return map;
   }, [gitStatus]);
 
+  const setMarkdownModeForPath = useCallback(
+    (relativePath: string, nextMode: IdeMarkdownViewMode) => {
+      setMdViewModes((prev) => {
+        const cur = prev[relativePath] ?? 'source';
+        if (cur === nextMode) return prev;
+        if (cur === 'preview' && nextMode !== 'preview') {
+          setMdFocusNonce({ path: relativePath, nonce: Date.now() });
+        }
+        return { ...prev, [relativePath]: nextMode };
+      });
+    },
+    [],
+  );
+
+  const handleMdSplitResizerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const container = e.currentTarget.parentElement;
+      const width = Math.max(
+        320,
+        container?.getBoundingClientRect().width ?? 800,
+      );
+      e.currentTarget.setPointerCapture(e.pointerId);
+      mdSplitDragRef.current = {
+        startX: e.clientX,
+        startRatio: mdSplitRatio,
+        width,
+      };
+    },
+    [mdSplitRatio],
+  );
+
+  const handleMdSplitResizerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = mdSplitDragRef.current;
+      if (!drag) return;
+      const delta = (e.clientX - drag.startX) / drag.width;
+      const next = Math.max(0.26, Math.min(0.74, drag.startRatio + delta));
+      setMdSplitRatio(next);
+    },
+    [],
+  );
+
+  const handleMdSplitResizerUp = useCallback(() => {
+    mdSplitDragRef.current = null;
+  }, []);
+
+  // Capture-phase Alt+D shortcut for Markdown rendered view toggle (runs before
+  // CodeMirror keymaps so Alt+D never deletes words or inserts special chars)
+  // plus Ctrl/Cmd+S saving while focused inside rendered Markdown preview.
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      if (centerMode !== 'editor' || dataActive || paletteMode) return;
+      if (
+        !activeBuffer ||
+        !isIdeMarkdownFile(activeBuffer.language, activeBuffer.relativePath)
+      ) {
+        return;
+      }
+      const isAltD =
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        (e.code === 'KeyD' || e.key.toLowerCase() === 'd');
+      if (isAltD) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return;
+        const targetPath = activeBuffer.relativePath;
+        setMdViewModes((prev) => {
+          const cur = prev[targetPath] ?? 'source';
+          const next = toggleIdeMarkdownViewMode(cur);
+          if (cur === 'preview' && next !== 'preview') {
+            setMdFocusNonce({ path: targetPath, nonce: Date.now() });
+          }
+          return { ...prev, [targetPath]: next };
+        });
+        return;
+      }
+
+      const mod = e.ctrlKey || e.metaKey;
+      const curMode = mdViewModes[activeBuffer.relativePath] ?? 'source';
+      if (
+        mod &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 's' &&
+        curMode === 'preview'
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        void handleSaveFile(activeBuffer.relativePath, activeBuffer.content);
+      }
+    };
+    window.addEventListener('keydown', onKeyDownCapture, true);
+    return () => window.removeEventListener('keydown', onKeyDownCapture, true);
+  }, [
+    active,
+    activeBuffer,
+    centerMode,
+    dataActive,
+    handleSaveFile,
+    mdViewModes,
+    paletteMode,
+  ]);
+
   // Global IDE keyboard shortcuts (Ctrl+P, Ctrl+Shift+O, Ctrl+Shift+F, Ctrl+`)
   useEffect(() => {
     if (!active) return;
@@ -2288,7 +2449,7 @@ export function ProjectIdeWorkspace({
               trigger: 'auto' as const,
               commitHash: result.commitHash ?? null,
               changedFiles: result.changedFiles,
-              ok: true,
+              ok: result.pushed,
               message: result.message,
             };
             savePublishStore({
@@ -2298,27 +2459,35 @@ export function ProjectIdeWorkspace({
                 return {
                   ...p,
                   updatedAt: now,
-                  items: p.items.map((item) =>
-                    result.syncedHashes[item.id]
-                      ? {
-                          ...item,
-                          lastSyncedHash: result.syncedHashes[item.id],
-                        }
-                      : item,
-                  ),
-                  lastSyncedAt: now,
-                  lastCommitHash: result.commitHash ?? p.lastCommitHash,
+                  items: result.pushed
+                    ? p.items.map((item) =>
+                        result.syncedHashes[item.id]
+                          ? {
+                              ...item,
+                              lastSyncedHash: result.syncedHashes[item.id],
+                            }
+                          : item,
+                      )
+                    : p.items,
+                  lastSyncedAt: result.pushed ? now : p.lastSyncedAt,
+                  lastCommitHash: result.pushed
+                    ? (result.commitHash ?? p.lastCommitHash)
+                    : p.lastCommitHash,
                   syncHistory: [historyEntry, ...p.syncHistory].slice(0, 15),
                 };
               }),
             });
-            autoSyncDirtySinceRef.current.delete(proj.id);
-            autoSyncLastSigRef.current.delete(proj.id);
-            autoSyncSecretNotifiedRef.current.delete(proj.id);
-            if (proj.autoSync.notifyOnAutoSync && result.pushed) {
-              flashNotice(
-                `已自动发布「${proj.name}」${result.changedFiles} 项变更至 ${proj.siteConfig.owner}/${proj.siteConfig.repo}`,
-              );
+            if (result.pushed) {
+              autoSyncDirtySinceRef.current.delete(proj.id);
+              autoSyncLastSigRef.current.delete(proj.id);
+              autoSyncSecretNotifiedRef.current.delete(proj.id);
+              if (proj.autoSync.notifyOnAutoSync) {
+                flashNotice(
+                  `已自动发布「${proj.name}」${result.changedFiles} 项变更至 ${proj.siteConfig.owner}/${proj.siteConfig.repo}`,
+                );
+              }
+            } else if (proj.autoSync.notifyOnAutoSync) {
+              flashNotice(`自动发布「${proj.name}」未完成：${result.message}`);
             }
           } catch (err) {
             const freshStore = loadPublishStore();
@@ -2814,64 +2983,197 @@ export function ProjectIdeWorkspace({
       );
     }
 
+    if (
+      isIpynbPath(buf.relativePath) &&
+      !rawJsonNotebookPaths[buf.relativePath]
+    ) {
+      const isBufDirty = buf.content !== buf.savedContent;
+      return (
+        <div
+          className={`ide-pane-wrap${focusedPane === pane ? ' is-focused' : ''}`}
+          onMouseDown={() => setFocusedPane(pane)}
+        >
+          <IdeNotebookEditor
+            provider={provider}
+            saveNote={saveNote}
+            fileKey={`${projectRoot}::${buf.relativePath}`}
+            projectRoot={projectRoot}
+            relativePath={buf.relativePath}
+            name={buf.name}
+            value={buf.content}
+            theme={theme}
+            isDirty={isBufDirty}
+            onFocus={() => setFocusedPane(pane)}
+            onChange={(nextJson) => {
+              setBuffers((prev) => {
+                const cur = prev[buf.relativePath];
+                if (!cur) return prev;
+                return {
+                  ...prev,
+                  [buf.relativePath]: { ...cur, content: nextJson },
+                };
+              });
+            }}
+            onSave={(latestJson) =>
+              void handleSaveFile(buf.relativePath, latestJson)
+            }
+            onSwitchToRawJson={() =>
+              setRawJsonNotebookPaths((prev) => ({
+                ...prev,
+                [buf.relativePath]: true,
+              }))
+            }
+            onFlashNotice={flashNotice}
+          />
+        </div>
+      );
+    }
+
+    const isMarkdownBuf = isIdeMarkdownFile(buf.language, buf.relativePath);
+    const mdMode: IdeMarkdownViewMode = isMarkdownBuf
+      ? (mdViewModes[buf.relativePath] ?? 'source')
+      : 'source';
+    const editorElement = (
+      <IdeCodeEditor
+        fileKey={`${projectRoot}::${buf.relativePath}`}
+        projectRoot={projectRoot}
+        relativePath={buf.relativePath}
+        value={buf.content}
+        language={isIpynbPath(buf.relativePath) ? 'json' : buf.language}
+        theme={theme}
+        diagnostics={buf.diagnostics}
+        workspaceSymbols={workspaceSymbols}
+        lspEnabled={Boolean(
+          lspDetection?.servers.some(
+            (s) =>
+              s.available &&
+              (s.language === buf.language ||
+                (s.language === 'cpp' &&
+                  (buf.language === 'c' || buf.language === 'cuda')) ||
+                (s.language === 'typescript' && buf.language === 'javascript')),
+          ),
+        )}
+        showMinimap={showMinimap && mdMode !== 'preview'}
+        jumpRequest={
+          jumpRequest?.path === buf.relativePath ? jumpRequest.req : null
+        }
+        focusNonce={
+          mdFocusNonce?.path === buf.relativePath ? mdFocusNonce.nonce : 0
+        }
+        onFocus={() => setFocusedPane(pane)}
+        onChange={(nextVal) => {
+          setBuffers((prev) => {
+            const cur = prev[buf.relativePath];
+            if (!cur) return prev;
+            return {
+              ...prev,
+              [buf.relativePath]: { ...cur, content: nextVal },
+            };
+          });
+          scheduleSymbolRefresh(buf.relativePath, nextVal);
+          scheduleLspSyncAndLint(buf.relativePath, buf.language, nextVal);
+        }}
+        onSave={(latestVal) => void handleSaveFile(buf.relativePath, latestVal)}
+        onFormat={() => void handleFormatActiveFile()}
+        onGotoDefinition={handleGotoDefinition}
+        onRunInteractiveCode={(title, code) =>
+          void handleRunInteractiveCode(title, code)
+        }
+        onCursorChange={(line, col) => {
+          setCursorMap((prev) => {
+            const cur = prev[buf.relativePath];
+            if (cur && cur.line === line && cur.col === col) return prev;
+            return { ...prev, [buf.relativePath]: { line, col } };
+          });
+        }}
+      />
+    );
+
+    if (isMarkdownBuf) {
+      return (
+        <div
+          className={`ide-pane-wrap${focusedPane === pane ? ' is-focused' : ''}`}
+          onMouseDown={() => setFocusedPane(pane)}
+        >
+          <div className={`ide-md-stage is-mode-${mdMode}`}>
+            <div
+              className={`ide-md-editor-slot${mdMode === 'preview' ? ' is-hidden' : ''}`}
+              style={
+                mdMode === 'split'
+                  ? { flex: `0 0 ${(mdSplitRatio * 100).toFixed(2)}%` }
+                  : undefined
+              }
+            >
+              {editorElement}
+            </div>
+            {mdMode === 'split' && (
+              <div
+                className="ide-md-split-resizer"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="调整 Markdown 源码与渲染预览比例"
+                onPointerDown={handleMdSplitResizerDown}
+                onPointerMove={handleMdSplitResizerMove}
+                onPointerUp={handleMdSplitResizerUp}
+                onPointerCancel={handleMdSplitResizerUp}
+                onDoubleClick={() => setMdSplitRatio(0.5)}
+              />
+            )}
+            {(mdMode === 'preview' || mdMode === 'split') && (
+              <div className="ide-md-preview-slot">
+                <IdeMarkdownPreview
+                  relativePath={buf.relativePath}
+                  name={buf.name}
+                  content={buf.content}
+                  theme={theme}
+                  mode={mdMode}
+                  renderDocumentPreview={
+                    renderDocumentPreview ?? defaultPublishPreviewRenderer
+                  }
+                  onChangeMode={(next) =>
+                    setMarkdownModeForPath(buf.relativePath, next)
+                  }
+                  onOpenRelativeFile={(targetRel) => {
+                    void openFile(targetRel);
+                  }}
+                  onJumpToSourceLine={(line) => {
+                    setJumpRequest({
+                      path: buf.relativePath,
+                      req: { line, column: 1, nonce: Date.now() },
+                    });
+                  }}
+                  onFocus={() => setFocusedPane(pane)}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         className={`ide-pane-wrap${focusedPane === pane ? ' is-focused' : ''}`}
         onMouseDown={() => setFocusedPane(pane)}
       >
-        <IdeCodeEditor
-          fileKey={`${projectRoot}::${buf.relativePath}`}
-          projectRoot={projectRoot}
-          relativePath={buf.relativePath}
-          value={buf.content}
-          language={buf.language}
-          theme={theme}
-          diagnostics={buf.diagnostics}
-          workspaceSymbols={workspaceSymbols}
-          lspEnabled={Boolean(
-            lspDetection?.servers.some(
-              (s) =>
-                s.available &&
-                (s.language === buf.language ||
-                  (s.language === 'cpp' &&
-                    (buf.language === 'c' || buf.language === 'cuda')) ||
-                  (s.language === 'typescript' &&
-                    buf.language === 'javascript')),
-            ),
-          )}
-          showMinimap={showMinimap}
-          jumpRequest={
-            jumpRequest?.path === buf.relativePath ? jumpRequest.req : null
-          }
-          onFocus={() => setFocusedPane(pane)}
-          onChange={(nextVal) => {
-            setBuffers((prev) => {
-              const cur = prev[buf.relativePath];
-              if (!cur) return prev;
-              return {
-                ...prev,
-                [buf.relativePath]: { ...cur, content: nextVal },
-              };
-            });
-            scheduleSymbolRefresh(buf.relativePath, nextVal);
-            scheduleLspSyncAndLint(buf.relativePath, buf.language, nextVal);
-          }}
-          onSave={(latestVal) =>
-            void handleSaveFile(buf.relativePath, latestVal)
-          }
-          onFormat={() => void handleFormatActiveFile()}
-          onGotoDefinition={handleGotoDefinition}
-          onRunInteractiveCode={(title, code) =>
-            void handleRunInteractiveCode(title, code)
-          }
-          onCursorChange={(line, col) => {
-            setCursorMap((prev) => {
-              const cur = prev[buf.relativePath];
-              if (cur && cur.line === line && cur.col === col) return prev;
-              return { ...prev, [buf.relativePath]: { line, col } };
-            });
-          }}
-        />
+        {isIpynbPath(buf.relativePath) && (
+          <div className="ide-nb-raw-banner">
+            <span>原始 Jupyter `.ipynb` JSON 源码视图</span>
+            <button
+              type="button"
+              className="ide-nb-btn is-primary"
+              onClick={() =>
+                setRawJsonNotebookPaths((prev) => ({
+                  ...prev,
+                  [buf.relativePath]: false,
+                }))
+              }
+            >
+              返回分区笔记本视图
+            </button>
+          </div>
+        )}
+        {editorElement}
       </div>
     );
   };
@@ -3020,10 +3322,11 @@ export function ProjectIdeWorkspace({
                             type="button"
                             role="menuitem"
                             className="ide-menu-item"
-                            disabled={!activePath}
+                            disabled={!dataActive && !activePath}
                             onClick={() => {
                               setTopbarMenuOpen(null);
-                              if (activePath) handleCloseTab(activePath);
+                              if (dataActive) setDataTab(null);
+                              else if (activePath) handleCloseTab(activePath);
                             }}
                           >
                             <span>关闭当前标签</span>
@@ -3086,6 +3389,69 @@ export function ProjectIdeWorkspace({
                           >
                             <span>
                               {showMinimap ? '隐藏缩略图' : '显示缩略图'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            disabled={
+                              !activeBuffer ||
+                              !isIdeMarkdownFile(
+                                activeBuffer.language,
+                                activeBuffer.relativePath,
+                              )
+                            }
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              if (!activeBuffer) return;
+                              const cur =
+                                mdViewModes[activeBuffer.relativePath] ??
+                                'source';
+                              setMarkdownModeForPath(
+                                activeBuffer.relativePath,
+                                toggleIdeMarkdownViewMode(cur),
+                              );
+                            }}
+                          >
+                            <span>
+                              {activeBuffer &&
+                              (mdViewModes[activeBuffer.relativePath] ??
+                                'source') === 'preview'
+                                ? '返回 Markdown 源码视图'
+                                : 'Markdown 渲染视图'}
+                            </span>
+                            <kbd>Alt+D</kbd>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            disabled={
+                              !activeBuffer ||
+                              !isIdeMarkdownFile(
+                                activeBuffer.language,
+                                activeBuffer.relativePath,
+                              )
+                            }
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              if (!activeBuffer) return;
+                              const cur =
+                                mdViewModes[activeBuffer.relativePath] ??
+                                'source';
+                              setMarkdownModeForPath(
+                                activeBuffer.relativePath,
+                                cur === 'split' ? 'source' : 'split',
+                              );
+                            }}
+                          >
+                            <span>
+                              {activeBuffer &&
+                              (mdViewModes[activeBuffer.relativePath] ??
+                                'source') === 'split'
+                                ? '关闭 Markdown 分屏预览'
+                                : 'Markdown 分屏实时预览'}
                             </span>
                           </button>
                           <button
@@ -3659,6 +4025,18 @@ export function ProjectIdeWorkspace({
                 </span>
               )}
             </button>
+            <DataTools
+              className="ide-activity-btn"
+              disabled={
+                !dataTab &&
+                (kernelState === 'running' || kernelState === 'starting')
+              }
+              active={dataActive}
+              toggle={() => {
+                setCenterMode('editor');
+                setDataTab(dataActive ? 'background' : 'active');
+              }}
+            />
             <button
               type="button"
               className={`ide-activity-btn${interactiveOpen && centerMode === 'editor' ? ' is-active' : ''}`}
@@ -3968,6 +4346,11 @@ export function ProjectIdeWorkspace({
                                 />
                                 {(
                                   [
+                                    [
+                                      'notebook.ipynb',
+                                      'Jupyter 笔记本',
+                                      'IPYNB',
+                                    ],
                                     ['untitled.py', 'Python 脚本', 'PY'],
                                     ['main.c', 'C 语言源码', 'C'],
                                     ['main.cpp', 'C++ 源码', 'C++'],
@@ -4780,18 +5163,47 @@ export function ProjectIdeWorkspace({
 
         {/* Center Editor + Tabs + Breadcrumbs + Optional Diff + Bottom Terminal */}
         <div className="ide-center">
-          {centerMode === 'editor' && openOrder.length > 0 && (
+          {centerMode === 'editor' && (openOrder.length > 0 || dataTab) && (
             <div className="ide-editor-tabbar">
               <div
                 className="ide-tabs-strip"
                 role="tablist"
-                aria-label="已打开工程文件"
+                aria-label="已打开的文件与工具"
               >
+                {dataTab && (
+                  <div
+                    role="tab"
+                    tabIndex={0}
+                    aria-selected={dataActive}
+                    className={`ide-tab${dataActive ? ' is-active' : ''}`}
+                    onClick={() => setDataTab('active')}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setDataTab('active');
+                      }
+                    }}
+                  >
+                    <span className="ide-tab-name">数据探索</span>
+                    <button
+                      type="button"
+                      className="ide-tab-close"
+                      aria-label="关闭数据探索标签"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDataTab(null);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
                 {openOrder.map((path) => {
                   const buf = buffers[path];
                   if (!buf) return null;
                   const dirty = buf.content !== buf.savedContent;
-                  const isActive = path === activePath;
+                  const isActive = !dataActive && path === activePath;
                   return (
                     <div
                       key={path}
@@ -4821,7 +5233,10 @@ export function ProjectIdeWorkspace({
                   );
                 })}
               </div>
-              <div className="ide-tabbar-actions">
+              <div
+                className="ide-tabbar-actions"
+                style={dataActive ? { display: 'none' } : undefined}
+              >
                 {activeBuffer &&
                   isTestableIdeLanguage(activeBuffer.language) && (
                     <>
@@ -4887,6 +5302,62 @@ export function ProjectIdeWorkspace({
                       格式化
                     </button>
                   )}
+                {activeBuffer &&
+                  isIdeMarkdownFile(
+                    activeBuffer.language,
+                    activeBuffer.relativePath,
+                  ) &&
+                  (() => {
+                    const activeMdMode =
+                      mdViewModes[activeBuffer.relativePath] ?? 'source';
+                    return (
+                      <div
+                        className="ide-md-mode-seg"
+                        role="group"
+                        aria-label="Markdown 视图切换"
+                      >
+                        <button
+                          type="button"
+                          className={`ide-md-mode-btn${activeMdMode === 'source' ? ' is-active' : ''}`}
+                          title="Markdown 源码编辑视图"
+                          onClick={() =>
+                            setMarkdownModeForPath(
+                              activeBuffer.relativePath,
+                              'source',
+                            )
+                          }
+                        >
+                          源码
+                        </button>
+                        <button
+                          type="button"
+                          className={`ide-md-mode-btn${activeMdMode === 'split' ? ' is-active' : ''}`}
+                          title="源码与渲染分屏实时预览"
+                          onClick={() =>
+                            setMarkdownModeForPath(
+                              activeBuffer.relativePath,
+                              'split',
+                            )
+                          }
+                        >
+                          分屏
+                        </button>
+                        <button
+                          type="button"
+                          className={`ide-md-mode-btn${activeMdMode === 'preview' ? ' is-active' : ''}`}
+                          title="Markdown 渲染预览视图 (Alt+D)"
+                          onClick={() =>
+                            setMarkdownModeForPath(
+                              activeBuffer.relativePath,
+                              'preview',
+                            )
+                          }
+                        >
+                          渲染
+                        </button>
+                      </div>
+                    );
+                  })()}
                 <button
                   type="button"
                   className={`ide-tab-action${ideLogicDockActive ? ' is-active' : ''}`}
@@ -4895,20 +5366,30 @@ export function ProjectIdeWorkspace({
                 >
                   逻辑图
                 </button>
-                <button
-                  type="button"
-                  className={`ide-tab-action${showMinimap ? ' is-active' : ''}`}
-                  title="显示或隐藏右侧代码缩略图 Minimap"
-                  onClick={() => setShowMinimap((v) => !v)}
-                >
-                  缩略图
-                </button>
+                {!(
+                  activeBuffer &&
+                  isIdeMarkdownFile(
+                    activeBuffer.language,
+                    activeBuffer.relativePath,
+                  ) &&
+                  (mdViewModes[activeBuffer.relativePath] ?? 'source') ===
+                    'preview'
+                ) && (
+                  <button
+                    type="button"
+                    className={`ide-tab-action${showMinimap ? ' is-active' : ''}`}
+                    title="显示或隐藏右侧代码缩略图 Minimap"
+                    onClick={() => setShowMinimap((v) => !v)}
+                  >
+                    缩略图
+                  </button>
+                )}
               </div>
             </div>
           )}
 
           {/* VS Code Breadcrumbs Bar (hidden while full-stage Git Graph/Diff/Conflict is focused) */}
-          {centerMode === 'editor' && activeBuffer && (
+          {centerMode === 'editor' && !dataActive && activeBuffer && (
             <div className="ide-breadcrumbs" aria-label="文件路径与符号面包屑">
               <div className="ide-breadcrumbs-trail">
                 {activeBuffer.relativePath.split('/').map((seg, idx, arr) => (
@@ -4956,8 +5437,50 @@ export function ProjectIdeWorkspace({
             </div>
           )}
 
+          {dataTab && (
+            <div
+              className="ide-editor-stage"
+              style={dataActive ? undefined : { display: 'none' }}
+            >
+              <DataPanel
+                key={selectedPythonPath}
+                visible={active && dataActive}
+                afterInsert={() => setDataTab('background')}
+                close={() => setDataTab(null)}
+                origin={activeBuffer?.relativePath}
+                provider={provider}
+                saveNote={saveNote}
+                kernelId={kernelIdRef.current}
+                ensureKernel={ensurePythonKernel}
+                insertPython={
+                  activeBuffer?.language === 'python' && !activeBuffer.isBinary
+                    ? (code) => {
+                        const path = activeBuffer.relativePath;
+                        setBuffers((prev) => {
+                          const file = prev[path];
+                          if (!file) return prev;
+                          return {
+                            ...prev,
+                            [path]: {
+                              ...file,
+                              content:
+                                file.content +
+                                '\n\n# %% 数据分析\n' +
+                                code +
+                                '\n',
+                            },
+                          };
+                        });
+                        setCenterMode('editor');
+                      }
+                    : undefined
+                }
+              />
+            </div>
+          )}
           {/* Center Stage: Gitilla Commit Graph / Interactive Diff / Conflict Resolver / Code Editor */}
           <div
+            style={dataActive ? { display: 'none' } : undefined}
             className={`ide-editor-stage${centerMode === 'editor' && splitEditorOpen ? ' is-split' : ''}`}
           >
             {centerMode === 'github' ? (
@@ -5575,7 +6098,9 @@ export function ProjectIdeWorkspace({
               <span className="ide-status-item">Spaces: 4</span>
               <span className="ide-status-item">UTF-8</span>
               <span className="ide-status-item">
-                {ideLanguageLabel(activeBuffer.language)}
+                {isIpynbPath(activeBuffer.relativePath)
+                  ? 'Jupyter Notebook'
+                  : ideLanguageLabel(activeBuffer.language)}
               </span>
             </>
           )}
