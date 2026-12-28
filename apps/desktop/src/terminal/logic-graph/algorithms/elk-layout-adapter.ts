@@ -115,7 +115,7 @@ async function runInlineElk(graph: ElkNode): Promise<ElkNode> {
   return await elk.layout(graph);
 }
 
-async function runElkEngine(graph: ElkNode): Promise<ElkNode> {
+export async function runElkEngine(graph: ElkNode): Promise<ElkNode> {
   const worker = getElkWorker();
   if (worker) {
     try {

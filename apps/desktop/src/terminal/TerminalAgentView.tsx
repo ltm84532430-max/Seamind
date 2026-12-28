@@ -1113,9 +1113,10 @@ export const TerminalAgentView = forwardRef<
             [
               '### SEAMIND 本地 MCP 接入通道状态',
               '',
-              `- **服务状态**：${st.ready ? '已就绪 (HTTP MCP 监听中)' : '未就绪'}`,
+              `- **服务状态**：${st.ready ? '已就绪 (Streamable HTTP MCP 监听中)' : '未就绪'}`,
+              `- **协议版本**：\`${st.protocolVersion ?? '2025-11-25'}\`${st.lastClientInfo ? ` · 最近接入客户端：\`${st.lastClientInfo}\`` : ''}`,
               `- **本地端点**：\`${st.endpoint ?? '未提供'}\``,
-              `- **已注册工具数**：**${st.toolCount}** 个`,
+              `- **能力统计**：**${st.toolCount}** 个工具 · **${st.resourceCount ?? 0}** 个实时资源 · **${st.promptCount ?? 0}** 个工作流 Prompt · 累计调用 **${st.totalCalls ?? 0}** 次${st.lastToolName ? `（最近：\`${st.lastToolName}\`）` : ''}`,
               `- **可用工具**：${toolList || '暂无'}`,
             ].join('\n'),
           );

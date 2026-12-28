@@ -3492,3 +3492,162 @@
 .document-workbench.is-reading-fullscreen .kb-book-stage {
   padding: 12px 48px 18px;
 }
+
+/* Inline MCP live document writing & review bar inside MarkdownDocWorkbench */
+.workbench-mcp-review-bar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.workbench-mcp-review-meta {
+  display: flex;
+  flex: 1 1 220px;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.workbench-mcp-review-badge {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.workbench-mcp-review-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 500;
+}
+.workbench-mcp-review-stats {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.workbench-mcp-review-controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+.workbench-mcp-review-switch {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.workbench-mcp-review-switch button {
+  min-height: 26px;
+  padding: 0 9px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.workbench-mcp-review-switch button.is-active {
+  background: color-mix(in srgb, var(--ink) 8%, var(--panel));
+  color: var(--ink);
+  font-weight: 600;
+}
+.workbench-mcp-review-btn {
+  min-height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+.workbench-mcp-review-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.workbench-mcp-review-btn.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+.workbench-mcp-review-error {
+  flex: 0 0 auto;
+  padding: 6px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  color: var(--accent);
+  font-size: 12px;
+}
+.workbench-mcp-diff-pane {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: auto;
+  padding: 18px 24px 36px;
+  background: var(--ui-prose-bg, var(--panel));
+}
+.workbench-mcp-diff-sheet {
+  width: min(820px, 100%);
+  margin: 0 auto;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.workbench-mcp-diff-hunk {
+  padding: 4px 12px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 4%, var(--panel));
+  color: var(--muted);
+  font-size: 11px;
+}
+.workbench-mcp-diff-hunk:first-child {
+  border-top: 0;
+}
+.workbench-mcp-diff-line {
+  display: grid;
+  grid-template-columns: 40px 18px minmax(0, 1fr);
+  padding: 1px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ui-prose-ink, var(--ink));
+}
+.workbench-mcp-diff-line.is-add {
+  background: color-mix(in srgb, #2f855a 12%, var(--panel));
+}
+.workbench-mcp-diff-line.is-del {
+  background: color-mix(in srgb, #c53030 11%, var(--panel));
+}
+.workbench-mcp-diff-no {
+  color: var(--ui-prose-muted, var(--muted));
+  text-align: right;
+  padding-right: 8px;
+  user-select: none;
+}
+.workbench-mcp-diff-sign {
+  font-weight: 600;
+  user-select: none;
+}
+.workbench-mcp-diff-line.is-add .workbench-mcp-diff-sign {
+  color: #2f855a;
+}
+.workbench-mcp-diff-line.is-del .workbench-mcp-diff-sign {
+  color: #c53030;
+}

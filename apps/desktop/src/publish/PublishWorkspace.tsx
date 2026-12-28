@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -47,6 +48,7 @@ import {
   formatPublishFolderOptionLabel,
   formatPublishRelativeTime,
   loadPublishStore,
+  movePublishManifestItem,
   normalizePublishFolderPath,
   PUBLISH_MANIFEST_CHANGED_EVENT,
   PUBLISH_PROJECT_TEMPLATES,
@@ -58,6 +60,7 @@ import {
   slugifyPublishName,
   suggestGitHubRepoSlug,
   type PublishFolderTreeNode,
+  type PublishItemDropTarget,
 } from './publish-model';
 import type {
   PublishGitActionKind,
@@ -91,6 +94,17 @@ export interface PublishWorkspaceProps {
 type SidebarFilter = 'all' | PublishSourceKind | 'pending';
 type MainTab = 'manifest' | 'git' | 'site' | 'automation';
 type ItemPreviewTab = 'edit' | 'rendered' | 'diff' | 'source';
+
+interface DraggingPublishItem {
+  itemId: string;
+  title: string;
+  sourceKind: PublishSourceKind;
+  language?: string;
+  iconPath: string;
+  sourceFolder: string;
+  x: number;
+  y: number;
+}
 
 function sourceKindLabel(kind: PublishSourceKind): string {
   if (kind === 'jupyter') return 'Jupyter';
@@ -212,6 +226,21 @@ export function PublishWorkspace({
   const folderContextMenuRef = useRef<HTMLDivElement | null>(null);
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   const [renameFolderDraft, setRenameFolderDraft] = useState('');
+
+  // Long-press & pointer drag-and-drop for moving/reordering files in the sidebar tree
+  const treeScrollRef = useRef<HTMLDivElement | null>(null);
+  const [draggingItem, setDraggingItem] = useState<DraggingPublishItem | null>(
+    null,
+  );
+  const [dropTarget, setDropTarget] = useState<PublishItemDropTarget | null>(
+    null,
+  );
+  const dropTargetRef = useRef<PublishItemDropTarget | null>(null);
+  dropTargetRef.current = dropTarget;
+  const collapsedFoldersRef = useRef(collapsedFolders);
+  collapsedFoldersRef.current = collapsedFolders;
+  const suppressFileClickUntilRef = useRef<number>(0);
+  const cleanupActiveDragRef = useRef<(() => void) | null>(null);
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerFolder, setPickerFolder] = useState('');
@@ -1186,6 +1215,302 @@ export function PublishWorkspace({
     }
   };
 
+  const handleDropPublishItem = useCallback(
+    (
+      itemId: string,
+      itemTitle: string,
+      sourceFolder: string,
+      target: PublishItemDropTarget | null,
+    ) => {
+      if (!target) return;
+      let updatedManifest: PublishProject | null = null;
+      let changed = false;
+      let nextFolder = '';
+      updateManifest((prev) => {
+        const res = movePublishManifestItem(prev.items, itemId, target);
+        changed = res.changed;
+        nextFolder = res.targetFolder;
+        if (!res.changed) return prev;
+        const next: PublishProject = {
+          ...prev,
+          items: res.items,
+        };
+        updatedManifest = next;
+        return next;
+      });
+      if (!changed) return;
+      const folderChanged =
+        normalizePublishFolderPath(sourceFolder) !==
+        normalizePublishFolderPath(nextFolder);
+      if (nextFolder) {
+        expandFolderChain(nextFolder);
+      }
+      flashNotice(
+        folderChanged
+          ? `已将「${itemTitle}」移入「${nextFolder}」`
+          : `已调整「${itemTitle}」排序位置`,
+      );
+      if (updatedManifest && folderChanged) {
+        void runPreviewScan(updatedManifest);
+      }
+    },
+    [expandFolderChain, flashNotice, runPreviewScan, updateManifest],
+  );
+
+  const handleDropPublishItemRef = useRef(handleDropPublishItem);
+  handleDropPublishItemRef.current = handleDropPublishItem;
+
+  useEffect(() => {
+    return () => {
+      cleanupActiveDragRef.current?.();
+      cleanupActiveDragRef.current = null;
+    };
+  }, []);
+
+  const resolveDropTargetAtPoint = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      draggedItemId: string,
+    ): PublishItemDropTarget | null => {
+      const el = document.elementFromPoint(
+        clientX,
+        clientY,
+      ) as HTMLElement | null;
+      if (!el) return null;
+
+      const fileEl = el.closest<HTMLElement>('[data-pub-file-id]');
+      if (fileEl) {
+        const targetItemId = fileEl.dataset.pubFileId ?? '';
+        const folderPath = fileEl.dataset.pubFileFolder ?? '';
+        if (!targetItemId || targetItemId === draggedItemId || !folderPath) {
+          return null;
+        }
+        const rect = fileEl.getBoundingClientRect();
+        const kind =
+          clientY < rect.top + rect.height / 2 ? 'before-item' : 'after-item';
+        return { kind, targetItemId, folderPath };
+      }
+
+      const folderEl = el.closest<HTMLElement>('[data-pub-folder-path]');
+      if (folderEl) {
+        const folderPath = folderEl.dataset.pubFolderPath ?? '';
+        if (folderPath) {
+          return { kind: 'into-folder', folderPath };
+        }
+      }
+
+      return null;
+    },
+    [],
+  );
+
+  const handleFilePointerDown = useCallback(
+    (
+      event: ReactPointerEvent<HTMLButtonElement>,
+      item: PublishManifestItem,
+      folderPath: string,
+    ) => {
+      if (event.button !== 0) return;
+      cleanupActiveDragRef.current?.();
+
+      const iconPath =
+        item.customTargetPath ??
+        item.sourcePath ??
+        (item.title.includes('.') ? item.title : `${item.slug}.md`);
+      const baseDrag: DraggingPublishItem = {
+        itemId: item.id,
+        title: item.title,
+        sourceKind: item.sourceKind,
+        language: item.language,
+        iconPath,
+        sourceFolder: folderPath,
+        x: event.clientX,
+        y: event.clientY,
+      };
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let lastX = startX;
+      let lastY = startY;
+      let active = false;
+      let longPressTimer: number | null = null;
+      let hoverExpandFolder: string | null = null;
+      let hoverExpandTimer: number | null = null;
+      let scrollRaf: number | null = null;
+
+      const clearHoverExpand = () => {
+        if (hoverExpandTimer !== null) {
+          window.clearTimeout(hoverExpandTimer);
+          hoverExpandTimer = null;
+        }
+        hoverExpandFolder = null;
+      };
+
+      const updateTargetAt = (cx: number, cy: number) => {
+        const nextTarget = resolveDropTargetAtPoint(cx, cy, item.id);
+        const prev = dropTargetRef.current;
+        const same =
+          prev === nextTarget ||
+          (prev !== null &&
+            nextTarget !== null &&
+            prev.kind === nextTarget.kind &&
+            prev.folderPath === nextTarget.folderPath &&
+            ('targetItemId' in prev ? prev.targetItemId : '') ===
+              ('targetItemId' in nextTarget ? nextTarget.targetItemId : ''));
+        if (!same) {
+          setDropTarget(nextTarget);
+        }
+
+        if (
+          nextTarget?.kind === 'into-folder' &&
+          collapsedFoldersRef.current[nextTarget.folderPath]
+        ) {
+          if (hoverExpandFolder !== nextTarget.folderPath) {
+            clearHoverExpand();
+            const pathToExpand = nextTarget.folderPath;
+            hoverExpandFolder = pathToExpand;
+            hoverExpandTimer = window.setTimeout(() => {
+              hoverExpandTimer = null;
+              setCollapsedFolders((prevCollapsed) =>
+                prevCollapsed[pathToExpand]
+                  ? { ...prevCollapsed, [pathToExpand]: false }
+                  : prevCollapsed,
+              );
+            }, 420);
+          }
+        } else {
+          clearHoverExpand();
+        }
+      };
+
+      const runAutoScrollLoop = () => {
+        if (!active) {
+          scrollRaf = null;
+          return;
+        }
+        const scroller = treeScrollRef.current;
+        if (scroller) {
+          const rect = scroller.getBoundingClientRect();
+          const edge = 34;
+          let delta = 0;
+          if (lastY < rect.top + edge && lastY >= rect.top - 40) {
+            delta = -Math.max(
+              2,
+              Math.round(((rect.top + edge - lastY) / edge) * 9),
+            );
+          } else if (lastY > rect.bottom - edge && lastY <= rect.bottom + 40) {
+            delta = Math.max(
+              2,
+              Math.round(((lastY - (rect.bottom - edge)) / edge) * 9),
+            );
+          }
+          if (delta !== 0) {
+            const before = scroller.scrollTop;
+            scroller.scrollTop += delta;
+            if (scroller.scrollTop !== before) {
+              updateTargetAt(lastX, lastY);
+            }
+          }
+        }
+        scrollRaf = window.requestAnimationFrame(runAutoScrollLoop);
+      };
+
+      const activateDrag = () => {
+        if (active) return;
+        active = true;
+        if (longPressTimer !== null) {
+          window.clearTimeout(longPressTimer);
+          longPressTimer = null;
+        }
+        setFolderContextMenu(null);
+        setDraggingItem({ ...baseDrag, x: lastX, y: lastY });
+        updateTargetAt(lastX, lastY);
+        scrollRaf = window.requestAnimationFrame(runAutoScrollLoop);
+      };
+
+      const cleanup = () => {
+        if (longPressTimer !== null) {
+          window.clearTimeout(longPressTimer);
+          longPressTimer = null;
+        }
+        clearHoverExpand();
+        if (scrollRaf !== null) {
+          window.cancelAnimationFrame(scrollRaf);
+          scrollRaf = null;
+        }
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerCancel);
+        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('blur', onPointerCancel);
+        if (cleanupActiveDragRef.current === cleanup) {
+          cleanupActiveDragRef.current = null;
+        }
+      };
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        lastX = moveEvent.clientX;
+        lastY = moveEvent.clientY;
+        if (!active) {
+          if (Math.hypot(lastX - startX, lastY - startY) >= 6) {
+            activateDrag();
+          }
+          return;
+        }
+        setDraggingItem((prev) =>
+          prev ? { ...prev, x: lastX, y: lastY } : prev,
+        );
+        updateTargetAt(lastX, lastY);
+      };
+
+      const onPointerUp = () => {
+        const wasActive = active;
+        const committedTarget = dropTargetRef.current;
+        active = false;
+        cleanup();
+        if (wasActive) {
+          suppressFileClickUntilRef.current = performance.now() + 260;
+          setDraggingItem(null);
+          setDropTarget(null);
+          handleDropPublishItemRef.current(
+            item.id,
+            item.title,
+            folderPath,
+            committedTarget,
+          );
+        }
+      };
+
+      const onPointerCancel = () => {
+        const wasActive = active;
+        active = false;
+        cleanup();
+        if (wasActive) {
+          suppressFileClickUntilRef.current = performance.now() + 260;
+          setDraggingItem(null);
+          setDropTarget(null);
+        }
+      };
+
+      const onKeyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key === 'Escape') {
+          keyEvent.preventDefault();
+          onPointerCancel();
+        }
+      };
+
+      cleanupActiveDragRef.current = cleanup;
+      longPressTimer = window.setTimeout(activateDrag, 200);
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerCancel);
+      window.addEventListener('keydown', onKeyDown);
+      window.addEventListener('blur', onPointerCancel);
+    },
+    [resolveDropTargetAtPoint],
+  );
+
   const handleToggleEnableSite = (enableSite: boolean) => {
     let updatedManifest: PublishProject | null = null;
     updateManifest((prev) => {
@@ -1937,7 +2262,10 @@ export function PublishWorkspace({
     <div className="pub-workspace">
       {/* Left Warm Paper Folder Tree Sidebar (with Project Switcher + Back to Hub) */}
       {sidebarOpen && (
-        <aside className="pub-sidebar" aria-label="同步内容目录树">
+        <aside
+          className={`pub-sidebar${draggingItem ? ' is-dragging-item' : ''}`}
+          aria-label="同步内容目录树"
+        >
           <div className="pub-sidebar-header">
             <div className="pub-switcher-wrap" ref={projectSwitcherRef}>
               <button
@@ -2035,6 +2363,9 @@ export function PublishWorkspace({
                 onClick={() =>
                   openPicker(
                     effectiveSelectedFolder ??
+                      (selectedItem
+                        ? normalizePublishFolderPath(selectedItem.folder)
+                        : null) ??
                       manifest.folders[0] ??
                       '知识笔记',
                     'knowledge',
@@ -2140,36 +2471,6 @@ export function PublishWorkspace({
             </div>
           </div>
 
-          {effectiveSelectedFolder && !creatingFolder && (
-            <div className="pub-scope-bar">
-              <span className="pub-scope-dot" aria-hidden="true" />
-              <span
-                className="pub-scope-text"
-                title={`当前已选中目录「${effectiveSelectedFolder}」，新建文件夹将自动作为其子文件夹`}
-              >
-                目录 · <strong>{effectiveSelectedFolder}</strong>
-              </span>
-              <button
-                type="button"
-                className="pub-scope-action"
-                title={`在「${effectiveSelectedFolder}」下新建子文件夹`}
-                onClick={() =>
-                  openInlineSubfolderCreator(effectiveSelectedFolder)
-                }
-              >
-                + 子目录
-              </button>
-              <button
-                type="button"
-                className="pub-scope-clear"
-                title="取消目录选中，恢复根目录新建"
-                onClick={() => setSelectedFolder(null)}
-              >
-                置空
-              </button>
-            </div>
-          )}
-
           {creatingFolder && creatingFolderAnchor === null && (
             <div className="pub-create-folder-box">
               <div className="pub-create-folder-scope">
@@ -2243,6 +2544,7 @@ export function PublishWorkspace({
           )}
 
           <div
+            ref={treeScrollRef}
             className="pub-tree-scroll"
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) {
@@ -2258,6 +2560,11 @@ export function PublishWorkspace({
                   !searchQuery.trim() && Boolean(collapsedFolders[node.path]);
                 const isRenaming = renamingFolder === node.path;
                 const isSelected = effectiveSelectedFolder === node.path;
+                const isDropIntoFolder =
+                  Boolean(draggingItem) &&
+                  dropTarget?.kind === 'into-folder' &&
+                  dropTarget.folderPath === node.path &&
+                  draggingItem?.sourceFolder !== node.path;
                 const isCreatingInside =
                   creatingFolder && creatingFolderAnchor === node.path;
                 const canDeleteFolder =
@@ -2269,7 +2576,8 @@ export function PublishWorkspace({
                     className={`pub-folder-group${node.depth > 0 ? ' is-subfolder' : ''}`}
                   >
                     <div
-                      className={`pub-folder-row-wrap${isSelected ? ' is-selected' : ''}`}
+                      data-pub-folder-path={node.path}
+                      className={`pub-folder-row-wrap${isSelected ? ' is-selected' : ''}${isDropIntoFolder ? ' is-drop-target' : ''}`}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -2429,7 +2737,10 @@ export function PublishWorkspace({
                         {node.items.length === 0 &&
                         node.children.length === 0 &&
                         !isCreatingInside ? (
-                          <div className="pub-empty-folder-actions">
+                          <div
+                            data-pub-folder-path={node.path}
+                            className={`pub-empty-folder-actions${isDropIntoFolder ? ' is-drop-target' : ''}`}
+                          >
                             <button
                               type="button"
                               className="pub-empty-folder-btn"
@@ -2460,27 +2771,44 @@ export function PublishWorkspace({
                               statusByItemId.get(item.id)?.status ??
                               (item.lastSyncedHash ? 'unchanged' : 'added');
                             const isCurrent = selectedItemId === item.id;
+                            const isDragSource =
+                              draggingItem?.itemId === item.id;
+                            const isDropBefore =
+                              Boolean(draggingItem) &&
+                              dropTarget?.kind === 'before-item' &&
+                              dropTarget.targetItemId === item.id;
+                            const isDropAfter =
+                              Boolean(draggingItem) &&
+                              dropTarget?.kind === 'after-item' &&
+                              dropTarget.targetItemId === item.id;
                             return (
                               <div
                                 key={item.id}
-                                className={`pub-file-row${isCurrent ? ' is-active' : ''}`}
+                                data-pub-file-id={item.id}
+                                data-pub-file-folder={node.path}
+                                className={`pub-file-row${isCurrent ? ' is-active' : ''}${isDragSource ? ' is-drag-source' : ''}${isDropBefore ? ' is-drop-before' : ''}${isDropAfter ? ' is-drop-after' : ''}`}
                               >
                                 <button
                                   type="button"
                                   className="pub-file-main"
+                                  onPointerDown={(e) =>
+                                    handleFilePointerDown(e, item, node.path)
+                                  }
                                   onClick={() => {
+                                    if (
+                                      performance.now() <
+                                      suppressFileClickUntilRef.current
+                                    ) {
+                                      return;
+                                    }
                                     setSelectedItemId(item.id);
-                                    setSelectedFolder(
-                                      normalizePublishFolderPath(item.folder) ||
-                                        null,
-                                    );
                                     setPreviewTab(
                                       item.sourceKind === 'custom'
                                         ? 'edit'
                                         : 'rendered',
                                     );
                                   }}
-                                  title={`${item.title} · ${sourceKindLabel(item.sourceKind)} · ${statusLabel(liveSt)}`}
+                                  title={`${item.title} · ${sourceKindLabel(item.sourceKind)} · ${statusLabel(liveSt)}（长按可拖动调整位置或移入文件夹）`}
                                 >
                                   <span className="pub-file-icon">
                                     {item.sourceKind === 'jupyter' ? (
@@ -2532,6 +2860,46 @@ export function PublishWorkspace({
               return visibleFolderTree.map((node) => renderFolderNode(node));
             })()}
           </div>
+
+          {draggingItem &&
+            createPortal(
+              <div
+                className="pub-drag-ghost"
+                aria-hidden="true"
+                style={{
+                  left: `${Math.min(draggingItem.x + 14, window.innerWidth - 250)}px`,
+                  top: `${Math.max(8, draggingItem.y - 16)}px`,
+                }}
+              >
+                <div className="pub-drag-ghost-row">
+                  <span className="pub-file-icon">
+                    {draggingItem.sourceKind === 'jupyter' ? (
+                      <CodeLanguageIcon
+                        language={draggingItem.language ?? 'python'}
+                        size={14}
+                      />
+                    ) : (
+                      <IdeFileIcon path={draggingItem.iconPath} size={14} />
+                    )}
+                  </span>
+                  <span className="pub-drag-ghost-title">
+                    {draggingItem.title}
+                  </span>
+                </div>
+                {dropTarget && (
+                  <div className="pub-drag-ghost-hint">
+                    {dropTarget.kind === 'into-folder'
+                      ? dropTarget.folderPath === draggingItem.sourceFolder
+                        ? `当前目录 · ${dropTarget.folderPath}`
+                        : `移入目录 · ${dropTarget.folderPath}`
+                      : dropTarget.kind === 'before-item'
+                        ? `放置于「${manifest.items.find((i) => i.id === dropTarget.targetItemId)?.title ?? '目标文件'}」上方`
+                        : `放置于「${manifest.items.find((i) => i.id === dropTarget.targetItemId)?.title ?? '目标文件'}」下方`}
+                  </div>
+                )}
+              </div>,
+              document.querySelector('.app-shell') ?? document.body,
+            )}
 
           {folderContextMenu &&
             createPortal(

@@ -1,8 +1,6 @@
 /* NotebookLM 3-Column Studio Workspace inside EbookWorkspace (100% Flat Token CSS) */
 
 .ebook-notebook-page {
-  grid-column: 1 / -1;
-  grid-row: 2;
   box-sizing: border-box;
   width: 100%;
   min-width: 0;

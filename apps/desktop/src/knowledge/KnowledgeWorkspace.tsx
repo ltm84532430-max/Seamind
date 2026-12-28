@@ -34,6 +34,10 @@ import {
 import DocumentWorkbench, {
   type DocumentWorkbenchProps,
 } from '../workbench/DocumentWorkbench';
+import {
+  normalizeProposalPath,
+  type InlineDocumentProposalControl,
+} from '../workbench/mcp-inline-proposal';
 import { isDirty, type ActiveDocument } from '../workbench/active-document';
 import {
   clampKnowledgeSidebarWidth,
@@ -108,6 +112,10 @@ export interface KnowledgeWorkspaceProps {
   ): void;
   onDeleteNote(note: MapDocument): void;
   onSidebarLayoutChange?(width: number, collapsed: boolean): void;
+  inlineDocumentProposal?: {
+    targetPath: string;
+    control: InlineDocumentProposalControl;
+  } | null;
   workbench: {
     statusText: string;
     theme: Theme;
@@ -671,6 +679,7 @@ export default function KnowledgeWorkspace({
   onCreateNote,
   onDeleteNote,
   onSidebarLayoutChange,
+  inlineDocumentProposal,
   workbench,
 }: KnowledgeWorkspaceProps) {
   const graphOpen =
@@ -681,6 +690,11 @@ export default function KnowledgeWorkspace({
   const [graphMode, setGraphModeState] = useState<KnowledgeGraphMode>(
     readKnowledgeGraphMode,
   );
+  useEffect(() => {
+    if (!inlineDocumentProposal) return;
+    if (graphOpen) setGraphOpen(false);
+    if (split.splitState.showHomeOverview) split.showOverview(false);
+  }, [inlineDocumentProposal, graphOpen, setGraphOpen, split]);
   const [paneGraphModes, setPaneGraphModes] = useState<
     Partial<Record<number, KnowledgeGraphMode>>
   >({});
@@ -1326,7 +1340,7 @@ export default function KnowledgeWorkspace({
     });
   }, []);
 
-  useSidebarCollapseShortcut(toggleSidebarCollapsed, active);
+  useSidebarCollapseShortcut(toggleSidebarCollapsed, active, 'knowledge');
 
   // Dismiss pane doc switcher menu on outside click or Escape
   useEffect(() => {
@@ -3042,10 +3056,11 @@ export default function KnowledgeWorkspace({
                   visibleCount > 1 && !isStageZoomed && hasDocStage
                     ? `在当前分栏 P${split.safeFocusedPaneIndex + 1} 打开`
                     : null;
+                const displayGraphMode = activeGraphIndicator ?? graphMode;
                 const activeModeShortLabel =
-                  activeGraphIndicator === 'prerequisite'
+                  displayGraphMode === 'prerequisite'
                     ? '前置星系'
-                    : activeGraphIndicator === 'logic-chain'
+                    : displayGraphMode === 'logic-chain'
                       ? '逻辑导图'
                       : '文件星图';
 
@@ -3061,18 +3076,16 @@ export default function KnowledgeWorkspace({
                       }
                       title={
                         splitModeTargetHint
-                          ? `选择关系图谱视图（${splitModeTargetHint}，保持分屏对照）`
-                          : '选择关系图谱视图（文件星图 / 知识前置星系 / 文档逻辑导图）'
+                          ? `切换图谱视图（${splitModeTargetHint}，保持分屏对照）`
+                          : '切换图谱视图（文件星图 / 知识前置星系 / 文档逻辑导图）'
                       }
                       onClick={() => setGraphMenuOpen((prev) => !prev)}
                     >
                       <WorkspaceNavIcon name="relations" />
                       <span>
-                        {activeGraphIndicator
-                          ? focusedGraphMode
-                            ? `P${split.safeFocusedPaneIndex + 1} · ${activeModeShortLabel}`
-                            : `关系图谱 · ${activeModeShortLabel}`
-                          : '关系图谱'}
+                        {focusedGraphMode
+                          ? `P${split.safeFocusedPaneIndex + 1} · ${activeModeShortLabel}`
+                          : activeModeShortLabel}
                       </span>
                       <span className="kb-graph-tab-caret" aria-hidden="true">
                         ▾
@@ -3083,11 +3096,11 @@ export default function KnowledgeWorkspace({
                       <div
                         className="kb-graph-mode-popover"
                         role="menu"
-                        aria-label="选择关系图谱视图"
+                        aria-label="选择图谱视图"
                       >
                         {splitModeTargetHint && (
                           <div className="kb-graph-mode-scope-tip">
-                            <span>{splitModeTargetHint}（保持分屏）</span>
+                            <span>{splitModeTargetHint}</span>
                             <button
                               type="button"
                               className="kb-graph-mode-fullscreen-link"
@@ -3097,7 +3110,7 @@ export default function KnowledgeWorkspace({
                                 setGraphOpen(true);
                               }}
                             >
-                              大屏全览
+                              全览
                             </button>
                           </div>
                         )}
@@ -3105,6 +3118,7 @@ export default function KnowledgeWorkspace({
                           type="button"
                           role="menuitemradio"
                           aria-checked={activeGraphIndicator === 'vault'}
+                          title="基于文档双链、标签与小记自动映射的知识库关系网"
                           className={`kb-graph-mode-card${activeGraphIndicator === 'vault' ? ' is-selected' : ''}`}
                           onClick={() => openGraphInWorkspace('vault')}
                         >
@@ -3155,18 +3169,16 @@ export default function KnowledgeWorkspace({
                               />
                             </svg>
                           </span>
-                          <span className="kb-graph-mode-card-body">
-                            <span className="kb-graph-mode-card-head">
-                              <strong>文件星图</strong>
-                              {activeGraphIndicator === 'vault' && (
-                                <span className="kb-graph-mode-card-badge">
-                                  当前
-                                </span>
-                              )}
-                            </span>
-                            <span className="kb-graph-mode-card-desc">
-                              基于文档双链、标签与小记自动映射的知识库关系网
-                            </span>
+                          <span className="kb-graph-mode-card-head">
+                            <strong>文件星图</strong>
+                            {activeGraphIndicator === 'vault' && (
+                              <span
+                                className="kb-graph-mode-card-check"
+                                aria-hidden="true"
+                              >
+                                ✓
+                              </span>
+                            )}
                           </span>
                         </button>
 
@@ -3174,6 +3186,7 @@ export default function KnowledgeWorkspace({
                           type="button"
                           role="menuitemradio"
                           aria-checked={activeGraphIndicator === 'prerequisite'}
+                          title="以学科为中心拆解理论 / 底层常识 / 应用，并反向绑定文档"
                           className={`kb-graph-mode-card${activeGraphIndicator === 'prerequisite' ? ' is-selected' : ''}`}
                           onClick={() => openGraphInWorkspace('prerequisite')}
                         >
@@ -3201,15 +3214,15 @@ export default function KnowledgeWorkspace({
                                 cx="5.2"
                                 cy="7.2"
                                 r="1.8"
-                                fill="#4a88d8"
+                                fill="var(--ui-viz-2)"
                               />
                               <polygon
                                 points="10,14.8 12,16.8 10,18.8 8,16.8"
-                                fill="#19a278"
+                                fill="var(--ui-viz-6)"
                               />
                               <polygon
                                 points="15.2,4.4 17,5.4 17,7.4 15.2,8.4 13.4,7.4 13.4,5.4"
-                                fill="#d4902a"
+                                fill="var(--ui-viz-3)"
                               />
                               <path
                                 d="M7.6 8.8L6.6 8.1M12.2 8.4L13.7 7.2M10 12.7L10 14.8"
@@ -3219,19 +3232,16 @@ export default function KnowledgeWorkspace({
                               />
                             </svg>
                           </span>
-                          <span className="kb-graph-mode-card-body">
-                            <span className="kb-graph-mode-card-head">
-                              <strong>知识前置星系</strong>
-                              {activeGraphIndicator === 'prerequisite' && (
-                                <span className="kb-graph-mode-card-badge">
-                                  当前
-                                </span>
-                              )}
-                            </span>
-                            <span className="kb-graph-mode-card-desc">
-                              以学科为中心拆解理论 / 底层常识 /
-                              应用，并反向绑定文档
-                            </span>
+                          <span className="kb-graph-mode-card-head">
+                            <strong>知识前置星系</strong>
+                            {activeGraphIndicator === 'prerequisite' && (
+                              <span
+                                className="kb-graph-mode-card-check"
+                                aria-hidden="true"
+                              >
+                                ✓
+                              </span>
+                            )}
                           </span>
                         </button>
 
@@ -3239,6 +3249,7 @@ export default function KnowledgeWorkspace({
                           type="button"
                           role="menuitemradio"
                           aria-checked={activeGraphIndicator === 'logic-chain'}
+                          title="非反链接传导链：拖入笔记按推导顺序连线，支持分屏对照阅读"
                           className={`kb-graph-mode-card${activeGraphIndicator === 'logic-chain' ? ' is-selected' : ''}`}
                           onClick={() => openGraphInWorkspace('logic-chain')}
                         >
@@ -3282,18 +3293,16 @@ export default function KnowledgeWorkspace({
                               />
                             </svg>
                           </span>
-                          <span className="kb-graph-mode-card-body">
-                            <span className="kb-graph-mode-card-head">
-                              <strong>文档逻辑导图</strong>
-                              {activeGraphIndicator === 'logic-chain' && (
-                                <span className="kb-graph-mode-card-badge">
-                                  当前
-                                </span>
-                              )}
-                            </span>
-                            <span className="kb-graph-mode-card-desc">
-                              非反链接传导链：拖入笔记按推导顺序连线，支持分屏对照阅读
-                            </span>
+                          <span className="kb-graph-mode-card-head">
+                            <strong>文档逻辑导图</strong>
+                            {activeGraphIndicator === 'logic-chain' && (
+                              <span
+                                className="kb-graph-mode-card-check"
+                                aria-hidden="true"
+                              >
+                                ✓
+                              </span>
+                            )}
                           </span>
                         </button>
                       </div>
@@ -3518,6 +3527,7 @@ export default function KnowledgeWorkspace({
                   rootPath={rootPath}
                   documents={documents}
                   openDocuments={split.documentsByPath}
+                  renderMarkdownPreview={workbench.renderMarkdownPreview}
                   onOpenDocument={(docPath) =>
                     openGraphTarget({ path: docPath })
                   }
@@ -3865,6 +3875,9 @@ export default function KnowledgeWorkspace({
                                 rootPath={rootPath}
                                 documents={documents}
                                 openDocuments={split.documentsByPath}
+                                renderMarkdownPreview={
+                                  workbench.renderMarkdownPreview
+                                }
                                 isSplitPane
                                 onOpenDocument={(docPath) =>
                                   openGraphTarget({ path: docPath }, paneIdx)
@@ -3894,6 +3907,15 @@ export default function KnowledgeWorkspace({
                             dirty={isDirty(paneDoc)}
                             statusText={workbench.statusText}
                             theme={workbench.theme}
+                            pendingProposal={
+                              inlineDocumentProposal &&
+                              normalizeProposalPath(paneDoc.relativePath) ===
+                                normalizeProposalPath(
+                                  inlineDocumentProposal.targetPath,
+                                )
+                                ? inlineDocumentProposal.control
+                                : null
+                            }
                             documents={documents}
                             openDocuments={split.documentsByPath}
                             categories={categories}

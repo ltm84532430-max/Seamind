@@ -156,6 +156,11 @@ import {
   type DocViewMode,
 } from './doc-view-mode';
 import { useReadingBlockEdit } from './use-reading-block-edit';
+import {
+  computeProposedDocumentMarkdown,
+  describeDocumentProposalMode,
+  type InlineDocumentProposalControl,
+} from './mcp-inline-proposal';
 
 export type { DocViewMode } from './doc-view-mode';
 
@@ -166,6 +171,7 @@ export interface MarkdownDocWorkbenchProps {
   dirty: boolean;
   statusText: string;
   theme: Theme;
+  pendingProposal?: InlineDocumentProposalControl | null;
   documents?: readonly MapDocument[];
   openDocuments?: OpenKnowledgeDocuments;
   categories?: readonly string[];
@@ -331,6 +337,7 @@ export default function MarkdownDocWorkbench({
   dirty,
   statusText,
   theme,
+  pendingProposal,
   documents,
   openDocuments,
   categories,
@@ -893,6 +900,42 @@ export default function MarkdownDocWorkbench({
       source: basePreview.source,
     };
   }, [basePreview, stableWikilinkDocs]);
+
+  const [proposalViewMode, setProposalViewMode] = useState<'preview' | 'diff'>(
+    'preview',
+  );
+  const activeProposal = pendingProposal?.proposal ?? null;
+  useEffect(() => {
+    if (activeProposal) {
+      setProposalViewMode('preview');
+    }
+  }, [activeProposal]);
+
+  const proposedMarkdown = useMemo(() => {
+    if (!activeProposal) return null;
+    return computeProposedDocumentMarkdown(document.source, activeProposal);
+  }, [activeProposal, document.source]);
+
+  const proposedPreview = useMemo(() => {
+    if (proposedMarkdown === null) return null;
+    const raw = renderPreview(proposedMarkdown);
+    const docs = raw.html.includes('[[') ? (documents ?? []) : [];
+    return {
+      html: raw.html ? enhanceKnowledgePreviewHtml(raw.html, docs) : '',
+      source: raw.source,
+    };
+  }, [proposedMarkdown, renderPreview, documents]);
+
+  const proposedDiff = useMemo(() => {
+    if (proposedMarkdown === null) return null;
+    return buildMarkdownDiffHunks(document.source, proposedMarkdown);
+  }, [document.source, proposedMarkdown]);
+
+  const proposedModeMeta = useMemo(
+    () =>
+      activeProposal ? describeDocumentProposalMode(activeProposal) : null,
+    [activeProposal],
+  );
 
   const handleOpenYouTubeFromPreview = useMemo(() => {
     if (!onOpenYouTubeLink) return undefined;
@@ -2414,9 +2457,87 @@ export default function MarkdownDocWorkbench({
         </>
       }
     >
+      {pendingProposal && proposedMarkdown !== null && proposedModeMeta && (
+        <>
+          <div
+            className="workbench-mcp-review-bar"
+            role="region"
+            aria-label="MCP 文档改写确认"
+          >
+            <div className="workbench-mcp-review-meta">
+              <span className="workbench-mcp-review-badge">
+                {proposedModeMeta.badge}
+              </span>
+              <span
+                className="workbench-mcp-review-title"
+                title={
+                  pendingProposal.proposal.rationale || proposedModeMeta.verb
+                }
+              >
+                {pendingProposal.proposal.patchSummary ||
+                  pendingProposal.proposal.rationale ||
+                  proposedModeMeta.verb}
+              </span>
+              <span className="workbench-mcp-review-stats">
+                {proposedDiff
+                  ? `+${proposedDiff.totalAdded} / −${proposedDiff.totalRemoved} 行 · `
+                  : ''}
+                {proposedMarkdown.length.toLocaleString()} 字
+              </span>
+            </div>
+            <div className="workbench-mcp-review-controls">
+              <div
+                className="workbench-mcp-review-switch"
+                role="tablist"
+                aria-label="预览模式"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={proposalViewMode === 'preview'}
+                  className={proposalViewMode === 'preview' ? 'is-active' : ''}
+                  onClick={() => setProposalViewMode('preview')}
+                >
+                  正文预览
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={proposalViewMode === 'diff'}
+                  className={proposalViewMode === 'diff' ? 'is-active' : ''}
+                  onClick={() => setProposalViewMode('diff')}
+                >
+                  源码差异
+                </button>
+              </div>
+              <button
+                type="button"
+                className="workbench-mcp-review-btn"
+                disabled={pendingProposal.busy}
+                onClick={() => void pendingProposal.onResolve(false)}
+              >
+                放弃
+              </button>
+              <button
+                type="button"
+                className="workbench-mcp-review-btn is-primary"
+                disabled={pendingProposal.busy}
+                onClick={() => void pendingProposal.onResolve(true)}
+              >
+                {pendingProposal.busy ? '写入中…' : '确认写入'}
+              </button>
+            </div>
+          </div>
+          {pendingProposal.error && (
+            <div className="workbench-mcp-review-error" role="alert">
+              {pendingProposal.error}
+            </div>
+          )}
+        </>
+      )}
       <div
         ref={panesRef}
-        data-doc-mode={viewMode}
+        data-doc-mode={pendingProposal ? 'read' : viewMode}
         className={`workbench-split${outlineOpen ? ' has-outline' : ' is-outline-hidden'}${resizingOutline ? ' is-resizing' : ''}`}
         style={
           {
@@ -2424,6 +2545,13 @@ export default function MarkdownDocWorkbench({
           } as CSSProperties
         }
         onKeyDown={(event) => {
+          if (pendingProposal && !pendingProposal.busy) {
+            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+              event.preventDefault();
+              void pendingProposal.onResolve(true);
+              return;
+            }
+          }
           if (
             (event.ctrlKey || event.metaKey) &&
             event.altKey &&
@@ -2448,7 +2576,72 @@ export default function MarkdownDocWorkbench({
           }
           onClose={() => setMemoOpen(false)}
         />
-        {showEditor && (
+        {pendingProposal && proposedPreview && proposedMarkdown !== null ? (
+          proposalViewMode === 'diff' && proposedDiff ? (
+            <section
+              className="workbench-pane workbench-mcp-diff-pane is-centered-paper"
+              aria-label="MCP 文档变更差异"
+            >
+              <div className="workbench-mcp-diff-sheet">
+                {proposedDiff.hunks.length > 0 ? (
+                  proposedDiff.hunks.map((hunk, hunkIdx) => (
+                    <div key={`hunk-${hunkIdx}`}>
+                      <div className="workbench-mcp-diff-hunk">
+                        {hunk.header}
+                      </div>
+                      {hunk.lines.map((line, lineIdx) => (
+                        <div
+                          key={`line-${hunkIdx}-${lineIdx}`}
+                          className={`workbench-mcp-diff-line${line.kind === 'add' ? ' is-add' : line.kind === 'del' ? ' is-del' : ''}`}
+                        >
+                          <span className="workbench-mcp-diff-no">
+                            {line.newLineNo ?? line.oldLineNo ?? ''}
+                          </span>
+                          <span className="workbench-mcp-diff-sign">
+                            {line.kind === 'add'
+                              ? '+'
+                              : line.kind === 'del'
+                                ? '−'
+                                : ' '}
+                          </span>
+                          <span>{line.text || ' '}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ))
+                ) : (
+                  <div className="workbench-mcp-diff-hunk">
+                    提案内容与当前文档完全一致，无差异。
+                  </div>
+                )}
+              </div>
+            </section>
+          ) : (
+            <section
+              className="workbench-pane workbench-preview-pane is-centered-paper"
+              aria-label="MCP 文档写入预览"
+            >
+              <MarkdownPreview
+                articleCode
+                html={proposedPreview.html}
+                source={proposedPreview.source}
+                selectionSource={proposedMarkdown}
+                theme={theme}
+                documentTitle={document.title}
+                readingPrefs={readingPrefs}
+                mediaDocumentPath={document.relativePath}
+                hideMinimap
+                documents={documents}
+                onOpenWikilink={onOpenWikilink}
+                onOpenEditorFile={handleOpenEditorFile}
+                onOpenYouTubeLink={handleOpenYouTubeFromPreview}
+                onOpenDocumentVideo={onOpenDocumentVideo}
+                onRunInTerminal={onRunInTerminal}
+              />
+            </section>
+          )
+        ) : null}
+        {!pendingProposal && showEditor && (
           <section
             className="workbench-pane workbench-source-pane is-centered-paper"
             aria-label="Markdown 源码"
@@ -2526,7 +2719,7 @@ export default function MarkdownDocWorkbench({
           </section>
         )}
 
-        {showPreview && (
+        {!pendingProposal && showPreview && (
           <section
             className="workbench-pane workbench-preview-pane is-centered-paper"
             aria-label="渲染预览"

@@ -1,5 +1,6 @@
 import { useLayoutPreview } from '../performance/scheduler/interaction-scheduler';
 import {
+  useEffect,
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -46,6 +47,53 @@ export function useShellResizeControls({
     x: number;
     width: number;
   } | null>(null);
+
+  const universalSplitRatioRef = useRef(universalSplitRatio);
+  universalSplitRatioRef.current = universalSplitRatio;
+  const terminalHeightRef = useRef(terminalHeight);
+  terminalHeightRef.current = terminalHeight;
+  const terminalWidthRef = useRef(terminalWidth);
+  terminalWidthRef.current = terminalWidth;
+
+  useEffect(() => {
+    const cancelStaleDrags = () => {
+      if (universalSplitDragRef.current) {
+        universalSplitDragRef.current = undefined;
+        setIsSplitDragging(false);
+        const committed = splitPreview.finish()?.value;
+        if (committed !== undefined) {
+          setUniversalSplitRatio(committed, true);
+        }
+      }
+      if (terminalResizeRef.current) {
+        terminalResizeRef.current = null;
+        const committed = heightPreview.finish()?.value;
+        if (committed !== undefined) {
+          setTerminalHeight(committed, true);
+        }
+      }
+      if (terminalWidthDragRef.current) {
+        terminalWidthDragRef.current = null;
+        const committed = widthPreview.finish()?.value;
+        if (committed !== undefined) {
+          setTerminalWidth(committed, true);
+        }
+      }
+    };
+    window.addEventListener('blur', cancelStaleDrags);
+    return () => {
+      window.removeEventListener('blur', cancelStaleDrags);
+      cancelStaleDrags();
+    };
+  }, [
+    heightPreview,
+    setIsSplitDragging,
+    setTerminalHeight,
+    setTerminalWidth,
+    setUniversalSplitRatio,
+    splitPreview,
+    widthPreview,
+  ]);
 
   const onUniversalSplitPointerDown = (
     event: ReactPointerEvent<HTMLDivElement>,

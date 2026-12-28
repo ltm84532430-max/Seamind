@@ -61,6 +61,7 @@ import type {
   WhiteboardFocusRequest,
 } from '../whiteboard/whiteboard-types';
 import type { useActiveDocument } from '../workbench/use-active-document';
+import type { InlineDocumentProposalControl } from '../workbench/mcp-inline-proposal';
 import type { ActiveWorkspace } from './app-storage';
 
 type KnowledgeSplitHook = ReturnType<typeof useKnowledgeSplitWorkspace>;
@@ -228,6 +229,10 @@ export interface WorkspaceStagesSectionProps {
   onUniversalSplitPointerUp: (e: ReactPointerEvent<HTMLDivElement>) => void;
   onUniversalSplitKeyDown: (e: ReactKeyboardEvent<HTMLDivElement>) => void;
   onResetUniversalSplitRatio: () => void;
+  inlineKnowledgeProposal?: {
+    targetPath: string;
+    control: InlineDocumentProposalControl;
+  } | null;
 }
 
 export function WorkspaceStagesSection({
@@ -299,6 +304,7 @@ export function WorkspaceStagesSection({
   onUniversalSplitPointerUp,
   onUniversalSplitKeyDown,
   onResetUniversalSplitRatio,
+  inlineKnowledgeProposal,
 }: WorkspaceStagesSectionProps) {
   const vaultGraph = useVaultGraphStore(
     librarySnapshot,
@@ -549,6 +555,7 @@ export function WorkspaceStagesSection({
             onCreateNote={onCreateKnowledgeNote}
             onDeleteNote={onDeleteKnowledgeNote}
             onSidebarLayoutChange={onKnowledgeSidebarLayoutChange}
+            inlineDocumentProposal={inlineKnowledgeProposal}
             workbench={{
               statusText: saveMessage,
               theme,
@@ -739,6 +746,7 @@ export function WorkspaceStagesSection({
             fallback={<div className="player-loading">正在载入论文工作台…</div>}
           >
             <LiteratureWorkspace
+              active={isVisible('literature')}
               onOpenMindmap={(md, title) =>
                 onOpenGeneratedMindmap({
                   title: title.trim() || '文献思维导图',
@@ -950,6 +958,7 @@ export function WorkspaceStagesSection({
           onPointerMove={onUniversalSplitPointerMove}
           onPointerUp={onUniversalSplitPointerUp}
           onPointerCancel={onUniversalSplitPointerUp}
+          onLostPointerCapture={onUniversalSplitPointerUp}
           onKeyDown={onUniversalSplitKeyDown}
           onDoubleClick={onResetUniversalSplitRatio}
         />

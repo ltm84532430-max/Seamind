@@ -7,6 +7,7 @@ import {
   deletePublishFolderPaths,
   flattenPublishFolderTree,
   formatPublishFolderOptionLabel,
+  movePublishManifestItem,
   normalizePublishFolderPath,
   renamePublishFolderPaths,
   resolveNewPublishFolderPath,
@@ -182,5 +183,79 @@ describe('publish nested subfolder helpers', () => {
         true,
       ),
     ).toBe('docs/Python基本知识/变量和数据类型.md');
+  });
+
+  it('moves files into nested subfolders and reorders items accurately', () => {
+    const baseItems: PublishManifestItem[] = [
+      {
+        ...makeItem('readme', 'Python基本知识', 'README.md'),
+        customTargetPath: 'README.md',
+      },
+      makeItem('vars', 'Python基本知识', '变量和数据类型.ipynb'),
+      makeItem('list', 'Python基本知识', '列表的基本使用.ipynb'),
+      makeItem('set', 'Python基本知识', '集合的基本使用.ipynb'),
+    ];
+
+    // 1) Move file into empty subfolder
+    const intoSub = movePublishManifestItem(baseItems, 'vars', {
+      kind: 'into-folder',
+      folderPath: 'Python基本知识/第一周变量和数据类型',
+    });
+    expect(intoSub.changed).toBe(true);
+    expect(intoSub.targetFolder).toBe('Python基本知识/第一周变量和数据类型');
+    expect(intoSub.items.find((i) => i.id === 'vars')?.folder).toBe(
+      'Python基本知识/第一周变量和数据类型',
+    );
+
+    // 2) Reorder within same folder: move 'set' before 'list'
+    const reordered = movePublishManifestItem(intoSub.items, 'set', {
+      kind: 'before-item',
+      targetItemId: 'list',
+      folderPath: 'Python基本知识',
+    });
+    expect(reordered.changed).toBe(true);
+    expect(
+      reordered.items
+        .filter((i) => i.folder === 'Python基本知识')
+        .map((i) => i.id),
+    ).toEqual(['readme', 'set', 'list']);
+
+    // 3) Move across folders directly after another item
+    const movedAfter = movePublishManifestItem(reordered.items, 'list', {
+      kind: 'after-item',
+      targetItemId: 'vars',
+      folderPath: 'Python基本知识/第一周变量和数据类型',
+    });
+    expect(movedAfter.changed).toBe(true);
+    expect(
+      movedAfter.items
+        .filter((i) => i.folder === 'Python基本知识/第一周变量和数据类型')
+        .map((i) => i.id),
+    ).toEqual(['vars', 'list']);
+
+    // 4) Dropping onto own folder or onto itself is a clean no-op
+    expect(
+      movePublishManifestItem(baseItems, 'vars', {
+        kind: 'into-folder',
+        folderPath: 'Python基本知识',
+      }).changed,
+    ).toBe(false);
+    expect(
+      movePublishManifestItem(baseItems, 'vars', {
+        kind: 'before-item',
+        targetItemId: 'vars',
+        folderPath: 'Python基本知识',
+      }).changed,
+    ).toBe(false);
+
+    // 5) Moving root README.md keeps explicit repo-root customTargetPath intact
+    const movedReadme = movePublishManifestItem(baseItems, 'readme', {
+      kind: 'into-folder',
+      folderPath: 'Python基本知识/第一周变量和数据类型',
+    });
+    expect(movedReadme.changed).toBe(true);
+    expect(
+      movedReadme.items.find((i) => i.id === 'readme')?.customTargetPath,
+    ).toBe('README.md');
   });
 });

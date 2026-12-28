@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
+import type { ActiveWorkspace } from '../app/app-storage';
+import { useWorkspaceStore } from '../stores/use-workspace-store';
 import { avatarHue, initialOf } from '../player/format';
 import './workspace-sidebar-rail.css';
 
@@ -160,12 +162,23 @@ export function shouldHandleSidebarShortcut(event: {
   shiftKey?: boolean;
   defaultPrevented?: boolean;
   target: { tagName?: string; isContentEditable?: boolean } | null;
+  workspaceId?: ActiveWorkspace;
+  activeWorkspace?: ActiveWorkspace;
+  universalSplitOpen?: boolean;
 }): boolean {
   if (event.defaultPrevented) return false;
   if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
     return false;
   }
   if (event.key.toLowerCase() !== 'b') return false;
+  if (
+    event.universalSplitOpen &&
+    event.workspaceId &&
+    event.activeWorkspace &&
+    event.workspaceId !== event.activeWorkspace
+  ) {
+    return false;
+  }
   const target = event.target;
   if (
     target &&
@@ -183,10 +196,12 @@ export function shouldHandleSidebarShortcut(event: {
 export function useSidebarCollapseShortcut(
   onToggle: () => void,
   active = true,
+  workspaceId?: ActiveWorkspace,
 ): void {
   useEffect(() => {
     if (!active) return;
     const handleKey = (event: KeyboardEvent) => {
+      const wsState = useWorkspaceStore.getState();
       if (
         !shouldHandleSidebarShortcut({
           key: event.key,
@@ -196,6 +211,9 @@ export function useSidebarCollapseShortcut(
           shiftKey: event.shiftKey,
           defaultPrevented: event.defaultPrevented,
           target: event.target as HTMLElement | null,
+          workspaceId,
+          activeWorkspace: wsState.activeWorkspace,
+          universalSplitOpen: wsState.universalSplitOpen,
         })
       ) {
         return;
@@ -205,7 +223,7 @@ export function useSidebarCollapseShortcut(
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [active, onToggle]);
+  }, [active, onToggle, workspaceId]);
 }
 
 function RailItemButton({ item }: { item: RailItem }) {

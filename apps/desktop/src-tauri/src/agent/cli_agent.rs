@@ -814,7 +814,7 @@ pub async fn cli_agent_run(
 
     let want_mcp = attach_mcp.unwrap_or(true);
     let mcp_session = if want_mcp {
-        agent_bridge.create_cli_session().ok()
+        agent_bridge.create_cli_session(clean_cwd.as_deref()).ok()
     } else {
         None
     };
@@ -822,13 +822,13 @@ pub async fn cli_agent_run(
     let use_mcp_workspace_dir =
         mcp_session.is_some() && matches!(engine_id.as_str(), "agy" | "gemini");
 
-    let cwd_note = if use_mcp_workspace_dir {
+    let cwd_note = if mcp_session.is_some() {
         let dir_line = clean_cwd
             .as_deref()
             .map(|d| format!("[用户工作目录]\n{d}\n"))
             .unwrap_or_default();
         Some(format!(
-            "{dir_line}提示：你已挂载 `seamind` MCP 服务，可优先调用 `process_swarm_snapshot`、`process_swarm_inspect`（实时进程星图与本地通信/外连诊断）以及 `datalab_list_sources`、`datalab_read_notebook`、`datalab_update_cell`、`datalab_push_cell`、`datalab_run_cell`、`datalab_delete_cell`、`datalab_query_sql`、`code_run_python`、`datalab_run_r` 等全量 Seamind 工具。"
+            "{dir_line}提示：你已挂载 `seamind` MCP 服务，可先调用 `seamind_get_workspace_state` 感知当前现场；知识库读写按颗粒度使用 `library_list_categories` / `library_list_documents` / `knowledge_get_document_outline` / `knowledge_get_current_document` / `knowledge_propose_section_patch` / `knowledge_propose_document_edit` / `knowledge_propose_create_document`；同时支持 `logic_chain_*`、`publish_*`、`ide_*`、`tasks_*`、`literature_*`、`mindmap_*`、`process_swarm_*`、`datalab_*`、`math_*` 等全量 Seamind 工具。"
         ))
     } else {
         None
@@ -871,6 +871,12 @@ pub async fn cli_agent_run(
             }
         }
         "codex" => {
+            if let Some(ref s) = mcp_session {
+                args.push("-c".to_string());
+                args.push(format!("mcp_servers.seamind.url=\"{}\"", s.endpoint));
+                args.push("-c".to_string());
+                args.push("mcp_servers.seamind.bearer_token_env_var=\"SEAMIND_MCP_TOKEN\"".to_string());
+            }
             args.push("exec".to_string());
             if let Some(ref m) = selected_model {
                 args.push("-m".to_string());
@@ -922,7 +928,7 @@ pub async fn cli_agent_run(
                 let session_settings = serde_json::json!({
                     "trustedWorkspaces": trusted,
                     "permissions": {
-                        "allow": ["mcp(seamind/*)"]
+                        "allow": ["mcp(seamind_seamind/*)", "mcp(seamind/*)"]
                     },
                     "disableSlashCommands": true
                 });
@@ -973,8 +979,13 @@ pub async fn cli_agent_run(
 
     if let Some(ref s) = mcp_session {
         cmd.env("SEAMIND_MCP_ENDPOINT", &s.endpoint);
+        cmd.env("SEAMIND_MCP_URL", &s.endpoint);
         cmd.env("SEAMIND_MCP_TOKEN", &s.token);
         cmd.env("SEAMIND_MCP_CONFIG", s.config_path.to_string_lossy().to_string());
+        cmd.env(
+            "SEAMIND_AGY_SETTINGS",
+            s.agy_settings_path.to_string_lossy().to_string(),
+        );
     }
 
     cmd.stdin(std::process::Stdio::null());

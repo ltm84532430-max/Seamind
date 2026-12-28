@@ -1,0 +1,96 @@
+.ebook-page-sidebar {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: clamp(158px, 14vw, 192px);
+  min-height: 0;
+  border-right: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-sidebar);
+  color: var(--ui-ink-primary);
+}
+
+.ebook-page-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 44px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  font-size: 14px;
+}
+
+.ebook-page-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+  padding: 10px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--ui-ink-secondary);
+}
+
+.ebook-page-nav > button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 9px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: 500 13px/1.4 var(--ui-font);
+  cursor: pointer;
+}
+
+.ebook-page-nav > button:hover {
+  color: var(--ui-ink-primary);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.ebook-page-nav > button[aria-selected='true'] {
+  color: var(--ui-accent-ink);
+  background: color-mix(in srgb, var(--ui-accent-primary) 11%, transparent);
+  font-weight: 650;
+}
+
+.ebook-page-nav > button:focus-visible {
+  outline: 2px solid var(--ui-accent-primary);
+  outline-offset: -2px;
+}
+
+.ebook-page-nav svg {
+  flex: 0 0 auto;
+}
+
+.ebook-page-nav span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ebook-page-nav small {
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ebook-page-sidebar.is-collapsed {
+  width: 46px;
+}
+
+.ebook-page-sidebar.is-collapsed .ebook-page-nav {
+  padding-inline: 5px;
+}
+
+.ebook-page-sidebar.is-collapsed .ebook-page-sidebar-head,
+.ebook-page-sidebar.is-collapsed .ebook-page-nav > button {
+  justify-content: center;
+  padding-inline: 0;
+}

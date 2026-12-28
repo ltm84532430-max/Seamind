@@ -23,7 +23,6 @@ import {
 import { readTrace } from '../trace-model';
 import { ProjectAtlas } from './atlas/ProjectAtlas';
 import { ArchitectureConstellation } from './ArchitectureConstellation';
-import { ArchitectureLayeredView } from './ArchitectureLayeredView';
 import { ArchitectureGitHistory } from './ArchitectureGitHistory';
 import { ArchitectureInspector } from './ArchitectureInspector';
 import {
@@ -32,7 +31,6 @@ import {
   RuntimeInspector,
 } from './ArchitectureRuntime';
 import {
-  ARCHITECTURE_PAGE_SIZE,
   architectureApi,
   PROJECT_NODE_ID,
   type ArchitectureLink,
@@ -56,13 +54,11 @@ const number = (value: number) => value.toLocaleString();
 
 interface ArchitectureLocation {
   focus: string;
-  offset: number;
   selected: string | null;
 }
 
 const overview: ArchitectureLocation = {
   focus: PROJECT_NODE_ID,
-  offset: 0,
   selected: null,
 };
 
@@ -132,25 +128,16 @@ function ArchitectureProject({
   const [meta, setMeta] = useState<ArchitectureMeta | null | undefined>(() =>
     root ? undefined : null,
   );
-  const [
-    {
-      current: { focus, offset, selected },
-      history,
-    },
-    setNavigation,
-  ] = useState<{
-    current: ArchitectureLocation;
-    history: ArchitectureLocation[];
-  }>({ current: overview, history: [] });
+  const [{ focus, selected }, setNavigation] = useState(overview);
   const [link, setLink] = useState<ArchitectureLink | null>(null);
   const [constellationSelected, setConstellationSelected] =
     useState<ArchitectureNode | null>(null);
   const [rightPanel, setRightPanel] = useState<
     'node' | 'git' | 'runtime' | null
   >(null);
-  const [graphViewMode, setGraphViewMode] = useState<
-    'atlas' | 'galaxy' | 'layered' | 'flow'
-  >('atlas');
+  const [graphViewMode, setGraphViewMode] = useState<'atlas' | 'galaxy'>(
+    'atlas',
+  );
   const [sliceResult, setSliceResult] = useState<{
     key: string;
     data: ArchitectureSlice;
@@ -195,10 +182,9 @@ function ArchitectureProject({
     withoutSource?: number;
   }>();
   const version = meta?.indexedAt ?? 0;
-  const sliceKey = `${version}:${focus}:${offset}`;
+  const sliceKey = `${version}:${focus}`;
   const overlayKey = `${version}:${traceId}:${JSON.stringify(runtimeFilter)}`;
   const slice = sliceResult?.key === sliceKey ? sliceResult.data : null;
-  const parent = slice?.breadcrumbs.at(-2);
   const overlay =
     overlayResult?.key === overlayKey ? (overlayResult.data ?? null) : null;
   const selectedRun = runs.find((run) => run.id === traceId && run.hasReport);
@@ -216,9 +202,7 @@ function ArchitectureProject({
   const showRuntime = Boolean(
     selectedRun && (runtimeOnly || !version || selectedRun.tool === 'notebook'),
   );
-  const showAtlas = Boolean(
-    root && (graphViewMode === 'atlas' || graphViewMode === 'flow'),
-  );
+  const showAtlas = Boolean(root && graphViewMode === 'atlas');
   const observedKey = showRuntime ? overlayKey : `${overlayKey}:${sliceKey}`;
   const selectedObservedLink =
     observedLink?.key === observedKey ? observedLink.value : undefined;
@@ -262,14 +246,14 @@ function ArchitectureProject({
   useEffect(() => {
     if (!version || showAtlas) return;
     let current = true;
-    void architectureApi.slice(root, focus, offset).then(
+    void architectureApi.slice(root, focus).then(
       (data) => {
         if (current) setSliceResult({ key: sliceKey, data });
       },
       (error: unknown) => {
         if (!current) return;
         if (focus !== PROJECT_NODE_ID) {
-          setNavigation({ current: overview, history: [] });
+          setNavigation(overview);
           setLink(null);
           setStatus('该节点已不在当前索引中，已回到项目总览。');
         } else {
@@ -280,7 +264,7 @@ function ArchitectureProject({
     return () => {
       current = false;
     };
-  }, [root, version, focus, offset, sliceKey, showAtlas]);
+  }, [root, version, focus, sliceKey, showAtlas]);
 
   const normalizedQuery = showAtlas ? '' : query.trim();
   useEffect(() => {
@@ -383,10 +367,7 @@ function ArchitectureProject({
         if (jobId.current === id) setJob({ id, progress });
       });
       setMeta(result);
-      setNavigation(({ current }) => ({
-        current: { ...overview, focus: current.focus },
-        history: [],
-      }));
+      setNavigation((current) => ({ ...overview, focus: current.focus }));
       setLink(null);
       setStatus(
         result.reusedFiles
@@ -403,27 +384,11 @@ function ArchitectureProject({
   }
 
   function navigate(next: ArchitectureLocation) {
-    setNavigation((state) => {
-      const { current, history } = state;
-      if (
-        current.focus === next.focus &&
-        current.offset === next.offset &&
-        current.selected === next.selected
-      )
-        return state;
-
-      // A double-click selects the node before opening it. Keep that as one visit.
-      const previous = history.at(-1);
-      const opensPreview =
-        current.focus !== next.focus &&
-        current.selected === next.focus &&
-        previous?.focus === current.focus &&
-        previous.offset === current.offset;
-      return {
-        current: next,
-        history: opensPreview ? history : [...history, current],
-      };
-    });
+    setNavigation((current) =>
+      current.focus === next.focus && current.selected === next.selected
+        ? current
+        : next,
+    );
     setLink(null);
     setError('');
   }
@@ -432,20 +397,6 @@ function ArchitectureProject({
     navigate({ ...overview, focus: node.id });
     revealNode();
     setQuery('');
-  }
-
-  function goBack() {
-    setNavigation((state) => {
-      const previous = state.history.at(-1);
-      if (previous)
-        return { current: previous, history: state.history.slice(0, -1) };
-      return parent
-        ? { current: { ...overview, focus: parent.id }, history: [] }
-        : state;
-    });
-    setLink(null);
-    setQuery('');
-    setError('');
   }
 
   async function openCommittedFile(path: string) {
@@ -498,7 +449,7 @@ function ArchitectureProject({
     if (pane.hidden) pane.setHidden(false);
   }
   function selectNode(node: ArchitectureNode) {
-    navigate({ focus, offset, selected: node.id === focus ? null : node.id });
+    navigate({ focus, selected: node.id === focus ? null : node.id });
     setRightPanel('node');
   }
   function inspectLink(next: ArchitectureLink | null) {
@@ -544,70 +495,31 @@ function ArchitectureProject({
   const showOverlay =
     selectedRun && overlayResult?.key === overlayKey ? overlayResult : null;
 
-  const views = (
-    <>
-      {(root || meta) && (
-        <div
-          className="architecture-view-switch"
-          role="group"
-          aria-label="架构视图切换"
-        >
-          {root && (
-            <button
-              type="button"
-              aria-label="架构总览"
-              aria-pressed={graphViewMode === 'atlas'}
-              onClick={() => setGraphViewMode('atlas')}
-            >
-              <AtlasIcon name="graph" />
-              总览
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label="星系图"
-            aria-pressed={graphViewMode === 'galaxy'}
-            onClick={() => setGraphViewMode('galaxy')}
-          >
-            <AtlasIcon name="star" />
-            星系
-          </button>
-          <button
-            type="button"
-            aria-label="分层架构"
-            aria-pressed={
-              graphViewMode === 'layered' || graphViewMode === 'flow'
-            }
-            onClick={() => setGraphViewMode(showAtlas ? 'flow' : 'layered')}
-            title={
-              showAtlas
-                ? '分列查看当前板块的使用方与依赖'
-                : '查看源码层级、循环依赖与文件内部结构'
-            }
-          >
-            <AtlasIcon name="layers" />
-            分层
-          </button>
-        </div>
-      )}
-      {graphViewMode === 'flow' && (
-        <button
-          className="arch-switch-layout"
-          onClick={() => setGraphViewMode('layered')}
-          title="查看当前源码层级的 ELK 布局与循环检测"
-        >
-          源码分层 ↗
-        </button>
-      )}
-      {root && graphViewMode === 'layered' && (
-        <button
-          className="arch-switch-layout"
-          onClick={() => setGraphViewMode('flow')}
-        >
-          板块分层
-        </button>
-      )}
-    </>
+  const views = root && (
+    <div
+      className="architecture-view-switch"
+      role="group"
+      aria-label="架构视图切换"
+    >
+      <button
+        type="button"
+        aria-label="架构总览"
+        aria-pressed={graphViewMode === 'atlas'}
+        onClick={() => setGraphViewMode('atlas')}
+      >
+        <AtlasIcon name="graph" />
+        总览
+      </button>
+      <button
+        type="button"
+        aria-label="星系图"
+        aria-pressed={graphViewMode === 'galaxy'}
+        onClick={() => setGraphViewMode('galaxy')}
+      >
+        <AtlasIcon name="star" />
+        星系
+      </button>
+    </div>
   );
   const issues = (meta?.skippedCount ?? 0) + (meta?.syntaxErrors ?? 0);
   const controls = root && (
@@ -737,7 +649,6 @@ function ArchitectureProject({
           <div className="architecture-atlas-host" hidden={!showAtlas}>
             <ProjectAtlas
               views={views}
-              layered={graphViewMode === 'flow'}
               controls={controls}
               onOpenAnalysis={onOpenAnalysis}
               key={root + ':' + version}
@@ -769,77 +680,6 @@ function ArchitectureProject({
                   {focusMode ? '自由星系' : '聚焦视图'}
                 </button>
               )}
-              {meta && graphViewMode !== 'galaxy' && (
-                <nav className="architecture-breadcrumb" aria-label="架构层级">
-                  <button
-                    className="architecture-back"
-                    aria-label="返回上一处"
-                    type="button"
-                    disabled={!history.length && !parent}
-                    onClick={goBack}
-                  >
-                    ←
-                  </button>
-                  {slice?.breadcrumbs.map((node, index) => (
-                    <span key={node.id}>
-                      {index > 0 && <span aria-hidden="true">/</span>}
-                      <button
-                        type="button"
-                        aria-current={
-                          node.id === slice.focus.id ? 'location' : undefined
-                        }
-                        onClick={() => enter(node)}
-                        title={node.path || node.name}
-                      >
-                        {node.name}
-                      </button>
-                    </span>
-                  ))}
-                  {slice && slice.focus.children > ARCHITECTURE_PAGE_SIZE && (
-                    <div className="architecture-pagination">
-                      <button
-                        type="button"
-                        aria-label="架构上一组"
-                        disabled={offset === 0}
-                        onClick={() =>
-                          navigate({
-                            focus,
-                            offset: Math.max(
-                              0,
-                              offset - ARCHITECTURE_PAGE_SIZE,
-                            ),
-                            selected: null,
-                          })
-                        }
-                      >
-                        ‹
-                      </button>
-                      <span>
-                        {offset + 1}–{offset + slice.nodes.length} /{' '}
-                        {slice.focus.children}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label="架构下一组"
-                        disabled={
-                          offset + ARCHITECTURE_PAGE_SIZE >=
-                          slice.focus.children
-                        }
-                        onClick={() =>
-                          navigate({
-                            focus,
-                            offset: offset + ARCHITECTURE_PAGE_SIZE,
-                            selected: null,
-                          })
-                        }
-                      >
-                        ›
-                      </button>
-                    </div>
-                  )}
-                </nav>
-              )}
-
               {meta && (
                 <>
                   {' '}
@@ -1082,18 +922,7 @@ function ArchitectureProject({
                   }}
                 />
               ) : slice && inspected ? (
-                graphViewMode === 'layered' ? (
-                  <ArchitectureLayeredView
-                    key={`layered:${root}:${slice.focus.id}:${offset}`}
-                    root={root}
-                    slice={slice}
-                    links={visibleLinks}
-                    selected={selected}
-                    overlay={overlay}
-                    onSelect={selectNode}
-                    onEnter={enter}
-                  />
-                ) : canFocus && focusMode ? (
+                canFocus && focusMode ? (
                   <SymbolFocus
                     slice={slice}
                     links={visibleLinks}

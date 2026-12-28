@@ -52,8 +52,18 @@ export const ideApi = {
   writeFile: (root: string, relativePath: string, content: string) =>
     invoke<number>('ide_write_file', { root, relativePath, content }),
 
-  createEntry: (root: string, relativePath: string, isDir: boolean) =>
-    invoke<string>('ide_create_entry', { root, relativePath, isDir }),
+  createEntry: (
+    root: string,
+    relativePath: string,
+    isDir: boolean,
+    initialContent?: string,
+  ) =>
+    invoke<string>('ide_create_entry', {
+      root,
+      relativePath,
+      isDir,
+      initialContent: initialContent ?? null,
+    }),
 
   renameEntry: (root: string, fromRelative: string, toRelative: string) =>
     invoke<string>('ide_rename_entry', { root, fromRelative, toRelative }),

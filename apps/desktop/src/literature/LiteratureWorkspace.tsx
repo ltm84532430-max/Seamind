@@ -67,6 +67,7 @@ function writeLiteratureSidebarCollapsed(collapsed: boolean): void {
 }
 
 export interface LiteratureWorkspaceProps {
+  active?: boolean;
   onOpenMindmap?: (markdown: string, title: string) => void;
   onOpenKnowledgeDoc?: (
     relativePath: string,
@@ -80,6 +81,7 @@ export interface LiteratureWorkspaceProps {
 }
 
 export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
+  active = true,
   onOpenMindmap,
   onOpenKnowledgeDoc,
   onImportEpubToShelf,
@@ -540,7 +542,11 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     });
   }, []);
 
-  useSidebarCollapseShortcut(toggleSidebarCollapsed, !readerPaper);
+  useSidebarCollapseShortcut(
+    toggleSidebarCollapsed,
+    active && !readerPaper,
+    'literature',
+  );
 
   const handleReaderStarted = useCallback(
     (paperId: string) => {

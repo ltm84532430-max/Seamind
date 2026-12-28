@@ -465,7 +465,7 @@ export default function LibraryPanel({
   onNavigateToLine,
 }: LibraryPanelProps) {
   const [activeTab, setActiveTab] = useState<'files' | 'outline'>('files');
-  useSidebarCollapseShortcut(onToggleCollapse, shortcutActive);
+  useSidebarCollapseShortcut(onToggleCollapse, shortcutActive, 'mindmap');
   const [sortMode, setSortMode] = useState<SortMode>('updated');
   const [collapsedFolders, setCollapsedFolders] =
     useState<Set<string>>(readCollapsedFolders);

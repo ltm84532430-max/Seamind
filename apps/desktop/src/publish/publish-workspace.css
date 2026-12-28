@@ -3536,6 +3536,101 @@
   white-space: nowrap;
 }
 
+/* ─── Long-Press Drag & Drop File Reordering (100% Flat CSS) ─────────────── */
+
+.pub-sidebar.is-dragging-item {
+  user-select: none;
+  cursor: grabbing;
+}
+
+.pub-sidebar.is-dragging-item .pub-file-main,
+.pub-sidebar.is-dragging-item .pub-folder-row {
+  cursor: grabbing;
+}
+
+.pub-sidebar.is-dragging-item .pub-row-actions {
+  display: none;
+}
+
+.pub-file-row.is-drag-source {
+  opacity: 0.38;
+}
+
+.pub-file-row.is-drop-before::before,
+.pub-file-row.is-drop-after::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--ui-accent-solid);
+  pointer-events: none;
+  z-index: 6;
+}
+
+.pub-file-row.is-drop-before::before {
+  top: -1px;
+}
+
+.pub-file-row.is-drop-after::after {
+  bottom: -1px;
+}
+
+.pub-folder-row-wrap.is-drop-target {
+  background: color-mix(in srgb, var(--ui-accent-solid) 14%, transparent);
+  outline: 1.5px dashed var(--ui-accent-solid);
+  outline-offset: -1.5px;
+}
+
+.pub-empty-folder-actions.is-drop-target {
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ui-accent-solid) 11%, transparent);
+  outline: 1.5px dashed var(--ui-accent-solid);
+  outline-offset: -1.5px;
+}
+
+.pub-drag-ghost {
+  position: fixed;
+  z-index: 220;
+  max-width: 244px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--ui-accent-solid);
+  background: var(--ui-surface-card, var(--ui-surface-canvas));
+  color: var(--ui-ink-primary);
+  box-shadow: var(--ui-shadow-lg);
+  pointer-events: none;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pub-drag-ghost-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pub-drag-ghost-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pub-drag-ghost-hint {
+  font-size: 10.5px;
+  color: var(--ui-accent-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 960px) {
   .pub-git-health-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

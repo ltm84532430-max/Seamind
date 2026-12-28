@@ -10,9 +10,9 @@ import {
   mcpToolSpecs,
 } from '../src/agent/capabilities';
 
-const MAX_MCP_TOOLS = 64;
-const MAX_AGENT_TOOLS = 64;
-const MAX_AGENT_TOOLS_BYTES = 180_000;
+const MAX_MCP_TOOLS = 256;
+const MAX_AGENT_TOOLS = 128;
+const MAX_AGENT_TOOLS_BYTES = 360_000;
 
 function toolNames(
   tools: Array<{ name?: string; function?: { name: string } }>,
@@ -34,31 +34,65 @@ describe('agent tool surfaces', () => {
     );
   });
 
-  it('exposes only the current workspace tools, and leaves unrelated workspaces unchanged', () => {
-    expect(toolNames(agentToolCatalogForWorkspace('mindmap') ?? [])).toEqual(
-      toolNames(agentToolDefinitionsFor('mindmap')),
-    );
+  it('exposes aligned workspace-specific tools across all workspaces and full catalog in terminal/agent/lab/editor', () => {
+    const mindmapWs = toolNames(agentToolCatalogForWorkspace('mindmap') ?? []);
+    expect(mindmapWs).toContain('seamind_get_workspace_state');
+    for (const name of toolNames(agentToolDefinitionsFor('mindmap'))) {
+      expect(mindmapWs).toContain(name);
+    }
+    expect(mindmapWs).toContain('knowledge_get_document_outline');
+    expect(mindmapWs).toContain('knowledge_propose_section_patch');
+    expect(mindmapWs).toContain('logic_chain_list');
+
     expect(toolNames(agentToolCatalogForWorkspace('knowledge') ?? [])).toEqual(
-      toolNames(agentToolDefinitionsFor('mindmap')),
+      mindmapWs,
     );
-    expect(toolNames(agentToolCatalogForWorkspace('reader') ?? [])).toEqual(
-      toolNames(agentToolDefinitionsFor('reader')),
-    );
-    expect(toolNames(agentToolCatalogForWorkspace('feed') ?? [])).toEqual(
-      toolNames(agentToolDefinitionsFor('feed')),
-    );
+
+    const readerWs = toolNames(agentToolCatalogForWorkspace('reader') ?? []);
+    expect(readerWs).toContain('seamind_get_workspace_state');
+    for (const name of toolNames(agentToolDefinitionsFor('reader'))) {
+      expect(readerWs).toContain(name);
+    }
+
+    const feedWs = toolNames(agentToolCatalogForWorkspace('feed') ?? []);
+    expect(feedWs).toEqual([
+      'seamind_get_workspace_state',
+      ...toolNames(agentToolDefinitionsFor('feed')),
+    ]);
+
     expect(toolNames(agentToolCatalogForWorkspace('player') ?? [])).toEqual([
+      'seamind_get_workspace_state',
       ...toolNames(agentToolDefinitionsFor('learning-path')),
       ...toolNames(agentToolDefinitionsFor('favorites')),
     ]);
+
     expect(toolNames(agentToolCatalogForWorkspace('exams') ?? [])).toEqual([
+      'seamind_get_workspace_state',
       'exam_list_papers',
       'exam_get_paper',
       'code_run_c',
       'code_run_python',
     ]);
+
     expect(toolNames(agentToolCatalogForWorkspace('literature') ?? [])).toEqual(
-      ['literature_list_papers'],
+      [
+        'seamind_get_workspace_state',
+        'literature_list_papers',
+        'literature_get_paper',
+        'library_search',
+        'library_read_document',
+      ],
+    );
+
+    expect(toolNames(agentToolCatalogForWorkspace('tasks') ?? [])).toEqual([
+      'seamind_get_workspace_state',
+      'tasks_list',
+      'tasks_propose_update',
+      'library_search',
+    ]);
+
+    expect(toolNames(agentToolCatalogForWorkspace('editor') ?? [])).toEqual(
+      toolNames(agentToolCatalog),
     );
     expect(toolNames(agentToolCatalogForWorkspace('lab') ?? [])).toEqual(
       toolNames(agentToolCatalog),
@@ -69,7 +103,6 @@ describe('agent tool surfaces', () => {
     expect(toolNames(agentToolCatalogForWorkspace('terminal') ?? [])).toEqual(
       toolNames(agentToolCatalog),
     );
-    expect(agentToolCatalogForWorkspace('tasks')).toBeNull();
   });
 
   it('keeps each registered batch inside the Rust tool limits', () => {

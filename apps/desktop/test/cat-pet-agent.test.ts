@@ -100,9 +100,18 @@ describe('cat pet Agent capability integration', () => {
     });
     expect(kbFocused.map((t) => t.function.name)).toEqual([
       'knowledge_get_current_document',
+      'knowledge_get_document_outline',
+      'knowledge_propose_section_patch',
       'knowledge_propose_document_edit',
+      'knowledge_propose_create_document',
+      'library_list_categories',
+      'library_list_documents',
       'library_search',
       'library_read_document',
+      'logic_chain_list',
+      'logic_chain_get',
+      'logic_chain_propose_update',
+      'seamind_get_workspace_state',
     ]);
 
     const erFocused = selectCatAgentToolDefinitions(null, '检查外键', {

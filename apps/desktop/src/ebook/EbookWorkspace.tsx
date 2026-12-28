@@ -3,6 +3,7 @@ import { useDebouncedValue } from '../workbench/use-debounced-value';
 import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNotebookLmStore } from '../notebooklm/notebooklm-store';
+import { EbookPageNavigation, type EbookPage } from './EbookPageNavigation';
 import {
   EbookContextMenu,
   type BookContextMenuTarget,
@@ -57,7 +58,6 @@ const NotebookStudioWorkspace = lazy(async () => {
 });
 
 type ShelfSort = 'recent' | 'title' | 'added';
-type EbookPage = 'shelf' | 'notebook' | 'plan' | 'online' | 'heatmap';
 type CategoryTarget =
   | { kind: 'epub'; book: EpubBookDocument }
   | { kind: 'pdf'; book: PdfBookDocument };
@@ -518,87 +518,14 @@ export default function EbookWorkspace({
     : 0;
 
   return (
-    <main
-      className="ebook-shelf"
-      data-ebook-page={page}
-      aria-label="电子书书架"
-    >
-      <nav className="ebook-page-tabs" aria-label="电子书页面">
-        <div className="ebook-page-tabs-inner">
-          <div
-            className="ebook-page-tabs-dock"
-            role="tablist"
-            aria-label="电子书页面切换"
-          >
-            {(
-              [
-                ['shelf', '我的书架'],
-                ['notebook', '研究笔记本'],
-                ['plan', '阅读计划'],
-                ['online', '在线找书'],
-                ['heatmap', '阅读热力'],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                role="tab"
-                id={`ebook-tab-${value}`}
-                aria-controls={`ebook-panel-${value}`}
-                aria-selected={page === value}
-                tabIndex={page === value ? 0 : -1}
-                className={page === value ? 'is-active' : ''}
-                onClick={() => selectPage(value)}
-                onKeyDown={(event) => {
-                  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')
-                    return;
-                  event.preventDefault();
-                  const pages: EbookPage[] = [
-                    'shelf',
-                    'notebook',
-                    'plan',
-                    'online',
-                    'heatmap',
-                  ];
-                  const offset = event.key === 'ArrowRight' ? 1 : -1;
-                  const next =
-                    pages[
-                      (pages.indexOf(value) + offset + pages.length) %
-                        pages.length
-                    ];
-                  selectPage(next);
-                  document.getElementById(`ebook-tab-${next}`)?.focus();
-                }}
-              >
-                <span className="ebook-page-tab-icon" aria-hidden="true">
-                  <EbookTabIcon page={value} />
-                </span>
-                <span>{label}</span>
-                {value === 'shelf' && books.length + pdfBooks.length > 0 && (
-                  <em className="ebook-page-tab-count is-subtle">
-                    {books.length + pdfBooks.length}
-                  </em>
-                )}
-                {value === 'plan' && activePlanCount > 0 && (
-                  <em className="ebook-page-tab-count">{activePlanCount}</em>
-                )}
-              </button>
-            ))}
-          </div>
-          {(books.length > 0 || pdfBooks.length > 0) && (
-            <div className="ebook-page-tabs-meta" aria-label="书库概览">
-              <i className="ebook-page-tabs-dot" aria-hidden="true" />
-              <span>{books.length + pdfBooks.length} 本书</span>
-              {bookCategories.length > 0 && (
-                <>
-                  <i className="ebook-page-tabs-sep" aria-hidden="true" />
-                  <span>{bookCategories.length} 分类</span>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      </nav>
+    <main className="ebook-shelf" data-ebook-page={page} aria-label="电子书">
+      <EbookPageNavigation
+        page={page}
+        onSelect={selectPage}
+        books={books.length + pdfBooks.length}
+        plans={activePlanCount}
+        categories={bookCategories.length}
+      />
       <div
         className="ebook-shelf-content"
         id="ebook-panel-shelf"
@@ -1407,60 +1334,6 @@ export default function EbookWorkspace({
       </div>
     </main>
   );
-}
-
-function EbookTabIcon({ page }: { page: EbookPage }) {
-  const props = {
-    width: 14,
-    height: 14,
-    viewBox: '0 0 16 16',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.5,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    'aria-hidden': true,
-  };
-  switch (page) {
-    case 'shelf':
-      return (
-        <svg {...props}>
-          <path d="M2.4 3.4h4A1.8 1.8 0 0 1 8.2 5.2v7.6H2.4V3.4Z" />
-          <path d="M13.6 3.4h-4a1.8 1.8 0 0 0-1.8 1.8v7.6h5.8V3.4Z" />
-        </svg>
-      );
-    case 'notebook':
-      return (
-        <svg {...props}>
-          <path d="M2.4 11.4a5.6 5.6 0 0 1 11.2 0" />
-          <path d="M4.8 11.4a3.2 3.2 0 0 1 6.4 0" />
-          <path d="M7.2 11.4a.8.8 0 0 1 1.6 0" />
-        </svg>
-      );
-    case 'plan':
-      return (
-        <svg {...props}>
-          <circle cx="8" cy="8" r="5.6" />
-          <path d="m5.7 8.1 1.6 1.6 3.1-3.3" />
-        </svg>
-      );
-    case 'online':
-      return (
-        <svg {...props}>
-          <circle cx="7.3" cy="7.3" r="4.6" />
-          <path d="m10.7 10.7 2.8 2.8" />
-        </svg>
-      );
-    case 'heatmap':
-      return (
-        <svg {...props}>
-          <rect x="2.5" y="2.5" width="4.4" height="4.4" rx="1.2" />
-          <rect x="9.1" y="2.5" width="4.4" height="4.4" rx="1.2" />
-          <rect x="2.5" y="9.1" width="4.4" height="4.4" rx="1.2" />
-          <rect x="9.1" y="9.1" width="4.4" height="4.4" rx="1.2" />
-        </svg>
-      );
-  }
 }
 
 function defaultPlanDate() {

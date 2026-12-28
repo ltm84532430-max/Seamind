@@ -15,7 +15,7 @@ import {
 } from '../src/agent/session';
 import type { AgentChatMessage, AgentToolCall } from '../src/agent/types';
 
-const MAX_AGENT_TOOLS = 24;
+const MAX_AGENT_TOOLS = 128;
 
 function toolCall(id: string, name: string): AgentToolCall {
   return {

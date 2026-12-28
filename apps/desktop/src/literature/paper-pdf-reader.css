@@ -19,6 +19,7 @@
 
 .paper-reader-shell {
   display: flex;
+  container: pdf-reader / inline-size;
   width: 100%;
   min-width: 0;
   min-height: 0;
@@ -1378,6 +1379,56 @@
   font-size: 10px;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+@container pdf-reader (max-width: 840px) {
+  .paper-reader-notes {
+    position: absolute;
+    z-index: 12;
+    inset: 0 auto 0 0;
+    width: min(260px, calc(100% - 40px));
+    min-width: 210px;
+    max-width: 88%;
+    flex-basis: auto;
+    border-right: 1px solid var(--line);
+    background: var(--panel);
+    box-shadow: 6px 0 18px rgb(0 0 0 / 12%);
+  }
+
+  .paper-reader-body.is-sidebar-closed .paper-reader-stage {
+    width: 100%;
+  }
+
+  .paper-reader-hint {
+    display: none;
+  }
+
+  .paper-reader-header {
+    min-height: 44px;
+    flex-basis: 44px;
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  .paper-reader-kicker {
+    display: none;
+  }
+
+  .paper-reader-heading strong {
+    max-width: 100%;
+    font-size: 12.5px;
+  }
+
+  .paper-reader-toolbar {
+    min-height: 38px;
+    gap: 6px 10px;
+    padding: 5px 10px;
+  }
+
+  .paper-reader-pages label,
+  .paper-reader-mode > span {
+    display: none;
+  }
 }
 
 @media (max-width: 850px) {

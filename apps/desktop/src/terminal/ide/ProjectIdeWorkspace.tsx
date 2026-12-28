@@ -47,6 +47,7 @@ import {
   saveRecentIdeProject,
 } from './ide-model';
 import { IdeCodeEditor, type IdeJumpRequest } from './IdeCodeEditor';
+import type { CanvasMode, StudioHost } from '../engineering-studio/bridge';
 import { IdeExplorerTree, type IdeExplorerFilter } from './IdeExplorerTree';
 import { IdeMarkdownPreview } from './IdeMarkdownPreview';
 import {
@@ -151,6 +152,9 @@ import './git/ide-git.css';
 import './ide-gpu.css';
 import './ide-github.css';
 
+const EngineeringStudio = lazy(
+  () => import('../engineering-studio/EngineeringStudio'),
+);
 const PublishWorkspace = lazy(() =>
   import('../../publish/PublishWorkspace').then((m) => ({
     default: m.PublishWorkspace,
@@ -265,10 +269,28 @@ export function ProjectIdeWorkspace({
   const [primaryPath, setPrimaryPath] = useState<string | null>(null);
   const [secondaryPath, setSecondaryPath] = useState<string | null>(null);
   const [splitEditorOpen, setSplitEditorOpen] = useState(false);
+  const [dualPageOpen, setDualPageOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('seamind.ide.dualPage') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [focusedPane, setFocusedPane] = useState<'primary' | 'secondary'>(
     'primary',
   );
   const [showMinimap, setShowMinimap] = useState(true);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'seamind.ide.dualPage',
+        dualPageOpen ? '1' : '0',
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [dualPageOpen]);
   const [rawJsonNotebookPaths, setRawJsonNotebookPaths] = useState<
     Record<string, boolean>
   >({});
@@ -323,6 +345,18 @@ export function ProjectIdeWorkspace({
   >('editor');
   const [dataTab, setDataTab] = useState<'active' | 'background' | null>(null);
   const dataActive = centerMode === 'editor' && dataTab === 'active';
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioUsed, setStudioUsed] = useState(false);
+  const [canvasMode, setCanvasMode] = useState<CanvasMode>('closed');
+  const [canvasHost, setCanvasHost] = useState<HTMLDivElement | null>(null);
+  const [studioViews] = useState<StudioHost['views']>(() => new Map());
+  const studioVisible = studioOpen && centerMode === 'editor' && !dataActive;
+  const canvasVisible =
+    studioVisible && (canvasMode === 'full' || canvasMode === 'split');
+  const canvasOnly = canvasVisible && canvasMode === 'full';
+  const toolTabOpen = dataTab || canvasMode !== 'closed';
+  const rootRef = useRef(projectRoot);
+  rootRef.current = projectRoot;
   const [latestTestRecord, setLatestTestRecord] =
     useState<IdeTestingRecord | null>(() => loadIdeTestRecords()[0] ?? null);
   const [timedRunBusy, setTimedRunBusy] = useState(false);
@@ -414,6 +448,19 @@ export function ProjectIdeWorkspace({
   const logicDock = useLogicGraphDockState();
   const [logicGraphOpen, setLogicGraphOpen] = useState(false);
   const [logicGraphWidth, setLogicGraphWidth] = useState(420);
+  function showStudio(mode?: CanvasMode) {
+    setStudioUsed(true);
+    setCenterMode('editor');
+    setDataTab((t) => t && 'background');
+    setLogicGraphOpen(false);
+    setInteractiveOpen(false);
+    setStudioOpen(true);
+    if (mode) setCanvasMode(mode);
+  }
+  function toggleStudio() {
+    if (studioVisible) setStudioOpen(false);
+    else showStudio();
+  }
   const logicDragRef = useRef<{ startX: number; startW: number } | null>(null);
   const [pythonEnvs, setPythonEnvs] = useState<PythonEnvInfo[]>([]);
   const [selectedPythonPath, setSelectedPythonPath] = useState('');
@@ -841,6 +888,7 @@ export function ProjectIdeWorkspace({
     setCursorMap({});
     setOpenOrder([]);
     setDataTab(null);
+    setCanvasMode('closed');
     setPrimaryPath(null);
     setSecondaryPath(null);
     setSplitEditorOpen(false);
@@ -948,6 +996,7 @@ export function ProjectIdeWorkspace({
     ) => {
       if (!projectRoot || !isTauri()) return;
       const pane = options?.targetPane ?? focusedPane;
+      setCanvasMode((m) => (m === 'full' ? 'background' : m));
       setDataTab((tab) => tab && 'background');
       setCenterMode('editor');
 
@@ -1557,6 +1606,7 @@ export function ProjectIdeWorkspace({
       });
       setCenterMode('editor');
       setInteractiveOpen(false);
+      setStudioOpen(false);
       setLogicGraphOpen(true);
       openLogicGraphDock({
         ownerKind: 'file',
@@ -1862,7 +1912,8 @@ export function ProjectIdeWorkspace({
   useEffect(() => {
     if (!active) return;
     const onKeyDownCapture = (e: KeyboardEvent) => {
-      if (centerMode !== 'editor' || dataActive || paletteMode) return;
+      if (centerMode !== 'editor' || dataActive || canvasOnly || paletteMode)
+        return;
       if (
         !activeBuffer ||
         !isIdeMarkdownFile(activeBuffer.language, activeBuffer.relativePath)
@@ -1911,6 +1962,7 @@ export function ProjectIdeWorkspace({
     active,
     activeBuffer,
     centerMode,
+    canvasOnly,
     dataActive,
     handleSaveFile,
     mdViewModes,
@@ -2622,6 +2674,8 @@ export function ProjectIdeWorkspace({
   const handleRunInteractiveCode = useCallback(
     async (cellTitle: string, code: string) => {
       if (!code.trim()) return;
+      setStudioOpen(false);
+      setLogicGraphOpen(false);
       setInteractiveOpen(true);
       const kernelId = await ensurePythonKernel();
       if (!kernelId) return;
@@ -3035,6 +3089,7 @@ export function ProjectIdeWorkspace({
       : 'source';
     const editorElement = (
       <IdeCodeEditor
+        studioViews={studioViews}
         fileKey={`${projectRoot}::${buf.relativePath}`}
         projectRoot={projectRoot}
         relativePath={buf.relativePath}
@@ -3054,6 +3109,7 @@ export function ProjectIdeWorkspace({
           ),
         )}
         showMinimap={showMinimap && mdMode !== 'preview'}
+        dualPage={dualPageOpen && !splitEditorOpen && mdMode === 'source'}
         jumpRequest={
           jumpRequest?.path === buf.relativePath ? jumpRequest.req : null
         }
@@ -3322,10 +3378,13 @@ export function ProjectIdeWorkspace({
                             type="button"
                             role="menuitem"
                             className="ide-menu-item"
-                            disabled={!dataActive && !activePath}
+                            disabled={
+                              !dataActive && !activePath && !canvasVisible
+                            }
                             onClick={() => {
                               setTopbarMenuOpen(null);
                               if (dataActive) setDataTab(null);
+                              else if (canvasVisible) setCanvasMode('closed');
                               else if (activePath) handleCloseTab(activePath);
                             }}
                           >
@@ -3335,6 +3394,19 @@ export function ProjectIdeWorkspace({
                       )}
                       {key === 'view' && (
                         <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              toggleStudio();
+                            }}
+                          >
+                            {studioVisible
+                              ? '收起工程思维工坊'
+                              : '工程思维工坊'}
+                          </button>
                           <button
                             type="button"
                             role="menuitem"
@@ -3389,6 +3461,28 @@ export function ProjectIdeWorkspace({
                           >
                             <span>
                               {showMinimap ? '隐藏缩略图' : '显示缩略图'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setCenterMode('editor');
+                              setDualPageOpen((prev) => {
+                                const next = !prev;
+                                if (next) {
+                                  setSplitEditorOpen(false);
+                                }
+                                return next;
+                              });
+                            }}
+                          >
+                            <span>
+                              {dualPageOpen && !splitEditorOpen
+                                ? '退出双页连续代码阅读'
+                                : '双页连续代码阅读（左页接续右页）'}
                             </span>
                           </button>
                           <button
@@ -3460,6 +3554,8 @@ export function ProjectIdeWorkspace({
                             className="ide-menu-item"
                             onClick={() => {
                               setTopbarMenuOpen(null);
+                              setStudioOpen(false);
+                              setLogicGraphOpen(false);
                               if (centerMode !== 'editor') {
                                 setCenterMode('editor');
                                 setInteractiveOpen(true);
@@ -3813,16 +3909,21 @@ export function ProjectIdeWorkspace({
           </button>
           <button
             type="button"
-            className={`ide-layout-icon${splitEditorOpen ? ' is-active' : ''}`}
+            className={`ide-layout-icon${splitEditorOpen && centerMode === 'editor' ? ' is-active' : ''}`}
             title="左右分屏对照编辑两个文件"
             aria-label="左右分屏对照编辑"
+            aria-pressed={splitEditorOpen && centerMode === 'editor'}
             onClick={() => {
+              setCenterMode('editor');
               setSplitEditorOpen((prev) => {
                 const next = !prev;
-                if (next && !secondaryPath) {
-                  const other =
-                    openOrder.find((p) => p !== primaryPath) ?? primaryPath;
-                  setSecondaryPath(other ?? null);
+                if (next) {
+                  setDualPageOpen(false);
+                  if (!secondaryPath) {
+                    const other =
+                      openOrder.find((p) => p !== primaryPath) ?? primaryPath;
+                    setSecondaryPath(other ?? null);
+                  }
                 }
                 return next;
               });
@@ -3840,6 +3941,70 @@ export function ProjectIdeWorkspace({
             >
               <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
               <path d="M8 2.5v11" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`ide-layout-icon${dualPageOpen && !splitEditorOpen && centerMode === 'editor' ? ' is-active is-dual-active' : ''}`}
+            title={
+              dualPageOpen && !splitEditorOpen && centerMode === 'editor'
+                ? '退出双页连续代码阅读'
+                : '双页连续代码阅读（单文件左页接续右页）'
+            }
+            aria-label="双页连续代码阅读"
+            aria-pressed={
+              dualPageOpen && !splitEditorOpen && centerMode === 'editor'
+            }
+            onClick={() => {
+              setCenterMode('editor');
+              setDualPageOpen((prev) => {
+                const next = !prev;
+                if (next) {
+                  setSplitEditorOpen(false);
+                }
+                return next;
+              });
+            }}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              {dualPageOpen && !splitEditorOpen && centerMode === 'editor' && (
+                <>
+                  <rect
+                    x="2.8"
+                    y="3.3"
+                    width="4.2"
+                    height="9.4"
+                    rx="0.6"
+                    fill="currentColor"
+                    fillOpacity="0.16"
+                    stroke="none"
+                  />
+                  <rect
+                    x="9"
+                    y="3.3"
+                    width="4.2"
+                    height="9.4"
+                    rx="0.6"
+                    fill="currentColor"
+                    fillOpacity="0.16"
+                    stroke="none"
+                  />
+                </>
+              )}
+              <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
+              <path
+                d="M8 3.9v1.7M8 7.15v1.7M8 10.4v1.7"
+                strokeLinecap="round"
+              />
             </svg>
           </button>
           <button
@@ -3880,6 +4045,8 @@ export function ProjectIdeWorkspace({
             title="切换右侧交互台与张量显微镜"
             aria-label="切换右侧交互台"
             onClick={() => {
+              setStudioOpen(false);
+              setLogicGraphOpen(false);
               if (centerMode !== 'editor') {
                 setCenterMode('editor');
                 setInteractiveOpen(true);
@@ -4042,6 +4209,7 @@ export function ProjectIdeWorkspace({
               className={`ide-activity-btn${interactiveOpen && centerMode === 'editor' ? ' is-active' : ''}`}
               title="ML 交互台与张量显微镜"
               onClick={() => {
+                setStudioOpen(false);
                 if (centerMode !== 'editor') {
                   setCenterMode('editor');
                   setLogicGraphOpen(false);
@@ -4053,6 +4221,36 @@ export function ProjectIdeWorkspace({
               }}
             >
               <IdeFlaskNavIcon />
+            </button>
+            <button
+              type="button"
+              className={`ide-activity-btn${studioVisible ? ' is-active' : ''}`}
+              title="工程思维工坊 · 方案、组件库与 Agent"
+              aria-label="工程思维工坊"
+              aria-pressed={studioVisible}
+              onClick={toggleStudio}
+            >
+              <svg
+                width="19"
+                height="19"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.65"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                <path d="M12 2.6 20.4 7.4v9.2L12 21.4 3.6 16.6V7.4L12 2.6Z" />
+                <path d="M3.6 7.4 12 12.2l8.4-4.8M12 12.2v9.2" />
+                <circle
+                  cx="12"
+                  cy="7.4"
+                  r="1.25"
+                  fill="currentColor"
+                  stroke="none"
+                />
+              </svg>
             </button>
             <button
               type="button"
@@ -4789,9 +4987,11 @@ export function ProjectIdeWorkspace({
                                 <input
                                   type="checkbox"
                                   checked={interactiveOpen}
-                                  onChange={(e) =>
-                                    setInteractiveOpen(e.target.checked)
-                                  }
+                                  onChange={(e) => {
+                                    setStudioOpen(false);
+                                    setLogicGraphOpen(false);
+                                    setInteractiveOpen(e.target.checked);
+                                  }}
                                 />
                               </label>
                               <label className="ide-obs-toggle-row">
@@ -5163,13 +5363,59 @@ export function ProjectIdeWorkspace({
 
         {/* Center Editor + Tabs + Breadcrumbs + Optional Diff + Bottom Terminal */}
         <div className="ide-center">
-          {centerMode === 'editor' && (openOrder.length > 0 || dataTab) && (
+          {centerMode === 'editor' && (openOrder.length > 0 || toolTabOpen) && (
             <div className="ide-editor-tabbar">
               <div
                 className="ide-tabs-strip"
                 role="tablist"
                 aria-label="已打开的文件与工具"
               >
+                {canvasMode !== 'closed' && (
+                  <div
+                    className={`ide-tab${canvasVisible ? ' is-active' : ''}`}
+                    role="tab"
+                    tabIndex={0}
+                    aria-selected={canvasVisible}
+                    onClick={() =>
+                      showStudio(canvasMode === 'split' ? 'split' : 'full')
+                    }
+                    onKeyDown={(e) => {
+                      if (
+                        e.currentTarget === e.target &&
+                        (e.key === 'Enter' || e.key === ' ')
+                      )
+                        showStudio('full');
+                    }}
+                  >
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                      style={{ flexShrink: 0, opacity: 0.78 }}
+                    >
+                      <path d="M8 1.8L13.8 5.2v5.6L8 14.2 2.2 10.8V5.2L8 1.8z" />
+                      <path d="M2.2 5.2L8 8.6l5.8-3.4M8 8.6v5.6" />
+                    </svg>
+                    <span className="ide-tab-name">工程画布</span>
+                    <button
+                      type="button"
+                      className="ide-tab-close"
+                      aria-label="关闭工程画布标签"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCanvasMode('closed');
+                      }}
+                    >
+                      <IdeCloseGlyph />
+                    </button>
+                  </div>
+                )}
                 {dataTab && (
                   <div
                     role="tab"
@@ -5203,7 +5449,8 @@ export function ProjectIdeWorkspace({
                   const buf = buffers[path];
                   if (!buf) return null;
                   const dirty = buf.content !== buf.savedContent;
-                  const isActive = !dataActive && path === activePath;
+                  const isActive =
+                    !dataActive && !canvasOnly && path === activePath;
                   return (
                     <div
                       key={path}
@@ -5235,7 +5482,9 @@ export function ProjectIdeWorkspace({
               </div>
               <div
                 className="ide-tabbar-actions"
-                style={dataActive ? { display: 'none' } : undefined}
+                style={
+                  dataActive || canvasOnly ? { display: 'none' } : undefined
+                }
               >
                 {activeBuffer &&
                   isTestableIdeLanguage(activeBuffer.language) && (
@@ -5389,53 +5638,61 @@ export function ProjectIdeWorkspace({
           )}
 
           {/* VS Code Breadcrumbs Bar (hidden while full-stage Git Graph/Diff/Conflict is focused) */}
-          {centerMode === 'editor' && !dataActive && activeBuffer && (
-            <div className="ide-breadcrumbs" aria-label="文件路径与符号面包屑">
-              <div className="ide-breadcrumbs-trail">
-                {activeBuffer.relativePath.split('/').map((seg, idx, arr) => (
-                  <span key={`${seg}-${idx}`} className="ide-crumb-seg">
-                    {idx > 0 && <i className="ide-crumb-sep">&rsaquo;</i>}
-                    <span
-                      className={idx === arr.length - 1 ? 'is-file' : undefined}
-                    >
-                      {seg}
+          {centerMode === 'editor' &&
+            !dataActive &&
+            !canvasOnly &&
+            activeBuffer && (
+              <div
+                className="ide-breadcrumbs"
+                aria-label="文件路径与符号面包屑"
+              >
+                <div className="ide-breadcrumbs-trail">
+                  {activeBuffer.relativePath.split('/').map((seg, idx, arr) => (
+                    <span key={`${seg}-${idx}`} className="ide-crumb-seg">
+                      {idx > 0 && <i className="ide-crumb-sep">&rsaquo;</i>}
+                      <span
+                        className={
+                          idx === arr.length - 1 ? 'is-file' : undefined
+                        }
+                      >
+                        {seg}
+                      </span>
                     </span>
-                  </span>
-                ))}
-                {activeSymbolChain.map((sym) => (
+                  ))}
+                  {activeSymbolChain.map((sym) => (
+                    <button
+                      key={`${sym.kind}-${sym.name}-${sym.line}`}
+                      type="button"
+                      className="ide-crumb-symbol"
+                      title={`${sym.kind} · 第 ${sym.line} 行`}
+                      onClick={() => {
+                        setPaletteMode('symbols');
+                        setPaletteQuery('');
+                        setPaletteIdx(0);
+                      }}
+                    >
+                      <i className="ide-crumb-sep">&rsaquo;</i>
+                      <em className="ide-sym-kind">{sym.kind}</em>
+                      <span>{sym.name}</span>
+                    </button>
+                  ))}
+                </div>
+                {activeBuffer.symbols.length > 0 && (
                   <button
-                    key={`${sym.kind}-${sym.name}-${sym.line}`}
                     type="button"
-                    className="ide-crumb-symbol"
-                    title={`${sym.kind} · 第 ${sym.line} 行`}
+                    className="ide-crumb-outline-btn"
+                    title="当前文件符号大纲 (Ctrl+Shift+O)"
                     onClick={() => {
                       setPaletteMode('symbols');
                       setPaletteQuery('');
                       setPaletteIdx(0);
                     }}
                   >
-                    <i className="ide-crumb-sep">&rsaquo;</i>
-                    <em className="ide-sym-kind">{sym.kind}</em>
-                    <span>{sym.name}</span>
+                    符号 ({activeBuffer.symbols.length})
                   </button>
-                ))}
+                )}
               </div>
-              {activeBuffer.symbols.length > 0 && (
-                <button
-                  type="button"
-                  className="ide-crumb-outline-btn"
-                  title="当前文件符号大纲 (Ctrl+Shift+O)"
-                  onClick={() => {
-                    setPaletteMode('symbols');
-                    setPaletteQuery('');
-                    setPaletteIdx(0);
-                  }}
-                >
-                  符号 ({activeBuffer.symbols.length})
-                </button>
-              )}
-            </div>
-          )}
+            )}
 
           {dataTab && (
             <div
@@ -5481,7 +5738,7 @@ export function ProjectIdeWorkspace({
           {/* Center Stage: Gitilla Commit Graph / Interactive Diff / Conflict Resolver / Code Editor */}
           <div
             style={dataActive ? { display: 'none' } : undefined}
-            className={`ide-editor-stage${centerMode === 'editor' && splitEditorOpen ? ' is-split' : ''}`}
+            className={`ide-editor-stage${centerMode === 'editor' && splitEditorOpen ? ' is-split' : ''}${canvasOnly ? ' es-exclusive' : ''}`}
           >
             {centerMode === 'github' ? (
               <IdeGitHubView
@@ -5800,6 +6057,9 @@ export function ProjectIdeWorkspace({
                 )}
                 {splitEditorOpen &&
                   renderEditorPane('secondary', secondaryPath)}
+                {canvasVisible && (
+                  <div className="es-canvas-host" ref={setCanvasHost} />
+                )}
               </>
             )}
           </div>
@@ -5904,6 +6164,53 @@ export function ProjectIdeWorkspace({
           )}
         </div>
 
+        {studioUsed && (
+          <Suspense fallback={null}>
+            <EngineeringStudio
+              key={projectRoot}
+              visible={studioVisible}
+              canvas={canvasMode}
+              show={setCanvasMode}
+              target={canvasHost}
+              onClose={() => setStudioOpen(false)}
+              host={{
+                root: projectRoot,
+                activePath,
+                files: buffers,
+                provider,
+                views: studioViews,
+                current: () => ({
+                  root: rootRef.current,
+                  files: buffersRef.current,
+                }),
+                open: (path, line) => void openFile(path, { line }),
+                created: (path) => {
+                  if (rootRef.current !== projectRoot) return;
+                  void refreshDirectory(projectRoot, '');
+                  const dir = path.split('/').slice(0, -1).join('/');
+                  if (dir) void refreshDirectory(projectRoot, dir);
+                  setIndexedFiles((prev) =>
+                    prev.includes(path) ? prev : [...prev, path],
+                  );
+                  void openFile(path);
+                },
+                update: (path, original, content) => {
+                  setBuffers((prev) =>
+                    prev[path]?.content === original
+                      ? { ...prev, [path]: { ...prev[path], content } }
+                      : prev,
+                  );
+                  scheduleSymbolRefresh(path, content);
+                  scheduleLspSyncAndLint(
+                    path,
+                    detectIdeLanguage(path),
+                    content,
+                  );
+                },
+              }}
+            />
+          </Suspense>
+        )}
         {/* Right Companion Interactive Execution & Tensor Microscope */}
         {interactiveOpen && centerMode === 'editor' && (
           <IdeInteractivePanel

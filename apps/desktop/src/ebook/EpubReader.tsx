@@ -1,6 +1,11 @@
 import { useWorkspacePhase } from '../performance/lifecycle/use-workspace-runtime';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import {
+  applyEpubResponsiveLayout,
+  computeEpubStageLayout,
+  type EpubLayoutTier,
+} from './reader-layout';
 import ReaderHeader from './ReaderHeader';
 import { EpubTocPanel } from './EpubTocPanel';
 import { ReaderPixelProgressBar } from '../components/ReaderPixelProgressBar';
@@ -507,8 +512,11 @@ export default function EpubReader({
   ) => void;
   onClose: () => void;
 }) {
+  const readerShellRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<FoliateViewElement | null>(null);
+  const layoutTierRef = useRef<EpubLayoutTier | null>(null);
+  const overlayTocModeRef = useRef<boolean | null>(null);
   const [title, setTitle] = useState(selection.title);
   const [author, setAuthor] = useState('');
   const [coverDataUrl, setCoverDataUrl] = useState(
@@ -959,14 +967,84 @@ export default function EpubReader({
   }, [viewActive, selection.progressKey]);
 
   useEffect(() => {
+    const shell = readerShellRef.current;
+    const stage = stageRef.current;
+    if (!shell || !stage || typeof ResizeObserver === 'undefined') return;
+    let rafId = 0;
+    let settleTimer: number | undefined;
+    let prevStageWidth = -1;
+    let prevShellWidth = -1;
+
+    const applyLayoutNow = () => {
+      const shellW = shell.clientWidth;
+      const stageW = stage.clientWidth;
+      if (shellW <= 0 || stageW <= 0) return;
+      if (
+        Math.abs(stageW - prevStageWidth) < 2 &&
+        Math.abs(shellW - prevShellWidth) < 2 &&
+        layoutTierRef.current !== null
+      ) {
+        return;
+      }
+      prevStageWidth = stageW;
+      prevShellWidth = shellW;
+
+      const layout = computeEpubStageLayout(stageW, {
+        shellWidthPx: shellW,
+        isFixedLayout,
+        previousTier: layoutTierRef.current,
+      });
+      layoutTierRef.current = layout.tier;
+
+      // Auto-collapse docked TOC into drawer when entering narrow / dual-screen split
+      if (overlayTocModeRef.current !== layout.autoOverlayToc) {
+        overlayTocModeRef.current = layout.autoOverlayToc;
+        if (layout.autoOverlayToc) {
+          setSidebarOpen(false);
+        }
+      }
+
+      if (viewRef.current) {
+        applyEpubResponsiveLayout(viewRef.current, layout);
+      }
+    };
+
+    const scheduleLayout = () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const draggingSplit = Boolean(
+          shell.closest('.app-shell.is-split-dragging'),
+        );
+        if (draggingSplit) {
+          if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+          settleTimer = window.setTimeout(applyLayoutNow, 110);
+          return;
+        }
+        applyLayoutNow();
+      });
+    };
+
+    applyLayoutNow();
+    const observer = new ResizeObserver(scheduleLayout);
+    observer.observe(shell);
+    observer.observe(stage);
+    return () => {
+      observer.disconnect();
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+    };
+  }, [isFixedLayout, loading]);
+
+  useEffect(() => {
     const main = stageRef.current?.parentElement;
     if (!main || !activeAiFootnote) return;
     let previousWidth = main.clientWidth;
     let previousHeight = main.clientHeight;
     const observer = new ResizeObserver(() => {
       if (
-        main.clientWidth !== previousWidth ||
-        main.clientHeight !== previousHeight
+        Math.abs(main.clientWidth - previousWidth) >= 2 ||
+        Math.abs(main.clientHeight - previousHeight) >= 2
       ) {
         setActiveAiFootnote(null);
       }
@@ -2568,8 +2646,23 @@ export default function EpubReader({
         viewRef.current = view;
 
         await view.open(selection.source);
-        setIsFixedLayout(Boolean(view.isFixedLayout));
+        const fixedLayout = Boolean(view.isFixedLayout);
+        setIsFixedLayout(fixedLayout);
         applyReaderSettings(view, readerSettingsRef.current, theme);
+        const initialShellW = readerShellRef.current?.clientWidth ?? 0;
+        const initialStageW = stageRef.current?.clientWidth ?? initialShellW;
+        if (initialStageW > 0) {
+          const initialLayout = computeEpubStageLayout(initialStageW, {
+            shellWidthPx: initialShellW,
+            isFixedLayout: fixedLayout,
+          });
+          layoutTierRef.current = initialLayout.tier;
+          if (initialLayout.autoOverlayToc) {
+            overlayTocModeRef.current = true;
+            setSidebarOpen(false);
+          }
+          applyEpubResponsiveLayout(view, initialLayout);
+        }
         if (cancelled) {
           view.close();
           view.remove();
@@ -2787,10 +2880,27 @@ export default function EpubReader({
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'b') {
       event.preventDefault();
+      event.stopPropagation();
       toggleBookmarkAt();
     } else if (event.key === 'Escape') {
       event.preventDefault();
-      onClose();
+      if (examDialogOpen) {
+        setExamDialogOpen(false);
+      } else if (aiAnalysisPreview) {
+        dismissAiAnalysisPreview();
+      } else if (selectionDraft) {
+        setSelectionDraft(null);
+      } else if (activeAiFootnote) {
+        setActiveAiFootnote(null);
+      } else if (searchOpen) {
+        setSearchOpen(false);
+      } else if (readerSettingsDetailsRef.current?.open) {
+        readerSettingsDetailsRef.current.open = false;
+      } else if (overlayTocModeRef.current && sidebarOpen) {
+        setSidebarOpen(false);
+      } else if (!embedded) {
+        onClose();
+      }
     } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
       event.preventDefault();
       void viewRef.current?.prev();
@@ -2819,17 +2929,28 @@ export default function EpubReader({
     (bookmark) => bookmark.cfi === currentCfi,
   );
 
-  const chapterExamPlan = resolveExamSourcePlan(
+  const chapterExamPlan = useMemo(() => {
+    if (!examDialogOpen) return null;
+    return resolveExamSourcePlan(
+      toc,
+      activeTocHref || sectionHref,
+      activeTocId,
+      sectionIndex,
+      (href) => viewRef.current?.book?.resolveHref?.(href) ?? null,
+      'chapter',
+    );
+  }, [
+    examDialogOpen,
     toc,
-    activeTocHref || sectionHref,
+    activeTocHref,
+    sectionHref,
     activeTocId,
     sectionIndex,
-    (href) => viewRef.current?.book?.resolveHref?.(href) ?? null,
-    'chapter',
-  );
+  ]);
 
   return (
     <div
+      ref={readerShellRef}
       className={`epub-reader${embedded ? ' is-workspace' : ''}`}
       data-theme={theme}
       data-palette={isFixedLayout ? 'light' : readerSettings.palette}

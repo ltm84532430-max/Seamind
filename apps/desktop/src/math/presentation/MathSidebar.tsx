@@ -310,7 +310,7 @@ export function MathSidebar({
     folderName: string;
   } | null>(null);
 
-  useSidebarCollapseShortcut(onToggleCollapse, active);
+  useSidebarCollapseShortcut(onToggleCollapse, active, 'math');
 
   // Close FAB & context menu on outside click
   useEffect(() => {

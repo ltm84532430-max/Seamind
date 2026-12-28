@@ -199,7 +199,12 @@ pub async fn ide_list_all_files(
                 if entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
                     && matches!(
                         name.as_ref(),
-                        "node_modules" | "__pycache__" | "target" | ".venv" | "venv" | ".ruff_cache"
+                        "node_modules"
+                            | "__pycache__"
+                            | "target"
+                            | ".venv"
+                            | "venv"
+                            | ".ruff_cache"
                     )
                 {
                     return false;
@@ -303,6 +308,7 @@ pub async fn ide_create_entry(
     root: String,
     relative_path: String,
     is_dir: bool,
+    initial_content: Option<String>,
 ) -> Result<String, String> {
     run_blocking(move || {
         let root_path = canonical_root(&root)?;
@@ -310,13 +316,35 @@ pub async fn ide_create_entry(
         if target.exists() {
             return Err("同名文件或目录已存在。".into());
         }
+        // Check the nearest existing ancestor before creating any missing folders.
+        if let Some(parent) = target.parent() {
+            let ancestor = parent
+                .ancestors()
+                .find(|dir| dir.exists())
+                .ok_or("无法定位父目录")?;
+            if !fs::canonicalize(ancestor)
+                .map_err(|e| e.to_string())?
+                .starts_with(&root_path)
+            {
+                return Err("禁止在项目目录外创建文件。".into());
+            }
+        }
         if is_dir {
             fs::create_dir_all(&target).map_err(|e| format!("新建目录失败：{e}"))?;
         } else {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败：{e}"))?;
             }
-            fs::write(&target, b"").map_err(|e| format!("新建文件失败：{e}"))?;
+            use std::io::Write;
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)
+                .map_err(|e| format!("新建文件失败：{e}"))?;
+            if let Some(content) = initial_content {
+                file.write_all(content.as_bytes())
+                    .map_err(|e| format!("写入新文件失败：{e}"))?;
+            }
         }
         Ok(to_unix_relative(&root_path, &target))
     })

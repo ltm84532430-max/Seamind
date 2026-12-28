@@ -70,9 +70,18 @@ describe('agent primary-page-first workspace tool routing', () => {
 
     expect(tools).toEqual([
       'knowledge_get_current_document',
+      'knowledge_get_document_outline',
+      'knowledge_propose_section_patch',
       'knowledge_propose_document_edit',
+      'knowledge_propose_create_document',
+      'library_list_categories',
+      'library_list_documents',
       'library_search',
       'library_read_document',
+      'logic_chain_list',
+      'logic_chain_get',
+      'logic_chain_propose_update',
+      'seamind_get_workspace_state',
     ]);
     expect(tools).not.toContain('mindmap_get_current');
     expect(tools).not.toContain('terminal_read_pane');

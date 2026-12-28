@@ -18,11 +18,9 @@ import {
   height,
   type Direction,
 } from './atlas-layout';
-import { DependencyLens, type LensItem } from '../DependencyLens';
 import { TechnologyStrip, TopicIcon } from './TopicIcon';
 
 export function AtlasCanvas({
-  layered,
   stats,
   direction,
   setDirection,
@@ -33,7 +31,6 @@ export function AtlasCanvas({
   enter,
   inspect,
 }: {
-  layered: boolean;
   stats: ReactNode;
   direction: Direction;
   setDirection: (next: Direction) => void;
@@ -75,13 +72,12 @@ export function AtlasCanvas({
   const activePeer =
     peer && visible.some(({ edge }) => related(edge) === peer) ? peer : null;
   useLayoutEffect(() => {
-    if (layered) return;
     const observer = new ResizeObserver(([e]) =>
       setSize({ w: e.contentRect.width, h: e.contentRect.height }),
     );
     observer.observe(host.current!);
     return () => observer.disconnect();
-  }, [layered]);
+  }, []);
   function reset() {
     setPan({ x: 0, y: 0 });
     setZoom(1);
@@ -90,52 +86,6 @@ export function AtlasCanvas({
     const next = Math.max(0.6, Math.min(3.2, zoom * factor));
     setPan((p) => ({ x: (p.x * next) / zoom, y: (p.y * next) / zoom }));
     setZoom(next);
-  }
-  if (layered) {
-    const t = atlas.topics.get(selected)!;
-    const item = (edge: Connection, incoming: boolean): LensItem => {
-      const peer = atlas.topics.get(incoming ? edge.from : edge.to)!;
-      return {
-        id: peer.key,
-        label: peer.name,
-        icon: <TopicIcon topic={peer} />,
-        detail:
-          edge.count +
-          ' 处 · ' +
-          (edge.kinds.includes('triggers') &&
-          (atlas.source === 'index' || atlas.source === 'model')
-            ? '跨端命令'
-            : edge.inferred === edge.count
-              ? '静态推断'
-              : '关系证据'),
-        inferred: edge.count === edge.inferred,
-        select: () => select(peer.key),
-        inspect: () => inspect(edge),
-      };
-    };
-    return (
-      <DependencyLens
-        key={selected + direction}
-        title={t.name}
-        icon={<TopicIcon topic={t} />}
-        detail={t.summary}
-        action={t.children.length ? () => enter(t) : undefined}
-        actionLabel="展开图谱"
-        leftTitle="被依赖"
-        rightTitle="依赖"
-        left={
-          direction === 'out'
-            ? []
-            : (atlas.inbound.get(selected) ?? []).map((e) => item(e, true))
-        }
-        right={
-          direction === 'in'
-            ? []
-            : (atlas.outbound.get(selected) ?? []).map((e) => item(e, false))
-        }
-        footer={stats}
-      />
-    );
   }
   return (
     <div className="atlas-stage">

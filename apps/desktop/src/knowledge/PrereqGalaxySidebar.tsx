@@ -154,7 +154,7 @@ export function PrereqGalaxySidebar({
       ))
     | null
   >(null);
-  useSidebarCollapseShortcut(onToggleCollapse, active);
+  useSidebarCollapseShortcut(onToggleCollapse, active, 'knowledge');
 
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {

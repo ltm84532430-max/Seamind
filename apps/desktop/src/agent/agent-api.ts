@@ -10,16 +10,28 @@ type BridgeResolution = {
 export interface AgentBridgeStatus {
   ready: boolean;
   endpoint: string | null;
+  sessionId?: string;
+  protocolVersion?: string;
   toolCount: number;
   toolNames: string[];
+  resourceCount?: number;
+  promptCount?: number;
+  totalCalls?: number;
+  lastToolName?: string | null;
+  lastCallAtMs?: number | null;
+  lastClientInfo?: string | null;
 }
 
 export const agentApi = {
   getBridgeStatus: () => invoke<AgentBridgeStatus>('agent_bridge_status'),
   setBridgeTools: (args: { tools: unknown[] }) =>
     invoke<void>('agent_bridge_set_tools', args),
+  setBridgeResources: (args: { resources: unknown[] }) =>
+    invoke<void>('agent_bridge_set_resources', args),
   resolveBridge: (args: BridgeResolution) =>
     invoke<void>('agent_bridge_resolve', args),
+  resolveBridgeResource: (args: BridgeResolution) =>
+    invoke<void>('agent_bridge_resolve_resource', args),
   generateMindmap: (args: { baseUrl: string; model: string; prompt: string }) =>
     invoke<string>('generate_mindmap', args),
   listProviderModels: (args: { baseUrl: string }) =>

@@ -26,6 +26,7 @@ import {
   datalabHandlers,
   datalabToolCatalog,
 } from './datalab-tools';
+import { WORKSPACE_TOOL_NAMES } from './workspace-tools';
 import { assertOnlyKeys, requireString, schema } from './parse';
 
 export function createFallbackTerminalCapabilities(
@@ -172,6 +173,7 @@ export const terminalBridgeToolCatalog: AgentToolDescriptor[] = [
 ];
 
 const CROSS_SURFACE_FULL_TOOL_NAMES: readonly string[] = [
+  ...WORKSPACE_TOOL_NAMES,
   ...DEVELOPMENT_TOOL_NAMES,
   ...PROCESS_SWARM_TOOL_NAMES,
   ...MATH_STUDIO_TOOL_NAMES,
@@ -212,9 +214,18 @@ const CROSS_SURFACE_FULL_TOOL_NAMES: readonly string[] = [
 
 const KNOWLEDGE_DOC_TOOLS: readonly string[] = [
   'knowledge_get_current_document',
+  'knowledge_get_document_outline',
+  'knowledge_propose_section_patch',
   'knowledge_propose_document_edit',
+  'knowledge_propose_create_document',
+  'library_list_categories',
+  'library_list_documents',
   'library_search',
   'library_read_document',
+  'logic_chain_list',
+  'logic_chain_get',
+  'logic_chain_propose_update',
+  'seamind_get_workspace_state',
 ];
 
 const MINDMAP_TOOLS: readonly string[] = [
@@ -223,8 +234,10 @@ const MINDMAP_TOOLS: readonly string[] = [
   'mindmap_propose_node_branch',
   'mindmap_propose_code_block',
   'mindmap_run_code_block',
+  'library_list_categories',
   'library_search',
   'library_read_document',
+  'seamind_get_workspace_state',
 ];
 
 const READER_TOOLS: readonly string[] = [
@@ -258,6 +271,7 @@ const EXAMS_TOOLS: readonly string[] = [
 
 const LITERATURE_TOOLS: readonly string[] = [
   'literature_list_papers',
+  'literature_get_paper',
   'library_search',
   'library_read_document',
 ];
@@ -346,6 +360,25 @@ export function resolveWorkspaceToolNames(
       return dedupeToolNames([
         ...DEVELOPMENT_TOOL_NAMES,
         ...PROCESS_SWARM_TOOL_NAMES,
+        'ide_get_workspace_state',
+        'ide_get_test_records',
+        'seamind_get_workspace_state',
+      ]);
+    case 'editor':
+      return dedupeToolNames([
+        'ide_get_workspace_state',
+        'ide_get_test_records',
+        'publish_list_projects',
+        'publish_get_project',
+        'publish_propose_manifest_update',
+        'code_run_python',
+        'code_run_c',
+        'codelab_get_logic_graph',
+        'codelab_upsert_logic_graph',
+        'codelab_focus_logic_node',
+        'terminal_read_pane',
+        'terminal_send_command',
+        'seamind_get_workspace_state',
       ]);
     case 'math':
       return dedupeToolNames([...MATH_STUDIO_TOOL_NAMES, 'code_run_python']);
@@ -353,10 +386,13 @@ export function resolveWorkspaceToolNames(
       return dedupeToolNames(SHELL_TOOLS);
     case 'tasks':
       return dedupeToolNames([
+        'tasks_list',
+        'tasks_propose_update',
         'library_search',
         'library_read_document',
         'learning_path_list',
         'exam_list_papers',
+        'seamind_get_workspace_state',
       ]);
     case 'agent':
     default:

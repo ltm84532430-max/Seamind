@@ -261,6 +261,11 @@
   color: var(--ui-ink-primary);
 }
 
+.ide-layout-icon.is-dual-active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+}
+
 .ide-mode-switch {
   display: inline-flex;
   align-items: center;
@@ -483,6 +488,15 @@
   padding: 6px 0;
   border-right: 1px solid var(--ui-border-subtle);
   background: var(--ui-surface-app);
+  flex-shrink: 0;
+}
+
+.ide-activity-group {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.ide-activity-group > .ide-activity-btn {
   flex-shrink: 0;
 }
 
@@ -4422,4 +4436,98 @@ button.ide-status-item:hover {
 .ide-md-toc-item:hover .ide-md-toc-line,
 .ide-md-toc-item.is-active .ide-md-toc-line {
   opacity: 0.78;
+}
+
+/* ─── Continuous Dual-Page (Two-Column Book-Spread) Code Reading Mode ─────── */
+
+.ide-editor-surface.is-dual-page {
+  padding-top: 6px;
+  box-sizing: border-box;
+  background: var(--ui-surface-canvas);
+}
+
+.ide-editor-surface.is-dual-page .ide-cm-host {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.ide-editor-surface.is-dual-page .ide-cm-host .cm-content {
+  padding-top: 0;
+}
+
+.ide-editor-surface.is-dual-page .ide-cm-host.is-dual-primary .cm-scroller {
+  scrollbar-width: none;
+}
+
+.ide-editor-surface.is-dual-page
+  .ide-cm-host.is-dual-primary
+  .cm-scroller::-webkit-scrollbar {
+  width: 0;
+  height: 8px;
+}
+
+.ide-editor-surface.is-dual-page .ide-cm-host.is-dual-secondary .cm-content {
+  padding-bottom: var(--ide-dual-tail-pad, 100vh);
+}
+
+.ide-editor-surface.is-dual-page .cm-editor:not(.cm-focused) .cm-activeLine {
+  background-color: transparent;
+}
+
+.ide-editor-surface.is-dual-page
+  .cm-editor:not(.cm-focused)
+  .cm-activeLineGutter {
+  background-color: transparent;
+  color: var(--ui-ink-muted);
+  font-weight: 400;
+}
+
+.ide-dual-page-seam {
+  width: 1px;
+  flex: 0 0 1px;
+  align-self: stretch;
+  background: color-mix(in srgb, var(--ui-border-default) 82%, transparent);
+  pointer-events: none;
+}
+
+.ide-dual-secondary-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ide-dual-tail-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ide-dual-tail-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ui-ink-muted);
+  opacity: 0.72;
+}
+
+.ide-dual-tail-meta {
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  opacity: 0.56;
+  max-width: 280px;
+  line-height: 1.5;
 }

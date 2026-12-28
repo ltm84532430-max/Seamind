@@ -167,6 +167,18 @@ import {
 import { agentApi } from '../agent/agent-api';
 import { createAgentCapabilities } from '../agent/adapters';
 import {
+  applyLogicChainUpdateProposal,
+  applyPublishManifestUpdateProposal,
+  applyTaskUpdateProposal,
+} from '../agent/mcp-proposal-applier';
+import { readSeamindMcpResource } from '../agent/mcp-resources';
+import {
+  normalizeProposalPath,
+  resolveInlineKnowledgeProposalPath,
+} from '../workbench/mcp-inline-proposal';
+import { createMarkdownPreviewCache } from '../workbench/markdown-preview-cache';
+import { visibleKnowledgePaneCount } from '../knowledge/knowledge-split-model';
+import {
   agentToolCatalogForWorkspace,
   executeAgentTool,
   mcpToolSpecs,
@@ -183,6 +195,7 @@ import type {
   ActiveKnowledgeDocumentSnapshot,
   ActiveMindmapSnapshot,
   AgentAnalysisMode,
+  KnowledgeDocumentEditProposal,
   NodeEditProposal,
   LearningPathProposal,
 } from '../agent/types';
@@ -950,6 +963,14 @@ export function useAppController(options?: {
   const bookShelfDropHandlerRef = useRef<(paths: string[]) => void>(() => {});
   const activeWorkspaceRef = useRef(activeWorkspace);
   activeWorkspaceRef.current = activeWorkspace;
+  const effectiveSecondaryWorkspaceRef = useRef(effectiveSecondaryWorkspace);
+  effectiveSecondaryWorkspaceRef.current = effectiveSecondaryWorkspace;
+  const applyKnowledgeDocumentProposalRef = useRef<
+    | ((
+        proposal: KnowledgeDocumentEditProposal,
+      ) => Promise<{ ok: boolean; message: string; savedPath?: string }>)
+    | null
+  >(null);
   const searchRequestRef = useRef(0);
   const markdownNodeSourcesMarkdownRef = useRef(editorDraft.markdown);
   // The document open in the workbench, if any: a Markdown document or a diagram. While one is
@@ -1355,7 +1376,10 @@ export function useAppController(options?: {
       normalizeKatexDelimiters(markdownForMindmapPreview(editorDraft.markdown)),
     [editorDraft.markdown],
   );
+  const mindmapPreviewVisible =
+    isWorkspaceVisible('mindmap') || readerSplitActive;
   const markdownPreviewHtml = useMemo(() => {
+    if (!mindmapPreviewVisible) return '';
     const source = markdownPreviewSource;
     if (!source.trim()) return '<p>暂无 Markdown 内容</p>';
     const rendered = renderMarkdownToHtml(transformer.md, source);
@@ -1363,9 +1387,9 @@ export function useAppController(options?: {
       { content: rendered, children: [] },
       { allowMarkdownImages: true },
     ).content;
-  }, [markdownPreviewSource, transformer]);
-  const renderDocumentPreview = useMemo(
-    () => (markdown: string) => {
+  }, [markdownPreviewSource, mindmapPreviewVisible, transformer]);
+  const renderDocumentPreview = useMemo(() => {
+    const cache = createMarkdownPreviewCache((markdown: string) => {
       const source = normalizeKatexDelimiters(markdownBody(markdown));
       const { footnotes, bodyWithoutDefinitions } = parseMarkdownFootnotes(
         source,
@@ -1405,9 +1429,9 @@ export function useAppController(options?: {
           ).content,
       );
       return { html, source };
-    },
-    [transformer],
-  );
+    });
+    return cache.render;
+  }, [transformer]);
   const historyPreviewHtml = useMemo(() => {
     if (!historyPreview?.markdown.trim())
       return '<p>此版本没有 Markdown 内容。</p>';
@@ -2468,6 +2492,12 @@ export function useAppController(options?: {
     },
     mindmap: {
       getCurrentMindmap: getAgentMindmap,
+      getLibrarySnapshot: () => librarySnapshotRef.current,
+      getWorkspaceState: () => ({
+        activeWorkspace: activeWorkspaceRef.current,
+        secondaryWorkspace: effectiveSecondaryWorkspaceRef.current,
+        splitActive: Boolean(effectiveSecondaryWorkspaceRef.current),
+      }),
       readCurrentKnowledgeDocument:
         (): ActiveKnowledgeDocumentSnapshot | null => {
           const ks = knowledgeSplitRef.current;
@@ -2554,6 +2584,7 @@ export function useAppController(options?: {
     if (standaloneWorkspace) return;
     let alive = true;
     let unlisten: (() => void) | undefined;
+    let unlistenResource: (() => void) | undefined;
     void listen<CliAgentToolRequest>(
       'seamind-cli-tool-request',
       async (event) => {
@@ -2592,7 +2623,12 @@ export function useAppController(options?: {
               execution.learningPathProposal ||
               execution.proposal ||
               execution.knowledgeNoteProposal ||
-              execution.readerChapterProposal
+              execution.readerChapterProposal ||
+              execution.knowledgeDocumentProposal ||
+              execution.logicChainProposal ||
+              execution.publishManifestProposal ||
+              execution.taskUpdateProposal ||
+              execution.terminalCommandProposal
             ) {
               await blocked(
                 waitingOnMindmap
@@ -2633,6 +2669,95 @@ export function useAppController(options?: {
               kind: 'mindmap',
               requestId,
               proposal: execution.proposal,
+            };
+            pendingCliProposalRef.current = pending;
+            setPendingCliProposal(pending);
+            setPendingCliError('');
+            return;
+          }
+          if (execution.knowledgeDocumentProposal) {
+            const docProposal = execution.knowledgeDocumentProposal;
+            if (
+              docProposal.mode !== 'create_copy' &&
+              (activeWorkspaceRef.current === 'knowledge' ||
+                effectiveSecondaryWorkspaceRef.current === 'knowledge') &&
+              docProposal.targetRelativePath
+            ) {
+              const ks = knowledgeSplitRef.current;
+              const targetNorm = normalizeProposalPath(
+                docProposal.targetRelativePath,
+              );
+              const visibleCount = visibleKnowledgePaneCount(
+                ks.splitState.splitMode,
+              );
+              const visiblePaths = ks.splitState.panePaths.slice(
+                0,
+                visibleCount,
+              );
+              const alreadyVisible = visiblePaths.some(
+                (p) =>
+                  Boolean(p && ks.documentsByPath[p]) &&
+                  normalizeProposalPath(p) === targetNorm,
+              );
+              if (!alreadyVisible) {
+                const matchedDoc = librarySnapshotRef.current?.documents.find(
+                  (doc) =>
+                    doc.kind !== 'mindmap' &&
+                    normalizeProposalPath(doc.relativePath) === targetNorm,
+                );
+                if (matchedDoc) {
+                  void ks.openNote(matchedDoc, { focusExistingPane: true });
+                }
+              }
+            }
+            const pending: PendingCliProposal = {
+              kind: 'knowledge-document',
+              requestId,
+              proposal: docProposal,
+            };
+            pendingCliProposalRef.current = pending;
+            setPendingCliProposal(pending);
+            setPendingCliError('');
+            return;
+          }
+          if (execution.logicChainProposal) {
+            const pending: PendingCliProposal = {
+              kind: 'logic-chain',
+              requestId,
+              proposal: execution.logicChainProposal,
+            };
+            pendingCliProposalRef.current = pending;
+            setPendingCliProposal(pending);
+            setPendingCliError('');
+            return;
+          }
+          if (execution.publishManifestProposal) {
+            const pending: PendingCliProposal = {
+              kind: 'publish-manifest',
+              requestId,
+              proposal: execution.publishManifestProposal,
+            };
+            pendingCliProposalRef.current = pending;
+            setPendingCliProposal(pending);
+            setPendingCliError('');
+            return;
+          }
+          if (execution.taskUpdateProposal) {
+            const pending: PendingCliProposal = {
+              kind: 'task-update',
+              requestId,
+              proposal: execution.taskUpdateProposal,
+            };
+            pendingCliProposalRef.current = pending;
+            setPendingCliProposal(pending);
+            setPendingCliError('');
+            return;
+          }
+          if (execution.terminalCommandProposal) {
+            const pending: PendingCliProposal = {
+              kind: 'terminal-command',
+              requestId,
+              proposal: execution.terminalCommandProposal,
             };
             pendingCliProposalRef.current = pending;
             setPendingCliProposal(pending);
@@ -2688,11 +2813,59 @@ export function useAppController(options?: {
         console.error('Unable to listen for Seamind MCP requests', error);
       });
 
+    void listen<{ requestId: string; uri: string }>(
+      'seamind-cli-resource-request',
+      async (event) => {
+        const { requestId, uri } = event.payload;
+        const capabilities = agentCapabilitiesRef.current;
+        if (!capabilities) {
+          await agentApi
+            .resolveBridgeResource({
+              requestId,
+              result: {},
+              error: 'Seamind 能力尚未初始化。',
+            })
+            .catch(() => undefined);
+          return;
+        }
+        try {
+          const result = await readSeamindMcpResource(uri, capabilities);
+          await agentApi.resolveBridgeResource({
+            requestId,
+            result: result as unknown as Record<string, unknown>,
+            error: null,
+          });
+        } catch (caught) {
+          await agentApi
+            .resolveBridgeResource({
+              requestId,
+              result: {},
+              error:
+                caught instanceof Error
+                  ? caught.message
+                  : '读取 MCP 资源失败。',
+            })
+            .catch(() => undefined);
+        }
+      },
+    )
+      .then((stop) => {
+        if (alive) unlistenResource = stop;
+        else stop();
+      })
+      .catch((error: unknown) => {
+        console.error(
+          'Unable to listen for Seamind MCP resource requests',
+          error,
+        );
+      });
+
     return () => {
       alive = false;
       unlisten?.();
+      unlistenResource?.();
     };
-  }, []);
+  }, [standaloneWorkspace]);
 
   const applyAgentProposal = async (
     proposal: NodeEditProposal,
@@ -2745,9 +2918,19 @@ export function useAppController(options?: {
             ? '用户拒绝了学习路径提案；数据库没有变化。'
             : pending.kind === 'favorites'
               ? '用户取消了收藏视频智能归类提案；未做任何改动。'
-              : pending.proposal.kind === 'chapter'
-                ? '用户取消了章节跳转；阅读位置没有变化。'
-                : '用户取消了读书笔记修改；笔记没有变化。';
+              : pending.kind === 'knowledge-document'
+                ? '用户取消了知识库文档修改提案；文档没有变化。'
+                : pending.kind === 'logic-chain'
+                  ? '用户取消了文档逻辑导图变更提案；逻辑链没有变化。'
+                  : pending.kind === 'publish-manifest'
+                    ? '用户取消了知识发布清单变更提案；未做任何改动。'
+                    : pending.kind === 'task-update'
+                      ? '用户取消了任务中心变更提案；任务没有变化。'
+                      : pending.kind === 'terminal-command'
+                        ? '用户取消了终端命令执行提案。'
+                        : pending.proposal.kind === 'chapter'
+                          ? '用户取消了章节跳转；阅读位置没有变化。'
+                          : '用户取消了读书笔记修改；笔记没有变化。';
       pendingCliProposalRef.current = null;
       setPendingCliProposal(null);
       setPendingCliError('');
@@ -2880,6 +3063,128 @@ export function useAppController(options?: {
                 name: 'favorites_propose_categorization',
                 createdCategories: result.createdCategories,
                 assignedVideos: result.assignedVideos,
+              },
+            },
+            error: null,
+          })
+          .catch(() => undefined);
+        return;
+      }
+
+      if (pending.kind === 'knowledge-document') {
+        const applyDoc = applyKnowledgeDocumentProposalRef.current;
+        if (!applyDoc) {
+          throw new Error('知识库文档写入通道尚未就绪。');
+        }
+        const outcome = await applyDoc(pending.proposal);
+        if (!outcome.ok) {
+          throw new Error(outcome.message || '写入知识库文档失败。');
+        }
+        pendingCliProposalRef.current = null;
+        setPendingCliProposal(null);
+        await agentApi
+          .resolveBridge({
+            requestId: pending.requestId,
+            result: {
+              content: [{ type: 'text', text: outcome.message }],
+              structuredContent: {
+                status: 'applied',
+                permission: 'user_approval',
+                mode: pending.proposal.mode,
+                targetTitle: pending.proposal.targetTitle,
+                savedPath:
+                  outcome.savedPath ?? pending.proposal.targetRelativePath,
+              },
+            },
+            error: null,
+          })
+          .catch(() => undefined);
+        return;
+      }
+
+      if (pending.kind === 'logic-chain') {
+        const outcome = applyLogicChainUpdateProposal(pending.proposal);
+        pendingCliProposalRef.current = null;
+        setPendingCliProposal(null);
+        setSaveMessage(outcome.text);
+        await agentApi
+          .resolveBridge({
+            requestId: pending.requestId,
+            result: {
+              content: [{ type: 'text', text: outcome.text }],
+              structuredContent: {
+                permission: 'user_approval',
+                ...outcome.structuredContent,
+              },
+            },
+            error: null,
+          })
+          .catch(() => undefined);
+        return;
+      }
+
+      if (pending.kind === 'publish-manifest') {
+        const outcome = applyPublishManifestUpdateProposal(pending.proposal);
+        pendingCliProposalRef.current = null;
+        setPendingCliProposal(null);
+        setSaveMessage(outcome.text);
+        await agentApi
+          .resolveBridge({
+            requestId: pending.requestId,
+            result: {
+              content: [{ type: 'text', text: outcome.text }],
+              structuredContent: {
+                permission: 'user_approval',
+                ...outcome.structuredContent,
+              },
+            },
+            error: null,
+          })
+          .catch(() => undefined);
+        return;
+      }
+
+      if (pending.kind === 'task-update') {
+        const outcome = await applyTaskUpdateProposal(pending.proposal);
+        pendingCliProposalRef.current = null;
+        setPendingCliProposal(null);
+        setSaveMessage(outcome.text);
+        await agentApi
+          .resolveBridge({
+            requestId: pending.requestId,
+            result: {
+              content: [{ type: 'text', text: outcome.text }],
+              structuredContent: {
+                permission: 'user_approval',
+                ...outcome.structuredContent,
+              },
+            },
+            error: null,
+          })
+          .catch(() => undefined);
+        return;
+      }
+
+      if (pending.kind === 'terminal-command') {
+        const cmd = pending.proposal.command;
+        const paneIndex = pending.proposal.paneIndex;
+        pendingCliProposalRef.current = null;
+        setPendingCliProposal(null);
+        await agentApi
+          .resolveBridge({
+            requestId: pending.requestId,
+            result: {
+              content: [
+                {
+                  type: 'text',
+                  text: `用户已确认终端命令（窗格 #${paneIndex}）：${cmd}`,
+                },
+              ],
+              structuredContent: {
+                status: 'approved',
+                permission: 'user_approval',
+                paneIndex,
+                command: cmd,
               },
             },
             error: null,
@@ -7681,119 +7986,120 @@ export function useAppController(options?: {
     onOpenDocument: (note) => void openMap(note),
     onOpenYouTubeVideo: (videoId, startSeconds, title) =>
       openYouTubeVideoInPlayer(videoId, startSeconds ?? 0, title),
-    onApplyKnowledgeDocumentProposal: async (proposal) => {
-      try {
-        const ks = knowledgeSplitRef.current;
-        if (proposal.mode === 'create_copy') {
-          const title =
-            proposal.newTitle?.trim() || `${proposal.targetTitle}（副本）`;
-          const category = proposal.targetCategory || '我的笔记';
-          const references = collectMarkdownMediaReferences(proposal.content);
-          if (references.length > 0) {
-            if (!proposal.targetRelativePath) {
+    onApplyKnowledgeDocumentProposal:
+      (applyKnowledgeDocumentProposalRef.current = async (proposal) => {
+        try {
+          const ks = knowledgeSplitRef.current;
+          if (proposal.mode === 'create_copy') {
+            const title =
+              proposal.newTitle?.trim() || `${proposal.targetTitle}（副本）`;
+            const category = proposal.targetCategory || '我的笔记';
+            const references = collectMarkdownMediaReferences(proposal.content);
+            if (references.length > 0) {
+              if (!proposal.targetRelativePath) {
+                return {
+                  ok: false,
+                  message: '请打开已保存的源文档后重新生成译文提案。',
+                };
+              }
+              const created = await libraryApi.saveDocument({
+                input: {
+                  id: null,
+                  relativePath: null,
+                  title,
+                  category,
+                  mapType: '文档',
+                  tags: [],
+                  markdown: proposal.content,
+                  historySource: 'manual',
+                  kind: 'doc',
+                  mediaCopy: {
+                    sourceRelativePath: proposal.targetRelativePath,
+                    references,
+                  },
+                },
+              });
+              const opened = await ks.openNote(created);
+              const count = new Set(references.map(({ mediaId }) => mediaId))
+                .size;
+              const detail = `已保存「${created.title}」和 ${count} 个原始图片附件`;
+              await loadLibrary(false);
+              setSaveMessage(detail);
               return {
-                ok: false,
-                message: '请打开已保存的源文档后重新生成译文提案。',
+                ok: true,
+                message: opened ? detail : `${detail}，可从知识库列表打开。`,
+                savedPath: created.relativePath,
               };
             }
-            const created = await libraryApi.saveDocument({
-              input: {
-                id: null,
-                relativePath: null,
-                title,
-                category,
-                mapType: '文档',
-                tags: [],
-                markdown: proposal.content,
-                historySource: 'manual',
-                kind: 'doc',
-                mediaCopy: {
-                  sourceRelativePath: proposal.targetRelativePath,
-                  references,
-                },
-              },
+            const created = await ks.createNote({
+              category,
+              title,
+              source: proposal.content,
+              split: false,
             });
-            const opened = await ks.openNote(created);
-            const count = new Set(references.map(({ mediaId }) => mediaId))
-              .size;
-            const detail = `已保存「${created.title}」和 ${count} 个原始图片附件`;
+            if (!created) {
+              return { ok: false, message: '创建知识库副本失败。' };
+            }
             await loadLibrary(false);
-            setSaveMessage(detail);
+            setSaveMessage(`已在知识库新建文档「${created.title}」`);
             return {
               ok: true,
-              message: opened ? detail : `${detail}，可从知识库列表打开。`,
+              message: `已创建并打开新文档「${created.title}」（${created.relativePath}）`,
               savedPath: created.relativePath,
             };
           }
-          const created = await ks.createNote({
-            category,
-            title,
-            source: proposal.content,
-            split: false,
-          });
-          if (!created) {
-            return { ok: false, message: '创建知识库副本失败。' };
-          }
-          await loadLibrary(false);
-          setSaveMessage(`已在知识库新建文档「${created.title}」`);
-          return {
-            ok: true,
-            message: `已创建并打开新文档「${created.title}」（${created.relativePath}）`,
-            savedPath: created.relativePath,
-          };
-        }
 
-        const targetPath = proposal.targetRelativePath ?? ks.focusedPath;
-        if (targetPath && ks.documentsByPath[targetPath]) {
-          const existing = ks.documentsByPath[targetPath];
-          const nextSource =
-            proposal.mode === 'append'
-              ? `${existing.source.trimEnd()}\n\n${proposal.content.trimStart()}`
-              : proposal.content;
-          ks.editDoc(targetPath, nextSource);
-          const saved = await ks.saveDoc(targetPath, true);
-          await loadLibrary(false);
-          setSaveMessage(
-            saved
-              ? `已更新知识库文档「${proposal.targetTitle}」`
-              : `已写入缓冲区「${proposal.targetTitle}」`,
-          );
-          return {
-            ok: true,
-            message:
+          const targetPath = proposal.targetRelativePath ?? ks.focusedPath;
+          if (targetPath && ks.documentsByPath[targetPath]) {
+            const existing = ks.documentsByPath[targetPath];
+            const nextSource =
               proposal.mode === 'append'
-                ? `已将内容追加并保存到「${proposal.targetTitle}」`
-                : `已替换并保存「${proposal.targetTitle}」正文`,
-            savedPath: targetPath,
-          };
-        }
+                ? `${existing.source.trimEnd()}\n\n${proposal.content.trimStart()}`
+                : proposal.content;
+            ks.editDoc(targetPath, nextSource);
+            const saved = await ks.saveDoc(targetPath, true);
+            await loadLibrary(false);
+            setSaveMessage(
+              saved
+                ? `已更新知识库文档「${proposal.targetTitle}」`
+                : `已写入缓冲区「${proposal.targetTitle}」`,
+            );
+            return {
+              ok: true,
+              message:
+                proposal.mode === 'append'
+                  ? `已将内容追加并保存到「${proposal.targetTitle}」`
+                  : `已替换并保存「${proposal.targetTitle}」正文`,
+              savedPath: targetPath,
+            };
+          }
 
-        const wb = workbench.controller.getState();
-        if (wb && wb.kind === 'doc') {
-          const nextSource =
-            proposal.mode === 'append'
-              ? `${wb.source.trimEnd()}\n\n${proposal.content.trimStart()}`
-              : proposal.content;
-          workbench.controller.edit(nextSource);
-          await workbench.controller.save({ manual: true });
-          await loadLibrary(false);
+          const wb = workbench.controller.getState();
+          if (wb && wb.kind === 'doc') {
+            const nextSource =
+              proposal.mode === 'append'
+                ? `${wb.source.trimEnd()}\n\n${proposal.content.trimStart()}`
+                : proposal.content;
+            workbench.controller.edit(nextSource);
+            await workbench.controller.save({ manual: true });
+            await loadLibrary(false);
+            return {
+              ok: true,
+              message: `已保存对「${wb.title}」的修改`,
+              savedPath: wb.relativePath ?? undefined,
+            };
+          }
           return {
-            ok: true,
-            message: `已保存对「${wb.title}」的修改`,
-            savedPath: wb.relativePath ?? undefined,
+            ok: false,
+            message: '未找到目标知识库文档，请先在左侧打开对应文档。',
+          };
+        } catch (error) {
+          return {
+            ok: false,
+            message: errorMessage(error, '写入知识库文档失败'),
           };
         }
-        return {
-          ok: false,
-          message: '未找到目标知识库文档，请先在左侧打开对应文档。',
-        };
-      } catch (error) {
-        return {
-          ok: false,
-          message: errorMessage(error, '写入知识库文档失败'),
-        };
-      }
-    },
+      }),
     onSaveMarkdownNote: async ({ title, category, source }) => {
       try {
         await libraryApi.createTextDocument({
@@ -8204,9 +8510,36 @@ export function useAppController(options?: {
     onUndoAgentProposal: undoAgentProposal,
   };
 
+  const visibleKnowledgeDocPaths = knowledgeSplit.splitState.panePaths
+    .slice(0, visibleKnowledgePaneCount(knowledgeSplit.splitState.splitMode))
+    .filter((p): p is string =>
+      Boolean(p && knowledgeSplit.documentsByPath[p]),
+    );
+
+  const inlineKnowledgeProposalTargetPath = resolveInlineKnowledgeProposalPath(
+    pendingCliProposal,
+    isWorkspaceVisible('knowledge'),
+    visibleKnowledgeDocPaths,
+    knowledgeSplit.focusedPath,
+  );
+  const inlineKnowledgeProposal =
+    inlineKnowledgeProposalTargetPath &&
+    pendingCliProposal?.kind === 'knowledge-document'
+      ? {
+          targetPath: inlineKnowledgeProposalTargetPath,
+          control: {
+            proposal: pendingCliProposal.proposal,
+            busy: pendingCliBusy,
+            error: pendingCliError,
+            onResolve: resolvePendingCliProposal,
+          },
+        }
+      : null;
+
   const workspaceStagesProps: WorkspaceStagesSectionProps = {
     isVisible: isWorkspaceVisible,
     effectiveSecondary: effectiveSecondaryWorkspace,
+    inlineKnowledgeProposal,
     librarySnapshot,
     catalogDocuments,
     libraryError,
@@ -8502,7 +8835,7 @@ export function useAppController(options?: {
         onSave: saveSelectedNodeNote,
       },
       cliProposal: {
-        pendingCliProposal,
+        pendingCliProposal: inlineKnowledgeProposal ? null : pendingCliProposal,
         busy: pendingCliBusy,
         error: pendingCliError,
         onResolve: resolvePendingCliProposal,

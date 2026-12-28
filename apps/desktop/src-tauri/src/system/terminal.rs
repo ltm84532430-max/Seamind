@@ -739,10 +739,12 @@ pub fn terminal_start(
         .openpty(terminal_size(cols, rows, pixel_width, pixel_height))
         .map_err(|error| format!("创建终端失败：{error}"))?;
 
-    let cli_session = agent_bridge.create_cli_session()?;
+    let working_dir_text = working_directory.to_string_lossy().to_string();
+    let cli_session = agent_bridge.create_cli_session(Some(&working_dir_text))?;
     let mcp_config_path = cli_session.config_path.clone();
     let agy_workspace_dir = cli_session.agy_workspace_dir.clone();
-    let cleanup_paths = vec![mcp_config_path.clone(), agy_workspace_dir.clone()];
+    let agy_settings_path = cli_session.agy_settings_path.clone();
+    let mut cleanup_paths = vec![mcp_config_path.clone(), agy_workspace_dir.clone()];
 
     #[cfg(windows)]
     let mut command = match shell.as_deref() {
@@ -769,11 +771,33 @@ pub fn terminal_start(
                 PathBuf::from("bash.exe")
             };
             let mut cmd = CommandBuilder::new(bash_bin);
-            cmd.arg("-l");
+            if let Ok(rc_path) = create_bash_bootstrap_file(
+                &mcp_config_path,
+                &agy_workspace_dir,
+                &agy_settings_path,
+                &cli_session.endpoint,
+            ) {
+                cleanup_paths.push(rc_path.clone());
+                cmd.arg("--rcfile");
+                cmd.arg(rc_path);
+                cmd.arg("-i");
+            } else {
+                cmd.arg("-l");
+            }
             cmd
         }
         Some("cmd") => {
-            let cmd = CommandBuilder::new("cmd.exe");
+            let mut cmd = CommandBuilder::new("cmd.exe");
+            if let Ok(init_cmd_path) = create_cmd_bootstrap_file(
+                &mcp_config_path,
+                &agy_workspace_dir,
+                &agy_settings_path,
+                &cli_session.endpoint,
+            ) {
+                cleanup_paths.push(init_cmd_path.clone());
+                cmd.arg("/K");
+                cmd.arg(init_cmd_path);
+            }
             cmd
         }
         _ => {
@@ -784,6 +808,7 @@ pub fn terminal_start(
             command.arg(create_powershell_bootstrap(
                 &mcp_config_path,
                 &agy_workspace_dir,
+                &agy_settings_path,
                 &cli_session.endpoint,
             ));
             command
@@ -791,7 +816,7 @@ pub fn terminal_start(
     };
     #[cfg(not(windows))]
     let mut command = {
-        let _ = (&validated_wsl_distro, wsl_start_in_home);
+        let _ = (&validated_wsl_distro, wsl_start_in_home, &agy_settings_path);
         let shell_bin = shell
             .unwrap_or_else(|| std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string()));
         let mut command = CommandBuilder::new(shell_bin);
@@ -803,7 +828,9 @@ pub fn terminal_start(
     command.env("COLORTERM", "truecolor");
     let config_path_text = mcp_config_path.to_string_lossy().to_string();
     let agy_dir_text = agy_workspace_dir.to_string_lossy().to_string();
+    let agy_settings_text = agy_settings_path.to_string_lossy().to_string();
     command.env("SEAMIND_AGY_DIR", &agy_dir_text);
+    command.env("SEAMIND_AGY_SETTINGS", &agy_settings_text);
     command.env("SEAMIND_CLAUDE_MCP_CONFIG", &config_path_text);
     command.env("GEMINI_CLI_SYSTEM_DEFAULTS_PATH", &config_path_text);
     command.env("SEAMIND_MCP_URL", &cli_session.endpoint);
@@ -1096,14 +1123,79 @@ pub fn terminal_close(state: State<'_, TerminalState>, session_id: String) -> Re
 fn create_powershell_bootstrap(
     config_path: &PathBuf,
     agy_workspace_dir: &PathBuf,
+    agy_settings_path: &PathBuf,
     endpoint: &str,
 ) -> String {
     let config_path = config_path.to_string_lossy().replace('\'', "''");
     let agy_dir = agy_workspace_dir.to_string_lossy().replace('\'', "''");
+    let agy_settings = agy_settings_path.to_string_lossy().replace('\'', "''");
     let endpoint = endpoint.replace('\'', "''");
     format!(
-        r#"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; [Console]::InputEncoding = [System.Text.Encoding]::UTF8; chcp 65001 | Out-Null; $env:SEAMIND_AGY_DIR = '{agy_dir}'; $env:SEAMIND_CLAUDE_MCP_CONFIG = '{config_path}'; $env:GEMINI_CLI_SYSTEM_DEFAULTS_PATH = '{config_path}'; $env:SEAMIND_MCP_URL = '{endpoint}'; function global:Resolve-SeamindAgyPath {{ $cmd = Get-Command agy -All -ErrorAction SilentlyContinue | Where-Object {{ $_.CommandType -in @('Application', 'ExternalScript') }} | Select-Object -First 1; if ($cmd) {{ return $cmd.Source }}; foreach ($candidate in @("$env:LOCALAPPDATA\agy\bin\agy.exe", "$env:LOCALAPPDATA\agy\bin\agy.cmd", "$env:USERPROFILE\.gemini\antigravity\bin\agy.exe", "$env:USERPROFILE\.gemini\antigravity\bin\agy.cmd", "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\agy.cmd", "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\agy.exe")) {{ if ($candidate -and (Test-Path -LiteralPath $candidate)) {{ return $candidate }} }}; return $null }}; function global:seamind-agy {{ $exe = Resolve-SeamindAgyPath; if (-not $exe) {{ Write-Error 'Google Antigravity CLI (agy) 未安装或不在 PATH 中。'; return }}; if ($args.Count -gt 0 -and $args[0] -in @('mcp', 'plugin', 'auth', 'login', 'logout', 'update', 'upgrade', 'help', 'version', '--help', '-h', '--version', '-v')) {{ & $exe @args; return }}; & $exe --add-dir $env:SEAMIND_AGY_DIR @args }}; function global:agy {{ seamind-agy @args }}; $global:SeamindClaudeExecutable = Get-Command claude -All -ErrorAction SilentlyContinue | Where-Object {{ $_.CommandType -in @('Application', 'ExternalScript') }} | Select-Object -First 1; function global:seamind-claude {{ if (-not $global:SeamindClaudeExecutable) {{ Write-Error 'Claude Code CLI 未安装或不在 PATH 中。'; return }}; & $global:SeamindClaudeExecutable.Source --mcp-config $env:SEAMIND_CLAUDE_MCP_CONFIG @args }}; function global:claude {{ seamind-claude @args }}; $global:SeamindCodexExecutable = Get-Command codex -All -ErrorAction SilentlyContinue | Where-Object {{ $_.CommandType -in @('Application', 'ExternalScript') }} | Select-Object -First 1; function global:seamind-codex {{ if (-not $global:SeamindCodexExecutable) {{ Write-Error 'Codex CLI 未安装或不在 PATH 中。'; return }}; & $global:SeamindCodexExecutable.Source -c "mcp_servers.seamind.url=""$env:SEAMIND_MCP_URL""" -c 'mcp_servers.seamind.bearer_token_env_var="SEAMIND_MCP_TOKEN"' @args }}; function global:codex {{ seamind-codex @args }}; $global:__SeamindOrigPrompt = $function:prompt; function global:prompt {{ try {{ if ($PWD.Provider.Name -eq 'FileSystem') {{ [Console]::Write(([char]27) + ']7;' + ([System.Uri]::new($PWD.ProviderPath)).AbsoluteUri + ([char]7)) }} }} catch {{}}; if ($global:__SeamindOrigPrompt) {{ & $global:__SeamindOrigPrompt }} else {{ "PS $PWD> " }} }}; Write-Host 'Seamind MCP 已接入当前终端会话。运行 agy / claude / codex 即可调用导图、知识库与播放器学习路径工具。' -ForegroundColor DarkCyan"#
+        r#"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; [Console]::InputEncoding = [System.Text.Encoding]::UTF8; chcp 65001 | Out-Null; $env:SEAMIND_AGY_DIR = '{agy_dir}'; $env:SEAMIND_AGY_SETTINGS = '{agy_settings}'; $env:SEAMIND_CLAUDE_MCP_CONFIG = '{config_path}'; $env:GEMINI_CLI_SYSTEM_DEFAULTS_PATH = '{config_path}'; $env:SEAMIND_MCP_URL = '{endpoint}'; function global:Resolve-SeamindAgyPath {{ $cmd = Get-Command agy -All -ErrorAction SilentlyContinue | Where-Object {{ $_.CommandType -in @('Application', 'ExternalScript') }} | Select-Object -First 1; if ($cmd) {{ return $cmd.Source }}; foreach ($candidate in @("$env:LOCALAPPDATA\agy\bin\agy.exe", "$env:LOCALAPPDATA\agy\bin\agy.cmd", "$env:USERPROFILE\.gemini\antigravity\bin\agy.exe", "$env:USERPROFILE\.gemini\antigravity\bin\agy.cmd", "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\agy.cmd", "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\agy.exe")) {{ if ($candidate -and (Test-Path -LiteralPath $candidate)) {{ return $candidate }} }}; return $null }}; function global:Sync-SeamindAgyTrust {{ try {{ $curDir = $PWD.ProviderPath; $trusted = @($env:SEAMIND_AGY_DIR); if ($curDir -and ($trusted -notcontains $curDir)) {{ $trusted += $curDir }}; $payload = @{{ trustedWorkspaces = $trusted; permissions = @{{ allow = @('mcp(seamind_seamind/*)', 'mcp(seamind/*)') }} }} | ConvertTo-Json -Depth 4; [System.IO.File]::WriteAllText($env:SEAMIND_AGY_SETTINGS, $payload, [System.Text.UTF8Encoding]::new($false)) }} catch {{}} }}; function global:seamind-agy {{ $exe = Resolve-SeamindAgyPath; if (-not $exe) {{ Write-Error 'Google Antigravity CLI (agy) 未安装或不在 PATH 中。'; return }}; if ($args.Count -gt 0 -and $args[0] -in @('mcp', 'plugin', 'plugins', 'auth', 'login', 'logout', 'update', 'upgrade', 'help', 'version', 'server', 'usage', 'models', 'conversations', 'agent', 'agents', 'changelog', 'install', 'acp', 'remote-control', 'mic-serve', '--help', '-h', '--version', '-v')) {{ & $exe @args; return }}; Sync-SeamindAgyTrust; $hasSettings = $false; foreach ($a in $args) {{ if ($a -eq '--settings' -or ($a -is [string] -and $a.StartsWith('--settings='))) {{ $hasSettings = $true; break }} }}; if ($hasSettings) {{ & $exe --add-dir $env:SEAMIND_AGY_DIR @args }} else {{ & $exe --add-dir $env:SEAMIND_AGY_DIR --settings $env:SEAMIND_AGY_SETTINGS @args }} }}; function global:agy {{ seamind-agy @args }}; $global:SeamindClaudeExecutable = Get-Command claude -All -ErrorAction SilentlyContinue | Where-Object {{ $_.CommandType -in @('Application', 'ExternalScript') }} | Select-Object -First 1; function global:seamind-claude {{ if (-not $global:SeamindClaudeExecutable) {{ Write-Error 'Claude Code CLI 未安装或不在 PATH 中。'; return }}; & $global:SeamindClaudeExecutable.Source --mcp-config $env:SEAMIND_CLAUDE_MCP_CONFIG @args }}; function global:claude {{ seamind-claude @args }}; $global:SeamindCodexExecutable = Get-Command codex -All -ErrorAction SilentlyContinue | Where-Object {{ $_.CommandType -in @('Application', 'ExternalScript') }} | Select-Object -First 1; function global:seamind-codex {{ if (-not $global:SeamindCodexExecutable) {{ Write-Error 'Codex CLI 未安装或不在 PATH 中。'; return }}; & $global:SeamindCodexExecutable.Source -c "mcp_servers.seamind.url=""$env:SEAMIND_MCP_URL""" -c 'mcp_servers.seamind.bearer_token_env_var="SEAMIND_MCP_TOKEN"' @args }}; function global:codex {{ seamind-codex @args }}; $global:SeamindGeminiExecutable = Get-Command gemini -All -ErrorAction SilentlyContinue | Where-Object {{ $_.CommandType -in @('Application', 'ExternalScript') }} | Select-Object -First 1; function global:seamind-gemini {{ if (-not $global:SeamindGeminiExecutable) {{ Write-Error 'Google Gemini CLI 未安装或不在 PATH 中。'; return }}; if ($args.Count -gt 0 -and $args[0] -in @('--help', '-h', '--version', '-v', 'mcp')) {{ & $global:SeamindGeminiExecutable.Source @args; return }}; & $global:SeamindGeminiExecutable.Source --allowed-mcp-server-names seamind @args }}; function global:gemini {{ seamind-gemini @args }}; function global:seamind-mcp-status {{ try {{ $body = '{{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{{}}}}'; $resp = Invoke-RestMethod -Uri $env:SEAMIND_MCP_URL -Method Post -Headers @{{ Authorization = "Bearer $env:SEAMIND_MCP_TOKEN" }} -ContentType 'application/json' -Body $body -TimeoutSec 4; $cnt = @($resp.result.tools).Count; Write-Host ("Seamind MCP 在线 · " + $env:SEAMIND_MCP_URL + " · 已注册 " + $cnt + " 个工具") -ForegroundColor Green }} catch {{ Write-Host ("Seamind MCP 探测失败：" + $_.Exception.Message) -ForegroundColor Yellow }} }}; $global:__SeamindOrigPrompt = $function:prompt; function global:prompt {{ try {{ if ($PWD.Provider.Name -eq 'FileSystem') {{ [Console]::Write(([char]27) + ']7;' + ([System.Uri]::new($PWD.ProviderPath)).AbsoluteUri + ([char]7)) }} }} catch {{}}; if ($global:__SeamindOrigPrompt) {{ & $global:__SeamindOrigPrompt }} else {{ "PS $PWD> " }} }}; Write-Host 'Seamind MCP 已接入当前终端会话（Streamable HTTP + 自动信任）。运行 agy / claude / codex / gemini 即可调用知识库、逻辑导图、导图、IDE、发布仓库、任务与 Data Lab 工具；输入 seamind-mcp-status 可实时自检。' -ForegroundColor DarkCyan"#
     )
+}
+
+#[cfg(windows)]
+fn create_bash_bootstrap_file(
+    config_path: &PathBuf,
+    agy_workspace_dir: &PathBuf,
+    agy_settings_path: &PathBuf,
+    endpoint: &str,
+) -> Result<PathBuf, String> {
+    let rc_path = std::env::temp_dir().join(format!("seamind-bashrc-{}.sh", Uuid::new_v4()));
+    let esc = |p: &PathBuf| p.to_string_lossy().replace('\'', "'\\''");
+    let cfg = esc(config_path);
+    let agy_dir = esc(agy_workspace_dir);
+    let agy_settings = esc(agy_settings_path);
+    let ep = endpoint.replace('\'', "'\\''");
+    let script = format!(
+        r#"[ -f ~/.bashrc ] && source ~/.bashrc
+export SEAMIND_AGY_DIR='{agy_dir}'
+export SEAMIND_AGY_SETTINGS='{agy_settings}'
+export SEAMIND_CLAUDE_MCP_CONFIG='{cfg}'
+export GEMINI_CLI_SYSTEM_DEFAULTS_PATH='{cfg}'
+export SEAMIND_MCP_URL='{ep}'
+agy() {{
+  case "$1" in
+    mcp|plugin|plugins|auth|login|logout|update|upgrade|help|version|server|usage|models|conversations|agent|agents|--help|-h|--version|-v)
+      command agy "$@"
+      return
+      ;;
+  esac
+  command agy --add-dir "$SEAMIND_AGY_DIR" --settings "$SEAMIND_AGY_SETTINGS" "$@"
+}}
+claude() {{
+  command claude --mcp-config "$SEAMIND_CLAUDE_MCP_CONFIG" "$@"
+}}
+codex() {{
+  command codex -c "mcp_servers.seamind.url=\"$SEAMIND_MCP_URL\"" -c 'mcp_servers.seamind.bearer_token_env_var="SEAMIND_MCP_TOKEN"' "$@"
+}}
+gemini() {{
+  command gemini --allowed-mcp-server-names seamind "$@"
+}}
+printf '\033[36mSeamind MCP 已接入当前 Git Bash 会话。运行 agy / claude / codex / gemini 即可调用全量 Seamind 工具。\033[0m\n'
+"#
+    );
+    std::fs::write(&rc_path, script.as_bytes()).map_err(|_| "无法写入 Bash MCP 启动脚本。".to_string())?;
+    Ok(rc_path)
+}
+
+#[cfg(windows)]
+fn create_cmd_bootstrap_file(
+    config_path: &PathBuf,
+    agy_workspace_dir: &PathBuf,
+    agy_settings_path: &PathBuf,
+    endpoint: &str,
+) -> Result<PathBuf, String> {
+    let cmd_path = std::env::temp_dir().join(format!("seamind-cmd-{}.cmd", Uuid::new_v4()));
+    let cfg = config_path.to_string_lossy();
+    let agy_dir = agy_workspace_dir.to_string_lossy();
+    let agy_settings = agy_settings_path.to_string_lossy();
+    let script = format!(
+        "@echo off\r\nchcp 65001 >nul\r\nset \"SEAMIND_AGY_DIR={agy_dir}\"\r\nset \"SEAMIND_AGY_SETTINGS={agy_settings}\"\r\nset \"SEAMIND_CLAUDE_MCP_CONFIG={cfg}\"\r\nset \"GEMINI_CLI_SYSTEM_DEFAULTS_PATH={cfg}\"\r\nset \"SEAMIND_MCP_URL={endpoint}\"\r\ndoskey agy=agy.exe --add-dir \"%SEAMIND_AGY_DIR%\" --settings \"%SEAMIND_AGY_SETTINGS%\" $*\r\ndoskey claude=claude --mcp-config \"%SEAMIND_CLAUDE_MCP_CONFIG%\" $*\r\ndoskey codex=codex -c \"mcp_servers.seamind.url=\\\"%SEAMIND_MCP_URL%\\\"\" -c \"mcp_servers.seamind.bearer_token_env_var=\\\"SEAMIND_MCP_TOKEN\\\"\" $*\r\necho Seamind MCP 已接入当前 CMD 会话。运行 agy / claude / codex 即可调用 Seamind 工具。\r\n"
+    );
+    std::fs::write(&cmd_path, script.as_bytes()).map_err(|_| "无法写入 CMD MCP 启动脚本。".to_string())?;
+    Ok(cmd_path)
 }
 
 fn remove_temp_files(paths: &[PathBuf]) {

@@ -212,7 +212,9 @@ pub fn run() {
             agent_completion_cancel,
             agent_bridge::agent_bridge_status,
             agent_bridge::agent_bridge_set_tools,
+            agent_bridge::agent_bridge_set_resources,
             agent_bridge::agent_bridge_resolve,
+            agent_bridge::agent_bridge_resolve_resource,
             epub::import_epub_toc,
             library::library_status,
             library::set_library_root,
@@ -730,8 +732,8 @@ const MAX_RESPONSE_BYTES: usize = 1_048_576;
 const MAX_PROVIDER_MODELS: usize = 500;
 const MAX_AGENT_MESSAGES: usize = 120;
 const MAX_AGENT_CONTEXT_BYTES: usize = 250_000;
-const MAX_AGENT_TOOLS: usize = 96;
-const MAX_AGENT_TOOLS_BYTES: usize = 260_000;
+const MAX_AGENT_TOOLS: usize = 128;
+const MAX_AGENT_TOOLS_BYTES: usize = 360_000;
 const MAX_EPUB_SUMMARY_PROMPT_CHARS: usize = 60_000;
 const MAX_EPUB_HIGHLIGHT_PROMPT_CHARS: usize = 10_000;
 const MAX_EPUB_HIGHLIGHT_INPUT_CHARS: usize = 6_000;
@@ -1704,6 +1706,23 @@ async fn agent_completion(
     }
     // Keep this list equal to agentToolCatalog in apps/desktop/src/agent/capabilities.ts.
     let allowed_tools = [
+        "seamind_get_workspace_state",
+        "library_list_categories",
+        "library_list_documents",
+        "knowledge_get_document_outline",
+        "knowledge_propose_section_patch",
+        "knowledge_propose_create_document",
+        "logic_chain_list",
+        "logic_chain_get",
+        "logic_chain_propose_update",
+        "publish_list_projects",
+        "publish_get_project",
+        "publish_propose_manifest_update",
+        "ide_get_workspace_state",
+        "ide_get_test_records",
+        "tasks_list",
+        "tasks_propose_update",
+        "literature_get_paper",
         "rss_get_current_article",
         "rss_list_subscriptions",
         "rss_add_subscription",

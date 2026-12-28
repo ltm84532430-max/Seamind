@@ -17,9 +17,12 @@ import type {
   LearningPathProposal,
   LearningPathProposalMode,
   KnowledgeNoteProposal,
+  LogicChainUpdateProposal,
   NodeEditOperation,
   NodeEditProposal,
+  PublishManifestUpdateProposal,
   ReaderChapterProposal,
+  TaskUpdateProposal,
 } from './types';
 
 export interface ProposeNodeEditInput {
@@ -189,6 +192,8 @@ export interface AgentCapabilities {
   }>;
   getCurrentMindmap(): ActiveMindmapSnapshot;
   readCurrentKnowledgeDocument?(): ActiveKnowledgeDocumentSnapshot | null;
+  getLibrarySnapshot?(): import('../library/library').LibrarySnapshot | null;
+  getWorkspaceState?(): Record<string, unknown>;
   searchLibrary(query: string, category?: string): Promise<MapDocument[]>;
   readDocument(relativePath: string): Promise<OpenedDocument>;
   proposeNodeEdit(input: ProposeNodeEditInput): NodeEditProposal;
@@ -255,6 +260,9 @@ export interface AgentToolResult {
   knowledgeDocumentProposal?: KnowledgeDocumentEditProposal;
   readerChapterProposal?: ReaderChapterProposal;
   terminalCommandProposal?: TerminalCommandProposal;
+  logicChainProposal?: LogicChainUpdateProposal;
+  publishManifestProposal?: PublishManifestUpdateProposal;
+  taskUpdateProposal?: TaskUpdateProposal;
 }
 
 export type ToolHandler = (

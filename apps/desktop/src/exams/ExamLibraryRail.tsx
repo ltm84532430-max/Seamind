@@ -211,10 +211,14 @@ export function ExamLibraryRail({
       ...old,
       width: Math.max(MIN_RAIL_WIDTH, Math.min(MAX_RAIL_WIDTH, width)),
     }));
-  useSidebarCollapseShortcut(() => {
-    setDrawer(false);
-    setLayout((old) => ({ ...old, collapsed: !old.collapsed }));
-  }, active);
+  useSidebarCollapseShortcut(
+    () => {
+      setDrawer(false);
+      setLayout((old) => ({ ...old, collapsed: !old.collapsed }));
+    },
+    active,
+    'exams',
+  );
   return (
     <>
       <aside

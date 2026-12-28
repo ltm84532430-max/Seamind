@@ -297,20 +297,35 @@
   line-height: 1.5;
 }
 .agent-cli-approval-dialog {
-  display: grid;
-  gap: 14px;
-  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(640px, calc(100vw - 40px));
+  max-height: min(84vh, 720px);
+  overflow: hidden;
 }
 .agent-cli-approval-kicker {
+  flex: 0 0 auto;
   color: #8a9399;
   font-size: 10px;
   font-weight: 650;
   letter-spacing: 0.12em;
 }
 .agent-cli-approval-dialog h2 {
-  margin: -6px 0 0;
+  flex: 0 0 auto;
+  margin: -4px 0 0;
   color: #20252b;
-  font-size: 19px;
+  font-size: 18px;
+  line-height: 1.35;
+}
+.agent-cli-approval-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 .agent-cli-approval-dialog p {
   margin: 0;
@@ -322,24 +337,38 @@
   font-size: 12px;
 }
 .agent-cli-approval-dialog details {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   border: 1px solid #dfe3e6;
   border-radius: 4px;
   padding: 10px 12px;
   font-size: 12px;
 }
 .agent-cli-approval-dialog summary {
+  flex: 0 0 auto;
   cursor: pointer;
+  font-weight: 500;
 }
-.agent-cli-approval-dialog details pre {
+.agent-cli-approval-dialog details pre,
+.agent-cli-approval-body > pre {
   margin: 10px 0 0;
+  max-height: min(44vh, 380px);
   overflow: auto;
   color: #3f6f54;
   white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
 }
 .agent-cli-approval-actions {
+  flex: 0 0 auto;
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #eceff1;
 }
 .agent-cli-approval-actions button {
   min-height: 34px;

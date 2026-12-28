@@ -464,15 +464,58 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     [book, pageCount, pdfSha256, readerId, rootPath],
   );
 
+  const narrowShellRef = useRef<boolean | null>(null);
+
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
-    const updateSize = () =>
-      setStageSize({ width: stage.clientWidth, height: stage.clientHeight });
-    updateSize();
-    const observer = new ResizeObserver(updateSize);
+    let rafId = 0;
+    let settleTimer: number | undefined;
+    const commitSize = () => {
+      const nextWidth = stage.clientWidth;
+      const nextHeight = stage.clientHeight;
+      if (nextWidth <= 0 || nextHeight <= 0) return;
+      const shellWidth = shellRef.current?.clientWidth ?? nextWidth;
+      const isNarrow = shellWidth <= 840;
+      if (narrowShellRef.current !== isNarrow) {
+        narrowShellRef.current = isNarrow;
+        if (isNarrow) {
+          setWindowSidebarOpen(false);
+        }
+      }
+      setStageSize((prev) =>
+        Math.abs(prev.width - nextWidth) < 2 &&
+        Math.abs(prev.height - nextHeight) < 2
+          ? prev
+          : { width: nextWidth, height: nextHeight },
+      );
+    };
+    const scheduleUpdate = () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const draggingSplit = Boolean(
+          stage.closest('.app-shell.is-split-dragging'),
+        );
+        if (draggingSplit) {
+          if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+          settleTimer = window.setTimeout(commitSize, 110);
+          return;
+        }
+        commitSize();
+      });
+    };
+    commitSize();
+    const observer = new ResizeObserver(scheduleUpdate);
     observer.observe(stage);
-    return () => observer.disconnect();
+    if (shellRef.current && shellRef.current !== stage) {
+      observer.observe(shellRef.current);
+    }
+    return () => {
+      observer.disconnect();
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+    };
   }, []);
 
   useEffect(() => {

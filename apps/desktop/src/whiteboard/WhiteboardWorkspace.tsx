@@ -481,7 +481,7 @@ export default function WhiteboardWorkspace({
     () => !window.matchMedia(COMPACT_WHITEBOARD_QUERY).matches,
   );
   const toggleBoardsRail = useCallback(() => setShowBoardsRail((v) => !v), []);
-  useSidebarCollapseShortcut(toggleBoardsRail, active);
+  useSidebarCollapseShortcut(toggleBoardsRail, active, 'whiteboard');
   const [showResourceDrawer, setShowResourceDrawer] = useState(
     () => !window.matchMedia(COMPACT_WHITEBOARD_QUERY).matches,
   );

@@ -8,20 +8,38 @@ import {
   computeLogicChainDagLayout,
   computeLogicEdgeCurve,
   createLogicChain,
+  createLogicChainFolder,
   deleteLogicChain,
+  deleteLogicChainFolder,
+  duplicateLogicChain,
+  exportLogicChainMarkdown,
   extractDocDigest,
+  extractPreviewMarkdownSnippet,
   getLogicChainVaultSnapshot,
+  getLogicNodeSize,
   importDocsIntoChain,
+  moveLogicChainToFolder,
   remapLogicChainDocPath,
   removeLogicEdge,
   removeLogicNode,
   renameLogicChain,
+  renameLogicChainFolder,
+  resetLogicNodeSize,
+  setLogicChainDensity,
   setLogicChainDirection,
+  togglePinLogicChain,
   updateLogicEdge,
   updateLogicNode,
   validateLogicEdge,
   wouldCreateLogicCycle,
 } from '../src/knowledge/logic-chain-store';
+import {
+  clearPreviewCacheForTests,
+  getCachedPreviewHtml,
+  getPreviewCacheSize,
+  hashPreviewSource,
+  setCachedPreviewHtml,
+} from '../src/knowledge/logic-chain-preview-cache';
 
 describe('logic chain derivation map', () => {
   const ROOT = '/tmp/test-kb-logic-chain';
@@ -329,5 +347,167 @@ tags: [线代]
 
     const afterDelete = getLogicChainVaultSnapshot(ROOT);
     expect(afterDelete.chains.some((c) => c.id === created.id)).toBe(false);
+  });
+
+  it('supports sidebar folders, pinning, duplicating, resizable cards, and preview snippet extraction', () => {
+    const folder = createLogicChainFolder(ROOT, '数学主线');
+    renameLogicChainFolder(ROOT, folder.id, '线性代数专题');
+
+    const chain = createLogicChain(ROOT, '矩阵分解传导', 'LR', folder.id);
+    expect(chain.density).toBe('preview');
+    expect(chain.folderId).toBe(folder.id);
+
+    const a = addDocNodeToChain(ROOT, chain.id, {
+      docPath: '数学MATH/矩阵对角化.md',
+      title: '矩阵对角化',
+    }).node;
+    const b = addDocNodeToChain(ROOT, chain.id, {
+      docPath: '数学MATH/SVD.md',
+      title: 'SVD',
+      connectFromId: a.id,
+    }).node;
+
+    // Resize card A and verify bounds clamping + variable-size layout spacing
+    updateLogicNode(ROOT, chain.id, a.id, {
+      width: 520,
+      height: 360,
+      viewMode: 'preview',
+    });
+    updateLogicNode(ROOT, chain.id, b.id, { viewMode: 'compact' });
+
+    const resizedSnap = getLogicChainVaultSnapshot(ROOT).chains.find(
+      (c) => c.id === chain.id,
+    )!;
+    const nodeA = resizedSnap.nodes.find((n) => n.id === a.id)!;
+    const nodeB = resizedSnap.nodes.find((n) => n.id === b.id)!;
+    expect(getLogicNodeSize(nodeA, resizedSnap.density)).toEqual({
+      width: 520,
+      height: 360,
+    });
+    expect(getLogicNodeSize(nodeB, resizedSnap.density)).toEqual({
+      width: 216,
+      height: 64,
+    });
+
+    const layout = computeLogicChainDagLayout(resizedSnap, 'LR');
+    // Node B must be placed past Node A's 520px width + gap
+    expect(layout.get(b.id)!.x).toBeGreaterThanOrEqual(
+      layout.get(a.id)!.x + 520 + 90,
+    );
+
+    resetLogicNodeSize(ROOT, chain.id, a.id);
+    const resetNodeA = getLogicChainVaultSnapshot(ROOT)
+      .chains.find((c) => c.id === chain.id)!
+      .nodes.find((n) => n.id === a.id)!;
+    expect(resetNodeA.width).toBeUndefined();
+    expect(resetNodeA.height).toBeUndefined();
+
+    // Pin, duplicate, move, export markdown, and safe folder deletion
+    togglePinLogicChain(ROOT, chain.id);
+    setLogicChainDensity(ROOT, chain.id, 'preview');
+    const copy = duplicateLogicChain(ROOT, chain.id)!;
+    expect(copy.title).toContain('副本');
+    expect(copy.nodes).toHaveLength(2);
+    expect(copy.edges).toHaveLength(1);
+
+    const exported = exportLogicChainMarkdown(
+      getLogicChainVaultSnapshot(ROOT).chains.find((c) => c.id === chain.id)!,
+    );
+    expect(exported).toContain('# 矩阵分解传导');
+    expect(exported).toContain('矩阵对角化 —推导→ SVD');
+
+    moveLogicChainToFolder(ROOT, copy.id, undefined);
+    deleteLogicChainFolder(ROOT, folder.id);
+    const afterFolderDel = getLogicChainVaultSnapshot(ROOT);
+    expect(afterFolderDel.folders).toHaveLength(0);
+    expect(
+      afterFolderDel.chains.find((c) => c.id === chain.id)?.folderId,
+    ).toBeUndefined();
+
+    // Preview markdown snippet strips frontmatter and balances open code fences
+    const rawMd = `---\ntitle: Test\n---\n\n# 标题\n\n\`\`\`python\nprint(1)\n`;
+    const snippet = extractPreviewMarkdownSnippet(rawMd, 40);
+    expect(snippet).not.toContain('title: Test');
+    expect((snippet.match(/^```/gm) ?? []).length % 2).toBe(0);
+  });
+
+  it('migrates legacy compact/summary vaults to default preview mode once while respecting later manual switches', () => {
+    const legacyRoot = '/tmp/test-kb-legacy-preview-default';
+    const key = `seamind.knowledge.logic-chains.v1::${legacyRoot}`;
+    const store = new Map<string, string>();
+    const prevStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+        clear: () => {
+          store.clear();
+        },
+      },
+    });
+    try {
+      store.set(
+        key,
+        JSON.stringify({
+          version: 1,
+          activeChainId: 'legacy-chain',
+          chains: [
+            {
+              id: 'legacy-chain',
+              title: '默认逻辑传导链',
+              direction: 'TB',
+              density: 'compact',
+              nodes: [],
+              edges: [],
+              viewport: { x: 0, y: 0, zoom: 1 },
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+        }),
+      );
+
+      const migrated = getLogicChainVaultSnapshot(legacyRoot);
+      expect(migrated.defaultPreviewMigrated).toBe(true);
+      expect(migrated.chains[0].id).toBe('legacy-chain');
+      expect(migrated.chains[0].density).toBe('preview');
+
+      // Explicit manual switch after migration is preserved
+      setLogicChainDensity(legacyRoot, 'legacy-chain', 'compact');
+      expect(getLogicChainVaultSnapshot(legacyRoot).chains[0].density).toBe(
+        'compact',
+      );
+      expect(JSON.parse(store.get(key)!).defaultPreviewMigrated).toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevStorage,
+      });
+    }
+  });
+
+  it('caches rendered preview HTML with bounded LRU eviction and source-change invalidation', () => {
+    clearPreviewCacheForTests();
+    const sig1 = hashPreviewSource('# 矩阵对角化\n$A = P\\Lambda P^{-1}$');
+    const sig2 = hashPreviewSource('# 矩阵对角化\n$A = U\\Sigma V^T$');
+    expect(sig1).not.toBe(sig2);
+
+    setCachedPreviewHtml('doc::a', sig1, '<h1>A</h1>');
+    expect(getCachedPreviewHtml('doc::a', sig1)).toBe('<h1>A</h1>');
+    expect(getCachedPreviewHtml('doc::a', sig2)).toBeUndefined();
+
+    // Fill beyond 160-entry LRU limit and confirm oldest unaccessed entry is evicted
+    for (let i = 0; i < 165; i += 1) {
+      setCachedPreviewHtml(`doc::item-${i}`, `s-${i}`, `<p>${i}</p>`);
+    }
+    expect(getPreviewCacheSize()).toBeLessThanOrEqual(160);
+    expect(getCachedPreviewHtml('doc::a', sig1)).toBeUndefined();
+    expect(getCachedPreviewHtml('doc::item-164', 's-164')).toBe('<p>164</p>');
   });
 });

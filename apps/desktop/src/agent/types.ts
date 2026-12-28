@@ -144,6 +144,71 @@ export interface KnowledgeDocumentEditProposal {
   content: string;
   rationale: string;
   mediaCount?: number;
+  patchSummary?: string;
+  diffPreview?: string;
+}
+
+export type LogicChainUpdateAction =
+  | 'create_chain'
+  | 'add_doc_node'
+  | 'add_concept_node'
+  | 'connect_edge'
+  | 'remove_edge'
+  | 'auto_layout';
+
+export interface LogicChainUpdateProposal {
+  action: LogicChainUpdateAction;
+  vaultRoot: string;
+  chainId?: string;
+  chainTitle?: string;
+  direction?: 'LR' | 'TB';
+  docPath?: string;
+  nodeTitle?: string;
+  takeaway?: string;
+  tone?: 'neutral' | 'teal' | 'amber' | 'violet' | 'rose';
+  connectFromId?: string;
+  fromId?: string;
+  toId?: string;
+  edgeId?: string;
+  relation?: 'derives' | 'requires' | 'generalizes' | 'applies' | 'contrast';
+  rationale: string;
+}
+
+export type PublishManifestUpdateAction =
+  | 'create_folder'
+  | 'add_custom_file'
+  | 'add_knowledge_doc'
+  | 'move_item'
+  | 'update_custom_file';
+
+export interface PublishManifestUpdateProposal {
+  action: PublishManifestUpdateAction;
+  projectId: string;
+  projectName: string;
+  folderPath?: string;
+  title?: string;
+  content?: string;
+  customTargetPath?: string;
+  sourcePath?: string;
+  sourceRoot?: string;
+  itemId?: string;
+  dropKind?: 'into-folder' | 'before-item' | 'after-item';
+  targetItemId?: string;
+  rationale: string;
+}
+
+export type TaskUpdateAction = 'create_task' | 'update_status' | 'update_task';
+
+export interface TaskUpdateProposal {
+  action: TaskUpdateAction;
+  taskId?: string;
+  planId?: string | null;
+  title: string;
+  status: 'todo' | 'doing' | 'done' | 'cancelled';
+  priority?: number;
+  dueDate?: string | null;
+  note?: string | null;
+  rationale: string;
 }
 
 export interface ReaderChapterProposal {

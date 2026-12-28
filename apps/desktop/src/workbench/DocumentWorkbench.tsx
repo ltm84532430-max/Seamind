@@ -11,12 +11,14 @@ import type { CodeBlockHandlers } from './code-blocks';
 import type { Theme } from '../app/app-storage';
 import type { KnowledgeLocationRequest } from '../knowledge/knowledge-document-location';
 import type { OpenKnowledgeNoteOptions } from '../knowledge/use-knowledge-split';
+import type { InlineDocumentProposalControl } from './mcp-inline-proposal';
 
 export interface DocumentWorkbenchProps {
   document: ActiveDocument;
   dirty: boolean;
   statusText: string;
   theme: Theme;
+  pendingProposal?: InlineDocumentProposalControl | null;
   documents?: readonly MapDocument[];
   openDocuments?: MarkdownDocWorkbenchProps['openDocuments'];
   categories?: readonly string[];
@@ -80,6 +82,7 @@ export default function DocumentWorkbench({
   onOpenYouTubeLink,
   onRunInTerminal,
   theme,
+  pendingProposal,
   documents,
   openDocuments,
   categories,
@@ -102,6 +105,7 @@ export default function DocumentWorkbench({
       openDocuments={openDocuments}
       categories={categories}
       theme={theme}
+      pendingProposal={pendingProposal}
       scrollToFootnoteRequest={scrollToFootnoteRequest}
       chapterRequest={chapterRequest}
       locationRequest={locationRequest}

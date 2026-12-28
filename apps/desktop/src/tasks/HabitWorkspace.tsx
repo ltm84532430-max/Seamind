@@ -202,7 +202,7 @@ export default function HabitWorkspace({
     sidebarCollapsed,
     toggleSidebarCollapsed,
   );
-  useSidebarCollapseShortcut(sidebar.toggle, active);
+  useSidebarCollapseShortcut(sidebar.toggle, active, 'tasks');
 
   const showNotice = useCallback(
     (message: string, undo: MarkUndoState | null = null) => {

@@ -422,6 +422,7 @@ export default function TaskWorkspace({
   useSidebarCollapseShortcut(
     sidebar.toggle,
     active && workspaceMode === 'tasks',
+    'tasks',
   );
 
   useLayoutEffect(() => {

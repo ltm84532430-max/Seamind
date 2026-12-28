@@ -22,8 +22,14 @@ import {
   terminalBridgeHandlers,
   terminalBridgeToolCatalog,
 } from './terminal-bridge';
+import {
+  WORKSPACE_TOOL_NAMES,
+  workspaceToolCatalog,
+  workspaceToolHandlers,
+} from './workspace-tools';
 
 export const agentToolCatalog: AgentToolDescriptor[] = [
+  ...workspaceToolCatalog,
   ...feedToolCatalog,
   ...readerToolCatalog,
   ...mindmapToolCatalog,
@@ -43,6 +49,7 @@ export const agentTools: AgentToolDefinition[] = agentToolCatalog.map(
 );
 
 export const agentToolSurfaces = [
+  'workspace',
   'mindmap',
   'learning-path',
   'favorites',
@@ -57,6 +64,7 @@ export const agentToolSurfaces = [
 export type AgentToolSurface = (typeof agentToolSurfaces)[number];
 
 const SURFACE_TOOL_NAMES: Record<AgentToolSurface, readonly string[]> = {
+  workspace: workspaceToolCatalog.map((tool) => tool.name),
   mindmap: mindmapToolCatalog.map((tool) => tool.name),
   'learning-path': learningPathToolCatalog.map((tool) => tool.name),
   favorites: favoritesToolCatalog.map((tool) => tool.name),
@@ -89,42 +97,94 @@ export function agentToolCatalogForWorkspace(
 ): AgentToolDescriptor[] | null {
   switch (workspace) {
     case 'mindmap':
+      return catalogEntriesNamed([
+        'seamind_get_workspace_state',
+        ...SURFACE_TOOL_NAMES.mindmap,
+        'library_list_categories',
+        'library_list_documents',
+        'knowledge_get_document_outline',
+        'knowledge_propose_section_patch',
+        'knowledge_propose_create_document',
+        'logic_chain_list',
+        'logic_chain_get',
+        'logic_chain_propose_update',
+      ]);
     case 'knowledge':
-      return catalogEntriesNamed(SURFACE_TOOL_NAMES.mindmap);
+      return catalogEntriesNamed([
+        'seamind_get_workspace_state',
+        ...SURFACE_TOOL_NAMES.mindmap,
+        'library_list_categories',
+        'library_list_documents',
+        'knowledge_get_document_outline',
+        'knowledge_propose_section_patch',
+        'knowledge_propose_create_document',
+        'logic_chain_list',
+        'logic_chain_get',
+        'logic_chain_propose_update',
+      ]);
     case 'player':
       return catalogEntriesNamed([
+        'seamind_get_workspace_state',
         ...SURFACE_TOOL_NAMES['learning-path'],
         ...SURFACE_TOOL_NAMES.favorites,
       ]);
     case 'reader':
-      return catalogEntriesNamed(SURFACE_TOOL_NAMES.reader);
+      return catalogEntriesNamed([
+        'seamind_get_workspace_state',
+        ...SURFACE_TOOL_NAMES.reader,
+        'library_list_categories',
+        'library_search',
+        'library_read_document',
+      ]);
     case 'feed':
-      return catalogEntriesNamed(SURFACE_TOOL_NAMES.feed);
+      return catalogEntriesNamed([
+        'seamind_get_workspace_state',
+        ...SURFACE_TOOL_NAMES.feed,
+      ]);
     case 'exams':
       return catalogEntriesNamed([
+        'seamind_get_workspace_state',
         'exam_list_papers',
         'exam_get_paper',
         'code_run_c',
         'code_run_python',
       ]);
     case 'literature':
-      return catalogEntriesNamed(['literature_list_papers']);
+      return catalogEntriesNamed([
+        'seamind_get_workspace_state',
+        'literature_list_papers',
+        'literature_get_paper',
+        'library_search',
+        'library_read_document',
+      ]);
+    case 'tasks':
+      return catalogEntriesNamed([
+        'seamind_get_workspace_state',
+        'tasks_list',
+        'tasks_propose_update',
+        'library_search',
+      ]);
     case 'development':
       return catalogEntriesNamed([
+        'seamind_get_workspace_state',
         ...SURFACE_TOOL_NAMES.development,
         ...PROCESS_SWARM_TOOL_NAMES,
+        'ide_get_workspace_state',
+        'ide_get_test_records',
       ]);
     case 'math':
       return catalogEntriesNamed([
+        'seamind_get_workspace_state',
         ...SURFACE_TOOL_NAMES.math,
         'code_run_python',
       ]);
+    case 'editor':
     case 'lab':
     case 'agent':
     case 'terminal':
       return [...agentToolCatalog];
     default:
-      return null;
+      return catalogEntriesNamed([...WORKSPACE_TOOL_NAMES]);
   }
 }
 
@@ -152,6 +212,7 @@ export function mcpToolSpecs(tools: AgentToolDescriptor[]) {
 
 const toolHandlers = new Map<string, ToolHandler>();
 for (const group of [
+  workspaceToolHandlers,
   feedHandlers,
   readerHandlers,
   mindmapHandlers,

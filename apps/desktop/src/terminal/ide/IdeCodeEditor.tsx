@@ -26,6 +26,14 @@ import { createIdeCompletionExtension } from './completions/engine';
 import { ideApi } from './ide-api';
 import { buildIdeLanguageExtension } from './ide-languages';
 import {
+  computeDualPageLineRanges,
+  computeDualPageLinesPerPage,
+  computeDualPageOffset,
+  computeDualPageTailPadding,
+  syncScrollFromPrimary,
+  syncScrollFromSecondary,
+} from './ide-dual-page';
+import {
   detectInteractiveCells,
   extractInteractiveCellAtLine,
   extractInteractiveCellsUpToLine,
@@ -41,6 +49,7 @@ import type {
 } from './ide-types';
 
 const externalSyncAnnotation = Annotation.define<boolean>();
+const dualSyncAnnotation = Annotation.define<boolean>();
 const languageCompartment = new Compartment();
 const themeCompartment = new Compartment();
 
@@ -131,6 +140,7 @@ export interface IdeJumpRequest {
 }
 
 export interface IdeCodeEditorProps {
+  studioViews?: Map<EditorView, { fileKey: string; flush: () => void }>;
   fileKey: string;
   projectRoot?: string;
   relativePath?: string;
@@ -142,6 +152,7 @@ export interface IdeCodeEditorProps {
   lspEnabled?: boolean;
   readOnly?: boolean;
   showMinimap?: boolean;
+  dualPage?: boolean;
   jumpRequest?: IdeJumpRequest | null;
   focusNonce?: number;
   onChange: (nextValue: string) => void;
@@ -257,6 +268,7 @@ const MINIMAP_PAD_TOP = 6;
 const MINIMAP_MAX_LINES = 6000;
 
 export const IdeCodeEditor = memo(function IdeCodeEditor({
+  studioViews,
   fileKey,
   projectRoot,
   relativePath,
@@ -268,6 +280,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   lspEnabled = false,
   readOnly = false,
   showMinimap = true,
+  dualPage = false,
   jumpRequest,
   focusNonce = 0,
   onChange,
@@ -278,8 +291,11 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   onGotoDefinition,
   onRunInteractiveCode,
 }: IdeCodeEditorProps) {
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const rightHostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const rightViewRef = useRef<EditorView | null>(null);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapWrapRef = useRef<HTMLDivElement | null>(null);
   const minimapSliderRef = useRef<HTMLDivElement | null>(null);
@@ -296,6 +312,13 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     scrollHeight: 1,
     clientHeight: 1,
   });
+  const dualPageRef = useRef(dualPage);
+  dualPageRef.current = dualPage;
+  const dualOffsetRef = useRef(0);
+  const expectedScrollRef = useRef<{
+    left: { val: number; until: number } | null;
+    right: { val: number; until: number } | null;
+  }>({ left: null, right: null });
   const cursorLineRef = useRef(1);
   const tokenizedLinesRef = useRef<MinimapToken[][]>([]);
   const totalLinesRef = useRef(1);
@@ -345,6 +368,11 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
 
   const [cursorLineForCells, setCursorLineForCells] = useState(1);
   const [hoverPopup, setHoverPopup] = useState<HoverPopupState | null>(null);
+  const [dualTailInfo, setDualTailInfo] = useState<{
+    beyondEof: boolean;
+    totalLines: number;
+    linesPerPage: number;
+  }>({ beyondEof: false, totalLines: 1, linesPerPage: 32 });
 
   const highlightStyle = useMemo(() => buildIdeHighlightStyle(), []);
 
@@ -366,8 +394,11 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
       maxEditorScroll > 0 ? sm.scrollTop / maxEditorScroll : 0;
     const maxMinimapScroll = Math.max(0, totalContentH - usableH);
     const minimapScrollY = scrollRatio * maxMinimapScroll;
+    const visibleSpanH = dualPageRef.current
+      ? Math.min(sm.scrollHeight, sm.clientHeight * 2)
+      : sm.clientHeight;
     const visibleLineRatio =
-      sm.scrollHeight > 0 ? Math.min(1, sm.clientHeight / sm.scrollHeight) : 1;
+      sm.scrollHeight > 0 ? Math.min(1, visibleSpanH / sm.scrollHeight) : 1;
     const sliderHeight = Math.max(
       18,
       Math.min(usableH, totalContentH * visibleLineRatio),
@@ -568,68 +599,57 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     }
   }, []);
 
-  useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
-
-    lastEmittedValueRef.current = value;
-    pendingDocValueRef.current = null;
-    cursorLineRef.current = 1;
-    canvasDimsRef.current = { w: 0, h: 0, dpr: 0 };
-
-    const triggerGotoDefAtPos = (view: EditorView, pos: number) => {
-      const root = projectRootRef.current;
-      const rel = relativePathRef.current;
-      if (!root || !rel || !lspEnabledRef.current) return;
-      const lineObj = view.state.doc.lineAt(pos);
-      void ideApi
-        .lspDefinition({
-          root,
-          relativePath: rel,
-          language: languageRef.current,
-          line: lineObj.number,
-          character: pos - lineObj.from + 1,
-        })
-        .then((loc) => {
-          if (loc) onGotoDefRef.current?.(loc);
-        })
-        .catch(() => {});
-    };
-
-    const completionExt = createIdeCompletionExtension({
-      projectRootRef,
-      relativePathRef,
-      languageRef,
-      lspEnabledRef,
-      workspaceSymbolsRef,
-    });
-
-    const updateListener = EditorView.updateListener.of((update) => {
-      if (update.docChanged) {
-        const isExternal = update.transactions.some((tr) =>
-          tr.annotation(externalSyncAnnotation),
-        );
-        if (!isExternal) {
-          const docText = update.state.doc.toString();
-          pendingDocValueRef.current = docText;
-          scheduleMinimapTokenize(docText, false);
-          if (changeEmitTimerRef.current !== null) {
-            window.clearTimeout(changeEmitTimerRef.current);
-          }
-          changeEmitTimerRef.current = window.setTimeout(() => {
-            changeEmitTimerRef.current = null;
-            if (pendingDocValueRef.current !== null) {
-              const nextVal = pendingDocValueRef.current;
-              pendingDocValueRef.current = null;
-              lastEmittedValueRef.current = nextVal;
-              onChangeRef.current(nextVal);
-            }
-          }, 140);
-        }
+  const updateDualTailBadge = useCallback((leftView: EditorView) => {
+    const scroller = leftView.scrollDOM;
+    const lineH = leftView.defaultLineHeight || 20.8;
+    const totalLines = leftView.state.doc.lines;
+    const ranges = computeDualPageLineRanges(
+      scroller.scrollTop,
+      scroller.clientHeight,
+      lineH,
+      totalLines,
+    );
+    setDualTailInfo((prev) => {
+      if (!ranges.rightBeyondEof && !prev.beyondEof) return prev;
+      if (
+        prev.beyondEof === ranges.rightBeyondEof &&
+        prev.totalLines === totalLines &&
+        prev.linesPerPage === ranges.linesPerPage
+      ) {
+        return prev;
       }
-      if (update.selectionSet || update.docChanged) {
-        const pos = update.state.selection.main.head;
-        const lineObj = update.state.doc.lineAt(pos);
+      return {
+        beyondEof: ranges.rightBeyondEof,
+        totalLines,
+        linesPerPage: ranges.linesPerPage,
+      };
+    });
+  }, []);
+
+  const createViewExtensions = useCallback(
+    (role: 'primary' | 'secondary'): Extension[] => {
+      const triggerGotoDefAtPos = (view: EditorView, pos: number) => {
+        const root = projectRootRef.current;
+        const rel = relativePathRef.current;
+        if (!root || !rel || !lspEnabledRef.current) return;
+        const lineObj = view.state.doc.lineAt(pos);
+        void ideApi
+          .lspDefinition({
+            root,
+            relativePath: rel,
+            language: languageRef.current,
+            line: lineObj.number,
+            character: pos - lineObj.from + 1,
+          })
+          .then((loc) => {
+            if (loc) onGotoDefRef.current?.(loc);
+          })
+          .catch(() => {});
+      };
+
+      const emitCursorFromView = (view: EditorView) => {
+        const pos = view.state.selection.main.head;
+        const lineObj = view.state.doc.lineAt(pos);
         const lineNum = lineObj.number;
         const colNum = pos - lineObj.from + 1;
         cursorLineRef.current = lineNum;
@@ -645,157 +665,287 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
           cursorEmitTimerRef.current = null;
           onCursorChangeRef.current?.(lineNum, colNum);
         }, 70);
-      }
-      if (update.focusChanged && update.view.hasFocus) {
-        onFocusRef.current?.();
-      }
-    });
+      };
 
-    const domHandlers = EditorView.domEventHandlers({
-      keydown: (event, view) => {
-        if (
-          (event.ctrlKey || event.metaKey) &&
-          event.key.toLowerCase() === 's'
-        ) {
-          event.preventDefault();
-          const latest = view.state.doc.toString();
-          pendingDocValueRef.current = null;
-          if (changeEmitTimerRef.current !== null) {
-            window.clearTimeout(changeEmitTimerRef.current);
-            changeEmitTimerRef.current = null;
+      const completionExt = createIdeCompletionExtension({
+        projectRootRef,
+        relativePathRef,
+        languageRef,
+        lspEnabledRef,
+        workspaceSymbolsRef,
+      });
+
+      const updateListener = EditorView.updateListener.of((update) => {
+        const isExternal = update.transactions.some((tr) =>
+          tr.annotation(externalSyncAnnotation),
+        );
+        const isDualMirror = update.transactions.some((tr) =>
+          tr.annotation(dualSyncAnnotation),
+        );
+
+        if (update.docChanged) {
+          if (!isDualMirror) {
+            const peer =
+              role === 'primary' ? rightViewRef.current : viewRef.current;
+            if (peer) {
+              const peerLen = peer.state.doc.length;
+              if (peerLen === update.startState.doc.length) {
+                peer.dispatch({
+                  changes: update.changes,
+                  annotations: [
+                    dualSyncAnnotation.of(true),
+                    externalSyncAnnotation.of(true),
+                  ],
+                });
+              } else {
+                const fullText = update.state.doc.toString();
+                peer.dispatch({
+                  changes: { from: 0, to: peerLen, insert: fullText },
+                  annotations: [
+                    dualSyncAnnotation.of(true),
+                    externalSyncAnnotation.of(true),
+                  ],
+                });
+              }
+            }
           }
-          if (latest !== lastEmittedValueRef.current) {
-            lastEmittedValueRef.current = latest;
-            onChangeRef.current(latest);
+
+          if (!isExternal && !isDualMirror) {
+            const docText = update.state.doc.toString();
+            pendingDocValueRef.current = docText;
+            scheduleMinimapTokenize(docText, false);
+            if (changeEmitTimerRef.current !== null) {
+              window.clearTimeout(changeEmitTimerRef.current);
+            }
+            changeEmitTimerRef.current = window.setTimeout(() => {
+              changeEmitTimerRef.current = null;
+              if (pendingDocValueRef.current !== null) {
+                const nextVal = pendingDocValueRef.current;
+                pendingDocValueRef.current = null;
+                lastEmittedValueRef.current = nextVal;
+                onChangeRef.current(nextVal);
+              }
+            }, 140);
           }
-          onSaveRef.current?.(latest);
-          return true;
-        }
-        if (event.shiftKey && event.altKey && event.key.toLowerCase() === 'f') {
-          event.preventDefault();
-          flushPendingChange();
-          onFormatRef.current?.();
-          return true;
-        }
-        if (event.key === 'F12') {
-          event.preventDefault();
-          triggerGotoDefAtPos(view, view.state.selection.main.head);
-          return true;
-        }
-        if (
-          event.shiftKey &&
-          event.key === 'Enter' &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          !event.altKey &&
-          isPythonRef.current &&
-          onRunInteractiveRef.current
-        ) {
-          event.preventDefault();
-          const sel = view.state.selection.main;
-          if (!sel.empty) {
-            const selectedCode = view.state.sliceDoc(sel.from, sel.to);
-            const startLn = view.state.doc.lineAt(sel.from).number;
-            onRunInteractiveRef.current(`选中代码 (L${startLn})`, selectedCode);
-          } else {
-            const lineNum = view.state.doc.lineAt(sel.head).number;
-            const cell = extractInteractiveCellAtLine(
-              view.state.doc.toString(),
-              lineNum,
-            );
-            onRunInteractiveRef.current(cell.title, cell.code);
+
+          if (dualPageRef.current && viewRef.current) {
+            if (
+              role === 'primary' &&
+              rightViewRef.current &&
+              dualOffsetRef.current > 0
+            ) {
+              const targetRight = syncScrollFromPrimary(
+                viewRef.current.scrollDOM.scrollTop,
+                dualOffsetRef.current,
+              );
+              const rightScroller = rightViewRef.current.scrollDOM;
+              if (Math.abs(rightScroller.scrollTop - targetRight) > 0.5) {
+                expectedScrollRef.current.right = {
+                  val: targetRight,
+                  until: performance.now() + 90,
+                };
+                rightScroller.scrollTop = targetRight;
+              }
+            }
+            updateDualTailBadge(viewRef.current);
           }
-          return true;
         }
-        return false;
-      },
-      mousedown: (event, view) => {
-        setHoverPopup(null);
-        if ((event.ctrlKey || event.metaKey) && event.button === 0) {
-          const pos = view.posAtCoords({
-            x: event.clientX,
-            y: event.clientY,
-          });
-          if (pos !== null) {
+
+        if ((update.selectionSet || update.docChanged) && !isDualMirror) {
+          emitCursorFromView(update.view);
+        }
+
+        if (update.focusChanged && update.view.hasFocus) {
+          onFocusRef.current?.();
+          emitCursorFromView(update.view);
+        }
+      });
+
+      const domHandlers = EditorView.domEventHandlers({
+        keydown: (event, view) => {
+          if (
+            (event.ctrlKey || event.metaKey) &&
+            event.key.toLowerCase() === 's'
+          ) {
             event.preventDefault();
-            triggerGotoDefAtPos(view, pos);
+            const latest = view.state.doc.toString();
+            pendingDocValueRef.current = null;
+            if (changeEmitTimerRef.current !== null) {
+              window.clearTimeout(changeEmitTimerRef.current);
+              changeEmitTimerRef.current = null;
+            }
+            if (latest !== lastEmittedValueRef.current) {
+              lastEmittedValueRef.current = latest;
+              onChangeRef.current(latest);
+            }
+            onSaveRef.current?.(latest);
             return true;
           }
-        }
-        return false;
-      },
-      mousemove: (event, view) => {
-        if (hoverTimerRef.current !== null) {
-          window.clearTimeout(hoverTimerRef.current);
-          hoverTimerRef.current = null;
-        }
-        const cx = event.clientX;
-        const cy = event.clientY;
-        hoverTimerRef.current = window.setTimeout(() => {
-          hoverTimerRef.current = null;
-          const pos = view.posAtCoords({ x: cx, y: cy });
-          if (pos === null) {
-            setHoverPopup(null);
-            return;
+          if (
+            event.shiftKey &&
+            event.altKey &&
+            event.key.toLowerCase() === 'f'
+          ) {
+            event.preventDefault();
+            flushPendingChange();
+            onFormatRef.current?.();
+            return true;
           }
-          const lineObj = view.state.doc.lineAt(pos);
-          const col = pos - lineObj.from + 1;
-          const ch = view.state.sliceDoc(
-            pos,
-            Math.min(view.state.doc.length, pos + 1),
-          );
-          const diags = diagnosticsRef.current.filter(
-            (d) => d.line === lineObj.number,
-          );
-          const root = projectRootRef.current;
-          const rel = relativePathRef.current;
-          const isWordChar = /[\w$]/.test(ch);
+          if (event.key === 'F12') {
+            event.preventDefault();
+            triggerGotoDefAtPos(view, view.state.selection.main.head);
+            return true;
+          }
+          if (
+            event.shiftKey &&
+            event.key === 'Enter' &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            isPythonRef.current &&
+            onRunInteractiveRef.current
+          ) {
+            event.preventDefault();
+            const sel = view.state.selection.main;
+            if (!sel.empty) {
+              const selectedCode = view.state.sliceDoc(sel.from, sel.to);
+              const startLn = view.state.doc.lineAt(sel.from).number;
+              onRunInteractiveRef.current(
+                `选中代码 (L${startLn})`,
+                selectedCode,
+              );
+            } else {
+              const lineNum = view.state.doc.lineAt(sel.head).number;
+              const cell = extractInteractiveCellAtLine(
+                view.state.doc.toString(),
+                lineNum,
+              );
+              onRunInteractiveRef.current(cell.title, cell.code);
+            }
+            return true;
+          }
+          return false;
+        },
+        mousedown: (event, view) => {
+          setHoverPopup(null);
+          if (role === 'secondary' && viewRef.current) {
+            const leftView = viewRef.current;
+            const linesPerPage = computeDualPageLinesPerPage(
+              leftView.scrollDOM.clientHeight,
+              leftView.defaultLineHeight || 20.8,
+            );
+            if (leftView.state.doc.lines <= linesPerPage) {
+              event.preventDefault();
+              const endPos = leftView.state.doc.length;
+              leftView.dispatch({ selection: { anchor: endPos } });
+              leftView.focus();
+              return true;
+            }
+          }
+          if ((event.ctrlKey || event.metaKey) && event.button === 0) {
+            const pos = view.posAtCoords({
+              x: event.clientX,
+              y: event.clientY,
+            });
+            if (pos !== null) {
+              event.preventDefault();
+              triggerGotoDefAtPos(view, pos);
+              return true;
+            }
+          }
+          return false;
+        },
+        mousemove: (event, view) => {
+          if (hoverTimerRef.current !== null) {
+            window.clearTimeout(hoverTimerRef.current);
+            hoverTimerRef.current = null;
+          }
+          const cx = event.clientX;
+          const cy = event.clientY;
+          hoverTimerRef.current = window.setTimeout(() => {
+            hoverTimerRef.current = null;
+            const pos = view.posAtCoords({ x: cx, y: cy });
+            if (pos === null) {
+              setHoverPopup(null);
+              return;
+            }
+            const lineObj = view.state.doc.lineAt(pos);
+            const col = pos - lineObj.from + 1;
+            const ch = view.state.sliceDoc(
+              pos,
+              Math.min(view.state.doc.length, pos + 1),
+            );
+            const diags = diagnosticsRef.current.filter(
+              (d) => d.line === lineObj.number,
+            );
+            const root = projectRootRef.current;
+            const rel = relativePathRef.current;
+            const isWordChar = /[\w$]/.test(ch);
 
-          if (root && rel && lspEnabledRef.current && isWordChar) {
-            const seq = ++hoverSeqRef.current;
-            void ideApi
-              .lspHover({
-                root,
-                relativePath: rel,
-                language: languageRef.current,
-                line: lineObj.number,
-                character: col,
-              })
-              .then((res) => {
-                if (seq !== hoverSeqRef.current) return;
-                const docText = res?.contents ?? '';
-                if (diags.length === 0 && !docText) {
-                  setHoverPopup(null);
-                  return;
-                }
-                setHoverPopup({ x: cx, y: cy, diags, docText });
-              })
-              .catch(() => {
-                if (seq !== hoverSeqRef.current) return;
-                if (diags.length > 0) {
-                  setHoverPopup({ x: cx, y: cy, diags, docText: '' });
-                } else {
-                  setHoverPopup(null);
-                }
-              });
-          } else if (diags.length > 0) {
-            setHoverPopup({ x: cx, y: cy, diags, docText: '' });
-          } else {
-            setHoverPopup(null);
+            if (root && rel && lspEnabledRef.current && isWordChar) {
+              const seq = ++hoverSeqRef.current;
+              void ideApi
+                .lspHover({
+                  root,
+                  relativePath: rel,
+                  language: languageRef.current,
+                  line: lineObj.number,
+                  character: col,
+                })
+                .then((res) => {
+                  if (seq !== hoverSeqRef.current) return;
+                  const docText = res?.contents ?? '';
+                  if (diags.length === 0 && !docText) {
+                    setHoverPopup(null);
+                    return;
+                  }
+                  setHoverPopup({ x: cx, y: cy, diags, docText });
+                })
+                .catch(() => {
+                  if (seq !== hoverSeqRef.current) return;
+                  if (diags.length > 0) {
+                    setHoverPopup({ x: cx, y: cy, diags, docText: '' });
+                  } else {
+                    setHoverPopup(null);
+                  }
+                });
+            } else if (diags.length > 0) {
+              setHoverPopup({ x: cx, y: cy, diags, docText: '' });
+            } else {
+              setHoverPopup(null);
+            }
+          }, 520);
+          return false;
+        },
+        mouseleave: () => {
+          hoverSeqRef.current += 1;
+          if (hoverTimerRef.current !== null) {
+            window.clearTimeout(hoverTimerRef.current);
+            hoverTimerRef.current = null;
           }
-        }, 520);
-        return false;
-      },
-      mouseleave: () => {
-        hoverSeqRef.current += 1;
-        if (hoverTimerRef.current !== null) {
-          window.clearTimeout(hoverTimerRef.current);
-          hoverTimerRef.current = null;
-        }
-        setHoverPopup(null);
-        return false;
-      },
-    });
+          setHoverPopup(null);
+          return false;
+        },
+      });
+
+      return [completionExt, updateListener, domHandlers];
+    },
+    [
+      flushPendingChange,
+      scheduleMinimapDraw,
+      scheduleMinimapTokenize,
+      updateDualTailBadge,
+    ],
+  );
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+
+    lastEmittedValueRef.current = value;
+    pendingDocValueRef.current = null;
+    cursorLineRef.current = 1;
+    canvasDimsRef.current = { w: 0, h: 0, dpr: 0 };
 
     const state = EditorState.create({
       doc: value,
@@ -806,18 +956,25 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
         EditorView.editable.of(!readOnly),
         syntaxHighlighting(highlightStyle),
         languageCompartment.of(
-          buildIdeLanguageExtension(language, relativePath),
+          buildIdeLanguageExtension(
+            languageRef.current,
+            relativePathRef.current,
+          ),
         ),
-        themeCompartment.of(buildIdeEditorTheme(theme)),
+        themeCompartment.of(buildIdeEditorTheme(themeRef.current)),
         diagnosticsField,
-        completionExt,
-        updateListener,
-        domHandlers,
+        ...createViewExtensions('primary'),
       ],
     });
 
     const view = new EditorView({ state, parent: host });
     viewRef.current = view;
+    if (diagnosticsRef.current.length > 0) {
+      view.dispatch({
+        effects: setDiagnosticsEffect.of(diagnosticsRef.current),
+      });
+    }
+    studioViews?.set(view, { fileKey, flush: flushPendingChange });
 
     const scroller = view.scrollDOM;
     const syncScrollRefAndPaint = () => {
@@ -858,10 +1015,202 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
       }
       ro.disconnect();
       scroller.removeEventListener('scroll', syncScrollRefAndPaint);
+      studioViews?.delete(view);
       view.destroy();
       viewRef.current = null;
     };
-  }, [fileKey, readOnly]);
+  }, [
+    createViewExtensions,
+    fileKey,
+    flushPendingChange,
+    highlightStyle,
+    readOnly,
+    scheduleMinimapDraw,
+    scheduleMinimapTokenize,
+    studioViews,
+  ]);
+
+  // Continuous Dual-Page (Book-Spread) synchronized right-column EditorView
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!dualPage) {
+      surface?.style.removeProperty('--ide-dual-tail-pad');
+      dualOffsetRef.current = 0;
+      expectedScrollRef.current = { left: null, right: null };
+      setDualTailInfo((prev) =>
+        prev.beyondEof ? { ...prev, beyondEof: false } : prev,
+      );
+      scheduleMinimapDraw();
+      return;
+    }
+
+    const leftView = viewRef.current;
+    const rightHost = rightHostRef.current;
+    if (!leftView || !rightHost) return;
+
+    const initialDoc = leftView.state.doc.toString();
+    const rightState = EditorState.create({
+      doc: initialDoc,
+      extensions: [
+        basicSetup,
+        EditorState.tabSize.of(4),
+        EditorState.readOnly.of(readOnly),
+        EditorView.editable.of(!readOnly),
+        syntaxHighlighting(highlightStyle),
+        languageCompartment.of(
+          buildIdeLanguageExtension(
+            languageRef.current,
+            relativePathRef.current,
+          ),
+        ),
+        themeCompartment.of(buildIdeEditorTheme(themeRef.current)),
+        diagnosticsField,
+        ...createViewExtensions('secondary'),
+      ],
+    });
+
+    const rightView = new EditorView({ state: rightState, parent: rightHost });
+    rightViewRef.current = rightView;
+    if (diagnosticsRef.current.length > 0) {
+      rightView.dispatch({
+        effects: setDiagnosticsEffect.of(diagnosticsRef.current),
+      });
+    }
+    studioViews?.set(rightView, { fileKey, flush: flushPendingChange });
+
+    const leftScroller = leftView.scrollDOM;
+    const rightScroller = rightView.scrollDOM;
+
+    const applyDualLayoutAndSync = () => {
+      const clientH = leftScroller.clientHeight;
+      const lineH = leftView.defaultLineHeight || 20.8;
+      if (clientH <= 0 || lineH <= 0) return;
+
+      const offset = computeDualPageOffset(clientH, lineH);
+      dualOffsetRef.current = offset;
+      const tailPad = computeDualPageTailPadding(clientH, offset);
+      surface?.style.setProperty('--ide-dual-tail-pad', `${tailPad}px`);
+      // Ensure the browser accounts for the updated bottom tail padding before setting scrollTop
+      void rightScroller.scrollHeight;
+
+      const targetRight = syncScrollFromPrimary(leftScroller.scrollTop, offset);
+      if (Math.abs(rightScroller.scrollTop - targetRight) > 0.5) {
+        expectedScrollRef.current.right = {
+          val: targetRight,
+          until: performance.now() + 90,
+        };
+        rightScroller.scrollTop = targetRight;
+      }
+      rightView.requestMeasure();
+      updateDualTailBadge(leftView);
+      scheduleMinimapDraw();
+    };
+
+    const onLeftScroll = () => {
+      const exp = expectedScrollRef.current.left;
+      if (
+        exp &&
+        performance.now() <= exp.until &&
+        Math.abs(leftScroller.scrollTop - exp.val) <= 2
+      ) {
+        expectedScrollRef.current.left = null;
+        updateDualTailBadge(leftView);
+        return;
+      }
+      expectedScrollRef.current.left = null;
+
+      const offset =
+        dualOffsetRef.current ||
+        computeDualPageOffset(
+          leftScroller.clientHeight,
+          leftView.defaultLineHeight || 20.8,
+        );
+      const targetRight = syncScrollFromPrimary(leftScroller.scrollTop, offset);
+      if (Math.abs(rightScroller.scrollTop - targetRight) > 0.5) {
+        expectedScrollRef.current.right = {
+          val: targetRight,
+          until: performance.now() + 90,
+        };
+        rightScroller.scrollTop = targetRight;
+      }
+      updateDualTailBadge(leftView);
+    };
+
+    const onRightScroll = () => {
+      const exp = expectedScrollRef.current.right;
+      if (
+        exp &&
+        performance.now() <= exp.until &&
+        Math.abs(rightScroller.scrollTop - exp.val) <= 2
+      ) {
+        expectedScrollRef.current.right = null;
+        return;
+      }
+      expectedScrollRef.current.right = null;
+
+      const offset =
+        dualOffsetRef.current ||
+        computeDualPageOffset(
+          leftScroller.clientHeight,
+          leftView.defaultLineHeight || 20.8,
+        );
+      const maxLeftScroll = Math.max(
+        0,
+        leftScroller.scrollHeight - leftScroller.clientHeight,
+      );
+      const { primaryScrollTop, secondaryScrollTop } = syncScrollFromSecondary(
+        rightScroller.scrollTop,
+        offset,
+        maxLeftScroll,
+      );
+      if (Math.abs(leftScroller.scrollTop - primaryScrollTop) > 0.5) {
+        expectedScrollRef.current.left = {
+          val: primaryScrollTop,
+          until: performance.now() + 90,
+        };
+        leftScroller.scrollTop = primaryScrollTop;
+      }
+      if (Math.abs(rightScroller.scrollTop - secondaryScrollTop) > 0.5) {
+        expectedScrollRef.current.right = {
+          val: secondaryScrollTop,
+          until: performance.now() + 90,
+        };
+        rightScroller.scrollTop = secondaryScrollTop;
+      }
+      updateDualTailBadge(leftView);
+    };
+
+    leftScroller.addEventListener('scroll', onLeftScroll, { passive: true });
+    rightScroller.addEventListener('scroll', onRightScroll, { passive: true });
+    const dualRo = new ResizeObserver(applyDualLayoutAndSync);
+    dualRo.observe(leftScroller);
+
+    applyDualLayoutAndSync();
+    const initRaf = window.requestAnimationFrame(applyDualLayoutAndSync);
+
+    return () => {
+      window.cancelAnimationFrame(initRaf);
+      dualRo.disconnect();
+      leftScroller.removeEventListener('scroll', onLeftScroll);
+      rightScroller.removeEventListener('scroll', onRightScroll);
+      studioViews?.delete(rightView);
+      rightView.destroy();
+      rightViewRef.current = null;
+      surface?.style.removeProperty('--ide-dual-tail-pad');
+      dualOffsetRef.current = 0;
+      expectedScrollRef.current = { left: null, right: null };
+    };
+  }, [
+    createViewExtensions,
+    dualPage,
+    fileKey,
+    flushPendingChange,
+    highlightStyle,
+    readOnly,
+    scheduleMinimapDraw,
+    studioViews,
+    updateDualTailBadge,
+  ]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -872,33 +1221,59 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     lastEmittedValueRef.current = value;
     view.dispatch({
       changes: { from: 0, to: cur.length, insert: value },
-      annotations: externalSyncAnnotation.of(true),
+      annotations: [
+        externalSyncAnnotation.of(true),
+        dualSyncAnnotation.of(true),
+      ],
     });
+    const rightView = rightViewRef.current;
+    if (rightView) {
+      const rightCur = rightView.state.doc.toString();
+      if (rightCur !== value) {
+        rightView.dispatch({
+          changes: { from: 0, to: rightCur.length, insert: value },
+          annotations: [
+            externalSyncAnnotation.of(true),
+            dualSyncAnnotation.of(true),
+          ],
+        });
+      }
+      updateDualTailBadge(view);
+    }
     scheduleMinimapTokenize(value, true);
-  }, [scheduleMinimapTokenize, value]);
+  }, [scheduleMinimapTokenize, updateDualTailBadge, value]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({ effects: setDiagnosticsEffect.of(diagnostics) });
+    rightViewRef.current?.dispatch({
+      effects: setDiagnosticsEffect.of(diagnostics),
+    });
     scheduleMinimapDraw();
   }, [diagnostics, scheduleMinimapDraw]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    const langExt = buildIdeLanguageExtension(language, relativePath);
     view.dispatch({
-      effects: languageCompartment.reconfigure(
-        buildIdeLanguageExtension(language, relativePath),
-      ),
+      effects: languageCompartment.reconfigure(langExt),
+    });
+    rightViewRef.current?.dispatch({
+      effects: languageCompartment.reconfigure(langExt),
     });
   }, [language, relativePath]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    const themeExt = buildIdeEditorTheme(theme);
     view.dispatch({
-      effects: themeCompartment.reconfigure(buildIdeEditorTheme(theme)),
+      effects: themeCompartment.reconfigure(themeExt),
+    });
+    rightViewRef.current?.dispatch({
+      effects: themeCompartment.reconfigure(themeExt),
     });
     scheduleMinimapDraw();
   }, [scheduleMinimapDraw, theme]);
@@ -917,6 +1292,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     const raf = window.requestAnimationFrame(() => {
       if (viewRef.current !== view) return;
       view.requestMeasure();
+      rightViewRef.current?.requestMeasure();
       view.focus();
       scheduleMinimapDraw();
     });
@@ -935,6 +1311,26 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
       Math.min(lineInfo.length, (jumpRequest.column ?? 1) - 1),
     );
     const pos = lineInfo.from + colOffset;
+
+    const rightView = rightViewRef.current;
+    if (dualPageRef.current && rightView) {
+      const ranges = computeDualPageLineRanges(
+        view.scrollDOM.scrollTop,
+        view.scrollDOM.clientHeight,
+        view.defaultLineHeight || 20.8,
+        totalLines,
+      );
+      if (
+        !ranges.rightBeyondEof &&
+        targetLine >= ranges.rightStart &&
+        targetLine <= ranges.rightEnd
+      ) {
+        rightView.dispatch({ selection: { anchor: pos } });
+        rightView.focus();
+        return;
+      }
+    }
+
     view.dispatch({
       selection: { anchor: pos },
       effects: EditorView.scrollIntoView(pos, { y: 'center' }),
@@ -1055,8 +1451,34 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
         </div>
       )}
 
-      <div className="ide-editor-surface">
-        <div ref={hostRef} className="ide-cm-host" />
+      <div
+        ref={surfaceRef}
+        className={`ide-editor-surface${dualPage ? ' is-dual-page' : ''}`}
+      >
+        <div
+          ref={hostRef}
+          className={`ide-cm-host${dualPage ? ' is-dual-primary' : ''}`}
+        />
+        {dualPage && (
+          <>
+            <div className="ide-dual-page-seam" aria-hidden="true" />
+            <div className="ide-dual-secondary-wrap">
+              <div
+                ref={rightHostRef}
+                className="ide-cm-host is-dual-secondary"
+              />
+              {dualTailInfo.beyondEof && (
+                <div className="ide-dual-tail-hint" aria-hidden="true">
+                  <span className="ide-dual-tail-title">双页续排区</span>
+                  <span className="ide-dual-tail-meta">
+                    当前 {dualTailInfo.totalLines} 行 · 超出左页约{' '}
+                    {dualTailInfo.linesPerPage} 行后自动连续接续至此
+                  </span>
+                </div>
+              )}
+            </div>
+          </>
+        )}
         {showMinimap && (
           <div
             ref={minimapWrapRef}

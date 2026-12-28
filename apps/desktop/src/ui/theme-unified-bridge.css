@@ -453,26 +453,7 @@
   --fav-danger: var(--ui-danger);
 }
 
-/* 11. Ebook Shelf, Page Tabs, Cards, Dashboard & Modals */
-.app-frame > .app-shell[data-theme] .ebook-page-tabs {
-  background: var(--ui-surface-sidebar);
-  border-bottom-color: var(--ui-border-subtle);
-}
-
-.app-frame > .app-shell[data-theme] .ebook-page-tabs button {
-  color: var(--ui-ink-muted);
-}
-
-.app-frame > .app-shell[data-theme] .ebook-page-tabs button:hover {
-  color: var(--ui-ink-primary);
-}
-
-.app-frame > .app-shell[data-theme] .ebook-page-tabs button.is-active {
-  background: var(--ui-surface-canvas);
-  color: var(--ui-ink-primary);
-  border-bottom-color: var(--ui-accent-primary);
-}
-
+/* 11. Ebook Shelf, Cards, Dashboard & Modals */
 .app-frame > .app-shell[data-theme] .ebook-workspace-stage,
 .app-frame > .app-shell[data-theme] .ebook-shelf,
 .app-frame > .app-shell[data-theme] .ebook-shelf-content {

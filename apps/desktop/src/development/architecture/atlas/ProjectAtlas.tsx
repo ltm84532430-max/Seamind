@@ -43,7 +43,6 @@ import './atlas.css';
 
 interface AtlasProps {
   views: ReactNode;
-  layered: boolean;
   controls: ReactNode;
   onOpenAnalysis: () => void;
   root: string;
@@ -139,7 +138,6 @@ function Explorer({
   views,
   actions,
   onOpenAnalysis,
-  layered,
   stats,
   root,
   active,
@@ -148,7 +146,7 @@ function Explorer({
   onFile,
 }: { atlas: Atlas; base?: Atlas; stats: ReactNode; actions: ReactNode } & Pick<
   AtlasProps,
-  'root' | 'active' | 'onFile' | 'views' | 'layered' | 'onOpenAnalysis'
+  'root' | 'active' | 'onFile' | 'views' | 'onOpenAnalysis'
 >) {
   const pane = useContext(PanelState);
   const [direction, setDirection] = useState<Direction>('both');
@@ -475,7 +473,6 @@ function Explorer({
       </div>
       <div className="atlas-body">
         <AtlasCanvas
-          layered={layered}
           stats={stats}
           direction={direction}
           setDirection={setDirection}

@@ -1,4 +1,8 @@
-import type { MapDocument, OpenedDocument } from '../../library/library';
+import type {
+  LibrarySnapshot,
+  MapDocument,
+  OpenedDocument,
+} from '../../library/library';
 import type {
   AgentCapabilities,
   ProposeCodeBlockInput,
@@ -15,6 +19,8 @@ import type {
 export interface MindmapCapabilityDeps {
   getCurrentMindmap(): ActiveMindmapSnapshot;
   readCurrentKnowledgeDocument?(): ActiveKnowledgeDocumentSnapshot | null;
+  getLibrarySnapshot?(): LibrarySnapshot | null;
+  getWorkspaceState?(): Record<string, unknown>;
   searchLibrary(query: string, category?: string): Promise<MapDocument[]>;
   readDocument(relativePath: string): Promise<OpenedDocument>;
   proposeNodeEdit(input: ProposeNodeEditInput): NodeEditProposal;
@@ -31,6 +37,8 @@ export function createMindmapCapabilities(
   AgentCapabilities,
   | 'getCurrentMindmap'
   | 'readCurrentKnowledgeDocument'
+  | 'getLibrarySnapshot'
+  | 'getWorkspaceState'
   | 'searchLibrary'
   | 'readDocument'
   | 'proposeNodeEdit'
@@ -45,6 +53,12 @@ export function createMindmapCapabilities(
           readCurrentKnowledgeDocument: () =>
             deps.readCurrentKnowledgeDocument!(),
         }
+      : {}),
+    ...(deps.getLibrarySnapshot
+      ? { getLibrarySnapshot: () => deps.getLibrarySnapshot!() }
+      : {}),
+    ...(deps.getWorkspaceState
+      ? { getWorkspaceState: () => deps.getWorkspaceState!() }
       : {}),
     searchLibrary: (query, category) => deps.searchLibrary(query, category),
     readDocument: (relativePath) => deps.readDocument(relativePath),

@@ -1372,3 +1372,92 @@ export function deletePublishFolderPaths(
     fallbackFolder,
   };
 }
+
+export type PublishItemDropTarget =
+  | { kind: 'into-folder'; folderPath: string }
+  | { kind: 'before-item'; targetItemId: string; folderPath: string }
+  | { kind: 'after-item'; targetItemId: string; folderPath: string };
+
+/**
+ * Moves and/or reorders a manifest item via drag-and-drop:
+ * - `into-folder`: moves the item into `folderPath` (appended after existing items of that folder).
+ * - `before-item` / `after-item`: moves the item into `folderPath` and positions it right before/after `targetItemId`.
+ */
+export function movePublishManifestItem(
+  items: readonly PublishManifestItem[],
+  itemId: string,
+  target: PublishItemDropTarget,
+): {
+  items: PublishManifestItem[];
+  changed: boolean;
+  targetFolder: string;
+} {
+  const sourceIdx = items.findIndex((i) => i.id === itemId);
+  if (sourceIdx < 0) {
+    return { items: [...items], changed: false, targetFolder: '' };
+  }
+
+  const targetFolder = normalizePublishFolderPath(target.folderPath);
+  if (!targetFolder) {
+    return { items: [...items], changed: false, targetFolder: '' };
+  }
+
+  const sourceItem = items[sourceIdx];
+  const sourceFolder = normalizePublishFolderPath(sourceItem.folder);
+
+  const buildMovedItem = (): PublishManifestItem => {
+    if (sourceFolder === targetFolder) return sourceItem;
+    let nextCustomTargetPath = sourceItem.customTargetPath;
+    if (
+      nextCustomTargetPath &&
+      sourceFolder &&
+      nextCustomTargetPath.startsWith(`${sourceFolder}/`)
+    ) {
+      nextCustomTargetPath = `${targetFolder}${nextCustomTargetPath.slice(sourceFolder.length)}`;
+    }
+    return {
+      ...sourceItem,
+      folder: targetFolder,
+      customTargetPath: nextCustomTargetPath,
+    };
+  };
+
+  if (target.kind === 'into-folder') {
+    if (sourceFolder === targetFolder) {
+      return { items: [...items], changed: false, targetFolder };
+    }
+    const movedItem = buildMovedItem();
+    const remaining = items.filter((i) => i.id !== itemId);
+    let lastInTarget = -1;
+    for (let i = 0; i < remaining.length; i += 1) {
+      if (normalizePublishFolderPath(remaining[i].folder) === targetFolder) {
+        lastInTarget = i;
+      }
+    }
+    const insertIdx = lastInTarget >= 0 ? lastInTarget + 1 : remaining.length;
+    const next = [...remaining];
+    next.splice(insertIdx, 0, movedItem);
+    return { items: next, changed: true, targetFolder };
+  }
+
+  if (target.targetItemId === itemId) {
+    return { items: [...items], changed: false, targetFolder };
+  }
+
+  const remaining = items.filter((i) => i.id !== itemId);
+  const anchorIdx = remaining.findIndex((i) => i.id === target.targetItemId);
+  if (anchorIdx < 0) {
+    return { items: [...items], changed: false, targetFolder };
+  }
+
+  const insertIdx = target.kind === 'before-item' ? anchorIdx : anchorIdx + 1;
+  const movedItem = buildMovedItem();
+  const next = [...remaining];
+  next.splice(insertIdx, 0, movedItem);
+
+  const changed =
+    sourceFolder !== targetFolder ||
+    next.some((item, idx) => item.id !== items[idx]?.id);
+
+  return { items: next, changed, targetFolder };
+}

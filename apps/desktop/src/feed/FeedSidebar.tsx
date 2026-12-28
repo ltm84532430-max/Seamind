@@ -335,7 +335,7 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
     setSidebarCollapsed((current) => !current);
   }, []);
 
-  useSidebarCollapseShortcut(toggleSidebar, active);
+  useSidebarCollapseShortcut(toggleSidebar, active, 'feed');
 
   const toggleCategoryCollapse = (categoryName: string) => {
     setCollapsedCategories((current) => {
