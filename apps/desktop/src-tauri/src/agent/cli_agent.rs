@@ -1244,20 +1244,22 @@ mod tests {
     fn parses_agy_model_lines_into_family_and_tier() {
         let opt1 = parse_agy_model_line("gemini-4-neon-high Gemini 4 Neon (High)")
             .expect("should parse neon high");
-        assert_eq!(opt1.id, "gemini-4-neon-high");
+        assert_eq!(opt1.id, "Gemini 4 Neon (High)");
         assert_eq!(opt1.label, "Gemini 4 Neon (High)");
         assert_eq!(opt1.family, "Gemini 4 Neon");
         assert_eq!(opt1.tier.as_deref(), Some("High"));
 
         let opt2 = parse_agy_model_line("gemini-pro-orchestrator Orchestrator (Carbon)")
             .expect("should parse orchestrator");
-        assert_eq!(opt2.id, "gemini-pro-orchestrator");
+        assert_eq!(opt2.id, "Orchestrator (Carbon)");
+        assert_eq!(opt2.label, "Orchestrator (Carbon)");
         assert_eq!(opt2.family, "Orchestrator");
         assert_eq!(opt2.tier.as_deref(), Some("Carbon"));
 
         let opt3 = parse_agy_model_line("claude-opus-5-5-medium Claude Opus 5.5 (Medium)")
             .expect("should parse claude opus");
-        assert_eq!(opt3.id, "claude-opus-5-5-medium");
+        assert_eq!(opt3.id, "Claude Opus 5.5 (Medium)");
+        assert_eq!(opt3.label, "Claude Opus 5.5 (Medium)");
         assert_eq!(opt3.family, "Claude Opus 5.5");
         assert_eq!(opt3.tier.as_deref(), Some("Medium"));
 
@@ -1265,5 +1267,6 @@ mod tests {
         assert_eq!(opt4.id, "Gemini 3 Flash");
         assert_eq!(opt4.family, "Gemini 3 Flash");
         assert_eq!(opt4.tier, None);
+        assert_eq!(normalize_agy_model_arg("gemini-4-neon-high"), "Gemini Neon (High)");
     }
 }

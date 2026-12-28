@@ -151,6 +151,8 @@ describe('Dual-screen Ebook layout, split interaction fixes, and preview LRU cac
     expect(stagesTsx).toContain(
       'onLostPointerCapture={onUniversalSplitPointerUp}',
     );
-    expect(stagesTsx).toContain("active={isVisible('literature')}");
+    expect(stagesTsx).toMatch(
+      /workspace="literature"[\s\S]{0,120}active:\s*isVisible\('literature'\)/,
+    );
   });
 });
