@@ -44,6 +44,34 @@ jobs:
       - name: Cargo Check
         run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Cargo Test
-        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib
+        shell: pwsh
+        run: |
+          # Unit-test binaries do not receive tauri_build's resource.lib app manifest,
+          # so comctl32!TaskDialogIndirect needs a side-by-side Common-Controls v6 manifest.
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib --no-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-ChildItem apps/desktop/src-tauri/target/debug/deps/markmap_desktop_lib-*.exe | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $exe) { throw "Desktop lib test binary not found" }
+          $dir = Join-Path $env:TEMP ("seamind-lib-test-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          try {
+            $dst = Join-Path $dir "markmap_desktop_lib_test.exe"
+            Copy-Item -LiteralPath $exe.FullName -Destination $dst
+            @'
+          <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <dependency>
+              <dependentAssembly>
+                <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+              </dependentAssembly>
+            </dependency>
+          </assembly>
+          '@ | Set-Content -LiteralPath "$dst.manifest" -Encoding utf8
+            & $dst
+            $code = $LASTEXITCODE
+          } finally {
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $dir
+          }
+          exit $code
       - name: Seamind Core Test
         run: cargo test --manifest-path crates/seamind-core/Cargo.toml --lib
