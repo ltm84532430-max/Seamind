@@ -4,6 +4,7 @@ import { cascadeDeleteLogicGraphForFile } from './logic-graph/persistence/logic-
 import {
   getCachedCodeLabFiles,
   getCachedCodeLabFolders,
+  isCodeLabHydrating,
   isCodeLabIdbActive,
   listCodeLabDraftsFromEngine,
   setCachedCodeLabFiles,
@@ -1129,8 +1130,13 @@ export function loadCodeLabCollection(): CodeLabSavedFile[] {
       return cached;
     }
     const defaults = createDefaultCodeLabCollection();
-    setCachedCodeLabFiles(defaults);
+    setCachedCodeLabFiles(defaults, { allowShrink: false });
     return defaults;
+  }
+  // Never persist starter defaults while async hydration is still in flight;
+  // once hydration finishes, CODELAB_COLLECTION_EVENT updates mounted views.
+  if (isCodeLabHydrating()) {
+    return createDefaultCodeLabCollection();
   }
   if (typeof localStorage === 'undefined') {
     return createDefaultCodeLabCollection();
@@ -1161,14 +1167,14 @@ export function loadCodeLabCollection(): CodeLabSavedFile[] {
 
 export function saveCodeLabCollection(
   files: CodeLabSavedFile[],
-  options: { allowCodeOnly?: boolean } = {},
+  options: { allowCodeOnly?: boolean; allowShrink?: boolean } = {},
 ): boolean {
   if (isCodeLabIdbActive()) {
     const prepared = files.map((file) => ({
       ...file,
       cells: stripHeavyOutputsForIdb(file.cells),
     }));
-    if (setCachedCodeLabFiles(prepared)) {
+    if (setCachedCodeLabFiles(prepared, { allowShrink: options.allowShrink })) {
       lastCodeLabSaveMode = 'indexeddb';
       lastCodeLabSaveDiagnostic = null;
       if (typeof window !== 'undefined') {
@@ -1595,7 +1601,7 @@ export function upsertCodeLabFile(
 export function deleteCodeLabFile(fileId: string): CodeLabSavedFile[] {
   const current = loadCodeLabCollection();
   const next = current.filter((item) => item.id !== fileId);
-  saveCodeLabCollection(next);
+  saveCodeLabCollection(next, { allowShrink: true });
   // Foreign-key cascade: bound Code Logic Graph disappears atomically with its source file
   cascadeDeleteLogicGraphForFile(fileId);
   return next;

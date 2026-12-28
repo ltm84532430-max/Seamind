@@ -1,3 +1,4 @@
+import { useAgentPage } from '../agent/active-page';
 import {
   useCallback,
   useEffect,
@@ -1509,6 +1510,25 @@ export default function TaskWorkspace({
       : (byId.get(taskId)?.timeSpentSeconds ?? 0);
 
   const selected = selectedId ? (byId.get(selectedId) ?? null) : null;
+  useAgentPage(
+    'tasks',
+    workspaceMode === 'habits'
+      ? { label: '习惯' }
+      : {
+          label:
+            '任务 · ' +
+            {
+              list: '列表',
+              timeline: '时间线',
+              board: '看板',
+              planner: '规划',
+              calendar: '日历',
+              matrix: '四象限',
+            }[view],
+          title: selected?.title,
+          id: selected?.id,
+        },
+  );
 
   useTaskShortcuts({
     enabled:

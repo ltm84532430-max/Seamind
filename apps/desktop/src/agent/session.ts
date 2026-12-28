@@ -1,3 +1,5 @@
+import type { AgentWorkspaceContextSnapshot } from '../terminal/terminal-types';
+import { assertWorkspaceFocus, workspaceFocusKey } from './workspace-focus';
 import { agentApi } from './agent-api';
 import type { AgentCapabilities } from './tool-api';
 import type { AgentProfile } from './profiles';
@@ -719,6 +721,7 @@ export async function runAgentSession(args: {
   capabilities: AgentCapabilities;
   contextMessages?: AgentChatMessage[];
   customTools?: AgentToolDefinition[];
+  focusContext?: AgentWorkspaceContextSnapshot | null;
   systemPromptOverride?: string;
   signal?: AbortSignal;
   onEvent?(event: AgentCallEvent): void;
@@ -753,6 +756,12 @@ export async function runAgentSession(args: {
       : !tool.function.name.startsWith('development_'),
   );
   const toolNames = new Set(tools.map((tool) => tool.function.name));
+  const focusKey =
+    args.customTools && !args.capabilities.documentStudy
+      ? workspaceFocusKey(
+          args.focusContext ?? args.capabilities.getWorkspaceState?.(),
+        )
+      : null;
   const usage = emptyUsage();
   let totalToolCalls = 0;
 
@@ -932,13 +941,14 @@ export async function runAgentSession(args: {
       args.onEvent?.(action);
       try {
         const name = call.function.name;
-        if (
-          args.provider.localOnly
-            ? !toolNames.has(name)
-            : name.startsWith('development_')
-        ) {
-          throw new Error('此工具不在当前开发分析会话的授权范围内。');
+        if (!toolNames.has(name)) {
+          throw new Error('此工具不在当前会话的授权范围内。');
         }
+        if (focusKey)
+          assertWorkspaceFocus(
+            focusKey,
+            args.capabilities.getWorkspaceState?.(),
+          );
         const execution = await executeAgentTool(
           name,
           call.function.arguments,

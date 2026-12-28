@@ -1,3 +1,4 @@
+import { useAgentPage } from '../agent/active-page';
 import { useWorkspacePhase } from '../performance/lifecycle/use-workspace-runtime';
 import {
   useCallback,
@@ -938,6 +939,12 @@ export default function PlayerWorkspace({
     }
   };
 
+  useAgentPage('player', {
+    label: watching || documentFile ? '视频播放' : '播放器',
+    title:
+      documentFile?.title ?? watching?.item.title ?? viewLabel(view, overview),
+    id: watching?.item.videoId,
+  });
   const isWatching = Boolean(watching || documentFile);
   return (
     <PlayerHostContext.Provider value={host}>

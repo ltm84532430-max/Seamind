@@ -425,6 +425,7 @@ export function MindmapWorkspaceSection(props: MindmapWorkspaceSectionProps) {
       aria-label="Markdown 思维导图编辑器"
       aria-hidden={!visible && !readerSplitActive}
       onPointerDownCapture={onFocusSlot}
+      onFocusCapture={onFocusSlot}
     >
       <LibraryPanel
         snapshot={librarySnapshot}

@@ -76,8 +76,24 @@ const SURFACE_TOOL_NAMES: Record<AgentToolSurface, readonly string[]> = {
   math: mathStudioToolCatalog.map((tool) => tool.name),
 };
 
-function catalogEntriesNamed(names: readonly string[]): AgentToolDescriptor[] {
-  const byName = new Map(agentToolCatalog.map((tool) => [tool.name, tool]));
+const byName = new Map(agentToolCatalog.map((tool) => [tool.name, tool]));
+const definitions = new Map(
+  agentTools.map((tool) => [tool.function.name, tool]),
+);
+
+export function agentToolDefinitionsNamed(
+  names: readonly string[],
+): AgentToolDefinition[] {
+  return names.map((name) => {
+    const tool = definitions.get(name);
+    if (!tool) throw new Error('缺少工具定义：' + name);
+    return tool;
+  });
+}
+
+export function catalogEntriesNamed(
+  names: readonly string[],
+): AgentToolDescriptor[] {
   return names.map((name) => {
     const tool = byName.get(name);
     if (!tool) throw new Error(`缺少工具定义：${name}`);

@@ -118,6 +118,7 @@ interface FeedSidebarProps {
   overview: FeedOverview | null;
   active: boolean;
   listActive: boolean;
+  onReturnHome?: () => void;
   selectedChannelId: string | null;
   selectedCategory: string | null;
   currentFilterMode: 'all' | 'unread' | 'starred' | 'audio';
@@ -167,6 +168,7 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
   overview,
   active,
   listActive,
+  onReturnHome,
   selectedChannelId,
   selectedCategory,
   currentFilterMode,
@@ -469,9 +471,20 @@ export const FeedSidebar: React.FC<FeedSidebarProps> = ({
     <aside className="feed-sidebar">
       {/* 侧边栏头部 */}
       <div className="feed-sidebar-header">
-        <span className="feed-sidebar-title">
-          {isPodcast ? '播客与音频' : '博客与 RSS'}
-        </span>
+        {!isPodcast && listActive && onReturnHome ? (
+          <button
+            type="button"
+            className="feed-sidebar-title-btn"
+            onClick={onReturnHome}
+            title="返回订阅图文首页"
+          >
+            博客与 RSS
+          </button>
+        ) : (
+          <span className="feed-sidebar-title">
+            {isPodcast ? '播客与音频' : '博客与 RSS'}
+          </span>
+        )}
         <div className="feed-sidebar-actions">
           <button
             type="button"

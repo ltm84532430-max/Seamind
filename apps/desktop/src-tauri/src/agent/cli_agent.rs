@@ -526,6 +526,38 @@ fn split_family_and_tier(label: &str) -> (String, Option<String>) {
     (trimmed.to_string(), None)
 }
 
+fn normalize_agy_model_arg(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "gemini-4-neon-xhigh" => "Gemini Neon (XHigh)".to_string(),
+        "gemini-4-neon-high" => "Gemini Neon (High)".to_string(),
+        "gemini-4-neon-medium" => "Gemini Neon (Medium)".to_string(),
+        "gemini-4-neon-low" => "Gemini Neon (Low)".to_string(),
+        "gemini-4-carbon-high" => "Gemini Carbon (High)".to_string(),
+        "gemini-4-carbon-medium" => "Gemini Carbon (Medium)".to_string(),
+        "gemini-4-carbon-low" => "Gemini Carbon (Low)".to_string(),
+        "gemini-helium-xhigh" => "Gemini Helium (XHigh)".to_string(),
+        "gemini-helium-high" => "Gemini Helium (High)".to_string(),
+        "gemini-helium-medium" => "Gemini Helium (Medium)".to_string(),
+        "gemini-helium-low" => "Gemini Helium (Low)".to_string(),
+        "gemini-4-hydrogen-xhigh" => "Gemini Hydrogen (XHigh)".to_string(),
+        "gemini-4-hydrogen-high" => "Gemini Hydrogen (High)".to_string(),
+        "gemini-4-hydrogen-medium" => "Gemini Hydrogen (Medium)".to_string(),
+        "gemini-4-hydrogen-low" => "Gemini Hydrogen (Low)".to_string(),
+        "gemini-pro-orchestrator-neon" => "Orchestrator (Neon)".to_string(),
+        "gemini-pro-orchestrator" => "Orchestrator (Carbon)".to_string(),
+        "claude-opus-5-5-high" | "claude-opus-5-5-thinking" => "Claude Opus 5.5 (High)".to_string(),
+        "claude-opus-5-5-medium" => "Claude Opus 5.5 (Medium)".to_string(),
+        "claude-opus-5-5-low" => "Claude Opus 5.5 (Low)".to_string(),
+        "claude-sonnet-5-5-high" | "claude-sonnet-5-5-thinking" => {
+            "Claude Sonnet 5.5 (High)".to_string()
+        }
+        "claude-sonnet-5-5-medium" => "Claude Sonnet 5.5 (Medium)".to_string(),
+        "claude-sonnet-5-5-low" => "Claude Sonnet 5.5 (Low)".to_string(),
+        _ => trimmed.to_string(),
+    }
+}
+
 fn parse_agy_model_line(clean: &str) -> Option<CliModelOption> {
     let mut parts = clean.splitn(2, |c: char| c.is_whitespace());
     let first = parts.next()?.trim();
@@ -533,27 +565,28 @@ fn parse_agy_model_line(clean: &str) -> Option<CliModelOption> {
     if first.is_empty() {
         return None;
     }
-    // Check if first token looks like a slug id (e.g. `gemini-4-neon-high` or `gpt-oss-120b-medium`)
+    // `agy models` outputs `<slug>\t<Display Name>`, while `agy --model` expects the Display Name
+    // (e.g. `Gemini Hydrogen (XHigh)` rather than `gemini-4-hydrogen-xhigh`, which agy 1.6.4 rejects).
     let is_slug = first.contains('-')
         && first
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     if is_slug && !rest.is_empty() {
-        // Strip any trailing extra metadata after double-space or tab
         let label = rest.split("  ").next().unwrap_or(rest).trim();
         let (family, tier) = split_family_and_tier(label);
         return Some(CliModelOption {
-            id: first.to_string(),
+            id: label.to_string(),
             label: label.to_string(),
             family,
             tier,
         });
     }
     let label = clean.split("  ").next().unwrap_or(clean).trim();
-    let (family, tier) = split_family_and_tier(label);
+    let normalized = normalize_agy_model_arg(label);
+    let (family, tier) = split_family_and_tier(&normalized);
     Some(CliModelOption {
-        id: label.to_string(),
-        label: label.to_string(),
+        id: normalized.clone(),
+        label: normalized,
         family,
         tier,
     })
@@ -666,30 +699,35 @@ pub async fn cli_agent_list_models(engine: String) -> Result<CliModelsCatalog, S
             // Fall back to current Antigravity model catalog presets when `agy models` returns no live rows
             if found_live == 0 {
                 if let Some(ref def) = current_default {
-                    push_opt(make_preset_option(def, def));
+                    let norm = normalize_agy_model_arg(def);
+                    push_opt(make_preset_option(&norm, &norm));
                 }
-                for (id, label) in [
-                    ("gemini-4-neon-xhigh", "Gemini Neon (XHigh)"),
-                    ("gemini-4-neon-high", "Gemini Neon (High)"),
-                    ("gemini-4-neon-medium", "Gemini Neon (Medium)"),
-                    ("gemini-4-neon-low", "Gemini Neon (Low)"),
-                    ("gemini-helium-xhigh", "Gemini Helium (XHigh)"),
-                    ("gemini-helium-high", "Gemini Helium (High)"),
-                    ("gemini-helium-medium", "Gemini Helium (Medium)"),
-                    ("gemini-helium-low", "Gemini Helium (Low)"),
-                    ("gemini-4-carbon-high", "Gemini Carbon (High)"),
-                    ("gemini-4-carbon-medium", "Gemini Carbon (Medium)"),
-                    ("gemini-4-carbon-low", "Gemini Carbon (Low)"),
-                    ("gemini-4-hydrogen-xhigh", "Gemini Hydrogen (XHigh)"),
-                    ("gemini-4-hydrogen-high", "Gemini Hydrogen (High)"),
-                    ("gemini-4-hydrogen-medium", "Gemini Hydrogen (Medium)"),
-                    ("gemini-4-hydrogen-low", "Gemini Hydrogen (Low)"),
-                    ("gemini-pro-orchestrator", "Orchestrator (Default)"),
-                    ("claude-sonnet-5-5-thinking", "Claude Sonnet 5.5 (Thinking)"),
-                    ("claude-opus-5-5-thinking", "Claude Opus 5.5 (Thinking)"),
-                    ("Gemini 3.1 Pro (High)", "Gemini 3.1 Pro (High)"),
+                for label in [
+                    "Gemini Neon (XHigh)",
+                    "Gemini Neon (High)",
+                    "Gemini Neon (Medium)",
+                    "Gemini Neon (Low)",
+                    "Gemini Helium (XHigh)",
+                    "Gemini Helium (High)",
+                    "Gemini Helium (Medium)",
+                    "Gemini Helium (Low)",
+                    "Gemini Carbon (High)",
+                    "Gemini Carbon (Medium)",
+                    "Gemini Carbon (Low)",
+                    "Gemini Hydrogen (XHigh)",
+                    "Gemini Hydrogen (High)",
+                    "Gemini Hydrogen (Medium)",
+                    "Gemini Hydrogen (Low)",
+                    "Orchestrator (Neon)",
+                    "Orchestrator (Carbon)",
+                    "Claude Sonnet 5.5 (High)",
+                    "Claude Sonnet 5.5 (Medium)",
+                    "Claude Sonnet 5.5 (Low)",
+                    "Claude Opus 5.5 (High)",
+                    "Claude Opus 5.5 (Medium)",
+                    "Claude Opus 5.5 (Low)",
                 ] {
-                    push_opt(make_preset_option(id, label));
+                    push_opt(make_preset_option(label, label));
                 }
             }
             let models = options.iter().map(|o| o.id.clone()).collect();
@@ -788,6 +826,7 @@ pub async fn cli_agent_run(
     system_prompt: Option<String>,
     cwd: Option<String>,
     attach_mcp: Option<bool>,
+    mcp_tools: Option<Vec<serde_json::Value>>,
     model: Option<String>,
 ) -> Result<CliAgentRunResult, String> {
     let engine_id = engine.trim().to_lowercase();
@@ -814,7 +853,13 @@ pub async fn cli_agent_run(
 
     let want_mcp = attach_mcp.unwrap_or(true);
     let mcp_session = if want_mcp {
-        agent_bridge.create_cli_session(clean_cwd.as_deref()).ok()
+        match mcp_tools {
+            Some(tools) => Some(agent_bridge.create_scoped_cli_session(
+                clean_cwd.as_deref(),
+                Some((run_id.clone(), tools)),
+            )?),
+            None => agent_bridge.create_cli_session(clean_cwd.as_deref()).ok(),
+        }
     } else {
         None
     };
@@ -909,8 +954,9 @@ pub async fn cli_agent_run(
         _ => {
             // Antigravity CLI (`agy`) headless execution with stream-json and per-session MCP trust
             if let Some(ref m) = selected_model {
+                let normalized_model = normalize_agy_model_arg(m);
                 args.push("--model".to_string());
-                args.push(m.clone());
+                args.push(normalized_model);
             }
             args.push("--output-format".to_string());
             args.push("stream-json".to_string());

@@ -14,12 +14,10 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import type { Theme } from '../app/app-storage';
-import {
-  THEME_PALETTE_CHANGED_EVENT,
-  readLiveCssVar,
-} from '../ui/theme-engine';
+import { THEME_PALETTE_CHANGED_EVENT } from '../ui/theme-engine';
 import { attachStandardXtermAddons } from './terminal-addons';
 import { terminalApi } from './terminal-api';
+import { resolveTerminalRenderConfig } from './terminal-theme';
 import {
   computeViSelectionSpan,
   createViState,
@@ -90,67 +88,6 @@ interface TerminalSessionViewProps {
   onCwdChange?: (cwd: string) => void;
   onBell?: () => void;
   onMetaChange?: (meta: TerminalSessionRuntimeMeta) => void;
-}
-
-function resolveTerminalTheme(theme: Theme) {
-  if (theme === 'light') {
-    const bg = readLiveCssVar('--ui-surface-canvas', '#ffffff');
-    const fg = readLiveCssVar('--ui-ink-primary', '#111827');
-    const accent = readLiveCssVar('--ui-accent-ink', '#0f766e');
-    return {
-      background: bg,
-      foreground: fg,
-      cursor: accent,
-      cursorAccent: bg,
-      selectionBackground: readLiveCssVar('--ui-accent-soft', '#d8e4ec'),
-      black: fg,
-      red: '#c42b2b',
-      green: '#197d4f',
-      yellow: '#a86209',
-      blue: '#246db2',
-      magenta: '#6645d4',
-      cyan: '#0f766e',
-      white: bg,
-      brightBlack: '#5c6776',
-      brightRed: '#dc2626',
-      brightGreen: '#16a34a',
-      brightYellow: '#c47a16',
-      brightBlue: '#2e7eca',
-      brightMagenta: '#7b60dc',
-      brightCyan: '#14b8a6',
-      brightWhite: '#ffffff',
-    };
-  }
-  const fallbackBg =
-    theme === 'navy' ? '#0d1524' : theme === 'purple' ? '#141120' : '#151513';
-  const fallbackFg =
-    theme === 'navy' ? '#e6effb' : theme === 'purple' ? '#efeaf9' : '#edebe6';
-  const bg = readLiveCssVar('--ui-syntax-bg', fallbackBg);
-  const fg = readLiveCssVar('--ui-syntax-fg', fallbackFg);
-  const accent = readLiveCssVar('--ui-accent-ink', '#58d5c2');
-  return {
-    background: bg,
-    foreground: fg,
-    cursor: accent,
-    cursorAccent: bg,
-    selectionBackground: readLiveCssVar('--ui-surface-elevated', '#2e2e2a'),
-    black: bg,
-    red: '#e87676',
-    green: '#5ec48b',
-    yellow: '#e7b052',
-    blue: '#6aa9e9',
-    magenta: '#b49cff',
-    cyan: '#58d5c2',
-    white: fg,
-    brightBlack: readLiveCssVar('--ui-ink-muted', '#95928a'),
-    brightRed: '#f59b9b',
-    brightGreen: '#84cfa3',
-    brightYellow: '#f2c878',
-    brightBlue: '#92ccf7',
-    brightMagenta: '#ccb9ff',
-    brightCyan: '#7ce4d4',
-    brightWhite: '#ffffff',
-  };
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -227,6 +164,8 @@ export const TerminalSessionView = forwardRef<
   const webglAddonRef = useRef<WebglAddon | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const activeRef = useRef(active);
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const resizeScheduleRef = useRef<() => void>(() => undefined);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const initialCliSentRef = useRef(false);
@@ -653,6 +592,7 @@ export const TerminalSessionView = forwardRef<
       unlistenBell = bellListener;
 
       const initialPrefs = prefsRef.current;
+      const renderConfig = resolveTerminalRenderConfig(themeRef.current);
       terminal = new Terminal({
         allowProposedApi: true,
         convertEol: false,
@@ -662,7 +602,9 @@ export const TerminalSessionView = forwardRef<
         fontSize: initialPrefs.fontSize,
         lineHeight: initialPrefs.lineHeight,
         scrollback: initialPrefs.scrollback,
-        theme: resolveTerminalTheme(theme),
+        theme: renderConfig.theme,
+        minimumContrastRatio: renderConfig.minimumContrastRatio,
+        drawBoldTextInBrightColors: renderConfig.drawBoldTextInBrightColors,
       });
       terminalRef.current = terminal;
 
@@ -1088,9 +1030,13 @@ export const TerminalSessionView = forwardRef<
 
   useEffect(() => {
     const apply = () => {
-      if (terminalRef.current) {
-        terminalRef.current.options.theme = resolveTerminalTheme(theme);
-      }
+      const term = terminalRef.current;
+      if (!term) return;
+      const next = resolveTerminalRenderConfig(theme);
+      term.options.theme = next.theme;
+      term.options.minimumContrastRatio = next.minimumContrastRatio;
+      term.options.drawBoldTextInBrightColors = next.drawBoldTextInBrightColors;
+      webglAddonRef.current?.clearTextureAtlas();
     };
     apply();
     window.addEventListener(THEME_PALETTE_CHANGED_EVENT, apply);
@@ -1155,7 +1101,8 @@ export const TerminalSessionView = forwardRef<
     <div
       className={`terminal-session-container${active ? ' is-active' : ' is-inactive'}${isFocused ? ' is-focused' : ''}${bellPulse ? ' is-bell' : ''}`}
       style={{ ...style, display: active ? 'flex' : 'none' }}
-      onMouseDown={() => onFocusPane?.()}
+      onPointerDownCapture={() => onFocusPane?.()}
+      onFocusCapture={() => onFocusPane?.()}
     >
       <div
         className="terminal-session-host"

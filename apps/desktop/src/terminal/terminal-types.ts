@@ -129,7 +129,27 @@ export type AgentWorkspaceSubView =
   | 'pdf'
   | 'shelf'
   | 'shell'
+  | 'graph'
+  | 'logic-chain'
+  | 'research'
+  | 'plan'
+  | 'online'
+  | 'heatmap'
+  | 'code'
+  | 'data'
+  | 'publish'
+  | 'testing'
   | 'default';
+
+export interface AgentActivePage {
+  paneIndex?: number;
+  subView?: AgentWorkspaceSubView;
+  label: string;
+  title?: string;
+  /** A short display hint, never the file body, user input or credentials. */
+  detail?: string;
+  id?: string;
+}
 
 export interface AgentWorkspaceContextSnapshot {
   activeDevelopment?: ReturnType<
@@ -149,6 +169,8 @@ export interface AgentWorkspaceContextSnapshot {
   visibleWorkspaces: ActiveWorkspace[];
   /** Granular active sub-view inside the target workspace (e.g. doc vs overview, er vs notebook) */
   targetSubView: AgentWorkspaceSubView;
+  activePage?: AgentActivePage | null;
+  visibleSubViews?: Partial<Record<ActiveWorkspace, AgentWorkspaceSubView>>;
   /** Active Knowledge Workspace Markdown document (when open) */
   activeKnowledgeDoc?: {
     title: string;
@@ -173,6 +195,7 @@ export interface AgentWorkspaceContextSnapshot {
   /** Active EPUB / PDF book in reader */
   activeBook?: {
     title: string;
+    relativePath?: string | null;
     chapterLabel?: string | null;
     kind: 'epub' | 'pdf';
   } | null;

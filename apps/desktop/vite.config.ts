@@ -308,6 +308,14 @@ export default defineConfig({
   clearScreen: false,
   server: {
     strictPort: true,
+    warmup: {
+      clientFiles: [
+        './src/ebook/EbookWorkspace.tsx',
+        './src/feed/FeedWorkspace.tsx',
+        './src/literature/LiteratureWorkspace.tsx',
+        './src/tasks/TaskWorkspace.tsx',
+      ],
+    },
   },
   css: {
     postcss: {

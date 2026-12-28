@@ -194,6 +194,7 @@ export interface AgentCapabilities {
   readCurrentKnowledgeDocument?(): ActiveKnowledgeDocumentSnapshot | null;
   getLibrarySnapshot?(): import('../library/library').LibrarySnapshot | null;
   getWorkspaceState?(): Record<string, unknown>;
+  readCurrentEditorFile?: typeof import('./active-page').readAgentEditorFile;
   searchLibrary(query: string, category?: string): Promise<MapDocument[]>;
   readDocument(relativePath: string): Promise<OpenedDocument>;
   proposeNodeEdit(input: ProposeNodeEditInput): NodeEditProposal;
@@ -231,7 +232,12 @@ export interface AgentCapabilities {
     command: string;
     paneIndex: number;
     reason?: string;
-  }): Promise<{ queued: boolean; command: string; paneIndex: number }>;
+  }): Promise<{
+    queued: boolean;
+    command: string;
+    paneIndex: number;
+    paneId?: string | null;
+  }>;
   delegateCliAgent?(input: {
     engine: 'claude' | 'codex' | 'agy' | 'gemini';
     prompt: string;
@@ -241,6 +247,7 @@ export interface AgentCapabilities {
 }
 
 export interface TerminalCommandProposal {
+  paneId?: string | null;
   command: string;
   paneIndex: number;
   reason: string;

@@ -478,6 +478,14 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       state.markOpened(target);
       return;
     }
+    if (
+      target === 'agent' &&
+      effectiveSecondary &&
+      state.focusedSplitSlot === 'secondary'
+    ) {
+      state.openSplitPair('agent', effectiveSecondary);
+      return;
+    }
     state.setSecondaryWorkspace(target);
     state.setUniversalSplitOpen(true);
     set({ focusedSplitSlot: 'secondary' });

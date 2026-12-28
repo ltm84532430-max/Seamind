@@ -51,6 +51,35 @@ import { editorFileMarkdown } from '../knowledge/editor-file-link';
 import { KnowledgeRelationshipGraph } from '../knowledge/KnowledgeRelationshipGraph';
 import { DocumentMemoCard } from '../knowledge/DocumentMemoCard';
 import {
+  deleteDocVisualSafe,
+  loadDocVisualSafe,
+  renameDocVisualSafe,
+  saveDocVisualSafe,
+} from './doc-visual/doc-visual-api';
+import {
+  computeCorpusHash,
+  extractSelectedDocumentCorpus,
+} from './doc-visual/doc-visual-prompts';
+import {
+  startDocVisualGeneration,
+  type DocVisualGenerationHandle,
+} from './doc-visual/doc-visual-runner';
+import {
+  loadDocVisualPrefs,
+  loadDocVisualSplitRatio,
+  saveDocVisualPrefs,
+  saveDocVisualSplitRatio,
+  type DocVisualRecord,
+  type DocVisualUserPrefs,
+  type DocVisualVersion,
+} from './doc-visual/doc-visual-types';
+import {
+  DocVisualConfigPopover,
+  type DocVisualSubmitParams,
+} from './doc-visual/DocVisualConfigPopover';
+import { DocVisualPane } from './doc-visual/DocVisualPane';
+import './doc-visual/doc-visual.css';
+import {
   normalizeMemoDocPath,
   SEAMIND_OPEN_DOC_MEMO_EVENT,
   useDocumentMemo,
@@ -394,6 +423,186 @@ export default function MarkdownDocWorkbench({
   const [memoOpen, setMemoOpen] = useState(false);
   const activeMemo = useDocumentMemo(document.relativePath);
   const activeMemoChars = activeMemo?.charCount ?? 0;
+
+  // Per-document interactive visual canvas state (persisted on disk per doc path)
+  const [docVisualRecord, setDocVisualRecord] =
+    useState<DocVisualRecord | null>(null);
+  const [visualPopoverOpen, setVisualPopoverOpen] = useState(false);
+  const [visualSplitOpen, setVisualSplitOpen] = useState(false);
+  const [visualFullscreen, setVisualFullscreen] = useState(false);
+  const [visualPrefs, setVisualPrefs] = useState<DocVisualUserPrefs>(() =>
+    loadDocVisualPrefs(),
+  );
+  const [visualSplitRatio, setVisualSplitRatio] = useState<number>(() =>
+    loadDocVisualSplitRatio(),
+  );
+  const [resizingVisual, setResizingVisual] = useState(false);
+  const [visualGenerating, setVisualGenerating] = useState(false);
+  const [visualProgressText, setVisualProgressText] = useState('');
+  const [visualError, setVisualError] = useState<string | null>(null);
+  const visualGenHandleRef = useRef<DocVisualGenerationHandle | null>(null);
+
+  const activeDocVisualVersion = useMemo<DocVisualVersion | null>(() => {
+    if (!docVisualRecord || docVisualRecord.versions.length === 0) return null;
+    return (
+      docVisualRecord.versions.find(
+        (v) => v.id === docVisualRecord.activeVersionId,
+      ) ?? docVisualRecord.versions[0]
+    );
+  }, [docVisualRecord]);
+
+  const currentCorpusHash = useMemo(
+    () => computeCorpusHash(document.source),
+    [document.source],
+  );
+  const docVisualStale = Boolean(
+    docVisualRecord &&
+    docVisualRecord.sourceHash &&
+    docVisualRecord.sourceHash !== currentCorpusHash,
+  );
+
+  // Hydrate persisted doc visual whenever the active document path changes
+  useEffect(() => {
+    visualGenHandleRef.current?.cancel();
+    visualGenHandleRef.current = null;
+    setVisualGenerating(false);
+    setVisualProgressText('');
+    setVisualError(null);
+    setVisualPopoverOpen(false);
+    setVisualSplitOpen(false);
+    setVisualFullscreen(false);
+
+    const path = document.relativePath?.trim();
+    if (!path) {
+      setDocVisualRecord(null);
+      return;
+    }
+    let alive = true;
+    void loadDocVisualSafe(path).then((loaded) => {
+      if (alive) setDocVisualRecord(loaded);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [document.relativePath]);
+
+  // Abort in-flight visual generation on unmount
+  useEffect(() => {
+    return () => {
+      visualGenHandleRef.current?.cancel();
+      visualGenHandleRef.current = null;
+    };
+  }, []);
+
+  const handleUpdateVisualPrefs = useCallback(
+    (patch: Partial<DocVisualUserPrefs>) => {
+      setVisualPrefs((prev) => saveDocVisualPrefs({ ...prev, ...patch }));
+    },
+    [],
+  );
+
+  const handleCancelVisualGeneration = useCallback(() => {
+    visualGenHandleRef.current?.cancel();
+    visualGenHandleRef.current = null;
+    setVisualGenerating(false);
+    setVisualProgressText('');
+  }, []);
+
+  const handleDeleteDocVisual = useCallback(() => {
+    const path = document.relativePath?.trim();
+    if (path) {
+      void deleteDocVisualSafe(path);
+    }
+    setDocVisualRecord(null);
+    setVisualPopoverOpen(false);
+    setVisualSplitOpen(false);
+    setVisualFullscreen(false);
+    setVisualError(null);
+  }, [document.relativePath]);
+
+  const handleSelectVisualVersion = useCallback((versionId: string) => {
+    setDocVisualRecord((prev) => {
+      if (!prev || prev.activeVersionId === versionId) return prev;
+      const next: DocVisualRecord = {
+        ...prev,
+        activeVersionId: versionId,
+        updatedAt: Date.now(),
+      };
+      void saveDocVisualSafe(next);
+      return next;
+    });
+  }, []);
+
+  const handleStartVisualResize = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const container = panesRef.current;
+      if (!container) return;
+      event.preventDefault();
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const target = event.currentTarget;
+      const pointerId = event.pointerId;
+      try {
+        target.setPointerCapture(pointerId);
+      } catch {
+        // Ignore if pointer capture unavailable
+      }
+      setResizingVisual(true);
+      const onMove = (moveEv: PointerEvent) => {
+        const rightWidth = rect.right - moveEv.clientX;
+        const ratio = Math.max(0.3, Math.min(0.72, rightWidth / rect.width));
+        setVisualSplitRatio(ratio);
+      };
+      const onEnd = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
+        try {
+          target.releasePointerCapture(pointerId);
+        } catch {
+          // Ignore
+        }
+        setResizingVisual(false);
+        setVisualSplitRatio((latest) => {
+          saveDocVisualSplitRatio(latest);
+          return latest;
+        });
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+    },
+    [],
+  );
+
+  const handleResetVisualResize = useCallback(() => {
+    setVisualSplitRatio(0.48);
+    saveDocVisualSplitRatio(0.48);
+  }, []);
+
+  const handleRenameWithVisual = useCallback(
+    async (nextTitle: string): Promise<boolean> => {
+      const oldPath = document.relativePath?.trim();
+      const ok = await onRename(nextTitle);
+      if (ok && oldPath) {
+        const dir = oldPath.includes('/')
+          ? oldPath.slice(0, oldPath.lastIndexOf('/'))
+          : '';
+        const cleanTitle = nextTitle
+          .trim()
+          .replace(/[<>:"/\\|?*]+/g, ' ')
+          .trim();
+        if (cleanTitle) {
+          const nextPath = dir ? `${dir}/${cleanTitle}.md` : `${cleanTitle}.md`;
+          if (nextPath !== oldPath) {
+            void renameDocVisualSafe(oldPath, nextPath);
+          }
+        }
+      }
+      return ok;
+    },
+    [document.relativePath, onRename],
+  );
 
   useEffect(() => {
     const normalizedCurrent = normalizeMemoDocPath(document.relativePath);
@@ -946,6 +1155,151 @@ export default function MarkdownDocWorkbench({
   const headings = useMemo(
     () => extractMarkdownHeadings(previewMarkdown),
     [previewMarkdown],
+  );
+
+  const executeVisualGeneration = useCallback(
+    (params: DocVisualSubmitParams, runtimeError?: string) => {
+      const docPath = document.relativePath?.trim();
+      if (!docPath) {
+        setVisualError('请先保存文档后再生成交互视图');
+        return;
+      }
+      const { corpus, headingLabels } = extractSelectedDocumentCorpus(
+        sourceRef.current,
+        headings,
+        params.selectedHeadingLines,
+      );
+      if (!corpus.trim()) {
+        setVisualError('当前文档正文为空，无法提取语料');
+        return;
+      }
+
+      visualGenHandleRef.current?.cancel();
+      setVisualError(null);
+      setVisualGenerating(true);
+      setVisualProgressText('正在整理文档语料…');
+
+      const handle = startDocVisualGeneration({
+        docTitle: document.title,
+        corpus,
+        preset: params.preset,
+        instruction: params.instruction,
+        providerKind: params.providerKind,
+        cliEngine: params.cliEngine,
+        cliModel: params.cliModel,
+        apiPresetId: params.apiPresetId,
+        apiBaseUrl: params.apiBaseUrl,
+        apiModel: params.apiModel,
+        previousHtml:
+          params.refineFromCurrent && activeDocVisualVersion
+            ? activeDocVisualVersion.html
+            : null,
+        runtimeError: runtimeError ?? null,
+        onProgress: (status) => setVisualProgressText(status),
+      });
+      visualGenHandleRef.current = handle;
+
+      const sourceHashSnapshot = computeCorpusHash(sourceRef.current);
+      void handle.promise
+        .then(async (result) => {
+          if (visualGenHandleRef.current !== handle) return;
+          const now = Date.now();
+          const newVersion: DocVisualVersion = {
+            id: `dv-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            createdAt: now,
+            engine: 'sandbox-html',
+            preset: params.preset,
+            providerKind: params.providerKind,
+            providerId: result.providerId,
+            modelId: result.modelId,
+            title: result.title,
+            summary: params.instruction.trim().slice(0, 120),
+            instruction: params.instruction.trim(),
+            selectedHeadings: headingLabels,
+            html: result.html,
+          };
+          const prevVersions = docVisualRecord?.versions ?? [];
+          const nextRecord: DocVisualRecord = {
+            schemaVersion: 1,
+            docPath,
+            docTitle: document.title,
+            sourceHash: sourceHashSnapshot,
+            updatedAt: now,
+            activeVersionId: newVersion.id,
+            versions: [newVersion, ...prevVersions].slice(0, 12),
+          };
+          const persisted = await saveDocVisualSafe(nextRecord);
+          if (visualGenHandleRef.current !== handle) return;
+          setDocVisualRecord(persisted);
+          setVisualPopoverOpen(false);
+          setVisualSplitOpen(true);
+          if (outlineOpen && panesWidth < 1180) {
+            setOutlineOpen(false);
+          }
+        })
+        .catch((err: unknown) => {
+          if (visualGenHandleRef.current !== handle) return;
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg !== '已取消生成') {
+            setVisualError(msg);
+          }
+        })
+        .finally(() => {
+          if (visualGenHandleRef.current === handle) {
+            visualGenHandleRef.current = null;
+            setVisualGenerating(false);
+            setVisualProgressText('');
+          }
+        });
+    },
+    [
+      activeDocVisualVersion,
+      docVisualRecord?.versions,
+      document.relativePath,
+      document.title,
+      headings,
+      outlineOpen,
+      panesWidth,
+    ],
+  );
+
+  const handleClickVisualButton = useCallback(() => {
+    if (docVisualRecord && activeDocVisualVersion) {
+      setVisualPopoverOpen(false);
+      setVisualSplitOpen((prev) => {
+        const next = !prev;
+        if (!next) {
+          setVisualFullscreen(false);
+        } else if (outlineOpen && panesWidth < 1180) {
+          setOutlineOpen(false);
+        }
+        return next;
+      });
+      return;
+    }
+    setVisualPopoverOpen((open) => !open);
+  }, [activeDocVisualVersion, docVisualRecord, outlineOpen, panesWidth]);
+
+  const handleRepairVisualError = useCallback(
+    (errorMessage: string) => {
+      if (!activeDocVisualVersion) return;
+      executeVisualGeneration(
+        {
+          providerKind: visualPrefs.providerKind,
+          cliEngine: visualPrefs.cliEngine,
+          cliModel: visualPrefs.cliModel,
+          apiPresetId: visualPrefs.apiPresetId,
+          apiBaseUrl: visualPrefs.apiBaseUrl,
+          apiModel: visualPrefs.apiModel,
+          preset: activeDocVisualVersion.preset,
+          instruction: activeDocVisualVersion.instruction,
+          selectedHeadingLines: [],
+          refineFromCurrent: true,
+        },
+        errorMessage,
+      );
+    },
+    [activeDocVisualVersion, executeVisualGeneration, visualPrefs],
   );
 
   const outlineFrameworkItems = useMemo(() => {
@@ -2223,7 +2577,7 @@ export default function MarkdownDocWorkbench({
       compact={compactSplit}
       fullscreen={viewMode === 'read' && readingFullscreen}
       onSave={onSave}
-      onRename={onRename}
+      onRename={handleRenameWithVisual}
       meta={null}
       actions={
         <>
@@ -2255,6 +2609,93 @@ export default function MarkdownDocWorkbench({
               >
                 阅读
               </button>
+            </div>
+          )}
+          {!readingFullscreen && (
+            <div className="workbench-visual-anchor">
+              <button
+                type="button"
+                data-doc-visual-trigger="true"
+                className={`workbench-visual-btn${visualSplitOpen || visualPopoverOpen ? ' is-active' : ''}${docVisualRecord ? ' has-visual' : ''}${visualGenerating ? ' is-generating' : ''}`}
+                aria-expanded={visualPopoverOpen || visualSplitOpen}
+                title={
+                  docVisualRecord
+                    ? visualSplitOpen
+                      ? '收起交互分屏'
+                      : '展开该文档的专属交互分屏视图'
+                    : '基于当前文档语料选择模型并生成交互可视化视图'
+                }
+                onClick={handleClickVisualButton}
+              >
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <rect
+                    x="1.75"
+                    y="2.25"
+                    width="5.25"
+                    height="5.25"
+                    rx="1"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                  />
+                  <rect
+                    x="9"
+                    y="2.25"
+                    width="5.25"
+                    height="5.25"
+                    rx="1"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                  />
+                  <rect
+                    x="1.75"
+                    y="9"
+                    width="5.25"
+                    height="4.75"
+                    rx="1"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                  />
+                  <path
+                    d="M9.2 11.4h5M11.7 8.9v5"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <span>{visualGenerating ? '生成中…' : '交互'}</span>
+                {docVisualRecord && !visualGenerating && (
+                  <span
+                    className={`workbench-visual-dot${docVisualStale ? ' is-stale' : ''}`}
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+              <DocVisualConfigPopover
+                open={visualPopoverOpen}
+                docTitle={document.title}
+                docCharCount={document.source.length}
+                headings={headings}
+                existingVersion={activeDocVisualVersion}
+                sourceStale={docVisualStale}
+                prefs={visualPrefs}
+                generating={visualGenerating}
+                progressText={visualProgressText}
+                errorText={visualError}
+                fullscreenAnchor={visualFullscreen}
+                onUpdatePrefs={handleUpdateVisualPrefs}
+                onSubmit={(params) => executeVisualGeneration(params)}
+                onCancelGenerate={handleCancelVisualGeneration}
+                onDeleteVisual={
+                  docVisualRecord ? handleDeleteDocVisual : undefined
+                }
+                onClose={() => setVisualPopoverOpen(false)}
+              />
             </div>
           )}
           <button
@@ -2538,10 +2979,11 @@ export default function MarkdownDocWorkbench({
       <div
         ref={panesRef}
         data-doc-mode={pendingProposal ? 'read' : viewMode}
-        className={`workbench-split${outlineOpen ? ' has-outline' : ' is-outline-hidden'}${resizingOutline ? ' is-resizing' : ''}`}
+        className={`workbench-split${outlineOpen ? ' has-outline' : ' is-outline-hidden'}${visualSplitOpen && activeDocVisualVersion && !visualFullscreen ? ' has-doc-visual' : ''}${resizingOutline || resizingVisual ? ' is-resizing' : ''}`}
         style={
           {
             '--workbench-outline-width': `${effectiveOutlineWidth}px`,
+            '--workbench-visual-width': `${Math.round(visualSplitRatio * 1000) / 10}%`,
           } as CSSProperties
         }
         onKeyDown={(event) => {
@@ -2790,6 +3232,29 @@ export default function MarkdownDocWorkbench({
             />
             {blockEdit.editor}
           </section>
+        )}
+
+        {visualSplitOpen && docVisualRecord && activeDocVisualVersion && (
+          <DocVisualPane
+            record={docVisualRecord}
+            activeVersion={activeDocVisualVersion}
+            theme={theme}
+            fullscreen={visualFullscreen}
+            sourceStale={docVisualStale}
+            generating={visualGenerating}
+            progressText={visualProgressText}
+            onSelectVersion={handleSelectVisualVersion}
+            onOpenTune={() => setVisualPopoverOpen(true)}
+            onRepairError={handleRepairVisualError}
+            onCancelGenerate={handleCancelVisualGeneration}
+            onToggleFullscreen={() => setVisualFullscreen((f) => !f)}
+            onClose={() => {
+              setVisualFullscreen(false);
+              setVisualSplitOpen(false);
+            }}
+            onStartResize={handleStartVisualResize}
+            onResetResize={handleResetVisualResize}
+          />
         )}
 
         {outlineOpen && (

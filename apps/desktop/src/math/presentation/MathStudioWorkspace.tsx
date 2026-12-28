@@ -1,3 +1,4 @@
+import { useAgentPage } from '../../agent/active-page';
 import { useWorkspacePhase } from '../../performance/lifecycle/use-workspace-runtime';
 import { frames } from '../../performance/scheduler/frame-scheduler';
 import {
@@ -432,6 +433,13 @@ export default function MathStudioWorkspace({
   const activeTab: MathStudioMiddleTab =
     activeDoc.middleTab ??
     (activeDoc.engineMode === 'python' ? 'python' : 'lab');
+
+  useAgentPage('math', {
+    label: 'Math 工坊',
+    title: activeDoc.title,
+    id: activeDoc.id,
+    detail: activeTab,
+  });
 
   const mutateActiveDoc = useCallback(
     (updater: (prev: MathExperimentDoc) => MathExperimentDoc) => {

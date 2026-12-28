@@ -46,14 +46,14 @@ import {
   runAgentSession,
 } from '../agent/runtime';
 import { isAgentSessionCancelledError } from '../agent/session';
-import { agentTools } from '../agent/tools/registry';
+import { agentToolDefinitionsNamed } from '../agent/tools/registry';
+import { withCliScope } from '../agent/cli-scope';
 import {
   buildWorkspaceContextPrompt,
-  createFallbackTerminalCapabilities,
   formatWorkspaceFocusBadge,
   selectTerminalAgentToolNames,
 } from '../agent/tools/terminal-bridge';
-import type { AgentCapabilities } from '../agent/tool-api';
+import { createPageAgentCapabilities } from '../agent/page-capabilities';
 import type { AgentCallEvent, AgentChatMessage } from '../agent/types';
 import {
   applyAutocompleteCandidate,
@@ -866,7 +866,9 @@ export const TerminalAgentView = forwardRef<
             summaryLabels.push('#last-error');
           }
         } else if (m.tag === '#pane') {
-          const num = Number(m.arg || '1');
+          const num = Number(
+            m.arg || bridge?.workspaceContext?.activePage?.paneIndex || 1,
+          );
           if (num >= 1 && num <= 4) {
             const snap = paneAccessor?.readPaneText(num, 80);
             if (snap) {
@@ -1252,7 +1254,7 @@ export const TerminalAgentView = forwardRef<
       const selectedCliModel = cliEngine
         ? cliModelsByEngine[cliEngine]?.trim() || ''
         : '';
-      const runId = cliEngine ? `cli-${turnStartedAt}` : undefined;
+      const runId = cliEngine ? `cli-${turnId}` : undefined;
       const abortController = cliEngine ? undefined : new AbortController();
       activeRunRef.current = { turnId, cliRunId: runId, abortController };
 
@@ -1307,6 +1309,19 @@ export const TerminalAgentView = forwardRef<
           prefs.toolScopeMode,
         );
 
+        const selectedOrder = selectTerminalAgentToolNames(
+          parsed.slashCommand,
+          parsed.raw,
+          {
+            workspaceContext: bridge?.workspaceContext,
+            scopeMode: prefs.toolScopeMode,
+            mentions: parsed.mentions,
+            includeCliDelegate:
+              engineConfig.mode === 'hybrid' &&
+              cliEngines.some((e) => e.available),
+          },
+        );
+
         if (cliEngine && runId) {
           const recentTranscript = apiHistoryRef.current
             .slice(-6)
@@ -1331,14 +1346,21 @@ export const TerminalAgentView = forwardRef<
             .filter(Boolean)
             .join('\n\n');
 
-          const res = await terminalApi.runCliAgent({
+          const res = await withCliScope(
             runId,
-            engine: cliEngine,
-            prompt: cliPrompt,
-            cwd: tab.cwd || null,
-            attachMcp: true,
-            model: selectedCliModel || null,
-          });
+            engineConfig.noToolsMode ? [] : selectedOrder,
+            bridge?.workspaceContext,
+            (mcpTools) =>
+              terminalApi.runCliAgent({
+                mcpTools,
+                runId,
+                engine: cliEngine,
+                prompt: cliPrompt,
+                cwd: tab.cwd || null,
+                attachMcp: !engineConfig.noToolsMode,
+                model: selectedCliModel || null,
+              }),
+          );
 
           streamBatch.flush();
           const userCancelled = cancelledTurnsRef.current.has(turnId);
@@ -1429,58 +1451,15 @@ export const TerminalAgentView = forwardRef<
           ? agentToolDefinitionsFor('document-study')
           : engineConfig.noToolsMode
             ? []
-            : (() => {
-                const includeCliDelegate =
-                  engineConfig.mode === 'hybrid' &&
-                  cliEngines.some((e) => e.available);
-                const selectedOrder = selectTerminalAgentToolNames(
-                  parsed.slashCommand,
-                  parsed.raw,
-                  {
-                    workspaceContext: bridge?.workspaceContext,
-                    scopeMode: prefs.toolScopeMode,
-                    mentions: parsed.mentions,
-                    includeCliDelegate,
-                  },
-                );
-                const byName = new Map(
-                  agentTools.map((t) => [t.function.name, t] as const),
-                );
-                return selectedOrder
-                  .map((name) => byName.get(name))
-                  .filter(
-                    (t): t is (typeof agentTools)[number] =>
-                      t !== undefined &&
-                      (Boolean(localProvider) ||
-                        !t.function.name.startsWith('development_')),
-                  );
-              })();
+            : agentToolDefinitionsNamed(selectedOrder);
 
-        const effectiveCaps: AgentCapabilities = {
-          ...(bridge?.capabilities ??
-            createFallbackTerminalCapabilities(bridge?.activeMindmapTitle)),
+        const effectiveCaps = {
+          ...createPageAgentCapabilities(
+            bridge,
+            baseTools,
+            paneAccessor?.readPaneText,
+          ),
           documentStudy: study,
-          readTerminalPane: async (input?: {
-            paneIndex?: number;
-            maxLines?: number;
-          }) => {
-            const paneIndex = input?.paneIndex ?? 1;
-            const maxLines = input?.maxLines ?? 80;
-            const snap = paneAccessor?.readPaneText(paneIndex, maxLines);
-            if (!snap) {
-              throw new Error(`未找到可读取的第 ${paneIndex} 窗格。`);
-            }
-            return { ...snap };
-          },
-          proposeTerminalCommand: async (input: {
-            command: string;
-            paneIndex: number;
-            reason?: string;
-          }) => ({
-            queued: true,
-            command: input.command,
-            paneIndex: input.paneIndex ?? 1,
-          }),
         };
 
         const contextMsgs: AgentChatMessage[] =
@@ -1512,6 +1491,7 @@ export const TerminalAgentView = forwardRef<
 
         const sessionRes = await runAgentSession({
           profile: agentProfiles['terminal-agent'],
+          focusContext: bridge?.workspaceContext,
           prompt: rawText,
           history: localProvider
             ? developmentHistory.current
@@ -1973,7 +1953,12 @@ export const TerminalAgentView = forwardRef<
     const dataFiles = loadDataLabFiles();
     const dbConns = loadDataLabConnections();
     const dataTotal = dataFiles.length + dbConns.length;
-    const booksCount = bridge?.books?.length ?? 0;
+    const ctx = bridge?.workspaceContext;
+    const hasChapter =
+      ctx?.visibleSubViews?.reader === 'epub' ||
+      ctx?.activeBook?.kind === 'epub';
+    const pane = ctx?.activePage?.paneIndex ?? 1;
+    const paneToken = '#pane:' + pane;
     const docsCount = bridge?.documents?.length ?? 0;
     const activeDoc = bridge?.workspaceContext?.activeKnowledgeDoc ?? null;
     const targetWs = bridge?.workspaceContext?.targetWorkspace ?? null;
@@ -1985,10 +1970,10 @@ export const TerminalAgentView = forwardRef<
           ? ['#map', '#kb']
           : targetWs === 'lab'
             ? ['#data', '#lab', '#env']
-            : targetWs === 'reader'
+            : targetWs === 'reader' && hasChapter
               ? ['#chapter']
               : targetWs === 'terminal'
-                ? ['#last-error', '#pane:2']
+                ? ['#last-error', paneToken]
                 : [],
     );
 
@@ -2036,7 +2021,7 @@ export const TerminalAgentView = forwardRef<
         hint: '挂载当前 Code Lab 的代码格、SQL 与表格输出',
         detailText: '实时读取当前打开的实验本单元格与运行输出',
         primary: primaryTokens.has('#lab'),
-        available: true,
+        available: ctx?.visibleSubViews?.lab === 'notebook',
       },
       {
         token: '#env',
@@ -2050,13 +2035,11 @@ export const TerminalAgentView = forwardRef<
         token: '#chapter',
         label: '当前章',
         hint: '挂载电子书阅读器当前所在章节正文与摘录',
-        detailText:
-          booksCount > 0
-            ? `书库共 ${booksCount} 本书；注入阅读器当前所在章节`
-            : '书库暂无电子书',
-        badge: booksCount > 0 ? `${booksCount}书` : undefined,
+        detailText: hasChapter
+          ? '注入当前 EPUB 章节与摘录'
+          : '当前未打开 EPUB 章节',
         primary: primaryTokens.has('#chapter'),
-        available: booksCount > 0,
+        available: hasChapter,
       },
       {
         token: '#map',
@@ -2086,12 +2069,14 @@ export const TerminalAgentView = forwardRef<
         available: docsCount > 0,
       },
       {
-        token: '#pane:2',
-        label: '分屏',
-        hint: '读取第 2 分屏窗格的实时终端屏幕输出',
-        detailText: '读取第 2 分屏窗格近期缓冲区文本与工作目录',
-        primary: primaryTokens.has('#pane:2'),
-        available: Boolean(paneAccessor),
+        token: paneToken,
+        label: '窗格 ' + pane,
+        hint: '读取当前窗格的实时输出',
+        detailText: '读取第 ' + pane + ' 窗格的近期输出与工作目录',
+        primary: primaryTokens.has(paneToken),
+        available:
+          Boolean(paneAccessor) &&
+          (!targetWs || targetWs === 'terminal' || targetWs === 'lab'),
       },
     ];
     const primaryOrdered = baseSources.filter((s) => s.primary);
@@ -2101,7 +2086,10 @@ export const TerminalAgentView = forwardRef<
   }, [
     bridge?.activeDocument,
     bridge?.activeMindmapTitle,
-    bridge?.books?.length,
+    bridge?.workspaceContext?.activePage?.paneIndex,
+    bridge?.workspaceContext?.visibleSubViews?.lab,
+    bridge?.workspaceContext?.visibleSubViews?.reader,
+    bridge?.workspaceContext?.activeBook?.kind,
     bridge?.documents?.length,
     bridge?.workspaceContext?.activeKnowledgeDoc,
     bridge?.workspaceContext?.targetWorkspace,
@@ -2128,7 +2116,8 @@ export const TerminalAgentView = forwardRef<
       ref={rootRef}
       className={`t-agent-root ag-workbench${active ? '' : ' is-hidden-pane'}${isFocused ? ' is-focused' : ''}${compact ? ' is-compact' : ''}${isNarrowContainer ? ' is-narrow' : ''}`}
       style={style}
-      onMouseDown={() => onFocusPane?.()}
+      onPointerDownCapture={() => onFocusPane?.()}
+      onFocusCapture={() => onFocusPane?.()}
       onKeyDown={handleRootKeyDown}
     >
       {/* Top Workbench Toolbar (36px) */}

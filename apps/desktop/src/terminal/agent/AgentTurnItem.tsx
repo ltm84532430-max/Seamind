@@ -1,3 +1,4 @@
+import { shellProposalMatches } from '../workspace-cross-bus';
 import { memo, useEffect, useMemo, useState } from 'react';
 import type { ActiveWorkspace } from '../../app/app-storage';
 import { tokenizePromptEntities } from '../terminal-agent-protocol';
@@ -131,6 +132,17 @@ export const AgentTurnItem = memo(function AgentTurnItem({
   onNavigateWorkspace,
   onReconnectCheck,
 }: AgentTurnItemProps) {
+  const [terminalTargetChanged, setTerminalTargetChanged] = useState(false);
+  function confirmTerminal(execute: boolean) {
+    const proposal = turn.terminalProposal;
+    if (!proposal || proposal.resolved) return;
+    if (!onSendToTerminal || !shellProposalMatches(proposal)) {
+      setTerminalTargetChanged(true);
+      return;
+    }
+    onSendToTerminal(proposal.command, execute, proposal.paneIndex);
+    onResolveTerminalProposal(turn.id, execute ? 'approved' : 'filled');
+  }
   const [copiedReply, setCopiedReply] = useState(false);
   const [copiedError, setCopiedError] = useState(false);
   const [copiedAllLogs, setCopiedAllLogs] = useState(false);
@@ -465,6 +477,11 @@ export const AgentTurnItem = memo(function AgentTurnItem({
             </strong>
           </div>
           <p className="ag-approval-reason">{turn.terminalProposal.reason}</p>
+          {terminalTargetChanged && (
+            <p role="alert">
+              终端标签已切换或关闭。请恢复原窗格后重试，或重新发起提案。
+            </p>
+          )}
           <pre className="ag-approval-cmd">
             <code>{turn.terminalProposal.command}</code>
           </pre>
@@ -472,12 +489,7 @@ export const AgentTurnItem = memo(function AgentTurnItem({
             <button
               type="button"
               className="ag-btn-primary"
-              onClick={() => {
-                const prop = turn.terminalProposal;
-                if (!prop) return;
-                onSendToTerminal?.(prop.command, true, prop.paneIndex);
-                onResolveTerminalProposal(turn.id, 'approved');
-              }}
+              onClick={() => confirmTerminal(true)}
             >
               <CheckIcon size={13} />
               <span>确认并执行</span>
@@ -485,12 +497,7 @@ export const AgentTurnItem = memo(function AgentTurnItem({
             <button
               type="button"
               className="ag-btn-secondary"
-              onClick={() => {
-                const prop = turn.terminalProposal;
-                if (!prop) return;
-                onSendToTerminal?.(prop.command, false, prop.paneIndex);
-                onResolveTerminalProposal(turn.id, 'filled');
-              }}
+              onClick={() => confirmTerminal(false)}
             >
               仅填入终端
             </button>

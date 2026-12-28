@@ -1,3 +1,4 @@
+import { useAgentPage } from '../agent/active-page';
 import { useLayoutEffect } from 'react';
 import { readStoredViewMode } from '../workbench/doc-view-mode';
 import { useBookSidebarMotion } from '../workbench/use-book-stage';
@@ -1157,6 +1158,29 @@ export default function KnowledgeWorkspace({
   const showPaneHeaders = visibleCount > 1 && !isStageZoomed;
   const hasDocStage = Boolean(
     rootPath && splitState.tabs.length > 0 && !splitState.showHomeOverview,
+  );
+
+  const focusedGraphMode =
+    visibleCount > 1 && hasDocStage && !graphOpen
+      ? (paneGraphModes[split.safeFocusedPaneIndex] ?? null)
+      : null;
+  const activeGraphIndicator = graphOpen ? graphMode : focusedGraphMode;
+  useAgentPage(
+    'knowledge',
+    activeGraphIndicator
+      ? {
+          subView:
+            activeGraphIndicator === 'logic-chain' ? 'logic-chain' : 'graph',
+          label: {
+            vault: '关系图谱',
+            prerequisite: '前置星系',
+            'logic-chain': '逻辑链',
+          }[activeGraphIndicator],
+          detail: !graphOpen
+            ? '分栏 ' + (split.safeFocusedPaneIndex + 1)
+            : undefined,
+        }
+      : null,
   );
 
   const activePanePaths = useMemo(
@@ -3044,13 +3068,6 @@ export default function KnowledgeWorkspace({
             </button>
             <div className="kb-graph-menu-anchor" ref={graphMenuRef}>
               {(() => {
-                const focusedGraphMode =
-                  visibleCount > 1 && hasDocStage && !graphOpen
-                    ? (paneGraphModes[split.safeFocusedPaneIndex] ?? null)
-                    : null;
-                const activeGraphIndicator = graphOpen
-                  ? graphMode
-                  : focusedGraphMode;
                 const isGraphTabHighlighted = Boolean(activeGraphIndicator);
                 const splitModeTargetHint =
                   visibleCount > 1 && !isStageZoomed && hasDocStage

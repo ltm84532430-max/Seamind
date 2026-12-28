@@ -36,6 +36,7 @@ struct BridgeInner {
     token: Option<String>,
     session_id: String,
     tools: Vec<Value>,
+    scopes: HashMap<String, Arc<CliScope>>,
     resources: Vec<Value>,
     pending: HashMap<String, oneshot::Sender<BridgeResolution>>,
     pending_resources: HashMap<String, oneshot::Sender<BridgeResolution>>,
@@ -44,6 +45,26 @@ struct BridgeInner {
     last_call_at_ms: Option<u64>,
     last_client_info: Option<String>,
     last_protocol_version: Option<String>,
+}
+
+struct CliScope {
+    run_id: String,
+    tools: Vec<Value>,
+}
+
+// A CLI invocation owns one immutable catalog. Dropping its session revokes
+// its temporary credential even on cancellation or early process failure.
+struct CliScopeGuard {
+    bridge: AgentBridgeState,
+    token: String,
+}
+
+impl Drop for CliScopeGuard {
+    fn drop(&mut self) {
+        if let Ok(mut inner) = self.bridge.0.lock() {
+            inner.scopes.remove(&self.token);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -55,6 +76,7 @@ struct HttpContext {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CliToolRequest {
+    run_id: Option<String>,
     request_id: String,
     name: String,
     arguments: Value,
@@ -63,6 +85,7 @@ struct CliToolRequest {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CliResourceRequest {
+    run_id: Option<String>,
     request_id: String,
     uri: String,
 }
@@ -359,7 +382,7 @@ impl AgentBridgeState {
         Ok(())
     }
 
-    pub fn set_tools(&self, tools: Vec<Value>) -> Result<(), String> {
+    fn validate_tools(tools: &[Value]) -> Result<(), String> {
         if tools.len() > MAX_MCP_TOOLS {
             return Err(format!(
                 "MCP 工具数量 ({}) 超过上限 ({MAX_MCP_TOOLS})。",
@@ -370,6 +393,11 @@ impl AgentBridgeState {
         if encoded.len() > MAX_MCP_BODY_BYTES {
             return Err("MCP 工具定义超过大小上限。".to_string());
         }
+        Ok(())
+    }
+
+    pub fn set_tools(&self, tools: Vec<Value>) -> Result<(), String> {
+        Self::validate_tools(&tools)?;
         self.0
             .lock()
             .map_err(|_| "Seamind MCP 状态不可用。".to_string())?
@@ -492,7 +520,30 @@ impl AgentBridgeState {
     }
 
     pub fn create_cli_session(&self, initial_cwd: Option<&str>) -> Result<CliMcpSession, String> {
-        let (endpoint, token, _) = self.credentials()?;
+        self.create_scoped_cli_session(initial_cwd, None)
+    }
+
+    pub fn create_scoped_cli_session(
+        &self,
+        initial_cwd: Option<&str>,
+        scope: Option<(String, Vec<Value>)>,
+    ) -> Result<CliMcpSession, String> {
+        let (endpoint, mut token, _) = self.credentials()?;
+        let guard = if let Some((run_id, tools)) = scope {
+            Self::validate_tools(&tools)?;
+            token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+            self.0
+                .lock()
+                .map_err(|_| "Seamind MCP 状态不可用。".to_string())?
+                .scopes
+                .insert(token.clone(), Arc::new(CliScope { run_id, tools }));
+            Some(CliScopeGuard {
+                bridge: self.clone(),
+                token: token.clone(),
+            })
+        } else {
+            None
+        };
         let session_uuid = Uuid::new_v4();
         let path = std::env::temp_dir().join(format!("seamind-mcp-{session_uuid}.json"));
         let config = json!({
@@ -528,6 +579,7 @@ impl AgentBridgeState {
             };
 
         Ok(CliMcpSession {
+            _scope: guard,
             endpoint,
             token,
             config_path: path,
@@ -538,6 +590,7 @@ impl AgentBridgeState {
 }
 
 pub struct CliMcpSession {
+    _scope: Option<CliScopeGuard>,
     pub endpoint: String,
     pub token: String,
     pub config_path: PathBuf,
@@ -665,6 +718,7 @@ impl AgentBridgeState {
         app: Option<&AppHandle>,
         name: String,
         arguments: Value,
+        run_id: Option<String>,
     ) -> BridgeResolution {
         let Some(app) = app else {
             return BridgeResolution {
@@ -684,6 +738,7 @@ impl AgentBridgeState {
             .emit(
                 "seamind-cli-tool-request",
                 CliToolRequest {
+                    run_id,
                     request_id: request_id.clone(),
                     name,
                     arguments,
@@ -716,7 +771,12 @@ impl AgentBridgeState {
         }
     }
 
-    async fn request_resource(&self, app: Option<&AppHandle>, uri: String) -> BridgeResolution {
+    async fn request_resource(
+        &self,
+        app: Option<&AppHandle>,
+        uri: String,
+        run_id: Option<String>,
+    ) -> BridgeResolution {
         let Some(app) = app else {
             return BridgeResolution {
                 result: json!({}),
@@ -735,6 +795,7 @@ impl AgentBridgeState {
             .emit(
                 "seamind-cli-resource-request",
                 CliResourceRequest {
+                    run_id,
                     request_id: request_id.clone(),
                     uri,
                 },
@@ -883,7 +944,10 @@ fn build_mcp_router(context: HttpContext) -> Router {
         .with_state(context)
 }
 
-fn verify_mcp_headers(context: &HttpContext, headers: &HeaderMap) -> Result<String, Response> {
+fn verify_mcp_headers(
+    context: &HttpContext,
+    headers: &HeaderMap,
+) -> Result<(String, Option<Arc<CliScope>>), Response> {
     let (_, token, session_id) = match context.bridge.credentials() {
         Ok(creds) => creds,
         Err(error) => {
@@ -901,7 +965,10 @@ fn verify_mcp_headers(context: &HttpContext, headers: &HeaderMap) -> Result<Stri
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    if supplied != expected {
+    let scope = supplied.strip_prefix("Bearer ").and_then(|key| {
+        context.bridge.0.lock().ok()?.scopes.get(key).cloned()
+    });
+    if supplied != expected && scope.is_none() {
         return Err(mcp_error(
             StatusCode::UNAUTHORIZED,
             Value::Null,
@@ -924,7 +991,7 @@ fn verify_mcp_headers(context: &HttpContext, headers: &HeaderMap) -> Result<Stri
             ));
         }
     }
-    Ok(session_id)
+    Ok((session_id, scope))
 }
 
 fn with_mcp_headers(mut response: Response, session_id: Option<&str>, proto: Option<&str>) -> Response {
@@ -946,7 +1013,7 @@ fn with_mcp_headers(mut response: Response, session_id: Option<&str>, proto: Opt
 }
 
 async fn handle_mcp_get(AxumState(context): AxumState<HttpContext>, headers: HeaderMap) -> Response {
-    let session_id = match verify_mcp_headers(&context, &headers) {
+    let (session_id, _) = match verify_mcp_headers(&context, &headers) {
         Ok(sid) => sid,
         Err(resp) => return resp,
     };
@@ -961,7 +1028,7 @@ async fn handle_mcp_delete(
     AxumState(context): AxumState<HttpContext>,
     headers: HeaderMap,
 ) -> Response {
-    let session_id = match verify_mcp_headers(&context, &headers) {
+    let (session_id, _) = match verify_mcp_headers(&context, &headers) {
         Ok(sid) => sid,
         Err(resp) => return resp,
     };
@@ -970,6 +1037,7 @@ async fn handle_mcp_delete(
 
 async fn dispatch_single_rpc(
     context: &HttpContext,
+    scope: Option<&CliScope>,
     body: Value,
 ) -> Option<(StatusCode, Value, Option<String>)> {
     let id = body.get("id").cloned().unwrap_or(Value::Null);
@@ -1032,6 +1100,7 @@ async fn dispatch_single_rpc(
             })
         }
         "ping" => json!({}),
+        "tools/list" if scope.is_some() => json!({ "tools": scope.unwrap().tools }),
         "tools/list" => match context.bridge.tools() {
             Ok(tools) => json!({ "tools": tools }),
             Err(error) => {
@@ -1063,10 +1132,32 @@ async fn dispatch_single_rpc(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            let contains = |tools: &[Value]| {
+                tools.iter().any(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
+            };
+            let allowed = match scope {
+                Some(s) => contains(&s.tools),
+                None => context.bridge.0.lock().is_ok_and(|inner| contains(&inner.tools)),
+            };
+            if !allowed {
+                return Some((
+                    StatusCode::OK,
+                    json!({
+                        "jsonrpc": "2.0", "id": id,
+                        "error": { "code": -32602, "message": "此工具不在当前会话的范围内。" }
+                    }),
+                    None,
+                ));
+            }
             context.bridge.record_tool_call(name);
             let resolution = context
                 .bridge
-                .request_tool(context.app.as_ref(), name.to_string(), arguments)
+                .request_tool(
+                    context.app.as_ref(),
+                    name.to_string(),
+                    arguments,
+                    scope.map(|s| s.run_id.clone()),
+                )
                 .await;
             match resolution.error {
                 Some(error) => {
@@ -1104,7 +1195,11 @@ async fn dispatch_single_rpc(
             };
             let resolution = context
                 .bridge
-                .request_resource(context.app.as_ref(), uri.to_string())
+                .request_resource(
+                    context.app.as_ref(),
+                    uri.to_string(),
+                    scope.map(|s| s.run_id.clone()),
+                )
                 .await;
             match resolution.error {
                 Some(error) => {
@@ -1187,7 +1282,7 @@ async fn handle_mcp_post(
             None,
         );
     }
-    let session_id = match verify_mcp_headers(&context, &headers) {
+    let (session_id, scope) = match verify_mcp_headers(&context, &headers) {
         Ok(sid) => sid,
         Err(resp) => return resp,
     };
@@ -1209,7 +1304,7 @@ async fn handle_mcp_post(
         let mut replies: Vec<Value> = Vec::with_capacity(items.len());
         let mut proto = req_proto;
         for item in items {
-            if let Some((_, payload, negotiated)) = dispatch_single_rpc(&context, item).await {
+            if let Some((_, payload, negotiated)) = dispatch_single_rpc(&context, scope.as_deref(), item).await {
                 if negotiated.is_some() {
                     proto = negotiated;
                 }
@@ -1230,7 +1325,7 @@ async fn handle_mcp_post(
         );
     }
 
-    match dispatch_single_rpc(&context, body).await {
+    match dispatch_single_rpc(&context, scope.as_deref(), body).await {
         None => with_mcp_headers(
             StatusCode::ACCEPTED.into_response(),
             Some(&session_id),
@@ -1286,6 +1381,30 @@ mod tests {
             bridge: bridge.clone(),
         };
         (bridge, ctx, token)
+    }
+
+    #[tokio::test]
+    async fn scoped_cli_catalog_is_isolated_and_revoked_on_drop() {
+        let (bridge, ctx, _) = make_test_bridge();
+        let session = bridge.create_scoped_cli_session(None, Some((
+            "run-a".into(), vec![json!({ "name": "tasks_list" })],
+        ))).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, format!("Bearer {}", session.token).parse().unwrap());
+        let (_, scope) = verify_mcp_headers(&ctx, &headers).unwrap();
+        let list = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
+        let (_, a, _) = dispatch_single_rpc(&ctx, scope.as_deref(), list.clone()).await.unwrap();
+        let (_, b, _) = dispatch_single_rpc(&ctx, None, list).await.unwrap();
+        assert_eq!(a["result"]["tools"][0]["name"], "tasks_list");
+        assert_eq!(b["result"]["tools"][0]["name"], "seamind_get_workspace_state");
+        let call = json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+            "params":{"name":"seamind_get_workspace_state"}});
+        let (_, denied, _) = dispatch_single_rpc(&ctx, scope.as_deref(), call).await.unwrap();
+        assert_eq!(denied["error"]["code"], -32602);
+        let _ = std::fs::remove_file(&session.config_path);
+        let _ = std::fs::remove_dir_all(&session.agy_workspace_dir);
+        drop(session);
+        assert!(verify_mcp_headers(&ctx, &headers).is_err());
     }
 
     #[test]

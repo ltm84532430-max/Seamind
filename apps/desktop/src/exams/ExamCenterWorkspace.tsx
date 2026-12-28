@@ -1,3 +1,4 @@
+import { useAgentPage } from '../agent/active-page';
 import { WorkspaceVisual } from '../performance/lifecycle/WorkspaceVisual';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EpubBookDocument } from '../library/library';
@@ -392,6 +393,13 @@ export default function ExamCenterWorkspace({
     [graphBookKey, graphBook],
   );
   const selectedBook = selected && groupFor(selected.exam.bookKey)?.book;
+  const currentExam = openedExam ?? selected?.exam;
+  useAgentPage('exams', {
+    label: openedExam ? '试卷详情' : '试卷中心',
+    title: currentExam?.bookTitle,
+    id: currentExam?.id,
+    detail: currentExam?.sourceSectionLabel,
+  });
   const sourceBook = openedExam && groupFor(openedExam.bookKey)?.book;
   const filteredBook = bookFilter ? groupFor(bookFilter) : null;
   return (

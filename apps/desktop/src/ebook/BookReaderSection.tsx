@@ -1,8 +1,6 @@
 import { WorkspaceVisual } from '../performance/lifecycle/WorkspaceVisual';
 import type { OpenDocumentVideo } from '../knowledge/document-video';
 import {
-  lazy,
-  Suspense,
   type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
@@ -36,10 +34,7 @@ import type {
 import { usePreferencesStore } from '../stores/use-preferences-store';
 import { useTerminalDockStore } from '../stores/use-terminal-dock-store';
 import { useWorkspaceStore } from '../stores/use-workspace-store';
-
-const EpubReader = lazy(() => import('./EpubReader'));
-const BookPdfReader = lazy(() => import('../literature/PaperPdfReader'));
-const EbookWorkspace = lazy(() => import('./EbookWorkspace'));
+import { WorkspaceModuleHost } from '../app/WorkspaceLoadingStage';
 
 type ActiveDocHook = ReturnType<typeof useActiveDocument>;
 
@@ -76,6 +71,7 @@ export interface BookReaderSectionProps {
     (PreviewFootnoteJumpRequest & { relativePath: string }) | null;
   readerAgentBridgeRef: MutableRefObject<EpubReaderAgentBridge | null>;
   onFocusSlot: () => void;
+  onFocusNote?: () => void;
   onBookImportShown: () => void;
   onImportBook: () => void;
   onRefreshLibrary: () => void;
@@ -188,87 +184,94 @@ export function BookReaderStage({
       aria-label="电子书工作区"
       aria-hidden={!visible}
       onPointerDownCapture={onFocusSlot}
+      onFocusCapture={onFocusSlot}
     >
-      {readerOpened && (
-        <Suspense
-          fallback={<div className="ebook-loading">正在载入电子书…</div>}
-        >
-          {epubReader ? (
-            <EpubReader
-              libraryRoot={librarySnapshot?.rootPath ?? ''}
-              key={epubReader.progressKey}
-              selection={epubReader}
-              theme={theme}
-              provider={providerSettings}
-              embedded
-              knowledgeOpen={readerKnowledgeActive}
-              knowledgeExists={activeBookKnowledgeExists}
-              knowledgeBusy={bookKnowledgeBusy}
-              mindmapOpen={readerSplitActive}
-              mindmapExists={activeBookMindmapExists}
-              mindmapBusy={bookMindmapBusy}
-              chapterNavigationRequest={epubChapterNavigation}
-              onOpenTask={onOpenLinkedTask}
-              onCreateTask={(chapter) => {
+      {readerOpened &&
+        (epubReader ? (
+          <WorkspaceModuleHost
+            key={`epub:${epubReader.progressKey}`}
+            workspace="epub"
+            componentProps={{
+              libraryRoot: librarySnapshot?.rootPath ?? '',
+              selection: epubReader,
+              theme,
+              provider: providerSettings,
+              embedded: true,
+              knowledgeOpen: readerKnowledgeActive,
+              knowledgeExists: activeBookKnowledgeExists,
+              knowledgeBusy: bookKnowledgeBusy,
+              mindmapOpen: readerSplitActive,
+              mindmapExists: activeBookMindmapExists,
+              mindmapBusy: bookMindmapBusy,
+              chapterNavigationRequest: epubChapterNavigation,
+              onOpenTask: onOpenLinkedTask,
+              onCreateTask: (chapter: { href: string; label: string }) => {
                 const book = librarySnapshot?.books.find(
                   (item) => item.relativePath === epubReader.relativePath,
                 );
                 if (book) onCreateBookTask(book, chapter);
                 else onSetLibraryError('找不到当前电子书，请刷新文件库。');
-              }}
-              onToggleKnowledge={onToggleBookKnowledge}
-              onToggleMindmap={onToggleBookMindmap}
-              onWakeAi={() => {
+              },
+              onToggleKnowledge: onToggleBookKnowledge,
+              onToggleMindmap: onToggleBookMindmap,
+              onWakeAi: () => {
                 setTerminalDock('right', true);
                 setTerminalOpen(true);
-              }}
-              onAgentBridgeChange={(bridge) => {
+              },
+              onAgentBridgeChange: (bridge: EpubReaderAgentBridge | null) => {
                 readerAgentBridgeRef.current = bridge;
-              }}
-              onChapterChange={onChapterChange}
-              onAnnotationsChange={onAnnotationsChange}
-              onWriteFootnoteToNote={onWriteFootnoteToNote}
-              onSendSelectionToCodeLab={onSendSelectionToCodeLab}
-              onClose={onCloseEpub}
-            />
-          ) : pdfBookReader && librarySnapshot?.rootPath ? (
-            <BookPdfReader
-              key={`${librarySnapshot.rootPath}:${pdfBookReader.relativePath}:${pdfBookReader.requestId ?? ''}`}
-              initialBookPage={pdfBookReader.examPage}
-              bookVisible={visible}
-              book={pdfBookReader}
-              rootPath={librarySnapshot.rootPath}
-              onSendSelectionToCodeLab={onSendSelectionToCodeLab}
-              onClose={onClosePdf}
-            />
-          ) : (
-            <EbookWorkspace
-              active={visible}
-              snapshot={librarySnapshot}
-              busy={libraryBusy}
-              onImport={onImportBook}
-              bookImportResetPending={bookImportResetPending}
-              onBookImportShown={onBookImportShown}
-              onRefresh={onRefreshLibrary}
-              onChooseRoot={onChooseRoot}
-              onOpenBook={onOpenEpub}
-              onOpenPdfBook={onOpenPdfBook}
-              onCreateTask={(book) => onCreateBookTask(book)}
-              onDeleteBook={onDeleteEpubBook}
-              onDeletePdfBook={onDeletePdfBook}
-              onOpenExams={(bookKey) => {
+              },
+              onChapterChange,
+              onAnnotationsChange,
+              onWriteFootnoteToNote,
+              onSendSelectionToCodeLab,
+              onClose: onCloseEpub,
+            }}
+          />
+        ) : pdfBookReader && librarySnapshot?.rootPath ? (
+          <WorkspaceModuleHost
+            key={`pdf:${librarySnapshot.rootPath}:${pdfBookReader.relativePath}:${pdfBookReader.requestId ?? ''}`}
+            workspace="pdf"
+            componentProps={{
+              initialBookPage: pdfBookReader.examPage,
+              bookVisible: visible,
+              book: pdfBookReader,
+              rootPath: librarySnapshot.rootPath,
+              onSendSelectionToCodeLab,
+              onClose: onClosePdf,
+            }}
+          />
+        ) : (
+          <WorkspaceModuleHost
+            key="reader"
+            workspace="reader"
+            componentProps={{
+              active: visible,
+              snapshot: librarySnapshot,
+              busy: libraryBusy,
+              onImport: onImportBook,
+              bookImportResetPending,
+              onBookImportShown,
+              onRefresh: onRefreshLibrary,
+              onChooseRoot,
+              onOpenBook: onOpenEpub,
+              onOpenPdfBook,
+              onCreateTask: (book: EpubBookDocument) => onCreateBookTask(book),
+              onDeleteBook: onDeleteEpubBook,
+              onDeletePdfBook,
+              onOpenExams: (bookKey: string) => {
                 setExamBookFilter(bookKey);
                 setActiveWorkspace('exams');
-              }}
-            />
-          )}
-        </Suspense>
-      )}
+              },
+            }}
+          />
+        ))}
     </section>
   );
 }
 
 export function BookReaderSplitDocks({
+  onFocusNote,
   epubReader,
   librarySnapshot,
   catalogDocuments,
@@ -336,6 +339,8 @@ export function BookReaderSplitDocks({
       {readerKnowledgeActive && (
         <section
           className="reader-knowledge-dock"
+          onPointerDownCapture={onFocusNote}
+          onFocusCapture={onFocusNote}
           aria-label="电子书知识库笔记"
         >
           {epubReader && (

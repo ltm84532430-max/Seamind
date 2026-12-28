@@ -57,6 +57,7 @@ interface FeedArticleListProps {
   onMarkAllRead(): void;
   onToggleStar(articleId: string, starred: boolean): void;
   onPlayAudio(article: FeedArticle): void;
+  onBackToHome?: () => void;
 }
 
 const fullDateFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -239,6 +240,7 @@ export function FeedArticleList({
   onMarkAllRead,
   onToggleStar,
   onPlayAudio,
+  onBackToHome,
 }: FeedArticleListProps) {
   const [collapsed, setCollapsed] = useState(false);
   const listId = useId();
@@ -363,6 +365,29 @@ export function FeedArticleList({
   return (
     <section className="feed-article-pane" aria-label={`${itemUnit}列表`}>
       <div className="feed-article-header">
+        {!isPodcast && onBackToHome && (
+          <button
+            type="button"
+            className="feed-article-home-btn"
+            onClick={onBackToHome}
+            aria-label="返回订阅图文首页"
+            title="返回订阅图文首页"
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M10.25 3.5L5.75 8L10.25 12.5" />
+            </svg>
+          </button>
+        )}
         <div
           className="feed-article-filters"
           role="group"

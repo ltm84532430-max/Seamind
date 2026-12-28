@@ -22,11 +22,8 @@ import {
   runAgentSession,
 } from '../agent/runtime';
 import { isAgentSessionCancelledError } from '../agent/session';
-import type { AgentCapabilities } from '../agent/tool-api';
-import {
-  buildWorkspaceContextPrompt,
-  createFallbackTerminalCapabilities,
-} from '../agent/tools/terminal-bridge';
+import { createPageAgentCapabilities } from '../agent/page-capabilities';
+import { buildWorkspaceContextPrompt } from '../agent/tools/terminal-bridge';
 import type { AgentCallEvent, AgentChatMessage } from '../agent/types';
 import { parseTerminalAgentInput } from '../terminal/terminal-agent-protocol';
 import type {
@@ -37,7 +34,6 @@ import type { WorkspaceProposalHint } from '../terminal/agent/agent-workbench-ty
 import {
   dispatchCrossSendToAgent,
   dispatchOpenSplitPair,
-  readCrossWorkspacePaneText,
 } from '../terminal/workspace-cross-bus';
 import { CatAgentBubble } from './CatAgentBubble';
 import {
@@ -560,31 +556,7 @@ export default function CatAgentPetOverlay({
               mentions: parsed.mentions,
             });
 
-        const effectiveCaps: AgentCapabilities = {
-          ...(bridge?.capabilities ??
-            createFallbackTerminalCapabilities(bridge?.activeMindmapTitle)),
-          readTerminalPane: async (input?: {
-            paneIndex?: number;
-            maxLines?: number;
-          }) => {
-            const paneIndex = input?.paneIndex ?? 1;
-            const maxLines = input?.maxLines ?? 80;
-            const snap = readCrossWorkspacePaneText(paneIndex, maxLines);
-            if (!snap) {
-              throw new Error(`未找到可读取的第 ${paneIndex} 终端窗格。`);
-            }
-            return { ...snap };
-          },
-          proposeTerminalCommand: async (input: {
-            command: string;
-            paneIndex: number;
-            reason?: string;
-          }) => ({
-            queued: true,
-            command: input.command,
-            paneIndex: input.paneIndex ?? 1,
-          }),
-        };
+        const effectiveCaps = createPageAgentCapabilities(bridge, customTools);
 
         const workspacePrompt = localProvider
           ? ''
@@ -615,6 +587,7 @@ export default function CatAgentPetOverlay({
 
         const sessionRes = await runAgentSession({
           profile: agentProfiles['terminal-agent'],
+          focusContext: bridge?.workspaceContext,
           prompt: rawText,
           history: localProvider
             ? developmentHistory.current

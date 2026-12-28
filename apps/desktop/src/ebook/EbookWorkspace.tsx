@@ -1,3 +1,4 @@
+import { useAgentPage } from '../agent/active-page';
 import { substringIndex } from '../performance/search/substring-index';
 import { useDebouncedValue } from '../workbench/use-debounced-value';
 import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react';
@@ -100,6 +101,21 @@ export default function EbookWorkspace({
   const pdfBooks = snapshot?.pdfBooks ?? [];
   const [query, setQuery] = useState('');
   const [page, setPage] = useState<EbookPage>('shelf');
+  useAgentPage(
+    'reader',
+    active
+      ? {
+          subView: page === 'notebook' ? 'research' : page,
+          label: {
+            shelf: '我的书架',
+            notebook: '研究笔记本',
+            plan: '阅读计划',
+            online: '在线找书',
+            heatmap: '阅读热力',
+          }[page],
+        }
+      : null,
+  );
   const [notebookOpened, setNotebookOpened] = useState(false);
   function selectPage(next: EbookPage) {
     if (next === 'notebook') setNotebookOpened(true);

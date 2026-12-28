@@ -26,6 +26,8 @@ import { TerminalCommandConfirmModal } from './app/modals/TerminalCommandConfirm
 import { PrimaryNavRail } from './app/PrimaryNavRail';
 import { SlimUtilityBar } from './app/SlimUtilityBar';
 import { useAppController } from './app/useAppController';
+import { WorkspaceTransitionTopBar } from './app/WorkspaceLoadingStage';
+import { startIdleWorkspaceWarmup } from './app/workspace-preloader';
 import { WorkspaceStagesSection } from './app/WorkspaceStagesSection';
 import {
   BookReaderSplitDocks,
@@ -92,6 +94,11 @@ function AppShell({
   const clearWorkspaceDetached = useWorkspaceStore(
     (s) => s.clearWorkspaceDetached,
   );
+
+  useEffect(() => {
+    if (standaloneWorkspace) return undefined;
+    return startIdleWorkspaceWarmup();
+  }, [standaloneWorkspace]);
 
   useEffect(() => {
     if (!standaloneWorkspace) return;
@@ -182,6 +189,7 @@ function AppShell({
         data-sync-preview-media={shell.syncPreviewMedia ? 'true' : undefined}
         style={mergedShellStyle}
       >
+        <WorkspaceTransitionTopBar />
         {standaloneWorkspace ? (
           <header className="standalone-ws-bar">
             <div className="standalone-ws-bar-left">

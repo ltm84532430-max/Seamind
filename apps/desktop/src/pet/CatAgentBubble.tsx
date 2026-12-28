@@ -17,6 +17,7 @@ import type {
 import {
   dispatchCrossPushToLab,
   dispatchCrossSendToShell,
+  shellProposalMatches,
 } from '../terminal/workspace-cross-bus';
 import {
   CAT_MOOD_OPTIONS,
@@ -89,6 +90,21 @@ export function CatAgentBubble({
   onRescanScene,
   onClose,
 }: CatAgentBubbleProps) {
+  const [staleTerminalTurn, setStaleTerminalTurn] = useState<string | null>(
+    null,
+  );
+  function confirmTerminal(turn: CatAgentTurn, execute: boolean) {
+    const proposal = turn.terminalProposal;
+    if (!proposal || proposal.resolved) return;
+    if (
+      !shellProposalMatches(proposal) ||
+      !dispatchCrossSendToShell(proposal.command, execute, proposal.paneIndex)
+    ) {
+      setStaleTerminalTurn(turn.id);
+      return;
+    }
+    onResolveTerminalProposal(turn.id, execute ? 'approved' : 'filled');
+  }
   const [inputText, setInputText] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [expandedStepsByTurn, setExpandedStepsByTurn] = useState<
@@ -668,32 +684,23 @@ export function CatAgentBubble({
                       <pre className="cat-turn-approval-pre">
                         <code>{termProp.command}</code>
                       </pre>
+                      {staleTerminalTurn === turn.id && (
+                        <p role="alert">
+                          终端标签已切换或关闭。请恢复原窗格后重试，或重新发起提案。
+                        </p>
+                      )}
                       <div className="cat-turn-approval-actions">
                         <button
                           type="button"
                           className="cat-popover-action-btn is-accent"
-                          onClick={() => {
-                            dispatchCrossSendToShell(
-                              termProp.command,
-                              true,
-                              termProp.paneIndex,
-                            );
-                            onResolveTerminalProposal(turn.id, 'approved');
-                          }}
+                          onClick={() => confirmTerminal(turn, true)}
                         >
                           确认执行
                         </button>
                         <button
                           type="button"
                           className="cat-popover-action-btn"
-                          onClick={() => {
-                            dispatchCrossSendToShell(
-                              termProp.command,
-                              false,
-                              termProp.paneIndex,
-                            );
-                            onResolveTerminalProposal(turn.id, 'filled');
-                          }}
+                          onClick={() => confirmTerminal(turn, false)}
                         >
                           仅填入
                         </button>

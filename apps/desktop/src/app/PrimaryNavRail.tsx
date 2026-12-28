@@ -25,6 +25,11 @@ import {
   WORKSPACE_SPLIT_OPTIONS,
   type WorkspaceNavEntry,
 } from './workspace-registry';
+import {
+  cancelWorkspaceHoverPreload,
+  preloadWorkspaceImmediately,
+  scheduleWorkspaceHoverPreload,
+} from './workspace-preloader';
 
 export interface PrimaryNavRailProps {
   pendingHabitCount: number;
@@ -167,10 +172,14 @@ export function PrimaryNavRail({
     if (entry.id === 'exams') setExamBookFilter('');
     if (entry.id === 'knowledge')
       setKnowledgeGraphOpen(Boolean(entry.knowledgePage));
-    if (entry.id === 'feed')
-      setFeedSection(
-        entry.feedSection === 'podcasts' ? 'podcasts' : 'articles',
-      );
+    if (entry.id === 'feed') {
+      const targetSection =
+        entry.feedSection === 'podcasts' ? 'podcasts' : 'articles';
+      setFeedSection(targetSection);
+      if (targetSection === 'articles') {
+        window.dispatchEvent(new CustomEvent('seamind-feed-return-home'));
+      }
+    }
     selectWorkspace(resolveEntryTarget(entry), split);
   };
 
@@ -541,9 +550,18 @@ export function PrimaryNavRail({
                     aria-label={entry.label}
                     data-tooltip={entry.label}
                     title={tooltipText}
-                    onPointerDown={(event) =>
-                      handleNavPointerDown(event, entry)
-                    }
+                    onMouseEnter={() => {
+                      if (!isDetached) scheduleWorkspaceHoverPreload(entry.id);
+                    }}
+                    onMouseLeave={() => cancelWorkspaceHoverPreload(entry.id)}
+                    onFocus={() => {
+                      if (!isDetached) scheduleWorkspaceHoverPreload(entry.id);
+                    }}
+                    onBlur={() => cancelWorkspaceHoverPreload(entry.id)}
+                    onPointerDown={(event) => {
+                      if (!isDetached) preloadWorkspaceImmediately(entry.id);
+                      handleNavPointerDown(event, entry);
+                    }}
                     onClick={(event) => {
                       if (suppressClickKeyRef.current === detachKey) {
                         suppressClickKeyRef.current = null;

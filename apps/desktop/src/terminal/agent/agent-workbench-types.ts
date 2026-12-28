@@ -56,6 +56,7 @@ export interface ExecutionBlock {
 }
 
 export interface TerminalCommandProposalState {
+  paneId?: string | null;
   command: string;
   paneIndex: number;
   reason: string;

@@ -1,3 +1,4 @@
+import { useAgentPage } from '../agent/active-page';
 import {
   useCallback,
   useEffect,
@@ -1260,8 +1261,32 @@ export function TerminalWorkspace({
     [tabs, activeTabId],
   );
 
+  useAgentPage(
+    'terminal',
+    active && workspaceFocus === 'shell' && activeTab
+      ? {
+          label: '系统终端',
+          title: activeTab.title,
+          id: activeTab.id,
+          paneIndex: safeFocusedPane + 1,
+        }
+      : null,
+  );
+  useAgentPage(
+    'lab',
+    active && workspaceFocus === 'lab' && activeTab
+      ? {
+          label: activeTab.labMode === 'er' ? '数据库 ER 图谱' : '代码实验本',
+          subView: activeTab.labMode === 'er' ? 'er' : 'notebook',
+          title: activeTab.title,
+          id: activeTab.labFileId ?? activeTab.id,
+          paneIndex: safeFocusedPane + 1,
+        }
+      : null,
+  );
+
   useEffect(() => {
-    if (standalone) return;
+    if (standalone || !active) return;
     if (workspaceFocus && workspaceFocus !== 'lab') return;
     if (!activeTab || activeTab.kind !== 'lab') return;
     setActiveLabTabSnapshot({
@@ -1272,7 +1297,9 @@ export function TerminalWorkspace({
       erConnectionId:
         activeTab.labMode === 'er' ? (activeTab.erConnectionId ?? null) : null,
     });
+    return () => setActiveLabTabSnapshot(null);
   }, [
+    active,
     standalone,
     workspaceFocus,
     activeTab?.id,
@@ -1682,14 +1709,19 @@ export function TerminalWorkspace({
         if (dispatchCrossSendToShell(command, execute, paneNumber)) return;
       }
       const currentTabs = tabsRef.current;
-      const paneTabId = paneNumber
-        ? activePaneIdsRef.current[paneNumber - 1]
-        : undefined;
+      const paneTabId =
+        activePaneIdsRef.current[
+          paneNumber == null ? safeFocusedPane : paneNumber - 1
+        ];
       const explicitTab = paneTabId
         ? currentTabs.find(
             (t) => t.id === paneTabId && (!t.kind || t.kind === 'shell'),
           )
         : undefined;
+      if (paneNumber != null && !explicitTab) {
+        showTempNotice('指定的终端窗格不可用');
+        return;
+      }
       const visibleShell = activePaneIdsRef.current
         .map((id) => currentTabs.find((t) => t.id === id))
         .find((t): t is TerminalTab =>
@@ -1736,7 +1768,7 @@ export function TerminalWorkspace({
         if (dispatchCrossPushToLab(lang, code, autoRun, origin)) return;
       }
       const existing =
-        activePaneIdsRef.current
+        [activePaneIdsRef.current[safeFocusedPane], ...activePaneIdsRef.current]
           .map((id) => tabsRef.current.find((t) => t.id === id))
           .find((t): t is TerminalTab => t?.kind === 'lab') ??
         tabsRef.current.find((t) => t.kind === 'lab');
@@ -1834,7 +1866,7 @@ export function TerminalWorkspace({
         if (dispatchCrossSendToAgent(prompt)) return;
       }
       const existing =
-        activePaneIdsRef.current
+        [activePaneIdsRef.current[safeFocusedPane], ...activePaneIdsRef.current]
           .map((id) => tabsRef.current.find((t) => t.id === id))
           .find((t): t is TerminalTab => t?.kind === 'agent') ??
         tabsRef.current.find((t) => t.kind === 'agent');
@@ -1862,12 +1894,12 @@ export function TerminalWorkspace({
     [createSpecialTab, ensurePaneForTab, safeFocusedPane],
   );
 
+  const crossTarget = bridge?.workspaceContext?.targetWorkspace;
   const paneAccessor = useMemo(
     () => ({
       readPaneText: (paneNumber: number, maxLines = 80) => {
         if (workspaceFocus === 'agent') {
-          const cross = readCrossWorkspacePaneText(paneNumber, maxLines);
-          if (cross) return cross;
+          return readCrossWorkspacePaneText(paneNumber, maxLines, crossTarget);
         }
         const tabId = activePaneIdsRef.current[paneNumber - 1];
         if (!tabId) return null;
@@ -1888,8 +1920,7 @@ export function TerminalWorkspace({
       },
       readLastError: () => {
         if (workspaceFocus === 'agent') {
-          const crossErr = readCrossWorkspaceLastError();
-          if (crossErr) return crossErr;
+          return readCrossWorkspaceLastError(crossTarget);
         }
         for (const id of activePaneIdsRef.current) {
           const labErr = labRefs.current.get(id)?.getLastErrorText();
@@ -1916,7 +1947,7 @@ export function TerminalWorkspace({
       sendToShellPane,
       pushToCodeLab,
     }),
-    [pushToCodeLab, sendToShellPane, workspaceFocus],
+    [pushToCodeLab, sendToShellPane, workspaceFocus, crossTarget],
   );
 
   // Register cross-workspace runtime providers so Lab, Agent, and Shell collaborate seamlessly
@@ -1926,11 +1957,16 @@ export function TerminalWorkspace({
     if (!workspaceFocus || workspaceFocus === 'shell') {
       disposers.push(
         registerShellRuntimeProvider({
+          getPaneId: (paneNumber) => {
+            const id = activePaneIdsRef.current[paneNumber - 1];
+            return (
+              tabsRef.current.find(
+                (tab) => tab.id === id && (!tab.kind || tab.kind === 'shell'),
+              )?.id ?? null
+            );
+          },
           readPaneText: (paneNumber, maxLines = 80) => {
-            const tabId = activePaneIdsRef.current[paneNumber - 1];
-            const candidateId =
-              tabId ??
-              tabsRef.current.find((t) => !t.kind || t.kind === 'shell')?.id;
+            const candidateId = activePaneIdsRef.current[paneNumber - 1];
             if (!candidateId) return null;
             const tabItem = tabsRef.current.find((t) => t.id === candidateId);
             const text = terminalRefs.current
@@ -1947,19 +1983,16 @@ export function TerminalWorkspace({
             };
           },
           readLastError: () => {
-            for (const id of activePaneIdsRef.current) {
-              const text = terminalRefs.current.get(id)?.getScreenText(60);
-              if (text) {
-                const lines = text.split('\n');
-                const errStart = lines.findIndex((l) =>
-                  /error|traceback|exception|fatal|failed|无法/i.test(l),
-                );
-                if (errStart >= 0) {
-                  return lines.slice(Math.max(0, errStart - 2)).join('\n');
-                }
-              }
-            }
-            return '';
+            const id = activePaneIdsRef.current[safeFocusedPane];
+            const text = id && terminalRefs.current.get(id)?.getScreenText(60);
+            if (!text) return '';
+            const lines = text.split('\n');
+            const errStart = lines.findIndex((line) =>
+              /error|traceback|exception|fatal|failed|无法/i.test(line),
+            );
+            return errStart < 0
+              ? ''
+              : lines.slice(Math.max(0, errStart - 2)).join('\n');
           },
           sendToShell: (command, execute = true, paneNumber) => {
             sendToShellPane(command, execute, paneNumber);
@@ -1971,9 +2004,7 @@ export function TerminalWorkspace({
       disposers.push(
         registerLabRuntimeProvider({
           readPaneText: (paneNumber, maxLines = 80) => {
-            const tabId = activePaneIdsRef.current[paneNumber - 1];
-            const candidateId =
-              tabId ?? tabsRef.current.find((t) => t.kind === 'lab')?.id;
+            const candidateId = activePaneIdsRef.current[paneNumber - 1];
             if (!candidateId) return null;
             const tabItem = tabsRef.current.find((t) => t.id === candidateId);
             const text = labRefs.current
@@ -1987,11 +2018,10 @@ export function TerminalWorkspace({
             };
           },
           readLastError: () => {
-            for (const id of activePaneIdsRef.current) {
-              const err = labRefs.current.get(id)?.getLastErrorText();
-              if (err) return err;
-            }
-            return '';
+            const id = activePaneIdsRef.current[safeFocusedPane];
+            return id
+              ? (labRefs.current.get(id)?.getLastErrorText() ?? '')
+              : '';
           },
           pushToCodeLab: (language, code, autoRun = true, origin) => {
             pushToCodeLab(language, code, autoRun, origin);
@@ -2007,7 +2037,7 @@ export function TerminalWorkspace({
           },
           openModelModal: () => {
             const targetId =
-              activePaneIdsRef.current[0] ??
+              activePaneIdsRef.current[safeFocusedPane] ??
               tabsRef.current.find((t) => t.kind === 'agent')?.id;
             if (targetId) agentRefs.current.get(targetId)?.openModelModal();
           },
@@ -2023,6 +2053,7 @@ export function TerminalWorkspace({
     sendToShellPane,
     standalone,
     workspaceFocus,
+    safeFocusedPane,
   ]);
 
   const mergedBridge = useMemo<TerminalWorkspaceBridge>(() => {
@@ -2554,25 +2585,31 @@ export function TerminalWorkspace({
       const targetId = selector?.fileId?.trim() || '';
       const targetTitle = selector?.title?.trim().toLowerCase() || '';
 
-      const matchesSelector = (
-        tab: TerminalTab,
-        handle: TerminalCodeLabViewHandle,
-      ): boolean => {
-        if (targetId && handle.getActiveFileId() === targetId) return true;
-        if (targetTitle) {
-          const title = (handle.getNotebookTitle() || tab.title).toLowerCase();
-          if (title.includes(targetTitle)) return true;
-        }
-        return false;
-      };
-
-      // 1. Explicit fileId / title match across all mounted lab tabs
+      // An explicit selector is binding. Never edit the focused notebook
+      // when an ID was not found or a partial title is ambiguous.
       if (targetId || targetTitle) {
-        for (const tab of tabs) {
-          if (tab.kind !== 'lab' || tab.labMode === 'er') continue;
+        const candidates = tabs.flatMap((tab) => {
+          if (tab.kind !== 'lab' || tab.labMode === 'er') return [];
           const handle = labRefs.current.get(tab.id);
-          if (handle && matchesSelector(tab, handle)) return handle;
-        }
+          return handle
+            ? [
+                {
+                  handle,
+                  title: (handle.getNotebookTitle() || tab.title).toLowerCase(),
+                },
+              ]
+            : [];
+        });
+        if (targetId)
+          return (
+            candidates.find((c) => c.handle.getActiveFileId() === targetId)
+              ?.handle ?? null
+          );
+        const exact = candidates.filter((c) => c.title === targetTitle);
+        const matches = exact.length
+          ? exact
+          : candidates.filter((c) => c.title.includes(targetTitle));
+        return matches.length === 1 ? matches[0].handle : null;
       }
 
       // 2. If the currently focused pane is a lab tab, use it
@@ -2622,6 +2659,10 @@ export function TerminalWorkspace({
     ): Promise<TerminalCodeLabViewHandle | null> => {
       const existing = resolveLiveLabHandle(selector);
       if (existing) return existing;
+      if (selector?.fileId?.trim() || selector?.title?.trim())
+        throw new Error(
+          '没有唯一匹配的已打开实验本，请检查文件 ID 或完整标题。',
+        );
 
       // No mounted lab handle yet: open an existing lab tab or create one in a split pane
       // without stealing focus from an active Agent pane when possible.
@@ -3026,6 +3067,10 @@ export function TerminalWorkspace({
         profilingLabRef.current?.stopNotebookProfile() ?? false,
       readNotebook: async (selector) => {
         const handle = resolveLiveLabHandle(selector);
+        if (!handle && (selector?.fileId || selector?.title))
+          throw new Error(
+            '未找到唯一匹配的实验本，请确认文件名或指定文件 ID。',
+          );
         return handle ? handle.getLiveNotebookSnapshot() : null;
       },
       pushCell: async (request) => {

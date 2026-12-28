@@ -48,6 +48,8 @@ mod feed_translation;
 
 #[path = "library/library.rs"]
 mod library;
+#[path = "library/doc_visuals.rs"]
+mod doc_visuals;
 #[path = "library/document_pdf.rs"]
 mod document_pdf;
 #[path = "library/media_resolver.rs"]
@@ -115,6 +117,8 @@ mod whiteboard_store;
 
 #[path = "system/c_runner.rs"]
 mod c_runner;
+#[path = "system/codelab_vault.rs"]
+mod codelab_vault;
 #[path = "system/data_lab.rs"]
 mod data_lab;
 #[path = "system/data_lab_bridge.rs"]
@@ -229,6 +233,11 @@ pub fn run() {
             library::import_pdf_book,
             library::save_document,
             document_pdf::print_markdown_pdf,
+            doc_visuals::doc_visual_load,
+            doc_visuals::doc_visual_save,
+            doc_visuals::doc_visual_delete,
+            doc_visuals::doc_visual_rename,
+            doc_visuals::doc_visual_prepare_runtime_file,
             library::save_plantuml_document,
             library::list_document_versions,
             library::load_document_version,
@@ -383,6 +392,9 @@ pub fn run() {
             c_runner::c_check_environment,
             c_runner::c_run_code,
             c_runner::c_stage_source_file,
+            codelab_vault::codelab_vault_load,
+            codelab_vault::codelab_vault_save,
+            codelab_vault::codelab_vault_status,
             python_lab::python_kernel_detect_envs,
             python_lab::python_kernel_start,
             python_lab::python_kernel_eval,
@@ -1718,6 +1730,7 @@ async fn agent_completion(
         "publish_list_projects",
         "publish_get_project",
         "publish_propose_manifest_update",
+        "ide_read_current_file",
         "ide_get_workspace_state",
         "ide_get_test_records",
         "tasks_list",

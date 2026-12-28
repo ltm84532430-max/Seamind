@@ -1,3 +1,4 @@
+import { useAgentPage } from '../agent/active-page';
 import {
   useCallback,
   useEffect,
@@ -190,6 +191,17 @@ export default function BrowserWorkspace({
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === resolvedActiveTabId) ?? tabs[0],
     [tabs, resolvedActiveTabId],
+  );
+
+  useAgentPage(
+    'browser',
+    active
+      ? {
+          label: activeTab?.incognito ? '无痕浏览' : '浏览器',
+          title: activeTab?.incognito ? undefined : activeTab?.title,
+          id: activeTab?.id,
+        }
+      : null,
   );
 
   const [omniboxValue, setOmniboxValue] = useState('');

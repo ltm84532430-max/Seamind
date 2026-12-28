@@ -1,3 +1,4 @@
+import { focusedWorkspaceState } from './workspace-focus';
 import { getLogicChainVaultSnapshot } from '../knowledge/logic-chain-store';
 import {
   countPendingPublishItems,
@@ -20,6 +21,23 @@ export interface McpResourceContent {
   text: string;
 }
 
+// MCP resources must observe the same scope as their read tools.
+const resourceTools = new Map([
+  ['seamind://workspace/state', 'seamind_get_workspace_state'],
+  ['seamind://knowledge/current', 'knowledge_get_current_document'],
+  ['seamind://mindmap/current', 'mindmap_get_current'],
+  ['seamind://logic-chains/index', 'logic_chain_list'],
+  ['seamind://publish/projects', 'publish_list_projects'],
+  ['seamind://tasks/overview', 'tasks_list'],
+  ['seamind://ide/state', 'ide_get_workspace_state'],
+]);
+
+export function resourceReadTool(uri: string) {
+  const name = resourceTools.get(uri.trim());
+  if (!name) throw new Error('未识别的 MCP 资源。');
+  return name;
+}
+
 /**
  * Resolves live `seamind://...` MCP resource URIs requested by external CLI clients
  * (Antigravity CLI `agy`, Claude Code, Codex, Gemini CLI) via `resources/read`.
@@ -32,6 +50,17 @@ export async function readSeamindMcpResource(
 
   if (cleanUri === 'seamind://workspace/state') {
     const state = capabilities.getWorkspaceState?.() ?? {};
+    const focused = focusedWorkspaceState(state);
+    if (focused)
+      return {
+        contents: [
+          {
+            uri: cleanUri,
+            mimeType: 'application/json',
+            text: JSON.stringify(focused),
+          },
+        ],
+      };
     const snapshot = capabilities.getLibrarySnapshot?.() ?? null;
     const currentDoc = capabilities.readCurrentKnowledgeDocument?.() ?? null;
     const payload = {
@@ -61,6 +90,9 @@ export async function readSeamindMcpResource(
   }
 
   if (cleanUri === 'seamind://knowledge/current') {
+    const visible = capabilities.getWorkspaceState?.()?.visibleWorkspaces;
+    if (Array.isArray(visible) && !visible.includes('knowledge'))
+      throw new Error('请求的页面当前不可见。');
     const currentDoc = capabilities.readCurrentKnowledgeDocument?.() ?? null;
     if (!currentDoc) {
       throw new Error('当前知识库尚未打开任何 Markdown 文档。');
@@ -83,6 +115,9 @@ export async function readSeamindMcpResource(
   }
 
   if (cleanUri === 'seamind://mindmap/current') {
+    const visible = capabilities.getWorkspaceState?.()?.visibleWorkspaces;
+    if (Array.isArray(visible) && !visible.includes('mindmap'))
+      throw new Error('请求的页面当前不可见。');
     const mm = capabilities.getCurrentMindmap();
     const header = `<!-- title: ${mm.title} | revision: ${mm.revision} | nodes: ${mm.nodeCount} -->\n\n`;
     return {

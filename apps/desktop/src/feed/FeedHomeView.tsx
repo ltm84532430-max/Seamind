@@ -236,6 +236,7 @@ export function FeedHomeView({
   onOpenChannel,
   onRefresh,
   onCancelRefresh,
+  onOpenShortcuts,
   refreshing,
   refreshProgress,
 }: {
@@ -249,6 +250,7 @@ export function FeedHomeView({
   onOpenChannel(id: string): void;
   onRefresh(): void;
   onCancelRefresh?: () => void;
+  onOpenShortcuts?: () => void;
   refreshing: boolean;
   refreshProgress?: FeedRefreshProgress | null;
 }) {
@@ -416,7 +418,7 @@ export function FeedHomeView({
             {shownCount > 0 && shownCount < totalCount && (
               <span
                 className="feed-home-label"
-                title="简报按分类精选，全部文章可在「列表阅读」中查看。"
+                title="按分类精选展示，点击左侧「全部文章」或任意分类可展开阅读。"
               >
                 已展示 {shownCount} / {totalCount} 篇
               </span>
@@ -519,6 +521,17 @@ export function FeedHomeView({
             >
               简报偏好{rules.requireCover ? ' · 仅有图' : ''}
             </button>
+            {onOpenShortcuts && (
+              <button
+                type="button"
+                className="feed-home-tool-btn feed-home-help-btn"
+                onClick={onOpenShortcuts}
+                title="查看 RSS 快捷键 (?)"
+                aria-label="快捷键"
+              >
+                ?
+              </button>
+            )}
           </div>
         </div>
 

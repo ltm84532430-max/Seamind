@@ -1,3 +1,4 @@
+import { focusedWorkspaceState } from '../workspace-focus';
 import {
   getLogicChainVaultSnapshot,
   normalizeLogicDocPath,
@@ -66,6 +67,7 @@ export const WORKSPACE_TOOL_NAMES = [
   'publish_list_projects',
   'publish_get_project',
   'publish_propose_manifest_update',
+  'ide_read_current_file',
   'ide_get_workspace_state',
   'ide_get_test_records',
   'tasks_list',
@@ -78,7 +80,7 @@ export const workspaceToolCatalog: AgentToolDescriptor[] = [
     version: 1,
     name: 'seamind_get_workspace_state',
     description:
-      '只读感知 Seamind 当前桌面工作区现场：返回主/副分屏所在页面、当前打开的知识库文档、思维导图、本地知识库根目录与文档数、文档逻辑导图激活链、开源发布项目与 IDE 最近工程路径。不确定用户在看哪篇内容时请最先调用此工具。',
+      '只读获取可见分屏、实际焦点 targetWorkspace、子页面和选中对象摘要。用户说“当前、这里、这个”时优先核对，activeWorkspace 仅代表主栏。',
     permission: 'read',
     inputSchema: schema({}),
   },
@@ -454,6 +456,17 @@ export const workspaceToolCatalog: AgentToolDescriptor[] = [
   },
   {
     version: 1,
+    name: 'ide_read_current_file',
+    description:
+      '只读获取当前聚焦编辑区的文本，包含未保存修改。按字符偏移分段读取，不能传入路径或读取其他标签。',
+    permission: 'read',
+    inputSchema: schema({
+      offset: { type: 'integer', minimum: 0 },
+      limit: { type: 'integer', minimum: 1, maximum: 12000 },
+    }),
+  },
+  {
+    version: 1,
     name: 'ide_get_workspace_state',
     description:
       '只读获取 Seamind 编辑器（IDE）的当前状态：最近打开的工程根目录列表、编辑器模式（project/notebook）、是否开启双页连续代码阅读以及最近测试概况。',
@@ -608,6 +621,17 @@ async function seamind_get_workspace_state(
 ): Promise<AgentToolResult> {
   assertOnlyKeys(input, []);
   const liveState = capabilities.getWorkspaceState?.() ?? {};
+  const focused = focusedWorkspaceState(liveState);
+  if (focused) {
+    return {
+      version: 1,
+      permission: 'read',
+      name: 'seamind_get_workspace_state',
+      label: '读取当前页面',
+      summary: '已读取可见分屏与当前焦点',
+      result: focused,
+    };
+  }
   const snapshot = capabilities.getLibrarySnapshot?.() ?? null;
   const currentDoc = capabilities.readCurrentKnowledgeDocument?.() ?? null;
   let currentMindmapSummary: Record<string, unknown> | null = null;
@@ -1403,9 +1427,54 @@ async function publish_propose_manifest_update(
   };
 }
 
+async function ide_read_current_file(
+  input: Record<string, unknown>,
+  capabilities: AgentCapabilities,
+): Promise<AgentToolResult> {
+  assertOnlyKeys(input, ['offset', 'limit']);
+  const offset =
+    input.offset === undefined ? 0 : requireInteger(input, 'offset');
+  const limit =
+    input.limit === undefined ? 6000 : requireInteger(input, 'limit');
+  if (!limit || limit > 12000)
+    throw new Error('每次可读取 1 到 12000 个字符。');
+  const state = capabilities.getWorkspaceState?.();
+  const page = state?.activePage as { id?: string } | undefined;
+  if (
+    state?.targetWorkspace !== 'editor' ||
+    state.targetSubView !== 'code' ||
+    !page?.id
+  )
+    throw new Error('请先聚焦编辑器中的文本文件。');
+  const file = capabilities.readCurrentEditorFile?.();
+  if (!file || file.id !== page.id)
+    throw new Error('当前编辑文件已切换或不可读取。');
+  const content = file.content.slice(offset, offset + limit);
+  const end = offset + content.length;
+  return {
+    version: 1,
+    permission: 'read',
+    name: 'ide_read_current_file',
+    label: '读取当前编辑文件',
+    summary: file.relativePath + ' · ' + content.length + ' 字符',
+    result: {
+      relativePath: file.relativePath,
+      language: file.language,
+      dirty: file.dirty,
+      cursorLine: file.cursorLine,
+      content,
+      offset,
+      totalChars: file.content.length,
+      nextOffset: end < file.content.length ? end : null,
+    },
+  };
+}
+
 async function ide_get_workspace_state(
   input: Record<string, unknown>,
+  capabilities: AgentCapabilities,
 ): Promise<AgentToolResult> {
+  const state = capabilities.getWorkspaceState?.();
   assertOnlyKeys(input, []);
   const recentProjects = loadRecentIdeProjects();
   const records = loadIdeTestRecords();
@@ -1423,6 +1492,7 @@ async function ide_get_workspace_state(
       ? `最近工程：${recentProjects[0]}（共 ${records.length} 条测试记录）`
       : '当前尚未打开 IDE 工程目录。',
     result: {
+      activePage: state?.targetWorkspace === 'editor' ? state.activePage : null,
       activeOrRecentProjectRoot: recentProjects[0] ?? null,
       recentProjects,
       editorMode: readStoredIdeEditorMode(),
@@ -1717,6 +1787,7 @@ export const workspaceToolHandlers: Record<string, ToolHandler> = {
   publish_list_projects,
   publish_get_project,
   publish_propose_manifest_update,
+  ide_read_current_file,
   ide_get_workspace_state,
   ide_get_test_records,
   tasks_list,

@@ -9,6 +9,7 @@ export interface PaneTextSnapshot {
 }
 
 export interface ShellRuntimeProvider {
+  getPaneId?: (paneNumber: number) => string | null;
   readPaneText: (
     paneNumber: number,
     maxLines?: number,
@@ -139,6 +140,22 @@ export function dispatchCrossSendToAgent(prompt: string): boolean {
   return Boolean(splitCoordinator);
 }
 
+export function shellPaneId(paneNumber: number) {
+  return shellProvider?.getPaneId?.(paneNumber) ?? null;
+}
+
+// Pane numbers are reusable. A confirmed command must still refer to the
+// terminal tab for which it was proposed, even after a split is rearranged.
+export function shellProposalMatches(proposal: {
+  paneIndex: number;
+  paneId?: string | null;
+}) {
+  return (
+    proposal.paneId !== undefined &&
+    proposal.paneId === shellPaneId(proposal.paneIndex)
+  );
+}
+
 export function dispatchCrossSendToShell(
   command: string,
   execute = true,
@@ -171,7 +188,13 @@ export function dispatchCrossPushToLab(
 export function readCrossWorkspacePaneText(
   paneNumber: number,
   maxLines = 80,
+  target?: ActiveWorkspace | null,
 ): PaneTextSnapshot | null {
+  if (target === 'terminal')
+    return shellProvider?.readPaneText(paneNumber, maxLines) ?? null;
+  if (target === 'lab')
+    return labProvider?.readPaneText(paneNumber, maxLines) ?? null;
+  if (target) return null;
   return (
     shellProvider?.readPaneText(paneNumber, maxLines) ??
     labProvider?.readPaneText(paneNumber, maxLines) ??
@@ -179,7 +202,12 @@ export function readCrossWorkspacePaneText(
   );
 }
 
-export function readCrossWorkspaceLastError(): string {
+export function readCrossWorkspaceLastError(
+  target?: ActiveWorkspace | null,
+): string {
+  if (target === 'terminal') return shellProvider?.readLastError() ?? '';
+  if (target === 'lab') return labProvider?.readLastError() ?? '';
+  if (target) return '';
   const labErr = labProvider?.readLastError();
   if (labErr) return labErr;
   return shellProvider?.readLastError() ?? '';

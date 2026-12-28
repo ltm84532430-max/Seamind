@@ -32,6 +32,7 @@ import {
   CODELAB_DRAFT_STORAGE_PREFIX,
   flushCodeLabStorage,
   hydrateCodeLabStorage,
+  isCodeLabDiskVaultActive,
   isCodeLabIdbActive,
   readCodeLabDraftFromEngine,
   removeCodeLabDraftFromEngine,
@@ -45,11 +46,14 @@ import {
 } from '../src/terminal/logic-graph/persistence/logic-graph-store';
 import {
   CODELAB_COLLECTION_STORAGE_KEY,
+  CODELAB_FOLDERS_STORAGE_KEY,
+  createDefaultCodeLabCollection,
   createStarterCodeLabCells,
   deleteCodeLabFile,
   getLastCodeLabSaveDiagnostic,
   getLastCodeLabSaveMode,
   loadCodeLabCollection,
+  loadCodeLabFolders,
   readCodeLabNotebookSnapshot,
   upsertCodeLabFile,
   type CodeLabSavedFile,
@@ -624,5 +628,177 @@ describe('CodeLab IndexedDB migration & storage hygiene', () => {
 
     const reclaimed = reclaimRebuildableLocalStorage({ keepSelectionCache: 5 });
     expect(reclaimed.removedKeys).toBeGreaterThan(0);
+  });
+
+  it('recovers user notebooks from Rust disk vault after IndexedDB eviction and unifies seamind.codelab.folders.v1', async () => {
+    const { storage } = createQuotaLocalStorage();
+    const idbEnv = new MockIDBEnvironment();
+    vi.stubGlobal('localStorage', storage);
+    vi.stubGlobal('indexedDB', idbEnv.createFactory());
+
+    // Simulate the exact eviction scenario:
+    // 1. LocalStorage still has seamind.codelab.folders.v1 with user folders.
+    localStorage.setItem(
+      CODELAB_FOLDERS_STORAGE_KEY,
+      JSON.stringify(['书籍伴读验证', 'Python', '数据分析', '未归类代码']),
+    );
+
+    // 2. IndexedDB was wiped and re-seeded with only the 3 starter defaults.
+    let vaultSnapshot: Record<string, unknown> | null = null;
+    const savedCalls: Array<{
+      allowShrink: boolean | null;
+      fileIds: string[];
+    }> = [];
+    invokeMock.mockImplementation(
+      async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd === 'codelab_vault_load') {
+          return vaultSnapshot;
+        }
+        if (cmd === 'codelab_vault_save') {
+          const snap = args?.snapshot as Record<string, unknown>;
+          const files = (snap?.files as Array<{ id: string }>) ?? [];
+          savedCalls.push({
+            allowShrink: (args?.allowShrink as boolean | null) ?? null,
+            fileIds: files.map((f) => f.id),
+          });
+          vaultSnapshot = structuredClone(snap);
+          return {
+            ok: true,
+            blockedWipe: false,
+            fileCount: files.length,
+            backupCreated: true,
+            vaultPath: 'C:/mock/codelab-vault/collection.json',
+            message: null,
+          };
+        }
+        return undefined;
+      },
+    );
+
+    // Seed IndexedDB with starter defaults only (simulating post-eviction boot)
+    const evictedStarterOnly = createDefaultCodeLabCollection();
+    const firstBoot = await hydrateCodeLabStorage();
+    expect(firstBoot.diskVaultActive).toBe(true);
+    expect(isCodeLabDiskVaultActive()).toBe(true);
+    // Write starter defaults into IDB
+    for (const def of evictedStarterOnly) {
+      upsertCodeLabFile(def);
+    }
+    await flushCodeLabStorage();
+
+    // Now place real user notebooks in the authoritative Rust disk vault and simulate reload
+    const recoveredNb: CodeLabSavedFile = {
+      id: 'codelab-my4dlh3n-2buj',
+      title: '变量和数据类型.ipynb',
+      folder: 'Python',
+      language: 'python',
+      cells: createStarterCodeLabCells('python'),
+      tags: ['python', 'Python'],
+      starred: false,
+      updatedAt: 1798385021489,
+    };
+    vaultSnapshot = {
+      schemaVersion: 1,
+      updatedAt: 1798385022000,
+      files: [recoveredNb, ...evictedStarterOnly],
+      folders: [
+        '书籍伴读验证',
+        'Python',
+        'Math-for-Programmers-zh-master',
+        '未归类代码',
+      ],
+      logicGraphs: {},
+      drafts: [],
+    };
+
+    resetCodeLabStorageEngineForTests();
+    const restored = await hydrateCodeLabStorage();
+    expect(restored.backend).toBe('indexeddb');
+    expect(restored.diskVaultActive).toBe(true);
+    expect(restored.recoveredFromVault).toBeGreaterThanOrEqual(1);
+
+    // Real user notebook is immediately restored & folders unified from BOTH vault and seamind.codelab.folders.v1
+    const files = loadCodeLabCollection();
+    expect(files.some((f) => f.id === 'codelab-my4dlh3n-2buj')).toBe(true);
+    const folders = loadCodeLabFolders(files);
+    expect(folders).toContain('Python');
+    expect(folders).toContain('数据分析');
+    expect(folders).toContain('Math-for-Programmers-zh-master');
+
+    // Intentional deletion passes allowShrink: true so Rust vault allows shrinking after taking a backup
+    savedCalls.length = 0;
+    deleteCodeLabFile('codelab-my4dlh3n-2buj');
+    await flushCodeLabStorage();
+    expect(savedCalls.some((c) => c.allowShrink === true)).toBe(true);
+  });
+
+  it('operates seamlessly on Rust disk vault even when IndexedDB is completely unavailable', async () => {
+    const { storage } = createQuotaLocalStorage();
+    vi.stubGlobal('localStorage', storage);
+    // Deliberately leave indexedDB undefined
+
+    let vaultSnapshot: Record<string, unknown> | null = {
+      schemaVersion: 1,
+      updatedAt: 1798385022000,
+      files: [
+        {
+          id: 'codelab-disk-only',
+          title: '磁盘优先实验本.ipynb',
+          folder: 'Python',
+          language: 'python',
+          cells: createStarterCodeLabCells('python'),
+          tags: ['python'],
+          starred: true,
+          updatedAt: 1798385022000,
+        },
+      ],
+      folders: ['Python', '未归类代码'],
+      logicGraphs: {},
+      drafts: [],
+    };
+    invokeMock.mockImplementation(
+      async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd === 'codelab_vault_load') return vaultSnapshot;
+        if (cmd === 'codelab_vault_save') {
+          vaultSnapshot = structuredClone(
+            args?.snapshot as Record<string, unknown>,
+          );
+          return {
+            ok: true,
+            blockedWipe: false,
+            fileCount: ((args?.snapshot as { files?: unknown[] })?.files ?? [])
+              .length,
+            backupCreated: true,
+            vaultPath: 'C:/mock/codelab-vault/collection.json',
+            message: null,
+          };
+        }
+        return undefined;
+      },
+    );
+
+    const res = await hydrateCodeLabStorage();
+    expect(res.backend).toBe('disk-vault');
+    expect(res.diskVaultActive).toBe(true);
+    expect(isCodeLabIdbActive()).toBe(true);
+    expect(
+      loadCodeLabCollection().some((f) => f.id === 'codelab-disk-only'),
+    ).toBe(true);
+
+    upsertCodeLabFile({
+      id: 'codelab-disk-added',
+      title: '新增实验本.ipynb',
+      folder: 'Python',
+      language: 'python',
+      cells: createStarterCodeLabCells('python'),
+      tags: ['python'],
+      starred: false,
+      updatedAt: 1798390000000,
+    });
+    await flushCodeLabStorage();
+    const persistedIds = (
+      (vaultSnapshot as { files: Array<{ id: string }> }).files ?? []
+    ).map((f) => f.id);
+    expect(persistedIds).toContain('codelab-disk-added');
   });
 });

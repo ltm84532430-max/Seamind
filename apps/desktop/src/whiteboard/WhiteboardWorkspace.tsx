@@ -1,3 +1,4 @@
+import { useAgentPage } from '../agent/active-page';
 import { ViewportIndex } from '../performance/spatial/viewport-index';
 import { latestFrame } from '../performance/scheduler/interaction-scheduler';
 import {
@@ -2059,6 +2060,24 @@ export default function WhiteboardWorkspace({
       imageImportRef.current = null;
     };
   }, [active, doc?.id]);
+
+  useAgentPage(
+    'whiteboard',
+    active && doc
+      ? {
+          label: '白板',
+          title: doc.title,
+          id: doc.id,
+          detail:
+            doc.nodes.length +
+            ' 个节点 · ' +
+            doc.edges.length +
+            ' 条连线 · 选中 ' +
+            selectedNodeIds.length +
+            ' 个节点',
+        }
+      : null,
+  );
 
   const expandedWebNode = useMemo(
     () =>

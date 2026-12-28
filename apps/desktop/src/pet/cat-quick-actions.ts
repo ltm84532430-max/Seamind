@@ -1,4 +1,4 @@
-import { agentTools } from '../agent/tools/registry';
+import { agentToolDefinitionsNamed } from '../agent/tools/registry';
 import { selectTerminalAgentToolNames } from '../agent/tools/terminal-bridge';
 import type { AgentToolDefinition } from '../agent/types';
 import { epubApi } from '../ebook/epub-api';
@@ -152,10 +152,7 @@ export function getCatQuickActionsForWorkspace(
             '请检索我的知识库文档分布，找出可以合并串联或补充笔记的主题方向。',
         },
       ],
-      contextChips: [
-        { token: '#kb', label: '知识库', hint: '附带知识库目录' },
-        { token: '#map', label: '导图', hint: '附带当前思维导图' },
-      ],
+      contextChips: [{ token: '#kb', label: '知识库', hint: '附带知识库目录' }],
       placeholder: '检索知识库、汇总多篇笔记或发起提问…',
     };
   }
@@ -328,7 +325,7 @@ export function getCatQuickActionsForWorkspace(
     };
   }
 
-  if (ws === 'reader') {
+  if (ws === 'reader' && sub === 'epub') {
     const title = ctx?.activeBook?.title;
     return {
       actions: [
@@ -467,6 +464,7 @@ export function getCatQuickActionsForWorkspace(
   }
 
   if (ws === 'terminal') {
+    const pane = ctx?.activePage?.paneIndex ?? 1;
     return {
       actions: [
         {
@@ -483,9 +481,34 @@ export function getCatQuickActionsForWorkspace(
           label: '报错现场',
           hint: '附带终端尾部报错文本',
         },
-        { token: '#pane:1', label: '窗格1', hint: '附带第 1 窗格屏幕输出' },
+        {
+          token: '#pane:' + pane,
+          label: '窗格 ' + pane,
+          hint: '附带当前终端窗格输出',
+        },
       ],
       placeholder: '让灵猫排查命令报错或拟定安全终端命令…',
+    };
+  }
+
+  if (ws) {
+    const label =
+      ctx?.activePage?.label ?? (sub === 'pdf' ? 'PDF' : '当前页面');
+    return {
+      actions: [
+        {
+          id: 'page-context',
+          label: '梳理当前页面',
+          description: '根据当前选择和可用信息给出下一步建议',
+          prompt:
+            '请先读取当前页面状态，结合当前选择建议下一步操作。缺少正文时请说明需要我补充什么。',
+        },
+      ],
+      contextChips:
+        ws === 'editor' && sub === 'data'
+          ? [{ token: '#data', label: '数据源', hint: '附带数据与数据库连接' }]
+          : [],
+      placeholder: '围绕' + label + '提问…',
     };
   }
 
@@ -514,7 +537,7 @@ export function getCatQuickActionsForWorkspace(
 }
 
 /**
- * Selects ordered OpenAI-style tool definitions honoring primary-page-first scoping.
+ * Selects ordered OpenAI-style tool definitions for the current page or an explicit all-tools request.
  */
 export function selectCatAgentToolDefinitions(
   slashCommand: string | null,
@@ -529,14 +552,9 @@ export function selectCatAgentToolDefinitions(
     workspaceContext: options.workspaceContext,
     scopeMode: options.scopeMode,
     mentions: options.mentions,
-    includeCliDelegate: false,
+    includeCliDelegate: options.scopeMode === 'all',
   });
-  const byName = new Map(
-    agentTools.map((tool) => [tool.function.name, tool] as const),
-  );
-  return orderedNames
-    .map((name) => byName.get(name))
-    .filter((tool): tool is AgentToolDefinition => Boolean(tool));
+  return agentToolDefinitionsNamed(orderedNames);
 }
 
 /**
@@ -723,15 +741,23 @@ export async function resolveCatMentionEnvelopes(
         // ignore
       }
     } else if (m.tag === '#last-error') {
-      const errText = readCrossWorkspaceLastError();
+      const errText = readCrossWorkspaceLastError(
+        bridge?.workspaceContext?.targetWorkspace,
+      );
       if (errText) {
         contextLines.push(`[#last-error 最近报错]\n${errText.slice(0, 3000)}`);
         summaryLabels.push('#last-error');
       }
     } else if (m.tag === '#pane') {
-      const num = Number(m.arg || '1');
+      const num = Number(
+        m.arg || bridge?.workspaceContext?.activePage?.paneIndex || 1,
+      );
       if (num >= 1 && num <= 4) {
-        const snap = readCrossWorkspacePaneText(num, 60);
+        const snap = readCrossWorkspacePaneText(
+          num,
+          60,
+          bridge?.workspaceContext?.targetWorkspace,
+        );
         if (snap) {
           contextLines.push(
             `[#pane:${num} · ${snap.title}]\n${snap.text.slice(0, 3000)}`,

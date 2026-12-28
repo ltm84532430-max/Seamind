@@ -2,13 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { FitAddon } from '@xterm/addon-fit';
 import type { SearchAddon } from '@xterm/addon-search';
+import type { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import type { Theme } from '../app/app-storage';
-import {
-  THEME_PALETTE_CHANGED_EVENT,
-  readLiveCssVar,
-} from '../ui/theme-engine';
+import { THEME_PALETTE_CHANGED_EVENT } from '../ui/theme-engine';
 import { attachStandardXtermAddons } from '../terminal/terminal-addons';
 import { normalizeDisplayPath } from '../terminal/terminal-alacritty';
 import { terminalApi } from '../terminal/terminal-api';
@@ -17,6 +15,7 @@ import {
   onTerminalPreferencesChanged,
   saveTerminalPreferences,
 } from '../terminal/terminal-preferences';
+import { resolveTerminalRenderConfig } from '../terminal/terminal-theme';
 import { openStandaloneTerminalWindow } from '../terminal/terminal-window';
 
 type AppTheme = Theme;
@@ -149,8 +148,11 @@ export default function TerminalPanel({
   const terminalRef = useRef<Terminal | null>(null);
   const searchAddonRef = useRef<SearchAddon | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const webglAddonRef = useRef<WebglAddon | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const sessionIdRef = useRef<string | null>(null);
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pendingCommandRef = useRef(pendingCommand);
   const pendingRawInputRef = useRef(pendingRawInput);
@@ -362,7 +364,13 @@ export default function TerminalPanel({
   useEffect(() => {
     const apply = () => {
       const terminal = terminalRef.current;
-      if (terminal) terminal.options.theme = terminalTheme(theme);
+      if (!terminal) return;
+      const next = resolveTerminalRenderConfig(theme);
+      terminal.options.theme = next.theme;
+      terminal.options.minimumContrastRatio = next.minimumContrastRatio;
+      terminal.options.drawBoldTextInBrightColors =
+        next.drawBoldTextInBrightColors;
+      webglAddonRef.current?.clearTextureAtlas();
     };
     apply();
     window.addEventListener(THEME_PALETTE_CHANGED_EVENT, apply);
@@ -511,6 +519,7 @@ export default function TerminalPanel({
       unlistenCwd = cwdListener;
 
       const initPrefs = prefsRef.current;
+      const renderConfig = resolveTerminalRenderConfig(themeRef.current);
       terminal = new Terminal({
         allowProposedApi: true,
         convertEol: false,
@@ -520,7 +529,9 @@ export default function TerminalPanel({
         fontSize: initPrefs.fontSize,
         lineHeight: initPrefs.lineHeight,
         scrollback: initPrefs.scrollback,
-        theme: terminalTheme(theme),
+        theme: renderConfig.theme,
+        minimumContrastRatio: renderConfig.minimumContrastRatio,
+        drawBoldTextInBrightColors: renderConfig.drawBoldTextInBrightColors,
       });
       terminalRef.current = terminal;
       disposeSelection = terminal.onSelectionChange(() => {
@@ -576,6 +587,7 @@ export default function TerminalPanel({
       fitAddon = attached.fitAddon;
       fitAddonRef.current = fitAddon;
       searchAddonRef.current = attached.searchAddon;
+      webglAddonRef.current = attached.getWebglAddon();
       disposeAddons = attached.dispose;
       fitAddon.fit();
 
@@ -669,6 +681,7 @@ export default function TerminalPanel({
       unlistenExit?.();
       unlistenCwd?.();
       disposeAddons?.();
+      webglAddonRef.current = null;
       searchAddonRef.current = null;
       fitAddonRef.current = null;
       terminal?.dispose();
@@ -860,65 +873,4 @@ export default function TerminalPanel({
       )}
     </section>
   );
-}
-
-function terminalTheme(theme: AppTheme) {
-  if (theme === 'light') {
-    const bg = readLiveCssVar('--ui-surface-canvas', '#ffffff');
-    const fg = readLiveCssVar('--ui-ink-primary', '#111827');
-    const accent = readLiveCssVar('--ui-accent-ink', '#0f766e');
-    return {
-      background: bg,
-      foreground: fg,
-      cursor: accent,
-      cursorAccent: bg,
-      selectionBackground: readLiveCssVar('--ui-accent-soft', '#d8e4ec'),
-      black: fg,
-      red: '#c42b2b',
-      green: '#197d4f',
-      yellow: '#a86209',
-      blue: '#246db2',
-      magenta: '#6645d4',
-      cyan: '#0f766e',
-      white: bg,
-      brightBlack: '#5c6776',
-      brightRed: '#dc2626',
-      brightGreen: '#16a34a',
-      brightYellow: '#c47a16',
-      brightBlue: '#2e7eca',
-      brightMagenta: '#7b60dc',
-      brightCyan: '#14b8a6',
-      brightWhite: '#ffffff',
-    };
-  }
-  const fallbackBg =
-    theme === 'navy' ? '#0d1524' : theme === 'purple' ? '#141120' : '#151513';
-  const fallbackFg =
-    theme === 'navy' ? '#e6effb' : theme === 'purple' ? '#efeaf9' : '#edebe6';
-  const bg = readLiveCssVar('--ui-syntax-bg', fallbackBg);
-  const fg = readLiveCssVar('--ui-syntax-fg', fallbackFg);
-  const accent = readLiveCssVar('--ui-accent-ink', '#58d5c2');
-  return {
-    background: bg,
-    foreground: fg,
-    cursor: accent,
-    cursorAccent: bg,
-    selectionBackground: readLiveCssVar('--ui-surface-elevated', '#2e2e2a'),
-    black: bg,
-    red: '#e87676',
-    green: '#5ec48b',
-    yellow: '#e7b052',
-    blue: '#6aa9e9',
-    magenta: '#b49cff',
-    cyan: '#58d5c2',
-    white: fg,
-    brightBlack: readLiveCssVar('--ui-ink-muted', '#95928a'),
-    brightRed: '#f59b9b',
-    brightGreen: '#84cfa3',
-    brightYellow: '#f2c878',
-    brightBlue: '#92ccf7',
-    brightMagenta: '#ccb9ff',
-    brightCyan: '#7ce4d4',
-    brightWhite: '#ffffff',
-  };
 }

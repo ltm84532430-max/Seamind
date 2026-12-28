@@ -1,3 +1,12 @@
+import { assertBridgeAccess, bridgeToolNames } from '../agent/cli-scope';
+import { resourceReadTool } from '../agent/mcp-resources';
+import { resolveWorkspaceToolNames } from '../agent/tools/workspace-routing';
+import { catalogEntriesNamed } from '../agent/tools/registry';
+import {
+  resolveAgentFocus,
+  type ReaderCompanion,
+} from '../agent/workspace-focus';
+import { readAgentEditorFile, useActiveAgentPage } from '../agent/active-page';
 import { mapLimited } from '../performance/scheduler/map-limited';
 import {
   useLayoutPreview,
@@ -178,11 +187,7 @@ import {
 } from '../workbench/mcp-inline-proposal';
 import { createMarkdownPreviewCache } from '../workbench/markdown-preview-cache';
 import { visibleKnowledgePaneCount } from '../knowledge/knowledge-split-model';
-import {
-  agentToolCatalogForWorkspace,
-  executeAgentTool,
-  mcpToolSpecs,
-} from '../agent/capabilities';
+import { executeAgentTool, mcpToolSpecs } from '../agent/capabilities';
 import type { PendingCliProposal } from '../agent/pending-proposal';
 import type {
   AgentCapabilities,
@@ -273,6 +278,7 @@ import {
   useIsVideoStageOffscreen,
   useMiniPlayerState,
 } from '../media/global-media-store';
+import { readShellPane } from '../agent/page-capabilities';
 import { registerWorkspaceSplitCoordinator } from '../terminal/workspace-cross-bus';
 import type { TerminalWorkspaceBridge } from '../terminal/terminal-types';
 import type {
@@ -376,6 +382,7 @@ type CenterableMarkmap = MarkmapInstance & {
 };
 
 interface CliAgentToolRequest {
+  runId?: string | null;
   requestId: string;
   name: string;
   arguments: Record<string, unknown>;
@@ -742,11 +749,17 @@ export function useAppController(options?: {
     readerSplitOpen &&
     Boolean(epubReader);
   const mindmapVisible = isWorkspaceVisible('mindmap') || readerSplitActive;
+  const [readerFocus, setReaderFocus] = useState<'reader' | ReaderCompanion>(
+    'reader',
+  );
   const readerKnowledgeActive =
     !universalSplitActive &&
     activeWorkspace === 'reader' &&
     readerKnowledgeOpen &&
     Boolean(epubReader);
+  useEffect(() => {
+    if (!readerSplitActive && !readerKnowledgeActive) setReaderFocus('reader');
+  }, [readerSplitActive, readerKnowledgeActive]);
   const isKnowledgeSurface =
     isWorkspaceVisible('mindmap') || isWorkspaceVisible('knowledge');
   const canDockTerminalRight =
@@ -1011,9 +1024,6 @@ export function useAppController(options?: {
   const knowledgeSplitRef = useRef(knowledgeSplit);
   knowledgeSplitRef.current = knowledgeSplit;
   const activeDocument = workbench.active;
-  const effectiveActiveDoc = isWorkspaceVisible('knowledge')
-    ? (knowledgeSplit.focusedDocument ?? activeDocument)
-    : activeDocument;
   const catalogDocuments = librarySnapshot?.documents ?? [];
 
   useEffect(() => {
@@ -2426,15 +2436,139 @@ export function useAppController(options?: {
     transformer,
   ]);
 
+  const focus = resolveAgentFocus({
+    primary: activeWorkspace,
+    secondary: effectiveSecondaryWorkspace,
+    focusedSlot: focusedSplitSlot,
+    isVisible: isWorkspaceVisible,
+    readerFocus,
+    readerCompanions: [
+      ...(readerKnowledgeActive ? ['knowledge' as const] : []),
+      ...(readerSplitActive ? ['mindmap' as const] : []),
+    ],
+  });
+  const { targetWorkspace, visibleWorkspaces } = focus;
+  const primaryPage = useActiveAgentPage(
+    isWorkspaceVisible(activeWorkspace) ? activeWorkspace : null,
+  );
+  const secondaryPage = useActiveAgentPage(
+    effectiveSecondaryWorkspace &&
+      isWorkspaceVisible(effectiveSecondaryWorkspace)
+      ? effectiveSecondaryWorkspace
+      : null,
+  );
+  const pageFor = (ws: ActiveWorkspace) => {
+    if (ws === 'reader' && (epubReader || pdfBookReader)) return null;
+    if (ws === 'knowledge' && readerKnowledgeActive && galaxyViewActive)
+      return { label: '全书星系', subView: 'graph' as const };
+    return ws === activeWorkspace
+      ? primaryPage
+      : ws === effectiveSecondaryWorkspace
+        ? secondaryPage
+        : null;
+  };
+  const agentDoc = readerKnowledgeActive
+    ? activeDocument?.kind === 'doc' && !galaxyViewActive
+      ? activeDocument
+      : null
+    : isWorkspaceVisible('knowledge') &&
+        !knowledgeSplit.splitState.showHomeOverview &&
+        !pageFor('knowledge')?.subView
+      ? knowledgeSplit.focusedDocument
+      : null;
+  const subViewFor = (ws: ActiveWorkspace): AgentWorkspaceSubView => {
+    const page = pageFor(ws);
+    if (page?.subView) return page.subView;
+    if (ws === 'knowledge') return agentDoc ? 'doc' : 'overview';
+    if (ws === 'mindmap') return 'mindmap';
+    if (ws === 'lab')
+      return activeLabTabSnapshot?.mode === 'er' ? 'er' : 'notebook';
+    if (ws === 'reader')
+      return pdfBookReader ? 'pdf' : epubReader ? 'epub' : 'shelf';
+    return ws === 'terminal' ? 'shell' : 'default';
+  };
+  const focusedDoc = targetWorkspace === 'knowledge' ? agentDoc : null;
+  const docLineCount = useMemo(() => {
+    if (!focusedDoc?.source) return 0;
+    const source = focusedDoc.source;
+    let count = 1;
+    for (let i = source.indexOf('\n'); i >= 0; i = source.indexOf('\n', i + 1))
+      count++;
+    return count;
+  }, [focusedDoc?.source]);
+  const agentWorkspaceContext: AgentWorkspaceContextSnapshot = {
+    ...focus,
+    targetSubView: targetWorkspace ? subViewFor(targetWorkspace) : 'default',
+    visibleSubViews: Object.fromEntries(
+      visibleWorkspaces.map((ws) => [ws, subViewFor(ws)]),
+    ),
+    activePage: targetWorkspace ? pageFor(targetWorkspace) : null,
+    activeDevelopment:
+      targetWorkspace === 'development'
+        ? publicDevelopmentContext(developmentContext)
+        : null,
+    activeKnowledgeDoc: focusedDoc
+      ? {
+          title: focusedDoc.title,
+          relativePath: focusedDoc.relativePath ?? null,
+          category: focusedDoc.category || '我的笔记',
+          charCount: focusedDoc.source.length,
+          lineCount: docLineCount,
+          openTabs: readerKnowledgeActive
+            ? []
+            : knowledgeSplit.splitState.tabs.map((tab) => ({
+                title: tab.title,
+                relativePath: tab.path,
+                active: tab.path === focusedDoc.relativePath,
+              })),
+        }
+      : null,
+    activeMindmap:
+      targetWorkspace === 'mindmap' && editorDraft.title
+        ? {
+            title: editorDraft.title,
+            relativePath: editorDraft.relativePath ?? null,
+          }
+        : null,
+    activeLab: targetWorkspace === 'lab' ? activeLabTabSnapshot : null,
+    activeBook:
+      targetWorkspace !== 'reader'
+        ? null
+        : pdfBookReader
+          ? {
+              title: pdfBookReader.title,
+              relativePath: pdfBookReader.relativePath,
+              kind: 'pdf',
+            }
+          : epubReader
+            ? {
+                title: epubReader.title,
+                relativePath: epubReader.relativePath,
+                kind: 'epub',
+                chapterLabel: currentEpubChapter?.chapterLabel,
+              }
+            : null,
+  };
+  const agentWorkspaceContextRef = useRef(agentWorkspaceContext);
+  agentWorkspaceContextRef.current = agentWorkspaceContext;
+  const agentDocRef = useRef(agentDoc);
+  agentDocRef.current = agentDoc;
+
   const agentCapabilities: AgentCapabilities = createAgentCapabilities({
     feed: {
-      getWorkspace: () => activeWorkspace,
+      getWorkspace: () =>
+        agentWorkspaceContextRef.current.visibleWorkspaces.includes('feed')
+          ? 'feed'
+          : 'agent',
       getSelectedArticleId: () => feedSelectedArticleIdRef.current,
       notifySubscriptionsChanged: () =>
         setFeedExternalRevision((revision) => revision + 1),
     },
     reader: {
-      getWorkspace: () => activeWorkspace,
+      getWorkspace: () =>
+        agentWorkspaceContextRef.current.visibleWorkspaces.includes('reader')
+          ? 'reader'
+          : 'agent',
       getReader: () => epubReader,
       getReaderBridge: () => readerAgentBridgeRef.current,
       getLibrarySnapshot: () => librarySnapshotRef.current,
@@ -2495,18 +2629,12 @@ export function useAppController(options?: {
       getLibrarySnapshot: () => librarySnapshotRef.current,
       getWorkspaceState: () => ({
         activeWorkspace: activeWorkspaceRef.current,
-        secondaryWorkspace: effectiveSecondaryWorkspaceRef.current,
-        splitActive: Boolean(effectiveSecondaryWorkspaceRef.current),
+        ...agentWorkspaceContextRef.current,
       }),
       readCurrentKnowledgeDocument:
         (): ActiveKnowledgeDocumentSnapshot | null => {
           const ks = knowledgeSplitRef.current;
-          const doc =
-            ks.focusedDocument ??
-            (() => {
-              const wb = workbench.controller.getState();
-              return wb && wb.kind === 'doc' ? wb : null;
-            })();
+          const doc = agentDocRef.current;
           if (!doc) return null;
           return {
             title: doc.title,
@@ -2515,11 +2643,13 @@ export function useAppController(options?: {
             kind: 'doc',
             markdown: doc.source,
             dirty: doc.revision !== doc.savedRevision,
-            openTabs: ks.splitState.tabs.map((tab) => ({
-              title: tab.title,
-              relativePath: tab.path,
-              active: tab.path === doc.relativePath,
-            })),
+            openTabs: readerKnowledgeActive
+              ? []
+              : ks.splitState.tabs.map((tab) => ({
+                  title: tab.title,
+                  relativePath: tab.path,
+                  active: tab.path === doc.relativePath,
+                })),
           };
         },
       searchLibrary: (query, category) =>
@@ -2543,24 +2673,31 @@ export function useAppController(options?: {
       getFavoritesBoard: () => playerApi.favoritesSnapshot(),
     },
   });
+  agentCapabilities.readTerminalPane = readShellPane;
+  agentCapabilities.readCurrentEditorFile = readAgentEditorFile;
   agentCapabilitiesRef.current = agentCapabilities;
 
+  const currentSubView = agentWorkspaceContext.targetSubView;
+  const bridgeNames = useMemo(
+    () =>
+      new Set(
+        bridgeToolNames(
+          resolveWorkspaceToolNames(targetWorkspace ?? 'agent', currentSubView),
+        ),
+      ),
+    [targetWorkspace, currentSubView],
+  );
+  const bridgeNamesRef = useRef(bridgeNames);
+  bridgeNamesRef.current = bridgeNames;
   useEffect(() => {
     if (standaloneWorkspace) return;
-    const isFullToolWs = (ws: ActiveWorkspace | null) =>
-      ws === 'editor' || ws === 'lab' || ws === 'agent' || ws === 'terminal';
-    const tools =
-      isFullToolWs(activeWorkspace) || isFullToolWs(effectiveSecondaryWorkspace)
-        ? agentToolCatalogForWorkspace('terminal')
-        : agentToolCatalogForWorkspace(activeWorkspace);
-    if (!tools) return;
     let cancelled = false;
-    const specs = mcpToolSpecs(
-      tools.filter((tool) => !tool.name.startsWith('development_')),
-    );
+    const specs = mcpToolSpecs(catalogEntriesNamed([...bridgeNames]));
     mcpToolChain.current = mcpToolChain.current
       .catch(() => undefined)
-      .then(() => agentApi.setBridgeTools({ tools: specs }))
+      .then(() =>
+        cancelled ? undefined : agentApi.setBridgeTools({ tools: specs }),
+      )
       .then(() => {
         if (!cancelled) setAgentBridgeError('');
       })
@@ -2578,7 +2715,7 @@ export function useAppController(options?: {
     return () => {
       cancelled = true;
     };
-  }, [activeWorkspace, effectiveSecondaryWorkspace, standaloneWorkspace]);
+  }, [bridgeNames, standaloneWorkspace]);
 
   useEffect(() => {
     if (standaloneWorkspace) return;
@@ -2601,8 +2738,12 @@ export function useAppController(options?: {
           return;
         }
         try {
-          if (name.startsWith('development_'))
-            throw new Error('开发工作台工具使用应用内本机模型。');
+          assertBridgeAccess(
+            name,
+            event.payload.runId,
+            bridgeNamesRef.current,
+            capabilities.getWorkspaceState?.(),
+          );
           const execution = await executeAgentTool(
             name,
             JSON.stringify(input ?? {}),
@@ -2813,7 +2954,7 @@ export function useAppController(options?: {
         console.error('Unable to listen for Seamind MCP requests', error);
       });
 
-    void listen<{ requestId: string; uri: string }>(
+    void listen<{ requestId: string; uri: string; runId?: string | null }>(
       'seamind-cli-resource-request',
       async (event) => {
         const { requestId, uri } = event.payload;
@@ -2829,6 +2970,12 @@ export function useAppController(options?: {
           return;
         }
         try {
+          assertBridgeAccess(
+            resourceReadTool(uri),
+            event.payload.runId,
+            bridgeNamesRef.current,
+            capabilities.getWorkspaceState?.(),
+          );
           const result = await readSeamindMcpResource(uri, capabilities);
           await agentApi.resolveBridgeResource({
             requestId,
@@ -7851,119 +7998,6 @@ export function useAppController(options?: {
     previewDocumentPath !== null &&
     previewDocumentPath === editorDraft.relativePath;
 
-  const agentWorkspaceContext: AgentWorkspaceContextSnapshot = (() => {
-    const visibleNonAgentWorkspaces: ActiveWorkspace[] = [];
-    if (activeWorkspace !== 'agent') {
-      visibleNonAgentWorkspaces.push(activeWorkspace);
-    }
-    if (
-      effectiveSecondaryWorkspace &&
-      effectiveSecondaryWorkspace !== 'agent' &&
-      effectiveSecondaryWorkspace !== activeWorkspace
-    ) {
-      visibleNonAgentWorkspaces.push(effectiveSecondaryWorkspace);
-    }
-    const targetWorkspace: ActiveWorkspace | null = universalSplitActive
-      ? activeWorkspace !== 'agent'
-        ? activeWorkspace
-        : effectiveSecondaryWorkspace && effectiveSecondaryWorkspace !== 'agent'
-          ? effectiveSecondaryWorkspace
-          : null
-      : activeWorkspace !== 'agent'
-        ? activeWorkspace
-        : null;
-    const targetPosition: AgentWorkspaceContextSnapshot['targetPosition'] =
-      !targetWorkspace
-        ? 'none'
-        : !universalSplitActive
-          ? 'main'
-          : targetWorkspace === activeWorkspace
-            ? 'left'
-            : 'right';
-
-    const focusedKnowledgeDoc = knowledgeSplit.focusedDocument;
-    const activeKnowledgeDocInfo = focusedKnowledgeDoc
-      ? {
-          title: focusedKnowledgeDoc.title,
-          relativePath: focusedKnowledgeDoc.relativePath ?? null,
-          category: focusedKnowledgeDoc.category || '我的笔记',
-          charCount: focusedKnowledgeDoc.source.length,
-          lineCount: focusedKnowledgeDoc.source
-            ? focusedKnowledgeDoc.source.split(/\r?\n/).length
-            : 0,
-          openTabs: knowledgeSplit.splitState.tabs.map((tab) => ({
-            title: tab.title,
-            relativePath: tab.path,
-            active: tab.path === focusedKnowledgeDoc.relativePath,
-          })),
-        }
-      : null;
-
-    const targetSubView: AgentWorkspaceSubView = (() => {
-      if (targetWorkspace === 'knowledge') {
-        return focusedKnowledgeDoc &&
-          !knowledgeSplit.splitState.showHomeOverview
-          ? 'doc'
-          : 'overview';
-      }
-      if (targetWorkspace === 'mindmap') return 'mindmap';
-      if (targetWorkspace === 'lab') {
-        return activeLabTabSnapshot?.mode === 'er' ? 'er' : 'notebook';
-      }
-      if (targetWorkspace === 'reader') {
-        if (pdfBookReader) return 'pdf';
-        if (epubReader) return 'epub';
-        return 'shelf';
-      }
-      if (targetWorkspace === 'terminal') return 'shell';
-      return 'default';
-    })();
-
-    return {
-      primaryWorkspace: activeWorkspace,
-      secondaryWorkspace: effectiveSecondaryWorkspace,
-      splitActive: universalSplitActive,
-      visibleWorkspaces: visibleNonAgentWorkspaces,
-      targetWorkspace,
-      targetPosition,
-      targetSubView,
-      activeDevelopment:
-        targetWorkspace === 'development'
-          ? publicDevelopmentContext(developmentContext)
-          : null,
-      activeKnowledgeDoc:
-        targetWorkspace === 'knowledge' && targetSubView === 'overview'
-          ? null
-          : activeKnowledgeDocInfo,
-      activeMindmap: editorDraft.title
-        ? {
-            title: editorDraft.title,
-            relativePath: editorDraft.relativePath ?? null,
-          }
-        : null,
-      activeLab: activeLabTabSnapshot
-        ? {
-            mode: activeLabTabSnapshot.mode,
-            title: activeLabTabSnapshot.title,
-            erConnectionId: activeLabTabSnapshot.erConnectionId ?? null,
-          }
-        : null,
-      activeBook: epubReader
-        ? {
-            title: epubReader.title,
-            kind: 'epub',
-            chapterLabel: currentEpubChapter?.chapterLabel ?? null,
-          }
-        : pdfBookReader
-          ? {
-              title: pdfBookReader.title,
-              kind: 'pdf',
-              chapterLabel: null,
-            }
-          : null,
-    };
-  })();
-
   const catPetSceneSignature = `${activeWorkspace}|${effectiveSecondaryWorkspace ?? ''}|${universalSplitActive ? 1 : 0}|${agentWorkspaceContext.targetSubView}|${knowledgeSidebarCollapsed ? 1 : 0}|${knowledgeSidebarWidth}|${libraryCollapsed ? 1 : 0}|${terminalOpen ? 1 : 0}`;
 
   const sharedTerminalBridge: TerminalWorkspaceBridge = {
@@ -7972,14 +8006,14 @@ export function useAppController(options?: {
     books: librarySnapshot?.books ?? [],
     documents: librarySnapshot?.documents ?? [],
     renderMarkdownPreview: renderDocumentPreview,
-    activeDocument: effectiveActiveDoc
+    activeDocument: focusedDoc
       ? {
-          title: effectiveActiveDoc.title,
-          relativePath: effectiveActiveDoc.relativePath ?? null,
-          kind: effectiveActiveDoc.kind,
+          title: focusedDoc.title,
+          relativePath: focusedDoc.relativePath ?? null,
+          kind: focusedDoc.kind,
         }
       : null,
-    activeMindmapTitle: editorDraft.title,
+    activeMindmapTitle: agentWorkspaceContext.activeMindmap?.title,
     workspaceContext: agentWorkspaceContext,
     onNavigateWorkspace: (ws) => setActiveWorkspace(ws),
     onOpenBook: (book) => void openLibraryEpub(book),
@@ -8249,7 +8283,11 @@ export function useAppController(options?: {
     saveMessage,
     docFootnoteJump,
     readerAgentBridgeRef,
-    onFocusSlot: () => focusSplitSlotForWorkspace('reader'),
+    onFocusSlot: () => {
+      focusSplitSlotForWorkspace('reader');
+      if (readerSplitActive || readerKnowledgeActive) setReaderFocus('reader');
+    },
+    onFocusNote: () => setReaderFocus('knowledge'),
     onBookImportShown: () => setBookImportResetPending(false),
     onImportBook: () => void importBook(),
     onRefreshLibrary: () => void loadLibrary(false),
@@ -8450,7 +8488,10 @@ export function useAppController(options?: {
     externalAgentPrompt,
     onClearExternalAgentPrompt: (id) =>
       setExternalAgentPrompt((curr) => (curr?.id === id ? null : curr)),
-    onFocusSlot: () => focusSplitSlotForWorkspace('mindmap'),
+    onFocusSlot: () => {
+      focusSplitSlotForWorkspace('mindmap');
+      if (readerSplitActive) setReaderFocus('mindmap');
+    },
     onSwitchToDocuments: () => void showKnowledgeDocuments(),
     saveDisabled: saveMessage === '正在保存…' || isDocumentMapPreview,
     onSaveMindmap: () => {

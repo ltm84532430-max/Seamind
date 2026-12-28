@@ -3,12 +3,9 @@ import type {
   PlayerVideoRequest,
 } from '../knowledge/document-video';
 import {
-  lazy,
-  memo,
   useLayoutEffect,
   useCallback,
   useRef,
-  Suspense,
   useEffect,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -63,6 +60,7 @@ import type {
 import type { useActiveDocument } from '../workbench/use-active-document';
 import type { InlineDocumentProposalControl } from '../workbench/mcp-inline-proposal';
 import type { ActiveWorkspace } from './app-storage';
+import { WorkspaceModuleHost } from './WorkspaceLoadingStage';
 
 type KnowledgeSplitHook = ReturnType<typeof useKnowledgeSplitWorkspace>;
 type ActiveDocHook = ReturnType<typeof useActiveDocument>;
@@ -77,42 +75,6 @@ function useAction<A extends unknown[], R>(callback: (...args: A) => R) {
   return useCallback((...args: A) => current.current(...args), []);
 }
 const noEntries: never[] = [];
-const PlayerWorkspace = lazy(() => import('../player/PlayerWorkspace'));
-const TaskWorkspace = memo(lazy(() => import('../tasks/TaskWorkspace')));
-const LiteratureWorkspace = lazy(
-  () => import('../literature/LiteratureWorkspace'),
-);
-const FeedWorkspace = memo(lazy(() => import('../feed/FeedWorkspace')));
-const BrowserWorkspace = lazy(() => import('../browser/BrowserWorkspace'));
-const DevelopmentWorkspace = memo(
-  lazy(() => import('../development/DevelopmentWorkspace')),
-);
-const WhiteboardWorkspace = memo(
-  lazy(() => import('../whiteboard/WhiteboardWorkspace')),
-);
-const MathStudioWorkspace = memo(
-  lazy(() => import('../math/presentation/MathStudioWorkspace')),
-);
-const ProjectIdeWorkspace = lazy(() =>
-  import('../terminal/ide/ProjectIdeWorkspace').then((m) => ({
-    default: m.ProjectIdeWorkspace,
-  })),
-);
-const LabWorkspace = lazy(() =>
-  import('../terminal/FocusedWorkspaces').then((m) => ({
-    default: m.LabWorkspace,
-  })),
-);
-const AgentWorkspace = lazy(() =>
-  import('../terminal/FocusedWorkspaces').then((m) => ({
-    default: m.AgentWorkspace,
-  })),
-);
-const ShellWorkspace = lazy(() =>
-  import('../terminal/FocusedWorkspaces').then((m) => ({
-    default: m.ShellWorkspace,
-  })),
-);
 
 export interface OpenGeneratedMindmapInput {
   title: string;
@@ -423,6 +385,7 @@ export function WorkspaceStagesSection({
         aria-label="试卷工作区"
         aria-hidden={!isVisible('exams')}
         onPointerDownCapture={() => focusSlot('exams')}
+        onFocusCapture={() => focusSlot('exams')}
       >
         <ExamCenterWorkspace
           active={isVisible('exams')}
@@ -457,31 +420,33 @@ export function WorkspaceStagesSection({
         aria-hidden={!isVisible('player')}
         inert={!isVisible('player')}
         onPointerDownCapture={() => focusSlot('player')}
+        onFocusCapture={() => focusSlot('player')}
       >
         {opened.player && (
-          <Suspense
-            fallback={<div className="player-loading">正在载入播放器…</div>}
-          >
-            <PlayerWorkspace
-              active={isVisible('player')}
-              provider={providerSettings}
-              capabilities={agentCapabilities}
-              openLearningPathRequest={playerOpenLearningPathRequest}
-              openTaskVideoRequest={playerOpenTaskVideoRequest}
-              onOpenTaskVideoRequestHandled={onClearPlayerTaskVideo}
-              onCreateVideoTask={(item, startSeconds) =>
+          <WorkspaceModuleHost
+            workspace="player"
+            componentProps={{
+              active: isVisible('player'),
+              provider: providerSettings,
+              capabilities: agentCapabilities,
+              openLearningPathRequest: playerOpenLearningPathRequest,
+              openTaskVideoRequest: playerOpenTaskVideoRequest,
+              onOpenTaskVideoRequestHandled: onClearPlayerTaskVideo,
+              onCreateVideoTask: (
+                item: { videoId: string; title: string },
+                startSeconds: number,
+              ) =>
                 onCreateResourceTask({
                   kind: 'youtube',
                   resourceId: item.videoId,
                   title: item.title,
                   startSeconds: Math.floor(startSeconds),
-                })
-              }
-              onOpenTask={onOpenLinkedTask}
-              onOpenLearningPathRequestHandled={onClearPlayerLearningPath}
-              openFavoritesRequestId={playerOpenFavoritesRequestId}
-              onOpenFavoritesRequestHandled={onClearPlayerFavorites}
-              onSendTerminalCommand={(text, execute = false) => {
+                }),
+              onOpenTask: onOpenLinkedTask,
+              onOpenLearningPathRequestHandled: onClearPlayerLearningPath,
+              openFavoritesRequestId: playerOpenFavoritesRequestId,
+              onOpenFavoritesRequestHandled: onClearPlayerFavorites,
+              onSendTerminalCommand: (text: string, execute = false) => {
                 setTerminalOpen(true);
                 if (text) {
                   setPendingTerminalRawInput({
@@ -490,8 +455,8 @@ export function WorkspaceStagesSection({
                     execute,
                   });
                 }
-              }}
-              onExportMarkdownToMindmap={(title, md) =>
+              },
+              onExportMarkdownToMindmap: (title: string, md: string) =>
                 onOpenGeneratedMindmap({
                   title: title.trim() || '学习路径',
                   markdown: md,
@@ -499,13 +464,12 @@ export function WorkspaceStagesSection({
                   mapType: '学习路径',
                   tags: '学习路径, 视频',
                   statusMessage: '已从学习路径导出为思维导图草稿',
-                })
-              }
-              onExportTranscriptToKnowledge={onExportTranscriptToKnowledge}
-              onSaveVideoNoteToKnowledge={onSaveVideoNoteToKnowledge}
-              onFindVideoKnowledgeDocument={onFindVideoKnowledgeDocument}
-            />
-          </Suspense>
+                }),
+              onExportTranscriptToKnowledge,
+              onSaveVideoNoteToKnowledge,
+              onFindVideoKnowledgeDocument,
+            }}
+          />
         )}
       </section>
 
@@ -514,6 +478,7 @@ export function WorkspaceStagesSection({
         aria-label="知识库工作区"
         aria-hidden={!isVisible('knowledge')}
         onPointerDownCapture={() => focusSlot('knowledge')}
+        onFocusCapture={() => focusSlot('knowledge')}
       >
         {opened.knowledge && (
           <KnowledgeWorkspace
@@ -582,31 +547,28 @@ export function WorkspaceStagesSection({
         aria-label="代码编辑器工作区"
         aria-hidden={!isVisible('editor')}
         onPointerDownCapture={() => focusSlot('editor')}
+        onFocusCapture={() => focusSlot('editor')}
       >
         {opened.editor && (
-          <Suspense
-            fallback={
-              <div className="terminal-workspace-loading">正在载入编辑器…</div>
-            }
-          >
-            <ProjectIdeWorkspace
-              saveNote={
+          <WorkspaceModuleHost
+            workspace="editor"
+            componentProps={{
+              saveNote:
                 commonTerminalProps.bridge?.onSaveMarkdownNote &&
-                ((title, source) =>
+                ((title: string, source: string) =>
                   commonTerminalProps.bridge!.onSaveMarkdownNote!({
                     title,
                     source,
                     category: '数据分析',
-                  }))
-              }
-              active={isVisible('editor')}
-              theme={theme}
-              initialRoot={commonTerminalProps.cwd}
-              librarySnapshot={librarySnapshot}
-              provider={commonTerminalProps.bridge?.provider}
-              renderDocumentPreview={renderDocumentPreview}
-            />
-          </Suspense>
+                  })),
+              active: isVisible('editor'),
+              theme,
+              initialRoot: commonTerminalProps.cwd,
+              librarySnapshot,
+              provider: commonTerminalProps.bridge?.provider,
+              renderDocumentPreview,
+            }}
+          />
         )}
       </section>
 
@@ -615,24 +577,20 @@ export function WorkspaceStagesSection({
         aria-label="Jupyter 实验本工作区"
         aria-hidden={!isVisible('lab')}
         onPointerDownCapture={() => focusSlot('lab')}
+        onFocusCapture={() => focusSlot('lab')}
       >
         {opened.lab && (
-          <Suspense
-            fallback={
-              <div className="terminal-workspace-loading">
-                正在载入 Jupyter…
-              </div>
-            }
-          >
-            <LabWorkspace
-              {...commonTerminalProps}
-              active={isVisible('lab')}
-              hideSidebar={universalSplitActive && effectiveSecondary === 'lab'}
-              universalSplitWithLabPrimary={labUniversalSplitRight}
-              externalCodeLabPush={externalCodeLabPush}
-              onExternalCodeLabPushConsumed={onClearExternalCodeLabPush}
-            />
-          </Suspense>
+          <WorkspaceModuleHost
+            workspace="lab"
+            componentProps={{
+              ...commonTerminalProps,
+              active: isVisible('lab'),
+              hideSidebar: universalSplitActive && effectiveSecondary === 'lab',
+              universalSplitWithLabPrimary: labUniversalSplitRight,
+              externalCodeLabPush,
+              onExternalCodeLabPushConsumed: onClearExternalCodeLabPush,
+            }}
+          />
         )}
       </section>
 
@@ -641,17 +599,13 @@ export function WorkspaceStagesSection({
         aria-label="开发工作区"
         aria-hidden={!isVisible('development')}
         onPointerDownCapture={() => focusSlot('development')}
+        onFocusCapture={() => focusSlot('development')}
       >
         {opened.development && (
-          <Suspense
-            fallback={
-              <div className="terminal-workspace-loading">
-                正在载入开发工作区…
-              </div>
-            }
-          >
-            <DevelopmentWorkspace active={isVisible('development')} />
-          </Suspense>
+          <WorkspaceModuleHost
+            workspace="development"
+            componentProps={{ active: isVisible('development') }}
+          />
         )}
       </section>
 
@@ -660,29 +614,23 @@ export function WorkspaceStagesSection({
         aria-label="Agent 协同中枢工作区"
         aria-hidden={!isVisible('agent')}
         onPointerDownCapture={() => focusSlot('agent')}
+        onFocusCapture={() => focusSlot('agent')}
       >
         {opened.agent && (
-          <Suspense
-            fallback={
-              <div className="terminal-workspace-loading">
-                正在载入 Seamind Agent…
-              </div>
-            }
-          >
-            <AgentWorkspace
-              {...commonTerminalProps}
-              studyRequest={studyRequest}
-              onStudyRequestHandled={(id) =>
+          <WorkspaceModuleHost
+            workspace="agent"
+            componentProps={{
+              ...commonTerminalProps,
+              studyRequest,
+              onStudyRequestHandled: (id: number) =>
                 setStudyRequest((current) =>
                   current?.id === id ? null : current,
-                )
-              }
-              active={isVisible('agent')}
-              hideSidebar={
-                universalSplitActive && effectiveSecondary === 'agent'
-              }
-            />
-          </Suspense>
+                ),
+              active: isVisible('agent'),
+              hideSidebar:
+                universalSplitActive && effectiveSecondary === 'agent',
+            }}
+          />
         )}
       </section>
 
@@ -691,23 +639,18 @@ export function WorkspaceStagesSection({
         aria-label="系统终端工作区"
         aria-hidden={!isVisible('terminal')}
         onPointerDownCapture={() => focusSlot('terminal')}
+        onFocusCapture={() => focusSlot('terminal')}
       >
         {opened.terminal && (
-          <Suspense
-            fallback={
-              <div className="terminal-workspace-loading">
-                正在载入系统终端…
-              </div>
-            }
-          >
-            <ShellWorkspace
-              {...commonTerminalProps}
-              active={isVisible('terminal')}
-              hideSidebar={
-                universalSplitActive && effectiveSecondary === 'terminal'
-              }
-            />
-          </Suspense>
+          <WorkspaceModuleHost
+            workspace="terminal"
+            componentProps={{
+              ...commonTerminalProps,
+              active: isVisible('terminal'),
+              hideSidebar:
+                universalSplitActive && effectiveSecondary === 'terminal',
+            }}
+          />
         )}
       </section>
 
@@ -716,22 +659,22 @@ export function WorkspaceStagesSection({
         aria-label="任务工作区"
         aria-hidden={!isVisible('tasks')}
         onPointerDownCapture={() => focusSlot('tasks')}
+        onFocusCapture={() => focusSlot('tasks')}
       >
         {opened.tasks && (
-          <Suspense
-            fallback={<div className="player-loading">正在载入任务工作台…</div>}
-          >
-            <TaskWorkspace
-              library={librarySnapshot}
-              active={isVisible('tasks')}
-              pendingHabitCount={pendingHabitCount}
-              createRequest={taskCreateRequest}
-              openTaskId={taskOpenId}
-              onOpenTaskHandled={clearTaskOpenIdAction}
-              onCreateRequestHandled={clearTaskCreateRequestAction}
-              onOpenResource={openTaskResourceAction}
-            />
-          </Suspense>
+          <WorkspaceModuleHost
+            workspace="tasks"
+            componentProps={{
+              library: librarySnapshot,
+              active: isVisible('tasks'),
+              pendingHabitCount,
+              createRequest: taskCreateRequest,
+              openTaskId: taskOpenId,
+              onOpenTaskHandled: clearTaskOpenIdAction,
+              onCreateRequestHandled: clearTaskCreateRequestAction,
+              onOpenResource: openTaskResourceAction,
+            }}
+          />
         )}
       </section>
 
@@ -740,14 +683,14 @@ export function WorkspaceStagesSection({
         aria-label="论文工作区"
         aria-hidden={!isVisible('literature')}
         onPointerDownCapture={() => focusSlot('literature')}
+        onFocusCapture={() => focusSlot('literature')}
       >
         {opened.literature && (
-          <Suspense
-            fallback={<div className="player-loading">正在载入论文工作台…</div>}
-          >
-            <LiteratureWorkspace
-              active={isVisible('literature')}
-              onOpenMindmap={(md, title) =>
+          <WorkspaceModuleHost
+            workspace="literature"
+            componentProps={{
+              active: isVisible('literature'),
+              onOpenMindmap: (md: string, title: string) =>
                 onOpenGeneratedMindmap({
                   title: title.trim() || '文献思维导图',
                   markdown: md,
@@ -755,32 +698,34 @@ export function WorkspaceStagesSection({
                   mapType: '文献导图',
                   tags: '论文, 导图',
                   statusMessage: '已从文献解构为思维导图草稿',
-                })
-              }
-              onOpenKnowledgeDoc={async (relativePath, title) => {
+                }),
+              onOpenKnowledgeDoc: async (
+                relativePath: string,
+                title: string,
+              ) => {
                 await onRefreshLibrary();
                 const openedDoc = await libraryApi.openDocument({
                   relativePath,
                 });
                 onOpenKnowledgeWorkspaceNote(openedDoc.document);
                 onSetSaveMessage(`已导入并在知识库打开「${title}」`);
-              }}
-              onImportEpubToShelf={async (epubPath, title) => {
+              },
+              onImportEpubToShelf: async (epubPath: string, title: string) => {
                 const imported = await libraryApi.importEpubBook({
                   sourcePath: epubPath,
                 });
                 await onRefreshLibrary();
                 onOpenLibraryEpub(imported);
                 onSetSaveMessage(`已将论文 EPUB「${title}」导入书架并打开阅读`);
-              }}
-              onPushCodeToLab={(code, title) => {
+              },
+              onPushCodeToLab: (code: string, title: string) => {
                 dispatchCrossPushToLab('python', code, false);
                 onSetSaveMessage(
                   `已将表格「${title}」转为 Pandas 代码并推送至代码实验室`,
                 );
-              }}
-            />
-          </Suspense>
+              },
+            }}
+          />
         )}
       </section>
 
@@ -789,40 +734,44 @@ export function WorkspaceStagesSection({
         aria-label="博客与 RSS 订阅工作区"
         aria-hidden={!isVisible('feed')}
         onPointerDownCapture={() => focusSlot('feed')}
+        onFocusCapture={() => focusSlot('feed')}
       >
         {opened.feed && (
-          <Suspense
-            fallback={<div className="player-loading">正在载入订阅工作区…</div>}
-          >
-            <FeedWorkspace
-              active={isVisible('feed')}
-              provider={providerSettings}
-              externalRevision={feedExternalRevision}
-              focusArticleRequest={feedFocusArticleRequest}
-              onFocusArticleRequestHandled={clearFeedFocusArticleAction}
-              onSelectedArticleChange={selectArticle}
-              onAnalyzeArticle={analyzeArticle}
-              onOpenMindmap={exportFeed}
-            />
-          </Suspense>
+          <WorkspaceModuleHost
+            workspace="feed"
+            componentProps={{
+              active: isVisible('feed'),
+              provider: providerSettings,
+              externalRevision: feedExternalRevision,
+              focusArticleRequest: feedFocusArticleRequest,
+              onFocusArticleRequestHandled: clearFeedFocusArticleAction,
+              onSelectedArticleChange: selectArticle,
+              onAnalyzeArticle: analyzeArticle,
+              onOpenMindmap: exportFeed,
+            }}
+          />
         )}
       </section>
 
       <section
         className={`browser-workspace-stage${slotClass('browser')}${!isVisible('browser') ? ' is-workspace-hidden' : ''}`}
         aria-label="内置研究浏览器工作区"
+        aria-hidden={!isVisible('browser')}
+        onPointerDownCapture={() => focusSlot('browser')}
+        onFocusCapture={() => focusSlot('browser')}
       >
         {opened.browser && (
-          <Suspense
-            fallback={
-              <div className="player-loading">正在载入内置浏览器工作区…</div>
-            }
-          >
-            <BrowserWorkspace
-              active={isVisible('browser')}
-              occluded={browserOccluded}
-              theme={theme}
-              onSaveToKnowledge={async (title, markdown, category) => {
+          <WorkspaceModuleHost
+            workspace="browser"
+            componentProps={{
+              active: isVisible('browser'),
+              occluded: browserOccluded,
+              theme,
+              onSaveToKnowledge: async (
+                title: string,
+                markdown: string,
+                category?: string,
+              ) => {
                 try {
                   await libraryApi.createTextDocument({
                     kind: 'doc',
@@ -836,8 +785,8 @@ export function WorkspaceStagesSection({
                 } catch {
                   return false;
                 }
-              }}
-              onAppendToCurrentNote={async (markdown) => {
+              },
+              onAppendToCurrentNote: async (markdown: string) => {
                 try {
                   const ks = knowledgeSplitRef.current;
                   const targetPath = ks.focusedPath;
@@ -863,8 +812,8 @@ export function WorkspaceStagesSection({
                 } catch {
                   return false;
                 }
-              }}
-              onOpenMindmap={(md, title) =>
+              },
+              onOpenMindmap: (md: string, title: string) =>
                 onOpenGeneratedMindmap({
                   title: title.trim() || '网页导图',
                   markdown: md,
@@ -872,9 +821,12 @@ export function WorkspaceStagesSection({
                   mapType: '网页剪藏',
                   tags: '网页剪藏, 导图',
                   statusMessage: '已从抓取网页生成思维导图草稿',
-                })
-              }
-              onPushToCodeLab={(code, language, title) => {
+                }),
+              onPushToCodeLab: (
+                code: string,
+                language: string,
+                title: string,
+              ) => {
                 const norm = language.trim().toLowerCase();
                 const labLang: TerminalCodeLabLanguage =
                   norm === 'sql' ||
@@ -891,13 +843,13 @@ export function WorkspaceStagesSection({
                           : 'python';
                 dispatchCrossPushToLab(labLang, code, false);
                 onSetSaveMessage(`已将「${title}」推送至代码实验室`);
-              }}
-              onSendToAgent={(prompt, title) => {
+              },
+              onSendToAgent: (prompt: string, title: string) => {
                 dispatchCrossSendToAgent(prompt);
                 onSetSaveMessage(`已将「${title}」发送给 Agent 分析`);
-              }}
-            />
-          </Suspense>
+              },
+            }}
+          />
         )}
       </section>
 
@@ -905,23 +857,23 @@ export function WorkspaceStagesSection({
         className={`whiteboard-workspace-stage${slotClass('whiteboard')}${!isVisible('whiteboard') ? ' is-workspace-hidden' : ''}`}
         aria-label="无限白板工作区"
         onPointerDownCapture={() => focusSlot('whiteboard')}
+        onFocusCapture={() => focusSlot('whiteboard')}
       >
         {opened.whiteboard && (
-          <Suspense
-            fallback={<div className="player-loading">正在载入白板工作区…</div>}
-          >
-            <WhiteboardWorkspace
-              active={isVisible('whiteboard')}
-              theme={theme}
-              documents={librarySnapshot?.documents ?? noEntries}
-              books={librarySnapshot?.books ?? noEntries}
-              pdfBooks={librarySnapshot?.pdfBooks ?? noEntries}
-              focusRequest={whiteboardFocusRequest}
-              onFocusRequestHandled={clearWhiteboardFocusAction}
-              onOpenEntityRef={openWhiteboardEntityRefAction}
-              onExportMindmap={exportWhiteboard}
-            />
-          </Suspense>
+          <WorkspaceModuleHost
+            workspace="whiteboard"
+            componentProps={{
+              active: isVisible('whiteboard'),
+              theme,
+              documents: librarySnapshot?.documents ?? noEntries,
+              books: librarySnapshot?.books ?? noEntries,
+              pdfBooks: librarySnapshot?.pdfBooks ?? noEntries,
+              focusRequest: whiteboardFocusRequest,
+              onFocusRequestHandled: clearWhiteboardFocusAction,
+              onOpenEntityRef: openWhiteboardEntityRefAction,
+              onExportMindmap: exportWhiteboard,
+            }}
+          />
         )}
       </section>
 
@@ -929,17 +881,17 @@ export function WorkspaceStagesSection({
         className={`math-workspace-stage${slotClass('math')}${!isVisible('math') ? ' is-workspace-hidden' : ''}`}
         aria-label="Math 工坊工作区"
         onPointerDownCapture={() => focusSlot('math')}
+        onFocusCapture={() => focusSlot('math')}
       >
         {opened.math && (
-          <Suspense
-            fallback={<div className="player-loading">正在载入 Math 工坊…</div>}
-          >
-            <MathStudioWorkspace
-              active={isVisible('math')}
-              theme={theme}
-              onNotify={setSaveMessageAction}
-            />
-          </Suspense>
+          <WorkspaceModuleHost
+            workspace="math"
+            componentProps={{
+              active: isVisible('math'),
+              theme,
+              onNotify: setSaveMessageAction,
+            }}
+          />
         )}
       </section>
 

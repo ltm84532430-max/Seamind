@@ -1,3 +1,4 @@
+import { useAgentPage } from '../agent/active-page';
 import React, {
   useCallback,
   useEffect,
@@ -153,6 +154,16 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
   const [selectedArticle, setSelectedArticle] = useState<FeedArticle | null>(
     null,
   );
+  useAgentPage('feed', {
+    label:
+      section === 'podcasts'
+        ? '播客'
+        : view === 'list'
+          ? '订阅阅读'
+          : '订阅首页',
+    title: view === 'list' ? selectedArticle?.title : undefined,
+    id: view === 'list' ? selectedArticle?.id : undefined,
+  });
   const handledExternalRevision = useRef(externalRevision ?? 0);
   const handledFocusRequestRef = useRef<number | null>(null);
 
@@ -1352,36 +1363,24 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
     }
   };
 
+  const handleReturnHome = useCallback(() => {
+    setView('home');
+    setFocusReading(false);
+  }, []);
+
+  useEffect(() => {
+    const onReturnHomeEvent = () => {
+      if (isPodcastSectionRef.current) return;
+      handleReturnHome();
+    };
+    window.addEventListener('seamind-feed-return-home', onReturnHomeEvent);
+    return () => {
+      window.removeEventListener('seamind-feed-return-home', onReturnHomeEvent);
+    };
+  }, [handleReturnHome]);
+
   return (
     <div className="feed-workspace-frame">
-      {!isPodcastSection && (
-        <nav className="feed-view-nav" aria-label="RSS 视图">
-          <button
-            type="button"
-            aria-pressed={view === 'home'}
-            onClick={() => {
-              setView('home');
-              setFocusReading(false);
-            }}
-          >
-            今日简报
-          </button>
-          <button
-            type="button"
-            aria-pressed={view === 'list'}
-            onClick={() => setView('list')}
-          >
-            列表阅读
-          </button>
-          <button
-            type="button"
-            className="feed-view-help"
-            onClick={() => setShowShortcuts(true)}
-          >
-            快捷键
-          </button>
-        </nav>
-      )}
       <div
         className="feed-workspace"
         data-view={view}
@@ -1395,6 +1394,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           overview={overview}
           active={active}
           listActive={view === 'list'}
+          onReturnHome={!isPodcastSection ? handleReturnHome : undefined}
           selectedChannelId={selectedChannelId}
           selectedCategory={selectedCategory}
           currentFilterMode={filterMode}
@@ -1481,6 +1481,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
             rules={homeRules}
             onChangeRange={setHomeRange}
             onChangeRules={setHomeRules}
+            onOpenShortcuts={() => setShowShortcuts(true)}
             onOpenArticle={(article) => {
               if (article.audioUrl?.trim()) {
                 setFeedSection('podcasts');
@@ -1543,6 +1544,7 @@ const FeedWorkspaceInner: React.FC<FeedWorkspaceProps> = ({
           onMarkAllRead={handleMarkAllRead}
           onToggleStar={handleToggleStar}
           onPlayAudio={handlePlayAudio}
+          onBackToHome={!isPodcastSection ? handleReturnHome : undefined}
           translatedIds={translatedIds}
         />
 

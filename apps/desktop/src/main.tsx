@@ -140,12 +140,12 @@ function Root() {
 }
 
 async function bootstrapApp() {
-  // Hydrate IndexedDB stores (CodeLab notebooks/drafts/logic-graphs + EPUB covers)
-  // before first render, bounded by a short guard so startup never blocks.
+  // Hydrate Rust local-disk vault + IndexedDB stores (CodeLab notebooks/drafts/logic-graphs + EPUB covers)
+  // before first render, with a generous guard so cold-disk startups finish hydrating cleanly.
   await Promise.race([
     Promise.allSettled([hydrateCodeLabStorage(), hydrateEpubCoverStore()]),
     new Promise<void>((resolve) => {
-      window.setTimeout(resolve, 300);
+      window.setTimeout(resolve, 2500);
     }),
   ]);
 

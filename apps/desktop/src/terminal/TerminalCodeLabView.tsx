@@ -4699,7 +4699,8 @@ export const TerminalCodeLabView = forwardRef<
           '--analysis-left': `${focusLeftRatio}%`,
         } as React.CSSProperties
       }
-      onMouseDown={() => onFocusPane?.()}
+      onPointerDownCapture={() => onFocusPane?.()}
+      onFocusCapture={() => onFocusPane?.()}
       onKeyDown={handleContainerKeyDown}
     >
       {appearance.customCss.trim() ? (

@@ -412,6 +412,41 @@ export interface CliAgentRunResult {
   usedMcp: boolean;
 }
 
+export interface CodeLabVaultDraftEntry {
+  key: string;
+  updatedAt: number;
+  draft: unknown;
+}
+
+export interface CodeLabVaultSnapshot {
+  schemaVersion: number;
+  updatedAt: number;
+  files: unknown[];
+  folders?: string[] | null;
+  logicGraphs?: Record<string, unknown>;
+  drafts?: CodeLabVaultDraftEntry[];
+}
+
+export interface CodeLabVaultSaveResult {
+  ok: boolean;
+  blockedWipe: boolean;
+  fileCount: number;
+  backupCreated: boolean;
+  vaultPath: string;
+  message?: string | null;
+}
+
+export interface CodeLabVaultStatus {
+  vaultDir: string;
+  collectionPath: string;
+  exists: boolean;
+  fileCount: number;
+  folderCount: number;
+  backupCount: number;
+  updatedAt?: number | null;
+  sizeBytes: number;
+}
+
 export const terminalApi = {
   detectShells: () => invoke<TerminalShellOption[]>('terminal_detect_shells'),
   listWslDistros: () =>
@@ -644,8 +679,21 @@ export const terminalApi = {
     systemPrompt?: string | null;
     cwd?: string | null;
     attachMcp?: boolean | null;
+    mcpTools?: Record<string, unknown>[];
     model?: string | null;
   }) => invoke<CliAgentRunResult>('cli_agent_run', args),
   cancelCliAgent: (args: { runId: string }) =>
     invoke<void>('cli_agent_cancel', args),
+  loadCodeLabVault: () =>
+    invoke<CodeLabVaultSnapshot | null>('codelab_vault_load'),
+  saveCodeLabVault: (args: {
+    snapshot: CodeLabVaultSnapshot;
+    allowShrink?: boolean | null;
+  }) =>
+    invoke<CodeLabVaultSaveResult>('codelab_vault_save', {
+      snapshot: args.snapshot,
+      allowShrink: args.allowShrink ?? null,
+    }),
+  getCodeLabVaultStatus: () =>
+    invoke<CodeLabVaultStatus>('codelab_vault_status'),
 };

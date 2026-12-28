@@ -1,3 +1,4 @@
+import { useAgentPage } from '../agent/active-page';
 import React, {
   useCallback,
   useEffect,
@@ -295,6 +296,12 @@ export const LiteratureWorkspace: React.FC<LiteratureWorkspaceProps> = ({
     () => papers.find((p) => p.id === selectedPaperId) || null,
     [papers, selectedPaperId],
   );
+  const activePaper = readerPaper ?? selectedPaper;
+  useAgentPage('literature', {
+    label: readerPaper ? '论文阅读' : '论文库',
+    title: activePaper?.title,
+    id: activePaper?.id,
+  });
   const selectedForGroup = groupSelection
     ? papers.filter((paper) => groupSelection.has(paper.id))
     : [];

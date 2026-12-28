@@ -1,3 +1,4 @@
+import { useAgentPage, useAgentEditorFile } from '../../agent/active-page';
 import {
   lazy,
   Suspense,
@@ -1579,6 +1580,79 @@ export function ProjectIdeWorkspace({
       })
     : { line: 1, col: 1 };
   const activeIsBinary = activeBuffer?.isBinary ?? false;
+  const editingFile = centerMode === 'editor' && !dataActive && !canvasOnly;
+  const editorSession = useMemo(
+    () => (projectRoot ? crypto.randomUUID() : ''),
+    [projectRoot],
+  );
+  const fileId =
+    editingFile && activeBuffer
+      ? editorSession + '/' + activeBuffer.relativePath
+      : undefined;
+  const readableFile =
+    active &&
+    activeBuffer &&
+    fileId &&
+    !activeIsBinary &&
+    !isIpynbPath(activeBuffer.relativePath) &&
+    !/^(?:\.env(?:\..*)?|.*\.(?:pem|key|pfx)|id_(?:rsa|ed25519))$/i.test(
+      activeBuffer.name,
+    );
+  useAgentEditorFile(
+    readableFile && activeBuffer && fileId
+      ? {
+          id: fileId,
+          relativePath: activeBuffer.relativePath,
+          language: activeBuffer.language,
+          content: activeBuffer.content,
+          dirty: activeBuffer.content !== activeBuffer.savedContent,
+          cursorLine: activeCursor.line,
+        }
+      : null,
+  );
+  useAgentPage(
+    'editor',
+    active
+      ? {
+          subView: dataActive
+            ? 'data'
+            : readableFile
+              ? 'code'
+              : centerMode === 'publish' || centerMode === 'testing'
+                ? centerMode
+                : 'default',
+          label: dataActive
+            ? '数据探索'
+            : canvasOnly
+              ? '工程画布'
+              : {
+                  editor: '代码编辑器',
+                  'git-graph': '提交图',
+                  'git-diff': '代码差异',
+                  'git-conflict': '冲突处理',
+                  gpu: 'GPU 监控',
+                  github: 'GitHub',
+                  publish: '发布',
+                  testing: '测试',
+                  architecture: '项目架构',
+                }[centerMode],
+          title: editingFile ? activeBuffer?.name : undefined,
+          id: fileId,
+          detail: [
+            projectRoot.split(/[/\\]/).pop(),
+            editingFile &&
+              splitEditorOpen &&
+              (focusedPane === 'secondary' && secondaryPath
+                ? '右编辑区'
+                : '左编辑区'),
+            editingFile && activeBuffer?.relativePath,
+            editingFile && activeBuffer?.language,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        }
+      : null,
+  );
   const ideLogicOwnerId =
     activeBuffer && !activeIsBinary
       ? makeIdeLogicOwnerId(projectRoot, activeBuffer.relativePath)
@@ -3045,7 +3119,8 @@ export function ProjectIdeWorkspace({
       return (
         <div
           className={`ide-pane-wrap${focusedPane === pane ? ' is-focused' : ''}`}
-          onMouseDown={() => setFocusedPane(pane)}
+          onPointerDownCapture={() => setFocusedPane(pane)}
+          onFocusCapture={() => setFocusedPane(pane)}
         >
           <IdeNotebookEditor
             provider={provider}
@@ -3149,7 +3224,8 @@ export function ProjectIdeWorkspace({
       return (
         <div
           className={`ide-pane-wrap${focusedPane === pane ? ' is-focused' : ''}`}
-          onMouseDown={() => setFocusedPane(pane)}
+          onPointerDownCapture={() => setFocusedPane(pane)}
+          onFocusCapture={() => setFocusedPane(pane)}
         >
           <div className={`ide-md-stage is-mode-${mdMode}`}>
             <div
@@ -3210,7 +3286,8 @@ export function ProjectIdeWorkspace({
     return (
       <div
         className={`ide-pane-wrap${focusedPane === pane ? ' is-focused' : ''}`}
-        onMouseDown={() => setFocusedPane(pane)}
+        onPointerDownCapture={() => setFocusedPane(pane)}
+        onFocusCapture={() => setFocusedPane(pane)}
       >
         {isIpynbPath(buf.relativePath) && (
           <div className="ide-nb-raw-banner">

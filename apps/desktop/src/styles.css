@@ -4,6 +4,7 @@
  */
 @import './ui/base-reset.css';
 @import './app/app-shell.css';
+@import './app/workspace-loading.css';
 @import './library/library-panel.css';
 @import './mindmap/mindmap-canvas.css';
 @import './mindmap/mindmap-themes.css';
