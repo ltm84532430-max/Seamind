@@ -48,15 +48,22 @@ jobs:
         run: |
           # Unit-test binaries do not receive tauri_build's resource.lib app manifest,
           # so comctl32!TaskDialogIndirect needs a side-by-side Common-Controls v6 manifest.
-          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib --no-run
+          $lines = cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib --no-run --message-format=json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $exe = Get-ChildItem apps/desktop/src-tauri/target/debug/deps/markmap_desktop_lib-*.exe | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (-not $exe) { throw "Desktop lib test binary not found" }
+          $exePath = $lines | ForEach-Object {
+            try { $_ | ConvertFrom-Json } catch { $null }
+          } | Where-Object {
+            $_.reason -eq "compiler-artifact" -and $_.target.kind -contains "lib" -and $_.profile.test -eq $true -and $_.executable
+          } | Select-Object -Last 1 -ExpandProperty executable
+          if (-not $exePath -or -not (Test-Path -LiteralPath $exePath)) {
+            throw "Desktop lib test binary not found in Cargo JSON output"
+          }
+          Write-Host "Running desktop lib test binary: $exePath"
           $dir = Join-Path $env:TEMP ("seamind-lib-test-" + [guid]::NewGuid().ToString("N"))
           New-Item -ItemType Directory -Path $dir | Out-Null
           try {
             $dst = Join-Path $dir "markmap_desktop_lib_test.exe"
-            Copy-Item -LiteralPath $exe.FullName -Destination $dst
+            Copy-Item -LiteralPath $exePath -Destination $dst
             @'
           <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
           <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
