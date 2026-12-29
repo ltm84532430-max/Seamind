@@ -6,12 +6,16 @@ import type { EditorView } from 'codemirror';
 import {
   analyzePlanArchitecture,
   blankPlan,
+  createGroupAroundNodes,
+  findNodesInGroup,
   newNode,
   nextRecommendedNode,
   connect,
   flatten,
   moveNode,
+  withoutGroup,
   withoutNode,
+  withoutNodes,
   parsePlan,
   planMarkdown,
   projectKey,
@@ -42,6 +46,11 @@ import {
   shareable,
   validateProposals,
 } from '../src/terminal/engineering-studio/proposals';
+import {
+  CANVAS_QUICK_NODE_PRESETS,
+  resolveStudioNodeIcon,
+  resolveStudioNodeLanguageIcon,
+} from '../src/terminal/engineering-studio/node-icons';
 
 describe('engineering plans', () => {
   it('keeps the workspace key stable and separates unrelated projects', () => {
@@ -237,8 +246,9 @@ describe('engineering agent file review', () => {
 describe('engineering studio P0-P3 upgrades', () => {
   it('provides 23-language comparison matrix, cross-language idioms, and profile-driven decisions', () => {
     expect(languageMatrix).toHaveLength(23);
-    expect(languageMatrix.filter((l) => l.tier === 'deep')).toHaveLength(8);
-    expect(crossLanguageIdioms.length).toBeGreaterThanOrEqual(3);
+    expect(languageMatrix.filter((l) => l.tier === 'deep')).toHaveLength(9);
+    expect(languages).toContain('r');
+    expect(crossLanguageIdioms.length).toBeGreaterThanOrEqual(4);
 
     const p = blankPlan();
     p.goal = '股票 CSV 实验分析';
@@ -385,6 +395,33 @@ describe('engineering studio P0-P3 upgrades', () => {
     expect(rustCode).toContain('pub struct ModelTrainer {');
     expect(rustCode).toContain('pub fn predict(&self) -> f64');
 
+    const cCode = buildClassCode('c', {
+      className: 'ModelTrainer',
+      parentClass: '',
+      attributes: 'weight, bias',
+      methods: 'predict',
+      typed: true,
+      includeInit: true,
+      includeTest: false,
+    });
+    expect(cCode).toContain('} ModelTrainer;');
+    expect(cCode).toContain('modeltrainer_init(');
+
+    const rCode = buildClassCode('r', {
+      className: 'ModelTrainer',
+      parentClass: '',
+      attributes: 'model, dataset',
+      methods: 'train, predict',
+      typed: false,
+      includeInit: true,
+      includeTest: true,
+    });
+    expect(rCode).toContain('R6::R6Class(');
+    expect(rCode).toContain(
+      'initialize = function(model = NULL, dataset = NULL)',
+    );
+    expect(rCode).toContain('testthat::test_that(');
+
     const initial = '# header\n';
     const view = makeEditor(initial);
     insertRawCode(view, initial.length, initial.length, pyCode, [], '定义类');
@@ -393,5 +430,213 @@ describe('engineering studio P0-P3 upgrades', () => {
     );
     expect(undo(view)).toBe(true);
     expect(view.state.doc.toString()).toBe(initial);
+  });
+
+  it('covers granular script primitives across all 9 deep languages including R', () => {
+    const requiredSections = [
+      '数据类型与集合',
+      '运算符与表达式',
+      '分支与循环',
+      '函数与闭包',
+      '结构体 / 类与抽象',
+    ];
+    for (const lang of languages) {
+      const sections = new Set(templatesFor(lang).map((t) => t.section));
+      for (const sec of requiredSections) {
+        expect(sections.has(sec)).toBe(true);
+      }
+    }
+    const rTemplates = templatesFor('r');
+    expect(rTemplates.length).toBeGreaterThanOrEqual(10);
+    expect(rTemplates.some((t) => t.title.includes('data.frame'))).toBe(true);
+    expect(rTemplates.some((t) => t.classBuilder)).toBe(true);
+  });
+
+  it('supports whiteboard groups, multi-delete, and 4-side edge anchors on roundtrip', () => {
+    const n1 = {
+      ...newNode('数据类型', 0, '脚本', '', 'datatype'),
+      x: 100,
+      y: 100,
+    };
+    const n2 = {
+      ...newNode('条件分支', 1, '脚本', '', 'branch'),
+      x: 320,
+      y: 100,
+    };
+    const n3 = { ...newNode('外部节点', 2, '其他'), x: 900, y: 600 };
+    let p = blankPlan('分组与锚点');
+    p = { ...p, nodes: [n1, n2, n3] };
+    p = connect(p, {
+      from: n1.id,
+      to: n2.id,
+      kind: '数据流',
+      fromSide: 'right',
+      toSide: 'left',
+    });
+    const grouped = createGroupAroundNodes(
+      p,
+      [n1.id, n2.id],
+      '脚本主流程',
+      'emerald',
+    );
+    expect(grouped.group).not.toBeNull();
+    expect(findNodesInGroup(grouped.group!, grouped.plan.nodes)).toEqual([
+      n1.id,
+      n2.id,
+    ]);
+
+    // Default Delete on group removes ONLY frame and keeps cards
+    const ungrouped = withoutGroup(grouped.plan, grouped.group!.id, false);
+    expect(ungrouped.groups).toBeUndefined();
+    expect(ungrouped.nodes).toHaveLength(3);
+
+    // Shift+Delete on group deletes frame and member cards together
+    const purged = withoutGroup(grouped.plan, grouped.group!.id, true);
+    expect(purged.groups).toBeUndefined();
+    expect(purged.nodes.map((n) => n.id)).toEqual([n3.id]);
+    expect(purged.edges).toEqual([]);
+
+    // Batch multi-node delete
+    const batchDel = withoutNodes(grouped.plan, new Set([n1.id, n3.id]));
+    expect(batchDel.nodes.map((n) => n.id)).toEqual([n2.id]);
+    expect(batchDel.edges).toEqual([]);
+
+    // Roundtrip persistence of groups + 4-side anchors
+    const restored = parsePlan(JSON.stringify(grouped.plan));
+    expect(restored.groups).toHaveLength(1);
+    expect(restored.groups?.[0].tone).toBe('emerald');
+    expect(restored.edges[0].fromSide).toBe('right');
+    expect(restored.edges[0].toSide).toBe('left');
+  });
+
+  it('resolves script logic, language, database, middleware, and explicit node icons and preserves icon on roundtrip', () => {
+    expect(resolveStudioNodeIcon({ title: '定义类', group: 'Python' }).id).toBe(
+      'struct',
+    );
+    expect(
+      resolveStudioNodeIcon({ title: '条件分支 if / elif', group: '控制流' })
+        .id,
+    ).toBe('branch');
+    expect(
+      resolveStudioNodeIcon({ title: '循环迭代 for / while', group: '控制流' })
+        .id,
+    ).toBe('loop');
+    expect(
+      resolveStudioNodeIcon({ title: '运算符与管道 (|>)', group: 'R' }).id,
+    ).toBe('operator');
+    expect(
+      resolveStudioNodeIcon({ title: '基础类型与集合', group: 'Python' }).id,
+    ).toBe('datatype');
+    expect(
+      resolveStudioNodeIcon({ title: '函数与闭包', group: 'Rust' }).id,
+    ).toBe('func');
+    expect(
+      resolveStudioNodeIcon({ title: 'Python 核心服务', group: 'Python' }).id,
+    ).toBe('python');
+    expect(
+      resolveStudioNodeIcon({ title: 'R 统计分析脚本', group: 'R' }).id,
+    ).toBe('r');
+    expect(
+      resolveStudioNodeIcon({
+        title: 'PostgreSQL 交易主库',
+        group: '数据与消息底座',
+        templates: ['sql/建表'],
+      }).id,
+    ).toBe('postgresql');
+    expect(
+      resolveStudioNodeIcon({ title: 'Redis 热点缓存', group: '存储层' }).id,
+    ).toBe('redis');
+    expect(
+      resolveStudioNodeIcon({ title: 'ClickHouse 经营大盘', group: '观测层' })
+        .id,
+    ).toBe('clickhouse');
+    expect(
+      resolveStudioNodeIcon({ title: 'DuckDB 查询', group: '数据层' }).id,
+    ).toBe('duckdb');
+    expect(
+      resolveStudioNodeIcon({ title: 'SQLite 实验记录', group: '存储层' }).id,
+    ).toBe('sqlite');
+    expect(
+      resolveStudioNodeIcon({ title: 'MongoDB 文档库', group: '数据库' }).id,
+    ).toBe('mongodb');
+    expect(
+      resolveStudioNodeIcon({ title: 'MQ 事务消息总线', group: '数据底座' }).id,
+    ).toBe('mq');
+    expect(
+      resolveStudioNodeIcon({
+        title: '自定义模块',
+        path: 'src/engine.rs',
+      }).id,
+    ).toBe('rust');
+    expect(
+      resolveStudioNodeIcon({
+        title: '自定义分析',
+        path: 'scripts/model.R',
+      }).id,
+    ).toBe('r');
+    expect(
+      resolveStudioNodeIcon({
+        title: '任意节点',
+        icon: 'mysql',
+        path: 'src/main.py',
+      }).id,
+    ).toBe('mysql');
+
+    const dbPresets = CANVAS_QUICK_NODE_PRESETS.filter(
+      (p) => p.section === '数据库与存储',
+    );
+    expect(dbPresets.length).toBeGreaterThanOrEqual(8);
+    const scriptPresets = CANVAS_QUICK_NODE_PRESETS.filter(
+      (p) => p.section === '脚本逻辑块',
+    );
+    expect(scriptPresets).toHaveLength(6);
+
+    const plan = blankPlan('图标持久化');
+    plan.nodes.push(newNode('Redis 缓存', 0, '存储层', '热点缓存', 'redis'));
+    const restored = parsePlan(JSON.stringify(plan));
+    expect(restored.nodes[0].icon).toBe('redis');
+
+    // Miniature language badges for fine-grained logic cards on canvas
+    expect(
+      resolveStudioNodeLanguageIcon({
+        title: '定义类',
+        group: 'Python',
+        templates: ['python/定义类'],
+      })?.id,
+    ).toBe('python');
+    expect(
+      resolveStudioNodeLanguageIcon({
+        title: '结构体与 impl',
+        group: 'Rust',
+        templates: ['rust/结构体与 impl'],
+      })?.id,
+    ).toBe('rust');
+    expect(
+      resolveStudioNodeLanguageIcon({
+        title: '向量 (c / seq) 与基础类型',
+        group: 'R',
+        templates: ['r/向量 (c / seq) 与基础类型'],
+      })?.id,
+    ).toBe('r');
+    expect(
+      resolveStudioNodeLanguageIcon({
+        title: 'CASE WHEN 条件分支',
+        group: 'SQL',
+        templates: ['sql/CASE WHEN 条件分支'],
+      })?.id,
+    ).toBe('sql');
+    expect(
+      resolveStudioNodeLanguageIcon({
+        title: '条件分支',
+        group: '控制流',
+        path: 'src/model.R',
+      })?.id,
+    ).toBe('r');
+    expect(
+      resolveStudioNodeLanguageIcon({
+        title: '条件分支',
+        group: '控制流',
+      }),
+    ).toBeNull();
   });
 });

@@ -274,6 +274,14 @@ export const TERMINAL_SLASH_COMMANDS: TerminalSlashCommandSpec[] = [
     hint: '/code python 验证快速傅里叶变换示例',
   },
   {
+    id: 'studio',
+    command: '/studio',
+    title: '工程思维工坊 · 架构画布与脚本蓝图控制',
+    description:
+      '直接操控编辑器中的工程画布：绘制系统架构图、细粒度脚本流程图、管理技术选型、分组框与代码 Diff 提案',
+    hint: '/studio 设计一套高可用负载均衡架构图并自动分组排版',
+  },
+  {
     id: 'dev',
     command: '/dev',
     title: '开发现场',
@@ -331,6 +339,13 @@ export const TERMINAL_SLASH_COMMANDS: TerminalSlashCommandSpec[] = [
 ];
 
 export const TERMINAL_RESOURCE_MENTIONS: TerminalMentionSpec[] = [
+  {
+    id: 'studio',
+    token: '#studio',
+    label: '工程思维工坊画布与方案',
+    description: '挂载当前项目的工程方案、画布节点连线、分组框与技术选型上下文',
+    category: 'pane',
+  },
   {
     id: 'dev',
     token: '#dev',

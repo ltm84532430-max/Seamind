@@ -719,3 +719,92 @@ export function tokenizeMinimapLine(
 
   return tokens;
 }
+
+function quotePowerShellArg(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+function quotePosixArg(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+function stripFileExtension(relativePath: string): string {
+  const normalized = relativePath.replace(/\\/g, '/');
+  const slash = normalized.lastIndexOf('/');
+  const dot = normalized.lastIndexOf('.');
+  return dot > slash ? normalized.slice(0, dot) : normalized;
+}
+
+/**
+ * Returns the shell command to run the active file directly inside the IDE's
+ * bottom VS Code-style terminal, or null if the language is not runnable.
+ */
+export function buildIdeTerminalRunCommand(params: {
+  language: IdeLanguageId;
+  relativePath: string;
+  pythonPath?: string | null;
+  shell?: 'powershell' | 'pwsh' | 'cmd' | 'bash' | 'zsh' | 'sh' | 'wsl';
+}): string | null {
+  const rel = params.relativePath.replace(/\\/g, '/').trim();
+  if (!rel) return null;
+  const isPwsh =
+    !params.shell || params.shell === 'powershell' || params.shell === 'pwsh';
+  const q = isPwsh ? quotePowerShellArg : quotePosixArg;
+
+  switch (params.language) {
+    case 'python': {
+      const py = params.pythonPath?.trim();
+      if (py) {
+        return isPwsh ? `& ${q(py)} -u ${q(rel)}` : `${q(py)} -u ${q(rel)}`;
+      }
+      return `python -u ${q(rel)}`;
+    }
+    case 'javascript':
+      return `node ${q(rel)}`;
+    case 'typescript':
+      return `npx tsx ${q(rel)}`;
+    case 'r':
+      return `Rscript ${q(rel)}`;
+    case 'c': {
+      const out = `${stripFileExtension(rel)}${isPwsh ? '.exe' : ''}`;
+      if (isPwsh) {
+        const execPath =
+          out.startsWith('./') || out.includes(':') ? out : `./${out}`;
+        return `gcc ${q(rel)} -o ${q(out)} ; if ($?) { & ${q(execPath)} }`;
+      }
+      const execPath =
+        out.startsWith('./') || out.startsWith('/') ? out : `./${out}`;
+      return `gcc ${q(rel)} -o ${q(out)} && ${q(execPath)}`;
+    }
+    case 'cpp': {
+      const out = `${stripFileExtension(rel)}${isPwsh ? '.exe' : ''}`;
+      if (isPwsh) {
+        const execPath =
+          out.startsWith('./') || out.includes(':') ? out : `./${out}`;
+        return `g++ -std=c++17 ${q(rel)} -o ${q(out)} ; if ($?) { & ${q(execPath)} }`;
+      }
+      const execPath =
+        out.startsWith('./') || out.startsWith('/') ? out : `./${out}`;
+      return `g++ -std=c++17 ${q(rel)} -o ${q(out)} && ${q(execPath)}`;
+    }
+    case 'rust':
+      return 'cargo run';
+    case 'shell':
+      return isPwsh && /\.ps1$/i.test(rel) ? `& ${q(rel)}` : `bash ${q(rel)}`;
+    default:
+      return null;
+  }
+}
+
+export function isRunnableIdeLanguage(language: IdeLanguageId): boolean {
+  return (
+    language === 'python' ||
+    language === 'javascript' ||
+    language === 'typescript' ||
+    language === 'r' ||
+    language === 'c' ||
+    language === 'cpp' ||
+    language === 'rust' ||
+    language === 'shell'
+  );
+}

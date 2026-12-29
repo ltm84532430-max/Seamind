@@ -459,6 +459,76 @@ export function IconBookStack(props: IconProps) {
   );
 }
 
+/** Whiteboard-aligned Canvas Interaction Dock Icons */
+export function IconCursor(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3.4 2.4l8.8 5.2-3.8 1.2-1.9 3.6-3.1-10z" />
+    </Svg>
+  );
+}
+
+export function IconMarquee(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect
+        x="2.6"
+        y="2.6"
+        width="10.8"
+        height="10.8"
+        rx="1.6"
+        strokeDasharray="2.4 2"
+      />
+    </Svg>
+  );
+}
+
+export function IconHand(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5.4 8.5V4.6a.9.9 0 0 1 1.8 0v2.9" />
+      <path d="M7.2 7.2V3.6a.9.9 0 0 1 1.8 0v3.9" />
+      <path d="M9 7.5V4.4a.9.9 0 0 1 1.8 0v3.5" />
+      <path d="M10.8 7.8V5.9a.9.9 0 0 1 1.8 0v4.1a3.6 3.6 0 0 1-3.6 3.6H7.6a3.2 3.2 0 0 1-2.8-1.6L3.4 9.2a.95.95 0 0 1 1.5-1.1l.5.4" />
+    </Svg>
+  );
+}
+
+export function IconGroupBox(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect
+        x="2.2"
+        y="2.4"
+        width="11.6"
+        height="11.2"
+        rx="1.8"
+        strokeDasharray="3 2"
+      />
+      <path d="M4.6 5.4h3.8" />
+    </Svg>
+  );
+}
+
+export function IconOperator(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3.2 5.4h3.6M5 3.6v3.6M9.6 5.4h3.2M9.4 10.6h3.4M9.4 12.8h3.4M3.5 12.6l3.2-3.2" />
+    </Svg>
+  );
+}
+
+export function IconRepeat(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M11.6 3.2l1.8 1.8-1.8 1.8" />
+      <path d="M3.2 7.4V6.2A1.2 1.2 0 0 1 4.4 5h9" />
+      <path d="M4.4 12.8L2.6 11l1.8-1.8" />
+      <path d="M12.8 8.6v1.2a1.2 1.2 0 0 1-1.2 1.2h-9" />
+    </Svg>
+  );
+}
+
 export function CategoryIcon({
   name,
   size = 13,
@@ -503,11 +573,24 @@ export function SectionIcon({
   name: string;
   size?: number;
 }) {
-  if (name.includes('面向对象')) {
-    return <IconCube size={size} className="es-cat-icon" />;
+  if (name.includes('数据类型') || name.includes('集合')) {
+    return <IconBraces size={size} className="es-cat-icon" />;
+  }
+  if (name.includes('运算符') || name.includes('表达式')) {
+    return <IconOperator size={size} className="es-cat-icon" />;
+  }
+  if (name.includes('分支') || name.includes('循环')) {
+    return <IconRepeat size={size} className="es-cat-icon" />;
   }
   if (name.includes('函数')) {
     return <IconFunction size={size} className="es-cat-icon" />;
+  }
+  if (
+    name.includes('面向对象') ||
+    name.includes('结构体') ||
+    name.includes('类')
+  ) {
+    return <IconCube size={size} className="es-cat-icon" />;
   }
   return <IconDatabase size={size} className="es-cat-icon" />;
 }

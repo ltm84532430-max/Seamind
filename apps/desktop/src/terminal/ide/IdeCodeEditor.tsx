@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
@@ -22,6 +23,13 @@ import {
 import { tags } from '@lezer/highlight';
 import { basicSetup, EditorView } from 'codemirror';
 import type { Theme } from '../../app/app-storage';
+import { THEME_PALETTE_CHANGED_EVENT } from '../../ui/theme-engine';
+import {
+  resolveCodeLabFontFamilyCss,
+  resolveCodeLabPalette,
+  useCodeLabAppearance,
+  type CodeLabEditorAppearance,
+} from '../codelab-appearance';
 import { createIdeCompletionExtension } from './completions/engine';
 import { ideApi } from './ide-api';
 import { buildIdeLanguageExtension } from './ide-languages';
@@ -52,6 +60,8 @@ const externalSyncAnnotation = Annotation.define<boolean>();
 const dualSyncAnnotation = Annotation.define<boolean>();
 const languageCompartment = new Compartment();
 const themeCompartment = new Compartment();
+const wrapCompartment = new Compartment();
+const tabSizeCompartment = new Compartment();
 
 type EditorDecorationSet = Exclude<
   Parameters<typeof EditorView.decorations.of>[0],
@@ -164,24 +174,113 @@ export interface IdeCodeEditorProps {
   onRunInteractiveCode?: (title: string, code: string) => void;
 }
 
-function buildIdeHighlightStyle(): HighlightStyle {
-  return HighlightStyle.define([
+function buildIdeAppearanceExtensions(
+  theme: Theme,
+  appearance: CodeLabEditorAppearance,
+): Extension[] {
+  const palette = resolveCodeLabPalette(appearance.themePreset, theme);
+  const isSystem = appearance.themePreset === 'system';
+  const fontFamily = resolveCodeLabFontFamilyCss(appearance.fontFamily);
+  const lineNumberSize = `${Math.max(10, appearance.fontSize - 2)}px`;
+
+  const editorTheme = EditorView.theme(
     {
-      tag: [tags.keyword, tags.controlKeyword, tags.definitionKeyword],
-      color: 'var(--ui-syntax-kw, #7c3aed)',
+      '&': {
+        height: '100%',
+        fontSize: `${appearance.fontSize}px`,
+        backgroundColor: isSystem ? 'var(--ui-surface-canvas)' : palette.bg,
+        color: isSystem ? 'var(--ui-ink-primary)' : palette.fg,
+        fontFamily,
+      },
+      '.cm-scroller': {
+        overflow: 'auto',
+        fontFamily: 'inherit',
+        lineHeight: String(appearance.lineHeight),
+      },
+      '.cm-content': {
+        padding: '10px 0 60px 0',
+        caretColor: isSystem ? 'var(--ui-accent-solid)' : palette.caret,
+      },
+      '.cm-line': {
+        padding: '0 14px 0 10px',
+      },
+      '.cm-gutters': {
+        backgroundColor: isSystem
+          ? 'var(--ui-surface-canvas)'
+          : palette.gutterBg,
+        color: isSystem ? 'var(--ui-ink-muted)' : palette.gutterFg,
+        borderRight: appearance.showLineNumbers
+          ? `1px solid ${isSystem ? 'var(--ui-border-subtle)' : palette.border}`
+          : 'none',
+        minWidth: appearance.showLineNumbers ? '46px' : '0px',
+        display: appearance.showLineNumbers ? 'flex' : 'none',
+        userSelect: 'none',
+      },
+      '.cm-lineNumbers .cm-gutterElement': {
+        fontSize: lineNumberSize,
+        fontVariantNumeric: 'tabular-nums',
+      },
+      '.cm-activeLineGutter': {
+        backgroundColor: isSystem
+          ? 'var(--ui-surface-hover)'
+          : palette.activeLine,
+        color: isSystem ? 'var(--ui-ink-primary)' : palette.gutterActiveFg,
+        fontWeight: '600',
+      },
+      '.cm-activeLine': {
+        backgroundColor: isSystem
+          ? 'color-mix(in srgb, var(--ui-accent-solid) 6%, transparent)'
+          : palette.activeLine,
+      },
+      '.cm-cursor, .cm-dropCursor': {
+        borderLeftColor: isSystem ? 'var(--ui-accent-solid)' : palette.caret,
+        borderLeftWidth: '1.8px',
+      },
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, &.cm-focused .cm-selectionBackground, .cm-selectionBackground':
+        {
+          backgroundColor: isSystem
+            ? 'color-mix(in srgb, var(--ui-accent-solid) 20%, transparent)'
+            : palette.selection,
+        },
+      '&.cm-focused .cm-matchingBracket, &.cm-focused .cm-nonmatchingBracket': {
+        backgroundColor: palette.bracket,
+        outline: `1px solid ${isSystem ? 'var(--ui-accent-solid)' : palette.caret}`,
+      },
+    },
+    { dark: palette.isDark },
+  );
+
+  const highlightStyle = HighlightStyle.define([
+    {
+      tag: [
+        tags.keyword,
+        tags.controlKeyword,
+        tags.definitionKeyword,
+        tags.moduleKeyword,
+        tags.operatorKeyword,
+        tags.modifier,
+      ],
+      color: isSystem ? 'var(--ui-syntax-kw, #7c3aed)' : palette.tokKw,
       fontWeight: '600',
     },
     {
-      tag: [tags.string, tags.special(tags.string)],
-      color: 'var(--ui-syntax-str, #0f766e)',
+      tag: [tags.string, tags.special(tags.string), tags.regexp, tags.escape],
+      color: isSystem ? 'var(--ui-syntax-str, #0f766e)' : palette.tokStr,
     },
     {
-      tag: [tags.number, tags.bool, tags.atom, tags.null],
-      color: 'var(--ui-syntax-num, #b45309)',
+      tag: [
+        tags.number,
+        tags.integer,
+        tags.float,
+        tags.bool,
+        tags.atom,
+        tags.null,
+      ],
+      color: isSystem ? 'var(--ui-syntax-num, #b45309)' : palette.tokNum,
     },
     {
-      tag: [tags.comment, tags.lineComment, tags.blockComment],
-      color: 'var(--ui-syntax-comment, #64748b)',
+      tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment],
+      color: isSystem ? 'var(--ui-syntax-comment, #64748b)' : palette.tokCmt,
       fontStyle: 'italic',
     },
     {
@@ -190,70 +289,28 @@ function buildIdeHighlightStyle(): HighlightStyle {
         tags.function(tags.propertyName),
         tags.definition(tags.variableName),
       ],
-      color: 'var(--ui-syntax-fn, #2563eb)',
+      color: isSystem ? 'var(--ui-syntax-fn, #2563eb)' : palette.tokFn,
     },
     {
-      tag: [tags.typeName, tags.className, tags.namespace],
-      color: 'var(--ui-syntax-type, #0d9488)',
+      tag: [tags.typeName, tags.className, tags.namespace, tags.macroName],
+      color: isSystem ? 'var(--ui-syntax-type, #0d9488)' : palette.tokType,
     },
     {
-      tag: [tags.operator, tags.punctuation],
-      color: 'var(--ui-ink-secondary, #475569)',
+      tag: [tags.propertyName, tags.attributeName, tags.self],
+      color: isSystem ? 'var(--ui-syntax-prop, #6645d4)' : palette.tokProp,
+    },
+    {
+      tag: [
+        tags.operator,
+        tags.compareOperator,
+        tags.logicOperator,
+        tags.punctuation,
+      ],
+      color: isSystem ? 'var(--ui-ink-secondary, #475569)' : palette.tokOp,
     },
   ]);
-}
 
-function buildIdeEditorTheme(theme: Theme): Extension {
-  const isDark = theme !== 'light';
-  return EditorView.theme(
-    {
-      '&': {
-        height: '100%',
-        fontSize: '13px',
-        backgroundColor: 'var(--ui-surface-canvas)',
-        color: 'var(--ui-ink-primary)',
-        fontFamily:
-          "var(--font-mono, 'JetBrains Mono', 'Cascadia Code', Consolas, monospace)",
-      },
-      '.cm-scroller': {
-        overflow: 'auto',
-        fontFamily:
-          "var(--font-mono, 'JetBrains Mono', 'Cascadia Code', Consolas, monospace)",
-        lineHeight: '1.6',
-      },
-      '.cm-content': {
-        padding: '10px 0 60px 0',
-        caretColor: 'var(--ui-accent-solid)',
-      },
-      '.cm-line': {
-        padding: '0 14px 0 10px',
-      },
-      '.cm-gutters': {
-        backgroundColor: 'var(--ui-surface-canvas)',
-        color: 'var(--ui-ink-muted)',
-        borderRight: '1px solid var(--ui-border-subtle)',
-        minWidth: '46px',
-      },
-      '.cm-activeLineGutter': {
-        backgroundColor: 'var(--ui-surface-hover)',
-        color: 'var(--ui-ink-primary)',
-        fontWeight: '600',
-      },
-      '.cm-activeLine': {
-        backgroundColor:
-          'color-mix(in srgb, var(--ui-accent-solid) 6%, transparent)',
-      },
-      '.cm-cursor, .cm-dropCursor': {
-        borderLeftColor: 'var(--ui-accent-solid)',
-        borderLeftWidth: '1.8px',
-      },
-      '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
-        backgroundColor:
-          'color-mix(in srgb, var(--ui-accent-solid) 20%, transparent)',
-      },
-    },
-    { dark: isDark },
-  );
+  return [editorTheme, syntaxHighlighting(highlightStyle)];
 }
 
 interface HoverPopupState {
@@ -291,11 +348,13 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   onGotoDefinition,
   onRunInteractiveCode,
 }: IdeCodeEditorProps) {
+  const appearance = useCodeLabAppearance();
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const rightHostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const rightViewRef = useRef<EditorView | null>(null);
+  const recalcDualLayoutRef = useRef<(() => void) | null>(null);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapWrapRef = useRef<HTMLDivElement | null>(null);
   const minimapSliderRef = useRef<HTMLDivElement | null>(null);
@@ -361,6 +420,8 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   diagnosticsRef.current = diagnostics;
   const themeRef = useRef(theme);
   themeRef.current = theme;
+  const appearanceRef = useRef(appearance);
+  appearanceRef.current = appearance;
   const showMinimapRef = useRef(showMinimap);
   showMinimapRef.current = showMinimap;
   const isPythonRef = useRef(language === 'python');
@@ -374,7 +435,22 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     linesPerPage: number;
   }>({ beyondEof: false, totalLines: 1, linesPerPage: 32 });
 
-  const highlightStyle = useMemo(() => buildIdeHighlightStyle(), []);
+  const surfaceStyle = useMemo<CSSProperties | undefined>(() => {
+    if (appearance.themePreset === 'system') return undefined;
+    const pal = resolveCodeLabPalette(appearance.themePreset, theme);
+    return {
+      '--ide-code-bg': pal.bg,
+      '--ide-code-fg': pal.fg,
+      '--ide-code-gutter-fg': pal.gutterFg,
+      '--ide-code-border': pal.border,
+      '--ide-code-slider': pal.isDark
+        ? 'rgba(255, 255, 255, 0.10)'
+        : 'rgba(15, 23, 42, 0.08)',
+      '--ide-code-slider-hover': pal.isDark
+        ? 'rgba(255, 255, 255, 0.18)'
+        : 'rgba(15, 23, 42, 0.14)',
+    } as CSSProperties;
+  }, [appearance.themePreset, theme]);
 
   const interactiveCells = useMemo(
     () => (language === 'python' ? detectInteractiveCells(value) : []),
@@ -451,28 +527,45 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    const isDark = themeRef.current !== 'light';
-    const palette: Record<MinimapTokenKind, string> = isDark
-      ? {
-          keyword: 'rgba(192, 132, 252, 0.88)',
-          string: 'rgba(251, 146, 60, 0.82)',
-          comment: 'rgba(100, 145, 115, 0.62)',
-          number: 'rgba(163, 230, 53, 0.82)',
-          type: 'rgba(56, 189, 248, 0.86)',
-          function: 'rgba(250, 204, 21, 0.86)',
-          ident: 'rgba(196, 214, 238, 0.68)',
-          punct: 'rgba(148, 163, 184, 0.45)',
-        }
-      : {
-          keyword: 'rgba(124, 58, 237, 0.82)',
-          string: 'rgba(15, 118, 110, 0.78)',
-          comment: 'rgba(100, 116, 139, 0.48)',
-          number: 'rgba(180, 83, 9, 0.78)',
-          type: 'rgba(2, 132, 199, 0.82)',
-          function: 'rgba(37, 99, 235, 0.8)',
-          ident: 'rgba(30, 41, 59, 0.56)',
-          punct: 'rgba(100, 116, 139, 0.42)',
-        };
+    const activeAppearance = appearanceRef.current;
+    const resolvedPal = resolveCodeLabPalette(
+      activeAppearance.themePreset,
+      themeRef.current,
+    );
+    const isDark = resolvedPal.isDark;
+    const palette: Record<MinimapTokenKind, string> =
+      activeAppearance.themePreset !== 'system'
+        ? {
+            keyword: resolvedPal.tokKw,
+            string: resolvedPal.tokStr,
+            comment: resolvedPal.tokCmt,
+            number: resolvedPal.tokNum,
+            type: resolvedPal.tokType,
+            function: resolvedPal.tokFn,
+            ident: resolvedPal.fg,
+            punct: resolvedPal.gutterFg,
+          }
+        : isDark
+          ? {
+              keyword: 'rgba(192, 132, 252, 0.88)',
+              string: 'rgba(251, 146, 60, 0.82)',
+              comment: 'rgba(100, 145, 115, 0.62)',
+              number: 'rgba(163, 230, 53, 0.82)',
+              type: 'rgba(56, 189, 248, 0.86)',
+              function: 'rgba(250, 204, 21, 0.86)',
+              ident: 'rgba(196, 214, 238, 0.68)',
+              punct: 'rgba(148, 163, 184, 0.45)',
+            }
+          : {
+              keyword: 'rgba(124, 58, 237, 0.82)',
+              string: 'rgba(15, 118, 110, 0.78)',
+              comment: 'rgba(100, 116, 139, 0.48)',
+              number: 'rgba(180, 83, 9, 0.78)',
+              type: 'rgba(2, 132, 199, 0.82)',
+              function: 'rgba(37, 99, 235, 0.8)',
+              ident: 'rgba(30, 41, 59, 0.56)',
+              punct: 'rgba(100, 116, 139, 0.42)',
+            };
 
     const { minimapScrollY, totalLines } = geom;
     const tokensByLine = tokenizedLinesRef.current;
@@ -951,17 +1044,23 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
       doc: value,
       extensions: [
         basicSetup,
-        EditorState.tabSize.of(4),
+        tabSizeCompartment.of(
+          EditorState.tabSize.of(appearanceRef.current.tabSize),
+        ),
+        wrapCompartment.of(
+          appearanceRef.current.wordWrap ? EditorView.lineWrapping : [],
+        ),
         EditorState.readOnly.of(readOnly),
         EditorView.editable.of(!readOnly),
-        syntaxHighlighting(highlightStyle),
         languageCompartment.of(
           buildIdeLanguageExtension(
             languageRef.current,
             relativePathRef.current,
           ),
         ),
-        themeCompartment.of(buildIdeEditorTheme(themeRef.current)),
+        themeCompartment.of(
+          buildIdeAppearanceExtensions(themeRef.current, appearanceRef.current),
+        ),
         diagnosticsField,
         ...createViewExtensions('primary'),
       ],
@@ -1023,7 +1122,6 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     createViewExtensions,
     fileKey,
     flushPendingChange,
-    highlightStyle,
     readOnly,
     scheduleMinimapDraw,
     scheduleMinimapTokenize,
@@ -1053,17 +1151,23 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
       doc: initialDoc,
       extensions: [
         basicSetup,
-        EditorState.tabSize.of(4),
+        tabSizeCompartment.of(
+          EditorState.tabSize.of(appearanceRef.current.tabSize),
+        ),
+        wrapCompartment.of(
+          appearanceRef.current.wordWrap ? EditorView.lineWrapping : [],
+        ),
         EditorState.readOnly.of(readOnly),
         EditorView.editable.of(!readOnly),
-        syntaxHighlighting(highlightStyle),
         languageCompartment.of(
           buildIdeLanguageExtension(
             languageRef.current,
             relativePathRef.current,
           ),
         ),
-        themeCompartment.of(buildIdeEditorTheme(themeRef.current)),
+        themeCompartment.of(
+          buildIdeAppearanceExtensions(themeRef.current, appearanceRef.current),
+        ),
         diagnosticsField,
         ...createViewExtensions('secondary'),
       ],
@@ -1184,11 +1288,13 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     rightScroller.addEventListener('scroll', onRightScroll, { passive: true });
     const dualRo = new ResizeObserver(applyDualLayoutAndSync);
     dualRo.observe(leftScroller);
+    recalcDualLayoutRef.current = applyDualLayoutAndSync;
 
     applyDualLayoutAndSync();
     const initRaf = window.requestAnimationFrame(applyDualLayoutAndSync);
 
     return () => {
+      recalcDualLayoutRef.current = null;
       window.cancelAnimationFrame(initRaf);
       dualRo.disconnect();
       leftScroller.removeEventListener('scroll', onLeftScroll);
@@ -1205,7 +1311,6 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     dualPage,
     fileKey,
     flushPendingChange,
-    highlightStyle,
     readOnly,
     scheduleMinimapDraw,
     studioViews,
@@ -1266,17 +1371,39 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   }, [language, relativePath]);
 
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    const themeExt = buildIdeEditorTheme(theme);
-    view.dispatch({
-      effects: themeCompartment.reconfigure(themeExt),
-    });
-    rightViewRef.current?.dispatch({
-      effects: themeCompartment.reconfigure(themeExt),
-    });
-    scheduleMinimapDraw();
-  }, [scheduleMinimapDraw, theme]);
+    let rafId: number | null = null;
+    const reconfigure = () => {
+      const view = viewRef.current;
+      if (!view) return;
+      const effects = [
+        themeCompartment.reconfigure(
+          buildIdeAppearanceExtensions(theme, appearance),
+        ),
+        wrapCompartment.reconfigure(
+          appearance.wordWrap ? EditorView.lineWrapping : [],
+        ),
+        tabSizeCompartment.reconfigure(
+          EditorState.tabSize.of(appearance.tabSize),
+        ),
+      ];
+      view.dispatch({ effects });
+      rightViewRef.current?.dispatch({ effects });
+      view.requestMeasure();
+      rightViewRef.current?.requestMeasure();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        recalcDualLayoutRef.current?.();
+        scheduleMinimapDraw();
+      });
+    };
+    reconfigure();
+    window.addEventListener(THEME_PALETTE_CHANGED_EVENT, reconfigure);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener(THEME_PALETTE_CHANGED_EVENT, reconfigure);
+    };
+  }, [appearance, scheduleMinimapDraw, theme]);
 
   useEffect(() => {
     if (showMinimap) {
@@ -1454,6 +1581,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
       <div
         ref={surfaceRef}
         className={`ide-editor-surface${dualPage ? ' is-dual-page' : ''}`}
+        style={surfaceStyle}
       >
         <div
           ref={hostRef}

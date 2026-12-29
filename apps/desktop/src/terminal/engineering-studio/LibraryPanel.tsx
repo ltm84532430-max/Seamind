@@ -12,7 +12,6 @@ import { Handle, type Item, type StartDrag } from './drag';
 import {
   CategoryIcon,
   IconChevron,
-  IconCode,
   IconPlus,
   IconSearch,
   IconSpark,
@@ -20,6 +19,7 @@ import {
   IconTable,
   SectionIcon,
 } from './icons';
+import { resolveStudioNodeIcon, StudioNodeIcon } from './node-icons';
 
 export function LibraryPanel({
   current,
@@ -94,8 +94,28 @@ export function LibraryPanel({
             'template' in item ? configure(item.template) : add(item)
           }
         >
-          {'template' in item && (
-            <IconCode size={12} className="es-item-icon" />
+          {'template' in item ? (
+            <StudioNodeIcon
+              iconId={
+                resolveStudioNodeIcon({
+                  title: item.template.title,
+                  group: item.template.section,
+                  templates: [item.template.id],
+                }).id
+              }
+              size={13}
+            />
+          ) : (
+            <StudioNodeIcon
+              iconId={
+                resolveStudioNodeIcon({
+                  title: item.topic.title,
+                  group: item.topic.group,
+                  note: item.topic.use,
+                }).id
+              }
+              size={13}
+            />
           )}
           <span className="es-grow">{title}</span>
           {'template' in item && item.template.classBuilder && (
@@ -204,6 +224,7 @@ export function LibraryPanel({
           title={`随当前编辑器语言自动切换（当前：${names[detected]}）`}
           onClick={() => setPick('')}
         >
+          <StudioNodeIcon iconId={detected} size={12} />
           自动·{shortNames[detected]}
         </button>
         {languages.map((l) => (
@@ -214,6 +235,7 @@ export function LibraryPanel({
             title={names[l]}
             onClick={() => setPick(l)}
           >
+            <StudioNodeIcon iconId={l} size={12} />
             {shortNames[l]}
           </button>
         ))}
@@ -243,7 +265,8 @@ export function LibraryPanel({
               className={'es-pill' + (deepOnly ? ' is-on' : '')}
               onClick={() => setDeepOnly((v) => !v)}
             >
-              仅深度支持 (8)
+              仅深度支持 (
+              {languageMatrix.filter((l) => l.tier === 'deep').length})
             </button>
           </div>
           <div className="es-matrix-list">
@@ -256,6 +279,13 @@ export function LibraryPanel({
                 }
               >
                 <div className="es-line">
+                  <StudioNodeIcon
+                    iconId={
+                      lang.codeLang ??
+                      resolveStudioNodeIcon({ title: lang.name }).id
+                    }
+                    size={13}
+                  />
                   <strong>{lang.name}</strong>
                   <span
                     className={
@@ -297,10 +327,14 @@ export function LibraryPanel({
       </small>
 
       <div className="es-tree">
-        {[...new Set(visible.map((t) => t.section))].map((section) => {
+        {[...new Set(visible.map((t) => t.section))].map((section, idx) => {
           const sectionItems = visible.filter((t) => t.section === section);
           return (
-            <details key={section + language + q} open className="es-section">
+            <details
+              key={section + language + q + filter}
+              open={idx < 3 || !!q || filter}
+              className="es-section"
+            >
               <summary>
                 <span className="es-line">
                   <IconChevron size={13} className="es-caret" />
@@ -354,6 +388,16 @@ export function LibraryPanel({
                     <details key={topic.title} className="es-topic">
                       <summary>
                         <span className="es-line">
+                          <StudioNodeIcon
+                            iconId={
+                              resolveStudioNodeIcon({
+                                title: topic.title,
+                                group: topic.group,
+                                note: topic.use,
+                              }).id
+                            }
+                            size={13}
+                          />
                           <span className="es-grow">{topic.title}</span>
                           {linked.length > 0 && (
                             <span className="es-mono-badge">模板</span>

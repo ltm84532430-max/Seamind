@@ -25,6 +25,11 @@ import {
   PUBLISH_MANIFEST_CHANGED_EVENT,
   savePublishStore,
 } from '../../publish/publish-model';
+import { CodeLabAppearancePanel } from '../CodeLabAppearancePanel';
+import {
+  patchCodeLabAppearance,
+  useCodeLabAppearance,
+} from '../codelab-appearance';
 import {
   TerminalSessionView,
   type TerminalSessionViewHandle,
@@ -33,11 +38,13 @@ import { terminalApi, type PythonEnvInfo } from '../terminal-api';
 import type { TerminalTab } from '../terminal-types';
 import { ideApi } from './ide-api';
 import {
+  buildIdeTerminalRunCommand,
   detectIdeLanguage,
   detectInteractiveCells,
   extractInteractiveCellAtLine,
   fuzzyFilterPaths,
   ideLanguageLabel,
+  isRunnableIdeLanguage,
   loadRecentIdeProjects,
   ML_TENSOR_PROBE_PYTHON,
   parseTensorProbeStdout,
@@ -49,6 +56,10 @@ import {
 } from './ide-model';
 import { IdeCodeEditor, type IdeJumpRequest } from './IdeCodeEditor';
 import type { CanvasMode, StudioHost } from '../engineering-studio/bridge';
+import {
+  SEAMIND_OPEN_ENGINEERING_STUDIO_EVENT,
+  type OpenEngineeringStudioEventDetail,
+} from '../engineering-studio/studio-runtime';
 import { IdeExplorerTree, type IdeExplorerFilter } from './IdeExplorerTree';
 import { IdeMarkdownPreview } from './IdeMarkdownPreview';
 import {
@@ -148,6 +159,12 @@ import type {
   IdeTensorInspectItem,
   IdeWorkspaceSymbol,
 } from './ide-types';
+import {
+  SEAMIND_OPEN_CS408_LAB_EVENT,
+  type Cs408LabId,
+  type Cs408SubjectId,
+  type OpenCs408LabEventDetail,
+} from '../../cs408/cs408-types';
 import './project-ide.css';
 import './git/ide-git.css';
 import './ide-gpu.css';
@@ -156,6 +173,7 @@ import './ide-github.css';
 const EngineeringStudio = lazy(
   () => import('../engineering-studio/EngineeringStudio'),
 );
+const Cs408LabWorkspace = lazy(() => import('../../cs408/Cs408LabWorkspace'));
 const PublishWorkspace = lazy(() =>
   import('../../publish/PublishWorkspace').then((m) => ({
     default: m.PublishWorkspace,
@@ -219,7 +237,7 @@ export function ProjectIdeWorkspace({
   const [activityPanel, setActivityPanel] =
     useState<IdeActivityPanel>('explorer');
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [sidebarWidth, setSidebarWidth] = useState(252);
+  const [sidebarWidth, setSidebarWidth] = useState(216);
   const sidebarDragRef = useRef<{ startX: number; startW: number } | null>(
     null,
   );
@@ -239,9 +257,10 @@ export function ProjectIdeWorkspace({
     'file' | 'view' | 'run' | 'terminal' | null
   >(null);
   const topbarMenuRef = useRef<HTMLDivElement | null>(null);
+  const editorAppearance = useCodeLabAppearance();
   const [explorerSettingsOpen, setExplorerSettingsOpen] = useState(false);
   const [explorerSettingsTab, setExplorerSettingsTab] = useState<
-    'outline' | 'open' | 'workspace'
+    'outline' | 'open' | 'workspace' | 'style'
   >('outline');
   const explorerNewMenuRef = useRef<HTMLDivElement | null>(null);
   const explorerProjectMenuRef = useRef<HTMLDivElement | null>(null);
@@ -332,7 +351,7 @@ export function ProjectIdeWorkspace({
   const [gitUndoInfo, setGitUndoInfo] = useState<IdeGitUndoInfo | null>(null);
   const [gitBusyAction, setGitBusyAction] = useState<string | null>(null);
 
-  // Center-stage mode: code editor vs standalone Gitilla Commit Graph / Diff / Conflict / Full-Stage GPU / GitHub / Publish / Testing
+  // Center-stage mode: code editor vs standalone Gitilla Commit Graph / Diff / Conflict / Full-Stage GPU / GitHub / Publish / Testing / 408 Lab
   const [centerMode, setCenterMode] = useState<
     | 'editor'
     | 'git-graph'
@@ -343,7 +362,12 @@ export function ProjectIdeWorkspace({
     | 'publish'
     | 'testing'
     | 'architecture'
+    | 'cs408'
   >('editor');
+  const [cs408Target, setCs408Target] = useState<{
+    labId?: Cs408LabId;
+    subject?: Cs408SubjectId;
+  }>({});
   const [dataTab, setDataTab] = useState<'active' | 'background' | null>(null);
   const dataActive = centerMode === 'editor' && dataTab === 'active';
   const [studioOpen, setStudioOpen] = useState(false);
@@ -425,13 +449,28 @@ export function ProjectIdeWorkspace({
   const [paletteQuery, setPaletteQuery] = useState('');
   const [paletteIdx, setPaletteIdx] = useState(0);
 
-  // Bottom real PTY terminal & Problems drawer
+  // Bottom real PTY terminal, Output log & Problems drawer (VS Code-aligned)
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const [bottomTab, setBottomTab] = useState<'terminal' | 'problems'>(
-    'terminal',
-  );
-  const [terminalHeight, setTerminalHeight] = useState(210);
+  const [bottomTab, setBottomTab] = useState<
+    'problems' | 'output' | 'terminal'
+  >('terminal');
+  const [terminalHeight, setTerminalHeight] = useState(240);
+  const [terminalMaximized, setTerminalMaximized] = useState(false);
+  const [terminalSessionNonce, setTerminalSessionNonce] = useState(1);
+  const [outputLogs, setOutputLogs] = useState<
+    Array<{
+      id: string;
+      timestamp: number;
+      title: string;
+      command: string;
+      status: 'passed' | 'failed';
+      durationText: string;
+      stdout: string;
+      stderr: string;
+    }>
+  >([]);
   const terminalRef = useRef<TerminalSessionViewHandle | null>(null);
+  const pendingTerminalCmdRef = useRef<string | null>(null);
   const terminalDragRef = useRef<{ startY: number; startH: number } | null>(
     null,
   );
@@ -462,6 +501,44 @@ export function ProjectIdeWorkspace({
     if (studioVisible) setStudioOpen(false);
     else showStudio();
   }
+  const showStudioRef = useRef(showStudio);
+  showStudioRef.current = showStudio;
+  useEffect(() => {
+    const onOpenStudio = (ev: Event) => {
+      const detail = (ev as CustomEvent<OpenEngineeringStudioEventDetail>)
+        .detail;
+      if (!detail) return;
+      if (detail.mode === 'closed') {
+        setCanvasMode('closed');
+        return;
+      }
+      showStudioRef.current(detail.mode === 'panel' ? undefined : detail.mode);
+    };
+    window.addEventListener(
+      SEAMIND_OPEN_ENGINEERING_STUDIO_EVENT,
+      onOpenStudio,
+    );
+    return () => {
+      window.removeEventListener(
+        SEAMIND_OPEN_ENGINEERING_STUDIO_EVENT,
+        onOpenStudio,
+      );
+    };
+  }, []);
+  useEffect(() => {
+    const onOpenCs408 = (ev: Event) => {
+      const detail = (ev as CustomEvent<OpenCs408LabEventDetail>).detail ?? {};
+      setCs408Target({ labId: detail.labId, subject: detail.subject });
+      setStudioOpen(false);
+      setLogicGraphOpen(false);
+      setInteractiveOpen(false);
+      setCenterMode('cs408');
+    };
+    window.addEventListener(SEAMIND_OPEN_CS408_LAB_EVENT, onOpenCs408);
+    return () => {
+      window.removeEventListener(SEAMIND_OPEN_CS408_LAB_EVENT, onOpenCs408);
+    };
+  }, []);
   const logicDragRef = useRef<{ startX: number; startW: number } | null>(null);
   const [pythonEnvs, setPythonEnvs] = useState<PythonEnvInfo[]>([]);
   const [selectedPythonPath, setSelectedPythonPath] = useState('');
@@ -1635,6 +1712,7 @@ export function ProjectIdeWorkspace({
                   publish: '发布',
                   testing: '测试',
                   architecture: '项目架构',
+                  cs408: '408 动手实验室',
                 }[centerMode],
           title: editingFile ? activeBuffer?.name : undefined,
           id: fileId,
@@ -2221,30 +2299,55 @@ export function ProjectIdeWorkspace({
   // Embedded bottom terminal tab model
   const terminalTab = useMemo<TerminalTab>(
     () => ({
-      id: `ide-pty-${projectRoot || 'default'}`,
+      id: `ide-pty-${projectRoot || 'default'}-${terminalSessionNonce}`,
       kind: 'shell',
-      title: '项目终端',
+      title: 'powershell',
       shell: 'powershell',
       cwd: projectRoot || '.',
       status: 'starting',
-      createdAt: 1,
+      createdAt: terminalSessionNonce,
     }),
-    [projectRoot],
+    [projectRoot, terminalSessionNonce],
   );
 
-  const handleRunActivePythonFile = useCallback(() => {
-    if (!activeBuffer || activeBuffer.language !== 'python') return;
+  // Flush queued run command as soon as the bottom TerminalSessionView mounts
+  useEffect(() => {
+    if (!terminalOpen || bottomTab !== 'terminal') return;
+    const cmd = pendingTerminalCmdRef.current;
+    if (!cmd) return;
+    const handle = terminalRef.current;
+    if (!handle) return;
+    pendingTerminalCmdRef.current = null;
+    handle.sendCommand(cmd, true);
+    handle.focus();
+  }, [bottomTab, terminalOpen, terminalSessionNonce]);
+
+  const handleRunActiveFileInTerminal = useCallback(async () => {
+    if (!activeBuffer || !isRunnableIdeLanguage(activeBuffer.language)) return;
     if (activeBuffer.content !== activeBuffer.savedContent) {
-      void handleSaveFile(activeBuffer.relativePath);
+      await handleSaveFile(activeBuffer.relativePath);
     }
+    const cmd = buildIdeTerminalRunCommand({
+      language: activeBuffer.language,
+      relativePath: activeBuffer.relativePath,
+      pythonPath:
+        activeBuffer.language === 'python' ? selectedPythonPath : null,
+      shell: 'powershell',
+    });
+    if (!cmd) return;
     setBottomTab('terminal');
-    setTerminalOpen(true);
-    const cmd = `python "${activeBuffer.relativePath}"`;
-    window.setTimeout(() => {
-      terminalRef.current?.sendCommand(cmd, true);
-      terminalRef.current?.focus();
-    }, 180);
-  }, [activeBuffer, handleSaveFile]);
+    if (terminalOpen && terminalRef.current) {
+      terminalRef.current.sendCommand(cmd, true);
+      terminalRef.current.focus();
+    } else {
+      pendingTerminalCmdRef.current = cmd;
+      setTerminalOpen(true);
+    }
+  }, [activeBuffer, handleSaveFile, selectedPythonPath, terminalOpen]);
+
+  const handleRunActivePythonFile = useCallback(() => {
+    void handleRunActiveFileInTerminal();
+  }, [handleRunActiveFileInTerminal]);
 
   const handleTimedRunActiveFile = useCallback(
     async (mode: 'run' | 'test', openPanel = false) => {
@@ -2275,11 +2378,33 @@ export function ProjectIdeWorkspace({
           res.compileMs !== null
             ? `（编译 ${formatTestDuration(res.compileMs)} + 执行 ${formatTestDuration(res.runMs)}）`
             : '';
-        flashNotice(
-          `${res.status === 'passed' ? '✓' : '✕'} ${res.title} · ${formatTestDuration(res.totalMs)}${phaseSummary}`,
+        const durationText = `${formatTestDuration(res.totalMs)}${phaseSummary}`;
+        setOutputLogs((prev) =>
+          [
+            {
+              id: res.id,
+              timestamp: res.timestamp,
+              title: res.title,
+              command: res.command,
+              status:
+                res.status === 'passed'
+                  ? ('passed' as const)
+                  : ('failed' as const),
+              durationText,
+              stdout: res.stdout,
+              stderr: res.stderr,
+            },
+            ...prev,
+          ].slice(0, 50),
         );
-        if (openPanel || mode === 'test' || res.status !== 'passed') {
+        flashNotice(
+          `${res.status === 'passed' ? '✓' : '✕'} ${res.title} · ${durationText}`,
+        );
+        if (openPanel || mode === 'test') {
           setCenterMode('testing');
+        } else {
+          setBottomTab('output');
+          setTerminalOpen(true);
         }
       } catch (err) {
         flashNotice(err instanceof Error ? err.message : '运行计时失败');
@@ -2748,6 +2873,15 @@ export function ProjectIdeWorkspace({
   const handleRunInteractiveCode = useCallback(
     async (cellTitle: string, code: string) => {
       if (!code.trim()) return;
+      // Plain Python scripts without `# %%` cells run in the VS Code-style bottom terminal.
+      if (
+        activeBuffer?.language === 'python' &&
+        interactiveCellCount === 0 &&
+        cellTitle === '完整脚本'
+      ) {
+        await handleRunActiveFileInTerminal();
+        return;
+      }
       setStudioOpen(false);
       setLogicGraphOpen(false);
       setInteractiveOpen(true);
@@ -2802,10 +2936,13 @@ export function ProjectIdeWorkspace({
       }
     },
     [
+      activeBuffer?.language,
       activeBuffer?.name,
       activeBuffer?.relativePath,
       ensurePythonKernel,
       flashNotice,
+      handleRunActiveFileInTerminal,
+      interactiveCellCount,
       probeKernelTensors,
       projectRoot,
     ],
@@ -2872,7 +3009,7 @@ export function ProjectIdeWorkspace({
     const d = sidebarDragRef.current;
     if (!d) return;
     setSidebarWidth(
-      Math.max(180, Math.min(440, d.startW + (e.clientX - d.startX))),
+      Math.max(168, Math.min(400, d.startW + (e.clientX - d.startX))),
     );
   };
   const endSidebarResize = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -2890,8 +3027,9 @@ export function ProjectIdeWorkspace({
   const moveTerminalResize = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = terminalDragRef.current;
     if (!d) return;
+    setTerminalMaximized(false);
     setTerminalHeight(
-      Math.max(120, Math.min(460, d.startH - (e.clientY - d.startY))),
+      Math.max(120, Math.min(600, d.startH - (e.clientY - d.startY))),
     );
   };
   const endTerminalResize = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -3344,7 +3482,14 @@ export function ProjectIdeWorkspace({
   );
 
   return (
-    <section className="ide-workspace" aria-label="工程代码编辑器">
+    <section
+      className="ide-workspace"
+      aria-label="工程代码编辑器"
+      data-editor-theme={editorAppearance.themePreset}
+    >
+      {editorAppearance.customCss.trim() ? (
+        <style data-ide-custom-css="true">{editorAppearance.customCss}</style>
+      ) : null}
       {/* VS Code-Aligned Title & Command Center Bar */}
       <header className="ide-topbar">
         <div className="ide-topbar-left" ref={topbarMenuRef}>
@@ -3539,6 +3684,21 @@ export function ProjectIdeWorkspace({
                             <span>
                               {showMinimap ? '隐藏缩略图' : '显示缩略图'}
                             </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="ide-menu-item"
+                            onClick={() => {
+                              setTopbarMenuOpen(null);
+                              setCenterMode('editor');
+                              setSidebarOpen(true);
+                              setActivityPanel('explorer');
+                              setExplorerSettingsOpen(true);
+                              setExplorerSettingsTab('style');
+                            }}
+                          >
+                            <span>代码主题与字体样式…</span>
                           </button>
                           <button
                             type="button"
@@ -4331,6 +4491,39 @@ export function ProjectIdeWorkspace({
             </button>
             <button
               type="button"
+              className={`ide-activity-btn${centerMode === 'cs408' ? ' is-active' : ''}`}
+              title="408 动手实验室（逻辑门电路 · ALU / IEEE 754 · RV32I 汇编与 5 级流水线 CPU · Cache 模拟）"
+              aria-label="408 动手实验室"
+              aria-pressed={centerMode === 'cs408'}
+              onClick={() => {
+                if (centerMode === 'cs408') {
+                  setCenterMode('editor');
+                } else {
+                  setStudioOpen(false);
+                  setLogicGraphOpen(false);
+                  setInteractiveOpen(false);
+                  setCenterMode('cs408');
+                }
+              }}
+            >
+              <svg
+                width="19"
+                height="19"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.65"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+                <rect x="9.5" y="9.5" width="5" height="5" rx="0.8" />
+                <path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5" />
+              </svg>
+            </button>
+            <button
+              type="button"
               className={`ide-activity-btn${ideLogicDockActive ? ' is-active' : ''}`}
               title="代码逻辑图与分步执行（CPG 静态解析 · AI 深度精绘 · 运行状态叠加）"
               onClick={toggleIdeLogicGraph}
@@ -4413,7 +4606,8 @@ export function ProjectIdeWorkspace({
           centerMode !== 'github' &&
           centerMode !== 'publish' &&
           centerMode !== 'testing' &&
-          centerMode !== 'architecture' && (
+          centerMode !== 'architecture' &&
+          centerMode !== 'cs408' && (
             <aside
               className="ide-sidebar"
               style={{ width: sidebarWidth }}
@@ -4901,6 +5095,15 @@ export function ProjectIdeWorkspace({
                           >
                             工程
                           </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={explorerSettingsTab === 'style'}
+                            className={`ide-obs-settings-tab${explorerSettingsTab === 'style' ? ' is-active' : ''}`}
+                            onClick={() => setExplorerSettingsTab('style')}
+                          >
+                            样式
+                          </button>
                         </div>
                       </div>
 
@@ -4966,7 +5169,7 @@ export function ProjectIdeWorkspace({
                                       title={path}
                                     >
                                       <span className="ide-obs-file-icon">
-                                        <IdeFileIcon path={path} size={15} />
+                                        <IdeFileIcon path={path} size={13} />
                                       </span>
                                       <span className="ide-obs-file-name">
                                         {buf.name}
@@ -5109,6 +5312,15 @@ export function ProjectIdeWorkspace({
                             )}
                           </div>
                         )}
+
+                        {explorerSettingsTab === 'style' && (
+                          <div className="ide-obs-style-host">
+                            <CodeLabAppearancePanel
+                              context="ide"
+                              onNotify={flashNotice}
+                            />
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -5120,7 +5332,7 @@ export function ProjectIdeWorkspace({
                       className={`ide-obs-settings-trigger${explorerSettingsOpen ? ' is-active' : ''}`}
                       aria-pressed={explorerSettingsOpen}
                       onClick={() => setExplorerSettingsOpen((open) => !open)}
-                      title="工作区设置、大纲与已打开文件"
+                      title="工作区设置、大纲、已打开文件与编辑区样式"
                     >
                       <IdeSettingsGearGlyph />
                       <span>设置</span>
@@ -5564,16 +5776,27 @@ export function ProjectIdeWorkspace({
                 }
               >
                 {activeBuffer &&
+                  isRunnableIdeLanguage(activeBuffer.language) && (
+                    <button
+                      type="button"
+                      className="ide-tab-action is-accent"
+                      title="在底部项目终端中运行当前文件"
+                      onClick={() => void handleRunActiveFileInTerminal()}
+                    >
+                      ▶ 运行
+                    </button>
+                  )}
+                {activeBuffer &&
                   isTestableIdeLanguage(activeBuffer.language) && (
                     <>
                       <button
                         type="button"
-                        className="ide-tab-action is-accent"
+                        className="ide-tab-action"
                         disabled={timedRunBusy}
-                        title="编译/运行当前文件并自动记录编译与运行耗时至测试栏"
+                        title="编译/运行当前文件并记录耗时与输出至底部「输出」面板"
                         onClick={() => void handleTimedRunActiveFile('run')}
                       >
-                        {timedRunBusy ? '运行中…' : '▶ 运行计时'}
+                        {timedRunBusy ? '运行中…' : '运行计时'}
                       </button>
                       <button
                         type="button"
@@ -5588,8 +5811,8 @@ export function ProjectIdeWorkspace({
                       </button>
                     </>
                   )}
-                {activeBuffer?.language === 'python' && (
-                  <>
+                {activeBuffer?.language === 'python' &&
+                  interactiveCellCount > 0 && (
                     <button
                       type="button"
                       className="ide-tab-action"
@@ -5602,18 +5825,9 @@ export function ProjectIdeWorkspace({
                         void handleRunInteractiveCode(cell.title, cell.code);
                       }}
                     >
-                      ▶ 运行块
+                      运行块
                     </button>
-                    <button
-                      type="button"
-                      className="ide-tab-action"
-                      title="在底部项目终端中整文件运行当前 Python 脚本"
-                      onClick={handleRunActivePythonFile}
-                    >
-                      终端运行
-                    </button>
-                  </>
-                )}
+                  )}
                 {activeBuffer &&
                   (activeBuffer.language === 'python' ||
                     activeBuffer.language === 'rust' ||
@@ -5901,6 +6115,25 @@ export function ProjectIdeWorkspace({
                   onClose={() => setCenterMode('editor')}
                 />
               </Suspense>
+            ) : centerMode === 'cs408' ? (
+              <Suspense
+                fallback={
+                  <div className="ide-empty-stage">
+                    <p>正在载入 408 动手实验室…</p>
+                  </div>
+                }
+              >
+                <Cs408LabWorkspace
+                  active={active && centerMode === 'cs408'}
+                  initialLabId={cs408Target.labId}
+                  initialSubject={cs408Target.subject}
+                  onOpenStudio={() => {
+                    setCenterMode('editor');
+                    showStudio('full');
+                  }}
+                  onClose={() => setCenterMode('editor')}
+                />
+              </Suspense>
             ) : centerMode === 'gpu' ? (
               <IdeGpuSidebar
                 active={active && centerMode === 'gpu'}
@@ -6141,11 +6374,13 @@ export function ProjectIdeWorkspace({
             )}
           </div>
 
-          {/* Collapsible Bottom Drawer: Native Terminal + LSP/Ruff Problems */}
+          {/* Collapsible Bottom Panel: VS Code-aligned Problems / Output / Terminal */}
           {terminalOpen && (
             <div
               className="ide-terminal-drawer"
-              style={{ height: terminalHeight }}
+              style={{
+                height: terminalMaximized ? '58%' : terminalHeight,
+              }}
             >
               <div
                 className="ide-terminal-resizer"
@@ -6154,44 +6389,195 @@ export function ProjectIdeWorkspace({
                 onPointerUp={endTerminalResize}
               />
               <div className="ide-terminal-head">
-                <div className="ide-bottom-tabs">
+                <div className="ide-bottom-tabs" role="tablist">
                   <button
                     type="button"
-                    className={`ide-bottom-tab${bottomTab === 'terminal' ? ' is-active' : ''}`}
-                    onClick={() => setBottomTab('terminal')}
-                  >
-                    终端 ·{' '}
-                    {projectRoot ? projectFolderName(projectRoot) : '本地'}
-                  </button>
-                  <button
-                    type="button"
+                    role="tab"
+                    aria-selected={bottomTab === 'problems'}
                     className={`ide-bottom-tab${bottomTab === 'problems' ? ' is-active' : ''}`}
                     onClick={() => setBottomTab('problems')}
                   >
-                    问题 ({activeDiagnostics.length})
+                    <span>问题</span>
+                    {activeDiagnostics.length > 0 && (
+                      <span className="ide-bottom-tab-count">
+                        {activeDiagnostics.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={bottomTab === 'output'}
+                    className={`ide-bottom-tab${bottomTab === 'output' ? ' is-active' : ''}`}
+                    onClick={() => setBottomTab('output')}
+                  >
+                    <span>输出</span>
+                    {outputLogs.length > 0 && (
+                      <span className="ide-bottom-tab-count">
+                        {outputLogs.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={bottomTab === 'terminal'}
+                    className={`ide-bottom-tab${bottomTab === 'terminal' ? ' is-active' : ''}`}
+                    onClick={() => setBottomTab('terminal')}
+                  >
+                    <span>终端</span>
                   </button>
                 </div>
                 <div className="ide-panel-actions">
                   {bottomTab === 'terminal' && (
+                    <>
+                      <span
+                        className="ide-bottom-shell-chip"
+                        title={
+                          projectRoot
+                            ? `工作目录：${projectRoot}`
+                            : '本地 PowerShell 会话'
+                        }
+                      >
+                        <svg
+                          width="12"
+                          height="12"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M2.5 3.5h11v9h-11v-9Z"
+                            stroke="currentColor"
+                            strokeWidth="1.2"
+                          />
+                          <path
+                            d="m5 6.5 2 1.5-2 1.5M8.2 9.5h2.6"
+                            stroke="currentColor"
+                            strokeWidth="1.2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                        <span>{terminalTab.shell}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="ide-bottom-icon-btn"
+                        title="新建 / 重启终端会话"
+                        aria-label="新建终端会话"
+                        onClick={() => {
+                          setTerminalSessionNonce((n) => n + 1);
+                          setBottomTab('terminal');
+                        }}
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M8 3.2v9.6M3.2 8h9.6"
+                            stroke="currentColor"
+                            strokeWidth="1.35"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                      </button>
+                    </>
+                  )}
+                  {(bottomTab === 'terminal' || bottomTab === 'output') && (
                     <button
                       type="button"
-                      className="ide-panel-icon-btn"
-                      onClick={() => terminalRef.current?.clear()}
+                      className="ide-bottom-icon-btn"
+                      title={
+                        bottomTab === 'terminal' ? '清屏' : '清空运行输出日志'
+                      }
+                      aria-label={
+                        bottomTab === 'terminal' ? '清屏' : '清空输出'
+                      }
+                      onClick={() => {
+                        if (bottomTab === 'terminal') {
+                          terminalRef.current?.clear();
+                        } else {
+                          setOutputLogs([]);
+                        }
+                      }}
                     >
-                      清屏
+                      <svg
+                        width="13"
+                        height="13"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M3 4.5h10M6.2 4.5V3h3.6v1.5M4.8 4.5l.6 8.2h5.2l.6-8.2"
+                          stroke="currentColor"
+                          strokeWidth="1.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
                     </button>
                   )}
                   <button
                     type="button"
-                    className="ide-panel-icon-btn"
+                    className="ide-bottom-icon-btn"
+                    title={terminalMaximized ? '还原面板高度' : '最大化面板'}
+                    aria-label={
+                      terminalMaximized ? '还原面板高度' : '最大化面板'
+                    }
+                    onClick={() => setTerminalMaximized((v) => !v)}
+                  >
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d={
+                          terminalMaximized
+                            ? 'm4.2 6.5 3.8 3.8 3.8-3.8'
+                            : 'm4.2 9.5 3.8-3.8 3.8 3.8'
+                        }
+                        stroke="currentColor"
+                        strokeWidth="1.35"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="ide-bottom-icon-btn"
+                    title="关闭面板 (Ctrl+`)"
+                    aria-label="关闭面板"
                     onClick={() => setTerminalOpen(false)}
                   >
-                    收起
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="m4.2 4.2 7.6 7.6m0-7.6-7.6 7.6"
+                        stroke="currentColor"
+                        strokeWidth="1.35"
+                        strokeLinecap="round"
+                      />
+                    </svg>
                   </button>
                 </div>
               </div>
               <div className="ide-terminal-body">
-                {bottomTab === 'problems' ? (
+                {bottomTab === 'problems' && (
                   <div className="ide-problems-list">
                     {activeDiagnostics.length === 0 ? (
                       <div className="ide-panel-empty">
@@ -6227,15 +6613,69 @@ export function ProjectIdeWorkspace({
                       ))
                     )}
                   </div>
-                ) : (
+                )}
+                {bottomTab === 'output' && (
+                  <div className="ide-output-log">
+                    {outputLogs.length === 0 ? (
+                      <div className="ide-panel-empty">
+                        <p>
+                          暂无运行计时输出。点击「运行计时」可查看完整日志。
+                        </p>
+                      </div>
+                    ) : (
+                      outputLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className={`ide-output-entry is-${log.status}`}
+                        >
+                          <div className="ide-output-head">
+                            <span className="ide-output-status">
+                              {log.status === 'passed' ? '✓' : '✕'}
+                            </span>
+                            <span className="ide-output-title">
+                              {log.title}
+                            </span>
+                            <span className="ide-output-meta">
+                              {log.durationText} ·{' '}
+                              {new Date(log.timestamp).toLocaleTimeString()}
+                            </span>
+                          </div>
+                          {log.command && (
+                            <div className="ide-output-cmd">
+                              $ {log.command}
+                            </div>
+                          )}
+                          {log.stdout && (
+                            <pre className="ide-output-stream">
+                              {log.stdout}
+                            </pre>
+                          )}
+                          {log.stderr && (
+                            <pre className="ide-output-stream is-err">
+                              {log.stderr}
+                            </pre>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+                <div
+                  className="ide-terminal-pane"
+                  style={{
+                    display: bottomTab === 'terminal' ? 'flex' : 'none',
+                  }}
+                >
                   <TerminalSessionView
+                    key={terminalTab.id}
                     ref={terminalRef}
                     tab={terminalTab}
                     theme={theme}
                     active={active && terminalOpen && bottomTab === 'terminal'}
                     isFocused
+                    compact
                   />
-                )}
+                </div>
               </div>
             </div>
           )}
@@ -6479,7 +6919,18 @@ export function ProjectIdeWorkspace({
               <span className="ide-status-item">
                 Ln {activeCursor.line}, Col {activeCursor.col}
               </span>
-              <span className="ide-status-item">Spaces: 4</span>
+              <button
+                type="button"
+                className="ide-status-item"
+                title={`切换 Tab 缩进（当前 ${editorAppearance.tabSize} 空格）`}
+                onClick={() => {
+                  const next = editorAppearance.tabSize === 4 ? 2 : 4;
+                  patchCodeLabAppearance({ tabSize: next });
+                  flashNotice(`Tab 缩进已切换为 ${next} 空格`);
+                }}
+              >
+                Spaces: {editorAppearance.tabSize}
+              </button>
               <span className="ide-status-item">UTF-8</span>
               <span className="ide-status-item">
                 {isIpynbPath(activeBuffer.relativePath)

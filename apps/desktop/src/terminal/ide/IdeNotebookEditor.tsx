@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import type { Theme } from '../../app/app-storage';
+import {
+  buildCodeLabAppearanceCssVars,
+  useCodeLabAppearance,
+} from '../codelab-appearance';
 import { CodeLabCellRow } from '../CodeLabCellRow';
 import { DataPanel, DataTools } from '../data-lab/DataTools';
 import { CellDependencies } from '../data-lab/CellDependencies';
@@ -75,6 +79,11 @@ export function IdeNotebookEditor({
     [fileKey],
   );
 
+  const appearance = useCodeLabAppearance();
+  const appearanceVars = useMemo(
+    () => buildCodeLabAppearanceCssVars(appearance, theme),
+    [appearance, theme],
+  );
   const [labTool, setLabTool] = useState<'data' | 'dependencies' | null>(null);
   const [dependencyPanel, setDependencyPanel] = useState<HTMLDivElement | null>(
     null,
@@ -844,6 +853,9 @@ export function IdeNotebookEditor({
   return (
     <div
       className="ide-nb-root codelab-root"
+      style={appearanceVars}
+      data-editor-theme={appearance.themePreset}
+      data-cell-radius={appearance.cellRadius}
       onMouseDown={onFocus}
       onKeyDown={handleContainerKeyDown}
     >

@@ -247,11 +247,11 @@ export const IdeExplorerTree = memo(function IdeExplorerTree({
       >
         <span className="ide-obs-inline-icon">
           {creatingItem.isDir ? (
-            <IdeFolderIcon size={15} />
+            <IdeFolderIcon size={13} />
           ) : (
             <IdeFileIcon
               path={creatingItem.draft.trim() || 'untitled.py'}
-              size={15}
+              size={13}
             />
           )}
         </span>
@@ -319,7 +319,7 @@ export const IdeExplorerTree = memo(function IdeExplorerTree({
           }}
         >
           <span className="ide-obs-file-icon">
-            <IdeFileIcon path={renameDraft || relativePath} size={15} />
+            <IdeFileIcon path={renameDraft || relativePath} size={13} />
           </span>
           <input
             type="text"
@@ -361,7 +361,7 @@ export const IdeExplorerTree = memo(function IdeExplorerTree({
           title={`${relativePath}${isDirty ? ' · 未保存' : ''}${gitBadge ? ` · Git ${gitBadge}` : ''}`}
         >
           <span className="ide-obs-file-icon">
-            <IdeFileIcon path={relativePath} size={15} />
+            <IdeFileIcon path={relativePath} size={13} />
           </span>
           <span className="ide-obs-file-name">{name}</span>
           {isDirty && <span className="ide-obs-dirty-dot" title="未保存" />}
@@ -436,7 +436,7 @@ export const IdeExplorerTree = memo(function IdeExplorerTree({
                       <IdeChevronIcon open />
                     </span>
                     <span className="ide-obs-folder-icon">
-                      <IdeFolderIcon name={group.folder} open size={15} />
+                      <IdeFolderIcon name={group.folder} open size={13} />
                     </span>
                     <span className="ide-obs-folder-name" title={group.folder}>
                       {group.folder}
@@ -502,7 +502,7 @@ export const IdeExplorerTree = memo(function IdeExplorerTree({
                       <IdeFolderIcon
                         name={entry.name}
                         open={isExpanded}
-                        size={15}
+                        size={13}
                       />
                     </span>
                     <input
@@ -537,7 +537,7 @@ export const IdeExplorerTree = memo(function IdeExplorerTree({
                         <IdeFolderIcon
                           name={entry.name}
                           open={isExpanded}
-                          size={15}
+                          size={13}
                         />
                       </span>
                       <span

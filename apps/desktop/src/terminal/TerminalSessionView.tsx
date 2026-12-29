@@ -13,6 +13,7 @@ import { SearchAddon, type ISearchOptions } from '@xterm/addon-search';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
+import './terminal-workspace.css';
 import type { Theme } from '../app/app-storage';
 import { THEME_PALETTE_CHANGED_EVENT } from '../ui/theme-engine';
 import { attachStandardXtermAddons } from './terminal-addons';
@@ -82,6 +83,7 @@ interface TerminalSessionViewProps {
   theme: Theme;
   active: boolean;
   isFocused?: boolean;
+  compact?: boolean;
   style?: CSSProperties;
   onFocusPane?: () => void;
   onStatusChange?: (status: TerminalTab['status'], message?: string) => void;
@@ -147,6 +149,7 @@ export const TerminalSessionView = forwardRef<
     theme,
     active,
     isFocused = false,
+    compact = false,
     style,
     onFocusPane,
     onStatusChange,
@@ -168,6 +171,9 @@ export const TerminalSessionView = forwardRef<
   themeRef.current = theme;
   const resizeScheduleRef = useRef<() => void>(() => undefined);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingCommandsRef = useRef<
+    Array<{ command: string; execute: boolean }>
+  >([]);
   const initialCliSentRef = useRef(false);
 
   const [prefs, setPrefs] = useState<TerminalPreferences>(() =>
@@ -267,11 +273,15 @@ export const TerminalSessionView = forwardRef<
   const sendCommand = useCallback(
     (command: string, execute = true) => {
       const sessionId = sessionIdRef.current;
-      if (!sessionId) return;
+      if (!sessionId) {
+        pendingCommandsRef.current.push({ command, execute });
+        return;
+      }
       const payload = execute ? `${command}\r` : command;
       const bytes = Array.from(new TextEncoder().encode(payload));
       void queueTerminalInput(sessionId, bytes)
         .then(() => {
+          terminalRef.current?.scrollToBottom();
           terminalRef.current?.focus();
         })
         .catch((err: unknown) => {
@@ -455,7 +465,42 @@ export const TerminalSessionView = forwardRef<
     let unlistenBell: (() => void) | null = null;
     let resizeTimer: number | null = null;
     let cliLaunchTimer: number | null = null;
+    let pendingFlushTimer: number | null = null;
+    let pendingMaxTimer: number | null = null;
+    let pendingFlushed = false;
     let bellResetTimer: number | null = null;
+
+    const flushPendingCommands = () => {
+      if (!alive || !sessionIdRef.current || pendingFlushed) return;
+      const queued = pendingCommandsRef.current;
+      if (queued.length === 0) return;
+      pendingFlushed = true;
+      if (pendingFlushTimer !== null) {
+        window.clearTimeout(pendingFlushTimer);
+        pendingFlushTimer = null;
+      }
+      if (pendingMaxTimer !== null) {
+        window.clearTimeout(pendingMaxTimer);
+        pendingMaxTimer = null;
+      }
+      pendingCommandsRef.current = [];
+      for (const item of queued) {
+        sendCommand(item.command, item.execute);
+      }
+    };
+
+    const schedulePendingFlush = (delayMs: number) => {
+      if (!alive || pendingFlushed || pendingCommandsRef.current.length === 0) {
+        return;
+      }
+      if (pendingFlushTimer !== null) {
+        window.clearTimeout(pendingFlushTimer);
+      }
+      pendingFlushTimer = window.setTimeout(() => {
+        pendingFlushTimer = null;
+        flushPendingCommands();
+      }, delayMs);
+    };
     let outputFrame: number | null = null;
     let outputChunks: Uint8Array[] = [];
     let queuedOutputBytes = 0;
@@ -537,6 +582,14 @@ export const TerminalSessionView = forwardRef<
         (event) => {
           if (alive && event.payload.sessionId === sessionId) {
             queueOutput(event.payload.data);
+            if (
+              !pendingFlushed &&
+              sessionIdRef.current &&
+              pendingCommandsRef.current.length > 0
+            ) {
+              // Wait for prompt output burst to settle (PowerShell banner + PSReadLine init)
+              schedulePendingFlush(260);
+            }
           }
         },
       );
@@ -876,22 +929,25 @@ export const TerminalSessionView = forwardRef<
         return true;
       });
 
-      fitAddon.fit();
+      if (host.clientWidth >= 120 && host.clientHeight >= 48) {
+        fitAddon.fit();
+      } else {
+        terminal.resize(100, 18);
+      }
       setDimensions({ cols: terminal.cols, rows: terminal.rows });
 
       const applyResize = () => {
         if (!alive || !activeRef.current || !terminal || !fitAddon) return;
+        const hostEl = hostRef.current;
+        if (!hostEl || hostEl.clientWidth < 120 || hostEl.clientHeight < 48) {
+          return;
+        }
         try {
           fitAddon.fit();
           setDimensions({ cols: terminal.cols, rows: terminal.rows });
           setViewportTick((n) => n + 1);
-          const hostEl = hostRef.current;
-          const pixelWidth = hostEl
-            ? Math.max(0, Math.round(hostEl.clientWidth))
-            : undefined;
-          const pixelHeight = hostEl
-            ? Math.max(0, Math.round(hostEl.clientHeight))
-            : undefined;
+          const pixelWidth = Math.max(0, Math.round(hostEl.clientWidth));
+          const pixelHeight = Math.max(0, Math.round(hostEl.clientHeight));
           if (sessionId) {
             void terminalApi
               .resize({
@@ -920,18 +976,20 @@ export const TerminalSessionView = forwardRef<
       resizeObserver.observe(host);
 
       const cleanStartCwd = normalizeDisplayPath(tab.cwd);
-      if (tab.shell === 'wsl') {
-        const distroBadge = tab.wslDistro ? `WSL · ${tab.wslDistro}` : 'WSL';
-        const locationLabel = tab.wslStartInHome
-          ? '~ (Linux 主目录)'
-          : cleanStartCwd || '默认工作目录';
-        terminal.writeln(
-          `Seamind Linux Terminal [${distroBadge}] · ${locationLabel}`,
-        );
-      } else {
-        terminal.writeln(
-          `Seamind Terminal [${tab.shell.toUpperCase()}] · ${cleanStartCwd || '默认工作目录'}`,
-        );
+      if (!compact) {
+        if (tab.shell === 'wsl') {
+          const distroBadge = tab.wslDistro ? `WSL · ${tab.wslDistro}` : 'WSL';
+          const locationLabel = tab.wslStartInHome
+            ? '~ (Linux 主目录)'
+            : cleanStartCwd || '默认工作目录';
+          terminal.writeln(
+            `Seamind Linux Terminal [${distroBadge}] · ${locationLabel}`,
+          );
+        } else {
+          terminal.writeln(
+            `Seamind Terminal [${tab.shell.toUpperCase()}] · ${cleanStartCwd || '默认工作目录'}`,
+          );
+        }
       }
 
       terminal.onData((data) => {
@@ -971,6 +1029,13 @@ export const TerminalSessionView = forwardRef<
       if (activeRef.current) {
         terminal.focus();
       }
+      if (pendingCommandsRef.current.length > 0 && !pendingFlushed) {
+        schedulePendingFlush(360);
+        pendingMaxTimer = window.setTimeout(() => {
+          pendingMaxTimer = null;
+          flushPendingCommands();
+        }, 1500);
+      }
     };
 
     void startSession().catch((err: unknown) => {
@@ -988,6 +1053,8 @@ export const TerminalSessionView = forwardRef<
       resizeScheduleRef.current = () => undefined;
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       if (cliLaunchTimer !== null) window.clearTimeout(cliLaunchTimer);
+      if (pendingFlushTimer !== null) window.clearTimeout(pendingFlushTimer);
+      if (pendingMaxTimer !== null) window.clearTimeout(pendingMaxTimer);
       if (bellResetTimer !== null) window.clearTimeout(bellResetTimer);
       if (outputFrame !== null) cancelAnimationFrame(outputFrame);
       outputChunks = [];

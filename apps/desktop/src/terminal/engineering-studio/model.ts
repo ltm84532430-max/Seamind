@@ -7,6 +7,7 @@ export const languages = [
   'cpp',
   'rust',
   'sql',
+  'r',
 ] as const;
 export type CodeLanguage = (typeof languages)[number];
 export function isCodeLanguage(value: string): value is CodeLanguage {
@@ -14,6 +15,30 @@ export function isCodeLanguage(value: string): value is CodeLanguage {
 }
 export const relations = ['调用', '依赖', '数据流'] as const;
 export const stages = ['待实现', '进行中', '已完成'] as const;
+export const canvasSides = ['top', 'right', 'bottom', 'left'] as const;
+export type CanvasSide = (typeof canvasSides)[number];
+export const canvasGroupTones = [
+  'neutral',
+  'sapphire',
+  'emerald',
+  'amber',
+  'violet',
+  'rose',
+] as const;
+export type CanvasGroupTone = (typeof canvasGroupTones)[number];
+
+export const NODE_CARD_WIDTH = 164;
+export const NODE_CARD_HEIGHT = 56;
+
+export interface EngineeringGroup {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  tone: CanvasGroupTone;
+}
 export interface RequirementProfile {
   scale?: 'small' | 'medium' | 'large';
   users?: 'single' | 'team' | 'public';
@@ -35,6 +60,7 @@ export interface EngineeringNode {
   stage: (typeof stages)[number];
   x: number;
   y: number;
+  icon?: string;
   parent?: string;
   path?: string;
   symbol?: string;
@@ -45,6 +71,8 @@ export interface EngineeringEdge {
   from: string;
   to: string;
   kind: (typeof relations)[number];
+  fromSide?: CanvasSide;
+  toSide?: CanvasSide;
 }
 export interface EngineeringPlan {
   version: 1;
@@ -57,6 +85,7 @@ export interface EngineeringPlan {
   decisions: Record<string, { choice: string; reason: string }>;
   nodes: EngineeringNode[];
   edges: EngineeringEdge[];
+  groups?: EngineeringGroup[];
 }
 export type Drafts = {
   current: string;
@@ -93,6 +122,7 @@ export function newNode(
   index: number,
   group = '实现',
   note = '',
+  icon?: string,
 ): EngineeringNode {
   return {
     id: uid(),
@@ -100,9 +130,118 @@ export function newNode(
     group,
     note,
     stage: '待实现',
-    x: 48 + Math.floor(index / 5) * 268,
-    y: 48 + (index % 5) * 118,
+    x: 42 + Math.floor(index / 5) * 204,
+    y: 42 + (index % 5) * 78,
+    ...(icon ? { icon } : {}),
   };
+}
+
+export function newGroup(
+  title = '新建分组',
+  rect: { x: number; y: number; width?: number; height?: number },
+  tone: CanvasGroupTone = 'neutral',
+): EngineeringGroup {
+  return {
+    id: uid(),
+    title,
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    width: Math.max(180, Math.round(rect.width ?? 280)),
+    height: Math.max(120, Math.round(rect.height ?? 190)),
+    tone,
+  };
+}
+
+export function findNodesInGroup(
+  group: Pick<EngineeringGroup, 'x' | 'y' | 'width' | 'height'>,
+  nodes: readonly EngineeringNode[],
+): string[] {
+  return nodes
+    .filter((n) => {
+      const cx = n.x + NODE_CARD_WIDTH / 2;
+      const cy = n.y + NODE_CARD_HEIGHT / 2;
+      return (
+        cx >= group.x &&
+        cx <= group.x + group.width &&
+        cy >= group.y &&
+        cy <= group.y + group.height
+      );
+    })
+    .map((n) => n.id);
+}
+
+export function createGroupAroundNodes(
+  plan: EngineeringPlan,
+  nodeIds: readonly string[],
+  title = '逻辑分组',
+  tone: CanvasGroupTone = 'neutral',
+): { plan: EngineeringPlan; group: EngineeringGroup | null } {
+  const idSet = new Set(nodeIds);
+  const members = plan.nodes.filter((n) => idSet.has(n.id));
+  if (!members.length) return { plan, group: null };
+  const padX = 24;
+  const padTop = 36;
+  const padBottom = 22;
+  const minX = Math.min(...members.map((n) => n.x)) - padX;
+  const minY = Math.min(...members.map((n) => n.y)) - padTop;
+  const maxX = Math.max(...members.map((n) => n.x + NODE_CARD_WIDTH)) + padX;
+  const maxY =
+    Math.max(...members.map((n) => n.y + NODE_CARD_HEIGHT)) + padBottom;
+  const group = newGroup(
+    title,
+    { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
+    tone,
+  );
+  return {
+    plan: { ...plan, groups: [...(plan.groups ?? []), group] },
+    group,
+  };
+}
+
+export function withoutNodes(
+  p: EngineeringPlan,
+  ids: ReadonlySet<string>,
+): EngineeringPlan {
+  if (!ids.size) return p;
+  const byId = new Map(p.nodes.map((n) => [n.id, n]));
+  function survivingParent(start?: string): string | undefined {
+    let cur = start;
+    const seen = new Set<string>();
+    while (cur && ids.has(cur) && !seen.has(cur)) {
+      seen.add(cur);
+      cur = byId.get(cur)?.parent;
+    }
+    return cur && !ids.has(cur) ? cur : undefined;
+  }
+  return {
+    ...p,
+    nodes: p.nodes
+      .filter((n) => !ids.has(n.id))
+      .map((n) =>
+        n.parent && ids.has(n.parent)
+          ? { ...n, parent: survivingParent(n.parent) }
+          : n,
+      ),
+    edges: p.edges.filter((e) => !ids.has(e.from) && !ids.has(e.to)),
+  };
+}
+
+export function withoutGroup(
+  p: EngineeringPlan,
+  groupId: string,
+  includeMembers = false,
+): EngineeringPlan {
+  const groups = p.groups ?? [];
+  const target = groups.find((g) => g.id === groupId);
+  if (!target) return p;
+  const nextGroups = groups.filter((g) => g.id !== groupId);
+  const base: EngineeringPlan = {
+    ...p,
+    groups: nextGroups.length ? nextGroups : undefined,
+  };
+  if (!includeMembers) return base;
+  const members = new Set(findNodesInGroup(target, p.nodes));
+  return withoutNodes(base, members);
 }
 export function canUsePath(path: string) {
   return (
@@ -158,14 +297,7 @@ export function moveNode(
   return next;
 }
 export function withoutNode(p: EngineeringPlan, id: string) {
-  const parent = p.nodes.find((n) => n.id === id)?.parent;
-  return {
-    ...p,
-    nodes: p.nodes
-      .filter((n) => n.id !== id)
-      .map((n) => (n.parent === id ? { ...n, parent } : n)),
-    edges: p.edges.filter((e) => e.from !== id && e.to !== id),
-  };
+  return withoutNodes(p, new Set([id]));
 }
 export function connect(
   p: EngineeringPlan,
@@ -173,12 +305,25 @@ export function connect(
 ): EngineeringPlan {
   if (
     edge.from === edge.to ||
-    p.edges.some(
-      (e) => e.from === edge.from && e.to === edge.to && e.kind === edge.kind,
-    ) ||
     ![edge.from, edge.to].every((id) => p.nodes.some((n) => n.id === id))
   )
     return p;
+  const existingIdx = p.edges.findIndex(
+    (e) => e.from === edge.from && e.to === edge.to && e.kind === edge.kind,
+  );
+  if (existingIdx >= 0) {
+    const existing = p.edges[existingIdx];
+    if (
+      existing.fromSide === edge.fromSide &&
+      existing.toSide === edge.toSide
+    ) {
+      return p;
+    }
+    return {
+      ...p,
+      edges: p.edges.map((e, i) => (i === existingIdx ? edge : e)),
+    };
+  }
   return { ...p, edges: [...p.edges, edge] };
 }
 
@@ -443,6 +588,7 @@ export function parsePlan(raw: string): EngineeringPlan {
     if (n.path !== undefined) check(canUsePath(str(n.path)));
     if (n.line !== undefined) check(Number.isSafeInteger(n.line) && n.line > 0);
     if (n.symbol !== undefined) str(n.symbol);
+    if (n.icon !== undefined) check(str(n.icon).length <= 40);
     if (n.templates !== undefined) {
       check(Array.isArray(n.templates) && n.templates.length <= 100);
       n.templates = [...new Set(n.templates.map(str))];
@@ -456,6 +602,7 @@ export function parsePlan(raw: string): EngineeringPlan {
       stage: n.stage,
       x: n.x,
       y: n.y,
+      ...(n.icon !== undefined ? { icon: n.icon } : {}),
       parent: n.parent,
       path: n.path,
       symbol: n.symbol,
@@ -472,7 +619,47 @@ export function parsePlan(raw: string): EngineeringPlan {
         edge.from !== edge.to &&
         relations.includes(edge.kind),
     );
-    p.edges.push({ from: edge.from, to: edge.to, kind: edge.kind });
+    if (edge.fromSide !== undefined) check(canvasSides.includes(edge.fromSide));
+    if (edge.toSide !== undefined) check(canvasSides.includes(edge.toSide));
+    p.edges.push({
+      from: edge.from,
+      to: edge.to,
+      kind: edge.kind,
+      ...(edge.fromSide !== undefined ? { fromSide: edge.fromSide } : {}),
+      ...(edge.toSide !== undefined ? { toSide: edge.toSide } : {}),
+    });
+  }
+  if (data.groups !== undefined) {
+    check(Array.isArray(data.groups) && data.groups.length <= 200);
+    const groupIds = new Set<string>();
+    const parsedGroups: EngineeringGroup[] = [];
+    for (const g of data.groups) {
+      check(
+        g &&
+          str(g.id) &&
+          !groupIds.has(g.id) &&
+          Number.isFinite(g.x) &&
+          Number.isFinite(g.y) &&
+          Number.isFinite(g.width) &&
+          Number.isFinite(g.height) &&
+          g.width > 0 &&
+          g.height > 0,
+      );
+      const tone: CanvasGroupTone = canvasGroupTones.includes(g.tone)
+        ? g.tone
+        : 'neutral';
+      groupIds.add(g.id);
+      parsedGroups.push({
+        id: g.id,
+        title: str(g.title),
+        x: g.x,
+        y: g.y,
+        width: g.width,
+        height: g.height,
+        tone,
+      });
+    }
+    if (parsedGroups.length) p.groups = parsedGroups;
   }
   return p;
 }

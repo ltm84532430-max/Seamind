@@ -195,7 +195,8 @@ export const languageMatrix: LanguageComparisonRow[] = [
   },
   {
     name: 'R',
-    tier: 'reference',
+    codeLang: 'r',
+    tier: 'deep',
     typing: '动态向量化语言',
     runtime: 'R 解释器 + C/Fortran 扩展',
     concurrency: 'future / parallel 进程池',

@@ -38,14 +38,25 @@ describe('codelab-appearance model & VS Code presets', () => {
     expect(normalized.fontFamily).toBe(DEFAULT_CODELAB_APPEARANCE.fontFamily);
   });
 
-  it('resolves all VS Code presets with full syntax token palettes', () => {
-    expect(VSCODE_PRESET_PALETTES.length).toBeGreaterThanOrEqual(7);
+  it('resolves all 17 curated VS Code presets with full syntax token palettes', () => {
+    expect(VSCODE_PRESET_PALETTES.length).toBe(17);
+    const ids = new Set<string>();
     for (const preset of VSCODE_PRESET_PALETTES) {
+      expect(ids.has(preset.id)).toBe(false);
+      ids.add(preset.id);
       const resolved = resolveCodeLabPalette(preset.id, 'light');
       expect(resolved.bg).toBeTruthy();
+      expect(resolved.fg).toBeTruthy();
       expect(resolved.tokKw).toBeTruthy();
       expect(resolved.tokStr).toBeTruthy();
+      expect(resolved.tokNum).toBeTruthy();
+      expect(resolved.tokCmt).toBeTruthy();
       expect(resolved.tokFn).toBeTruthy();
+      expect(resolved.tokType).toBeTruthy();
+      expect(resolved.tokProp).toBeTruthy();
+      expect(
+        normalizeCodeLabAppearance({ themePreset: preset.id }).themePreset,
+      ).toBe(preset.id);
     }
   });
 

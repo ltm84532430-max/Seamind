@@ -10,15 +10,23 @@ import {
 import { createPortal } from 'react-dom';
 import {
   blankPlan,
+  isCodeLanguage,
   moveNode,
   newNode,
+  NODE_CARD_HEIGHT,
+  NODE_CARD_WIDTH,
   parsePlan,
   planMarkdown,
+  projectKey,
   type CodeLanguage,
   type EngineeringNode,
+  type EngineeringPlan,
 } from './model';
 import { exampleStarters, type ExampleStarter } from './knowledge';
 import { useDrafts, download } from './drafts';
+import type { ChangeProposal } from './proposals';
+import type { LayoutDirection } from './studio-layout';
+import { registerStudioRuntime } from './studio-runtime';
 import {
   liveEditor,
   openBinding,
@@ -89,9 +97,12 @@ function defaultClassOpts(language: CodeLanguage): ClassBuilderOptions {
   return {
     className: 'ModelTrainer',
     parentClass: '',
-    attributes: language === 'rust' ? 'weight, bias' : 'model, dataset',
+    attributes:
+      language === 'rust' || language === 'c'
+        ? 'weight, bias'
+        : 'model, dataset',
     methods: 'train, evaluate, predict',
-    typed: language !== 'javascript',
+    typed: language !== 'javascript' && language !== 'r',
     includeInit: true,
     includeTest: false,
   };
@@ -120,6 +131,7 @@ function EngineeringStudio({
   const {
     state,
     plan,
+    getLatestState,
     change,
     select: choose,
     favorite,
@@ -138,6 +150,17 @@ function EngineeringStudio({
   const [agentUsed, setAgentUsed] = useState(false);
   const [quickAsk, setQuickAsk] = useState('');
   const [draftPrompt, setDraftPrompt] = useState('');
+  const [fitNonce, setFitNonce] = useState(0);
+  const [layoutRequest, setLayoutRequest] = useState<{
+    nonce: number;
+    direction: LayoutDirection;
+    algorithm: 'layered' | 'elk';
+  } | null>(null);
+  const [incomingProposals, setIncomingProposals] = useState<{
+    id: number;
+    summary: string;
+    files: ChangeProposal[];
+  } | null>(null);
   const [width, setWidth] = useState(
     () => Number(localStorage.getItem('seamind.studio.width')) || 360,
   );
@@ -162,6 +185,83 @@ function EngineeringStudio({
     }
   }, [note]);
 
+  // Expose live controller on studio-runtime bus so API Agent, CLI & MCP tools can drive the canvas directly.
+  const runtimeRefs = useRef({
+    host,
+    selected,
+    canUndo,
+    getLatestState,
+    change,
+    choose,
+    undo,
+    show,
+  });
+  runtimeRefs.current = {
+    host,
+    selected,
+    canUndo,
+    getLatestState,
+    change,
+    choose,
+    undo,
+    show,
+  };
+
+  useEffect(() => {
+    const key = projectKey(host.root);
+    return registerStudioRuntime({
+      projectKey: key,
+      root: host.root,
+      getState: () => runtimeRefs.current.getLatestState(),
+      getPlan: () => {
+        const d = runtimeRefs.current.getLatestState();
+        return d?.plans.find((p) => p.id === d.current);
+      },
+      getSelectedNodeId: () => runtimeRefs.current.selected,
+      changePlan: (fn, field) => {
+        let result: EngineeringPlan | null = null;
+        runtimeRefs.current.change((p) => {
+          const next = fn(p);
+          result = next;
+          return next;
+        }, field);
+        return result;
+      },
+      selectPlan: (id, addPlan, remove) => {
+        runtimeRefs.current.choose(id, addPlan, remove);
+      },
+      undo: (redo) => runtimeRefs.current.undo(redo),
+      canUndo: () => runtimeRefs.current.canUndo,
+      openCanvas: (mode) => runtimeRefs.current.show(mode),
+      requestLayout: (direction, algorithm) => {
+        setLayoutRequest((prev) => ({
+          nonce: (prev?.nonce ?? 0) + 1,
+          direction,
+          algorithm,
+        }));
+      },
+      requestFit: () => setFitNonce((n) => n + 1),
+      focusNode: (nodeId) => {
+        setMenu(false);
+        configure(undefined);
+        setSelected(nodeId);
+      },
+      getHost: () => runtimeRefs.current.host,
+      submitCodeProposals: (proposals, summary) => {
+        setAgentUsed(true);
+        setMenu(false);
+        configure(undefined);
+        setSelected('');
+        setTab('Agent');
+        setIncomingProposals({
+          id: Date.now(),
+          summary,
+          files: proposals,
+        });
+      },
+    });
+  }, [host.root]);
+
   function chooseTab(t: typeof tab) {
     setTab(t);
     setSelected('');
@@ -171,7 +271,17 @@ function EngineeringStudio({
   }
 
   function inspect(id: string) {
+    if (!id) {
+      setSelected('');
+      return;
+    }
     chooseTab('方案');
+    setSelected(id);
+  }
+
+  function selectFromCanvas(id: string) {
+    setMenu(false);
+    configure(undefined);
     setSelected(id);
   }
 
@@ -255,6 +365,11 @@ function EngineeringStudio({
             javascript: 'js',
             typescript: t.title.includes('React') ? 'tsx' : 'ts',
             rust: 'rs',
+            r: 'R',
+            c: 'c',
+            cpp: 'cpp',
+            java: 'java',
+            sql: 'sql',
           } as Record<string, string>
         )[t.language] ?? t.language),
     );
@@ -283,8 +398,8 @@ function EngineeringStudio({
       const r = drop.getBoundingClientRect(),
         s = Number(drop.dataset.scale);
       const point = {
-        x: (x - r.left - Number(drop.dataset.x)) / s - 104,
-        y: (y - r.top - Number(drop.dataset.y)) / s - 44,
+        x: (x - r.left - Number(drop.dataset.x)) / s - NODE_CARD_WIDTH / 2,
+        y: (y - r.top - Number(drop.dataset.y)) / s - NODE_CARD_HEIGHT / 2,
       };
       if ('id' in item)
         change((p) => ({
@@ -461,16 +576,48 @@ function EngineeringStudio({
         style={{ width, display: visible ? undefined : 'none' }}
       >
         <header className="es-line es-panel-header">
-          <IconStudioLogo size={15} className="es-brand-icon" />
-          <strong className="es-grow">工程思维工坊</strong>
+          <IconStudioLogo size={14} className="es-brand-icon" />
+          {plan && state ? (
+            <div className="es-header-plan-wrap es-grow">
+              <select
+                className="es-header-plan-select"
+                value={plan.id}
+                aria-label="选择工程方案"
+                title={plan.name || '未命名方案'}
+                onChange={(e) => switchPlan(e.target.value)}
+              >
+                {state.plans.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name || '未命名方案'}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <strong className="es-grow">工程思维工坊</strong>
+          )}
+          {plan && state && (
+            <button
+              type="button"
+              className="es-icon-btn"
+              title="新建工程方案"
+              onClick={() => {
+                const p = blankPlan('方案 ' + (state.plans.length + 1));
+                switchPlan(p.id, p);
+                setMenu(true);
+              }}
+            >
+              <IconPlus size={13} />
+            </button>
+          )}
           <button
             type="button"
             className="es-icon-btn"
-            title="撤销方案操作"
+            title="撤销方案操作 (Ctrl+Z)"
             disabled={!canUndo}
             onClick={() => undo()}
           >
-            <IconUndo size={14} />
+            <IconUndo size={13} />
           </button>
           <button
             type="button"
@@ -479,7 +626,7 @@ function EngineeringStudio({
             disabled={!canRedo}
             onClick={() => undo(true)}
           >
-            <IconRedo size={14} />
+            <IconRedo size={13} />
           </button>
           <button
             type="button"
@@ -491,7 +638,7 @@ function EngineeringStudio({
               setConfirmDelete(false);
             }}
           >
-            <IconMore size={14} />
+            <IconMore size={13} />
           </button>
           <button
             type="button"
@@ -499,7 +646,7 @@ function EngineeringStudio({
             aria-label="收起工程思维工坊"
             onClick={onClose}
           >
-            <IconClose size={14} />
+            <IconClose size={13} />
           </button>
         </header>
 
@@ -507,34 +654,6 @@ function EngineeringStudio({
 
         {plan && state ? (
           <div className="es-content" key={plan.id}>
-            <div className="es-line es-plan-switch">
-              <div className="es-plan-select-wrap es-grow">
-                <select
-                  value={plan.id}
-                  aria-label="选择工程方案"
-                  onChange={(e) => switchPlan(e.target.value)}
-                >
-                  {state.plans.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name || '未命名方案'}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button
-                type="button"
-                className="es-icon-btn"
-                title="新建方案"
-                onClick={() => {
-                  const p = blankPlan('方案 ' + (state.plans.length + 1));
-                  switchPlan(p.id, p);
-                  setMenu(true);
-                }}
-              >
-                <IconPlus size={14} />
-              </button>
-            </div>
-
             <nav className="es-line es-tabs" aria-label="工坊功能栏目">
               {tabs.map((t) => (
                 <button
@@ -725,26 +844,27 @@ function EngineeringStudio({
                           }
                         />
                       </label>
-                      {config.t.language !== 'rust' && (
-                        <label className="es-field">
-                          <span className="es-field-label">
-                            父类（留空为无）
-                          </span>
-                          <input
-                            placeholder="无"
-                            value={config.classOpts.parentClass}
-                            onChange={(e) =>
-                              configure({
-                                ...config,
-                                classOpts: {
-                                  ...config.classOpts!,
-                                  parentClass: e.target.value,
-                                },
-                              })
-                            }
-                          />
-                        </label>
-                      )}
+                      {config.t.language !== 'rust' &&
+                        config.t.language !== 'c' && (
+                          <label className="es-field">
+                            <span className="es-field-label">
+                              父类（留空为无）
+                            </span>
+                            <input
+                              placeholder="无"
+                              value={config.classOpts.parentClass}
+                              onChange={(e) =>
+                                configure({
+                                  ...config,
+                                  classOpts: {
+                                    ...config.classOpts!,
+                                    parentClass: e.target.value,
+                                  },
+                                })
+                              }
+                            />
+                          </label>
+                        )}
                       <label className="es-field">
                         <span className="es-field-label">属性（逗号分隔）</span>
                         <input
@@ -815,7 +935,8 @@ function EngineeringStudio({
                         </label>
                         {(config.t.language === 'python' ||
                           config.t.language === 'typescript' ||
-                          config.t.language === 'javascript') && (
+                          config.t.language === 'javascript' ||
+                          config.t.language === 'r') && (
                           <label className="es-line">
                             <input
                               type="checkbox"
@@ -1003,55 +1124,65 @@ function EngineeringStudio({
                     draftPrompt={draftPrompt}
                     onConsumeDraftPrompt={() => setDraftPrompt('')}
                     onSelectNode={inspect}
+                    onOpenCanvas={() => show('full')}
+                    canUndo={canUndo}
+                    onUndo={() => undo(false)}
+                    incomingProposals={incomingProposals}
+                    onConsumeIncomingProposals={() =>
+                      setIncomingProposals(null)
+                    }
                   />
                 </Suspense>
               </div>
             )}
 
-            {!menu && !config && tab !== 'Agent' && (
-              <form
-                className="es-line es-quick-ask"
-                data-es-drop="agent"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  submitQuickAsk();
-                }}
-              >
-                <IconSpark size={13} className="es-quick-ask-icon" />
-                <input
-                  value={quickAsk}
-                  onChange={(e) => setQuickAsk(e.target.value)}
-                  placeholder="向 Agent 提问或拖入模块讨论…"
-                  aria-label="向 Agent 提问"
-                />
-                <button
-                  type="submit"
-                  className="es-icon-btn"
-                  aria-label="发送至 Agent"
-                  title="切到 Agent 面板并提问"
+            <footer className="es-line es-panel-footer es-panel-dock-foot">
+              {!menu && !config && tab !== 'Agent' ? (
+                <form
+                  className="es-line es-foot-ask es-grow"
+                  data-es-drop="agent"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    submitQuickAsk();
+                  }}
                 >
-                  <IconSend size={13} />
+                  <IconSpark size={12} className="es-quick-ask-icon" />
+                  <input
+                    value={quickAsk}
+                    onChange={(e) => setQuickAsk(e.target.value)}
+                    placeholder="向 Agent 提问或拖入模块…"
+                    aria-label="向 Agent 提问"
+                  />
+                  {quickAsk.trim() && (
+                    <button
+                      type="submit"
+                      className="es-icon-btn"
+                      aria-label="发送至 Agent"
+                      title="发送至 Agent"
+                    >
+                      <IconSend size={12} />
+                    </button>
+                  )}
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  className="es-grow es-stat-btn"
+                  data-es-drop="plan"
+                  onClick={() => chooseTab('方案')}
+                >
+                  {plan.nodes.length} 模块 · {plan.edges.length} 关系
                 </button>
-              </form>
-            )}
-
-            <footer className="es-line es-panel-footer">
-              <button
-                type="button"
-                className="es-grow es-stat-btn"
-                data-es-drop="plan"
-                onClick={() => chooseTab('方案')}
-              >
-                {plan.nodes.length} 个模块 · {plan.edges.length} 条关系
-              </button>
+              )}
               <button
                 type="button"
                 className={'es-canvas-btn' + (expanded ? ' is-on' : '')}
+                title={expanded ? '返回源码视图' : '展开工程画布'}
                 onClick={() => show(expanded ? 'background' : 'full')}
               >
-                <IconCanvas size={13} />
-                {expanded ? '返回源码' : '展开工程画布'}
-                <IconArrowUpRight size={12} />
+                <IconCanvas size={12} />
+                {expanded ? '返回源码' : '画布'}
+                <IconArrowUpRight size={11} />
               </button>
             </footer>
 
@@ -1067,12 +1198,19 @@ function EngineeringStudio({
                     plan={plan}
                     change={change}
                     selected={node?.id ?? ''}
-                    select={inspect}
+                    select={selectFromCanvas}
                     open={go}
                     split={canvas === 'split'}
                     toggle={() => show(canvas === 'full' ? 'split' : 'full')}
                     close={() => show('closed')}
                     notify={notify}
+                    defaultLanguage={
+                      active?.language && isCodeLanguage(active.language)
+                        ? active.language
+                        : undefined
+                    }
+                    fitNonce={fitNonce}
+                    layoutRequest={layoutRequest}
                     canUndo={canUndo}
                     canRedo={canRedo}
                     onUndo={undo}

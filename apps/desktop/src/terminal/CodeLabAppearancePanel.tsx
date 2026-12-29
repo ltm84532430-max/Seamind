@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   CODELAB_FONT_OPTIONS,
   patchCodeLabAppearance,
@@ -10,41 +10,75 @@ import {
 } from './codelab-appearance';
 
 export interface CodeLabAppearancePanelProps {
+  context?: 'codelab' | 'ide';
   onNotify?: (message: string) => void;
 }
 
-const THEME_SWATCH_CARDS: ReadonlyArray<{
+type ThemeToneFilter = 'all' | 'light' | 'dark';
+
+interface ThemeSwatchCardItem {
   id: CodeLabThemePresetId;
   label: string;
+  fullLabel: string;
   bg: string;
   border: string;
   dots: [string, string, string];
-  isDark: boolean;
-}> = [
+  tone: 'system' | 'light' | 'dark';
+}
+
+const THEME_SWATCH_CARDS: ReadonlyArray<ThemeSwatchCardItem> = [
   {
     id: 'system',
     label: '跟随系统',
+    fullLabel: '跟随系统',
     bg: 'linear-gradient(135deg, #f8fafc 50%, #1e242b 50%)',
     border: 'var(--term-border-strong)',
     dots: ['#2c6e58', '#1f4f8a', '#7c4d25'],
-    isDark: false,
+    tone: 'system',
   },
   ...VSCODE_PRESET_PALETTES.map((p) => ({
     id: p.id,
     label: p.shortLabel,
+    fullLabel: p.label,
     bg: p.bg,
     border: p.border,
     dots: [p.tokKw, p.tokStr, p.tokFn] as [string, string, string],
-    isDark: p.isDark,
+    tone: (p.isDark ? 'dark' : 'light') as 'dark' | 'light',
   })),
 ];
 
+const LIGHT_THEME_COUNT = THEME_SWATCH_CARDS.filter(
+  (c) => c.tone === 'light',
+).length;
+const DARK_THEME_COUNT = THEME_SWATCH_CARDS.filter(
+  (c) => c.tone === 'dark',
+).length;
+
 export const CodeLabAppearancePanel = memo(function CodeLabAppearancePanel({
+  context = 'codelab',
   onNotify,
 }: CodeLabAppearancePanelProps) {
+  const fontSelectId = `${context}-font-select`;
+  const themeDrawerId = `${context}-theme-drawer`;
   const appearance = useCodeLabAppearance();
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [themeFilter, setThemeFilter] = useState<ThemeToneFilter>('all');
   const [cssDraft, setCssDraft] = useState(appearance.customCss);
   const [cssOpen, setCssOpen] = useState(Boolean(appearance.customCss.trim()));
+
+  const activeThemeCard = useMemo(
+    () =>
+      THEME_SWATCH_CARDS.find((card) => card.id === appearance.themePreset) ??
+      THEME_SWATCH_CARDS[0],
+    [appearance.themePreset],
+  );
+
+  const visibleThemeCards = useMemo(() => {
+    if (themeFilter === 'all') return THEME_SWATCH_CARDS;
+    return THEME_SWATCH_CARDS.filter(
+      (card) => card.tone === 'system' || card.tone === themeFilter,
+    );
+  }, [themeFilter]);
 
   useEffect(() => {
     setCssDraft(appearance.customCss);
@@ -67,55 +101,157 @@ export const CodeLabAppearancePanel = memo(function CodeLabAppearancePanel({
 
   return (
     <div className="editor-style-panel">
-      {/* 1. VS Code Theme Presets */}
+      {/* 1. Collapsible VS Code Theme Presets Trigger & Drawer */}
       <section className="editor-style-section">
         <div className="editor-style-section-head">
           <span>代码主题</span>
-          <span className="editor-style-hint">VS Code 预设</span>
+          <span className="editor-style-hint">
+            {THEME_SWATCH_CARDS.length} 套预设
+          </span>
         </div>
-        <div
-          className="editor-theme-grid"
-          role="radiogroup"
-          aria-label="选择代码编辑区主题"
+
+        <button
+          type="button"
+          className={`editor-theme-trigger${themeOpen ? ' is-open' : ''}`}
+          aria-expanded={themeOpen}
+          aria-controls={themeDrawerId}
+          onClick={() => setThemeOpen((open) => !open)}
+          title={
+            themeOpen
+              ? '收起代码主题预设列表'
+              : `当前主题：${activeThemeCard.fullLabel}（点击展开切换）`
+          }
         >
-          {THEME_SWATCH_CARDS.map((card) => {
-            const active = appearance.themePreset === card.id;
-            return (
-              <button
-                key={card.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                className={`editor-theme-card${active ? ' is-active' : ''}`}
-                onClick={() => patchCodeLabAppearance({ themePreset: card.id })}
-                title={`切换到 ${card.label} 主题`}
-              >
-                <span
-                  className="editor-theme-swatch"
-                  style={{
-                    background: card.bg,
-                    borderColor: card.border,
-                  }}
-                  aria-hidden="true"
+          <span
+            className="editor-theme-mini-swatch"
+            style={{
+              background: activeThemeCard.bg,
+              borderColor: activeThemeCard.border,
+            }}
+            aria-hidden="true"
+          >
+            <span
+              className="editor-theme-mini-dot"
+              style={{ background: activeThemeCard.dots[0] }}
+            />
+            <span
+              className="editor-theme-mini-dot"
+              style={{ background: activeThemeCard.dots[1] }}
+            />
+            <span
+              className="editor-theme-mini-dot"
+              style={{ background: activeThemeCard.dots[2] }}
+            />
+          </span>
+          <span className="editor-theme-trigger-name">
+            {activeThemeCard.fullLabel}
+          </span>
+          <span className="editor-theme-trigger-tone">
+            {activeThemeCard.tone === 'system'
+              ? '自动'
+              : activeThemeCard.tone === 'dark'
+                ? '深色'
+                : '浅色'}
+          </span>
+          <svg
+            className="editor-theme-trigger-chevron"
+            width="12"
+            height="12"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4.25 6.25 8 10l3.75-3.75" />
+          </svg>
+        </button>
+
+        {themeOpen && (
+          <div
+            id={themeDrawerId}
+            className="editor-theme-drawer"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setThemeOpen(false);
+              }
+            }}
+          >
+            <div
+              className="editor-theme-filter-bar"
+              role="tablist"
+              aria-label="按明暗筛选代码主题"
+            >
+              {(
+                [
+                  ['all', `全部 ${THEME_SWATCH_CARDS.length}`],
+                  ['light', `浅色 ${LIGHT_THEME_COUNT}`],
+                  ['dark', `深色 ${DARK_THEME_COUNT}`],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={themeFilter === key}
+                  className={`editor-theme-filter-btn${themeFilter === key ? ' is-active' : ''}`}
+                  onClick={() => setThemeFilter(key)}
                 >
-                  <span
-                    className="editor-theme-dot"
-                    style={{ background: card.dots[0] }}
-                  />
-                  <span
-                    className="editor-theme-dot"
-                    style={{ background: card.dots[1] }}
-                  />
-                  <span
-                    className="editor-theme-dot"
-                    style={{ background: card.dots[2] }}
-                  />
-                </span>
-                <span className="editor-theme-name">{card.label}</span>
-              </button>
-            );
-          })}
-        </div>
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              className="editor-theme-grid"
+              role="radiogroup"
+              aria-label="选择代码编辑区主题"
+            >
+              {visibleThemeCards.map((card) => {
+                const active = appearance.themePreset === card.id;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`editor-theme-card${active ? ' is-active' : ''}`}
+                    onClick={() =>
+                      patchCodeLabAppearance({ themePreset: card.id })
+                    }
+                    title={`切换到 ${card.fullLabel} 主题`}
+                  >
+                    <span
+                      className="editor-theme-swatch"
+                      style={{
+                        background: card.bg,
+                        borderColor: card.border,
+                      }}
+                      aria-hidden="true"
+                    >
+                      <span
+                        className="editor-theme-dot"
+                        style={{ background: card.dots[0] }}
+                      />
+                      <span
+                        className="editor-theme-dot"
+                        style={{ background: card.dots[1] }}
+                      />
+                      <span
+                        className="editor-theme-dot"
+                        style={{ background: card.dots[2] }}
+                      />
+                    </span>
+                    <span className="editor-theme-name">{card.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 2. Typography Controls */}
@@ -181,11 +317,11 @@ export const CodeLabAppearancePanel = memo(function CodeLabAppearancePanel({
         />
 
         <div className="editor-style-row">
-          <label className="editor-style-label" htmlFor="codelab-font-select">
+          <label className="editor-style-label" htmlFor={fontSelectId}>
             等宽字体
           </label>
           <select
-            id="codelab-font-select"
+            id={fontSelectId}
             className="editor-style-select"
             value={appearance.fontFamily}
             onChange={(e) =>
@@ -285,7 +421,11 @@ export const CodeLabAppearancePanel = memo(function CodeLabAppearancePanel({
               spellCheck={false}
               value={cssDraft}
               onChange={(e) => setCssDraft(e.target.value)}
-              placeholder={'.codelab-cell {\n  /* 例如自定义字距或边距 */\n}'}
+              placeholder={
+                context === 'ide'
+                  ? '.ide-workspace .cm-editor {\n  /* 例如自定义字距或边距 */\n}'
+                  : '.codelab-cell {\n  /* 例如自定义字距或边距 */\n}'
+              }
               aria-label="编辑器自定义 CSS"
             />
             <div className="editor-style-css-actions">
