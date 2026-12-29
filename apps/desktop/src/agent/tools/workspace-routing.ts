@@ -5,6 +5,8 @@ import type {
   AgentWorkspaceSubView,
 } from '../../terminal/terminal-types';
 import { DEVELOPMENT_TOOL_NAMES } from './development';
+import { ENGINEERING_STUDIO_TOOL_NAMES } from './engineering-studio-tools';
+import { CS408_TOOL_NAMES } from './cs408-tools';
 import { MATH_STUDIO_TOOL_NAMES } from './math-studio-tools';
 import { DATALAB_TOOL_NAMES } from './datalab-tools';
 import { PROCESS_SWARM_TOOL_NAMES } from './process-swarm-tools';
@@ -126,7 +128,12 @@ const LOGIC_TOOLS = [
   'logic_chain_get',
   'logic_chain_propose_update',
 ];
-const IDE_TOOLS = ['ide_get_workspace_state', 'ide_get_test_records'];
+const IDE_TOOLS = [
+  'ide_get_workspace_state',
+  'ide_get_test_records',
+  ...ENGINEERING_STUDIO_TOOL_NAMES,
+  ...CS408_TOOL_NAMES,
+];
 const PUBLISH_TOOLS = [
   'publish_list_projects',
   'publish_get_project',
@@ -279,6 +286,8 @@ function extraToolsForMentions(
     ctx?.visibleSubViews?.[ws] ??
     (ctx?.targetWorkspace === ws ? ctx.targetSubView : undefined);
   return mentions.flatMap(({ tag }) => {
+    if (tag === '#studio' || tag === '#arch')
+      return [...ENGINEERING_STUDIO_TOOL_NAMES];
     if (tag === '#swarm' || tag === '#process')
       return [...PROCESS_SWARM_TOOL_NAMES];
     if (tag === '#data') return DATA_TOOLS;
@@ -449,6 +458,7 @@ export function buildWorkspaceContextPrompt(
   } else if (target === 'editor') {
     lines.push(
       '- 编辑器只对当前子页面提供工具。最近工程和历史测试不代表当前文件。',
+      '- 如需设计系统架构、绘制脚本流程图或更新当前工程的工程思维工坊，可直接调用 `engineering_get_plan`、`engineering_apply_blueprint`、`engineering_mutate_*`、`engineering_layout_canvas`。',
     );
     if (workspaceContext.targetSubView === 'code')
       lines.push(
@@ -583,6 +593,13 @@ export function selectTerminalAgentToolNames(
         'terminal_send_command',
         'library_search',
         'library_read_document',
+        'cli_delegate',
+      ]);
+    case '/studio':
+      return withMentions([
+        ...ENGINEERING_STUDIO_TOOL_NAMES,
+        'ide_read_current_file',
+        'ide_get_workspace_state',
         'cli_delegate',
       ]);
     case '/dev':

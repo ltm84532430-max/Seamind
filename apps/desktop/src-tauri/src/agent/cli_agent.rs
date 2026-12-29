@@ -851,6 +851,12 @@ pub async fn cli_agent_run(
         .filter(|s| !s.is_empty())
         .map(|s| s.trim_start_matches("\\\\?\\").to_string());
 
+    let scoped_tool_names: Option<Vec<String>> = mcp_tools.as_ref().map(|list| {
+        list.iter()
+            .filter_map(|v| v.get("name").and_then(|n| n.as_str()).map(str::to_string))
+            .collect()
+    });
+
     let want_mcp = attach_mcp.unwrap_or(true);
     let mcp_session = if want_mcp {
         match mcp_tools {
@@ -872,9 +878,26 @@ pub async fn cli_agent_run(
             .as_deref()
             .map(|d| format!("[用户工作目录]\n{d}\n"))
             .unwrap_or_default();
-        Some(format!(
-            "{dir_line}提示：你已挂载 `seamind` MCP 服务，可先调用 `seamind_get_workspace_state` 感知当前现场；知识库读写按颗粒度使用 `library_list_categories` / `library_list_documents` / `knowledge_get_document_outline` / `knowledge_get_current_document` / `knowledge_propose_section_patch` / `knowledge_propose_document_edit` / `knowledge_propose_create_document`；同时支持 `logic_chain_*`、`publish_*`、`ide_*`、`tasks_*`、`literature_*`、`mindmap_*`、`process_swarm_*`、`datalab_*`、`math_*` 等全量 Seamind 工具。"
-        ))
+        if let Some(ref scoped) = scoped_tool_names {
+            let is_engineering_scope =
+                !scoped.is_empty() && scoped.iter().all(|n| n.starts_with("engineering_"));
+            if is_engineering_scope {
+                Some(format!(
+                    "{dir_line}提示：当前会话已挂载作用域隔离的 `seamind` MCP（工程思维工坊专属工具：{}）。你可以直接调用 `engineering_get_plan` 感知当前方案，用 `engineering_apply_blueprint` / `engineering_mutate_*` / `engineering_layout_canvas` 直接操控实时画布（自动支持 Ctrl+Z 撤销），用 `engineering_read_project_file` + `engineering_propose_code_changes` 提交逐文件源码 Diff 确认。请仅调用本会话实际挂载的 MCP 工具。",
+                    scoped.join("、")
+                ))
+            } else {
+                Some(format!(
+                    "{dir_line}提示：当前会话已挂载作用域隔离的 `seamind` MCP 服务（共 {} 项工具）。请仅调用 `tools/list` 中实际存在的工具（如 {}）。",
+                    scoped.len(),
+                    scoped.iter().take(16).cloned().collect::<Vec<_>>().join("、")
+                ))
+            }
+        } else {
+            Some(format!(
+                "{dir_line}提示：你已挂载 `seamind` MCP 服务，可先调用 `seamind_get_workspace_state` 感知当前现场；工程画布与架构设计直接用 `engineering_get_plan` / `engineering_apply_blueprint` / `engineering_mutate_*` / `engineering_layout_canvas` / `engineering_propose_code_changes`；知识库读写用 `library_*` / `knowledge_*`；同时支持 `logic_chain_*`、`publish_*`、`ide_*`、`tasks_*`、`literature_*`、`mindmap_*`、`process_swarm_*`、`datalab_*`、`math_*` 等全量 Seamind 工具。"
+            ))
+        }
     } else {
         None
     };

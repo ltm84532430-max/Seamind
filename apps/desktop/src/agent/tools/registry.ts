@@ -11,6 +11,11 @@ import {
   documentStudyHandlers,
   documentStudyToolCatalog,
 } from './document-study';
+import {
+  engineeringStudioHandlers,
+  engineeringStudioToolCatalog,
+} from './engineering-studio-tools';
+import { cs408Handlers, cs408ToolCatalog } from './cs408-tools';
 import { feedHandlers, feedToolCatalog } from './feed';
 import { learningPathHandlers, learningPathToolCatalog } from './learning-path';
 import { mathStudioHandlers, mathStudioToolCatalog } from './math-studio-tools';
@@ -37,6 +42,8 @@ export const agentToolCatalog: AgentToolDescriptor[] = [
   ...favoritesToolCatalog,
   ...developmentToolCatalog,
   ...mathStudioToolCatalog,
+  ...engineeringStudioToolCatalog,
+  ...cs408ToolCatalog,
   ...terminalBridgeToolCatalog,
   ...documentStudyToolCatalog,
 ];
@@ -59,6 +66,8 @@ export const agentToolSurfaces = [
   'document-study',
   'development',
   'math',
+  'engineering',
+  'cs408',
 ] as const;
 
 export type AgentToolSurface = (typeof agentToolSurfaces)[number];
@@ -74,6 +83,8 @@ const SURFACE_TOOL_NAMES: Record<AgentToolSurface, readonly string[]> = {
   'document-study': documentStudyToolCatalog.map((tool) => tool.name),
   development: developmentToolCatalog.map((tool) => tool.name),
   math: mathStudioToolCatalog.map((tool) => tool.name),
+  engineering: engineeringStudioToolCatalog.map((tool) => tool.name),
+  cs408: cs408ToolCatalog.map((tool) => tool.name),
 };
 
 const byName = new Map(agentToolCatalog.map((tool) => [tool.name, tool]));
@@ -236,6 +247,8 @@ for (const group of [
   favoritesHandlers,
   developmentHandlers,
   mathStudioHandlers,
+  engineeringStudioHandlers,
+  cs408Handlers,
   terminalBridgeHandlers,
   documentStudyHandlers,
 ]) {

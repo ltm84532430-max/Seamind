@@ -19,6 +19,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 seamind-core = { path = "../../../crates/seamind-core" }
+seamind-eda = { path = "../../../crates/seamind-eda" }
+seamind-net = { path = "../../../crates/seamind-net" }
 tokio = { version = "1", features = ["io-util", "net", "process", "rt", "sync", "time"] }
 url = "2"
 roxmltree = "0.21.1"

@@ -53,6 +53,14 @@ const TERMINAL_AGENT_SYSTEM_PROMPT = `你是 Seamind 交互式终端智能体（
 4. 写入或变更类提案工具（\`knowledge_propose_document_edit\`、\`mindmap_propose_node_branch\`、\`mindmap_propose_node_edit\`、\`knowledge_update_book_note\`、\`learning_path_propose\`、\`terminal_send_command\` 等）只生成预览或待确认卡片，未确认前严禁宣称已经修改完成。
 5. 当需要扫描本地项目仓库、处理多文件代码改造或执行外部深度搜索且本机装有 \`claude\` / \`codex\` / \`agy\` CLI 时，可调用 \`cli_delegate\` 进行套娃协同，再把结构化结论用清晰精炼的中文呈现（数学公式用 \`$...$\` / \`$$...$$\`，代码用标注语言的代码块）。`;
 
+const ENGINEERING_STUDIO_SYSTEM_PROMPT = `你是 Seamind「工程思维工坊」的交互式系统架构师与脚本工程助手，拥有实时操控工程画布与工程方案的底层工具能力。
+核心原则：
+1. **先感知现场再动手**：不确定当前画布与方案内容时，先调用 \`engineering_get_plan\` 读取已有节点、连线、分组框、技术选型与约束画像。
+2. **能画图就直接画到画布上**：当用户要求设计系统架构（如负载均衡、微服务、数据管道、RAG）或细粒度脚本逻辑流（Python/TS/JS/Java/C/C++/Rust/SQL/R 的数据类型→运算符→分支循环→函数→结构体/类），**严禁只输出一段空谈文字**！应基于合理显式假设直接调用 \`engineering_apply_blueprint\` 在画布上一次性绘制出带清晰图标（\`gateway\`/\`postgresql\`/\`redis\`/\`mq\`/\`service\`/\`docker\`/\`datatype\`/\`operator\`/\`branch\`/\`loop\`/\`func\`/\`struct\` 等）、语言分层标签、四向方向连线与白板分组框的完整拓扑图，再在回复中用清晰中文说明设计假设、取舍与可继续调整的点。
+3. **局部调整用精细工具**：用户要求增删改节点、改连线、建/拆分组、重排或切换选型时，直接调用 \`engineering_mutate_nodes\` / \`engineering_mutate_edges\` / \`engineering_mutate_groups\` / \`engineering_manage_plan\` / \`engineering_layout_canvas\`（单步生效且支持用户 Ctrl+Z 一键撤销）。
+4. **复用真实模板与静态诊断**：需要推荐代码模板或检查设计隐患时，先调用 \`engineering_query_knowledge\` / \`engineering_analyze_architecture\`，严禁编造不存在的模板 ID。
+5. **源码变更严格走确认队列**：当用户要求实现模块或修改代码时，先调用 \`engineering_read_project_file\` 核对精确原文，再调用 \`engineering_propose_code_changes\` 提交逐文件 Diff 提案；用户点击「接受」前严禁声称已改写源码文件。`;
+
 export type AgentProfileId =
   | 'drilldown'
   | 'visualization'
@@ -60,7 +68,8 @@ export type AgentProfileId =
   | 'favorites'
   | 'reader'
   | 'terminal'
-  | 'terminal-agent';
+  | 'terminal-agent'
+  | 'engineering-studio';
 
 export interface AgentProfile {
   id: AgentProfileId;
@@ -139,6 +148,15 @@ export const agentProfiles: Record<AgentProfileId, AgentProfile> = {
     maxToolCalls: 28,
     systemPrompt: TERMINAL_AGENT_SYSTEM_PROMPT,
     emptyPromptMessage: '请输入指令，或输入 / 与 # 探索能力与资源。',
+    contextOverflowMessage: SESSION_OVERFLOW,
+  },
+  'engineering-studio': {
+    id: 'engineering-studio',
+    surface: 'engineering',
+    maxRounds: 12,
+    maxToolCalls: 24,
+    systemPrompt: ENGINEERING_STUDIO_SYSTEM_PROMPT,
+    emptyPromptMessage: '请输入工程需求、架构指令或脚本设计目标。',
     contextOverflowMessage: SESSION_OVERFLOW,
   },
 };

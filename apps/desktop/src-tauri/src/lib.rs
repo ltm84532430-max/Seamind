@@ -123,10 +123,16 @@ mod codelab_vault;
 mod data_lab;
 #[path = "system/data_lab_bridge.rs"]
 mod data_lab_bridge;
+#[path = "system/eda_bridge.rs"]
+mod eda_bridge;
+#[path = "system/net_bridge.rs"]
+mod net_bridge;
 #[path = "system/postgres_service.rs"]
 mod postgres_service;
 #[path = "system/installer_components.rs"]
 mod installer_components;
+#[path = "system/packet_capture.rs"]
+mod packet_capture;
 #[path = "system/python_lab.rs"]
 mod python_lab;
 #[path = "system/r_lab.rs"]
@@ -167,6 +173,8 @@ pub fn run() {
         .manage(ide::IdeLspState::default())
         .manage(ide::IdeGitUndoState::default())
         .manage(focus_activity::FocusActivityState::default())
+        .manage(eda_bridge::EdaEngineState::default())
+        .manage(net_bridge::NetLabEngineState::default())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.state::<agent_bridge::AgentBridgeState>()
@@ -219,6 +227,30 @@ pub fn run() {
             agent_bridge::agent_bridge_set_resources,
             agent_bridge::agent_bridge_resolve,
             agent_bridge::agent_bridge_resolve_resource,
+            packet_capture::cs408_detect_capture_tools,
+            packet_capture::cs408_run_packet_capture,
+            eda_bridge::eda_get_presets,
+            eda_bridge::eda_sync_project,
+            eda_bridge::eda_reset_session,
+            eda_bridge::eda_set_input,
+            eda_bridge::eda_tick_clock,
+            eda_bridge::eda_edit_memory,
+            eda_bridge::eda_get_snapshot,
+            eda_bridge::eda_analyze_circuit,
+            eda_bridge::eda_analyze_truth_table,
+            eda_bridge::eda_parse_expression,
+            eda_bridge::eda_synthesize_circuit,
+            eda_bridge::eda_export_hdl,
+            eda_bridge::eda_import_circ,
+            net_bridge::net_get_presets,
+            net_bridge::net_sync_topology,
+            net_bridge::net_reset_session,
+            net_bridge::net_update_link,
+            net_bridge::net_run_command,
+            net_bridge::net_step_events,
+            net_bridge::net_run_until_idle,
+            net_bridge::net_inspect_node,
+            net_bridge::net_export_pcap,
             epub::import_epub_toc,
             library::library_status,
             library::set_library_root,
@@ -1810,6 +1842,27 @@ async fn agent_completion(
         "math_generate_python_script",
         "math_create_step_process",
         "math_run_workflow",
+        "engineering_get_plan",
+        "engineering_list_plans",
+        "engineering_manage_plan",
+        "engineering_apply_blueprint",
+        "engineering_mutate_nodes",
+        "engineering_mutate_edges",
+        "engineering_mutate_groups",
+        "engineering_layout_canvas",
+        "engineering_query_knowledge",
+        "engineering_analyze_architecture",
+        "engineering_read_project_file",
+        "engineering_propose_code_changes",
+        "cs408_open_lab",
+        "cs408_simulate_logic_or_alu",
+        "cs408_simulate_cpu_and_cache",
+        "cs408_simulate_network",
+        "cs408_simulate_os",
+        "cs408_simulate_ds",
+        "cs408_eda_analyze_kmap",
+        "cs408_eda_synthesize_circuit",
+        "cs408_net_run_mini_internet",
     ];
     let mut tool_names = Vec::with_capacity(tools.len());
     for tool in &tools {

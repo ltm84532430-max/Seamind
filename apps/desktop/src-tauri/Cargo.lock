@@ -2494,6 +2494,8 @@ dependencies = [
  "rquickjs",
  "rusqlite",
  "seamind-core",
+ "seamind-eda",
+ "seamind-net",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3997,6 +3999,23 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "seamind-eda"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "seamind-net"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

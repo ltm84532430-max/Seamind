@@ -146,6 +146,18 @@ fn default_mcp_resources() -> Vec<Value> {
             "description": "当前 IDE 工程路径、最近工程列表以及 C++/Python/Rust/Java/R 运行计时与测试记录。",
             "mimeType": "application/json"
         }),
+        json!({
+            "uri": "seamind://engineering/current",
+            "name": "工程思维工坊实时方案与画布",
+            "description": "当前项目的工程思维工坊活动方案：需求目标、约束画像、技术选型决策、画布节点、四向锚点连线、白板分组框与静态架构健康检查。",
+            "mimeType": "application/json"
+        }),
+        json!({
+            "uri": "seamind://cs408/catalog",
+            "name": "408 动手实验室目录与状态",
+            "description": "408 计算机学科全套动手实验室（组成原理 CO / 计算机网络 CN / 操作系统 OS / 数据结构 DS 共 10 个交互实验台）清单与当前活动状态。",
+            "mimeType": "application/json"
+        }),
     ]
 }
 
@@ -219,6 +231,38 @@ fn builtin_mcp_prompts() -> Vec<Value> {
                     "name": "project",
                     "description": "可选：发布项目名称",
                     "required": false
+                }
+            ]
+        }),
+        json!({
+            "name": "engineering_design_architecture",
+            "description": "读取当前工程方案并直接在工程思维工坊画布中绘制带分层分组、图标与四向连线的系统架构图。",
+            "arguments": [
+                {
+                    "name": "topic",
+                    "description": "目标系统或架构主题（如：高可用负载均衡架构、电商交易核心链路）",
+                    "required": true
+                },
+                {
+                    "name": "mode",
+                    "description": "可选：merge（增量追加）或 replace（重置重绘），默认 merge",
+                    "required": false
+                }
+            ]
+        }),
+        json!({
+            "name": "engineering_script_blueprint",
+            "description": "在工程画布中拆解指定语言的细粒度脚本流程（数据类型→运算符→分支循环→函数→结构体/类）并关联工坊真实模板。",
+            "arguments": [
+                {
+                    "name": "language",
+                    "description": "目标语言（python / typescript / javascript / java / c / cpp / rust / sql / r）",
+                    "required": true
+                },
+                {
+                    "name": "goal",
+                    "description": "脚本要完成的具体任务目标",
+                    "required": true
                 }
             ]
         }),
@@ -301,6 +345,31 @@ fn render_mcp_prompt(name: &str, args: &Value) -> Result<Value, String> {
                 "整理开源知识发布项目与清单",
                 format!(
                     "请调用 `publish_list_projects` 与 `publish_get_project` 检查目录树、文件顺序和待同步项。{extra} 若需新建目录、添加文件或调整顺序，请使用 `publish_propose_manifest_update` 提交预览供我确认。"
+                ),
+            )
+        }
+        "engineering_design_architecture" => {
+            let topic = arg_str("topic");
+            let mode = arg_str("mode");
+            let mode_val = if mode.eq_ignore_ascii_case("replace") {
+                "replace"
+            } else {
+                "merge"
+            };
+            (
+                "在工程思维工坊直接绘制系统架构蓝图",
+                format!(
+                    "请先调用 `engineering_get_plan` 了解当前工程方案与已有画布节点，再围绕「{topic}」直接调用 `engineering_apply_blueprint`（mode=\"{mode_val}\"、autoLayout=true、openCanvas=\"full\"）在画布上一次性绘制分层节点、合理语义图标、四向连线与白板分组框，并顺手写入关键技术选型决策；完成后调用 `engineering_analyze_architecture` 确认无循环依赖和孤立节点，并用中文简述核心假设与可继续演进方向。"
+                ),
+            )
+        }
+        "engineering_script_blueprint" => {
+            let language = arg_str("language");
+            let goal = arg_str("goal");
+            (
+                "拆解细粒度多语言脚本逻辑流",
+                format!(
+                    "请先调用 `engineering_query_knowledge`（mode=\"templates\", language=\"{language}\"）查阅真实可用模板 ID，然后围绕「{goal}」调用 `engineering_apply_blueprint` 在工程画布上按「数据类型 → 运算符/管道 → 条件分支与循环 → 函数 → 结构体/类」拆解脚本节点（设置对应语言 group 与构造图标 datatype/operator/branch/loop/func/struct 并挂接真实 template ID），最后总结核心实现思路。"
                 ),
             )
         }
@@ -611,7 +680,7 @@ fn write_agy_plugin_bundle(
     let manifest = json!({
         "name": "seamind",
         "displayName": "Seamind Bridge",
-        "description": "Seamind unified MCP bridge: workspace state, Knowledge Base docs & section patching, Document Logic Chains, Mindmaps, Publish Repos, IDE & Test telemetry, Tasks, Literature, Exams, EPUB Reader, Data Lab, Math Studio, Process Swarm, and Video Learning Paths."
+        "description": "Seamind unified MCP bridge: workspace state, Engineering Studio Canvas & Architecture Blueprints, Knowledge Base docs & section patching, Document Logic Chains, Mindmaps, Publish Repos, IDE & Test telemetry, Tasks, Literature, Exams, EPUB Reader, Data Lab, Math Studio, Process Swarm, and Video Learning Paths."
     });
     let manifest_bytes =
         serde_json::to_vec_pretty(&manifest).map_err(|_| "无法编码 AGY 插件清单。".to_string())?;
@@ -705,7 +774,17 @@ fn write_agy_plugin_bundle(
 ## 8. 电子书阅读、实时进程星图与终端协同\n\
 - 电子书：用 `epub_get_current_chapter`、`knowledge_query_book_galaxy`、`knowledge_get_book_note` 读取；写笔记/脚注/跳章通过 `epub_propose_footnote`、`knowledge_update_book_note`、`knowledge_append_excerpt`、`knowledge_sync_reader_chapter` 提交确认。\n\
 - 进程星图：使用只读的 `process_swarm_snapshot` 与 `process_swarm_inspect` 诊断本机进程、端口、IPC 与外连。\n\
-- 终端窗格：用 `terminal_read_pane` 读取窗格输出，用 `terminal_send_command` 提交待确认命令。\n";
+- 终端窗格：用 `terminal_read_pane` 读取窗格输出，用 `terminal_send_command` 提交待确认命令。\n\n\
+## 9. 工程思维工坊（Engineering Studio）实时画布与架构控制\n\
+- **先感知方案**：调用 `engineering_get_plan`（或读取资源 `seamind://engineering/current`）获取当前项目的方案需求、技术决策、画布节点、四向连线、白板分组框与架构健康状态；用 `engineering_query_knowledge` 检索 12 类工程知识、23 语言对比、9 语言细粒度模板（含 R）和画布图标清单。\n\
+- **直接画图与蓝图落地**：当用户要求设计系统架构图（如负载均衡、微服务、数据管道）或细粒度脚本流程图时，**直接调用 `engineering_apply_blueprint`** 批量落盘节点、四向连线、白板分组框与技术决策，并自动分层排版和展开画布（全程 1 步 `Ctrl+Z` 可撤销）。\n\
+- **精细操控与诊断**：局部增删改用 `engineering_mutate_nodes` / `engineering_mutate_edges` / `engineering_mutate_groups` / `engineering_manage_plan` / `engineering_layout_canvas`；拓扑体检用 `engineering_analyze_architecture`。\n\
+- **安全读写工程源码**：先用 `engineering_read_project_file` 读取项目安全源码，再调用 `engineering_propose_code_changes` 提交逐文件 Diff 提案供用户确认（严禁绕过确认队列直接声称已修改磁盘源码）。\n\n\
+## 10. 408 计算机学科动手实验室（CO / CN / OS / DS）\n\
+- 使用 `cs408_open_lab`（或读取 `seamind://cs408/catalog`）浏览并直接在 IDE 中打开对应实验台。\n\
+- **组成原理**：`cs408_simulate_logic_or_alu`（逻辑门真值表、补码 ALU/Booth、IEEE 754）与 `cs408_simulate_cpu_and_cache`（RV32I 5 级流水线冒险/CPI、Cache 映射与写回脏位）。\n\
+- **计算机网络**：`cs408_simulate_network`（CRC 模 2 验错、停等/GBN/SR 滑动窗口丢包、CIDR 最长前缀、IPv4 分片、OSPF/RIP、TCP Reno/Tahoe 拥塞控制）。\n\
+- **操作系统与数据结构**：`cs408_simulate_os`（进程调度、银行家算法、页面置换/Belady 异常、磁盘调度、inode）与 `cs408_simulate_ds`（AVL/红黑树、B 树分裂、KMP nextval、哈希 ASL、AOE 关键路径）。\n";
     std::fs::write(rules_dir.join("AGENTS.md"), rules_md.as_bytes())
         .map_err(|_| "无法写入 AGY 规则说明。".to_string())?;
 

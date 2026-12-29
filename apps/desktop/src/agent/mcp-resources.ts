@@ -13,6 +13,9 @@ import {
   formatTestDuration,
   loadIdeTestRecords,
 } from '../terminal/ide/ide-testing-model';
+import { analyzePlanArchitecture } from '../terminal/engineering-studio/model';
+import { readStudioDraftsLive } from '../terminal/engineering-studio/studio-runtime';
+import { buildCs408CatalogSnapshot } from '../cs408/cs408-runtime';
 import type { AgentCapabilities } from './tool-api';
 
 export interface McpResourceContent {
@@ -30,6 +33,8 @@ const resourceTools = new Map([
   ['seamind://publish/projects', 'publish_list_projects'],
   ['seamind://tasks/overview', 'tasks_list'],
   ['seamind://ide/state', 'ide_get_workspace_state'],
+  ['seamind://engineering/current', 'engineering_get_plan'],
+  ['seamind://cs408/catalog', 'cs408_open_lab'],
 ]);
 
 export function resourceReadTool(uri: string) {
@@ -245,6 +250,50 @@ export async function readSeamindMcpResource(
           uri: cleanUri,
           mimeType: 'application/json',
           text: JSON.stringify(payload, null, 2),
+        },
+      ],
+    };
+  }
+
+  if (cleanUri === 'seamind://engineering/current') {
+    const live = await readStudioDraftsLive();
+    const issues = analyzePlanArchitecture(live.plan);
+    const payload = {
+      root: live.root || '@scratch',
+      mounted: live.mounted,
+      planId: live.plan.id,
+      name: live.plan.name,
+      goal: live.plan.goal,
+      constraints: live.plan.constraints,
+      profile: live.plan.profile ?? null,
+      decisions: live.plan.decisions,
+      skipped: live.plan.skipped ?? [],
+      nodeCount: live.plan.nodes.length,
+      edgeCount: live.plan.edges.length,
+      groupCount: (live.plan.groups ?? []).length,
+      nodes: live.plan.nodes,
+      edges: live.plan.edges,
+      groups: live.plan.groups ?? [],
+      healthIssues: issues,
+    };
+    return {
+      contents: [
+        {
+          uri: cleanUri,
+          mimeType: 'application/json',
+          text: JSON.stringify(payload, null, 2),
+        },
+      ],
+    };
+  }
+
+  if (cleanUri === 'seamind://cs408/catalog') {
+    return {
+      contents: [
+        {
+          uri: cleanUri,
+          mimeType: 'application/json',
+          text: JSON.stringify(buildCs408CatalogSnapshot(), null, 2),
         },
       ],
     };
