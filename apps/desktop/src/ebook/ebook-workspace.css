@@ -6588,10 +6588,7 @@
 }
 
 .ebook-shelf-grid[data-shelf-columns] .ebook-category-folder {
-  grid-template-rows: auto auto var(--shelf-meta-lh, 14px) var(
-      --shelf-folder-action-h,
-      26px
-    );
+  grid-template-rows: auto var(--shelf-folder-title-lh, 20px);
   gap: var(--shelf-card-gap, 5px);
 }
 
@@ -6620,10 +6617,11 @@
 }
 
 .ebook-shelf-grid[data-shelf-columns] .ebook-book-open {
-  grid-template-rows:
-    auto var(--shelf-title-lh, 18px) var(--shelf-progress-h, 4px)
-    var(--shelf-meta-lh, 14px);
-  gap: var(--shelf-card-gap, 5px);
+  grid-template-rows: auto var(--shelf-title-lh, 18px) var(
+      --shelf-progress-h,
+      3px
+    );
+  gap: var(--shelf-card-gap, 4px);
 }
 
 .ebook-shelf-grid[data-shelf-columns] .ebook-book-title {

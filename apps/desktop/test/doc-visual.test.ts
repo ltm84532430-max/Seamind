@@ -236,7 +236,13 @@ describe('Knowledge document interactive visualization helpers', () => {
 
     expect(resolveModelBrandKind('gpt-4o-mini')).toBe('openai');
     expect(resolveModelBrandKind('deepseek-chat')).toBe('deepseek');
-    expect(resolveModelBrandKind('qwen2.5-coder:7b')).toBe('ollama');
+    expect(resolveModelBrandKind('qwen2.5-coder:7b')).toBe('qwen');
+    expect(resolveModelBrandKind('glm-4-plus')).toBe('glm');
+    expect(resolveModelBrandKind('kimi-k2')).toBe('kimi');
+    expect(resolveModelBrandKind('grok-3')).toBe('grok');
+    expect(resolveModelBrandKind('llama-3.3-70b')).toBe('meta');
+    expect(resolveModelBrandKind('mistral-large')).toBe('mistral');
+    expect(resolveModelBrandKind('ollama')).toBe('ollama');
     expect(formatCompactCharCount(14712)).toBe('14.7k 字');
     expect(formatCompactCharCount(640)).toBe('640 字');
   });

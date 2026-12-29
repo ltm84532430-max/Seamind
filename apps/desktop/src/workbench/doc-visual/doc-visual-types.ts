@@ -6,7 +6,7 @@ export type DocVisualProviderKind = 'cli' | 'api';
 export interface DocVisualVersion {
   id: string;
   createdAt: number;
-  engine: 'sandbox-html';
+  engine: 'sandbox-html' | 'lab-v1';
   preset: DocVisualPresetId;
   providerKind: DocVisualProviderKind;
   providerId: string;
@@ -15,6 +15,7 @@ export interface DocVisualVersion {
   summary: string;
   instruction: string;
   selectedHeadings: string[];
+  /** The existing on-disk payload field holds validated JSON for lab-v1. */
   html: string;
 }
 
@@ -150,8 +151,10 @@ export function saveDocVisualPrefs(
   return next;
 }
 
+export const DEFAULT_VISUAL_RATIO = 0.57;
+
 export function loadDocVisualSplitRatio(): number {
-  if (typeof localStorage === 'undefined') return 0.48;
+  if (typeof localStorage === 'undefined') return DEFAULT_VISUAL_RATIO;
   try {
     const raw = Number(localStorage.getItem(SPLIT_RATIO_STORAGE_KEY));
     if (Number.isFinite(raw) && raw >= 0.3 && raw <= 0.72) {
@@ -160,7 +163,7 @@ export function loadDocVisualSplitRatio(): number {
   } catch {
     // Ignore storage read error
   }
-  return 0.48;
+  return DEFAULT_VISUAL_RATIO;
 }
 
 export function saveDocVisualSplitRatio(ratio: number): void {
@@ -181,6 +184,12 @@ export type DocVisualBrandKind =
   | 'orchestrator'
   | 'deepseek'
   | 'ollama'
+  | 'qwen'
+  | 'glm'
+  | 'kimi'
+  | 'grok'
+  | 'meta'
+  | 'mistral'
   | 'custom';
 
 export interface DocVisualCliModelOptionLike {
@@ -251,13 +260,30 @@ export function resolveModelBrandKind(
     return 'openai';
   }
   if (s.includes('deepseek')) return 'deepseek';
+  if (s.includes('qwen') || s.includes('qwq') || s.includes('tongyi')) {
+    return 'qwen';
+  }
+  if (s.includes('glm') || s.includes('zhipu') || s.includes('chatglm')) {
+    return 'glm';
+  }
+  if (s.includes('kimi') || s.includes('moonshot')) {
+    return 'kimi';
+  }
+  if (s.includes('grok') || s.includes('xai')) {
+    return 'grok';
+  }
   if (
-    s.includes('ollama') ||
-    s.includes('qwen') ||
-    s.includes('llama') ||
-    s.includes('mistral')
+    s.includes('mistral') ||
+    s.includes('mixtral') ||
+    s.includes('codestral')
   ) {
+    return 'mistral';
+  }
+  if (s.includes('ollama')) {
     return 'ollama';
+  }
+  if (s.includes('llama') || s.includes('meta')) {
+    return 'meta';
   }
   if (s === 'agy' || s.includes('antigravity')) return 'agy';
   return fallback;

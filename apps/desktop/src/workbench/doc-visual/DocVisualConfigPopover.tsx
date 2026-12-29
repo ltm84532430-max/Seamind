@@ -8,6 +8,8 @@ import {
   type CliModelsCatalog,
 } from '../../terminal/terminal-api';
 import type { MarkdownHeading } from '../markdown-outline';
+import { LabPreview } from './LabPreview';
+import { usesLab, type LabScene } from './doc-lab-model';
 import {
   CheckSvg,
   ChevronDownSvg,
@@ -44,6 +46,8 @@ export interface DocVisualSubmitParams {
   instruction: string;
   selectedHeadingLines: number[];
   refineFromCurrent: boolean;
+  useLocalExample?: boolean;
+  sceneIndex?: number;
 }
 
 export interface DocVisualConfigPopoverProps {
@@ -52,6 +56,9 @@ export interface DocVisualConfigPopoverProps {
   docCharCount: number;
   headings: readonly MarkdownHeading[];
   existingVersion: DocVisualVersion | null;
+  upgradeLab?: boolean;
+  sceneTarget?: { name: string; index: number };
+  preview?: LabScene[];
   sourceStale: boolean;
   prefs: DocVisualUserPrefs;
   generating: boolean;
@@ -60,6 +67,7 @@ export interface DocVisualConfigPopoverProps {
   fullscreenAnchor?: boolean;
   onUpdatePrefs: (patch: Partial<DocVisualUserPrefs>) => void;
   onSubmit: (params: DocVisualSubmitParams) => void;
+  onLocalExample?: () => void;
   onCancelGenerate: () => void;
   onDeleteVisual?: () => void;
   onClose: () => void;
@@ -91,6 +99,44 @@ const QUICK_DIRECTIVES: readonly QuickDirectiveChip[] = [
     id: 'card-flow',
     label: '卡片流图',
     text: '用结构化节点卡片呈现流程，杜绝 SVG 文字裁切',
+  },
+];
+
+const LAB_DIRECTIVES: readonly QuickDirectiveChip[] = [
+  {
+    id: 'structure',
+    label: '结构演示',
+    text: '按正文选择序列、链表或栈，逐步展示数据变化',
+  },
+  {
+    id: 'chart',
+    label: '数值图表',
+    text: '用柱状图和状态表对照每一步的数值变化',
+  },
+  {
+    id: 'flow',
+    label: '流程图',
+    text: '按关键决策设计可点击的流程，说明各阶段状态',
+  },
+  {
+    id: 'inputs',
+    label: '对照输入',
+    text: '用相同过程对照两组输入，突出结果出现差异的步骤',
+  },
+  {
+    id: 'boundary',
+    label: '边界情况',
+    text: '加入一个有代表性的边界场景，解释结果为什么不同',
+  },
+  {
+    id: 'changes',
+    label: '变量变化',
+    text: '逐步记录核心变量，说明每次变化的原因',
+  },
+  {
+    id: 'link',
+    label: '原文联动',
+    text: '优先使用原文中的小标题和行内术语作为步骤锚点',
   },
 ];
 
@@ -131,6 +177,9 @@ export function DocVisualConfigPopover({
   docCharCount,
   headings,
   existingVersion,
+  upgradeLab,
+  sceneTarget,
+  preview,
   sourceStale,
   prefs,
   generating,
@@ -139,6 +188,7 @@ export function DocVisualConfigPopover({
   fullscreenAnchor = false,
   onUpdatePrefs,
   onSubmit,
+  onLocalExample,
   onCancelGenerate,
   onDeleteVisual,
   onClose,
@@ -170,8 +220,9 @@ export function DocVisualConfigPopover({
   // Reset transient drawers and contextual fields when popover opens
   useEffect(() => {
     if (!open) return;
-    setRefineFromCurrent(Boolean(existingVersion));
-    if (sourceStale && existingVersion && !instruction.trim()) {
+    setRefineFromCurrent(Boolean(existingVersion) && !upgradeLab);
+    if (sceneTarget) setInstruction('');
+    else if (sourceStale && existingVersion && !instruction.trim()) {
       setInstruction('文档原文已更新，请同步最新内容并保留现有良好交互结构');
     } else if (!existingVersion) {
       setInstruction('');
@@ -180,7 +231,7 @@ export function DocVisualConfigPopover({
     setSectionsExpanded(false);
     setModelDrawerOpen(false);
     setHoveredPresetId(null);
-  }, [open, existingVersion?.id, sourceStale]);
+  }, [open, existingVersion?.id, sourceStale, upgradeLab, sceneTarget?.index]);
 
   // Detect installed local CLIs once when popover opens
   useEffect(() => {
@@ -438,6 +489,7 @@ export function DocVisualConfigPopover({
   };
 
   const canSubmit =
+    !(sceneTarget && sourceStale) &&
     !generating &&
     (prefs.providerKind === 'cli'
       ? Boolean(activeCliMeta?.available)
@@ -452,13 +504,29 @@ export function DocVisualConfigPopover({
       apiPresetId: prefs.apiPresetId,
       apiBaseUrl: effectiveApiBaseUrl,
       apiModel: effectiveApiModel,
-      preset: prefs.preset,
+      sceneIndex: sceneTarget?.index,
+      preset: sceneTarget
+        ? (existingVersion?.preset ?? 'stepper')
+        : prefs.preset,
       instruction,
       selectedHeadingLines: selectedLines,
-      refineFromCurrent: Boolean(existingVersion && refineFromCurrent),
+      refineFromCurrent: Boolean(
+        existingVersion && (sceneTarget || refineFromCurrent),
+      ),
     });
   };
 
+  const nativeLab =
+    Boolean(sceneTarget) ||
+    usesLab(
+      prefs.preset,
+      refineFromCurrent ? existingVersion?.engine : undefined,
+    );
+  const directives = sceneTarget
+    ? LAB_DIRECTIVES.filter((d) => d.id !== 'inputs' && d.id !== 'boundary')
+    : nativeLab
+      ? LAB_DIRECTIVES
+      : QUICK_DIRECTIVES;
   const activePresetMeta =
     DOC_VISUAL_PRESETS.find(
       (p) => p.id === (hoveredPresetId ?? prefs.preset),
@@ -487,7 +555,7 @@ export function DocVisualConfigPopover({
             </span>
           ) : (
             <span className="dv-status-badge">
-              {existingVersion ? '微调' : '新建'}
+              {sceneTarget ? '重做场景' : existingVersion ? '微调' : '新建'}
             </span>
           )}
         </div>
@@ -889,50 +957,80 @@ export function DocVisualConfigPopover({
         </section>
 
         {/* 3. Stacked Interactive Mode Tool Dock */}
-        <section className="dv-section" aria-label="交互形态">
-          <div className="dv-section-head">
-            <span className="dv-section-label">交互形态</span>
-            <span
-              className="dv-section-caption"
-              title={activePresetMeta.summary}
+        {!sceneTarget && (
+          <section className="dv-section" aria-label="交互形态">
+            <div className="dv-section-head">
+              <span className="dv-section-label">交互形态</span>
+              <span
+                className="dv-section-caption"
+                title={activePresetMeta.summary}
+              >
+                {activePresetMeta.summary}
+              </span>
+            </div>
+
+            <div
+              className="dv-mode-tray"
+              role="radiogroup"
+              aria-label="选择交互形态"
+              onMouseLeave={() => setHoveredPresetId(null)}
             >
-              {activePresetMeta.summary}
-            </span>
-          </div>
+              {DOC_VISUAL_PRESETS.map((preset) => {
+                const active = prefs.preset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`dv-mode-tile${active ? ' is-active' : ''}`}
+                    disabled={generating}
+                    onMouseEnter={() => setHoveredPresetId(preset.id)}
+                    onFocus={() => setHoveredPresetId(preset.id)}
+                    onBlur={() => setHoveredPresetId(null)}
+                    onClick={() => {
+                      if (
+                        existingVersion?.engine === 'sandbox-html' &&
+                        usesLab(preset.id)
+                      )
+                        setRefineFromCurrent(false);
+                      onUpdatePrefs({ preset: preset.id });
+                    }}
+                  >
+                    <PresetModeIcon
+                      preset={preset.id}
+                      size={13}
+                      className="dv-mode-icon"
+                    />
+                    <span className="dv-mode-label">{preset.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
-          <div
-            className="dv-mode-tray"
-            role="radiogroup"
-            aria-label="选择交互形态"
-            onMouseLeave={() => setHoveredPresetId(null)}
-          >
-            {DOC_VISUAL_PRESETS.map((preset) => {
-              const active = prefs.preset === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  className={`dv-mode-tile${active ? ' is-active' : ''}`}
-                  disabled={generating}
-                  onMouseEnter={() => setHoveredPresetId(preset.id)}
-                  onFocus={() => setHoveredPresetId(preset.id)}
-                  onBlur={() => setHoveredPresetId(null)}
-                  onClick={() => onUpdatePrefs({ preset: preset.id })}
-                >
-                  <PresetModeIcon
-                    preset={preset.id}
-                    size={13}
-                    className="dv-mode-icon"
-                  />
-                  <span className="dv-mode-label">{preset.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
+        <div className="dv-lab-info">
+          <span>
+            {sceneTarget
+              ? sourceStale
+                ? '原文已更新，请关闭后重新生成整版。'
+                : '仅更新「' + sceneTarget.name + '」，其他场景保持不变。'
+              : nativeLab
+                ? '交互实验室 · 自动选择图示与推演方式'
+                : '独立沙箱 · 保留自定义交互'}
+          </span>
+          {onLocalExample && !sceneTarget && (
+            <button
+              type="button"
+              className="doc-visual-tool-btn"
+              disabled={generating}
+              onClick={onLocalExample}
+            >
+              本地循环示例
+            </button>
+          )}
+        </div>
         {/* 4. Unified Command Composer (Corpus + Iterate + Prompt + Quick Directives) */}
         <section className="dv-composer" aria-label="微调指令与语料范围">
           <div className="dv-composer-bar">
@@ -967,7 +1065,7 @@ export function DocVisualConfigPopover({
               )}
             </button>
 
-            {existingVersion && (
+            {existingVersion && !sceneTarget && (
               <button
                 type="button"
                 role="switch"
@@ -1023,9 +1121,11 @@ export function DocVisualConfigPopover({
             rows={3}
             disabled={generating}
             placeholder={
-              existingVersion && refineFromCurrent
-                ? '描述要微调的交互细节（如：放慢步进、新增自定义输入、补全流程节点）…'
-                : '可选：补充想突出的核心概念、控件形态或可视化重点（留空自动设计）…'
+              nativeLab
+                ? '可以指定想对照的输入、需要展开的步骤或容易混淆的概念…'
+                : existingVersion && refineFromCurrent
+                  ? '描述要微调的交互细节（如：放慢步进、新增自定义输入、补全流程节点）…'
+                  : '可选：补充想突出的核心概念、控件形态或可视化重点（留空自动设计）…'
             }
             value={instruction}
             onChange={(ev) => setInstruction(ev.target.value)}
@@ -1038,7 +1138,7 @@ export function DocVisualConfigPopover({
           />
 
           <div className="dv-directive-bar">
-            {QUICK_DIRECTIVES.map((chip) => {
+            {directives.map((chip) => {
               const applied = instruction.includes(chip.text);
               return (
                 <button
@@ -1066,6 +1166,7 @@ export function DocVisualConfigPopover({
         )}
       </div>
 
+      {generating && preview?.length ? <LabPreview scenes={preview} /> : null}
       {/* 5. Crisp Software Footer */}
       <footer className="dv-foot">
         <div className="dv-foot-left">
@@ -1117,9 +1218,11 @@ export function DocVisualConfigPopover({
                 disabled={!canSubmit}
                 onClick={handleSubmit}
               >
-                {existingVersion && refineFromCurrent
-                  ? '应用微调'
-                  : '生成交互视图'}
+                {sceneTarget
+                  ? '重做此场景'
+                  : existingVersion && refineFromCurrent
+                    ? '应用微调'
+                    : '生成交互视图'}
               </button>
             </>
           )}

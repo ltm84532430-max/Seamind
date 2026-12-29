@@ -6,6 +6,7 @@ import {
   createDefaultAutoSyncConfig,
   createDefaultPublishManifest,
   createPublishProject,
+  describeLocalImportFile,
   detectCustomFileLanguage,
   formatPublishCommitMessage,
   isRootConventionFilename,
@@ -297,6 +298,54 @@ describe('Publish knowledge site model & serializers', () => {
       sourceKind: 'custom',
       customTargetPath: null,
       inlineMarkdown: '# 环境配置\n\n安装 Python 3.11。',
+    });
+  });
+
+  it('describes local HTML and binary files and preserves customTargetPath in code export payloads', () => {
+    const html = describeLocalImportFile('C:\\Users\\demo\\index.html');
+    expect(html).toMatchObject({
+      fileName: 'index.html',
+      ext: 'html',
+      badge: 'HTML',
+      isHtml: true,
+      isRootSuggested: true,
+      language: 'html',
+    });
+
+    const viz = describeLocalImportFile('/tmp/demos/attention_viz.htm');
+    expect(viz).toMatchObject({
+      fileName: 'attention_viz.htm',
+      badge: 'HTML',
+      isHtml: true,
+      isRootSuggested: false,
+      language: 'html',
+    });
+
+    const png = describeLocalImportFile('C:\\Users\\demo\\chart.png');
+    expect(png).toMatchObject({
+      fileName: 'chart.png',
+      badge: 'PNG',
+      isHtml: false,
+      language: 'binary',
+    });
+
+    const payloads = buildPublishExportPayloads([
+      {
+        id: 'pub-cod-html',
+        sourceKind: 'code',
+        folder: '网页演示',
+        title: 'index.html',
+        slug: 'index',
+        sourcePath: 'C:\\Users\\demo\\index.html',
+        language: 'html',
+        customTargetPath: './index.html',
+        addedAt: 1,
+      },
+    ]);
+    expect(payloads[0]).toMatchObject({
+      sourceKind: 'code',
+      customTargetPath: 'index.html',
+      language: 'html',
     });
   });
 });

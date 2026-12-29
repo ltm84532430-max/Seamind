@@ -64,6 +64,9 @@ export const ANNOTATION_STYLES: {
   { value: 'squiggly', label: '波浪线', symbol: '〰' },
 ];
 
+export const MIN_READER_FONT_SIZE = 10;
+export const MAX_READER_FONT_SIZE = 30;
+
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   fontSize: 18,
   lineHeight: 1.6,
@@ -338,7 +341,10 @@ export function loadReaderSettings(
 
     return {
       fontSize: Number.isFinite(fontSize)
-        ? Math.min(30, Math.max(14, Math.round(fontSize)))
+        ? Math.min(
+            MAX_READER_FONT_SIZE,
+            Math.max(MIN_READER_FONT_SIZE, Math.round(fontSize)),
+          )
         : defaults.fontSize,
       lineHeight: [1.4, 1.6, 1.8, 2].includes(lineHeight)
         ? lineHeight

@@ -35,40 +35,43 @@ export function EbookPageNavigation({
   });
   const toggleLabel = collapsed ? '展开电子书侧栏' : '收起电子书侧栏';
 
+  const collapseButton = (
+    <button
+      type="button"
+      className="ebook-page-collapse-btn"
+      aria-label={toggleLabel}
+      aria-expanded={!collapsed}
+      title={toggleLabel}
+      onClick={() => {
+        setCollapsed(!collapsed);
+        try {
+          localStorage.setItem(collapsedKey, String(!collapsed));
+        } catch {
+          // The sidebar still works when storage is unavailable.
+        }
+      }}
+    >
+      <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+        <path
+          d={collapsed ? 'M6 3.5 10.5 8 6 12.5' : 'M10 3.5 5.5 8 10 12.5'}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </button>
+  );
+
   return (
     <aside
       className={`ebook-page-sidebar${collapsed ? ' is-collapsed' : ''}`}
       aria-label="电子书导航"
     >
-      <div className="ebook-page-sidebar-head">
-        {!collapsed && <strong>电子书</strong>}
-        <button
-          type="button"
-          className="ebook-dashboard-collapse"
-          aria-label={toggleLabel}
-          aria-expanded={!collapsed}
-          title={toggleLabel}
-          onClick={() => {
-            setCollapsed(!collapsed);
-            try {
-              localStorage.setItem(collapsedKey, String(!collapsed));
-            } catch {
-              // The sidebar still works when storage is unavailable.
-            }
-          }}
-        >
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-            <path
-              d={collapsed ? 'M6 3.5 10.5 8 6 12.5' : 'M10 3.5 5.5 8 10 12.5'}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
-      </div>
+      {collapsed && (
+        <div className="ebook-page-sidebar-bar">{collapseButton}</div>
+      )}
       <div
         className="ebook-page-nav"
         role="tablist"
@@ -84,11 +87,12 @@ export function EbookPageNavigation({
               : value === 'plan' && plans
                 ? ` · ${plans} 个计划`
                 : '';
-          return (
+          const tabButton = (
             <button
               key={value}
               type="button"
               role="tab"
+              className="ebook-page-tab"
               id={`ebook-tab-${value}`}
               aria-controls={`ebook-panel-${value}`}
               aria-selected={page === value}
@@ -120,8 +124,9 @@ export function EbookPageNavigation({
                 event.preventDefault();
                 event.stopPropagation();
                 onSelect(pages[next][0]);
-                event.currentTarget.parentElement
-                  ?.querySelectorAll('button')
+                event.currentTarget
+                  .closest('[role="tablist"]')
+                  ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
                   [next]?.focus();
               }}
             >
@@ -130,6 +135,16 @@ export function EbookPageNavigation({
               {!collapsed && count > 0 && <small>{count}</small>}
             </button>
           );
+
+          if (!collapsed && index === 0) {
+            return (
+              <div key={value} className="ebook-page-nav-first-row">
+                {tabButton}
+                {collapseButton}
+              </div>
+            );
+          }
+          return tabButton;
         })}
       </div>
     </aside>
@@ -138,12 +153,12 @@ export function EbookPageNavigation({
 
 function EbookTabIcon({ page }: { page: EbookPage }) {
   const props = {
-    width: 16,
-    height: 16,
+    width: 14,
+    height: 14,
     viewBox: '0 0 16 16',
     fill: 'none',
     stroke: 'currentColor',
-    strokeWidth: 1.5,
+    strokeWidth: 1.45,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
     'aria-hidden': true,

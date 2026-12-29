@@ -73,18 +73,46 @@
 .workbench-split[data-doc-mode='edit'].is-outline-hidden.has-doc-visual,
 .workbench-split[data-doc-mode='read'].is-outline-hidden.has-doc-visual {
   grid-template-columns:
-    minmax(300px, 1fr)
-    minmax(340px, var(--workbench-visual-width, 48%));
+    minmax(0, 1fr)
+    minmax(
+      min(320px, 100%),
+      min(var(--workbench-visual-width, 57%), 100% - 300px)
+    );
   grid-template-rows: minmax(0, 1fr);
 }
 
 .workbench-split[data-doc-mode='edit'].has-outline.has-doc-visual,
 .workbench-split[data-doc-mode='read'].has-outline.has-doc-visual {
   grid-template-columns:
-    minmax(260px, 1fr)
-    minmax(320px, var(--workbench-visual-width, 46%))
+    minmax(0, 1fr)
+    minmax(
+      320px,
+      min(
+        var(--workbench-visual-width, 57%),
+        100% - var(--workbench-outline-width, 220px) - 260px
+      )
+    )
     var(--workbench-outline-width, 220px);
   grid-template-rows: minmax(0, 1fr);
+}
+
+.workbench-split[data-doc-mode].has-doc-visual[data-visual-stacked='true'] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 2fr);
+}
+.workbench-split[data-doc-mode].has-doc-visual[data-visual-stacked='true'].has-outline {
+  grid-template-columns: minmax(0, 1fr) var(--workbench-outline-width, 220px);
+}
+.workbench-split.has-doc-visual[data-visual-stacked='true']
+  .workbench-outline-pane {
+  grid-area: 1 / 2 / 3 / 3;
+}
+.workbench-split.has-doc-visual[data-visual-stacked='true'] .doc-visual-pane {
+  border-left: 0;
+  border-top: 1px solid var(--line);
+}
+.workbench-split[data-visual-stacked='true'] .doc-visual-resizer {
+  display: none;
 }
 
 /* Tighten left paper horizontal padding while side-by-side interactive split is active */
@@ -308,6 +336,30 @@
 
 .dv-brand-ollama {
   color: var(--ink);
+}
+
+.dv-brand-qwen {
+  color: color-mix(in srgb, #6366f1 84%, var(--ink));
+}
+
+.dv-brand-glm {
+  color: color-mix(in srgb, #2563eb 80%, var(--ink));
+}
+
+.dv-brand-kimi {
+  color: color-mix(in srgb, #0284c7 84%, var(--ink));
+}
+
+.dv-brand-grok {
+  color: var(--ink);
+}
+
+.dv-brand-meta {
+  color: color-mix(in srgb, #0081fb 82%, var(--ink));
+}
+
+.dv-brand-mistral {
+  color: color-mix(in srgb, #ea580c 84%, var(--ink));
 }
 
 .dv-brand-custom {

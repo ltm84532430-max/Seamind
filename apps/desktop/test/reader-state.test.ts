@@ -59,6 +59,29 @@ describe('reader state', () => {
       flow: 'scrolled',
     });
 
+    // Supports minimum font size down to 10px and clamps values below 10px
+    const minKey = `reader-state-min-${Date.now()}`;
+    localStorage.setItem(
+      `seamind:epub-settings:v1:${encodeURIComponent(minKey)}`,
+      JSON.stringify({
+        fontSize: 10,
+        lineHeight: 1.6,
+        palette: 'light',
+        flow: 'paginated',
+      }),
+    );
+    expect(loadReaderSettings(minKey, 'light').fontSize).toBe(10);
+    localStorage.setItem(
+      `seamind:epub-settings:v1:${encodeURIComponent(minKey)}`,
+      JSON.stringify({
+        fontSize: 7,
+        lineHeight: 1.6,
+        palette: 'light',
+        flow: 'paginated',
+      }),
+    );
+    expect(loadReaderSettings(minKey, 'light').fontSize).toBe(10);
+
     // Legacy non-custom dark palette aligns back to light when app theme is light
     const legacyKey = `reader-state-legacy-${Date.now()}`;
     localStorage.setItem(

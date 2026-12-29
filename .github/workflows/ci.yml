@@ -53,7 +53,7 @@ jobs:
           $exePath = $lines | ForEach-Object {
             try { $_ | ConvertFrom-Json } catch { $null }
           } | Where-Object {
-            $_.reason -eq "compiler-artifact" -and $_.target.kind -contains "lib" -and $_.profile.test -eq $true -and $_.executable
+            $_.reason -eq "compiler-artifact" -and $_.profile.test -eq $true -and $_.executable
           } | Select-Object -Last 1 -ExpandProperty executable
           if (-not $exePath -or -not (Test-Path -LiteralPath $exePath)) {
             throw "Desktop lib test binary not found in Cargo JSON output"

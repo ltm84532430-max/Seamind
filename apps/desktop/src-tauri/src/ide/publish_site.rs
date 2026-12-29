@@ -935,8 +935,8 @@ fn prepare_publish_bundle_with_options(
         };
         let base_slug = sanitize_segment(stripped_base);
 
-        // Standalone custom file with explicit repository path (e.g. README.md, LICENSE, CHANGELOG.md, requirements.txt)
-        if item.source_kind == "custom" {
+        // Standalone custom file or explicitly targeted local/code file (e.g. README.md, index.html, demos/viz.html)
+        if item.source_kind == "custom" || item.source_kind == "code" {
             if let Some(explicit_rel) = item
                 .custom_target_path
                 .as_deref()
@@ -1213,21 +1213,29 @@ fn prepare_publish_bundle_with_options(
             }
             "code" => {
                 let src_path = item.source_path.as_deref().map(Path::new);
-                let code_opt = if let Some(p) = src_path {
+                enum LocalCodeSource {
+                    Text(String),
+                    Binary(Vec<u8>),
+                }
+                let loaded_opt = if let Some(p) = src_path {
                     fs::metadata(p)
                         .ok()
                         .filter(|m| m.len() <= MAX_SOURCE_READ_BYTES)
-                        .and_then(|_| fs::read_to_string(p).ok())
+                        .and_then(|_| fs::read(p).ok())
+                        .map(|bytes| match String::from_utf8(bytes) {
+                            Ok(text) => LocalCodeSource::Text(text),
+                            Err(err) => LocalCodeSource::Binary(err.into_bytes()),
+                        })
                 } else {
-                    item.inline_markdown.clone()
+                    item.inline_markdown.clone().map(LocalCodeSource::Text)
                 };
-                match code_opt {
-                    Some(code_text) => {
+                match loaded_opt {
+                    Some(LocalCodeSource::Text(code_text)) => {
                         findings.extend(scan_publish_secrets(&item.id, &item.title, &code_text));
                         let lang = item.language.as_deref().unwrap_or("text");
                         let fence = if code_text.contains("```") { "~~~~" } else { "```" };
-                        if !site_mode {
-                            // Clean 1:1 repo mode: emit ONLY the raw source code file directly
+                        if !site_mode || *is_explicit_custom_file {
+                            // Clean 1:1 repo mode or explicit repo path (e.g. index.html / demo.html): emit verbatim
                             rendered_md = format!(
                                 "# {}\n\n{}{}\n{}\n{}\n",
                                 item.title,
@@ -1268,10 +1276,25 @@ fn prepare_publish_bundle_with_options(
                             raw_bytes_opt = Some(code_text.into_bytes());
                         }
                     }
+                    Some(LocalCodeSource::Binary(raw_bytes)) => {
+                        let kb = (raw_bytes.len() as f64) / 1024.0;
+                        let summary = format!(
+                            "# {}\n\n> 二进制本地文件（{:.1} KB），将原样写入仓库路径 `{}`。\n",
+                            item.title, kb, doc_rel
+                        );
+                        rendered_md = summary.clone();
+                        primary_diff_text = summary;
+                        if !site_mode || *is_explicit_custom_file {
+                            primary_bytes = raw_bytes;
+                        } else {
+                            primary_bytes = rendered_md.as_bytes().to_vec();
+                            raw_bytes_opt = Some(raw_bytes);
+                        }
+                    }
                     None => {
                         missing = true;
                         rendered_md = format!(
-                            "---\ntitle: \"{}\"\n---\n\n> 源码文件缺失或不可读。\n",
+                            "---\ntitle: \"{}\"\n---\n\n> 源文件缺失或不可读。\n",
                             yaml_escape(&item.title)
                         );
                     }
@@ -4881,5 +4904,80 @@ mod tests {
             .unwrap();
         assert_eq!(dec26.count, 3);
         assert_eq!(dec26.level, 4);
+    }
+
+    #[test]
+    fn imports_local_html_and_binary_files_verbatim() {
+        let dir = std::env::temp_dir().join(format!(
+            "seamind-publish-local-{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let html_path = dir.join("viz.html");
+        let bin_path = dir.join("chart.png");
+        let html_body = "<!doctype html><html><body><h1>Demo</h1></body></html>";
+        let png_bytes = vec![0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0xFF];
+        fs::write(&html_path, html_body).unwrap();
+        fs::write(&bin_path, &png_bytes).unwrap();
+
+        let cfg = PublishSiteConfig {
+            owner: "alice".to_string(),
+            repo: "demos".to_string(),
+            branch: "main".to_string(),
+            enable_site: false,
+            site_title: "Demos".to_string(),
+            site_description: "HTML demos".to_string(),
+            author_name: "Alice".to_string(),
+            custom_domain: None,
+            site_theme: None,
+            hero_cta_text: None,
+            footer_text: None,
+            enable_math: None,
+            enable_search: None,
+            show_last_updated: None,
+        };
+        let items = vec![
+            PublishExportItem {
+                id: "html-root".to_string(),
+                source_kind: "code".to_string(),
+                folder: "网页演示".to_string(),
+                title: "viz.html".to_string(),
+                slug: "viz".to_string(),
+                source_path: Some(html_path.to_string_lossy().to_string()),
+                source_root: None,
+                language: Some("html".to_string()),
+                custom_target_path: Some("index.html".to_string()),
+                inline_markdown: None,
+                inline_ipynb_json: None,
+                inline_assets: vec![],
+            },
+            PublishExportItem {
+                id: "bin-cat".to_string(),
+                source_kind: "code".to_string(),
+                folder: "网页演示".to_string(),
+                title: "chart.png".to_string(),
+                slug: "chart".to_string(),
+                source_path: Some(bin_path.to_string_lossy().to_string()),
+                source_root: None,
+                language: Some("plaintext".to_string()),
+                custom_target_path: None,
+                inline_markdown: None,
+                inline_ipynb_json: None,
+                inline_assets: vec![],
+            },
+        ];
+
+        let bundle = prepare_publish_bundle(&cfg, &items, &MirrorPublishState::default());
+        let html_out = bundle.files.iter().find(|f| f.rel_path == "index.html").unwrap();
+        assert_eq!(String::from_utf8_lossy(&html_out.bytes), html_body);
+        let bin_out = bundle
+            .files
+            .iter()
+            .find(|f| f.rel_path == "网页演示/chart.png")
+            .unwrap();
+        assert_eq!(bin_out.bytes, png_bytes);
+        assert!(bundle.item_statuses.iter().all(|s| s.status != "missing"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

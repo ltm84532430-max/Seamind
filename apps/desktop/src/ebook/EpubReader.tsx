@@ -54,6 +54,8 @@ import {
   createCoverThumbnail,
   DEFAULT_ANNOTATION_COLOR,
   DEFAULT_READER_SETTINGS,
+  MAX_READER_FONT_SIZE,
+  MIN_READER_FONT_SIZE,
   defaultPaletteForTheme,
   displayLabel,
   estimateBookWordCount,
@@ -68,7 +70,6 @@ import {
   savedSettingsKey,
   tocPathForId,
   type FoliateTocItem,
-  type ReaderFlow,
   type ReaderPalette,
   type ReaderSettings,
 } from './reader-state';
@@ -3283,17 +3284,21 @@ export default function EpubReader({
                 </summary>
                 <div className="epub-reader-settings-panel">
                   <div className="epub-reader-setting-row">
-                    <span>字号</span>
+                    <span className="epub-reader-setting-label">字号</span>
                     <div className="epub-reader-stepper">
                       <button
                         type="button"
                         aria-label="缩小字号"
                         disabled={
-                          isFixedLayout || readerSettings.fontSize <= 14
+                          isFixedLayout ||
+                          readerSettings.fontSize <= MIN_READER_FONT_SIZE
                         }
                         onClick={() =>
                           updateReaderSettings({
-                            fontSize: Math.max(14, readerSettings.fontSize - 1),
+                            fontSize: Math.max(
+                              MIN_READER_FONT_SIZE,
+                              readerSettings.fontSize - 1,
+                            ),
                           })
                         }
                       >
@@ -3304,11 +3309,15 @@ export default function EpubReader({
                         type="button"
                         aria-label="增大字号"
                         disabled={
-                          isFixedLayout || readerSettings.fontSize >= 30
+                          isFixedLayout ||
+                          readerSettings.fontSize >= MAX_READER_FONT_SIZE
                         }
                         onClick={() =>
                           updateReaderSettings({
-                            fontSize: Math.min(30, readerSettings.fontSize + 1),
+                            fontSize: Math.min(
+                              MAX_READER_FONT_SIZE,
+                              readerSettings.fontSize + 1,
+                            ),
                           })
                         }
                       >
@@ -3316,87 +3325,143 @@ export default function EpubReader({
                       </button>
                     </div>
                   </div>
-                  <label className="epub-reader-setting-row">
-                    <span>行距</span>
-                    <select
-                      value={readerSettings.lineHeight}
-                      disabled={isFixedLayout}
-                      onChange={(event) =>
-                        updateReaderSettings({
-                          lineHeight: Number(event.target.value),
-                        })
-                      }
+                  <div className="epub-reader-setting-row">
+                    <span className="epub-reader-setting-label">行距</span>
+                    <div
+                      className="epub-reader-segmented"
+                      role="radiogroup"
+                      aria-label="行距"
                     >
-                      <option value="1.4">紧凑</option>
-                      <option value="1.6">标准</option>
-                      <option value="1.8">宽松</option>
-                      <option value="2">加宽</option>
-                    </select>
-                  </label>
-                  <label className="epub-reader-setting-row">
-                    <span>页面底色</span>
-                    <select
-                      value={
-                        readerSettings.paletteCustom
+                      {(
+                        [
+                          [1.4, '紧凑'],
+                          [1.6, '标准'],
+                          [1.8, '宽松'],
+                          [2, '加宽'],
+                        ] as const
+                      ).map(([val, label]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          role="radio"
+                          aria-checked={readerSettings.lineHeight === val}
+                          className={
+                            readerSettings.lineHeight === val ? 'is-active' : ''
+                          }
+                          disabled={isFixedLayout}
+                          onClick={() =>
+                            updateReaderSettings({ lineHeight: val })
+                          }
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="epub-reader-setting-row">
+                    <span className="epub-reader-setting-label">底色</span>
+                    <div
+                      className="epub-reader-palette-group"
+                      role="radiogroup"
+                      aria-label="页面底色"
+                    >
+                      {(
+                        [
+                          ['auto', '跟随', 'is-auto'],
+                          ['light', '纸白', 'is-light'],
+                          ['sepia', '暖纸', 'is-sepia'],
+                          ['dark', '深色', 'is-dark'],
+                        ] as const
+                      ).map(([value, label, swatchClass]) => {
+                        const activeKey = readerSettings.paletteCustom
                           ? readerSettings.palette
-                          : 'auto'
-                      }
-                      disabled={isFixedLayout}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        if (value === 'auto') {
-                          updateReaderSettings({
-                            palette: defaultPaletteForTheme(theme),
-                            paletteCustom: false,
-                          });
-                        } else {
-                          updateReaderSettings({
-                            palette: value as ReaderPalette,
-                            paletteCustom: true,
-                          });
-                        }
-                      }}
+                          : 'auto';
+                        const active = activeKey === value;
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            className={`epub-reader-palette-chip${active ? ' is-active' : ''}`}
+                            disabled={isFixedLayout}
+                            title={
+                              value === 'auto'
+                                ? `跟随当前主题（${theme === 'light' ? '纸白' : '深色'}）`
+                                : label
+                            }
+                            onClick={() => {
+                              if (value === 'auto') {
+                                updateReaderSettings({
+                                  palette: defaultPaletteForTheme(theme),
+                                  paletteCustom: false,
+                                });
+                              } else {
+                                updateReaderSettings({
+                                  palette: value as ReaderPalette,
+                                  paletteCustom: true,
+                                });
+                              }
+                            }}
+                          >
+                            <i
+                              className={`epub-reader-swatch ${swatchClass}`}
+                              aria-hidden="true"
+                            />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="epub-reader-setting-row">
+                    <span className="epub-reader-setting-label">翻页</span>
+                    <div
+                      className="epub-reader-segmented"
+                      role="radiogroup"
+                      aria-label="翻页方式"
                     >
-                      <option value="auto">
-                        跟随主题（{theme === 'light' ? '纸白' : '深色'}）
-                      </option>
-                      <option value="light">纸白</option>
-                      <option value="sepia">羊皮纸</option>
-                      <option value="dark">深色</option>
-                    </select>
-                  </label>
-                  <label className="epub-reader-setting-row">
-                    <span>翻页方式</span>
-                    <select
-                      value={readerSettings.flow}
-                      onChange={(event) =>
-                        updateReaderSettings({
-                          flow: event.target.value as ReaderFlow,
-                        })
-                      }
-                    >
-                      <option value="paginated">分页</option>
-                      <option value="scrolled">连续滚动</option>
-                    </select>
-                  </label>
+                      {(
+                        [
+                          ['paginated', '分页'],
+                          ['scrolled', '连续滚动'],
+                        ] as const
+                      ).map(([val, label]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          role="radio"
+                          aria-checked={readerSettings.flow === val}
+                          className={
+                            readerSettings.flow === val ? 'is-active' : ''
+                          }
+                          onClick={() => updateReaderSettings({ flow: val })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   {isFixedLayout && (
                     <p className="epub-reader-settings-hint">
                       这本书使用固定版式，字号、行距和底色由书籍页面决定。
                     </p>
                   )}
-                  <button
-                    type="button"
-                    className="epub-reader-settings-reset"
-                    onClick={() =>
-                      updateReaderSettings({
-                        ...DEFAULT_READER_SETTINGS,
-                        palette: defaultPaletteForTheme(theme),
-                        paletteCustom: false,
-                      })
-                    }
-                  >
-                    恢复默认
-                  </button>
+                  <div className="epub-reader-settings-foot">
+                    <button
+                      type="button"
+                      className="epub-reader-settings-reset"
+                      onClick={() =>
+                        updateReaderSettings({
+                          ...DEFAULT_READER_SETTINGS,
+                          palette: defaultPaletteForTheme(theme),
+                          paletteCustom: false,
+                        })
+                      }
+                    >
+                      恢复默认设置
+                    </button>
+                  </div>
                 </div>
               </details>
               <button

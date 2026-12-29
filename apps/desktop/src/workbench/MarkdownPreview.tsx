@@ -115,6 +115,7 @@ export interface PreviewFootnoteJumpRequest {
 }
 
 export interface MarkdownPreviewHandle {
+  revealLabAnchor(node: Element): void;
   jumpToHeadingIndex(headingIndex: number): boolean;
   jumpToFraction(fraction: number): void;
   jumpToPage(pageIndex: number): void;
@@ -936,6 +937,14 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
     useImperativeHandle(
       ref,
       () => ({
+        revealLabAnchor(node: Element) {
+          if (!rootRef.current?.contains(node)) return;
+          scrollAndFlashElement(
+            node instanceof HTMLElement
+              ? node
+              : node.closest('.seamind-mermaid-panel'),
+          );
+        },
         jumpToHeadingIndex(headingIndex: number): boolean {
           const root = rootRef.current;
           if (!root || headingIndex < 0) return false;
@@ -973,6 +982,8 @@ const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
       if (!isPaginated || activeImage) return;
       const onKeyDown = (event: KeyboardEvent) => {
         const target = event.target;
+        if (target instanceof Element && target.closest('.doc-visual-pane'))
+          return;
         if (
           target instanceof HTMLElement &&
           (target.tagName === 'INPUT' ||

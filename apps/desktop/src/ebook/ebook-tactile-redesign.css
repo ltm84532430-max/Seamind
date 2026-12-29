@@ -1261,17 +1261,17 @@
   color: var(--ui-ink-primary);
 }
 
-/* Floating Machined Shelf Toolbar */
+/* Precision Machined Desktop Shelf Toolbar */
 .app-frame
   > .app-shell[data-theme]
   .ebook-shelf-content
   > .ebook-shelf-toolbar {
-  padding: 9px 11px;
-  gap: 10px 14px;
-  border-radius: 17px;
+  padding: 5px 7px;
+  gap: 8px 10px;
+  border-radius: 9px;
   border: 1px solid var(--eb-card-border);
   background: var(--eb-card-bg);
-  box-shadow: var(--eb-card-shadow);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .app-frame
@@ -1279,19 +1279,30 @@
   .ebook-shelf-content
   > .ebook-shelf-toolbar
   .ebook-shelf-search {
-  flex: 1 1 260px;
-  max-width: 440px;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 11px;
+  flex: 1 1 200px;
+  max-width: 340px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  gap: 6px;
+  border-radius: 6px;
   border: 1px solid var(--eb-well-border);
   background: var(--eb-well-bg);
-  box-shadow: var(--eb-well-shadow);
+  box-shadow: none;
   color: var(--ui-ink-muted);
   transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
-    background-color 0.16s ease;
+    border-color 0.14s ease,
+    box-shadow 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .ebook-shelf-content
+  > .ebook-shelf-toolbar
+  .ebook-shelf-search-icon {
+  flex: 0 0 13px;
+  opacity: 0.72;
 }
 
 .app-frame
@@ -1301,7 +1312,7 @@
   .ebook-shelf-search:focus-within {
   border-color: var(--ui-accent-ink);
   background: var(--ui-surface-input);
-  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
 }
 
 .app-frame
@@ -1311,7 +1322,7 @@
   .ebook-shelf-search
   input {
   color: var(--ui-ink-primary);
-  font-size: 12.5px;
+  font-size: 11.5px;
 }
 
 .app-frame
@@ -1320,7 +1331,9 @@
   > .ebook-shelf-toolbar
   .ebook-shelf-search
   > button {
-  border-radius: 999px;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
   color: var(--ui-ink-muted);
 }
 
@@ -1335,126 +1348,237 @@
 }
 
 .app-frame > .app-shell[data-theme] .ebook-shelf-toolbar-controls {
-  gap: 8px;
-}
-
-.app-frame
-  > .app-shell[data-theme]
-  .ebook-shelf-toolbar-controls
-  .ebook-shelf-sort,
-.app-frame
-  > .app-shell[data-theme]
-  .ebook-shelf-toolbar-controls
-  .ebook-shelf-category-filter {
-  min-width: 0;
   gap: 6px;
-  color: var(--ui-ink-muted);
-  font-size: 11.5px;
-  font-weight: 500;
 }
 
-.app-frame > .app-shell[data-theme] .ebook-shelf-toolbar-controls select {
-  height: 34px;
-  min-height: 34px;
-  padding: 0 10px;
-  border-radius: 10px;
+/* Integrated Key + Value Select Pills (No loose floating labels) */
+.app-frame > .app-shell[data-theme] .ebook-shelf-select-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 7px 0 8px;
+  gap: 5px;
   border: 1px solid var(--eb-well-border);
+  border-radius: 6px;
   background: var(--eb-well-bg);
-  color: var(--ui-ink-primary);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
+  box-sizing: border-box;
   transition:
     border-color 0.14s ease,
     background-color 0.14s ease;
 }
 
-.app-frame > .app-shell[data-theme] .ebook-shelf-toolbar-controls select:hover {
+.app-frame > .app-shell[data-theme] .ebook-shelf-select-pill:hover {
   border-color: var(--eb-card-border-hover);
 }
 
+.app-frame > .app-shell[data-theme] .ebook-shelf-select-pill:focus-within {
+  border-color: var(--ui-accent-ink);
+  background: var(--ui-surface-input);
+}
+
+.app-frame > .app-shell[data-theme] .ebook-shelf-pill-key {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ui-ink-muted);
+  padding-right: 5px;
+  border-right: 1px solid
+    color-mix(in srgb, var(--ui-ink-primary) 10%, transparent);
+  line-height: 12px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.app-frame > .app-shell[data-theme] .ebook-shelf-toolbar-controls select {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 16px 0 1px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ui-ink-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  cursor: pointer;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .ebook-shelf-toolbar-controls
+  select
+  option {
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+}
+
+.app-frame > .app-shell[data-theme] .ebook-shelf-select-caret {
+  position: absolute;
+  right: 6px;
+  color: var(--ui-ink-muted);
+  pointer-events: none;
+}
+
+/* Precision Dual-Fill Density Slider Capsule */
 .app-frame > .app-shell[data-theme] .ebook-shelf-density-slider {
-  height: 34px;
-  padding: 0 11px;
-  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 4px 0 3px;
+  gap: 4px;
+  border-radius: 6px;
   border: 1px solid var(--eb-well-border);
   background: var(--eb-well-bg);
   color: var(--ui-ink-muted);
+  box-sizing: border-box;
 }
 
-.app-frame > .app-shell[data-theme] .ebook-shelf-density-label {
+.app-frame > .app-shell[data-theme] .ebook-shelf-density-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
   color: var(--ui-ink-muted);
-  font-size: 11.5px;
+  cursor: pointer;
+  flex: 0 0 20px;
+  transition:
+    color 0.12s ease,
+    background-color 0.12s ease,
+    transform 0.08s ease;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .ebook-shelf-density-step:hover:not(:disabled) {
+  color: var(--ui-ink-primary);
+  background: color-mix(in srgb, var(--ui-ink-primary) 7%, transparent);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .ebook-shelf-density-step:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.app-frame > .app-shell[data-theme] .ebook-shelf-density-step:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+
+.app-frame > .app-shell[data-theme] .ebook-shelf-density-track-wrap {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 2px;
 }
 
 .app-frame > .app-shell[data-theme] .ebook-shelf-density-range {
-  height: 3px;
+  width: 66px;
+  height: 2px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ui-ink-primary) 16%, transparent);
+  background: linear-gradient(
+    to right,
+    var(--ui-accent-solid) 0%,
+    var(--ui-accent-solid) var(--density-pct, 40%),
+    color-mix(in srgb, var(--ui-ink-primary) 15%, transparent)
+      var(--density-pct, 40%),
+    color-mix(in srgb, var(--ui-ink-primary) 15%, transparent) 100%
+  );
 }
 
 .app-frame
   > .app-shell[data-theme]
   .ebook-shelf-density-range::-webkit-slider-thumb {
-  width: 9px;
-  height: 9px;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
-  border: 1.5px solid var(--ui-surface-card);
-  background: var(--ui-accent-solid);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.24);
+  border: 1.5px solid var(--ui-accent-solid);
+  background: var(--ui-surface-card);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
   transition:
-    transform 0.14s var(--eb-motion),
-    background-color 0.14s ease,
+    transform 0.12s var(--eb-motion),
     box-shadow 0.14s ease;
 }
 
 .app-frame
   > .app-shell[data-theme]
   .ebook-shelf-density-range::-webkit-slider-thumb:hover {
-  transform: scale(1.18);
-  background: var(--ui-accent-solid-hover);
+  transform: scale(1.2);
+  background: var(--ui-surface-card);
   box-shadow:
-    0 0 0 3px var(--ui-accent-soft),
-    0 1px 4px rgba(15, 23, 42, 0.28);
+    0 0 0 2.5px var(--ui-accent-soft),
+    0 1px 3px rgba(15, 23, 42, 0.2);
 }
 
 .app-frame
   > .app-shell[data-theme]
   .ebook-shelf-density-range::-moz-range-thumb {
-  width: 9px;
-  height: 9px;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
-  border: 1.5px solid var(--ui-surface-card);
-  background: var(--ui-accent-solid);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.24);
+  border: 1.5px solid var(--ui-accent-solid);
+  background: var(--ui-surface-card);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
   cursor: pointer;
 }
 
 .app-frame > .app-shell[data-theme] .ebook-shelf-density-readout {
+  min-width: 26px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ui-ink-primary) 6%, transparent);
   color: var(--ui-ink-primary);
   font-family: var(--ui-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.app-frame > .app-shell[data-theme] .ebook-shelf-toolbar-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--ui-border-subtle);
+  margin: 0 1px;
+  flex: 0 0 1px;
 }
 
 .app-frame
   > .app-shell[data-theme]
   .ebook-shelf-toolbar-controls
   .ebook-shelf-refresh-button {
-  height: 34px;
-  min-height: 34px;
-  padding: 0 13px;
-  border-radius: 10px;
-  border: 1px solid var(--eb-card-border);
-  background: var(--eb-pillow-bg);
-  box-shadow: var(--eb-card-shadow);
-  color: var(--ui-ink-primary);
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--eb-well-border);
+  background: var(--eb-well-bg);
+  box-shadow: none;
+  color: var(--ui-ink-secondary);
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   transition:
-    transform 0.14s var(--eb-motion),
+    transform 0.1s var(--eb-motion),
     border-color 0.14s ease,
     background-color 0.14s ease,
-    box-shadow 0.14s ease;
+    color 0.14s ease;
 }
 
 .app-frame
@@ -1462,7 +1586,8 @@
   .ebook-shelf-toolbar-controls
   .ebook-shelf-refresh-button:hover:not(:disabled) {
   border-color: var(--eb-card-border-hover);
-  box-shadow: var(--eb-pillow-shadow);
+  background: var(--eb-pillow-bg);
+  color: var(--ui-ink-primary);
 }
 
 .app-frame
@@ -1475,14 +1600,37 @@
 .app-frame
   > .app-shell[data-theme]
   .ebook-shelf-toolbar-controls
+  .ebook-shelf-refresh-button.is-icon-only {
+  width: 28px;
+  padding: 0;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .ebook-shelf-toolbar-controls
+  .ebook-shelf-refresh-button.is-busy
+  svg {
+  animation: ebookRefreshSpin 0.85s linear infinite;
+}
+
+@keyframes ebookRefreshSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .ebook-shelf-toolbar-controls
   .ebook-shelf-refresh-button.is-primary {
   border-color: transparent;
   background: var(--ui-accent-solid);
   color: var(--ui-accent-solid-on);
   font-weight: 600;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 5px 14px -5px color-mix(in srgb, var(--ui-accent-solid) 55%, transparent);
+  box-shadow: none;
 }
 
 .app-frame
@@ -1490,6 +1638,7 @@
   .ebook-shelf-toolbar-controls
   .ebook-shelf-refresh-button.is-primary:hover:not(:disabled) {
   background: var(--ui-accent-solid-hover);
+  color: var(--ui-accent-solid-on);
 }
 
 /* Category Breadcrumb Heading */
@@ -1566,14 +1715,14 @@
 
 /* Sculpted Category Folder Cards (Click Directly to Open — Clean Focused Layout) */
 .app-frame > .app-shell[data-theme] .ebook-shelf-grid .ebook-category-folder {
-  padding: var(--shelf-card-pad, 9px);
-  border-radius: var(--shelf-card-radius, 16px);
+  padding: var(--shelf-card-pad, 8px);
+  border-radius: var(--shelf-card-radius, 15px);
   border: 1px solid var(--eb-card-border);
   background: var(--eb-card-bg);
   box-shadow: var(--eb-card-shadow);
-  grid-template-rows: auto auto auto;
+  grid-template-rows: auto auto;
   align-content: start;
-  align-self: stretch;
+  align-self: start;
   cursor: pointer;
   box-sizing: border-box;
   transition:
@@ -1692,7 +1841,7 @@
 /* Sculpted EPUB & PDF Book Cards (Clean Focused Gallery — Right-Click Context Menu) */
 .app-frame > .app-shell[data-theme] .ebook-shelf-grid .ebook-book-card {
   grid-template-rows: auto;
-  align-self: stretch;
+  align-self: start;
   padding: var(--shelf-card-pad, 8px);
   border-radius: var(--shelf-card-radius, 14px);
   border: 1px solid var(--eb-card-border);
@@ -1703,6 +1852,11 @@
     transform 0.22s var(--eb-motion),
     border-color 0.18s ease,
     box-shadow 0.22s ease;
+}
+
+.app-frame > .app-shell[data-theme] .ebook-shelf-grid .ebook-book-open {
+  grid-template-rows: auto auto 3px;
+  gap: 4px;
 }
 
 .app-frame
@@ -4007,6 +4161,494 @@
   background: var(--ui-surface-card);
   color: var(--toc-ink);
   font-size: 11px;
+}
+
+/* ==========================================================================
+   9b. Unified EPUB Reader Palette, Aligned Settings Popover & Floating Chrome
+   ========================================================================== */
+
+.app-frame > .app-shell[data-theme] .epub-reader {
+  background: var(--ui-surface-canvas);
+  color: var(--ui-ink-primary);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-main {
+  background: var(--ui-prose-bg, var(--ui-surface-canvas));
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader[data-palette='sepia']
+  .epub-reader-main {
+  background: #f4ecd8;
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-kicker,
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-author {
+  color: var(--ui-ink-muted);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-tool,
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-close,
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-study-menu
+  > summary.epub-reader-tool {
+  height: 26px;
+  min-height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-secondary);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-close {
+  width: 26px;
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-tool:hover,
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-close:hover,
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-study-menu[open]
+  > summary.epub-reader-tool {
+  border-color: var(--ui-border-default);
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-sidebar-tools
+  .epub-reader-settings
+  > summary:focus {
+  outline: none;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-sidebar-tools
+  .epub-reader-settings
+  > summary:focus-visible {
+  outline: 1.5px solid var(--ui-accent-primary);
+  outline-offset: -1px;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-sidebar-tools
+  .epub-reader-settings[open]
+  > summary {
+  background: var(--toc-active-bg);
+  color: var(--toc-accent);
+  border: 1px solid
+    color-mix(in srgb, var(--ui-accent-primary) 26%, transparent);
+}
+
+/* Aligned Software-Style Reading Settings Popover */
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-settings-panel {
+  width: 274px;
+  padding: 11px 12px 10px;
+  gap: 9px;
+  border-radius: 10px;
+  border: 1px solid
+    color-mix(in srgb, var(--ui-ink-primary) 12%, var(--ui-border-default));
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  box-shadow:
+    0 14px 32px -14px rgba(15, 23, 42, 0.2),
+    0 3px 10px -4px rgba(15, 23, 42, 0.08);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-setting-row {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  font-size: 11.5px;
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-setting-label {
+  color: var(--ui-ink-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Unified Font-Size Stepper Pill (10px - 30px) */
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-stepper {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 0;
+  height: 28px;
+  padding: 2px;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 6px;
+  background: var(--ui-surface-subtle);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-stepper button {
+  width: 100%;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease,
+    color 0.12s ease,
+    transform 0.08s ease;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-stepper
+  button:hover:not(:disabled) {
+  border-color: var(--ui-border-default);
+  background: var(--ui-surface-hover);
+  color: var(--ui-accent-ink);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-stepper
+  button:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-stepper
+  button:disabled {
+  opacity: 0.36;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  cursor: default;
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-stepper output {
+  min-width: 0;
+  color: var(--ui-ink-primary);
+  font-family: var(--ui-font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* Segmented Controls (Line Height & Flow) */
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-segmented {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+  height: 28px;
+  padding: 2px;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 6px;
+  background: var(--ui-surface-subtle);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-segmented button {
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-segmented
+  button:hover:not(:disabled):not(.is-active) {
+  color: var(--ui-ink-primary);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-segmented
+  button.is-active {
+  border-color: color-mix(
+    in srgb,
+    var(--ui-ink-primary) 10%,
+    var(--ui-border-subtle)
+  );
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-segmented
+  button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* Tactile Paper Palette Swatch Row */
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-palette-group {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  height: 28px;
+  padding: 2px;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 6px;
+  background: var(--ui-surface-subtle);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-palette-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-palette-chip:hover:not(:disabled):not(.is-active) {
+  color: var(--ui-ink-primary);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-palette-chip.is-active {
+  border-color: color-mix(
+    in srgb,
+    var(--ui-accent-primary) 34%,
+    var(--ui-border-subtle)
+  );
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-palette-chip:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ui-ink-primary) 24%, transparent);
+  flex: 0 0 8px;
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-swatch.is-auto {
+  background: linear-gradient(135deg, #fbf9f4 50%, #242629 50%);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-swatch.is-light {
+  background: #fbf9f4;
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-swatch.is-sepia {
+  background: #f1e5cb;
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-swatch.is-dark {
+  background: #222428;
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-settings-hint {
+  color: var(--ui-ink-muted);
+  font-size: 10.5px;
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-settings-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-border-subtle);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-settings-reset {
+  width: 100%;
+  height: 27px;
+  min-height: 27px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 6px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-settings-reset:hover {
+  border-color: var(--ui-border-default);
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+/* Unified Floating Study Menu, Search, Bookmark & Bilingual Popovers */
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-study-menu-panel,
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-search-panel,
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-bookmark-panel,
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-bilingual-dropdown {
+  border-radius: 9px;
+  border: 1px solid
+    color-mix(in srgb, var(--ui-ink-primary) 12%, var(--ui-border-default));
+  background: var(--ui-surface-card);
+  color: var(--ui-ink-primary);
+  box-shadow:
+    0 12px 28px -12px rgba(15, 23, 42, 0.18),
+    0 2px 8px -3px rgba(15, 23, 42, 0.06);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-search-form input,
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-search-form
+  button {
+  min-height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-ink-primary);
+  font-size: 11.5px;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-search-form
+  input:focus {
+  outline: none;
+  border-color: var(--ui-accent-ink);
+  background: var(--ui-surface-input);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-search-form
+  button:hover:not(:disabled) {
+  border-color: var(--ui-border-default);
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+/* Floating Bottom-Right Chapter Chip & Footer Palette Alignment */
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-chapter {
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border-subtle);
+  background: color-mix(in srgb, var(--ui-surface-card) 90%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--ui-ink-muted);
+  font-size: 10.5px;
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-main
+  > .epub-reader-footer {
+  border-top: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-canvas);
+  color: var(--ui-ink-secondary);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-footer-divider {
+  background: var(--ui-border-subtle);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-footer-action {
+  min-height: 26px;
+  height: 26px;
+  border-radius: 5px;
+  color: var(--ui-ink-secondary);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-footer-action:hover:not(:disabled) {
+  border-color: var(--ui-border-subtle);
+  background: var(--ui-surface-hover);
+  color: var(--ui-ink-primary);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-footer-action.is-active {
+  border-color: color-mix(in srgb, var(--ui-accent-primary) 28%, transparent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-ink);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-footer-reveal {
+  border-bottom-color: var(--ui-border-subtle);
+}
+
+.app-frame > .app-shell[data-theme] .epub-reader .epub-reader-loading {
+  background: color-mix(in srgb, var(--ui-surface-canvas) 92%, transparent);
+  color: var(--ui-ink-muted);
 }
 
 /* ==========================================================================

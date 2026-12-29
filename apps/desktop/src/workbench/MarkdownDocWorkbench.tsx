@@ -65,6 +65,7 @@ import {
   type DocVisualGenerationHandle,
 } from './doc-visual/doc-visual-runner';
 import {
+  DEFAULT_VISUAL_RATIO,
   loadDocVisualPrefs,
   loadDocVisualSplitRatio,
   saveDocVisualPrefs,
@@ -78,6 +79,12 @@ import {
   type DocVisualSubmitParams,
 } from './doc-visual/DocVisualConfigPopover';
 import { DocVisualPane } from './doc-visual/DocVisualPane';
+import {
+  isPythonForDocument,
+  localForLab,
+  parseDocLab,
+  type LabScene,
+} from './doc-visual/doc-lab-model';
 import './doc-visual/doc-visual.css';
 import {
   normalizeMemoDocPath,
@@ -428,6 +435,15 @@ export default function MarkdownDocWorkbench({
   const [docVisualRecord, setDocVisualRecord] =
     useState<DocVisualRecord | null>(null);
   const [visualPopoverOpen, setVisualPopoverOpen] = useState(false);
+  const [upgradeLab, setUpgradeLab] = useState(false);
+  const [visualScene, setVisualScene] = useState<number>();
+  const [visualPreview, setVisualPreview] = useState<LabScene[]>([]);
+  useEffect(() => {
+    if (!visualPopoverOpen) {
+      setUpgradeLab(false);
+      setVisualScene(undefined);
+    }
+  }, [visualPopoverOpen]);
   const [visualSplitOpen, setVisualSplitOpen] = useState(false);
   const [visualFullscreen, setVisualFullscreen] = useState(false);
   const [visualPrefs, setVisualPrefs] = useState<DocVisualUserPrefs>(() =>
@@ -455,10 +471,21 @@ export default function MarkdownDocWorkbench({
     () => computeCorpusHash(document.source),
     [document.source],
   );
+  const activeLab = useMemo(() => {
+    if (activeDocVisualVersion?.engine !== 'lab-v1') return null;
+    try {
+      return parseDocLab(activeDocVisualVersion.html);
+    } catch {
+      return null;
+    }
+  }, [activeDocVisualVersion]);
+  const versionHash = activeLab?.sourceHash || docVisualRecord?.sourceHash;
   const docVisualStale = Boolean(
-    docVisualRecord &&
-    docVisualRecord.sourceHash &&
-    docVisualRecord.sourceHash !== currentCorpusHash,
+    versionHash && versionHash !== currentCorpusHash,
+  );
+  const offerForExample = useMemo(
+    () => isPythonForDocument(document.title, document.source),
+    [document.title, document.source],
   );
 
   // Hydrate persisted doc visual whenever the active document path changes
@@ -467,14 +494,15 @@ export default function MarkdownDocWorkbench({
     visualGenHandleRef.current = null;
     setVisualGenerating(false);
     setVisualProgressText('');
+    setVisualPreview([]);
     setVisualError(null);
     setVisualPopoverOpen(false);
     setVisualSplitOpen(false);
     setVisualFullscreen(false);
 
     const path = document.relativePath?.trim();
+    setDocVisualRecord(null);
     if (!path) {
-      setDocVisualRecord(null);
       return;
     }
     let alive = true;
@@ -506,6 +534,7 @@ export default function MarkdownDocWorkbench({
     visualGenHandleRef.current = null;
     setVisualGenerating(false);
     setVisualProgressText('');
+    setVisualPreview([]);
   }, []);
 
   const handleDeleteDocVisual = useCallback(() => {
@@ -540,6 +569,9 @@ export default function MarkdownDocWorkbench({
       event.preventDefault();
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0) return;
+      const rightEdge =
+        event.currentTarget.parentElement?.getBoundingClientRect().right ??
+        rect.right;
       const target = event.currentTarget;
       const pointerId = event.pointerId;
       try {
@@ -549,7 +581,7 @@ export default function MarkdownDocWorkbench({
       }
       setResizingVisual(true);
       const onMove = (moveEv: PointerEvent) => {
-        const rightWidth = rect.right - moveEv.clientX;
+        const rightWidth = rightEdge - moveEv.clientX;
         const ratio = Math.max(0.3, Math.min(0.72, rightWidth / rect.width));
         setVisualSplitRatio(ratio);
       };
@@ -576,8 +608,8 @@ export default function MarkdownDocWorkbench({
   );
 
   const handleResetVisualResize = useCallback(() => {
-    setVisualSplitRatio(0.48);
-    saveDocVisualSplitRatio(0.48);
+    setVisualSplitRatio(DEFAULT_VISUAL_RATIO);
+    saveDocVisualSplitRatio(DEFAULT_VISUAL_RATIO);
   }, []);
 
   const handleRenameWithVisual = useCallback(
@@ -1177,9 +1209,18 @@ export default function MarkdownDocWorkbench({
       visualGenHandleRef.current?.cancel();
       setVisualError(null);
       setVisualGenerating(true);
+      setVisualPreview([]);
       setVisualProgressText('正在整理文档语料…');
 
+      const sourceHashSnapshot = computeCorpusHash(sourceRef.current);
       const handle = startDocVisualGeneration({
+        sourceHash: sourceHashSnapshot,
+        sceneIndex: params.sceneIndex,
+        onPreview: setVisualPreview,
+        localLab: params.useLocalExample ? localForLab() : undefined,
+        previousEngine: params.refineFromCurrent
+          ? activeDocVisualVersion?.engine
+          : undefined,
         docTitle: document.title,
         corpus,
         preset: params.preset,
@@ -1199,7 +1240,6 @@ export default function MarkdownDocWorkbench({
       });
       visualGenHandleRef.current = handle;
 
-      const sourceHashSnapshot = computeCorpusHash(sourceRef.current);
       void handle.promise
         .then(async (result) => {
           if (visualGenHandleRef.current !== handle) return;
@@ -1207,7 +1247,7 @@ export default function MarkdownDocWorkbench({
           const newVersion: DocVisualVersion = {
             id: `dv-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
             createdAt: now,
-            engine: 'sandbox-html',
+            engine: result.engine,
             preset: params.preset,
             providerKind: params.providerKind,
             providerId: result.providerId,
@@ -1219,14 +1259,33 @@ export default function MarkdownDocWorkbench({
             html: result.html,
           };
           const prevVersions = docVisualRecord?.versions ?? [];
+          const existing = params.useLocalExample
+            ? prevVersions.find(
+                (v) => v.providerId === '本地示例' && v.html === result.html,
+              )
+            : undefined;
+          const versions = existing
+            ? prevVersions
+            : [newVersion, ...prevVersions].slice(0, 12);
+          // An upgrade should always leave a way back to the version being viewed.
+          if (
+            !existing &&
+            activeDocVisualVersion &&
+            !versions.includes(activeDocVisualVersion)
+          ) {
+            versions[versions.length - 1] = activeDocVisualVersion;
+          }
           const nextRecord: DocVisualRecord = {
             schemaVersion: 1,
             docPath,
             docTitle: document.title,
-            sourceHash: sourceHashSnapshot,
+            sourceHash:
+              result.engine === 'lab-v1' && docVisualRecord
+                ? docVisualRecord.sourceHash
+                : sourceHashSnapshot,
             updatedAt: now,
-            activeVersionId: newVersion.id,
-            versions: [newVersion, ...prevVersions].slice(0, 12),
+            activeVersionId: existing?.id ?? newVersion.id,
+            versions,
           };
           const persisted = await saveDocVisualSafe(nextRecord);
           if (visualGenHandleRef.current !== handle) return;
@@ -1249,12 +1308,13 @@ export default function MarkdownDocWorkbench({
             visualGenHandleRef.current = null;
             setVisualGenerating(false);
             setVisualProgressText('');
+            setVisualPreview([]);
           }
         });
     },
     [
       activeDocVisualVersion,
-      docVisualRecord?.versions,
+      docVisualRecord,
       document.relativePath,
       document.title,
       headings,
@@ -1262,6 +1322,18 @@ export default function MarkdownDocWorkbench({
       panesWidth,
     ],
   );
+
+  const openLocalExample = offerForExample
+    ? () =>
+        executeVisualGeneration({
+          ...visualPrefs,
+          preset: 'stepper',
+          instruction: '本地查找与过滤示例',
+          selectedHeadingLines: [],
+          refineFromCurrent: false,
+          useLocalExample: true,
+        })
+    : undefined;
 
   const handleClickVisualButton = useCallback(() => {
     if (docVisualRecord && activeDocVisualVersion) {
@@ -2682,6 +2754,19 @@ export default function MarkdownDocWorkbench({
                 docCharCount={document.source.length}
                 headings={headings}
                 existingVersion={activeDocVisualVersion}
+                upgradeLab={upgradeLab}
+                preview={visualPreview}
+                sceneTarget={
+                  visualScene !== undefined &&
+                  activeLab?.kind === 'trace' &&
+                  activeLab.scenes[visualScene]
+                    ? {
+                        name: activeLab.scenes[visualScene].name,
+                        index: visualScene,
+                      }
+                    : undefined
+                }
+                onLocalExample={openLocalExample}
                 sourceStale={docVisualStale}
                 prefs={visualPrefs}
                 generating={visualGenerating}
@@ -2979,6 +3064,12 @@ export default function MarkdownDocWorkbench({
       <div
         ref={panesRef}
         data-doc-mode={pendingProposal ? 'read' : viewMode}
+        data-visual-stacked={
+          (visualSplitOpen &&
+            panesWidth > 0 &&
+            panesWidth - (outlineOpen ? effectiveOutlineWidth : 0) < 620) ||
+          undefined
+        }
         className={`workbench-split${outlineOpen ? ' has-outline' : ' is-outline-hidden'}${visualSplitOpen && activeDocVisualVersion && !visualFullscreen ? ' has-doc-visual' : ''}${resizingOutline || resizingVisual ? ' is-resizing' : ''}`}
         style={
           {
@@ -3238,13 +3329,36 @@ export default function MarkdownDocWorkbench({
           <DocVisualPane
             record={docVisualRecord}
             activeVersion={activeDocVisualVersion}
+            lab={activeLab}
+            prefs={visualPrefs}
+            canLink={showPreview && !pendingProposal && !blockEdit.active}
+            onRevealAnchor={(node) => previewRef.current?.revealLabAnchor(node)}
+            onLocalExample={openLocalExample}
+            onRebuild={(index) => {
+              setVisualFullscreen(false);
+              setVisualScene(index);
+              setUpgradeLab(false);
+              setVisualError(null);
+              setVisualPopoverOpen(true);
+            }}
+            onUpgrade={() => {
+              setVisualScene(undefined);
+              setVisualFullscreen(false);
+              setUpgradeLab(true);
+              handleUpdateVisualPrefs({ preset: 'stepper' });
+              setVisualPopoverOpen(true);
+            }}
             theme={theme}
             fullscreen={visualFullscreen}
             sourceStale={docVisualStale}
             generating={visualGenerating}
             progressText={visualProgressText}
             onSelectVersion={handleSelectVisualVersion}
-            onOpenTune={() => setVisualPopoverOpen(true)}
+            onOpenTune={() => {
+              setVisualScene(undefined);
+              setVisualFullscreen(false);
+              setVisualPopoverOpen(true);
+            }}
             onRepairError={handleRepairVisualError}
             onCancelGenerate={handleCancelVisualGeneration}
             onToggleFullscreen={() => setVisualFullscreen((f) => !f)}

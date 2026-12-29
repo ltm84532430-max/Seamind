@@ -1033,6 +1033,9 @@ export function buildPublishExportPayloads(
       };
     }
 
+    const cleanExplicitPath = item.customTargetPath?.trim()
+      ? sanitizeCustomRepoPath(item.customTargetPath)
+      : null;
     return {
       id: item.id,
       sourceKind: item.sourceKind,
@@ -1042,12 +1045,75 @@ export function buildPublishExportPayloads(
       sourcePath: item.sourcePath ?? null,
       sourceRoot: item.sourceRoot ?? null,
       language: item.language ?? null,
-      customTargetPath: null,
+      customTargetPath: cleanExplicitPath || null,
       inlineMarkdown: null,
       inlineIpynbJson: null,
       inlineAssets: [],
     };
   });
+}
+
+export interface LocalImportFileDescriptor {
+  fileName: string;
+  ext: string;
+  badge: string;
+  isHtml: boolean;
+  isRootSuggested: boolean;
+  language: string;
+}
+
+const LOCAL_BINARY_EXTS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'ico',
+  'bmp',
+  'pdf',
+  'zip',
+  'gz',
+  'tar',
+  'xlsx',
+  'xls',
+  'docx',
+  'pptx',
+  'wasm',
+  'mp3',
+  'mp4',
+  'wav',
+  'ttf',
+  'woff',
+  'woff2',
+]);
+
+export function describeLocalImportFile(
+  filePathOrName: string,
+): LocalImportFileDescriptor {
+  const clean = filePathOrName.replace(/\\/g, '/').trim();
+  const fileName = clean.split('/').pop() || clean || 'untitled';
+  const dot = fileName.lastIndexOf('.');
+  const ext = dot > 0 ? fileName.slice(dot + 1).toLowerCase() : '';
+  const isHtml = ext === 'html' || ext === 'htm';
+  const lower = fileName.toLowerCase();
+  const isRootSuggested =
+    lower === 'index.html' ||
+    lower === '404.html' ||
+    isRootConventionFilename(fileName);
+  const badge = isHtml ? 'HTML' : ext ? ext.slice(0, 5).toUpperCase() : 'FILE';
+  const language = isHtml
+    ? 'html'
+    : LOCAL_BINARY_EXTS.has(ext)
+      ? 'binary'
+      : detectCustomFileLanguage(fileName);
+  return {
+    fileName,
+    ext,
+    badge,
+    isHtml,
+    isRootSuggested,
+    language,
+  };
 }
 
 export function countPendingPublishItems(

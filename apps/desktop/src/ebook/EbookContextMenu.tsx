@@ -30,6 +30,8 @@ export interface EbookContextMenuProps {
   onClose: () => void;
   onOpenEpub: (book: EpubBookDocument) => void;
   onOpenPdf: (book: PdfBookDocument) => void;
+  onRevealInExplorer?: (target: BookContextMenuTarget) => void;
+  onOpenLocalFile?: (target: BookContextMenuTarget) => void;
   onAssignEpubCategory: (book: EpubBookDocument, category: string) => void;
   onAssignPdfCategory: (book: PdfBookDocument, category: string) => void;
   onCreateNewCategory: (
@@ -53,6 +55,8 @@ export function EbookContextMenu({
   onClose,
   onOpenEpub,
   onOpenPdf,
+  onRevealInExplorer,
+  onOpenLocalFile,
   onAssignEpubCategory,
   onAssignPdfCategory,
   onCreateNewCategory,
@@ -175,6 +179,36 @@ export function EbookContextMenu({
             {target.kind === 'epub' ? '打开阅读' : '打开 PDF 阅读'}
           </span>
         </button>
+
+        {onRevealInExplorer && (
+          <button
+            type="button"
+            role="menuitem"
+            className="ebook-ctx-item"
+            onClick={() => {
+              onRevealInExplorer(target);
+              onClose();
+            }}
+          >
+            <CtxIcon kind="locate" />
+            <span className="ebook-ctx-label">在文件资源管理器中定位</span>
+          </button>
+        )}
+
+        {onOpenLocalFile && (
+          <button
+            type="button"
+            role="menuitem"
+            className="ebook-ctx-item"
+            onClick={() => {
+              onOpenLocalFile(target);
+              onClose();
+            }}
+          >
+            <CtxIcon kind="external" />
+            <span className="ebook-ctx-label">使用系统默认程序打开</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -348,6 +382,8 @@ function CtxIcon({
 }: {
   kind:
     | 'open'
+    | 'locate'
+    | 'external'
     | 'folder'
     | 'exam'
     | 'plan'
@@ -374,6 +410,22 @@ function CtxIcon({
         <svg {...props}>
           <path d="M2.4 3.4h4A1.8 1.8 0 0 1 8.2 5.2v7.6H2.4V3.4Z" />
           <path d="M13.6 3.4h-4a1.8 1.8 0 0 0-1.8 1.8v7.6h5.8V3.4Z" />
+        </svg>
+      );
+    case 'locate':
+      return (
+        <svg {...props}>
+          <path d="M2.2 4.4a1.2 1.2 0 0 1 1.2-1.2h3l1.3 1.5h4.9a1.2 1.2 0 0 1 1.2 1.2v5.7a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2V4.4Z" />
+          <circle cx="8.6" cy="8.5" r="1.7" />
+          <path d="m9.9 9.8 1.3 1.3" />
+        </svg>
+      );
+    case 'external':
+      return (
+        <svg {...props}>
+          <path d="M9.5 2.5h4v4" />
+          <path d="M13.5 2.5 7.8 8.2" />
+          <path d="M12.5 8.8v3.4a1.3 1.3 0 0 1-1.3 1.3H3.8a1.3 1.3 0 0 1-1.3-1.3V4.8a1.3 1.3 0 0 1 1.3-1.3h3.4" />
         </svg>
       );
     case 'folder':

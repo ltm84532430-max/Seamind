@@ -2,7 +2,7 @@ import { useAgentPage } from '../agent/active-page';
 import { substringIndex } from '../performance/search/substring-index';
 import { useDebouncedValue } from '../workbench/use-debounced-value';
 import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { CSSProperties, FormEvent } from 'react';
 import { useNotebookLmStore } from '../notebooklm/notebooklm-store';
 import { EbookPageNavigation, type EbookPage } from './EbookPageNavigation';
 import {
@@ -14,6 +14,7 @@ import type {
   LibrarySnapshot,
   PdfBookDocument,
 } from '../library/library';
+import { libraryApi } from '../library/library-api';
 import {
   getPdfBookSummary,
   loadPdfBookMetadata,
@@ -564,7 +565,21 @@ export default function EbookWorkspace({
           <>
             <div className="ebook-shelf-toolbar">
               <label className="ebook-shelf-search">
-                <span aria-hidden="true">⌕</span>
+                <svg
+                  className="ebook-shelf-search-icon"
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.55"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="7.2" cy="7.2" r="4.6" />
+                  <path d="m10.7 10.7 2.8 2.8" />
+                </svg>
                 <input
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
@@ -581,17 +596,10 @@ export default function EbookWorkspace({
                   </button>
                 )}
               </label>
+
               <div className="ebook-shelf-toolbar-controls">
-                <button
-                  type="button"
-                  className="ebook-shelf-refresh-button is-primary"
-                  onClick={onImport}
-                  disabled={busy}
-                >
-                  ＋ 添加电子书
-                </button>
-                <label className="ebook-shelf-sort">
-                  <span>排序</span>
+                <label className="ebook-shelf-select-pill ebook-shelf-sort">
+                  <span className="ebook-shelf-pill-key">排序</span>
                   <select
                     value={sortBy}
                     onChange={(event) =>
@@ -602,9 +610,24 @@ export default function EbookWorkspace({
                     <option value="added">最近加入</option>
                     <option value="title">书名</option>
                   </select>
+                  <svg
+                    className="ebook-shelf-select-caret"
+                    width="11"
+                    height="11"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M4.2 6.2 8 10l3.8-3.8" />
+                  </svg>
                 </label>
-                <label className="ebook-shelf-category-filter">
-                  <span>分类</span>
+
+                <label className="ebook-shelf-select-pill ebook-shelf-category-filter">
+                  <span className="ebook-shelf-pill-key">分类</span>
                   <select
                     value={categoryFilter}
                     onChange={(event) => setCategoryFilter(event.target.value)}
@@ -618,36 +641,148 @@ export default function EbookWorkspace({
                       </option>
                     ))}
                   </select>
+                  <svg
+                    className="ebook-shelf-select-caret"
+                    width="11"
+                    height="11"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M4.2 6.2 8 10l3.8-3.8" />
+                  </svg>
                 </label>
-                <label
+
+                <div
                   className="ebook-shelf-density-slider"
-                  title={`调节每行显示电子书数量（当前每行 ${shelfColumns} 格，可滑至 ${MIN_SHELF_COLUMNS}–${MAX_SHELF_COLUMNS} 格）`}
+                  role="group"
+                  aria-label="书架排版列数"
+                  title={`调节每行显示列数（当前 ${shelfColumns} 列，支持 ${MIN_SHELF_COLUMNS}–${MAX_SHELF_COLUMNS} 列）`}
                 >
-                  <span className="ebook-shelf-density-label">排版</span>
-                  <input
-                    type="range"
-                    className="ebook-shelf-density-range"
-                    min={MIN_SHELF_COLUMNS}
-                    max={MAX_SHELF_COLUMNS}
-                    step={1}
-                    value={shelfColumns}
-                    aria-label="书架每行电子书数量"
-                    onChange={(event) =>
-                      updateShelfColumns(Number(event.target.value))
-                    }
-                  />
+                  <button
+                    type="button"
+                    className="ebook-shelf-density-step"
+                    disabled={shelfColumns <= MIN_SHELF_COLUMNS}
+                    aria-label="减少每行列数（放大封面）"
+                    title="减少列数（更大封面）"
+                    onClick={() => updateShelfColumns(shelfColumns - 1)}
+                  >
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      aria-hidden="true"
+                    >
+                      <rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1" />
+                      <rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1" />
+                      <rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1" />
+                      <rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1" />
+                    </svg>
+                  </button>
+                  <div className="ebook-shelf-density-track-wrap">
+                    <input
+                      type="range"
+                      className="ebook-shelf-density-range"
+                      min={MIN_SHELF_COLUMNS}
+                      max={MAX_SHELF_COLUMNS}
+                      step={1}
+                      value={shelfColumns}
+                      style={
+                        {
+                          '--density-pct': `${((shelfColumns - MIN_SHELF_COLUMNS) / Math.max(1, MAX_SHELF_COLUMNS - MIN_SHELF_COLUMNS)) * 100}%`,
+                        } as CSSProperties
+                      }
+                      aria-label="书架每行电子书数量"
+                      onChange={(event) =>
+                        updateShelfColumns(Number(event.target.value))
+                      }
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="ebook-shelf-density-step"
+                    disabled={shelfColumns >= MAX_SHELF_COLUMNS}
+                    aria-label="增加每行列数（更紧凑）"
+                    title="增加列数（更紧凑）"
+                    onClick={() => updateShelfColumns(shelfColumns + 1)}
+                  >
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.45"
+                      aria-hidden="true"
+                    >
+                      <rect x="2" y="2" width="3" height="3" rx="0.6" />
+                      <rect x="6.5" y="2" width="3" height="3" rx="0.6" />
+                      <rect x="11" y="2" width="3" height="3" rx="0.6" />
+                      <rect x="2" y="6.5" width="3" height="3" rx="0.6" />
+                      <rect x="6.5" y="6.5" width="3" height="3" rx="0.6" />
+                      <rect x="11" y="6.5" width="3" height="3" rx="0.6" />
+                      <rect x="2" y="11" width="3" height="3" rx="0.6" />
+                      <rect x="6.5" y="11" width="3" height="3" rx="0.6" />
+                      <rect x="11" y="11" width="3" height="3" rx="0.6" />
+                    </svg>
+                  </button>
                   <span className="ebook-shelf-density-readout">
-                    {shelfColumns}格
+                    {shelfColumns}列
                   </span>
-                </label>
+                </div>
+
+                <span className="ebook-shelf-toolbar-sep" aria-hidden="true" />
+
                 <button
                   type="button"
-                  className="ebook-shelf-refresh-button"
+                  className="ebook-shelf-refresh-button is-primary"
+                  onClick={onImport}
+                  disabled={busy}
+                  title="导入 EPUB 或 PDF 电子书到书架"
+                >
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M8 3.2v9.6M3.2 8h9.6" />
+                  </svg>
+                  <span>添加电子书</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`ebook-shelf-refresh-button is-icon-only${busy ? ' is-busy' : ''}`}
                   onClick={onRefresh}
                   disabled={busy}
+                  aria-label="刷新书架"
                   title="刷新书架"
                 >
-                  刷新书架
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.55"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.7v2.8h-2.8" />
+                  </svg>
                 </button>
               </div>
             </div>
@@ -704,7 +839,7 @@ export default function EbookWorkspace({
                         className="ebook-category-folder"
                         key={`category:${category}`}
                         aria-label={`打开分类 ${category}，共 ${groupedItems.length} 本书`}
-                        title={`打开分类 ${category}`}
+                        title={`打开分类「${category}」（${groupedItems.length} 本书${categorySeconds > 0 ? ` · 已读 ${formatReadingDurationCompact(categorySeconds)}` : ''}）`}
                         onClick={() =>
                           setCategoryFilter(`category:${category}`)
                         }
@@ -756,15 +891,6 @@ export default function EbookWorkspace({
                           )}
                         </span>
                         <strong>{category}</strong>
-                        <span className="ebook-category-folder-count">
-                          <span>
-                            {groupedItems.length} 本书
-                            {categorySeconds > 0
-                              ? ` · ${formatReadingDurationCompact(categorySeconds)}`
-                              : ''}
-                          </span>
-                          <em className="ebook-category-folder-tag">分类</em>
-                        </span>
                       </button>
                     );
                   })}
@@ -818,7 +944,7 @@ export default function EbookWorkspace({
                             );
                           }
                         }}
-                        title={`点击阅读《${title}》（右键打开操作菜单）`}
+                        title={`《${title}》· ${metadata?.lastReadAt ? `读至 ${progressPercent}%` : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}（右键打开操作菜单）`}
                       >
                         <span
                           className={`ebook-book-cover cover-${index % 6}`}
@@ -841,22 +967,6 @@ export default function EbookWorkspace({
                           aria-label={`阅读进度 ${progressPercent}%`}
                         >
                           <i style={{ width: `${progressPercent}%` }} />
-                        </span>
-                        <span className="ebook-book-date">
-                          <span>
-                            {metadata?.lastReadAt
-                              ? `读至 ${progressPercent}%`
-                              : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}
-                          </span>
-                          {bookExamCount > 0 ? (
-                            <em className="ebook-book-inline-pill is-accent">
-                              试卷 {bookExamCount}
-                            </em>
-                          ) : plan ? (
-                            <em className="ebook-book-inline-pill is-accent">
-                              计划
-                            </em>
-                          ) : null}
                         </span>
                       </button>
                     </article>
@@ -908,7 +1018,7 @@ export default function EbookWorkspace({
                               );
                             }
                           }}
-                          title={`阅读 PDF《${book.title}》（右键打开操作菜单）`}
+                          title={`PDF《${book.title}》· ${progress ? `读至第 ${progress.pageNumber} 页` : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}（右键打开操作菜单）`}
                         >
                           <PdfBookCover
                             rootPath={snapshot.rootPath!}
@@ -922,16 +1032,6 @@ export default function EbookWorkspace({
                             className="ebook-book-progress is-empty"
                             aria-hidden="true"
                           />
-                          <span className="ebook-book-date">
-                            <span>
-                              {progress
-                                ? `读至第 ${progress.pageNumber} 页`
-                                : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}
-                            </span>
-                            <em className="ebook-book-inline-pill">
-                              {count ? '试卷 ' + count : 'PDF'}
-                            </em>
-                          </span>
                         </button>
                       </article>
                     );
@@ -1165,6 +1265,36 @@ export default function EbookWorkspace({
           onClose={() => setBookContextMenu(null)}
           onOpenEpub={onOpenBook}
           onOpenPdf={onOpenPdfBook}
+          onRevealInExplorer={(target) => {
+            setCategoryError('');
+            void libraryApi
+              .openGraphFile({
+                relativePath: target.book.relativePath,
+                reveal: true,
+              })
+              .catch((err) => {
+                setCategoryError(
+                  err instanceof Error
+                    ? err.message
+                    : `无法定位本地文件：${String(err)}`,
+                );
+              });
+          }}
+          onOpenLocalFile={(target) => {
+            setCategoryError('');
+            void libraryApi
+              .openGraphFile({
+                relativePath: target.book.relativePath,
+                reveal: false,
+              })
+              .catch((err) => {
+                setCategoryError(
+                  err instanceof Error
+                    ? err.message
+                    : `无法打开本地文件：${String(err)}`,
+                );
+              });
+          }}
           onAssignEpubCategory={assignBookCategory}
           onAssignPdfCategory={assignPdfBookCategory}
           onCreateNewCategory={openNewBookCategoryDialog}

@@ -90,7 +90,12 @@ export function ModelBrandIcon({
         >
           <polygon points="8,1.8 13.4,4.9 13.4,11.1 8,14.2 2.6,11.1 2.6,4.9" />
           <path d="M8 1.8V8M13.4 4.9L8 8M13.4 11.1L8 8M8 14.2V8M2.6 11.1L8 8M2.6 4.9L8 8" />
-          <circle cx="8" cy="8" r="1.5" fill="var(--panel, #fff)" />
+          <circle
+            cx="8"
+            cy="8"
+            r="1.5"
+            fill="var(--ui-surface-card, var(--panel, #fff))"
+          />
         </svg>
       );
 
@@ -193,6 +198,129 @@ export function ModelBrandIcon({
         </svg>
       );
 
+    case 'qwen':
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.45"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={mergedClass}
+        >
+          <polygon points="8,1.9 13.3,5 13.3,11 8,14.1 2.7,11 2.7,5" />
+          <path d="M8 4.9L10.7 8L8 11.1L5.3 8L8 4.9Z" fill="currentColor" />
+          <path d="M10.2 10.2L13.1 13.1" />
+        </svg>
+      );
+
+    case 'glm':
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.55"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={mergedClass}
+        >
+          <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.6" />
+          <path d="M5.2 5.4H10.8L5.2 10.6H10.8" />
+        </svg>
+      );
+
+    case 'kimi':
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.45"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={mergedClass}
+        >
+          <path d="M12.6 10.1A5.25 5.25 0 1 1 5.9 3.4A4.15 4.15 0 0 0 12.6 10.1Z" />
+          <circle
+            cx="11.5"
+            cy="4.4"
+            r="1.05"
+            fill="currentColor"
+            stroke="none"
+          />
+        </svg>
+      );
+
+    case 'grok':
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.55"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={mergedClass}
+        >
+          <circle cx="8" cy="8" r="5.1" />
+          <path d="M3.1 12.9L12.9 3.1" />
+        </svg>
+      );
+
+    case 'meta':
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={mergedClass}
+        >
+          <path d="M2.2 10.6C2.2 7.2 3.8 4.4 5.5 4.4C6.8 4.4 7.7 6.1 8 7.5C8.3 6.1 9.2 4.4 10.5 4.4C12.2 4.4 13.8 7.2 13.8 10.6C13.8 11.7 13 12.2 12.1 12.2C10.9 12.2 9.6 10 8 7.5C6.4 10 5.1 12.2 3.9 12.2C3 12.2 2.2 11.7 2.2 10.6Z" />
+        </svg>
+      );
+
+    case 'mistral':
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 16 16"
+          fill="currentColor"
+          aria-hidden="true"
+          className={mergedClass}
+        >
+          <rect x="2.2" y="3" width="2.6" height="2.4" rx="0.4" />
+          <rect x="11.2" y="3" width="2.6" height="2.4" rx="0.4" />
+          <rect x="2.2" y="5.8" width="5.2" height="2.4" rx="0.4" />
+          <rect x="8.6" y="5.8" width="5.2" height="2.4" rx="0.4" />
+          <rect x="2.2" y="8.6" width="2.6" height="2.4" rx="0.4" />
+          <rect x="6.7" y="8.6" width="2.6" height="2.4" rx="0.4" />
+          <rect x="11.2" y="8.6" width="2.6" height="2.4" rx="0.4" />
+          <rect x="2.2" y="11.4" width="2.6" height="2.2" rx="0.4" />
+          <rect x="11.2" y="11.4" width="2.6" height="2.2" rx="0.4" />
+        </svg>
+      );
+
     case 'custom':
     default:
       return (
@@ -209,9 +337,24 @@ export function ModelBrandIcon({
           className={mergedClass}
         >
           <path d="M2.75 4.5H13.25M2.75 8H13.25M2.75 11.5H13.25" />
-          <circle cx="5.5" cy="4.5" r="1.25" fill="var(--panel, #fff)" />
-          <circle cx="10.5" cy="8" r="1.25" fill="var(--panel, #fff)" />
-          <circle cx="6.75" cy="11.5" r="1.25" fill="var(--panel, #fff)" />
+          <circle
+            cx="5.5"
+            cy="4.5"
+            r="1.25"
+            fill="var(--ui-surface-card, var(--panel, #fff))"
+          />
+          <circle
+            cx="10.5"
+            cy="8"
+            r="1.25"
+            fill="var(--ui-surface-card, var(--panel, #fff))"
+          />
+          <circle
+            cx="6.75"
+            cy="11.5"
+            r="1.25"
+            fill="var(--ui-surface-card, var(--panel, #fff))"
+          />
         </svg>
       );
   }
@@ -308,6 +451,44 @@ export function CheckSvg({ size = 12, ...props }: IconProps) {
   return (
     <svg {...strokeProps(size, props)}>
       <path d="M3.25 8.25L6.25 11.25L12.75 4.75" />
+    </svg>
+  );
+}
+
+export function MoreSvg({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...strokeProps(size, props)} stroke="none" fill="currentColor">
+      <circle cx="3" cy="8" r="1.25" />
+      <circle cx="8" cy="8" r="1.25" />
+      <circle cx="13" cy="8" r="1.25" />
+    </svg>
+  );
+}
+
+export function AdjustSvg({ size = 15, ...props }: IconProps) {
+  return (
+    <svg {...strokeProps(size, props)}>
+      <path d="M2 5h2m3.5 0H14M2 11h6.5m3.5 0h2" />
+      <circle cx="5.75" cy="5" r="1.75" />
+      <circle cx="10.25" cy="11" r="1.75" />
+    </svg>
+  );
+}
+
+export function FullscreenSvg({
+  exit,
+  size = 15,
+  ...props
+}: IconProps & { exit: boolean }) {
+  return (
+    <svg {...strokeProps(size, props)}>
+      <path
+        d={
+          exit
+            ? 'M5.5 2v3.5H2M10.5 2v3.5H14M5.5 14v-3.5H2M10.5 14v-3.5H14'
+            : 'M2 5.5V2h3.5M14 5.5V2h-3.5M2 10.5V14h3.5M14 10.5V14h-3.5'
+        }
+      />
     </svg>
   );
 }
