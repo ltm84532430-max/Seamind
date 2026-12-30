@@ -1,10 +1,12 @@
+import { domainGuard } from './domain-guard';
 import type { MathObjectDomain } from '../scene-graph/math-scene-types';
 import {
   DISK_WARP_INSET,
   surfaceResolution,
 } from '../scene-graph/surface-domain';
 import {
-  compileToBytecode,
+  compileVmAst,
+  parseVmExpression,
   evaluateSurfaceBatch,
   runBytecodeFast,
 } from './math-bytecode-vm';
@@ -28,7 +30,13 @@ export interface SurfaceGrid {
 
 // Eight worst-case grids occupy < 11 MiB. Never key geometry on camera or presentation state.
 const grids = new Map<string, SurfaceGrid>();
-const programs = new Map<string, ReturnType<typeof compileToBytecode>>();
+const programs = new Map<
+  string,
+  {
+    program: ReturnType<typeof compileVmAst>;
+    guard: ReturnType<typeof domainGuard>;
+  }
+>();
 
 // Scratch belongs only to the synchronous sampler, never to a returned mesh.
 // Keep one parameter-independent lattice for animation and slider edits.
@@ -82,18 +90,25 @@ export function sampleSurface(
     return hit;
   }
 
-  let program = programs.get(programKey);
-  if (!program) {
-    program = compileToBytecode(expression, ['x', 'y', ...names]);
+  let compiled = programs.get(programKey);
+  if (!compiled) {
+    const variables = ['x', 'y', ...names];
+    const ast = parseVmExpression(expression, variables);
+    compiled = {
+      program: compileVmAst(ast, variables),
+      guard: domainGuard(ast, variables),
+    };
     if (programs.size >= 16) programs.delete(programs.keys().next().value!);
-    programs.set(programKey, program);
+    programs.set(programKey, compiled);
   }
+  const { program, guard } = compiled;
   const slots = Float64Array.from([0, 0, ...names.map((n) => params[n])]);
   const evaluate = (x: number, y: number) => {
     slots[0] = x;
     slots[1] = y;
     return runBytecodeFast(program, slots);
   };
+  const endSlots = guard ? slots.slice() : null;
   const n = res + 1;
   const positions = new Float32Array(n * n * 3);
   let zMin = Infinity,
@@ -153,6 +168,13 @@ export function sampleSurface(
     const a = heights[i],
       b = heights[i + stride];
     if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+    if (guard && endSlots) {
+      slots[0] = xs[i];
+      slots[1] = ys[i];
+      endSlots[0] = xs[i + stride];
+      endSlots[1] = ys[i + stride];
+      if (!guard(slots, endSlots)) return false;
+    }
     if (a * b >= 0 || Math.abs(b - a) < step) return true;
     const mid = evaluate(
       (xs[i] + xs[i + stride]) / 2,
@@ -164,11 +186,12 @@ export function sampleSurface(
   }
 
   let continuous = true;
-  // With finite heights of one sign there are no candidate pole crossings.
+  // The last row and column have no outgoing edges.
   right.fill(1);
   up.fill(1, 0, n * res);
+  up.fill(0, n * res);
   for (let i = res; i < n * n; i += n) right[i] = 0;
-  if (!valid || (zMin < 0 && zMax > 0)) {
+  if (guard || !valid || (zMin < 0 && zMax > 0)) {
     for (let i = 0; i < n * n; i++) {
       if (right[i] && !connected(i, 1, dx)) {
         right[i] = 0;

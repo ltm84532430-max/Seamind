@@ -907,14 +907,19 @@ function evaluateParametricCurve(
   };
 }
 
+export function surfaceExpression(raw: string) {
+  return (
+    normalizeLatexToDsl(raw)
+      .replace(/^(?:z|f\s*\(\s*x\s*,\s*y\s*\))\s*=\s*/i, '')
+      .trim() || '0.25 * (x^2 - y^2)'
+  );
+}
+
 function evaluateSurface3d(
   obj: MathSceneObject,
   params: Record<string, number>,
 ): EvaluatedSceneObject {
-  const dsl = normalizeLatexToDsl(obj.raw);
-  const rhs =
-    dsl.replace(/^(?:z|f\s*\(\s*x\s*,\s*y\s*\))\s*=\s*/i, '').trim() ||
-    '0.25 * (x^2 - y^2)';
+  const rhs = surfaceExpression(obj.raw);
   const surface = sampleSurface(rhs, resolveSurfaceDomain(obj.domain), params);
   const { nx, ny, zMin, zMax } = surface;
   return {

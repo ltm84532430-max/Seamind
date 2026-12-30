@@ -53,6 +53,7 @@ export interface FormulaStudioPaneProps {
   onChangeObjects: (next: MathSceneObject[]) => void;
   onChangeView: (next: MathCoordinateView) => void;
   onChangeParams: (next: FormulaParameterItem[]) => void;
+  onAnalyzeSurface?: () => void;
   onComposeStoryDeck: () => void;
   onSendToPython: () => void;
 }
@@ -122,6 +123,7 @@ export function FormulaStudioPane({
   onChangeObjects,
   onChangeView,
   onChangeParams,
+  onAnalyzeSurface,
   onComposeStoryDeck,
   onSendToPython,
 }: FormulaStudioPaneProps) {
@@ -823,6 +825,16 @@ export function FormulaStudioPane({
             </div>
           )}
         </div>
+
+        {onAnalyzeSurface && (
+          <button
+            type="button"
+            className="math-obj-tool-btn"
+            onClick={onAnalyzeSurface}
+          >
+            曲面分析
+          </button>
+        )}
 
         <button
           type="button"

@@ -32,6 +32,11 @@ export function Gradient3dInspector({
         />
       </label>
       {!result.ok && <div className="math-inline-error">{result.error}</div>}
+      {result.warning && (
+        <div role="status" className="math-inline-error">
+          {result.warning}
+        </div>
+      )}
       <div className="math-preset-row">
         {[
           [
@@ -58,7 +63,7 @@ export function Gradient3dInspector({
       <div className="math-toggle-row">
         {(
           [
-            ['sgd', 'SGD (橙)'],
+            ['sgd', '梯度下降 (橙)'],
             ['momentum', 'Momentum (蓝)'],
             ['adam', 'Adam (绿)'],
           ] as const

@@ -1614,6 +1614,7 @@ function buildGradient3dScene(
 
   for (let r = 0; r < rows - 1; r += 1) {
     for (let c = 0; c < cols - 1; c += 1) {
+      if (result.gaps?.has(r * cols + c)) continue;
       const z00 = result.zGrid[r]?.[c];
       const z10 = result.zGrid[r]?.[c + 1];
       const z01 = result.zGrid[r + 1]?.[c];
@@ -1655,6 +1656,7 @@ function buildGradient3dScene(
   const stride = Math.max(1, Math.floor(cols / 14));
   for (let r = 0; r < rows; r += stride) {
     for (let c = 0; c < cols - 1; c += 1) {
+      if (result.gaps?.has(r * cols + c)) continue;
       const z0 = result.zGrid[r]?.[c];
       const z1 = result.zGrid[r]?.[c + 1];
       if (z0 === null || z1 === null || z0 === undefined || z1 === undefined)
@@ -1666,6 +1668,7 @@ function buildGradient3dScene(
   }
   for (let c = 0; c < cols; c += stride) {
     for (let r = 0; r < rows - 1; r += 1) {
+      if (result.gaps?.has(r * cols + c)) continue;
       const z0 = result.zGrid[r]?.[c];
       const z1 = result.zGrid[r + 1]?.[c];
       if (z0 === null || z1 === null || z0 === undefined || z1 === undefined)
@@ -1710,6 +1713,7 @@ function buildGradient3dScene(
       const iso = zMin + (zRange * lv) / levels;
       for (let r = 0; r < rows - 1; r += 1) {
         for (let c = 0; c < cols - 1; c += 1) {
+          if (result.gaps?.has(r * cols + c)) continue;
           const z0 = result.zGrid[r]?.[c];
           const z1 = result.zGrid[r]?.[c + 1];
           const z2 = result.zGrid[r + 1]?.[c];

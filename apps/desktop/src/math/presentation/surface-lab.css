@@ -1,0 +1,404 @@
+.msa {
+  color: var(--ms-ink);
+  font-size: 12px;
+  line-height: 1.55;
+  min-width: 0;
+}
+.msa :is(button, input, select) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+  color: var(--ms-ink);
+  accent-color: var(--ms-accent);
+}
+.msa :is(button, select, input:not([type='range'], [type='checkbox'])) {
+  background: var(--ms-surface);
+  border: 1px solid var(--ms-line);
+  padding: 3px 8px;
+  border-radius: 5px;
+  min-height: 28px;
+}
+.msa :is(button, select) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.msa button:hover:not(:disabled),
+.msa button[aria-pressed='true'] {
+  background: var(--ms-active);
+  color: var(--ms-ink);
+  border-color: var(--ms-accent);
+}
+.msa button.msa-primary {
+  color: var(--ui-on-accent, #fff);
+  background: var(--ms-accent);
+  font-weight: 600;
+}
+.msa button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.msa :is(input:not([type='checkbox']), select) {
+  flex: 1;
+}
+.msa input:not([type='checkbox']) {
+  font-family: var(--mono);
+  width: 100%;
+}
+.msa
+  :is(
+    .msa-row,
+    .msa-header,
+    .msa-tabs,
+    .msa-switches,
+    .msa-toolbar,
+    .msa-camera,
+    .msa-caption,
+    .msa-profile > div
+  ) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.msa .msa-header,
+.msa .msa-caption,
+.msa .msa-profile > div {
+  justify-content: space-between;
+}
+.msa .msa-header strong {
+  overflow-wrap: anywhere;
+}
+.msa .msa-header select {
+  flex: 1 1 50%;
+  max-width: 54%;
+}
+.msa .msa-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  border-block-end: 1px solid var(--ms-line);
+  padding: 12px 0;
+}
+.msa .msa-tabs {
+  margin-top: 8px;
+  gap: 3px;
+}
+.msa .msa-group .msa-tabs {
+  margin: 0;
+}
+.msa .msa-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.msa .msa-equation {
+  background: var(--ms-subtle);
+  border-inline-start: 2px solid var(--ms-accent);
+  font: 600 14px/1.65 var(--mono);
+  padding: 7px 10px;
+}
+.msa .msa-field-bottom > .msa-row {
+  padding: 8px 14px;
+  background: var(--ms-surface);
+  border-top: 1px solid var(--ms-line);
+}
+.msa-field-bottom .msa-row strong {
+  min-width: 88px;
+  text-align: right;
+  font-family: var(--mono);
+}
+.msa .msa-field-bottom .msa-plots {
+  grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
+}
+.msa .msa-map-mode {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  display: flex;
+  gap: 3px;
+}
+.msa .msa-map {
+  position: absolute;
+  cursor: crosshair;
+}
+.msa .msa-color-scale {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  top: 14px;
+  right: 12px;
+  gap: 7px;
+  font: 11px/20px var(--mono);
+}
+.msa .msa-color-scale i {
+  width: clamp(44px, 12cqw, 140px);
+  height: 6px;
+}
+.msa .msa-map-h,
+.msa .msa-map-v {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0.7;
+}
+.msa .msa-map-h {
+  left: 0;
+  right: 0;
+  border-bottom: 1px dashed white;
+}
+.msa .msa-map-v {
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed white;
+}
+.msa .msa-map small {
+  position: absolute;
+  pointer-events: none;
+  font-family: var(--mono);
+  white-space: nowrap;
+}
+.msa .msa-map-start {
+  top: 100%;
+  left: 0;
+}
+.msa .msa-map-end {
+  bottom: 100%;
+  right: 0;
+}
+@container (max-width: 410px) or (max-height: 260px) {
+  .msa .msa-color-scale,
+  .msa .msa-map small {
+    display: none;
+  }
+}
+.msa .msa-map canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: scaleY(-1);
+}
+.msa .msa-map i {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: white;
+  border: 2px solid #1c2942;
+  transform: translate(-50%, 50%);
+}
+.msa .msa-scene:has(.msa-map) {
+  container-type: size;
+}
+@container (max-width: 366px) {
+  .msa .msa-camera {
+    top: 44px;
+  }
+}
+.msa .msa-tabs button {
+  flex: 1;
+  padding: 3px;
+}
+.msa details > summary {
+  color: var(--ms-muted);
+  cursor: pointer;
+}
+.msa details[open] > * + * {
+  margin-top: 6px;
+}
+.msa .msa-switches {
+  flex-wrap: wrap;
+  gap: 5px 12px;
+}
+.msa .msa-switches label,
+.msa label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.msa .msa-axis {
+  display: grid;
+  grid-template-columns: 16px minmax(60px, 1fr) 108px;
+  align-items: center;
+  gap: 8px;
+}
+.msa .msa-axis :is(span, input[type='number']) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.msa .msa-axis input[type='number'] {
+  appearance: textfield;
+  padding-inline: 4px;
+}
+.msa .msa-axis input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.msa .msa-coeff {
+  min-width: 0;
+}
+.msa .msa-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: var(--ms-subtle);
+  padding: 7px;
+  gap: 4px;
+}
+.msa .msa-stats span {
+  color: var(--ms-muted);
+}
+.msa .msa-stats b {
+  display: block;
+  color: var(--ms-ink);
+  font: 600 13px/1.6 var(--mono);
+  overflow-wrap: anywhere;
+}
+.msa small,
+.msa .msa-caption {
+  font-size: 11px;
+  color: var(--ms-muted);
+  overflow-wrap: anywhere;
+}
+.msa pre {
+  max-height: 260px;
+  overflow: auto;
+  background: var(--ms-subtle);
+  padding: 10px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.msa output {
+  padding: 10px;
+  background: var(--ms-active);
+  font: 600 18px/1.6 var(--mono);
+  color: var(--ms-accent);
+}
+.msa output small {
+  display: block;
+}
+.msa [role='alert'] {
+  color: var(--ms-danger);
+  overflow-wrap: anywhere;
+}
+.msa ol {
+  margin: 0;
+  padding-left: 20px;
+}
+.msa li + li {
+  margin-top: 8px;
+}
+.msa-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(150px, 1fr) auto;
+  background: var(--ms-canvas);
+  overflow: auto;
+  container-type: inline-size;
+}
+.msa .msa-toolbar {
+  border-bottom: 1px solid var(--ms-line);
+  padding: 8px 102px 8px 14px;
+  background: var(--ms-surface);
+  gap: 12px;
+}
+.msa-toolbar span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 12px var(--mono);
+  color: var(--ms-muted);
+}
+.msa .msa-scene {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.msa .msa-canvas {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.msa-canvas canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  position: absolute;
+}
+.msa .msa-camera {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+}
+.msa .msa-caption {
+  position: absolute;
+  bottom: 8px;
+  left: 12px;
+  right: 12px;
+  pointer-events: none;
+}
+.msa .msa-scene [role='status'] {
+  max-width: 90%;
+  overflow-wrap: anywhere;
+}
+.msa .msa-caption span {
+  padding: 1px 4px;
+  background: var(--ms-canvas);
+}
+.msa .msa-plots {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  align-items: center;
+  gap: 15px;
+  background: var(--ms-surface);
+  border-top: 1px solid var(--ms-line);
+  padding: 10px 14px;
+}
+.msa-plots .msa-tabs {
+  flex-direction: column;
+  margin: 0;
+}
+.msa-plots .msa-tabs button {
+  width: 54px;
+  min-height: 25px;
+}
+.msa .msa-profile {
+  min-width: 0;
+}
+.msa-profile svg {
+  display: block;
+  width: 100%;
+  height: 76px;
+  cursor: crosshair;
+  background: var(--ms-subtle);
+  margin-top: 5px;
+}
+@container (max-width:550px) {
+  .msa .msa-plots {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .msa-plots .msa-tabs {
+    grid-column: 1/-1;
+    flex-direction: row;
+  }
+  .msa .msa-profile > div {
+    display: block;
+  }
+  .msa-profile small {
+    display: block;
+  }
+  .msa .msa-toolbar span,
+  .msa .msa-caption span + span {
+    display: none;
+  }
+  .msa .msa-toolbar {
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+}

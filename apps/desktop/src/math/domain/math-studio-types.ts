@@ -165,6 +165,8 @@ export interface MathExperimentDoc {
   vectorField3d: VectorField3dConfig;
   formulaExpressions?: FormulaExpressionItem[];
   formulaParams?: FormulaParameterItem[];
+  surfaceSections?: import('../solvers/surface-analysis').SavedSection[];
+  fieldProblem?: import('../solvers/field-equations').FieldProblem;
   sceneObjects?: MathSceneObject[];
   coordinateView?: MathCoordinateView;
   storyDeck?: MathStoryDeck;

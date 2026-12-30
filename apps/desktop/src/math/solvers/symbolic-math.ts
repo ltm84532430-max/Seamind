@@ -15,12 +15,7 @@ type SymNode =
   | { kind: 'pow'; base: SymNode; exp: SymNode }
   | { kind: 'fn'; name: string; arg: SymNode };
 
-type Tok =
-  | { t: 'num'; v: number }
-  | { t: 'id'; v: string }
-  | { t: 'op'; v: string }
-  | { t: 'lp' }
-  | { t: 'rp' };
+import { parseVmExpression, type VmAstNode } from '../engines/math-bytecode-vm';
 
 const KNOWN_FUNCS = new Set([
   'sin',
@@ -39,163 +34,52 @@ const KNOWN_FUNCS = new Set([
   'abs',
 ]);
 
-function tokenizeSym(raw: string): Tok[] {
-  const s = raw
-    .replace(/\*\*/g, '^')
-    .replace(/π/g, 'pi')
-    .replace(/×/g, '*')
-    .replace(/÷/g, '/')
-    .replace(/−/g, '-');
-  const rawToks: Tok[] = [];
-  let i = 0;
-  while (i < s.length) {
-    const ch = s[i]!;
-    if (/\s/.test(ch)) {
-      i += 1;
-      continue;
-    }
-    if (/[0-9.]/.test(ch)) {
-      let end = i;
-      while (end < s.length && /[0-9.]/.test(s[end]!)) end += 1;
-      const num = Number(s.slice(i, end));
-      if (!Number.isFinite(num)) throw new Error('Invalid number');
-      rawToks.push({ t: 'num', v: num });
-      i = end;
-      continue;
-    }
-    if (/[A-Za-z_]/.test(ch)) {
-      let end = i;
-      while (end < s.length && /[A-Za-z0-9_]/.test(s[end]!)) end += 1;
-      rawToks.push({ t: 'id', v: s.slice(i, end) });
-      i = end;
-      continue;
-    }
-    if ('+-*/^'.includes(ch)) {
-      rawToks.push({ t: 'op', v: ch });
-      i += 1;
-      continue;
-    }
-    if (ch === '(') {
-      rawToks.push({ t: 'lp' });
-      i += 1;
-      continue;
-    }
-    if (ch === ')') {
-      rawToks.push({ t: 'rp' });
-      i += 1;
-      continue;
-    }
-    throw new Error(`Unsupported token: ${ch}`);
-  }
-
-  // Insert implicit multiplication
-  const out: Tok[] = [];
-  for (const cur of rawToks) {
-    const prev = out[out.length - 1];
-    if (prev) {
-      const prevVal =
-        prev.t === 'num' ||
-        prev.t === 'rp' ||
-        (prev.t === 'id' && !KNOWN_FUNCS.has(prev.v.toLowerCase()));
-      const curStart = cur.t === 'id' || cur.t === 'lp' || cur.t === 'num';
-      if (prevVal && curStart) out.push({ t: 'op', v: '*' });
-    }
-    out.push(cur);
-  }
-  return out;
-}
-
 function parseSymExpr(expr: string): SymNode {
-  const toks = tokenizeSym(expr);
-  let pos = 0;
-  const peek = () => toks[pos];
-  const next = () => toks[pos++];
+  const variables = expr.match(/[a-z_][a-z_0-9]*/gi) ?? [];
+  return convert(parseVmExpression(expr, variables));
 
-  const parseAdd = (): SymNode => {
-    let node = parseMul();
-    while (
-      peek()?.t === 'op' &&
-      ((peek() as { v: string }).v === '+' ||
-        (peek() as { v: string }).v === '-')
-    ) {
-      const op = (next() as { v: string }).v;
-      node =
-        op === '+'
-          ? { kind: 'add', left: node, right: parseMul() }
-          : { kind: 'sub', left: node, right: parseMul() };
-    }
-    return node;
-  };
-
-  const parseMul = (): SymNode => {
-    let node = parseUnary();
-    while (
-      peek()?.t === 'op' &&
-      ((peek() as { v: string }).v === '*' ||
-        (peek() as { v: string }).v === '/')
-    ) {
-      const op = (next() as { v: string }).v;
-      node =
-        op === '*'
-          ? { kind: 'mul', left: node, right: parseUnary() }
-          : { kind: 'div', left: node, right: parseUnary() };
-    }
-    return node;
-  };
-
-  const parseUnary = (): SymNode => {
-    if (peek()?.t === 'op' && (peek() as { v: string }).v === '-') {
-      next();
-      return { kind: 'neg', arg: parseUnary() };
-    }
-    if (peek()?.t === 'op' && (peek() as { v: string }).v === '+') {
-      next();
-      return parseUnary();
-    }
-    return parsePow();
-  };
-
-  const parsePow = (): SymNode => {
-    const base = parsePrimary();
-    if (peek()?.t === 'op' && (peek() as { v: string }).v === '^') {
-      next();
-      return { kind: 'pow', base, exp: parseUnary() };
-    }
-    return base;
-  };
-
-  const parsePrimary = (): SymNode => {
-    const tok = peek();
-    if (!tok) throw new Error('Unexpected end of expression');
-    if (tok.t === 'num') {
-      next();
-      return { kind: 'num', value: tok.v };
-    }
-    if (tok.t === 'lp') {
-      next();
-      const inner = parseAdd();
-      if (peek()?.t !== 'rp') throw new Error('Missing )');
-      next();
-      return inner;
-    }
-    if (tok.t === 'id') {
-      next();
-      const lower = tok.v.toLowerCase();
-      if (peek()?.t === 'lp' && KNOWN_FUNCS.has(lower)) {
-        next();
-        const arg = parseAdd();
-        if (peek()?.t !== 'rp') throw new Error('Missing )');
-        next();
-        return { kind: 'fn', name: lower === 'log' ? 'ln' : lower, arg };
+  function convert(node: VmAstNode): SymNode {
+    switch (node.kind) {
+      case 'num':
+      case 'var':
+        return node;
+      case 'neg':
+        return { kind: 'neg', arg: convert(node.arg) };
+      case 'postfix':
+        if (node.op === '!') throw new Error('阶乘不支持符号求导');
+        return {
+          kind: 'mul',
+          left: convert(node.arg),
+          right: { kind: 'num', value: node.op === '%' ? 0.01 : Math.PI / 180 },
+        };
+      case 'bin': {
+        const left = convert(node.left),
+          right = convert(node.right);
+        if (node.op === '^') return { kind: 'pow', base: left, exp: right };
+        const kinds = {
+          '+': 'add',
+          '-': 'sub',
+          '*': 'mul',
+          '/': 'div',
+        } as const;
+        return { kind: kinds[node.op], left, right };
       }
-      return { kind: 'var', name: tok.v };
+      case 'call':
+        if (node.fn === 'pow')
+          return {
+            kind: 'pow',
+            base: convert(node.args[0]),
+            exp: convert(node.args[1]),
+          };
+        if (!KNOWN_FUNCS.has(node.fn))
+          throw new Error('不支持符号求导的函数 ' + node.fn);
+        return {
+          kind: 'fn',
+          name: node.fn === 'log' ? 'ln' : node.fn,
+          arg: convert(node.args[0]),
+        };
     }
-    throw new Error('Syntax error');
-  };
-
-  const ast = parseAdd();
-  if (pos < toks.length) throw new Error('Trailing tokens');
-  return ast;
+  }
 }
 
 const ZERO: SymNode = { kind: 'num', value: 0 };
@@ -363,6 +247,33 @@ function diffNode(node: SymNode, v: string): SymNode {
         case 'cosh':
           outer = { kind: 'fn', name: 'sinh', arg: u };
           break;
+        case 'tanh':
+          outer = {
+            kind: 'div',
+            left: ONE,
+            right: {
+              kind: 'pow',
+              base: { kind: 'fn', name: 'cosh', arg: u },
+              exp: { kind: 'num', value: 2 },
+            },
+          };
+          break;
+        case 'asin':
+        case 'acos':
+          outer = {
+            kind: 'div',
+            left: node.name === 'asin' ? ONE : { kind: 'num', value: -1 },
+            right: {
+              kind: 'fn',
+              name: 'sqrt',
+              arg: {
+                kind: 'sub',
+                left: ONE,
+                right: { kind: 'pow', base: u, exp: { kind: 'num', value: 2 } },
+              },
+            },
+          };
+          break;
         case 'atan':
           outer = {
             kind: 'div',
@@ -383,7 +294,7 @@ function diffNode(node: SymNode, v: string): SymNode {
 }
 
 function isNum(n: SymNode, val: number): boolean {
-  return n.kind === 'num' && Math.abs(n.value - val) < 1e-12;
+  return n.kind === 'num' && n.value === val;
 }
 
 function simplify(node: SymNode): SymNode {
@@ -609,7 +520,7 @@ function evalSymNode(node: SymNode, vars: Record<string, number>): number {
         case 'cos':
           return Math.cos(a);
         case 'tan':
-          return Math.tan(a);
+          return Math.abs(Math.cos(a)) <= Number.EPSILON ? NaN : Math.tan(a);
         case 'exp':
           return Math.exp(a);
         case 'ln':
@@ -662,26 +573,28 @@ export function symbolicDifferentiateNth(
 ): { ok: boolean; chain: SymbolicDerivativeChainItem[] } {
   try {
     const capped = Math.max(0, Math.min(10, Math.round(maxOrder)));
-    let cur = simplify(parseSymExpr(expression));
+    const original = parseSymExpr(expression);
+    let cur = simplify(original);
     const chain: SymbolicDerivativeChainItem[] = [
       {
         order: 0,
         latex: nodeToLatex(cur),
         dsl: nodeToDsl(cur),
-        evaluate: ((n) => (vars: Record<string, number>) => {
-          const v = evalSymNode(n, vars);
+        evaluate: (vars) => {
+          const v = evalSymNode(original, vars);
           return Number.isFinite(v) ? v : NaN;
-        })(cur),
+        },
       },
     ];
     for (let k = 1; k <= capped; k += 1) {
-      cur = simplify(diffNode(cur, variable));
+      cur = simplify(diffNode(cur, variable.toLowerCase()));
       const snap = cur;
       chain.push({
         order: k,
         latex: nodeToLatex(snap),
         dsl: nodeToDsl(snap),
         evaluate: (vars: Record<string, number>) => {
+          if (!Number.isFinite(evalSymNode(original, vars))) return NaN;
           const v = evalSymNode(snap, vars);
           return Number.isFinite(v) ? v : NaN;
         },
@@ -700,9 +613,9 @@ export function symbolicDifferentiate(
 ): SymbolicDerivativeResult {
   try {
     const ast = parseSymExpr(expression);
-    let derived = simplify(diffNode(ast, variable));
+    let derived = simplify(diffNode(ast, variable.toLowerCase()));
     if (order === 2) {
-      derived = simplify(diffNode(derived, variable));
+      derived = simplify(diffNode(derived, variable.toLowerCase()));
     }
     return {
       ok: true,

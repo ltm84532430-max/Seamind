@@ -88,6 +88,8 @@ function makeExperiment(
     formulaExpressions:
       partial.formulaExpressions ?? createDefaultFormulaExpressions(),
     formulaParams: partial.formulaParams ?? createDefaultFormulaParams(),
+    surfaceSections: partial.surfaceSections,
+    fieldProblem: partial.fieldProblem,
     sceneObjects:
       partial.sceneObjects && partial.sceneObjects.length > 0
         ? partial.sceneObjects

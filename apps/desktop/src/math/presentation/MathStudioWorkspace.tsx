@@ -2,6 +2,8 @@ import { useAgentPage } from '../../agent/active-page';
 import { useWorkspacePhase } from '../../performance/lifecycle/use-workspace-runtime';
 import { frames } from '../../performance/scheduler/frame-scheduler';
 import {
+  lazy,
+  Suspense,
   type CSSProperties,
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -177,6 +179,8 @@ function saveEditorWidth(width: number): void {
     // Ignore storage quota or restricted environment errors.
   }
 }
+
+const SurfaceLab = lazy(() => import('./SurfaceLab'));
 
 export default function MathStudioWorkspace({
   active,
@@ -434,13 +438,6 @@ export default function MathStudioWorkspace({
     activeDoc.middleTab ??
     (activeDoc.engineMode === 'python' ? 'python' : 'lab');
 
-  useAgentPage('math', {
-    label: 'Math 工坊',
-    title: activeDoc.title,
-    id: activeDoc.id,
-    detail: activeTab,
-  });
-
   const mutateActiveDoc = useCallback(
     (updater: (prev: MathExperimentDoc) => MathExperimentDoc) => {
       updateMathExperiment(activeDoc.id, updater);
@@ -448,7 +445,31 @@ export default function MathStudioWorkspace({
     [activeDoc.id],
   );
 
+  const [analysisSource, setAnalysisSource] = useState<{
+    id: string;
+    tab: 'lab' | 'formula';
+  } | null>(null);
+  const [analysisPanel, setAnalysisPanel] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const analyzing =
+    analysisSource?.id === activeDoc.id &&
+    analysisSource.tab === activeTab &&
+    (activeTab === 'formula' || activeDoc.domain === 'gradient-3d');
+  useAgentPage(
+    'math',
+    analyzing
+      ? null
+      : {
+          label: 'Math 工坊',
+          title: activeDoc.title,
+          id: activeDoc.id,
+          detail: activeTab,
+        },
+  );
+
   const switchMiddleTab = (tab: MathStudioMiddleTab) => {
+    setAnalysisSource(null);
     mutateActiveDoc((d) => ({
       ...d,
       middleTab: tab,
@@ -784,12 +805,49 @@ export default function MathStudioWorkspace({
         : null,
     [activeTab, activeDoc.domain, activeDoc.linearAlgebra],
   );
+  // Playback moves a cursor over stable samples and trajectories.
+  const {
+    expression,
+    xMin,
+    xMax,
+    yMin,
+    yMax,
+    resolution,
+    startX,
+    startY,
+    steps,
+    learningRate,
+  } = activeDoc.gradient3d;
   const gradientResult = useMemo(
     () =>
       activeTab === 'lab' && activeDoc.domain === 'gradient-3d'
-        ? solveGradient3d(activeDoc.gradient3d)
+        ? solveGradient3d({
+            expression,
+            xMin,
+            xMax,
+            yMin,
+            yMax,
+            resolution,
+            startX,
+            startY,
+            steps,
+            learningRate,
+          })
         : null,
-    [activeTab, activeDoc.domain, activeDoc.gradient3d],
+    [
+      activeTab,
+      activeDoc.domain,
+      expression,
+      xMin,
+      xMax,
+      yMin,
+      yMax,
+      resolution,
+      startX,
+      startY,
+      steps,
+      learningRate,
+    ],
   );
   const isCltMode = activeDoc.probability.mode === 'clt';
   const probabilityResult = useMemo(
@@ -1583,8 +1641,14 @@ export default function MathStudioWorkspace({
             )}
 
           {/* Parallel Page #2: Object & Formula Studio Workbench */}
-          {activeTab === 'formula' && evaluatedObjectScene && (
+          {analyzing && (
+            <div ref={setAnalysisPanel} className="math-editor-scroll" />
+          )}
+          {!analyzing && activeTab === 'formula' && evaluatedObjectScene && (
             <FormulaStudioPane
+              onAnalyzeSurface={() =>
+                setAnalysisSource({ id: activeDoc.id, tab: 'formula' })
+              }
               objects={sceneObjects}
               view={coordinateView}
               params={formulaParams}
@@ -1694,7 +1758,7 @@ export default function MathStudioWorkspace({
           )}
 
           {/* Parallel Page #1: Clean Interactive Explorable Lab */}
-          {activeTab === 'lab' && (
+          {!analyzing && activeTab === 'lab' && (
             <div className="math-editor-scroll">
               <div className="math-formula-card">
                 <div
@@ -1727,13 +1791,25 @@ export default function MathStudioWorkspace({
               )}
 
               {activeDoc.domain === 'gradient-3d' && gradientResult && (
-                <Gradient3dInspector
-                  config={activeDoc.gradient3d}
-                  result={gradientResult}
-                  onUpdate={updateGrad3d}
-                  onToggleOptimizer={toggleOptimizer}
-                  onStartPlayback={() => setGradPlaying(true)}
-                />
+                <>
+                  <button
+                    type="button"
+                    className="math-obj-tool-btn is-accent"
+                    onClick={() => {
+                      setGradPlaying(false);
+                      setAnalysisSource({ id: activeDoc.id, tab: 'lab' });
+                    }}
+                  >
+                    曲面分析 · 跟随优化轨迹
+                  </button>
+                  <Gradient3dInspector
+                    config={activeDoc.gradient3d}
+                    result={gradientResult}
+                    onUpdate={updateGrad3d}
+                    onToggleOptimizer={toggleOptimizer}
+                    onStartPlayback={() => setGradPlaying(true)}
+                  />
+                </>
               )}
 
               {activeDoc.domain === 'probability' && (
@@ -1828,7 +1904,30 @@ export default function MathStudioWorkspace({
           {stageFullscreen ? '还原分栏' : '全屏画布'}
         </button>
 
-        {activeTab === 'python' ? (
+        {analyzing ? (
+          <Suspense fallback={<div>正在加载曲面分析…</div>}>
+            <SurfaceLab
+              key={activeDoc.id}
+              active={active}
+              onSaveField={(fieldProblem) =>
+                mutateActiveDoc((d) => ({ ...d, fieldProblem }))
+              }
+              panel={analysisPanel}
+              doc={activeDoc}
+              objects={sceneObjects}
+              parameters={formulaParams}
+              gradient={activeTab === 'lab' ? gradientResult : null}
+              onClose={() => {
+                setStageFullscreen(false);
+                setAnalysisSource(null);
+              }}
+              onSave={(surfaceSections) =>
+                mutateActiveDoc((d) => ({ ...d, surfaceSections }))
+              }
+              pythonPath={selectedPythonPath}
+            />
+          </Suspense>
+        ) : activeTab === 'python' ? (
           <PythonOutputStage
             running={pyRunning}
             output={pyOutputsById[activeDoc.id] ?? null}

@@ -462,10 +462,10 @@ export interface CompiledBytecodeProgram {
   varNames: readonly string[];
 }
 
-export function compileToBytecode(
+export function parseVmExpression(
   expression: string,
   allowedVars: readonly string[] = ['x', 'y', 'z', 't'],
-): CompiledBytecodeProgram {
+): VmAstNode {
   const trimmed = expression.trim();
   if (!trimmed) throw new Error('数学表达式不能为空');
   const tokens = tokenize(trimmed);
@@ -570,9 +570,17 @@ export function compileToBytecode(
           throw new Error(`函数 ${name} 缺少右括号 ")"`);
         }
         consume();
+        const arity =
+          name in UNARY_OPCODE_MAP
+            ? 1
+            : ['min', 'max', 'mean', 'stdev', 'stdevp'].includes(name)
+              ? null
+              : 2;
+        if (!args.length || (arity !== null && args.length !== arity))
+          throw new Error(name + ' 参数数量不正确');
         return { kind: 'call', fn: name, args };
       }
-      if (name in CONSTANTS) {
+      if (Object.prototype.hasOwnProperty.call(CONSTANTS, name)) {
         return { kind: 'num', value: CONSTANTS[name]! };
       }
       const varIdx = varIndexMap.get(name);
@@ -588,6 +596,21 @@ export function compileToBytecode(
   if (pos < tokens.length) {
     throw new Error('表达式尾部存在多余符号');
   }
+  return rawAst;
+}
+
+export function compileToBytecode(
+  expression: string,
+  allowedVars: readonly string[] = ['x', 'y', 'z', 't'],
+): CompiledBytecodeProgram {
+  return compileVmAst(parseVmExpression(expression, allowedVars), allowedVars);
+}
+
+export function compileVmAst(
+  rawAst: VmAstNode,
+  allowedVars: readonly string[],
+): CompiledBytecodeProgram {
+  const varList = allowedVars.map((v) => v.toLowerCase());
   const optimizedAst = foldConstants(rawAst);
 
   const ops: number[] = [];

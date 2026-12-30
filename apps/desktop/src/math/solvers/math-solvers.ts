@@ -1,3 +1,4 @@
+import { compileField, type Field } from './multivariable';
 import type {
   CalculusConfig,
   Gradient3dConfig,
@@ -712,6 +713,8 @@ export interface GradientStepPoint {
 }
 
 export interface Gradient3dResult {
+  warning?: string;
+  gaps?: Set<number>;
   ok: boolean;
   error?: string;
   xValues: number[];
@@ -723,10 +726,17 @@ export interface Gradient3dResult {
   latex: string;
 }
 
-export function solveGradient3d(config: Gradient3dConfig): Gradient3dResult {
-  let fn: CompiledMathFn;
+export function solveGradient3d(
+  config:
+    | Omit<
+        Gradient3dConfig,
+        'currentStep' | 'optimizers' | 'showTangentPlane' | 'showContours'
+      >
+    | Gradient3dConfig,
+): Gradient3dResult {
+  let field: Field;
   try {
-    fn = compileMathExpression(config.expression, ['x', 'y']);
+    field = compileField(config.expression);
   } catch (err) {
     return {
       ok: false,
@@ -760,8 +770,8 @@ export function solveGradient3d(config: Gradient3dConfig): Gradient3dResult {
   for (let r = 0; r < res; r += 1) {
     const row: Array<number | null> = [];
     for (let c = 0; c < res; c += 1) {
-      const z = fn({ x: xValues[c]!, y: yValues[r]! });
-      if (Number.isFinite(z) && Math.abs(z) < 1e4) {
+      const z = field.value(xValues[c]!, yValues[r]!);
+      if (Number.isFinite(z)) {
         row.push(z);
         if (z < zMin) zMin = z;
         if (z > zMax) zMax = z;
@@ -776,23 +786,30 @@ export function solveGradient3d(config: Gradient3dConfig): Gradient3dResult {
     zMax = 1;
   }
 
-  const eps = 1e-4;
-  const gradAt = (
-    x: number,
-    y: number,
-  ): { z: number; gx: number; gy: number } => {
-    const z = fn({ x, y });
-    const gx = (fn({ x: x + eps, y }) - fn({ x: x - eps, y })) / (2 * eps);
-    const gy = (fn({ x, y: y + eps }) - fn({ x, y: y - eps })) / (2 * eps);
-    return {
-      z: Number.isFinite(z) ? z : 0,
-      gx: Number.isFinite(gx) ? Math.max(-50, Math.min(50, gx)) : 0,
-      gy: Number.isFinite(gy) ? Math.max(-50, Math.min(50, gy)) : 0,
-    };
+  const gaps = new Set<number>();
+  if (field.guarded) {
+    for (let r = 0; r < res - 1; r++)
+      for (let c = 0; c < res - 1; c++) {
+        const p = [c, c + 1, c + 1, c].map(
+          (col, i) =>
+            [xValues[col], yValues[r + (i >= 2 ? 1 : 0)], 0] as [
+              number,
+              number,
+              number,
+            ],
+        );
+        if (p.some((a, i) => !field.connected(a, p[(i + 1) % 4])))
+          gaps.add(r * res + c);
+      }
+  }
+  const warnings = new Set<string>();
+  const limit = (value: number, min: number, max: number) => {
+    if (value < min || value > max)
+      warnings.add('轨迹受采样范围限制，边界停留不代表已收敛');
+    return Math.max(min, Math.min(max, value));
   };
-
-  const clampX = (x: number) => Math.max(xMin, Math.min(xMax, x));
-  const clampY = (y: number) => Math.max(yMin, Math.min(yMax, y));
+  const clampX = (x: number) => limit(x, xMin, xMax);
+  const clampY = (y: number) => limit(y, yMin, yMax);
   const totalSteps = Math.max(5, Math.min(180, Math.round(config.steps)));
   const lr = Math.max(0.001, Math.min(1.5, config.learningRate));
 
@@ -811,7 +828,21 @@ export function solveGradient3d(config: Gradient3dConfig): Gradient3dResult {
     const path: GradientStepPoint[] = [];
 
     for (let step = 0; step <= totalSteps; step += 1) {
-      const { z, gx, gy } = gradAt(x, y);
+      const { value: z, dx: gx, dy: gy, status } = field.at(x, y);
+      if (z === null || gx === null || gy === null) {
+        warnings.add(kind + ' 第 ' + step + ' 步停止 · ' + status);
+        break;
+      }
+      const previous = path.at(-1);
+      if (
+        previous &&
+        !field.connected([previous.x, previous.y, 0], [x, y, 0])
+      ) {
+        warnings.add(kind + ' 第 ' + step + ' 步跨越断点，已停止');
+        break;
+      }
+      if (status === '数值估计') warnings.add('部分梯度为数值估计');
+
       path.push({
         step,
         x,
@@ -849,6 +880,7 @@ export function solveGradient3d(config: Gradient3dConfig): Gradient3dResult {
 
   return {
     ok: true,
+    gaps,
     xValues,
     yValues,
     zGrid,
@@ -859,6 +891,7 @@ export function solveGradient3d(config: Gradient3dConfig): Gradient3dResult {
       momentum: runOptimizer('momentum'),
       adam: runOptimizer('adam'),
     },
+    warning: [...warnings].join(' · '),
     latex: `f(x,y) = ${exprToLatex(config.expression)}, \\quad \\theta_{t+1} = \\theta_t - \\eta \\nabla f(\\theta_t)`,
   };
 }
