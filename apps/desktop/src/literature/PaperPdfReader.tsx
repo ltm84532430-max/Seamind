@@ -6,6 +6,8 @@ import {
 } from '../performance/memory/cache-budget';
 import { useWorkspacePhase } from '../performance/lifecycle/use-workspace-runtime';
 import React, {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -21,6 +23,8 @@ import { useNotebookLmStore } from '../notebooklm/notebooklm-store';
 import ReaderHeader from '../ebook/ReaderHeader';
 import { PdfBookTools } from '../ebook/PdfBookTools';
 import { usePdfBookFullscreen } from '../ebook/use-pdf-book-fullscreen';
+
+const FolioPdfBook3D = lazy(() => import('../ebook/folio-3d/FolioPdfBook3D'));
 import { libraryApi } from '../library/library-api';
 import type { PdfBookDocument } from '../library/library';
 import {
@@ -432,12 +436,13 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     return pagesForMode(pageNumber, pageCount, effectiveMode);
   }, [effectiveMode, pageCount, pageNumber, scrollWindow]);
 
+  const isSpreadLike =
+    effectiveMode === 'spread' || effectiveMode === 'folio3d';
   const displayPageLabel =
-    effectiveMode === 'spread' && pageNumber + 1 <= pageCount
+    isSpreadLike && pageNumber + 1 <= pageCount
       ? `${pageNumber}–${Math.min(pageNumber + 1, pageCount)}`
       : String(pageNumber);
-  const lastNavigationPage =
-    effectiveMode === 'spread' ? spreadStart(pageCount) : pageCount;
+  const lastNavigationPage = isSpreadLike ? spreadStart(pageCount) : pageCount;
   const fitTargetPage = effectiveMode === 'scroll' ? 1 : pageNumber;
 
   const persistProgress = useCallback(
@@ -614,7 +619,9 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
         const layout = resolvedMode(preferences.mode, width, height);
         initialScrollPendingRef.current = layout === 'scroll';
         const restoredPage =
-          layout === 'spread' ? spreadStart(safePage) : safePage;
+          layout === 'spread' || layout === 'folio3d'
+            ? spreadStart(safePage)
+            : safePage;
         if (
           book &&
           !initialBookPage &&
@@ -928,7 +935,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   useEffect(() => setPageInput(String(pageNumber)), [pageNumber]);
 
   useEffect(() => {
-    if (effectiveMode !== 'spread') return;
+    if (effectiveMode !== 'spread' && effectiveMode !== 'folio3d') return;
     setPageNumber((current) => spreadStart(current));
   }, [effectiveMode]);
 
@@ -951,7 +958,9 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
         Math.max(1, pageCount),
       );
       const targetPage =
-        effectiveMode === 'spread' ? spreadStart(safePage) : safePage;
+        effectiveMode === 'spread' || effectiveMode === 'folio3d'
+          ? spreadStart(safePage)
+          : safePage;
       setPageNumber(targetPage);
       setSelectionDraft(null);
       persistProgress(targetPage, scale, 0.5);
@@ -976,7 +985,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   );
 
   const previousPage = useCallback(() => {
-    if (effectiveMode === 'spread') {
+    if (effectiveMode === 'spread' || effectiveMode === 'folio3d') {
       goToPage(pageNumber <= 2 ? 1 : pageNumber - 2);
     } else {
       goToPage(pageNumber - 1);
@@ -984,7 +993,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   }, [effectiveMode, goToPage, pageNumber]);
 
   const nextPage = useCallback(() => {
-    if (effectiveMode === 'spread') {
+    if (effectiveMode === 'spread' || effectiveMode === 'folio3d') {
       goToPage(pageNumber + 2);
     } else {
       goToPage(pageNumber + 1);
@@ -1011,6 +1020,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     if (!stage || !pdf || loading) return;
 
     const onStageWheel = (event: WheelEvent) => {
+      if (effectiveMode === 'folio3d') return;
       const rawDy =
         event.deltaMode === 1
           ? event.deltaY * 24
@@ -1909,10 +1919,16 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     ) {
       event.preventDefault();
       stageRef.current?.scrollBy({ top: event.key === 'ArrowDown' ? 96 : -96 });
-    } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
+    } else if (
+      effectiveMode !== 'folio3d' &&
+      (event.key === 'ArrowRight' || event.key === 'PageDown')
+    ) {
       event.preventDefault();
       nextPage();
-    } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+    } else if (
+      effectiveMode !== 'folio3d' &&
+      (event.key === 'ArrowLeft' || event.key === 'PageUp')
+    ) {
       event.preventDefault();
       previousPage();
     } else if (
@@ -2144,6 +2160,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                   <option value="single">单页</option>
                   <option value="spread">双页</option>
                   <option value="scroll">连续阅读</option>
+                  <option value="folio3d">3D 精装</option>
                 </select>
               </label>
               {mode === 'spread' && effectiveMode !== 'spread' && (
@@ -2336,7 +2353,27 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                   {error}
                 </div>
               )}
-              {!loading && !error && pdf && (
+              {!loading && !error && pdf && effectiveMode === 'folio3d' && (
+                <Suspense
+                  fallback={
+                    <div className="folio-3d-loading" role="status">
+                      正在铺开 3D 精装书桌…
+                    </div>
+                  }
+                >
+                  <FolioPdfBook3D
+                    pdf={pdf}
+                    pageNumber={pageNumber}
+                    pageCount={pageCount}
+                    bookTitle={readerTitle}
+                    bookKey={book?.relativePath ?? readerId}
+                    suspended={suspended}
+                    onPageChange={(nextPage) => goToPage(nextPage)}
+                    onExitFolioMode={() => setMode('spread')}
+                  />
+                </Suspense>
+              )}
+              {!loading && !error && pdf && effectiveMode !== 'folio3d' && (
                 <div
                   className={`paper-reader-page-scroller is-${effectiveMode}`}
                   onMouseUp={captureSelection}

@@ -1,0 +1,214 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   Folio 3D Hardcover PDF Desk Stage — Tactile Reading Desk Controls
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.folio-3d-stage {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  overflow: hidden;
+  user-select: none;
+  background: #7d6c58;
+}
+
+.folio-3d-stage[data-lighting='daylight'] {
+  background: #c8cdd3;
+}
+
+.folio-3d-stage[data-lighting='night'] {
+  background: #17191e;
+}
+
+.folio-3d-canvas-host {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+}
+
+.folio-3d-canvas-host:active {
+  cursor: grabbing;
+}
+
+.folio-3d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+/* Subtle top-center gesture hint (auto-dismisses after first page turn) */
+.folio-3d-gesture-hint {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 12px;
+  border-radius: 999px;
+  background: rgba(24, 21, 18, 0.56);
+  border: 1px solid rgba(255, 246, 232, 0.14);
+  backdrop-filter: blur(8px);
+  color: rgba(248, 242, 232, 0.88);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+  pointer-events: auto;
+  z-index: 3;
+}
+
+.folio-3d-gesture-hint button {
+  all: unset;
+  cursor: pointer;
+  width: 16px;
+  height: 16px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  color: rgba(248, 242, 232, 0.72);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.folio-3d-gesture-hint button:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+/* Compact bottom-center desk control dock */
+.folio-3d-dock {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: rgba(24, 22, 20, 0.74);
+  border: 1px solid rgba(255, 246, 232, 0.14);
+  box-shadow: 0 10px 28px rgba(10, 8, 6, 0.32);
+  backdrop-filter: blur(12px);
+  color: rgba(246, 240, 232, 0.9);
+  z-index: 4;
+  max-width: calc(100% - 24px);
+}
+
+.folio-3d-stage[data-lighting='daylight'] .folio-3d-dock {
+  background: rgba(250, 250, 249, 0.86);
+  border-color: rgba(28, 34, 42, 0.14);
+  box-shadow: 0 8px 24px rgba(24, 30, 38, 0.14);
+  color: #262b33;
+}
+
+.folio-3d-dock-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.folio-3d-dock-sep {
+  width: 1px;
+  height: 14px;
+  background: rgba(255, 246, 232, 0.16);
+}
+
+.folio-3d-stage[data-lighting='daylight'] .folio-3d-dock-sep {
+  background: rgba(28, 34, 42, 0.14);
+}
+
+.folio-3d-dock-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  line-height: 1.2;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+  white-space: nowrap;
+}
+
+.folio-3d-dock-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.folio-3d-stage[data-lighting='daylight']
+  .folio-3d-dock-btn:hover:not(:disabled) {
+  background: rgba(24, 30, 38, 0.08);
+}
+
+.folio-3d-dock-btn:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+
+.folio-3d-dock-btn.is-active {
+  background: rgba(255, 236, 206, 0.22);
+  color: #fff6e6;
+}
+
+.folio-3d-stage[data-lighting='daylight'] .folio-3d-dock-btn.is-active {
+  background: rgba(28, 34, 42, 0.12);
+  color: #12161c;
+}
+
+.folio-3d-dock-btn.is-icon {
+  width: 24px;
+  padding: 4px 0;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.folio-3d-dock-btn.is-zoom {
+  font-variant-numeric: tabular-nums;
+  min-width: 40px;
+  text-align: center;
+}
+
+.folio-3d-dock-btn.is-exit {
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 246, 232, 0.16);
+}
+
+.folio-3d-stage[data-lighting='daylight'] .folio-3d-dock-btn.is-exit {
+  background: rgba(24, 30, 38, 0.06);
+  border-color: rgba(24, 30, 38, 0.14);
+}
+
+.folio-3d-dock-readout {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+/* Loading fallback inside PaperPdfReader stage */
+.folio-3d-loading {
+  flex: 1 1 auto;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 360px;
+  background: #7d6c58;
+  color: rgba(252, 244, 230, 0.88);
+  font-size: 12.5px;
+}
+
+/* Ensure PaperPdfReader stage lets 3D canvas take full bleed without padding/scrollbars */
+.paper-reader-stage.is-folio3d {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}

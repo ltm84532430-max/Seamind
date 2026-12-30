@@ -1,6 +1,14 @@
 import { useWorkspacePhase } from '../performance/lifecycle/use-workspace-runtime';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+import {
+  fallbackClothPalette,
+  sampleCoverClothPalette,
+  type BookclothPalette,
+} from './folio-3d/spine-palette';
+import type { FolioLightingPreset } from './folio-3d/folio-page-shader';
+import { FolioEpubBookShell } from './folio-3d/FolioEpubBookShell';
+import './folio-3d/epub-folio-desk.css';
 import {
   applyEpubResponsiveLayout,
   computeEpubStageLayout,
@@ -60,6 +68,7 @@ import {
   displayLabel,
   estimateBookWordCount,
   flattenTocItems,
+  getFolioDeskPaperOverride,
   loadReaderSettings,
   normalizeNavHref,
   normalizeTocHref,
@@ -548,6 +557,84 @@ export default function EpubReader({
   const [sectionIndex, setSectionIndex] = useState(0);
   const [sectionHref, setSectionHref] = useState('');
   const [footerVisible, setFooterVisible] = useState(true);
+  const [folioDesk, setFolioDesk] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('seamind:epub:folio-desk') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [folioLighting, setFolioLighting] = useState<FolioLightingPreset>(
+    () => {
+      try {
+        const saved = localStorage.getItem('seamind:folio3d:lighting');
+        if (saved === 'lamp' || saved === 'daylight' || saved === 'night') {
+          return saved;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      return 'lamp';
+    },
+  );
+  const [folioSpreadLayout, setFolioSpreadLayout] = useState(true);
+  const [folioDarkPaper, setFolioDarkPaper] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('seamind:epub:folio-dark-paper') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleFolioDarkPaper = useCallback(() => {
+    setFolioDarkPaper((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('seamind:epub:folio-dark-paper', next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+  const [folioTurnPulse, setFolioTurnPulse] = useState<{
+    dir: 'next' | 'prev';
+    nonce: number;
+  } | null>(null);
+  const folioTurnTimerRef = useRef<number | undefined>(undefined);
+  const folioDeskRef = useRef(folioDesk);
+  folioDeskRef.current = folioDesk;
+  const [folioCloth, setFolioCloth] = useState<BookclothPalette>(() =>
+    fallbackClothPalette(selection.progressKey),
+  );
+  const toggleFolioDesk = useCallback(() => {
+    setFolioDesk((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('seamind:epub:folio-desk', next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+  const selectFolioLighting = useCallback((next: FolioLightingPreset) => {
+    setFolioLighting(next);
+    try {
+      localStorage.setItem('seamind:folio3d:lighting', next);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+  const triggerFolioTurnPulse = useCallback((dir: 'next' | 'prev') => {
+    if (folioTurnTimerRef.current !== undefined) {
+      window.clearTimeout(folioTurnTimerRef.current);
+    }
+    setFolioTurnPulse((prev) => ({ dir, nonce: (prev?.nonce ?? 0) + 1 }));
+    folioTurnTimerRef.current = window.setTimeout(() => {
+      folioTurnTimerRef.current = undefined;
+      setFolioTurnPulse(null);
+    }, 520);
+  }, []);
   const [currentCfi, setCurrentCfi] = useState('');
   const [locationText, setLocationText] = useState('正在载入…');
   const [chapterTitle, setChapterTitle] = useState('');
@@ -877,6 +964,17 @@ export default function EpubReader({
     });
   }, [theme]);
 
+  const folioDeskActive = folioDesk && readerSettings.flow === 'paginated';
+  const folioPaperOverride = useMemo(
+    () =>
+      folioDeskActive
+        ? getFolioDeskPaperOverride(folioLighting, folioDarkPaper)
+        : null,
+    [folioDeskActive, folioLighting, folioDarkPaper],
+  );
+  const folioPaperOverrideRef = useRef(folioPaperOverride);
+  folioPaperOverrideRef.current = folioPaperOverride;
+
   useEffect(() => {
     if (settingsOwnerKeyRef.current === selection.progressKey) {
       try {
@@ -888,14 +986,24 @@ export default function EpubReader({
         // The reader remains usable when browser storage is unavailable.
       }
     }
-    applyReaderSettings(viewRef.current, readerSettings, theme);
+    applyReaderSettings(
+      viewRef.current,
+      readerSettings,
+      theme,
+      folioPaperOverride,
+    );
     const onPaletteChange = () => {
-      applyReaderSettings(viewRef.current, readerSettings, theme);
+      applyReaderSettings(
+        viewRef.current,
+        readerSettings,
+        theme,
+        folioPaperOverrideRef.current,
+      );
     };
     window.addEventListener(THEME_PALETTE_CHANGED_EVENT, onPaletteChange);
     return () =>
       window.removeEventListener(THEME_PALETTE_CHANGED_EVENT, onPaletteChange);
-  }, [readerSettings, selection.progressKey, theme]);
+  }, [readerSettings, selection.progressKey, theme, folioPaperOverride]);
 
   useEffect(() => {
     saveEpubBookmarks(selection.progressKey, bookmarks);
@@ -996,6 +1104,7 @@ export default function EpubReader({
         previousTier: layoutTierRef.current,
       });
       layoutTierRef.current = layout.tier;
+      setFolioSpreadLayout(layout.tier === 'spread');
 
       // Auto-collapse docked TOC into drawer when entering narrow / dual-screen split
       if (overlayTocModeRef.current !== layout.autoOverlayToc) {
@@ -1983,13 +2092,44 @@ export default function EpubReader({
     }
   };
 
-  const turnPage = useCallback((direction: number) => {
-    const currentView = viewRef.current;
-    if (!currentView) return;
-    void (direction > 0 ? currentView.next() : currentView.prev()).catch(() => {
-      // Ignore page-boundary errors; the reader remains on its current page.
-    });
+  useEffect(() => {
+    const fallback = fallbackClothPalette(selection.progressKey);
+    setFolioCloth(fallback);
+    if (!coverDataUrl) return;
+    let alive = true;
+    void sampleCoverClothPalette(coverDataUrl, selection.progressKey).then(
+      (sampled) => {
+        if (alive) setFolioCloth(sampled);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [coverDataUrl, selection.progressKey]);
+
+  useEffect(() => {
+    return () => {
+      if (folioTurnTimerRef.current !== undefined) {
+        window.clearTimeout(folioTurnTimerRef.current);
+      }
+    };
   }, []);
+
+  const turnPage = useCallback(
+    (direction: number) => {
+      const currentView = viewRef.current;
+      if (!currentView) return;
+      if (folioDeskRef.current) {
+        triggerFolioTurnPulse(direction > 0 ? 'next' : 'prev');
+      }
+      void (direction > 0 ? currentView.next() : currentView.prev()).catch(
+        () => {
+          // Ignore page-boundary errors; the reader remains on its current page.
+        },
+      );
+    },
+    [triggerFolioTurnPulse],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -2649,7 +2789,12 @@ export default function EpubReader({
         await view.open(selection.source);
         const fixedLayout = Boolean(view.isFixedLayout);
         setIsFixedLayout(fixedLayout);
-        applyReaderSettings(view, readerSettingsRef.current, theme);
+        applyReaderSettings(
+          view,
+          readerSettingsRef.current,
+          theme,
+          folioPaperOverrideRef.current,
+        );
         const initialShellW = readerShellRef.current?.clientWidth ?? 0;
         const initialStageW = stageRef.current?.clientWidth ?? initialShellW;
         if (initialStageW > 0) {
@@ -2904,9 +3049,11 @@ export default function EpubReader({
       }
     } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
       event.preventDefault();
+      if (folioDesk) triggerFolioTurnPulse('prev');
       void viewRef.current?.prev();
     } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
       event.preventDefault();
+      if (folioDesk) triggerFolioTurnPulse('next');
       void viewRef.current?.next();
     }
   };
@@ -3015,6 +3162,25 @@ export default function EpubReader({
               }
             >
               {currentBookmarkExists ? '已加书签' : '书签'}
+            </button>
+            <button
+              type="button"
+              className={`epub-reader-tool${folioDesk ? ' is-folio-active' : ''}`}
+              aria-pressed={folioDesk}
+              onClick={() => {
+                if (!folioDesk && readerSettings.flow !== 'paginated') {
+                  updateReaderSettings({ flow: 'paginated' });
+                }
+                toggleFolioDesk();
+              }}
+              title={
+                folioDesk
+                  ? '退出精装书桌视图，恢复纯净平面排版'
+                  : '开启精装实体书桌视图（保留全部划词批注、脚注与双语翻译）'
+              }
+              aria-label="切换精装书桌视图"
+            >
+              精装书桌
             </button>
             <button
               type="button"
@@ -3912,7 +4078,20 @@ export default function EpubReader({
         )}
 
         <section
-          className={`epub-reader-main${footerVisible ? ' has-footer' : ''}`}
+          className={`epub-reader-main${footerVisible ? ' has-footer' : ''}${folioDeskActive ? ' is-folio-desk' : ''}`}
+          data-folio-lighting={folioDeskActive ? folioLighting : undefined}
+          style={
+            folioDeskActive && folioPaperOverride
+              ? ({
+                  '--folio-cloth': folioCloth.cloth,
+                  '--folio-cloth-dark': folioCloth.clothDeep,
+                  '--folio-paper-bg': folioPaperOverride.background,
+                  '--folio-left-stack-px': `${Math.round(8 + fraction * 24)}px`,
+                  '--folio-right-stack-px': `${Math.round(8 + (1 - fraction) * 24)}px`,
+                  '--folio-cast-shadow-x': `${Math.round(14 + (1 - fraction) * 22)}px`,
+                } as CSSProperties)
+              : undefined
+          }
           aria-label="书籍内容"
         >
           <div
@@ -3921,6 +4100,20 @@ export default function EpubReader({
             onPointerDown={handleStagePointerDown}
             onClick={handleStageClick}
           />
+          {folioDeskActive && (
+            <FolioEpubBookShell
+              isSpread={folioSpreadLayout}
+              fraction={fraction}
+              clothHex={folioCloth.cloth}
+              clothDeepHex={folioCloth.clothDeep}
+              lighting={folioLighting}
+              darkPaper={folioDarkPaper}
+              turnPulse={folioTurnPulse}
+              onTurnPage={(dir) => turnPage(dir)}
+              onSelectLighting={selectFolioLighting}
+              onToggleDarkPaper={toggleFolioDarkPaper}
+            />
+          )}
           {selectionDraft && !loading && (
             <div
               ref={selectionToolbarRef}

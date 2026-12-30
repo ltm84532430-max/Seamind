@@ -1,0 +1,938 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   F3 EPUB Photorealistic Hardcover Reading Desk — Folio-Grade Physical Book
+   Real studio desk-lamp lighting, woven linen boards, curved gull-wing top &
+   bottom paper contours, arched braided headband/tailband, asymmetric gutter
+   occlusion, uncoated paper grain, and dynamic left/right paper stacks.
+   Wraps live foliate-js DOM with zero interference to selection/highlights.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-main.is-folio-desk,
+.epub-reader .epub-reader-main.is-folio-desk {
+  --folio-book-w: min(calc(100% - 88px), 1180px);
+  --folio-book-h: min(calc(100% - 76px), 830px);
+  --folio-book-offset-y: 8px;
+  --folio-desk-bg: radial-gradient(
+    ellipse 72% 78% at 18% 12%,
+    rgba(222, 198, 162, 0.96) 0%,
+    rgba(171, 149, 120, 0.94) 38%,
+    rgba(120, 103, 84, 0.98) 72%,
+    #52463a 100%
+  );
+  /* Left fore-edge catches warmer upper-left lamp light; right fore-edge sits in natural 3D shadow */
+  --folio-left-edge-hi: #ede2cc;
+  --folio-left-edge-lo: #cab99d;
+  --folio-right-edge-hi: #cfc0a5;
+  --folio-right-edge-lo: #8e7e67;
+  --folio-page-edge-line: rgba(68, 52, 34, 0.24);
+  --folio-gutter-fold: rgba(24, 15, 6, 0.44);
+  --folio-gutter-left: rgba(48, 33, 18, 0.16);
+  --folio-gutter-right-deep: rgba(26, 17, 8, 0.28);
+  --folio-gutter-right-mid: rgba(42, 28, 14, 0.11);
+  --folio-crest-sheen: rgba(255, 250, 238, 0.24);
+  --folio-cast-shadow-x: 24px;
+  background: var(--folio-desk-bg);
+}
+
+/* Subtle matte wood/architectural desk grain over the warm studio surface */
+.epub-reader .epub-reader-main.is-folio-desk::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.26;
+  background-image:
+    repeating-linear-gradient(
+      92deg,
+      rgba(255, 246, 232, 0.03) 0 2px,
+      rgba(38, 28, 18, 0.035) 2px 5px
+    ),
+    radial-gradient(
+      circle at 82% 88%,
+      rgba(16, 12, 8, 0.34) 0%,
+      transparent 58%
+    );
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-main.is-folio-desk[data-folio-lighting='daylight'],
+.epub-reader .epub-reader-main.is-folio-desk[data-folio-lighting='daylight'] {
+  --folio-desk-bg: radial-gradient(
+    ellipse 78% 82% at 22% 14%,
+    #eef0f3 0%,
+    #d8dce2 44%,
+    #bcc3cc 80%,
+    #a2aab5 100%
+  );
+  --folio-left-edge-hi: #f5f2ea;
+  --folio-left-edge-lo: #dad6cc;
+  --folio-right-edge-hi: #e2dfd6;
+  --folio-right-edge-lo: #b4b0a5;
+  --folio-page-edge-line: rgba(58, 64, 74, 0.19);
+  --folio-gutter-fold: rgba(18, 22, 28, 0.34);
+  --folio-gutter-left: rgba(30, 38, 48, 0.11);
+  --folio-gutter-right-deep: rgba(20, 26, 34, 0.2);
+  --folio-gutter-right-mid: rgba(32, 40, 50, 0.08);
+  --folio-crest-sheen: rgba(255, 255, 255, 0.34);
+}
+
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-main.is-folio-desk[data-folio-lighting='night'],
+.epub-reader .epub-reader-main.is-folio-desk[data-folio-lighting='night'] {
+  --folio-desk-bg: radial-gradient(
+    ellipse 72% 76% at 22% 16%,
+    #4c4133 0%,
+    #2d2a27 42%,
+    #1b1b20 76%,
+    #101116 100%
+  );
+  --folio-left-edge-hi: #d2c4aa;
+  --folio-left-edge-lo: #9c8e75;
+  --folio-right-edge-hi: #b5a68c;
+  --folio-right-edge-lo: #6f624e;
+  --folio-page-edge-line: rgba(24, 16, 8, 0.34);
+  --folio-gutter-fold: rgba(10, 7, 4, 0.56);
+  --folio-gutter-left: rgba(20, 14, 8, 0.22);
+  --folio-gutter-right-deep: rgba(14, 9, 4, 0.36);
+  --folio-gutter-right-mid: rgba(20, 14, 8, 0.15);
+  --folio-crest-sheen: rgba(255, 240, 210, 0.15);
+}
+
+/* ── Open Hardcover Book Stage (Direct Child of .epub-reader-main!) ─────── */
+.epub-reader .epub-reader-main.is-folio-desk > .epub-reader-stage {
+  grid-column: 1;
+  grid-row: 1;
+  position: relative;
+  z-index: 1;
+  width: var(--folio-book-w);
+  height: var(--folio-book-h);
+  place-self: center;
+  margin-top: var(--folio-book-offset-y);
+  box-sizing: border-box;
+  /* Top & bottom padding holds sculpted curved paper edge + cloth overhang */
+  padding-top: 15px;
+  padding-bottom: 16px;
+  padding-left: var(--folio-left-stack-px, 12px);
+  padding-right: var(--folio-right-stack-px, 26px);
+  border-radius: 5px;
+  /* Authentic woven buckram/linen hardcover boards */
+  background-color: var(--folio-cloth, #3e4473);
+  background-image:
+    linear-gradient(
+      115deg,
+      rgba(255, 252, 244, 0.14) 0%,
+      rgba(255, 255, 255, 0.02) 34%,
+      rgba(0, 0, 0, 0.08) 72%,
+      rgba(0, 0, 0, 0.26) 100%
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.042) 0 1px,
+      rgba(0, 0, 0, 0.05) 1px 2px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.036) 0 1px,
+      rgba(0, 0, 0, 0.044) 1px 2px
+    );
+  border: 7px solid var(--folio-cloth, #3e4473);
+  /* Multi-layered studio desk shadow: crisp board lip + board depth + directional cast shadow */
+  box-shadow:
+    inset 0 1px 1px rgba(255, 250, 240, 0.22),
+    inset 0 -2px 3px rgba(0, 0, 0, 0.34),
+    inset 1px 0 1px rgba(255, 250, 240, 0.14),
+    inset -2px 0 3px rgba(0, 0, 0, 0.28),
+    0 3px 0 var(--folio-cloth-dark, #252949),
+    1px 6px 0 rgba(16, 12, 10, 0.42),
+    /* Realistic directional upper-left lamp cast shadow falling onto right & bottom desk */
+    var(--folio-cast-shadow-x, 24px) 18px 26px rgba(24, 16, 9, 0.38),
+    calc(var(--folio-cast-shadow-x, 24px) * 1.45) 26px 46px
+      rgba(20, 14, 8, 0.26),
+    -4px 10px 18px rgba(20, 14, 8, 0.2);
+  transform: perspective(2600px) rotateX(1.6deg);
+  transform-origin: center 55%;
+  transition:
+    padding-left 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-right 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Dynamic 3D Layered Left & Right Paper-Block Fore-Edges */
+.epub-reader .epub-reader-main.is-folio-desk > .epub-reader-stage::before,
+.epub-reader .epub-reader-main.is-folio-desk > .epub-reader-stage::after {
+  content: '';
+  position: absolute;
+  top: 11px;
+  bottom: 12px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Left paper stack: catches soft warm desk lamp light */
+.epub-reader .epub-reader-main.is-folio-desk > .epub-reader-stage::before {
+  left: 0;
+  width: var(--folio-left-stack-px, 12px);
+  border-radius: 3px 0 0 3px;
+  background:
+    /* Fine irregular sheet edges + Smyth-sewn gathering seams */
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 252, 244, 0.28) 0 1px,
+      transparent 1px 2px,
+      var(--folio-page-edge-line) 2px 3px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 7px,
+      rgba(56, 42, 26, 0.14) 7px 8px
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 250, 238, 0.18) 0%,
+      transparent 18%,
+      rgba(32, 22, 12, 0.14) 100%
+    ),
+    linear-gradient(
+      90deg,
+      var(--folio-left-edge-lo) 0%,
+      var(--folio-left-edge-hi) 76%,
+      rgba(255, 252, 246, 0.94) 100%
+    );
+  box-shadow:
+    inset -3px 0 6px rgba(32, 22, 12, 0.22),
+    inset 1px 0 0 rgba(255, 252, 244, 0.36),
+    inset 0 -3px 5px rgba(24, 16, 8, 0.24);
+  transition: width 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Right paper stack: realistic deeper 3D shadow face (opposite upper-left desk lamp!) */
+.epub-reader .epub-reader-main.is-folio-desk > .epub-reader-stage::after {
+  right: 0;
+  width: var(--folio-right-stack-px, 26px);
+  border-radius: 0 3px 3px 0;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      var(--folio-page-edge-line) 0 1px,
+      rgba(255, 250, 238, 0.14) 1px 2px,
+      transparent 2px 3px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 6px,
+      rgba(36, 24, 12, 0.18) 6px 7px
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 248, 232, 0.1) 0%,
+      rgba(32, 22, 12, 0.06) 45%,
+      rgba(20, 14, 8, 0.26) 100%
+    ),
+    linear-gradient(
+      270deg,
+      var(--folio-right-edge-lo) 0%,
+      var(--folio-right-edge-hi) 72%,
+      rgba(245, 236, 218, 0.96) 100%
+    );
+  box-shadow:
+    inset 3px 0 7px rgba(28, 19, 10, 0.28),
+    inset -1px 0 1px rgba(24, 16, 8, 0.35),
+    inset 0 -3px 6px rgba(20, 14, 8, 0.28);
+  transition: width 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Crisp inner open-spread container hosting live foliate-view */
+.epub-reader .epub-reader-main.is-folio-desk > .epub-reader-stage foliate-view {
+  position: relative;
+  z-index: 1;
+  border-radius: 1px;
+  background: var(--folio-paper-bg, #ece0c9) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(48, 34, 20, 0.08),
+    inset 3px 0 8px -5px rgba(34, 24, 12, 0.22),
+    inset -3px 0 8px -5px rgba(34, 24, 12, 0.26);
+}
+
+/* ── Photorealistic Optical Overlay & Sculpted Curved Book Contours ─────── */
+.epub-folio-desk-overlay {
+  grid-column: 1;
+  grid-row: 1;
+  position: relative;
+  z-index: 3;
+  width: var(--folio-book-w);
+  height: var(--folio-book-h);
+  place-self: center;
+  margin-top: var(--folio-book-offset-y);
+  box-sizing: border-box;
+  pointer-events: none;
+  transform: perspective(2600px) rotateX(1.6deg);
+  transform-origin: center 55%;
+}
+
+/* Sculpted SVG curved top & bottom gull-wing silhouettes + braided headbands */
+.epub-folio-edge-svg {
+  position: absolute;
+  left: calc(var(--folio-left-stack-px, 12px) + 7px);
+  right: calc(var(--folio-right-stack-px, 26px) + 7px);
+  width: calc(
+    100% - var(--folio-left-stack-px, 12px) -
+      var(--folio-right-stack-px, 26px) - 14px
+  );
+  height: 26px;
+  display: block;
+  pointer-events: none;
+  z-index: 4;
+  transition:
+    left 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    right 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.epub-folio-edge-svg.is-top {
+  top: 4px;
+}
+
+.epub-folio-edge-svg.is-bottom {
+  bottom: 4px;
+}
+
+/* Asymmetric Real-World Desk-Lamp Illumination + Spine Crease Occlusion */
+.epub-folio-optical-field {
+  position: absolute;
+  top: 20px;
+  bottom: 20px;
+  left: calc(var(--folio-left-stack-px, 12px) + 7px);
+  right: calc(var(--folio-right-stack-px, 26px) + 7px);
+  pointer-events: none;
+  z-index: 2;
+  transition:
+    left 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    right 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Wide 2-page spread: realistic asymmetric lighting from upper-left desk lamp */
+.epub-folio-desk-overlay[data-spread='true'] .epub-folio-optical-field {
+  background:
+    /* Subtle vertical desk-lamp warmth gradient (brighter upper-left, softer bottom-right) */
+    radial-gradient(
+      ellipse 85% 95% at 22% 16%,
+      rgba(255, 250, 236, 0.16) 0%,
+      transparent 52%,
+      rgba(28, 20, 10, 0.11) 100%
+    ),
+    /* Horizontal physical arch shading: convex left highlight -> deep gutter -> occluded right rise -> right crest glow */
+    linear-gradient(
+        90deg,
+        rgba(36, 24, 12, 0.08) 0%,
+        transparent 4.5%,
+        transparent 28%,
+        var(--folio-crest-sheen) 37%,
+        transparent 43.5%,
+        var(--folio-gutter-left) 47.4%,
+        var(--folio-gutter-fold) 49.85%,
+        rgba(16, 10, 4, 0.48) 50.1%,
+        var(--folio-gutter-right-deep) 51.6%,
+        var(--folio-gutter-right-mid) 55.2%,
+        transparent 59.5%,
+        var(--folio-crest-sheen) 64.5%,
+        transparent 73%,
+        rgba(32, 22, 12, 0.04) 94%,
+        rgba(24, 16, 8, 0.14) 100%
+      );
+}
+
+/* Narrow 1-page view: sewn left binding trough */
+.epub-folio-desk-overlay[data-spread='false'] .epub-folio-optical-field {
+  background: linear-gradient(
+    90deg,
+    var(--folio-gutter-fold) 0%,
+    var(--folio-gutter-right-deep) 3.2%,
+    var(--folio-gutter-right-mid) 8.5%,
+    var(--folio-crest-sheen) 18%,
+    transparent 34%,
+    rgba(24, 16, 8, 0.09) 100%
+  );
+}
+
+/* Fine uncoated cotton/book-paper fiber grain across open pages */
+.epub-folio-paper-grain {
+  position: absolute;
+  top: 20px;
+  bottom: 20px;
+  left: calc(var(--folio-left-stack-px, 12px) + 7px);
+  right: calc(var(--folio-right-stack-px, 26px) + 7px);
+  width: calc(
+    100% - var(--folio-left-stack-px, 12px) -
+      var(--folio-right-stack-px, 26px) - 14px
+  );
+  height: calc(100% - 40px);
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0.055;
+  mix-blend-mode: multiply;
+}
+
+.epub-folio-desk-overlay[data-dark-paper='true'] .epub-folio-paper-grain {
+  opacity: 0.04;
+  mix-blend-mode: soft-light;
+}
+
+/* ── True 3D Hinged Turning Paper Leaf + Two-Stage Cast Shadow ─────────── */
+.epub-folio-turn-stage {
+  position: absolute;
+  top: 20px;
+  bottom: 20px;
+  left: calc(var(--folio-left-stack-px, 12px) + 7px);
+  right: calc(var(--folio-right-stack-px, 26px) + 7px);
+  perspective: 1850px;
+  perspective-origin: 50% 48%;
+  pointer-events: none;
+  z-index: 6;
+  overflow: visible;
+}
+
+/* Under-page cast shadow receding from uncovered page & sweeping across destination */
+.epub-folio-turn-shadow-under {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.epub-folio-turn-stage.is-next .epub-folio-turn-shadow-under {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(22, 14, 6, 0.08) 28%,
+    rgba(20, 12, 4, 0.42) 49.5%,
+    rgba(20, 12, 4, 0.28) 54%,
+    transparent 82%
+  );
+  animation: epub-folio-under-shadow-next 490ms
+    cubic-bezier(0.28, 0.08, 0.24, 1) forwards;
+}
+
+.epub-folio-turn-stage.is-prev .epub-folio-turn-shadow-under {
+  background: linear-gradient(
+    270deg,
+    transparent 0%,
+    rgba(22, 14, 6, 0.08) 28%,
+    rgba(20, 12, 4, 0.42) 49.5%,
+    rgba(20, 12, 4, 0.28) 54%,
+    transparent 82%
+  );
+  animation: epub-folio-under-shadow-prev 490ms
+    cubic-bezier(0.28, 0.08, 0.24, 1) forwards;
+}
+
+/* Double-sided physical paper leaf hinged at the spine */
+.epub-folio-turn-leaf {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 50%;
+  transform-style: preserve-3d;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.epub-folio-desk-overlay[data-spread='false'] .epub-folio-turn-leaf {
+  width: 100%;
+}
+
+.epub-folio-turn-stage.is-next .epub-folio-turn-leaf {
+  left: 50%;
+  transform-origin: left center;
+  animation: epub-folio-leaf-flip-next 490ms cubic-bezier(0.26, 0.08, 0.22, 1)
+    forwards;
+}
+
+.epub-folio-desk-overlay[data-spread='false']
+  .epub-folio-turn-stage.is-next
+  .epub-folio-turn-leaf {
+  left: 0;
+  transform-origin: left center;
+  animation: epub-folio-leaf-flip-single-next 460ms
+    cubic-bezier(0.26, 0.08, 0.22, 1) forwards;
+}
+
+.epub-folio-turn-stage.is-prev .epub-folio-turn-leaf {
+  left: 0;
+  transform-origin: right center;
+  animation: epub-folio-leaf-flip-prev 490ms cubic-bezier(0.26, 0.08, 0.22, 1)
+    forwards;
+}
+
+.epub-folio-desk-overlay[data-spread='false']
+  .epub-folio-turn-stage.is-prev
+  .epub-folio-turn-leaf {
+  left: 0;
+  transform-origin: left center;
+  animation: epub-folio-leaf-flip-single-prev 460ms
+    cubic-bezier(0.26, 0.08, 0.22, 1) forwards;
+}
+
+.epub-folio-turn-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  border-radius: 1px 2px 2px 1px;
+  overflow: hidden;
+}
+
+/* Front face catches warm light, subtle paper grain, and curled outer rim */
+.epub-folio-turn-face.is-front {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(26, 18, 10, 0.22) 0%,
+      rgba(255, 250, 236, 0.14) 14%,
+      rgba(255, 252, 244, 0.06) 54%,
+      rgba(44, 32, 18, 0.08) 88%,
+      rgba(255, 252, 244, 0.36) 98.5%,
+      rgba(38, 26, 14, 0.22) 100%
+    ),
+    repeating-linear-gradient(
+      180deg,
+      transparent 0 22px,
+      rgba(68, 54, 38, 0.032) 22px 23.5px
+    ),
+    var(--turn-paper, #ece0c9);
+  box-shadow:
+    inset 0 0 18px rgba(32, 22, 12, 0.12),
+    2px 0 14px rgba(18, 12, 6, 0.28);
+}
+
+/* Reverse face shows warm paper underside with reverse shadow direction */
+.epub-folio-turn-face.is-back {
+  transform: rotateY(180deg);
+  border-radius: 2px 1px 1px 2px;
+  background:
+    linear-gradient(
+      270deg,
+      rgba(26, 18, 10, 0.24) 0%,
+      rgba(255, 250, 236, 0.18) 18%,
+      rgba(255, 252, 244, 0.05) 62%,
+      rgba(38, 26, 14, 0.16) 96%,
+      rgba(255, 252, 244, 0.28) 100%
+    ),
+    repeating-linear-gradient(
+      180deg,
+      transparent 0 22px,
+      rgba(68, 54, 38, 0.028) 22px 23.5px
+    ),
+    color-mix(
+      in srgb,
+      var(--turn-paper, #ece0c9) 92%,
+      var(--turn-paper-back, #cbbba0) 8%
+    );
+  box-shadow:
+    inset 0 0 20px rgba(28, 19, 10, 0.16),
+    -2px 0 14px rgba(18, 12, 6, 0.28);
+}
+
+/* Subtle glossy specular highlight sweeping over the spine */
+.epub-folio-desk-turn-sweep {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.epub-folio-turn-stage.is-next .epub-folio-desk-turn-sweep {
+  background: linear-gradient(
+    270deg,
+    transparent 0%,
+    rgba(24, 16, 8, 0.22) 42%,
+    rgba(255, 250, 238, 0.36) 51%,
+    rgba(24, 16, 8, 0.14) 64%,
+    transparent 84%
+  );
+  animation: epub-folio-sweep-next 490ms cubic-bezier(0.28, 0.08, 0.24, 1)
+    forwards;
+}
+
+.epub-folio-turn-stage.is-prev .epub-folio-desk-turn-sweep {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(24, 16, 8, 0.22) 42%,
+    rgba(255, 250, 238, 0.36) 51%,
+    rgba(24, 16, 8, 0.14) 64%,
+    transparent 84%
+  );
+  animation: epub-folio-sweep-prev 490ms cubic-bezier(0.28, 0.08, 0.24, 1)
+    forwards;
+}
+
+@keyframes epub-folio-leaf-flip-next {
+  0% {
+    opacity: 0.96;
+    transform: rotateY(0deg) skewY(0deg) scaleX(1);
+    filter: brightness(1);
+  }
+  22% {
+    opacity: 0.94;
+    transform: rotateY(-38deg) skewY(-2.4deg) scaleX(0.99);
+    filter: brightness(0.93);
+  }
+  49% {
+    opacity: 0.92;
+    transform: rotateY(-92deg) skewY(-3.2deg) scaleX(1.02);
+    filter: brightness(0.84);
+  }
+  76% {
+    opacity: 0.88;
+    transform: rotateY(-148deg) skewY(1.8deg) scaleX(0.99);
+    filter: brightness(0.96);
+  }
+  94% {
+    opacity: 0.42;
+    transform: rotateY(-178deg) skewY(0.25deg) scaleX(1);
+    filter: brightness(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: rotateY(-180deg) skewY(0deg) scaleX(1);
+    filter: brightness(1);
+  }
+}
+
+@keyframes epub-folio-leaf-flip-prev {
+  0% {
+    opacity: 0.96;
+    transform: rotateY(0deg) skewY(0deg) scaleX(1);
+    filter: brightness(1);
+  }
+  22% {
+    opacity: 0.94;
+    transform: rotateY(38deg) skewY(2.4deg) scaleX(0.99);
+    filter: brightness(0.94);
+  }
+  49% {
+    opacity: 0.92;
+    transform: rotateY(92deg) skewY(3.2deg) scaleX(1.02);
+    filter: brightness(0.84);
+  }
+  76% {
+    opacity: 0.88;
+    transform: rotateY(148deg) skewY(-1.8deg) scaleX(0.99);
+    filter: brightness(0.96);
+  }
+  94% {
+    opacity: 0.42;
+    transform: rotateY(178deg) skewY(-0.25deg) scaleX(1);
+    filter: brightness(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: rotateY(180deg) skewY(0deg) scaleX(1);
+    filter: brightness(1);
+  }
+}
+
+@keyframes epub-folio-leaf-flip-single-next {
+  0% {
+    opacity: 0.92;
+    transform: rotateY(0deg) skewY(0deg);
+  }
+  55% {
+    opacity: 0.78;
+    transform: rotateY(-78deg) skewY(-2.4deg);
+  }
+  100% {
+    opacity: 0;
+    transform: rotateY(-120deg) skewY(0deg);
+  }
+}
+
+@keyframes epub-folio-leaf-flip-single-prev {
+  0% {
+    opacity: 0.86;
+    transform: rotateY(-110deg) skewY(1.8deg);
+  }
+  60% {
+    opacity: 0.72;
+    transform: rotateY(-28deg) skewY(0.8deg);
+  }
+  100% {
+    opacity: 0;
+    transform: rotateY(0deg) skewY(0deg);
+  }
+}
+
+@keyframes epub-folio-under-shadow-next {
+  0% {
+    opacity: 0;
+    transform: translateX(22%) scaleX(0.5);
+  }
+  42% {
+    opacity: 0.95;
+    transform: translateX(0%) scaleX(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-28%) scaleX(0.6);
+  }
+}
+
+@keyframes epub-folio-under-shadow-prev {
+  0% {
+    opacity: 0;
+    transform: translateX(-22%) scaleX(0.5);
+  }
+  42% {
+    opacity: 0.95;
+    transform: translateX(0%) scaleX(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(28%) scaleX(0.6);
+  }
+}
+
+@keyframes epub-folio-sweep-next {
+  0% {
+    opacity: 0.82;
+    transform: translateX(40%) scaleX(0.36);
+  }
+  52% {
+    opacity: 0.65;
+    transform: translateX(0%) scaleX(0.88);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-38%) scaleX(0.36);
+  }
+}
+
+@keyframes epub-folio-sweep-prev {
+  0% {
+    opacity: 0.82;
+    transform: translateX(-40%) scaleX(0.36);
+  }
+  52% {
+    opacity: 0.65;
+    transform: translateX(0%) scaleX(0.88);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(38%) scaleX(0.36);
+  }
+}
+
+/* ── Interactive Bottom-Corner Dog-Ear Peel Hotspots ───────────────────── */
+.epub-folio-corner-curl {
+  position: absolute;
+  bottom: 20px;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 7;
+  outline: none;
+  overflow: visible;
+}
+
+.epub-folio-corner-curl.is-prev {
+  left: calc(var(--folio-left-stack-px, 12px) + 7px);
+}
+
+.epub-folio-corner-curl.is-next {
+  right: calc(var(--folio-right-stack-px, 26px) + 7px);
+}
+
+.epub-folio-corner-peel {
+  position: absolute;
+  bottom: 0;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.epub-folio-corner-curl.is-next .epub-folio-corner-peel {
+  right: 0;
+  border-radius: 0 0 2px 0;
+  background: linear-gradient(
+    135deg,
+    transparent 47%,
+    rgba(24, 16, 8, 0.24) 48.5%,
+    #f6eedc 51%,
+    #d8c8ad 78%,
+    #b7a487 100%
+  );
+  box-shadow: -3px -3px 10px rgba(24, 16, 8, 0.24);
+}
+
+.epub-folio-corner-curl.is-prev .epub-folio-corner-peel {
+  left: 0;
+  border-radius: 0 0 0 2px;
+  background: linear-gradient(
+    225deg,
+    transparent 47%,
+    rgba(24, 16, 8, 0.24) 48.5%,
+    #f6eedc 51%,
+    #d8c8ad 78%,
+    #b7a487 100%
+  );
+  box-shadow: 3px -3px 10px rgba(24, 16, 8, 0.24);
+}
+
+/* Subtle resting hint so corners feel alive & discoverable */
+.epub-folio-desk-overlay[data-dark-paper='true']
+  .epub-folio-corner-curl.is-next
+  .epub-folio-corner-peel {
+  background: linear-gradient(
+    135deg,
+    transparent 47%,
+    rgba(0, 0, 0, 0.36) 48.5%,
+    #453f35 51%,
+    #2e2a23 78%,
+    #1f1c17 100%
+  );
+}
+
+.epub-folio-desk-overlay[data-dark-paper='true']
+  .epub-folio-corner-curl.is-prev
+  .epub-folio-corner-peel {
+  background: linear-gradient(
+    225deg,
+    transparent 47%,
+    rgba(0, 0, 0, 0.36) 48.5%,
+    #453f35 51%,
+    #2e2a23 78%,
+    #1f1c17 100%
+  );
+}
+
+.epub-folio-corner-curl:hover .epub-folio-corner-peel,
+.epub-folio-corner-curl:focus-visible .epub-folio-corner-peel {
+  width: 40px;
+  height: 40px;
+  opacity: 0.96;
+}
+
+.epub-folio-corner-curl:active .epub-folio-corner-peel {
+  width: 52px;
+  height: 52px;
+  opacity: 1;
+}
+
+/* ── Top-Desk Unobtrusive Lighting Bar (NEVER overlaps the book cover!) ─── */
+.epub-folio-desk-pill {
+  position: absolute;
+  top: 8px;
+  right: 22px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 5px;
+  border-radius: 7px;
+  background: rgba(24, 20, 16, 0.56);
+  border: 1px solid rgba(255, 246, 232, 0.14);
+  backdrop-filter: blur(10px);
+  color: rgba(248, 242, 232, 0.88);
+}
+
+.epub-reader-main.is-folio-desk[data-folio-lighting='daylight']
+  .epub-folio-desk-pill {
+  background: rgba(252, 252, 250, 0.84);
+  border-color: rgba(28, 34, 42, 0.14);
+  color: #262b33;
+}
+
+.epub-folio-desk-pill-sep {
+  width: 1px;
+  height: 11px;
+  margin: 0 3px;
+  background: rgba(255, 246, 232, 0.18);
+}
+
+.epub-reader-main.is-folio-desk[data-folio-lighting='daylight']
+  .epub-folio-desk-pill-sep {
+  background: rgba(28, 34, 42, 0.14);
+}
+
+.epub-folio-desk-pill button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 2.5px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  line-height: 1.2;
+  transition: background 120ms ease;
+}
+
+.epub-folio-desk-pill button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.epub-reader-main.is-folio-desk[data-folio-lighting='daylight']
+  .epub-folio-desk-pill
+  button:hover {
+  background: rgba(24, 30, 38, 0.08);
+}
+
+.epub-folio-desk-pill button.is-active {
+  background: rgba(255, 238, 208, 0.24);
+  color: #fff9ee;
+}
+
+.epub-reader-main.is-folio-desk[data-folio-lighting='daylight']
+  .epub-folio-desk-pill
+  button.is-active {
+  background: rgba(24, 30, 38, 0.12);
+  color: #11151b;
+}
+
+/* Footer harmonization & prevent floating chapter pill from colliding with book corner */
+.epub-reader .epub-reader-main.is-folio-desk > .epub-reader-footer {
+  position: relative;
+  z-index: 6;
+  background: rgba(26, 22, 18, 0.72);
+  border-top: 1px solid rgba(255, 246, 232, 0.12);
+  color: rgba(246, 240, 232, 0.88);
+  backdrop-filter: blur(10px);
+}
+
+.epub-reader
+  .epub-reader-main.is-folio-desk[data-folio-lighting='daylight']
+  > .epub-reader-footer {
+  background: rgba(248, 249, 250, 0.86);
+  border-top-color: rgba(28, 34, 42, 0.12);
+  color: #242931;
+}
+
+.epub-reader .epub-reader-main.is-folio-desk > .epub-reader-chapter {
+  display: none;
+}
+
+/* Active header button highlight */
+.app-frame
+  > .app-shell[data-theme]
+  .epub-reader
+  .epub-reader-tool.is-folio-active,
+.epub-reader .epub-reader-tool.is-folio-active {
+  border-color: var(--ui-accent-border, rgba(92, 114, 178, 0.48));
+  background: var(--ui-accent-soft, rgba(92, 114, 178, 0.14));
+  color: var(--ui-ink-primary);
+}

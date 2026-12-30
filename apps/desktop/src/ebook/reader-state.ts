@@ -454,21 +454,94 @@ export function getReaderTranslationTheme(
   };
 }
 
+export interface FolioPaperOverride {
+  background: string;
+  foreground: string;
+  heading: string;
+  link: string;
+  colorScheme: 'light' | 'dark';
+}
+
+export function getFolioDeskPaperOverride(
+  lighting: 'lamp' | 'daylight' | 'night',
+  darkPaper = false,
+): FolioPaperOverride {
+  if (darkPaper) {
+    return {
+      background: lighting === 'night' ? '#1c1b18' : '#23211d',
+      foreground: '#ddd5c7',
+      heading: '#ece3d3',
+      link: '#c8a679',
+      colorScheme: 'dark',
+    };
+  }
+  if (lighting === 'daylight') {
+    return {
+      background: '#f6f3eb',
+      foreground: '#1d1d1b',
+      heading: '#182230',
+      link: '#1d5360',
+      colorScheme: 'light',
+    };
+  }
+  if (lighting === 'night') {
+    return {
+      background: '#d6c8ae',
+      foreground: '#1f1913',
+      heading: '#231e17',
+      link: '#5c381d',
+      colorScheme: 'light',
+    };
+  }
+  // Warm tungsten reading lamp paper matching physical hardcover books
+  return {
+    background: '#ece0c9',
+    foreground: '#231d16',
+    heading: '#1f293a',
+    link: '#6c4223',
+    colorScheme: 'light',
+  };
+}
+
 export function applyReaderSettings(
   view: ReaderStyleTarget | null,
   settings: ReaderSettings,
   appTheme?: Theme,
+  folioOverride?: FolioPaperOverride | null,
 ) {
   const renderer = view?.renderer;
   if (!renderer) return;
   renderer.setAttribute('flow', settings.flow);
   if (!renderer.setStyles || view?.isFixedLayout) return;
 
-  const palette = getReaderPalette(settings.palette, appTheme);
-  const transTheme = getReaderTranslationTheme(settings.palette, appTheme);
+  const basePalette = getReaderPalette(settings.palette, appTheme);
+  const palette = folioOverride
+    ? {
+        background: folioOverride.background,
+        foreground: folioOverride.foreground,
+        link: folioOverride.link,
+      }
+    : basePalette;
+  const effectiveTransPalette: ReaderPalette = folioOverride
+    ? folioOverride.colorScheme === 'dark'
+      ? 'dark'
+      : 'sepia'
+    : settings.palette;
+  const transTheme = getReaderTranslationTheme(effectiveTransPalette, appTheme);
+  const effectiveScheme = folioOverride
+    ? folioOverride.colorScheme
+    : settings.palette === 'dark'
+      ? 'dark'
+      : 'light';
+  const headingStyle = folioOverride
+    ? `
+    h1, h2, h3, h4 {
+      color: ${folioOverride.heading} !important;
+    }`
+    : '';
   renderer.setStyles(`
     html {
-      color-scheme: ${settings.palette === 'dark' ? 'dark' : 'light'} !important;
+      color-scheme: ${effectiveScheme} !important;
       --theme-bg-color: ${palette.background};
       --seamind-trans-bg: ${transTheme.bg};
       --seamind-trans-heading-bg: ${transTheme.headingBg};
@@ -483,7 +556,8 @@ export function applyReaderSettings(
       color: ${palette.foreground} !important;
       background-color: ${palette.background} !important;
       line-height: ${settings.lineHeight} !important;
-    }
+      text-rendering: optimizeLegibility;
+    }${headingStyle}
     a, a:visited { color: ${palette.link} !important; }
     ::selection { background: rgb(141 150 155 / 35%) !important; color: inherit !important; }
   `);

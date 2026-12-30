@@ -53,6 +53,11 @@ import EbookReadingDashboard from './EbookReadingDashboard';
 import type { EbookDashboardBook } from './EbookReadingDashboard';
 import EbookReadingHeatmap from './EbookReadingHeatmap';
 import ZlibSearchDialog from './ZlibSearchDialog';
+import {
+  Bookshelf3DView,
+  type Bookshelf3DItem,
+  type Bookshelf3DTier,
+} from './folio-3d/Bookshelf3DView';
 
 const NotebookStudioWorkspace = lazy(async () => {
   const studio = await import('../notebooklm/NotebookStudioWorkspace');
@@ -60,6 +65,27 @@ const NotebookStudioWorkspace = lazy(async () => {
 });
 
 type ShelfSort = 'recent' | 'title' | 'added';
+type ShelfViewMode = 'grid' | 'shelf3d';
+
+const SHELF_VIEW_STORAGE_KEY = 'seamind:ebook:shelf-view';
+
+function loadShelfViewMode(): ShelfViewMode {
+  try {
+    return localStorage.getItem(SHELF_VIEW_STORAGE_KEY) === 'shelf3d'
+      ? 'shelf3d'
+      : 'grid';
+  } catch {
+    return 'grid';
+  }
+}
+
+function saveShelfViewMode(mode: ShelfViewMode): void {
+  try {
+    localStorage.setItem(SHELF_VIEW_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage errors
+  }
+}
 type CategoryTarget =
   | { kind: 'epub'; book: EpubBookDocument }
   | { kind: 'pdf'; book: PdfBookDocument };
@@ -129,6 +155,12 @@ export default function EbookWorkspace({
   );
   const [newCategoryName, setNewCategoryName] = useState('');
   const [sortBy, setSortBy] = useState<ShelfSort>('recent');
+  const [shelfViewMode, setShelfViewMode] =
+    useState<ShelfViewMode>(loadShelfViewMode);
+  const updateShelfViewMode = (next: ShelfViewMode) => {
+    setShelfViewMode(next);
+    saveShelfViewMode(next);
+  };
   const [shelfColumns, setShelfColumns] = useState<number>(() =>
     loadShelfColumns(),
   );
@@ -534,6 +566,142 @@ export default function EbookWorkspace({
     ? (examCounts.get(examKey(deleteTarget)) ?? 0)
     : 0;
 
+  const shelf3dTiers = useMemo<Bookshelf3DTier[]>(() => {
+    if (shelfViewMode !== 'shelf3d') return [];
+    const toEpubItem = (
+      row: (typeof visibleBooks)[number],
+    ): Bookshelf3DItem => ({
+      kind: 'epub',
+      key: `epub:${row.book.relativePath}`,
+      title: row.metadata?.title?.trim() || row.book.title,
+      fileSize: row.book.fileSize,
+      updatedAt: row.book.updatedAt,
+      progressPercent: Math.round((row.metadata?.progress ?? 0) * 100),
+      coverDataUrl: row.metadata?.coverDataUrl ?? null,
+      category: row.manualCategory,
+      epub: row.book,
+      epubMeta: row.metadata,
+    });
+    const toPdfItem = (
+      row: (typeof visiblePdfBooks)[number],
+    ): Bookshelf3DItem => ({
+      kind: 'pdf',
+      key: `pdf:${row.book.relativePath}`,
+      title: row.book.title,
+      fileSize: row.book.fileSize,
+      updatedAt: row.book.updatedAt,
+      progressPercent: 0,
+      pageNumber: row.progress?.pageNumber,
+      coverDataUrl: null,
+      category: row.manualCategory,
+      pdf: row.book,
+    });
+
+    if (categoryFilter === 'all') {
+      const tiers: Bookshelf3DTier[] = [];
+      for (const { category, items } of categoryGroups) {
+        const tierItems: Bookshelf3DItem[] = [];
+        for (const item of items) {
+          if (item.kind === 'epub') {
+            const match = visibleBooks.find(
+              (r) => r.book.relativePath === item.book.relativePath,
+            );
+            if (match) tierItems.push(toEpubItem(match));
+          } else {
+            const match = visiblePdfBooks.find(
+              (r) => r.book.relativePath === item.book.relativePath,
+            );
+            if (match) tierItems.push(toPdfItem(match));
+          }
+        }
+        if (tierItems.length) {
+          tiers.push({
+            id: `cat:${category}`,
+            label: category,
+            items: tierItems,
+          });
+        }
+      }
+      const ungroupedItems: Bookshelf3DItem[] = [
+        ...ungroupedBooks.map(toEpubItem),
+        ...ungroupedPdfBooks.map(toPdfItem),
+      ];
+      if (ungroupedItems.length) {
+        tiers.push({
+          id: 'tier:library',
+          label: tiers.length ? '未分类藏书' : '我的书架',
+          items: ungroupedItems,
+        });
+      }
+      return tiers;
+    }
+
+    const allFiltered: Bookshelf3DItem[] = [
+      ...visibleBooks.map(toEpubItem),
+      ...visiblePdfBooks.map(toPdfItem),
+    ];
+    if (!allFiltered.length) return [];
+    const heading = categoryFilter.startsWith('category:')
+      ? categoryFilter.slice('category:'.length)
+      : '未分类藏书';
+    return [{ id: 'tier:filtered', label: heading, items: allFiltered }];
+  }, [
+    shelfViewMode,
+    categoryFilter,
+    categoryGroups,
+    visibleBooks,
+    visiblePdfBooks,
+    ungroupedBooks,
+    ungroupedPdfBooks,
+  ]);
+
+  const activeContext3dKey = bookContextMenu
+    ? `${bookContextMenu.kind}:${bookContextMenu.book.relativePath}`
+    : null;
+
+  const openShelf3dItem = (item: Bookshelf3DItem) => {
+    if (item.kind === 'epub' && item.epub) {
+      onOpenBook(item.epub);
+    } else if (item.kind === 'pdf' && item.pdf) {
+      onOpenPdfBook(item.pdf);
+    }
+  };
+
+  const openShelf3dContextMenu = (
+    item: Bookshelf3DItem,
+    x: number,
+    y: number,
+  ) => {
+    if (item.kind === 'epub' && item.epub) {
+      const progressKey = epubProgressKey(item.epub);
+      const count = examCounts.get(examKey(item.epub)) ?? 0;
+      const plan = loadEpubReadingPlan(progressKey);
+      setBookContextMenu({
+        kind: 'epub',
+        x,
+        y,
+        book: item.epub,
+        title: item.title,
+        currentCategory: item.category,
+        progressPercent: item.progressPercent,
+        examCount: count,
+        hasPlan: Boolean(plan),
+      });
+    } else if (item.kind === 'pdf' && item.pdf) {
+      const count = examCounts.get(examKey(item.pdf)) ?? 0;
+      setBookContextMenu({
+        kind: 'pdf',
+        x,
+        y,
+        book: item.pdf,
+        title: item.title,
+        currentCategory: item.category,
+        pageNumber: item.pageNumber,
+        examCount: count,
+      });
+    }
+  };
+
   return (
     <main className="ebook-shelf" data-ebook-page={page} aria-label="电子书">
       <EbookPageNavigation
@@ -598,6 +766,61 @@ export default function EbookWorkspace({
               </label>
 
               <div className="ebook-shelf-toolbar-controls">
+                <div
+                  className="ebook-shelf-view-switch"
+                  role="group"
+                  aria-label="书架视图模式"
+                >
+                  <button
+                    type="button"
+                    className={shelfViewMode === 'grid' ? 'is-active' : ''}
+                    aria-pressed={shelfViewMode === 'grid'}
+                    title="平面封面网格视图"
+                    onClick={() => updateShelfViewMode('grid')}
+                  >
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      aria-hidden="true"
+                    >
+                      <rect x="2" y="2" width="4.8" height="4.8" rx="1" />
+                      <rect x="9.2" y="2" width="4.8" height="4.8" rx="1" />
+                      <rect x="2" y="9.2" width="4.8" height="4.8" rx="1" />
+                      <rect x="9.2" y="9.2" width="4.8" height="4.8" rx="1" />
+                    </svg>
+                    <span>网格</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={shelfViewMode === 'shelf3d' ? 'is-active' : ''}
+                    aria-pressed={shelfViewMode === 'shelf3d'}
+                    title="3D 实体立式书脊书架（悬停抽书查看封面）"
+                    onClick={() => updateShelfViewMode('shelf3d')}
+                  >
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="2.2" y="2.4" width="3" height="10.2" rx="0.6" />
+                      <rect x="6.5" y="3.6" width="3" height="9" rx="0.6" />
+                      <path d="M11 3.2 13.6 3.9v8.7H11V3.2Z" />
+                      <path d="M1.4 13.8h13.2" />
+                    </svg>
+                    <span>3D 书架</span>
+                  </button>
+                </div>
+
                 <label className="ebook-shelf-select-pill ebook-shelf-sort">
                   <span className="ebook-shelf-pill-key">排序</span>
                   <select
@@ -657,86 +880,88 @@ export default function EbookWorkspace({
                   </svg>
                 </label>
 
-                <div
-                  className="ebook-shelf-density-slider"
-                  role="group"
-                  aria-label="书架排版列数"
-                  title={`调节每行显示列数（当前 ${shelfColumns} 列，支持 ${MIN_SHELF_COLUMNS}–${MAX_SHELF_COLUMNS} 列）`}
-                >
-                  <button
-                    type="button"
-                    className="ebook-shelf-density-step"
-                    disabled={shelfColumns <= MIN_SHELF_COLUMNS}
-                    aria-label="减少每行列数（放大封面）"
-                    title="减少列数（更大封面）"
-                    onClick={() => updateShelfColumns(shelfColumns - 1)}
+                {shelfViewMode === 'grid' && (
+                  <div
+                    className="ebook-shelf-density-slider"
+                    role="group"
+                    aria-label="书架排版列数"
+                    title={`调节每行显示列数（当前 ${shelfColumns} 列，支持 ${MIN_SHELF_COLUMNS}–${MAX_SHELF_COLUMNS} 列）`}
                   >
-                    <svg
-                      width="12"
-                      height="12"
-                      viewBox="0 0 16 16"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      aria-hidden="true"
+                    <button
+                      type="button"
+                      className="ebook-shelf-density-step"
+                      disabled={shelfColumns <= MIN_SHELF_COLUMNS}
+                      aria-label="减少每行列数（放大封面）"
+                      title="减少列数（更大封面）"
+                      onClick={() => updateShelfColumns(shelfColumns - 1)}
                     >
-                      <rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1" />
-                      <rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1" />
-                      <rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1" />
-                      <rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1" />
-                    </svg>
-                  </button>
-                  <div className="ebook-shelf-density-track-wrap">
-                    <input
-                      type="range"
-                      className="ebook-shelf-density-range"
-                      min={MIN_SHELF_COLUMNS}
-                      max={MAX_SHELF_COLUMNS}
-                      step={1}
-                      value={shelfColumns}
-                      style={
-                        {
-                          '--density-pct': `${((shelfColumns - MIN_SHELF_COLUMNS) / Math.max(1, MAX_SHELF_COLUMNS - MIN_SHELF_COLUMNS)) * 100}%`,
-                        } as CSSProperties
-                      }
-                      aria-label="书架每行电子书数量"
-                      onChange={(event) =>
-                        updateShelfColumns(Number(event.target.value))
-                      }
-                    />
+                      <svg
+                        width="12"
+                        height="12"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        aria-hidden="true"
+                      >
+                        <rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1" />
+                        <rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1" />
+                        <rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1" />
+                        <rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1" />
+                      </svg>
+                    </button>
+                    <div className="ebook-shelf-density-track-wrap">
+                      <input
+                        type="range"
+                        className="ebook-shelf-density-range"
+                        min={MIN_SHELF_COLUMNS}
+                        max={MAX_SHELF_COLUMNS}
+                        step={1}
+                        value={shelfColumns}
+                        style={
+                          {
+                            '--density-pct': `${((shelfColumns - MIN_SHELF_COLUMNS) / Math.max(1, MAX_SHELF_COLUMNS - MIN_SHELF_COLUMNS)) * 100}%`,
+                          } as CSSProperties
+                        }
+                        aria-label="书架每行电子书数量"
+                        onChange={(event) =>
+                          updateShelfColumns(Number(event.target.value))
+                        }
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="ebook-shelf-density-step"
+                      disabled={shelfColumns >= MAX_SHELF_COLUMNS}
+                      aria-label="增加每行列数（更紧凑）"
+                      title="增加列数（更紧凑）"
+                      onClick={() => updateShelfColumns(shelfColumns + 1)}
+                    >
+                      <svg
+                        width="12"
+                        height="12"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.45"
+                        aria-hidden="true"
+                      >
+                        <rect x="2" y="2" width="3" height="3" rx="0.6" />
+                        <rect x="6.5" y="2" width="3" height="3" rx="0.6" />
+                        <rect x="11" y="2" width="3" height="3" rx="0.6" />
+                        <rect x="2" y="6.5" width="3" height="3" rx="0.6" />
+                        <rect x="6.5" y="6.5" width="3" height="3" rx="0.6" />
+                        <rect x="11" y="6.5" width="3" height="3" rx="0.6" />
+                        <rect x="2" y="11" width="3" height="3" rx="0.6" />
+                        <rect x="6.5" y="11" width="3" height="3" rx="0.6" />
+                        <rect x="11" y="11" width="3" height="3" rx="0.6" />
+                      </svg>
+                    </button>
+                    <span className="ebook-shelf-density-readout">
+                      {shelfColumns}列
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    className="ebook-shelf-density-step"
-                    disabled={shelfColumns >= MAX_SHELF_COLUMNS}
-                    aria-label="增加每行列数（更紧凑）"
-                    title="增加列数（更紧凑）"
-                    onClick={() => updateShelfColumns(shelfColumns + 1)}
-                  >
-                    <svg
-                      width="12"
-                      height="12"
-                      viewBox="0 0 16 16"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.45"
-                      aria-hidden="true"
-                    >
-                      <rect x="2" y="2" width="3" height="3" rx="0.6" />
-                      <rect x="6.5" y="2" width="3" height="3" rx="0.6" />
-                      <rect x="11" y="2" width="3" height="3" rx="0.6" />
-                      <rect x="2" y="6.5" width="3" height="3" rx="0.6" />
-                      <rect x="6.5" y="6.5" width="3" height="3" rx="0.6" />
-                      <rect x="11" y="6.5" width="3" height="3" rx="0.6" />
-                      <rect x="2" y="11" width="3" height="3" rx="0.6" />
-                      <rect x="6.5" y="11" width="3" height="3" rx="0.6" />
-                      <rect x="11" y="11" width="3" height="3" rx="0.6" />
-                    </svg>
-                  </button>
-                  <span className="ebook-shelf-density-readout">
-                    {shelfColumns}列
-                  </span>
-                </div>
+                )}
 
                 <span className="ebook-shelf-toolbar-sep" aria-hidden="true" />
 
@@ -808,193 +1033,132 @@ export default function EbookWorkspace({
             )}
 
             {visibleBooks.length || visiblePdfBooks.length ? (
-              <section
-                className="ebook-shelf-grid"
-                data-shelf-columns={shelfColumns}
-                style={shelfGridStyle}
-                aria-label="已导入的电子书"
-              >
-                {categoryFilter === 'all' &&
-                  categoryGroups.map(({ category, items: groupedItems }) => {
-                    const previewItems = groupedItems.slice(0, 4);
-                    const isSingleBook = previewItems.length === 1;
-                    const emptySlotsCount = isSingleBook
-                      ? 0
-                      : Math.max(0, 4 - previewItems.length);
-                    let categorySeconds = 0;
-                    for (const row of groupedItems) {
-                      if (row.kind !== 'epub') continue;
-                      const act = loadEpubReadingActivity(
-                        epubProgressKey(row.book),
-                      );
-                      for (const sec of Object.values(
-                        act?.dailySeconds ?? {},
-                      )) {
-                        categorySeconds += sec;
-                      }
-                    }
-                    return (
-                      <button
-                        type="button"
-                        className="ebook-category-folder"
-                        key={`category:${category}`}
-                        aria-label={`打开分类 ${category}，共 ${groupedItems.length} 本书`}
-                        title={`打开分类「${category}」（${groupedItems.length} 本书${categorySeconds > 0 ? ` · 已读 ${formatReadingDurationCompact(categorySeconds)}` : ''}）`}
-                        onClick={() =>
-                          setCategoryFilter(`category:${category}`)
+              shelfViewMode === 'shelf3d' ? (
+                <Bookshelf3DView
+                  tiers={shelf3dTiers}
+                  rootPath={snapshot.rootPath!}
+                  busy={busy}
+                  activeContextKey={activeContext3dKey}
+                  onOpenItem={openShelf3dItem}
+                  onContextMenuItem={openShelf3dContextMenu}
+                  onImport={onImport}
+                />
+              ) : (
+                <section
+                  className="ebook-shelf-grid"
+                  data-shelf-columns={shelfColumns}
+                  style={shelfGridStyle}
+                  aria-label="已导入的电子书"
+                >
+                  {categoryFilter === 'all' &&
+                    categoryGroups.map(({ category, items: groupedItems }) => {
+                      const previewItems = groupedItems.slice(0, 4);
+                      const isSingleBook = previewItems.length === 1;
+                      const emptySlotsCount = isSingleBook
+                        ? 0
+                        : Math.max(0, 4 - previewItems.length);
+                      let categorySeconds = 0;
+                      for (const row of groupedItems) {
+                        if (row.kind !== 'epub') continue;
+                        const act = loadEpubReadingActivity(
+                          epubProgressKey(row.book),
+                        );
+                        for (const sec of Object.values(
+                          act?.dailySeconds ?? {},
+                        )) {
+                          categorySeconds += sec;
                         }
-                      >
-                        <span
-                          className={`ebook-category-folder-preview ${isSingleBook ? 'has-1' : 'has-grid'}`}
-                          aria-hidden="true"
-                        >
-                          {previewItems.map((item, previewIndex) => (
-                            <span
-                              className="ebook-category-folder-cover"
-                              key={`${item.kind}:${item.book.relativePath}:${previewIndex}`}
-                            >
-                              {item.kind === 'epub' ? (
-                                item.metadata?.coverDataUrl ? (
-                                  <img
-                                    src={item.metadata.coverDataUrl}
-                                    alt=""
-                                  />
-                                ) : (
-                                  <span className={`cover-${previewIndex % 6}`}>
-                                    {(
-                                      item.metadata?.title || item.book.title
-                                    ).slice(0, 1)}
-                                  </span>
-                                )
-                              ) : (
-                                <PdfBookCover
-                                  rootPath={rootPath}
-                                  book={item.book}
-                                  colorIndex={previewIndex}
-                                  compact
-                                />
-                              )}
-                              {previewIndex === 3 &&
-                                groupedItems.length > 4 && (
-                                  <em>+{groupedItems.length - 3}</em>
-                                )}
-                            </span>
-                          ))}
-                          {Array.from(
-                            { length: emptySlotsCount },
-                            (_, slotIdx) => (
-                              <span
-                                key={`slot-${slotIdx}`}
-                                className="ebook-category-folder-slot is-empty"
-                              />
-                            ),
-                          )}
-                        </span>
-                        <strong>{category}</strong>
-                      </button>
-                    );
-                  })}
-                {ungroupedBooks.map(({ book, metadata }, index) => {
-                  const title = metadata?.title || book.title;
-                  const progress = metadata?.progress ?? 0;
-                  const progressPercent = Math.round(progress * 100);
-                  const progressKey = epubProgressKey(book);
-                  const plan = loadEpubReadingPlan(progressKey);
-                  const bookExamCount = examCounts.get(examKey(book)) ?? 0;
-                  const isContextActive =
-                    bookContextMenu?.kind === 'epub' &&
-                    bookContextMenu.book.relativePath === book.relativePath;
-                  const openContextAt = (x: number, y: number) => {
-                    setBookContextMenu({
-                      kind: 'epub',
-                      x,
-                      y,
-                      book,
-                      title,
-                      currentCategory: metadata?.manualCategory ?? '',
-                      examCount: bookExamCount,
-                      hasPlan: Boolean(plan),
-                      progressPercent,
-                    });
-                  };
-                  return (
-                    <article
-                      className={`ebook-book-card${isContextActive ? ' is-context-active' : ''}`}
-                      key={book.relativePath}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        openContextAt(event.clientX, event.clientY);
-                      }}
-                    >
-                      <button
-                        type="button"
-                        className="ebook-book-open"
-                        onClick={() => onOpenBook(book)}
-                        onKeyDown={(event) => {
-                          if (
-                            event.key === 'ContextMenu' ||
-                            (event.shiftKey && event.key === 'F10')
-                          ) {
-                            event.preventDefault();
-                            const rect =
-                              event.currentTarget.getBoundingClientRect();
-                            openContextAt(
-                              rect.left + rect.width * 0.5,
-                              rect.top + rect.height * 0.45,
-                            );
+                      }
+                      return (
+                        <button
+                          type="button"
+                          className="ebook-category-folder"
+                          key={`category:${category}`}
+                          aria-label={`打开分类 ${category}，共 ${groupedItems.length} 本书`}
+                          title={`打开分类「${category}」（${groupedItems.length} 本书${categorySeconds > 0 ? ` · 已读 ${formatReadingDurationCompact(categorySeconds)}` : ''}）`}
+                          onClick={() =>
+                            setCategoryFilter(`category:${category}`)
                           }
-                        }}
-                        title={`《${title}》· ${metadata?.lastReadAt ? `读至 ${progressPercent}%` : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}（右键打开操作菜单）`}
-                      >
-                        <span
-                          className={`ebook-book-cover cover-${index % 6}`}
-                          aria-hidden="true"
                         >
-                          {metadata?.coverDataUrl ? (
-                            <img src={metadata.coverDataUrl} alt="" />
-                          ) : (
-                            <>
-                              <span className="ebook-book-cover-rule" />
-                              <strong>{title}</strong>
-                            </>
-                          )}
-                        </span>
-                        <span className="ebook-book-title" title={title}>
-                          {title}
-                        </span>
-                        <span
-                          className="ebook-book-progress"
-                          aria-label={`阅读进度 ${progressPercent}%`}
-                        >
-                          <i style={{ width: `${progressPercent}%` }} />
-                        </span>
-                      </button>
-                    </article>
-                  );
-                })}
-                {ungroupedPdfBooks.map(
-                  ({ book, manualCategory, progress }, index) => {
-                    const count = examCounts.get(examKey(book)) ?? 0;
-                    const pdfMenuKey = `pdf:${book.relativePath}`;
+                          <span
+                            className={`ebook-category-folder-preview ${isSingleBook ? 'has-1' : 'has-grid'}`}
+                            aria-hidden="true"
+                          >
+                            {previewItems.map((item, previewIndex) => (
+                              <span
+                                className="ebook-category-folder-cover"
+                                key={`${item.kind}:${item.book.relativePath}:${previewIndex}`}
+                              >
+                                {item.kind === 'epub' ? (
+                                  item.metadata?.coverDataUrl ? (
+                                    <img
+                                      src={item.metadata.coverDataUrl}
+                                      alt=""
+                                    />
+                                  ) : (
+                                    <span
+                                      className={`cover-${previewIndex % 6}`}
+                                    >
+                                      {(
+                                        item.metadata?.title || item.book.title
+                                      ).slice(0, 1)}
+                                    </span>
+                                  )
+                                ) : (
+                                  <PdfBookCover
+                                    rootPath={rootPath}
+                                    book={item.book}
+                                    colorIndex={previewIndex}
+                                    compact
+                                  />
+                                )}
+                                {previewIndex === 3 &&
+                                  groupedItems.length > 4 && (
+                                    <em>+{groupedItems.length - 3}</em>
+                                  )}
+                              </span>
+                            ))}
+                            {Array.from(
+                              { length: emptySlotsCount },
+                              (_, slotIdx) => (
+                                <span
+                                  key={`slot-${slotIdx}`}
+                                  className="ebook-category-folder-slot is-empty"
+                                />
+                              ),
+                            )}
+                          </span>
+                          <strong>{category}</strong>
+                        </button>
+                      );
+                    })}
+                  {ungroupedBooks.map(({ book, metadata }, index) => {
+                    const title = metadata?.title || book.title;
+                    const progress = metadata?.progress ?? 0;
+                    const progressPercent = Math.round(progress * 100);
+                    const progressKey = epubProgressKey(book);
+                    const plan = loadEpubReadingPlan(progressKey);
+                    const bookExamCount = examCounts.get(examKey(book)) ?? 0;
                     const isContextActive =
-                      bookContextMenu?.kind === 'pdf' &&
+                      bookContextMenu?.kind === 'epub' &&
                       bookContextMenu.book.relativePath === book.relativePath;
                     const openContextAt = (x: number, y: number) => {
                       setBookContextMenu({
-                        kind: 'pdf',
+                        kind: 'epub',
                         x,
                         y,
                         book,
-                        title: book.title,
-                        currentCategory: manualCategory,
-                        pageNumber: progress?.pageNumber,
-                        examCount: count,
+                        title,
+                        currentCategory: metadata?.manualCategory ?? '',
+                        examCount: bookExamCount,
+                        hasPlan: Boolean(plan),
+                        progressPercent,
                       });
                     };
                     return (
                       <article
-                        className={`ebook-book-card ebook-pdf-book-card${isContextActive ? ' is-context-active' : ''}`}
-                        key={pdfMenuKey}
+                        className={`ebook-book-card${isContextActive ? ' is-context-active' : ''}`}
+                        key={book.relativePath}
                         onContextMenu={(event) => {
                           event.preventDefault();
                           openContextAt(event.clientX, event.clientY);
@@ -1003,7 +1167,7 @@ export default function EbookWorkspace({
                         <button
                           type="button"
                           className="ebook-book-open"
-                          onClick={() => onOpenPdfBook(book)}
+                          onClick={() => onOpenBook(book)}
                           onKeyDown={(event) => {
                             if (
                               event.key === 'ContextMenu' ||
@@ -1018,49 +1182,129 @@ export default function EbookWorkspace({
                               );
                             }
                           }}
-                          title={`PDF《${book.title}》· ${progress ? `读至第 ${progress.pageNumber} 页` : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}（右键打开操作菜单）`}
+                          title={`《${title}》· ${metadata?.lastReadAt ? `读至 ${progressPercent}%` : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}（右键打开操作菜单）`}
                         >
-                          <PdfBookCover
-                            rootPath={snapshot.rootPath!}
-                            book={book}
-                            colorIndex={index}
-                          />
-                          <span className="ebook-book-title" title={book.title}>
-                            {book.title}
+                          <span
+                            className={`ebook-book-cover cover-${index % 6}`}
+                            aria-hidden="true"
+                          >
+                            {metadata?.coverDataUrl ? (
+                              <img src={metadata.coverDataUrl} alt="" />
+                            ) : (
+                              <>
+                                <span className="ebook-book-cover-rule" />
+                                <strong>{title}</strong>
+                              </>
+                            )}
+                          </span>
+                          <span className="ebook-book-title" title={title}>
+                            {title}
                           </span>
                           <span
-                            className="ebook-book-progress is-empty"
-                            aria-hidden="true"
-                          />
+                            className="ebook-book-progress"
+                            aria-label={`阅读进度 ${progressPercent}%`}
+                          >
+                            <i style={{ width: `${progressPercent}%` }} />
+                          </span>
                         </button>
                       </article>
                     );
-                  },
-                )}
-                <button
-                  type="button"
-                  className="ebook-book-card ebook-book-add-card"
-                  onClick={onImport}
-                  disabled={busy || !snapshot?.rootPath}
-                  title={
-                    snapshot?.rootPath
-                      ? '选择或拖入 EPUB、PDF 文件到书架'
-                      : '请先选择文件库位置'
-                  }
-                  aria-label="添加电子书到书架，支持 EPUB 和 PDF"
-                >
-                  <div className="ebook-book-add-cover" aria-hidden="true">
-                    <span className="ebook-book-add-plus">＋</span>
-                    <span className="ebook-book-add-label">添加电子书</span>
-                    <span className="ebook-book-add-hint">
-                      EPUB · PDF · 可拖入
-                    </span>
-                    {busy && (
-                      <span className="ebook-book-add-busy-text">导入中…</span>
-                    )}
-                  </div>
-                </button>
-              </section>
+                  })}
+                  {ungroupedPdfBooks.map(
+                    ({ book, manualCategory, progress }, index) => {
+                      const count = examCounts.get(examKey(book)) ?? 0;
+                      const pdfMenuKey = `pdf:${book.relativePath}`;
+                      const isContextActive =
+                        bookContextMenu?.kind === 'pdf' &&
+                        bookContextMenu.book.relativePath === book.relativePath;
+                      const openContextAt = (x: number, y: number) => {
+                        setBookContextMenu({
+                          kind: 'pdf',
+                          x,
+                          y,
+                          book,
+                          title: book.title,
+                          currentCategory: manualCategory,
+                          pageNumber: progress?.pageNumber,
+                          examCount: count,
+                        });
+                      };
+                      return (
+                        <article
+                          className={`ebook-book-card ebook-pdf-book-card${isContextActive ? ' is-context-active' : ''}`}
+                          key={pdfMenuKey}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            openContextAt(event.clientX, event.clientY);
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="ebook-book-open"
+                            onClick={() => onOpenPdfBook(book)}
+                            onKeyDown={(event) => {
+                              if (
+                                event.key === 'ContextMenu' ||
+                                (event.shiftKey && event.key === 'F10')
+                              ) {
+                                event.preventDefault();
+                                const rect =
+                                  event.currentTarget.getBoundingClientRect();
+                                openContextAt(
+                                  rect.left + rect.width * 0.5,
+                                  rect.top + rect.height * 0.45,
+                                );
+                              }
+                            }}
+                            title={`PDF《${book.title}》· ${progress ? `读至第 ${progress.pageNumber} 页` : `${formatBookSize(book.fileSize)} · ${formatBookDate(book.updatedAt)}`}（右键打开操作菜单）`}
+                          >
+                            <PdfBookCover
+                              rootPath={snapshot.rootPath!}
+                              book={book}
+                              colorIndex={index}
+                            />
+                            <span
+                              className="ebook-book-title"
+                              title={book.title}
+                            >
+                              {book.title}
+                            </span>
+                            <span
+                              className="ebook-book-progress is-empty"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </article>
+                      );
+                    },
+                  )}
+                  <button
+                    type="button"
+                    className="ebook-book-card ebook-book-add-card"
+                    onClick={onImport}
+                    disabled={busy || !snapshot?.rootPath}
+                    title={
+                      snapshot?.rootPath
+                        ? '选择或拖入 EPUB、PDF 文件到书架'
+                        : '请先选择文件库位置'
+                    }
+                    aria-label="添加电子书到书架，支持 EPUB 和 PDF"
+                  >
+                    <div className="ebook-book-add-cover" aria-hidden="true">
+                      <span className="ebook-book-add-plus">＋</span>
+                      <span className="ebook-book-add-label">添加电子书</span>
+                      <span className="ebook-book-add-hint">
+                        EPUB · PDF · 可拖入
+                      </span>
+                      {busy && (
+                        <span className="ebook-book-add-busy-text">
+                          导入中…
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                </section>
+              )
             ) : (
               <section className="ebook-shelf-empty ebook-shelf-no-results">
                 <h2>没有找到匹配的电子书</h2>

@@ -13,6 +13,7 @@ const layouts = {
   single: '单页',
   spread: '双页',
   scroll: '连续阅读',
+  folio3d: '3D 精装',
 } as const;
 
 const fitOptions = {
@@ -145,6 +146,34 @@ export function PdfBookTools({
         >
           {choices(layouts, mode, setMode, loading)}
         </WorkspaceMenu>
+        <button
+          type="button"
+          className={mode === 'folio3d' ? 'is-selected' : undefined}
+          aria-pressed={mode === 'folio3d'}
+          disabled={loading}
+          title={
+            mode === 'folio3d'
+              ? '退出 3D 精装书桌，切回平铺双页'
+              : '切换至 3D 实体精装书桌（支持立体翻页与台灯光照）'
+          }
+          onClick={() => setMode(mode === 'folio3d' ? 'spread' : 'folio3d')}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="15"
+            height="15"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M2.5 5.5c3-.9 6.3-.5 9.5 1.3 3.2-1.8 6.5-2.2 9.5-1.3v12.8c-3-.9-6.3-.5-9.5 1.3-3.2-1.8-6.5-2.2-9.5-1.3Z" />
+            <path d="M12 6.8v12.8" />
+          </svg>
+          <span className="pdf-book-tool-label">3D 精装</span>
+        </button>
         <div className="pdf-book-zoom" role="group" aria-label="页面缩放">
           <button
             type="button"

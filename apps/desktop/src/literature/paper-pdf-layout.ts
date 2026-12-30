@@ -566,7 +566,7 @@ export async function computePageContentHash(
     .join('');
 }
 
-export type ReaderMode = 'auto' | 'single' | 'spread' | 'scroll';
+export type ReaderMode = 'auto' | 'single' | 'spread' | 'scroll' | 'folio3d';
 export type ResolvedReaderMode = Exclude<ReaderMode, 'auto'>;
 export type ZoomMode = 'fitPage' | 'fitWidth' | 'manual';
 export type SidebarTab =
@@ -627,7 +627,9 @@ export function readPreferences(
     );
     if (!stored || typeof stored !== 'object') return DEFAULT_PREFERENCES;
     return {
-      mode: ['auto', 'single', 'spread', 'scroll'].includes(stored.mode)
+      mode: ['auto', 'single', 'spread', 'scroll', 'folio3d'].includes(
+        stored.mode,
+      )
         ? stored.mode
         : DEFAULT_PREFERENCES.mode,
       zoomMode: ['fitPage', 'fitWidth', 'manual'].includes(stored.zoomMode)
@@ -679,6 +681,7 @@ export function resolvedMode(
   width: number,
   height: number,
 ): ResolvedReaderMode {
+  if (mode === 'folio3d') return 'folio3d';
   if (mode === 'scroll') return 'scroll';
   if (mode === 'single') return 'single';
   if (mode === 'spread') return width < 720 ? 'single' : 'spread';
@@ -690,7 +693,7 @@ export function pagesForMode(
   pageCount: number,
   mode: ResolvedReaderMode,
 ): number[] {
-  if (mode !== 'spread') return [pageNumber];
+  if (mode !== 'spread' && mode !== 'folio3d') return [pageNumber];
   const first = pageNumber % 2 === 0 ? pageNumber - 1 : pageNumber;
   return first + 1 <= pageCount ? [first, first + 1] : [first];
 }
