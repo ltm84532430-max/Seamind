@@ -1,3 +1,4 @@
+import { StageTools, ToolBank } from '../presentation/InstrumentStage';
 import { bindViewport } from '../../performance/scheduler/demand-frame';
 import { useWorkspacePhase } from '../../performance/lifecycle/use-workspace-runtime';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -3764,66 +3765,68 @@ export function MathSceneGraphViewport({
       </div>
 
       {/* Top Overlay: Camera Presets + Custom Toolbar Slot */}
-      <div className="math-three-overlay-top math-scene-overlay-top">
-        <div className="math-vp-group" role="group" aria-label="视角预设">
-          {is3d && (
-            <>
-              <button
-                type="button"
-                className={`math-vp-btn${activeCamPreset === 'iso' ? ' is-active' : ''}`}
-                title="等轴测三维视角"
-                onClick={() => setCameraPreset('iso')}
-              >
-                等轴
-              </button>
-              <button
-                type="button"
-                className={`math-vp-btn${activeCamPreset === 'top' ? ' is-active' : ''}`}
-                title="正上方俯视视角"
-                onClick={() => setCameraPreset('top')}
-              >
-                俯视
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            className={`math-vp-btn${activeCamPreset === 'front' ? ' is-active' : ''}`}
-            title="正视平面视角"
-            onClick={() => setCameraPreset('front')}
-          >
-            正视
-          </button>
-          <button
-            type="button"
-            className="math-vp-btn"
-            title="重置相机位置与缩放"
-            onClick={() => setCameraPreset('reset')}
-          >
-            复位
-          </button>
-          {framing && (framing.zScale < 1 || axisScale.z !== 1) && (
+      <StageTools>
+        <ToolBank label="视角" kind="camera">
+          <div className="math-vp-group" role="group" aria-label="视角预设">
+            {is3d && (
+              <>
+                <button
+                  type="button"
+                  className={`math-vp-btn${activeCamPreset === 'iso' ? ' is-active' : ''}`}
+                  title="等轴测三维视角"
+                  onClick={() => setCameraPreset('iso')}
+                >
+                  等轴
+                </button>
+                <button
+                  type="button"
+                  className={`math-vp-btn${activeCamPreset === 'top' ? ' is-active' : ''}`}
+                  title="正上方俯视视角"
+                  onClick={() => setCameraPreset('top')}
+                >
+                  俯视
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className={`math-vp-btn${activeCamPreset === 'front' ? ' is-active' : ''}`}
+              title="正视平面视角"
+              onClick={() => setCameraPreset('front')}
+            >
+              正视
+            </button>
             <button
               type="button"
               className="math-vp-btn"
-              title={
-                axisScale.z === 1
-                  ? '均衡曲面高度，保留原始数值'
-                  : '恢复三轴等比例显示'
-              }
-              onClick={() =>
-                setCameraPreset(activeCamPreset ?? 'iso', {
-                  ...DEFAULT_AXIS_STRETCH,
-                  z: axisScale.z === 1 ? framing.zScale : 1,
-                })
-              }
+              title="重置相机位置与缩放"
+              onClick={() => setCameraPreset('reset')}
             >
-              Z ×{axisScale.z}
+              复位
             </button>
-          )}
-        </div>
+            {framing && (framing.zScale < 1 || axisScale.z !== 1) && (
+              <button
+                type="button"
+                className="math-vp-btn"
+                title={
+                  axisScale.z === 1
+                    ? '均衡曲面高度，保留原始数值'
+                    : '恢复三轴等比例显示'
+                }
+                onClick={() =>
+                  setCameraPreset(activeCamPreset ?? 'iso', {
+                    ...DEFAULT_AXIS_STRETCH,
+                    z: axisScale.z === 1 ? framing.zScale : 1,
+                  })
+                }
+              >
+                Z ×{axisScale.z}
+              </button>
+            )}
+          </div>
+        </ToolBank>
         {toolbarSlot}
-      </div>
+      </StageTools>
 
       {/* Blender-Style 3D Orientation Sphere & X/Y/Z Axis Stretch Gizmo */}
       {is3d && (

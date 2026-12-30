@@ -140,7 +140,7 @@ export function Gradient3dInspector({
         </label>
       </div>
 
-      <div className="math-eigen-list">
+      <div className="math-eigen-list math-optimizer-readings">
         <span className="math-section-label">优化器实时读数</span>
         {config.optimizers.map((opt) => {
           const path = result.trajectories[opt];

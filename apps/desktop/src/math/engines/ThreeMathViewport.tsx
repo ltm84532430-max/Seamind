@@ -1,3 +1,4 @@
+import { StageTools, ToolBank } from '../presentation/InstrumentStage';
 import { bindViewport } from '../../performance/scheduler/demand-frame';
 import { useWorkspacePhase } from '../../performance/lifecycle/use-workspace-runtime';
 import { useEffect, useRef, useState } from 'react';
@@ -2885,43 +2886,45 @@ export function ThreeMathViewport({
         </div>
       </div>
 
-      <div className="math-three-overlay-top">
-        {hudAnchors.vertices.length > 0 && !pinnedVertexId && (
-          <span className="math-three-inspect-hint">
-            点击顶点查看坐标 · 滚轮放大显示细节
-          </span>
-        )}
-        <div className="math-three-camera-bar">
-          <button
-            type="button"
-            className="math-chip-btn"
-            onClick={() => applyCameraPreset('iso')}
-          >
-            等轴
-          </button>
-          <button
-            type="button"
-            className="math-chip-btn"
-            onClick={() => applyCameraPreset('top')}
-          >
-            俯视
-          </button>
-          <button
-            type="button"
-            className="math-chip-btn"
-            onClick={() => applyCameraPreset('front')}
-          >
-            正视
-          </button>
-          <button
-            type="button"
-            className="math-chip-btn"
-            onClick={() => applyCameraPreset('reset')}
-          >
-            复位
-          </button>
-        </div>
-      </div>
+      <StageTools>
+        <ToolBank label="视角" kind="camera">
+          {hudAnchors.vertices.length > 0 && !pinnedVertexId && (
+            <span className="math-three-inspect-hint">
+              点击顶点查看坐标 · 滚轮放大显示细节
+            </span>
+          )}
+          <div className="math-three-camera-bar">
+            <button
+              type="button"
+              className="math-chip-btn"
+              onClick={() => applyCameraPreset('iso')}
+            >
+              等轴
+            </button>
+            <button
+              type="button"
+              className="math-chip-btn"
+              onClick={() => applyCameraPreset('top')}
+            >
+              俯视
+            </button>
+            <button
+              type="button"
+              className="math-chip-btn"
+              onClick={() => applyCameraPreset('front')}
+            >
+              正视
+            </button>
+            <button
+              type="button"
+              className="math-chip-btn"
+              onClick={() => applyCameraPreset('reset')}
+            >
+              复位
+            </button>
+          </div>
+        </ToolBank>
+      </StageTools>
 
       {scene.kind === 'gradient-3d' && scene.result.ok && (
         <GradientLossHud config={scene.config} result={scene.result} />

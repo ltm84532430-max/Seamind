@@ -1,5 +1,4 @@
-/* Seamind Math Studio Workspace — Phase 2 Architectural Minimalist Flat CSS
-   100% flat rules (zero nested selectors), aligned with Knowledge Workspace & Seamind Color System 2.0 */
+/* Math Studio layout and controls. The instrument finishes are scoped in instrument.css. */
 
 .math-studio-root {
   --ms-canvas: var(--ui-surface-canvas, var(--bg));
@@ -525,12 +524,12 @@
   color: var(--ms-danger);
 }
 
-/* Knowledge-style Floating Glass + FAB */
+/* Keep creation actions clear of the last visible experiment. */
 .math-kb-fab-container {
-  position: absolute;
-  left: 10px;
-  right: 12px;
-  bottom: 12px;
+  position: relative;
+  flex: none;
+  padding: 6px 9px 9px;
+  border-top: 1px solid var(--ms-seam);
   z-index: 45;
   display: flex;
   flex-direction: column;
@@ -541,25 +540,13 @@
 .math-kb-fab-btn {
   pointer-events: auto;
   display: inline-flex;
-  width: 34px;
-  height: 34px;
+  width: 100%;
+  height: 29px;
+  gap: 5px;
   align-items: center;
   justify-content: center;
-  border: 1px solid color-mix(in srgb, var(--ms-accent) 40%, var(--ms-line));
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--ms-surface) 88%, var(--ms-accent));
-  backdrop-filter: blur(14px);
-  color: var(--ms-accent);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  font-weight: 600;
   cursor: pointer;
-  transition:
-    transform 0.16s ease,
-    box-shadow 0.16s ease;
-}
-
-.math-kb-fab-btn:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
 }
 
 .math-kb-fab-plus {
@@ -572,14 +559,10 @@
 
 .math-kb-fab-popover {
   pointer-events: auto;
-  width: min(220px, 100%);
-  margin-bottom: 8px;
-  border: 1px solid var(--ms-line);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--ms-surface) 92%, transparent);
-  backdrop-filter: blur(18px);
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.3);
-  overflow: hidden;
+  position: absolute;
+  inset: auto 8px calc(100% + 2px);
+  max-height: calc(100vh - 150px);
+  overflow: auto;
   display: flex;
   flex-direction: column;
 }
@@ -1746,40 +1729,6 @@
   background: var(--ms-canvas);
 }
 
-.math-stage-fullscreen-btn {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  z-index: 20;
-  height: 25px;
-  padding: 0 9px;
-  border: 1px solid var(--ms-line);
-  border-radius: 6px;
-  background: var(--ms-surface);
-  color: var(--ms-ink);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.math-stage-fullscreen-btn:hover {
-  border-color: var(--ms-accent);
-  color: var(--ms-accent);
-}
-
-.math-stage-engine-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 23px;
-  padding: 0 9px;
-  border: 1px solid var(--ms-line);
-  border-radius: 999px;
-  background: var(--ms-surface);
-  color: var(--ms-accent);
-  font-size: 11px;
-  font-weight: 600;
-}
-
 .math-three-viewport {
   position: relative;
   width: 100%;
@@ -1790,22 +1739,6 @@
 .math-three-canvas-host {
   width: 100%;
   height: 100%;
-}
-
-.math-three-overlay-top {
-  position: absolute;
-  top: 10px;
-  left: 12px;
-  right: 92px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.math-three-overlay-top > * {
-  pointer-events: auto;
 }
 
 .math-three-camera-bar {
@@ -1882,7 +1815,6 @@
   background: color-mix(in srgb, var(--ms-surface) 92%, transparent);
   color: var(--ms-ink);
   font: 600 16px/1 var(--ui-font, system-ui, sans-serif);
-  backdrop-filter: blur(8px);
   box-shadow: 0 2px 8px color-mix(in srgb, var(--ms-ink) 12%, transparent);
   cursor: pointer;
   outline: none;
@@ -1914,7 +1846,6 @@
   border: 1px solid var(--ms-line);
   border-radius: 10px;
   background: color-mix(in srgb, var(--ms-surface) 86%, transparent);
-  backdrop-filter: blur(12px);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
 
@@ -1982,7 +1913,6 @@
   border: 1px solid var(--ms-line);
   border-radius: 999px;
   background: color-mix(in srgb, var(--ms-surface) 88%, transparent);
-  backdrop-filter: blur(12px);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
 }
 
@@ -3491,7 +3421,6 @@
   border: 1px solid var(--ms-line);
   border-radius: 4px;
   background: color-mix(in srgb, var(--ms-surface) 90%, transparent);
-  backdrop-filter: blur(8px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
   font: 560 10.5px/1.2 var(--mono);
   font-variant-numeric: tabular-nums;
@@ -3557,7 +3486,6 @@
   border: 1px solid var(--ms-line);
   border-radius: 999px;
   background: color-mix(in srgb, var(--ms-surface) 84%, transparent);
-  backdrop-filter: blur(6px);
   color: var(--ms-muted);
   font-size: 10.5px;
   pointer-events: none;
@@ -3569,6 +3497,8 @@
    ============================================================================ */
 
 .math-obj-toolbar {
+  position: relative;
+  z-index: 10;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3577,10 +3507,6 @@
   border-bottom: 1px solid var(--ms-line);
   background: var(--ms-sidebar);
   flex: 0 0 auto;
-}
-
-.math-obj-menu-anchor {
-  position: relative;
 }
 
 .math-obj-add-primary {
@@ -3637,11 +3563,13 @@
 
 .math-obj-dropdown {
   position: absolute;
-  left: 0;
-  top: calc(100% + 5px);
+  box-sizing: border-box;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  top: calc(100% + 1px);
   z-index: 60;
   width: 286px;
-  max-height: 410px;
+  max-height: min(410px, 55vh);
   overflow-y: auto;
   padding: 6px;
   border: 1px solid var(--ms-line);
@@ -3654,6 +3582,8 @@
 }
 
 .math-obj-dropdown.is-presets {
+  left: auto;
+  right: 8px;
   width: 300px;
 }
 
@@ -4783,18 +4713,6 @@
 
 /* Viewport GUI Toolbar (MathBox Space / Bend / Ticks / Probe / Drag) */
 
-.math-scene-overlay-top {
-  flex-wrap: wrap;
-  row-gap: 6px;
-}
-
-.math-vp-gui-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
 .math-vp-group {
   display: inline-flex;
   align-items: center;
@@ -4802,7 +4720,6 @@
   border: 1px solid var(--ms-line);
   border-radius: 7px;
   background: color-mix(in srgb, var(--ms-surface) 90%, transparent);
-  backdrop-filter: blur(8px);
   overflow: hidden;
 }
 
@@ -4851,7 +4768,6 @@
   border: 1px solid var(--ms-line);
   border-radius: 7px;
   background: color-mix(in srgb, var(--ms-surface) 90%, transparent);
-  backdrop-filter: blur(8px);
   color: var(--ms-ink);
   font-size: 11px;
   cursor: pointer;
@@ -4879,7 +4795,6 @@
   border: 1px solid var(--ms-accent);
   border-radius: 7px;
   background: color-mix(in srgb, var(--ms-surface) 92%, transparent);
-  backdrop-filter: blur(8px);
 }
 
 .math-vp-bend-label {
@@ -4925,7 +4840,6 @@
   border: 1px solid var(--ms-line);
   border-radius: 6px;
   background: color-mix(in srgb, var(--ms-surface) 94%, transparent);
-  backdrop-filter: blur(8px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
   white-space: nowrap;
   font: 500 10.5px var(--mono);
@@ -5736,7 +5650,6 @@
   border: 2px dashed var(--ms-accent);
   border-radius: 12px;
   background: color-mix(in srgb, var(--ms-surface) 78%, transparent);
-  backdrop-filter: blur(5px);
   pointer-events: none;
 }
 
@@ -5844,7 +5757,6 @@
   border: 1px solid var(--ms-line);
   border-radius: 4px;
   background: color-mix(in srgb, var(--ms-surface) 92%, transparent);
-  backdrop-filter: blur(8px);
 }
 
 .math-blender-mode-btn {
@@ -5883,7 +5795,6 @@
   border: 1px solid var(--ms-line);
   border-radius: 4px;
   background: color-mix(in srgb, var(--ms-surface) 92%, transparent);
-  backdrop-filter: blur(8px);
 }
 
 .math-blender-axis-chip {

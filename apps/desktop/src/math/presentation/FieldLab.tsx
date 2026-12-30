@@ -1,3 +1,4 @@
+import { StageTools } from './InstrumentStage';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -144,6 +145,7 @@ export default function FieldLab({
           run(draft);
         }}
       >
+        <strong className="msa-legend">方程</strong>
         <div className="msa-row">
           <button type="button" onClick={() => run(fieldExample(mode))}>
             恢复示例
@@ -168,6 +170,11 @@ export default function FieldLab({
           )}
         </div>
         <div className="msa-equation">{equations[mode]}</div>
+        {mode !== 'laplace' && (
+          <strong className="msa-legend">
+            {timed ? '初值与系数' : slice ? '标量场' : '源项'}
+          </strong>
+        )}
         {timed && (
           <>
             {formula('初值 u₀', 'initial')}
@@ -196,24 +203,30 @@ export default function FieldLab({
                 )}
               </div>
             )}
-            <label className="msa-row">
-              边界
-              <select
-                aria-label="边界条件"
-                value={draft.insulated ? 'mirror' : 'fixed'}
-                onChange={(e) =>
-                  change({ insulated: e.target.value === 'mirror' })
-                }
-              >
-                <option value="fixed">给定函数值 · Dirichlet</option>
-                <option value="mirror">零法向导数 · Neumann</option>
-              </select>
-            </label>
           </>
+        )}
+        {!slice && <strong className="msa-legend">边界条件</strong>}
+        {timed && (
+          <label className="msa-row">
+            边界
+            <select
+              aria-label="边界条件"
+              value={draft.insulated ? 'mirror' : 'fixed'}
+              onChange={(e) =>
+                change({ insulated: e.target.value === 'mirror' })
+              }
+            >
+              <option value="fixed">给定函数值 · Dirichlet</option>
+              <option value="mirror">零法向导数 · Neumann</option>
+            </select>
+          </label>
         )}
         {!slice &&
           (!timed || !draft.insulated) &&
           formula(timed ? 'g(x,y,t)' : 'g(x,y)', 'boundary')}
+        <strong className="msa-legend">
+          {slice ? '采样网格' : '求解设置'}
+        </strong>
         <div className="msa-pair">
           {timed &&
             numeric('时长 T', draft.endTime, (v) =>
@@ -290,13 +303,15 @@ export default function FieldLab({
     <>
       {panel && createPortal(controls, panel)}
       <div className="msa msa-stage">
-        <div className="msa-toolbar">
-          <strong>{fieldModes[job?.problem.mode ?? mode]}</strong>
-          <span>{equations[job?.problem.mode ?? mode]}</span>
-          <button type="button" onClick={onExit}>
-            退出分析
-          </button>
-        </div>
+        <StageTools>
+          <div className="msa msa-toolbar">
+            <strong>{fieldModes[job?.problem.mode ?? mode]}</strong>
+            <span>{equations[job?.problem.mode ?? mode]}</span>
+            <button type="button" onClick={onExit}>
+              退出分析
+            </button>
+          </div>
+        </StageTools>
         {reply?.result && job ? (
           <FieldPlayer
             active={active}
@@ -334,18 +349,43 @@ function Diagnostics({
               ? '等距采样'
               : '五点差分 · 超松弛迭代'}
       </strong>
-      <small>
-        网格 {p.segments + 1} × {p.segments + 1} ·{' '}
-        {evolution
-          ? s.steps + ' 步 · Δt = ' + fmt(s.dt)
-          : s.residual != null
-            ? s.steps + ' 次迭代'
-            : s.frames.length + ' 层'}
-      </small>
+      <div className="msa-stats">
+        <span>
+          网格
+          <b>
+            {p.segments + 1} × {p.segments + 1}
+          </b>
+        </span>
+        {evolution ? (
+          <>
+            <span>
+              时间步数<b>{s.steps}</b>
+            </span>
+            <span>
+              Δt<b>{fmt(s.dt)}</b>
+            </span>
+          </>
+        ) : s.residual != null ? (
+          <>
+            <span>
+              迭代次数<b>{s.steps}</b>
+            </span>
+            <span>
+              最大残差<b>{fmt(s.residual)}</b>
+            </span>
+          </>
+        ) : (
+          <span>
+            切片层数<b>{s.frames.length}</b>
+          </span>
+        )}
+      </div>
       {s.residual != null && (
-        <small role={s.converged ? undefined : 'alert'}>
-          {s.converged ? '已收敛' : '达到迭代上限，尚未收敛'} · 最大残差{' '}
-          {fmt(s.residual)}
+        <small
+          className="msa-convergence"
+          role={s.converged ? 'status' : 'alert'}
+        >
+          {s.converged ? '已收敛' : '达到迭代上限，尚未收敛'}
         </small>
       )}
       {s.initialMismatch > 1e-8 && (
@@ -503,22 +543,24 @@ function FieldPlayer({
             onPick={pick}
           />
         )}
-        <div className="msa-map-mode">
-          <button
-            type="button"
-            aria-pressed={!flat}
-            onClick={() => setFlat(false)}
-          >
-            三维
-          </button>
-          <button
-            type="button"
-            aria-pressed={flat}
-            onClick={() => setFlat(true)}
-          >
-            热力图
-          </button>
-        </div>
+        <StageTools>
+          <div className="msa msa-map-mode">
+            <button
+              type="button"
+              aria-pressed={!flat}
+              onClick={() => setFlat(false)}
+            >
+              三维
+            </button>
+            <button
+              type="button"
+              aria-pressed={flat}
+              onClick={() => setFlat(true)}
+            >
+              热力图
+            </button>
+          </div>
+        </StageTools>
         <div className="msa-caption">
           <span>
             {last ? axis + ' = ' + fmt(series.axis[frame]) + ' · ' : ''}u ={' '}
@@ -534,7 +576,7 @@ function FieldPlayer({
       </div>
       <div className="msa-field-bottom">
         {last > 0 && (
-          <div className="msa-row">
+          <div className="msa-row msa-transport">
             <button type="button" onClick={() => seek(0)}>
               起点
             </button>
@@ -547,6 +589,27 @@ function FieldPlayer({
             >
               {playing ? '暂停' : frame === last ? '重播' : '播放'}
             </button>
+            <button
+              type="button"
+              aria-label="上一帧"
+              title="上一帧"
+              disabled={frame === 0}
+              onClick={() => seek(frame - 1)}
+            >
+              ◀
+            </button>
+            <button
+              type="button"
+              aria-label="下一帧"
+              title="下一帧"
+              disabled={frame === last}
+              onClick={() => seek(frame + 1)}
+            >
+              ▶
+            </button>
+            <span>
+              {frame + 1} / {last + 1}
+            </span>
             <input
               aria-label={slice ? '切片高度' : '演化时间'}
               type="range"

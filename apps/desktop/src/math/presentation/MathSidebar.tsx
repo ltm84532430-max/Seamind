@@ -1238,7 +1238,6 @@ export function MathSidebar({
             </div>
           )}
 
-          {/* 4. Knowledge-style Bottom-Right Glassmorphic Floating Action Button */}
           <div className="math-kb-fab-container" ref={fabRef}>
             {(fabOpen || creatingFolder) && (
               <div
@@ -1383,6 +1382,7 @@ export function MathSidebar({
               className={`math-kb-fab-btn${fabOpen || creatingFolder ? ' is-open' : ''}`}
               title="新建数学实验或分区"
               aria-label="新建数学实验或分区"
+              aria-expanded={fabOpen || creatingFolder}
               onClick={() => {
                 if (creatingFolder) {
                   setCreatingFolder(false);
@@ -1405,6 +1405,7 @@ export function MathSidebar({
               >
                 <path d="M8 3v10M3 8h10" />
               </svg>
+              新建实验或分区
             </button>
           </div>
         </>

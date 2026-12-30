@@ -147,6 +147,7 @@ export function ObjectInspectorDrawer({
     <div className="math-obj-drawer" onClick={(e) => e.stopPropagation()}>
       {/* 1. Universal Style Controls: Color Swatches, Stroke, Line Width, Opacity, Reveal */}
       <div className="math-obj-drawer-section">
+        <strong className="math-section-label">外观</strong>
         <div className="math-obj-swatch-row">
           <div className="math-obj-swatches">
             {FORMULA_EXPRESSION_PALETTE.map((hex) => (
@@ -228,6 +229,42 @@ export function ObjectInspectorDrawer({
             />
           </div>
         </div>
+        {obj.kind === 'surface-3d' && (
+          <div className="math-obj-toggle-row">
+            <button
+              type="button"
+              className={`math-obj-toggle-pill${obj.style.showSurfaceGrid ? ' is-active' : ''}`}
+              aria-pressed={Boolean(obj.style.showSurfaceGrid)}
+              disabled={obj.style.wireframe}
+              onClick={() =>
+                patchStyle({
+                  showSurfaceGrid: !obj.style.showSurfaceGrid,
+                })
+              }
+            >
+              曲面网格
+            </button>
+            <button
+              type="button"
+              aria-pressed={obj.style.showContours !== false}
+              disabled={obj.style.wireframe}
+              className={`math-obj-toggle-pill${obj.style.showContours !== false ? ' is-active' : ''}`}
+              onClick={() =>
+                patchStyle({ showContours: obj.style.showContours === false })
+              }
+            >
+              等高线
+            </button>
+            <button
+              type="button"
+              className={`math-obj-toggle-pill${obj.style.wireframe ? ' is-active' : ''}`}
+              aria-pressed={Boolean(obj.style.wireframe)}
+              onClick={() => patchStyle({ wireframe: !obj.style.wireframe })}
+            >
+              线框模式
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 2. Domain & Sampling Controls for curves / surfaces / implicit / polar */}
@@ -238,6 +275,7 @@ export function ObjectInspectorDrawer({
         obj.kind === 'surface-3d' ||
         obj.kind === 'inequality-2d') && (
         <div className="math-obj-drawer-section">
+          <strong className="math-section-label">计算参数</strong>
           {surface && (
             <div
               className="math-obj-toggle-row math-surface-boundary"
@@ -445,43 +483,6 @@ export function ObjectInspectorDrawer({
                 </div>
               )}
             </>
-          )}
-
-          {obj.kind === 'surface-3d' && (
-            <div className="math-obj-toggle-row">
-              <button
-                type="button"
-                className={`math-obj-toggle-pill${obj.style.showSurfaceGrid ? ' is-active' : ''}`}
-                aria-pressed={Boolean(obj.style.showSurfaceGrid)}
-                disabled={obj.style.wireframe}
-                onClick={() =>
-                  patchStyle({
-                    showSurfaceGrid: !obj.style.showSurfaceGrid,
-                  })
-                }
-              >
-                曲面网格
-              </button>
-              <button
-                type="button"
-                aria-pressed={obj.style.showContours !== false}
-                disabled={obj.style.wireframe}
-                className={`math-obj-toggle-pill${obj.style.showContours !== false ? ' is-active' : ''}`}
-                onClick={() =>
-                  patchStyle({ showContours: obj.style.showContours === false })
-                }
-              >
-                等高线
-              </button>
-              <button
-                type="button"
-                className={`math-obj-toggle-pill${obj.style.wireframe ? ' is-active' : ''}`}
-                aria-pressed={Boolean(obj.style.wireframe)}
-                onClick={() => patchStyle({ wireframe: !obj.style.wireframe })}
-              >
-                线框模式
-              </button>
-            </div>
           )}
 
           {obj.kind === 'inequality-2d' && (

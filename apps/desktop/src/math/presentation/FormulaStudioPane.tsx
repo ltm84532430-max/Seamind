@@ -36,6 +36,7 @@ import {
   serializeNamedMatrixDef,
   type MatrixName,
 } from '../solvers/matrix-algebra';
+import { WorkspaceMenu } from '../../components/WorkspaceMenu';
 import { ScrubNumber } from './ScrubNumber';
 
 export interface FormulaStudioPaneProps {
@@ -53,7 +54,6 @@ export interface FormulaStudioPaneProps {
   onChangeObjects: (next: MathSceneObject[]) => void;
   onChangeView: (next: MathCoordinateView) => void;
   onChangeParams: (next: FormulaParameterItem[]) => void;
-  onAnalyzeSurface?: () => void;
   onComposeStoryDeck: () => void;
   onSendToPython: () => void;
 }
@@ -123,7 +123,6 @@ export function FormulaStudioPane({
   onChangeObjects,
   onChangeView,
   onChangeParams,
-  onAnalyzeSurface,
   onComposeStoryDeck,
   onSendToPython,
 }: FormulaStudioPaneProps) {
@@ -826,16 +825,6 @@ export function FormulaStudioPane({
           )}
         </div>
 
-        {onAnalyzeSurface && (
-          <button
-            type="button"
-            className="math-obj-tool-btn"
-            onClick={onAnalyzeSurface}
-          >
-            曲面分析
-          </button>
-        )}
-
         <button
           type="button"
           className="math-obj-tool-btn is-accent"
@@ -849,7 +838,7 @@ export function FormulaStudioPane({
       {/* 2. Main Scrollable Math Object Stack + Customizable Parameter Sliders */}
       <div className="math-fs-scroll">
         <div className="math-obj-list">
-          {evaluatedScene.items.map((evalItem) => {
+          {evaluatedScene.items.map((evalItem, index) => {
             const obj = evalItem.object;
             const kindMeta = MATH_OBJECT_KIND_BY_ID[obj.kind];
             const isEditing = editingId === obj.id;
@@ -861,7 +850,9 @@ export function FormulaStudioPane({
                 className={`math-obj-card${isEditing ? ' is-editing' : ''}${isExpanded ? ' is-expanded' : ''}${!obj.visible ? ' is-hidden' : ''}`}
               >
                 <div className="math-obj-card-head">
-                  {/* Style & visibility swatch dot */}
+                  <span className="math-channel-number">
+                    {String(index + 1).padStart(2, '0')}
+                  </span>
                   <button
                     type="button"
                     className="math-fs-color-dot"
@@ -1083,7 +1074,6 @@ export function FormulaStudioPane({
                     );
                   })()}
 
-                  {/* Quick Hover / Always-Accessible Object Actions */}
                   <div className="math-obj-actions">
                     {obj.kind === 'explicit-2d' && (
                       <button
@@ -1095,97 +1085,118 @@ export function FormulaStudioPane({
                         d/dx
                       </button>
                     )}
-                    {onToggleFavorite &&
-                      (() => {
-                        const isFavorited = favoriteSignatureSet.has(
-                          getMathFavoriteSignature(obj),
-                        );
-                        const canFavorite =
-                          Boolean(obj.raw.trim()) ||
-                          obj.kind === 'ode-system' ||
-                          obj.kind === 'point-plane';
-                        return (
-                          <button
-                            type="button"
-                            className={`math-obj-icon-btn math-obj-fav-btn${isFavorited ? ' is-fav' : ''}`}
-                            title={
-                              isFavorited
-                                ? '已收藏（点击移出函数收藏库）'
-                                : '收藏此函数（下次可直接拖入可视化与计算）'
-                            }
-                            aria-label={isFavorited ? '取消收藏' : '收藏此函数'}
-                            aria-pressed={isFavorited}
-                            disabled={!canFavorite}
-                            onClick={() => {
-                              const refStrings =
-                                obj.kind === 'ode-system' && obj.odeData
-                                  ? [
-                                      obj.odeData.dxExpr,
-                                      obj.odeData.dyExpr,
-                                      obj.odeData.dzExpr,
-                                    ]
-                                  : obj.kind === 'matrix-transform' ||
-                                      obj.kind === 'vector' ||
-                                      obj.kind === 'point-plane'
-                                    ? []
-                                    : [obj.raw];
-                              const refNames = new Set(
-                                extractFreeParameters(refStrings),
-                              );
-                              const referencedParams = syncedParams.filter(
-                                (p) => refNames.has(p.name),
-                              );
-                              onToggleFavorite(
-                                obj,
-                                evalItem.latex,
-                                referencedParams,
-                              );
-                            }}
-                          >
-                            <svg
-                              viewBox="0 0 16 16"
-                              width={12}
-                              height={12}
-                              fill={isFavorited ? 'currentColor' : 'none'}
-                              stroke="currentColor"
-                              strokeWidth={1.45}
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              aria-hidden="true"
-                            >
-                              <path d="M8 1.9l1.85 3.75 4.15.6-3 2.92.7 4.13L8 11.35 4.3 13.3l.7-4.13-3-2.92 4.15-.6L8 1.9Z" />
-                            </svg>
-                          </button>
-                        );
-                      })()}
                     <button
                       type="button"
                       className={`math-obj-icon-btn${isExpanded ? ' is-active' : ''}`}
-                      title="展开样式、定义域与专属 GUI 属性"
+                      aria-expanded={isExpanded}
+                      title={isExpanded ? '收起参数' : '外观与计算参数'}
                       onClick={() =>
                         setExpandedId((curr) =>
                           curr === obj.id ? null : obj.id,
                         )
                       }
                     >
-                      ⚙
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        aria-hidden="true"
+                      >
+                        <path d="M1 5h4m3 0h7M1 11h7m3 0h4" />
+                        <circle cx="6" cy="5" r="1.7" />
+                        <circle cx="10" cy="11" r="1.7" />
+                      </svg>
                     </button>
-                    <button
-                      type="button"
-                      className="math-obj-icon-btn"
-                      title="复制对象"
-                      onClick={() => handleDuplicate(obj)}
+                    <WorkspaceMenu
+                      label="更多对象操作"
+                      triggerClassName="math-obj-icon-btn"
+                      panelClassName="math-channel-menu"
                     >
-                      ⎘
-                    </button>
-                    <button
-                      type="button"
-                      className="math-obj-icon-btn is-danger"
-                      title="删除对象"
-                      onClick={() => handleRemove(obj.id)}
-                    >
-                      ×
-                    </button>
+                      {onToggleFavorite &&
+                        (() => {
+                          const isFavorited = favoriteSignatureSet.has(
+                            getMathFavoriteSignature(obj),
+                          );
+                          const canFavorite =
+                            Boolean(obj.raw.trim()) ||
+                            obj.kind === 'ode-system' ||
+                            obj.kind === 'point-plane';
+                          return (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className={`math-obj-fav-btn${isFavorited ? ' is-fav' : ''}`}
+                              title={
+                                isFavorited
+                                  ? '已收藏（点击移出函数收藏库）'
+                                  : '收藏此函数（下次可直接拖入可视化与计算）'
+                              }
+                              aria-label={
+                                isFavorited ? '取消收藏' : '收藏此函数'
+                              }
+                              disabled={!canFavorite}
+                              onClick={() => {
+                                const refStrings =
+                                  obj.kind === 'ode-system' && obj.odeData
+                                    ? [
+                                        obj.odeData.dxExpr,
+                                        obj.odeData.dyExpr,
+                                        obj.odeData.dzExpr,
+                                      ]
+                                    : obj.kind === 'matrix-transform' ||
+                                        obj.kind === 'vector' ||
+                                        obj.kind === 'point-plane'
+                                      ? []
+                                      : [obj.raw];
+                                const refNames = new Set(
+                                  extractFreeParameters(refStrings),
+                                );
+                                const referencedParams = syncedParams.filter(
+                                  (p) => refNames.has(p.name),
+                                );
+                                onToggleFavorite(
+                                  obj,
+                                  evalItem.latex,
+                                  referencedParams,
+                                );
+                              }}
+                            >
+                              <svg
+                                viewBox="0 0 16 16"
+                                width={12}
+                                height={12}
+                                fill={isFavorited ? 'currentColor' : 'none'}
+                                stroke="currentColor"
+                                strokeWidth={1.45}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="M8 1.9l1.85 3.75 4.15.6-3 2.92.7 4.13L8 11.35 4.3 13.3l.7-4.13-3-2.92 4.15-.6L8 1.9Z" />
+                              </svg>
+                              {isFavorited ? '取消收藏' : '收藏此函数'}
+                            </button>
+                          );
+                        })()}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleDuplicate(obj)}
+                      >
+                        复制对象
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="is-danger"
+                        onClick={() => handleRemove(obj.id)}
+                      >
+                        删除对象
+                      </button>
+                    </WorkspaceMenu>
                   </div>
                 </div>
 

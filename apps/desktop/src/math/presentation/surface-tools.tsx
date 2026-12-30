@@ -140,7 +140,10 @@ export function Profile({
   name: string;
   color: string;
 }) {
-  const values = points.map((d) => (slope ? d.slope : (d.point?.[2] ?? null)));
+  const values = points.map((d) => {
+    const value = slope ? d.slope : d.point?.[2];
+    return value != null && Number.isFinite(value) ? value : null;
+  });
   const finite = values.filter(
     (v): v is number => v !== null && Number.isFinite(v),
   );
@@ -148,8 +151,19 @@ export function Profile({
   const lo = Math.min(...finite),
     hi = Math.max(...finite);
   const y = (v: number) => (hi === lo ? 34 : 62 - ((v - lo) * 56) / (hi - lo));
-  const x = (i: number) => (i * 300) / (values.length - 1);
-  const marker = (300 * -points[0].t) / (points.at(-1)!.t - points[0].t || 1);
+  const last = values.length - 1;
+  const x = (i: number) => (last ? (i * 300) / last : 150);
+  const span = points[last].t - points[0].t;
+  const cursor = span
+    ? Math.max(0, Math.min(last, (-points[0].t * last) / span))
+    : last / 2;
+  const nearest = Math.round(cursor);
+  const marker = x(cursor);
+  const selected = values[nearest];
+  const pick = (i: number) => {
+    const p = points[i]?.point;
+    if (p) onPick(p);
+  };
   const path = values
     .map((v, i) =>
       v === null
@@ -163,7 +177,10 @@ export function Profile({
   return (
     <div className="msa-profile">
       <div>
-        <strong>{name}</strong>
+        <strong>
+          <i style={{ background: color }} />
+          {name}
+        </strong>
         <small>
           {fmt(lo)} … {fmt(hi)}
         </small>
@@ -172,16 +189,38 @@ export function Profile({
         viewBox="0 0 300 68"
         preserveAspectRatio="none"
         aria-label={name}
-        role="img"
+        role="slider"
+        tabIndex={0}
+        aria-valuemin={0}
+        aria-valuemax={last}
+        aria-valuenow={nearest}
+        aria-valuetext={selected == null ? '无有效值' : fmt(selected)}
+        onKeyDown={(event) => {
+          const { key } = event;
+          if (
+            ![
+              'ArrowLeft',
+              'ArrowRight',
+              'ArrowUp',
+              'ArrowDown',
+              'Home',
+              'End',
+            ].includes(key)
+          )
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          const step =
+            key === 'ArrowLeft' || key === 'ArrowDown' || key === 'End'
+              ? -1
+              : 1;
+          let i = key === 'Home' ? 0 : key === 'End' ? last : nearest + step;
+          while (i >= 0 && i <= last && !points[i].point) i += step;
+          pick(i);
+        }}
         onClick={(e) => {
           const box = e.currentTarget.getBoundingClientRect();
-          const sample =
-            points[
-              Math.round(
-                ((e.clientX - box.left) / box.width) * (points.length - 1),
-              )
-            ];
-          if (sample?.point) onPick(sample.point);
+          pick(Math.round(((e.clientX - box.left) / box.width) * last));
         }}
       >
         {lo <= 0 && hi >= 0 && (
@@ -192,7 +231,22 @@ export function Profile({
           stroke="currentColor"
           strokeDasharray="3 3"
         />
-        <path fill="none" stroke={color} strokeWidth="2" d={path} />
+        <path
+          fill="none"
+          stroke={color}
+          strokeWidth="2"
+          vectorEffect="non-scaling-stroke"
+          d={path}
+        />
+        {selected != null && (
+          <path
+            d={`M${x(nearest)} ${y(selected)}h0.01`}
+            vectorEffect="non-scaling-stroke"
+            stroke="currentColor"
+            strokeWidth="6"
+            strokeLinecap="round"
+          />
+        )}
       </svg>
     </div>
   );

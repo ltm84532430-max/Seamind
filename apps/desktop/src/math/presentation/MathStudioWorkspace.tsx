@@ -127,7 +127,9 @@ import { LinearAlgebraInspector } from './inspectors/LinearAlgebraInspector';
 import { ProbabilityInspector } from './inspectors/ProbabilityInspector';
 import { VectorField3dInspector } from './inspectors/VectorField3dInspector';
 import { MathSidebar, type MathSidebarTab } from './MathSidebar';
+import { InstrumentStage } from './InstrumentStage';
 import './math-studio.css';
+import './instrument.css';
 
 export interface MathStudioWorkspaceProps {
   active: boolean;
@@ -199,7 +201,9 @@ export default function MathStudioWorkspace({
   const [dropTargetZone, setDropTargetZone] = useState<
     'editor' | 'stage' | null
   >(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarPreference, setSidebarCollapsed] = useState<boolean | null>(
+    null,
+  );
   const [stageFullscreen, setStageFullscreen] = useState(false);
   const [editorWidth, setEditorWidth] = useState<number>(() =>
     loadSavedEditorWidth(),
@@ -279,6 +283,9 @@ export default function MathStudioWorkspace({
     return () => ro.disconnect();
   }, []);
 
+  // Compact automatically until the user explicitly chooses a rail width.
+  const sidebarCollapsed =
+    sidebarPreference ?? (containerWidth > 0 && containerWidth < 1040);
   const sidebarWidth = sidebarCollapsed
     ? MATH_SIDEBAR_COLLAPSED_WIDTH
     : MATH_SIDEBAR_EXPANDED_WIDTH;
@@ -1443,7 +1450,7 @@ export default function MathStudioWorkspace({
       <MathSidebar
         active={active}
         collapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+        onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
         sidebarTab={sidebarTab}
         onChangeSidebarTab={setSidebarTab}
         folders={vault.folders}
@@ -1646,9 +1653,6 @@ export default function MathStudioWorkspace({
           )}
           {!analyzing && activeTab === 'formula' && evaluatedObjectScene && (
             <FormulaStudioPane
-              onAnalyzeSurface={() =>
-                setAnalysisSource({ id: activeDoc.id, tab: 'formula' })
-              }
               objects={sceneObjects}
               view={coordinateView}
               params={formulaParams}
@@ -1791,25 +1795,13 @@ export default function MathStudioWorkspace({
               )}
 
               {activeDoc.domain === 'gradient-3d' && gradientResult && (
-                <>
-                  <button
-                    type="button"
-                    className="math-obj-tool-btn is-accent"
-                    onClick={() => {
-                      setGradPlaying(false);
-                      setAnalysisSource({ id: activeDoc.id, tab: 'lab' });
-                    }}
-                  >
-                    曲面分析 · 跟随优化轨迹
-                  </button>
-                  <Gradient3dInspector
-                    config={activeDoc.gradient3d}
-                    result={gradientResult}
-                    onUpdate={updateGrad3d}
-                    onToggleOptimizer={toggleOptimizer}
-                    onStartPlayback={() => setGradPlaying(true)}
-                  />
-                </>
+                <Gradient3dInspector
+                  config={activeDoc.gradient3d}
+                  result={gradientResult}
+                  onUpdate={updateGrad3d}
+                  onToggleOptimizer={toggleOptimizer}
+                  onStartPlayback={() => setGradPlaying(true)}
+                />
               )}
 
               {activeDoc.domain === 'probability' && (
@@ -1895,263 +1887,278 @@ export default function MathStudioWorkspace({
             </div>
           </div>
         )}
-        <button
-          type="button"
-          className="math-stage-fullscreen-btn"
-          title={stageFullscreen ? '退出画布放大' : '放大可视化舞台'}
-          onClick={() => setStageFullscreen((v) => !v)}
-        >
-          {stageFullscreen ? '还原分栏' : '全屏画布'}
-        </button>
-
-        {analyzing ? (
-          <Suspense fallback={<div>正在加载曲面分析…</div>}>
-            <SurfaceLab
-              key={activeDoc.id}
-              active={active}
-              onSaveField={(fieldProblem) =>
-                mutateActiveDoc((d) => ({ ...d, fieldProblem }))
-              }
-              panel={analysisPanel}
-              doc={activeDoc}
-              objects={sceneObjects}
-              parameters={formulaParams}
-              gradient={activeTab === 'lab' ? gradientResult : null}
-              onClose={() => {
-                setStageFullscreen(false);
-                setAnalysisSource(null);
-              }}
-              onSave={(surfaceSections) =>
-                mutateActiveDoc((d) => ({ ...d, surfaceSections }))
-              }
-              pythonPath={selectedPythonPath}
-            />
-          </Suspense>
-        ) : activeTab === 'python' ? (
-          <PythonOutputStage
-            running={pyRunning}
-            output={pyOutputsById[activeDoc.id] ?? null}
-            packages={pyPackages}
-            onRun={() => void handleRunPython()}
-            onCopyInstallCmd={handleCopyInstallCmd}
-          />
-        ) : activeTab === 'process' && processTrace && currentProcessStep ? (
-          <div className="math-process-stage-wrap">
-            <div className="math-process-stage-viewport">
-              {isStoryDeckMode && evaluatedStoryFrame ? (
-                <MathSceneGraphViewport
-                  theme={theme}
-                  view={evaluatedStoryFrame.effectiveView}
-                  evaluatedScene={evaluatedStoryFrame.evaluatedScene}
-                  toolMode="orbit"
-                  cameraKeyframe={evaluatedStoryFrame.slide.camera ?? null}
-                  cameraCaptureRef={storyCameraCaptureRef}
-                />
-              ) : currentProcessStep.geometry.kind === 'matrix-3d' ? (
-                <ThreeMathViewport
-                  theme={theme}
-                  scene={{
-                    kind: 'matrix-process',
-                    geometry: currentProcessStep.geometry,
-                    tau: currentProcessStep.supportsMorph ? processTau : 1,
-                  }}
-                />
-              ) : currentProcessStep.geometry.kind === 'gauss-3d' ? (
-                <ThreeMathViewport
-                  theme={theme}
-                  scene={{
-                    kind: 'gauss-3d',
-                    geometry: currentProcessStep.geometry,
-                  }}
-                />
-              ) : (
-                <EChartsMathViewport
-                  theme={theme}
-                  scene={{
-                    kind: 'process-2d',
-                    geometry: currentProcessStep.geometry,
-                  }}
-                />
-              )}
-            </div>
-            <MathProcessTimeline
-              trace={processTrace}
-              currentStepIndex={clampedProcessStepIndex}
-              tau={currentProcessStep.supportsMorph ? processTau : 1}
-              playing={processPlaying}
-              speed={processSpeed}
-              guessMode={guessMode}
-              guessScore={guessScore}
-              pendingGuess={pendingGuess}
-              onStepChange={(idx) => {
-                setProcessPlaying(false);
-                goToProcessStep(idx, { animateMorph: true });
-              }}
-              onStepDelta={(delta) => {
-                setProcessPlaying(false);
-                goToProcessStep(clampedProcessStepIndex + delta, {
-                  animateMorph: true,
-                });
-              }}
-              onReset={() => {
-                setProcessPlaying(false);
-                setPendingGuess(null);
-                goToProcessStep(0, { bypassGuess: true, animateMorph: false });
-              }}
-              onTogglePlay={() => {
-                if (processPlaying) {
-                  setProcessPlaying(false);
-                  return;
+        <InstrumentStage
+          label={
+            activeTab === 'python' ? 'Python 输出' : activeDomainMeta.shortLabel
+          }
+          fullscreen={stageFullscreen}
+          onToggle={() => setStageFullscreen((v) => !v)}
+          onAnalyze={
+            !analyzing &&
+            (activeTab === 'formula' ||
+              (activeTab === 'lab' && activeDoc.domain === 'gradient-3d'))
+              ? () => {
+                  setGradPlaying(false);
+                  setAnalysisSource({ id: activeDoc.id, tab: activeTab });
                 }
-                if (clampedProcessStepIndex >= processTrace.steps.length - 1) {
+              : undefined
+          }
+        >
+          {analyzing ? (
+            <Suspense fallback={<div>正在加载曲面分析…</div>}>
+              <SurfaceLab
+                key={activeDoc.id}
+                active={active}
+                onSaveField={(fieldProblem) =>
+                  mutateActiveDoc((d) => ({ ...d, fieldProblem }))
+                }
+                panel={analysisPanel}
+                doc={activeDoc}
+                objects={sceneObjects}
+                parameters={formulaParams}
+                gradient={activeTab === 'lab' ? gradientResult : null}
+                onClose={() => {
+                  setStageFullscreen(false);
+                  setAnalysisSource(null);
+                }}
+                onSave={(surfaceSections) =>
+                  mutateActiveDoc((d) => ({ ...d, surfaceSections }))
+                }
+                pythonPath={selectedPythonPath}
+              />
+            </Suspense>
+          ) : activeTab === 'python' ? (
+            <PythonOutputStage
+              running={pyRunning}
+              output={pyOutputsById[activeDoc.id] ?? null}
+              packages={pyPackages}
+              onRun={() => void handleRunPython()}
+              onCopyInstallCmd={handleCopyInstallCmd}
+            />
+          ) : activeTab === 'process' && processTrace && currentProcessStep ? (
+            <div className="math-process-stage-wrap">
+              <div className="math-process-stage-viewport">
+                {isStoryDeckMode && evaluatedStoryFrame ? (
+                  <MathSceneGraphViewport
+                    theme={theme}
+                    view={evaluatedStoryFrame.effectiveView}
+                    evaluatedScene={evaluatedStoryFrame.evaluatedScene}
+                    toolMode="orbit"
+                    cameraKeyframe={evaluatedStoryFrame.slide.camera ?? null}
+                    cameraCaptureRef={storyCameraCaptureRef}
+                  />
+                ) : currentProcessStep.geometry.kind === 'matrix-3d' ? (
+                  <ThreeMathViewport
+                    theme={theme}
+                    scene={{
+                      kind: 'matrix-process',
+                      geometry: currentProcessStep.geometry,
+                      tau: currentProcessStep.supportsMorph ? processTau : 1,
+                    }}
+                  />
+                ) : currentProcessStep.geometry.kind === 'gauss-3d' ? (
+                  <ThreeMathViewport
+                    theme={theme}
+                    scene={{
+                      kind: 'gauss-3d',
+                      geometry: currentProcessStep.geometry,
+                    }}
+                  />
+                ) : (
+                  <EChartsMathViewport
+                    theme={theme}
+                    scene={{
+                      kind: 'process-2d',
+                      geometry: currentProcessStep.geometry,
+                    }}
+                  />
+                )}
+              </div>
+              <MathProcessTimeline
+                trace={processTrace}
+                currentStepIndex={clampedProcessStepIndex}
+                tau={currentProcessStep.supportsMorph ? processTau : 1}
+                playing={processPlaying}
+                speed={processSpeed}
+                guessMode={guessMode}
+                guessScore={guessScore}
+                pendingGuess={pendingGuess}
+                onStepChange={(idx) => {
+                  setProcessPlaying(false);
+                  goToProcessStep(idx, { animateMorph: true });
+                }}
+                onStepDelta={(delta) => {
+                  setProcessPlaying(false);
+                  goToProcessStep(clampedProcessStepIndex + delta, {
+                    animateMorph: true,
+                  });
+                }}
+                onReset={() => {
+                  setProcessPlaying(false);
+                  setPendingGuess(null);
                   goToProcessStep(0, {
                     bypassGuess: true,
                     animateMorph: false,
                   });
-                }
-                setProcessPlaying(true);
-              }}
-              onChangeSpeed={(nextSpeed) => setProcessSpeed(nextSpeed)}
-              onChangeTau={(nextTau) => {
-                setProcessPlaying(false);
-                setMorphTrigger(0);
-                setProcessTau(nextTau);
-              }}
-              onToggleGuessMode={() => {
-                setGuessMode((prev) => {
-                  const next = !prev;
-                  if (!next) setPendingGuess(null);
-                  return next;
-                });
-              }}
-              onResolveGuess={(correct) => {
-                if (!pendingGuess) return;
-                const chId = pendingGuess.challenge.id;
-                const target = pendingGuess.targetStepIndex;
-                setAnsweredGuessIds((prev) => ({ ...prev, [chId]: true }));
-                setGuessScore((prev) => ({
-                  correct: prev.correct + (correct ? 1 : 0),
-                  total: prev.total + 1,
-                }));
-                goToProcessStep(target, {
-                  bypassGuess: true,
-                  animateMorph: true,
-                });
-              }}
-              onSkipGuess={() => {
-                if (!pendingGuess) return;
-                const chId = pendingGuess.challenge.id;
-                const target = pendingGuess.targetStepIndex;
-                setAnsweredGuessIds((prev) => ({ ...prev, [chId]: true }));
-                setGuessScore((prev) => ({
-                  correct: prev.correct,
-                  total: prev.total + 1,
-                }));
-                goToProcessStep(target, {
-                  bypassGuess: true,
-                  animateMorph: true,
-                });
+                }}
+                onTogglePlay={() => {
+                  if (processPlaying) {
+                    setProcessPlaying(false);
+                    return;
+                  }
+                  if (
+                    clampedProcessStepIndex >=
+                    processTrace.steps.length - 1
+                  ) {
+                    goToProcessStep(0, {
+                      bypassGuess: true,
+                      animateMorph: false,
+                    });
+                  }
+                  setProcessPlaying(true);
+                }}
+                onChangeSpeed={(nextSpeed) => setProcessSpeed(nextSpeed)}
+                onChangeTau={(nextTau) => {
+                  setProcessPlaying(false);
+                  setMorphTrigger(0);
+                  setProcessTau(nextTau);
+                }}
+                onToggleGuessMode={() => {
+                  setGuessMode((prev) => {
+                    const next = !prev;
+                    if (!next) setPendingGuess(null);
+                    return next;
+                  });
+                }}
+                onResolveGuess={(correct) => {
+                  if (!pendingGuess) return;
+                  const chId = pendingGuess.challenge.id;
+                  const target = pendingGuess.targetStepIndex;
+                  setAnsweredGuessIds((prev) => ({ ...prev, [chId]: true }));
+                  setGuessScore((prev) => ({
+                    correct: prev.correct + (correct ? 1 : 0),
+                    total: prev.total + 1,
+                  }));
+                  goToProcessStep(target, {
+                    bypassGuess: true,
+                    animateMorph: true,
+                  });
+                }}
+                onSkipGuess={() => {
+                  if (!pendingGuess) return;
+                  const chId = pendingGuess.challenge.id;
+                  const target = pendingGuess.targetStepIndex;
+                  setAnsweredGuessIds((prev) => ({ ...prev, [chId]: true }));
+                  setGuessScore((prev) => ({
+                    correct: prev.correct,
+                    total: prev.total + 1,
+                  }));
+                  goToProcessStep(target, {
+                    bypassGuess: true,
+                    animateMorph: true,
+                  });
+                }}
+              />
+            </div>
+          ) : activeTab === 'formula' && evaluatedObjectScene ? (
+            <MathSceneGraphViewport
+              theme={theme}
+              view={coordinateView}
+              evaluatedScene={evaluatedObjectScene}
+              toolMode={viewportToolMode}
+              onDragHandle={handleDragSceneHandle}
+              toolbarSlot={
+                <ViewportGuiToolbar
+                  items={evaluatedObjectScene.items}
+                  view={coordinateView}
+                  is3d={evaluatedObjectScene.is3d}
+                  toolMode={viewportToolMode}
+                  onChangeView={changeCoordinateView}
+                  onChangeToolMode={setViewportToolMode}
+                />
+              }
+            />
+          ) : activeDoc.domain === 'calculus' && calculusResult ? (
+            <EChartsMathViewport
+              theme={theme}
+              scene={{
+                kind: 'calculus',
+                config: activeDoc.calculus,
+                result: calculusResult,
               }}
             />
-          </div>
-        ) : activeTab === 'formula' && evaluatedObjectScene ? (
-          <MathSceneGraphViewport
-            theme={theme}
-            view={coordinateView}
-            evaluatedScene={evaluatedObjectScene}
-            toolMode={viewportToolMode}
-            onDragHandle={handleDragSceneHandle}
-            toolbarSlot={
-              <ViewportGuiToolbar
-                items={evaluatedObjectScene.items}
-                view={coordinateView}
-                is3d={evaluatedObjectScene.is3d}
-                toolMode={viewportToolMode}
-                onChangeView={changeCoordinateView}
-                onChangeToolMode={setViewportToolMode}
-              />
-            }
-          />
-        ) : activeDoc.domain === 'calculus' && calculusResult ? (
-          <EChartsMathViewport
-            theme={theme}
-            scene={{
-              kind: 'calculus',
-              config: activeDoc.calculus,
-              result: calculusResult,
-            }}
-          />
-        ) : activeDoc.domain === 'probability' && isCltMode && cltResult ? (
-          <EChartsMathViewport
-            theme={theme}
-            scene={{ kind: 'clt', result: cltResult }}
-          />
-        ) : activeDoc.domain === 'probability' && probabilityResult ? (
-          <EChartsMathViewport
-            theme={theme}
-            scene={{
-              kind: 'probability',
-              config: activeDoc.probability,
-              result: probabilityResult,
-            }}
-          />
-        ) : activeDoc.domain === 'linear-algebra' && linAlgResult ? (
-          <ThreeMathViewport
-            theme={theme}
-            scene={{
-              kind: 'linear-algebra',
-              config: activeDoc.linearAlgebra,
-              result: linAlgResult,
-            }}
-            linAlgPlaying={linAlgPlaying}
-            onToggleLinAlgPlay={() => setLinAlgPlaying((v) => !v)}
-            onScrubLinAlgT={(nextT) => {
-              setLinAlgPlaying(false);
-              updateLinAlg({ t: nextT });
-            }}
-          />
-        ) : activeDoc.domain === 'gradient-3d' && gradientResult ? (
-          <ThreeMathViewport
-            theme={theme}
-            scene={{
-              kind: 'gradient-3d',
-              config: activeDoc.gradient3d,
-              result: gradientResult,
-            }}
-            gradPlaying={gradPlaying}
-            onToggleGradPlay={() => setGradPlaying((v) => !v)}
-            onScrubGradStep={(nextStep) => {
-              setGradPlaying(false);
-              updateGrad3d({ currentStep: nextStep });
-            }}
-          />
-        ) : activeDoc.domain === 'vector-field-3d' && vectorFieldResult ? (
-          <ThreeMathViewport
-            theme={theme}
-            scene={{
-              kind: 'vector-field-3d',
-              config: activeDoc.vectorField3d,
-              result: vectorFieldResult,
-            }}
-          />
-        ) : activeDoc.domain === 'graph-theory' && graphResult ? (
-          <GraphTheoryViewport
-            result={graphResult}
-            currentStep={activeDoc.graphTheory.currentStep}
-            onMoveNode={(nodeId, x, y) =>
-              mutateActiveDoc((d) => ({
-                ...d,
-                graphTheory: {
-                  ...d.graphTheory,
-                  nodePositions: {
-                    ...(d.graphTheory.nodePositions ?? {}),
-                    [nodeId]: { x, y },
+          ) : activeDoc.domain === 'probability' && isCltMode && cltResult ? (
+            <EChartsMathViewport
+              theme={theme}
+              scene={{ kind: 'clt', result: cltResult }}
+            />
+          ) : activeDoc.domain === 'probability' && probabilityResult ? (
+            <EChartsMathViewport
+              theme={theme}
+              scene={{
+                kind: 'probability',
+                config: activeDoc.probability,
+                result: probabilityResult,
+              }}
+            />
+          ) : activeDoc.domain === 'linear-algebra' && linAlgResult ? (
+            <ThreeMathViewport
+              theme={theme}
+              scene={{
+                kind: 'linear-algebra',
+                config: activeDoc.linearAlgebra,
+                result: linAlgResult,
+              }}
+              linAlgPlaying={linAlgPlaying}
+              onToggleLinAlgPlay={() => setLinAlgPlaying((v) => !v)}
+              onScrubLinAlgT={(nextT) => {
+                setLinAlgPlaying(false);
+                updateLinAlg({ t: nextT });
+              }}
+            />
+          ) : activeDoc.domain === 'gradient-3d' && gradientResult ? (
+            <ThreeMathViewport
+              theme={theme}
+              scene={{
+                kind: 'gradient-3d',
+                config: activeDoc.gradient3d,
+                result: gradientResult,
+              }}
+              gradPlaying={gradPlaying}
+              onToggleGradPlay={() => setGradPlaying((v) => !v)}
+              onScrubGradStep={(nextStep) => {
+                setGradPlaying(false);
+                updateGrad3d({ currentStep: nextStep });
+              }}
+            />
+          ) : activeDoc.domain === 'vector-field-3d' && vectorFieldResult ? (
+            <ThreeMathViewport
+              theme={theme}
+              scene={{
+                kind: 'vector-field-3d',
+                config: activeDoc.vectorField3d,
+                result: vectorFieldResult,
+              }}
+            />
+          ) : activeDoc.domain === 'graph-theory' && graphResult ? (
+            <GraphTheoryViewport
+              result={graphResult}
+              currentStep={activeDoc.graphTheory.currentStep}
+              onMoveNode={(nodeId, x, y) =>
+                mutateActiveDoc((d) => ({
+                  ...d,
+                  graphTheory: {
+                    ...d.graphTheory,
+                    nodePositions: {
+                      ...(d.graphTheory.nodePositions ?? {}),
+                      [nodeId]: { x, y },
+                    },
                   },
-                },
-              }))
-            }
-          />
-        ) : null}
+                }))
+              }
+            />
+          ) : null}
+        </InstrumentStage>
       </section>
     </div>
   );

@@ -16,7 +16,7 @@ import {
   type Layer,
 } from '../solvers/surface-analysis';
 
-export const colors = ['#2267e0', '#ed762e', '#a84edf'];
+export const colors = ['#38a8e8', '#1fb88a', '#90a4be'];
 export type Toggles = {
   sections: boolean;
   tangent: boolean;
@@ -107,7 +107,7 @@ export function graphOverlay(
     arrows,
   };
   if (flags.normal && normal)
-    arrows.push({ direction: normal, color: '#d12f62' });
+    arrows.push({ direction: normal, color: '#e2e8f0' });
   if (param && flags.tangent) {
     if (param.du) arrows.push({ direction: param.du, color: colors[0] });
     if (param.dv) arrows.push({ direction: param.dv, color: colors[1] });
@@ -125,7 +125,7 @@ export function graphOverlay(
   if (flags.patch && point && d.hessian)
     o.patch = patch(spec, fields[0], point, d);
   if (flags.gradient && d.dx !== null && d.dy !== null)
-    arrows.push({ direction: [d.dx, d.dy, 0], color: '#e3b00c' });
+    arrows.push({ direction: [d.dx, d.dy, 0], color: '#d4a238' });
   const radius =
     Math.min(spec.bounds[1] - spec.bounds[0], spec.bounds[3] - spec.bounds[2]) *
     0.16;

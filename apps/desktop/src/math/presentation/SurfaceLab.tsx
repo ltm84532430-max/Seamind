@@ -1,3 +1,4 @@
+import { StageTools } from './InstrumentStage';
 import { lazy, useMemo, useState, useRef, useEffect } from 'react';
 import { useAgentPage } from '../../agent/active-page';
 import { createPortal } from 'react-dom';
@@ -34,9 +35,13 @@ import {
 import { vectorAt, type Vec3Strings } from '../solvers/surface-integrals';
 import { verificationCode } from '../solvers/surface-verify';
 import { runMathPythonCode } from '../engines/PythonMathRunner';
-import { SurfaceAnalysisViewport } from '../engines/SurfaceAnalysisViewport';
 import {
-  Profile,
+  SurfaceAnalysisViewport,
+  type EmbeddedSliceMode,
+  type EmbeddedSliceSpec,
+} from '../engines/SurfaceAnalysisViewport';
+import { computeSliceTelemetry } from '../engines/surface-embedded-slice';
+import {
   useAnalysis,
   fmt,
   triplet,
@@ -169,7 +174,8 @@ export default function SurfaceLab(props: Props) {
   const [side, setSide] = useState<-1 | 0 | 1>(0);
   const [cutOn, setCutOn] = useState(spec.kind !== 'graph');
   const [vector, setVector] = useState<Vec3Strings>(['x', 'y', 'z']);
-  const [axis, setAxis] = useState<0 | 1 | 2>(0);
+  const [axis, setAxis] = useState<0 | 1 | 2>(1);
+  const [sliceMode, setSliceMode] = useState<EmbeddedSliceMode>('fusion');
   const [opt, setOpt] = useState<GradientOptimizerKind>(
     doc.gradient3d.optimizers[0] ?? 'sgd',
   );
@@ -223,7 +229,46 @@ export default function SurfaceLab(props: Props) {
         : [],
     [graph, calculated, spec, x, y, directionAngle],
   );
+  const embeddedSlice = useMemo<EmbeddedSliceSpec | null>(() => {
+    if (!graph || layer !== 'value' || !profile.length) return null;
+    const valueLabel =
+      axis === 0
+        ? `沿 x · y₀ = ${fmt(y)}`
+        : axis === 1
+          ? `沿 y · x₀ = ${fmt(x)}`
+          : `方向 ${angle}°`;
+    const slopeLabel = ['fₓ', 'fᵧ', 'Dᵤf'][axis];
+    return {
+      axis,
+      angleDeg: angle,
+      probe: point,
+      points: profile,
+      color: colors[axis],
+      valueLabel,
+      slopeLabel,
+      mode: sliceMode,
+    };
+  }, [graph, layer, profile, axis, angle, x, y, point, sliceMode]);
+  const telemetry = useMemo(
+    () => computeSliceTelemetry(embeddedSlice),
+    [embeddedSlice],
+  );
   const normal: Vec3 = [cut[0], cut[1], cut[2]];
+  const [a, b, c] = cut;
+  // Project only referenced vertices. Translating the plane reuses this range.
+  const cutLimits = useMemo(() => {
+    if (tab !== 1 || !cutOn || !mesh || layer !== 'value') return null;
+    const p = mesh.positions;
+    let min = Infinity,
+      max = -Infinity;
+    for (const index of mesh.indices) {
+      const i = index * 3;
+      const value = a * p[i] + b * p[i + 1] + c * p[i + 2];
+      if (value < min) min = value;
+      if (value > max) max = value;
+    }
+    return min < max && Number.isFinite(max - min) ? { min, max } : null;
+  }, [tab, cutOn, mesh, layer, a, b, c]);
   const clip = useMemo(
     () =>
       cutOn && side && layer === 'value' && unit([cut[0], cut[1], cut[2]])
@@ -699,6 +744,12 @@ export default function SurfaceLab(props: Props) {
             </span>
           </div>
         )}
+        {d && d.dx != null && d.dy != null && (
+          <small className="msa-vector">
+            ∇f = ({fmt(d.dx)}, {fmt(d.dy)}) · ‖∇f‖ ={' '}
+            {fmt(Math.hypot(d.dx, d.dy))}
+          </small>
+        )}
         {sample?.param && (
           <>
             <small>rᵤ {triplet(sample.param.du)}</small>
@@ -722,7 +773,9 @@ export default function SurfaceLab(props: Props) {
           </>
         )}
         {sample?.normal ? (
-          <small>单位法向 {triplet(sample.normal)}</small>
+          <small className="msa-vector">
+            单位法向 {triplet(sample.normal)}
+          </small>
         ) : (
           <small>当前位置无法确定切平面</small>
         )}
@@ -833,6 +886,21 @@ export default function SurfaceLab(props: Props) {
               </button>
             ))}
           </div>
+          {cutOn && cutLimits && (
+            <label className="msa-axis">
+              <strong>d</strong>
+              <input
+                aria-label="剖切位置"
+                type="range"
+                min={cutLimits.min}
+                max={cutLimits.max}
+                step="any"
+                value={cut[3]}
+                onChange={(e) => setCut([a, b, c, +e.target.value])}
+              />
+              <span>{fmt(cut[3])}</span>
+            </label>
+          )}
           {cutOn && (
             <div className="msa-tabs">
               {([0, 1, -1] as const).map((v, i) => (
@@ -998,49 +1066,131 @@ export default function SurfaceLab(props: Props) {
     <>
       {panel && createPortal(controls, panel)}
       <div className="msa msa-stage">
-        <div className="msa-toolbar">
-          <strong>
-            {graph
-              ? layer === 'value'
-                ? 'z = f(x, y)'
-                : layer === 'dx'
-                  ? 'z = fₓ'
-                  : 'z = fᵧ'
-              : implicit
-                ? 'F(x, y, z) = 0'
-                : 'r(u, v)'}
-          </strong>
-          <span title={spec.formulas.join(', ')}>
-            {spec.formulas.join(' · ')}
-          </span>
-          <button type="button" onClick={onClose}>
-            退出分析
-          </button>
-        </div>
+        <StageTools>
+          <div className="msa msa-toolbar">
+            <strong>
+              {graph
+                ? layer === 'value'
+                  ? 'z = f(x, y)'
+                  : layer === 'dx'
+                    ? 'z = fₓ'
+                    : 'z = fᵧ'
+                : implicit
+                  ? 'F(x, y, z) = 0'
+                  : 'r(u, v)'}
+            </strong>
+            <span title={spec.formulas.join(', ')}>
+              {spec.formulas.join(' · ')}
+            </span>
+            <button type="button" onClick={onClose}>
+              退出分析
+            </button>
+          </div>
+        </StageTools>
         <div className="msa-scene">
           <SurfaceAnalysisViewport
             clip={clip}
             mesh={mesh}
             graph={graph}
             overlay={overlay}
+            embeddedSlice={embeddedSlice}
             onPick={pick}
           />
+          {mesh && telemetry && (
+            <div className="msa-telemetry-strip" aria-label="截面实时遥测">
+              <span className="msa-tel-tag">
+                <i style={{ background: telemetry.color }} />
+                <b>{telemetry.axisLabel}</b>
+              </span>
+              <span className="msa-tel-kv">
+                <em
+                  className="msa-tel-line-solid"
+                  style={{ borderColor: telemetry.color }}
+                />
+                f = <b>{fmt(telemetry.value)}</b>
+                {telemetry.valueRange && (
+                  <small>
+                    [{fmt(telemetry.valueRange[0])} …{' '}
+                    {fmt(telemetry.valueRange[1])}]
+                  </small>
+                )}
+              </span>
+              <span className="msa-tel-kv">
+                <em className="msa-tel-line-dashed" />
+                {telemetry.slopeLabel} = <b>{fmt(telemetry.slope)}</b>
+                {telemetry.stationary && (
+                  <span className="msa-tel-stat">≈0 驻点</span>
+                )}
+                {telemetry.slopeRange && (
+                  <small>
+                    [{fmt(telemetry.slopeRange[0])} …{' '}
+                    {fmt(telemetry.slopeRange[1])}]
+                  </small>
+                )}
+              </span>
+            </div>
+          )}
           {(!mesh || !overlay) && (
             <div role="status">{reply?.error ?? '正在计算曲面…'}</div>
           )}
           {mesh && (
             <div className="msa-caption">
-              {clip ? (
-                <button
-                  type="button"
-                  style={{ pointerEvents: 'auto' }}
-                  onClick={() => setSide(0)}
-                >
-                  取消剖切
-                </button>
-              ) : (
-                <span>点击取点 · 拖动旋转 · 滚轮缩放</span>
-              )}
+              <div className="msa-caption-left">
+                {graph && layer === 'value' && profile.length > 0 && (
+                  <div
+                    className="msa-slice-bar"
+                    role="group"
+                    aria-label="三维内嵌推演截面控制"
+                  >
+                    {(['沿 x', '沿 y', `${angle}°`] as const).map((lbl, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        aria-pressed={axis === i}
+                        onClick={() => setAxis(i as 0 | 1 | 2)}
+                      >
+                        <i style={{ background: colors[i] }} />
+                        {lbl}
+                      </button>
+                    ))}
+                    <span className="msa-slice-sep" aria-hidden="true" />
+                    <button
+                      type="button"
+                      title="切换内嵌三维截面的展示模式（融合 / 仅背墙 / 仅切面 / 隐藏）"
+                      onClick={() =>
+                        setSliceMode((m) =>
+                          m === 'fusion'
+                            ? 'wall'
+                            : m === 'wall'
+                              ? 'curtain'
+                              : m === 'curtain'
+                                ? 'off'
+                                : 'fusion',
+                        )
+                      }
+                    >
+                      {sliceMode === 'fusion'
+                        ? '融合截面'
+                        : sliceMode === 'wall'
+                          ? '仅背墙 2D'
+                          : sliceMode === 'curtain'
+                            ? '仅玻璃切面'
+                            : '隐藏截面'}
+                    </button>
+                  </div>
+                )}
+                {clip ? (
+                  <button
+                    type="button"
+                    style={{ pointerEvents: 'auto' }}
+                    onClick={() => setSide(0)}
+                  >
+                    取消剖切
+                  </button>
+                ) : (
+                  <span>点击曲面或拖拽背墙截面取点 · 拖动旋转 · 滚轮缩放</span>
+                )}
+              </div>
               <span>
                 {mesh.indices.length / 3} 面
                 {mesh.skipped ? ' · 已跳过无效采样' : ''}
@@ -1048,36 +1198,6 @@ export default function SurfaceLab(props: Props) {
             </div>
           )}
         </div>
-        {graph && profile.length > 0 && (
-          <div className="msa-plots">
-            <div className="msa-tabs">
-              {['沿 x', '沿 y', angle + '°'].map((l, i) => (
-                <button
-                  type="button"
-                  key={i}
-                  aria-pressed={axis === i}
-                  onClick={() => setAxis(i as 0 | 1 | 2)}
-                >
-                  {l}
-                </button>
-              ))}
-            </div>
-            <Profile
-              points={profile}
-              slope={false}
-              onPick={pick}
-              name="截线高度 f"
-              color={colors[axis]}
-            />
-            <Profile
-              points={profile}
-              slope
-              onPick={pick}
-              name={['偏导 fₓ', '偏导 fᵧ', '方向导数 Dᵤ f'][axis]}
-              color={colors[axis]}
-            />
-          </div>
-        )}
       </div>
     </>
   );

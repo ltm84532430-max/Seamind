@@ -1,0 +1,484 @@
+/* ==========================================================================
+   F1: Developer-Grade CSS 3D Standing Bookshelf (Tactile Cloth Spines & Shelves)
+   ========================================================================== */
+
+.ebook-shelf-view-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--ui-border-default);
+  background: var(--ui-surface-subtle);
+}
+
+.ebook-shelf-view-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.ebook-shelf-view-switch button:hover {
+  color: var(--ui-ink-primary);
+}
+
+.ebook-shelf-view-switch button.is-active {
+  background: var(--ui-surface-card);
+  border-color: var(--ui-border-default);
+  color: var(--ui-ink-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* Main 3D Library Room Container */
+.folio-shelf3d-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 34px;
+  padding: 18px 20px 44px;
+  min-width: 0;
+}
+
+.folio-shelf3d-tier {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
+.folio-shelf3d-tier-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 0 6px;
+}
+
+.folio-shelf3d-tier-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--ui-ink-primary);
+}
+
+.folio-shelf3d-tier-title small {
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.folio-shelf3d-tier-hint {
+  font-size: 11px;
+  color: var(--ui-ink-muted);
+}
+
+/* Architectural Recessed Bookcase Bay */
+.folio-shelf3d-bay {
+  position: relative;
+  border-radius: 10px;
+  padding: 26px 26px 0;
+  background:
+    radial-gradient(
+      90% 110% at 50% -10%,
+      color-mix(in srgb, #f5c98a 14%, transparent) 0%,
+      transparent 68%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--ui-surface-subtle) 92%, #000000 8%) 0%,
+      color-mix(in srgb, var(--ui-surface-canvas) 96%, #000000 4%) 100%
+    );
+  border: 1px solid var(--ui-border-subtle);
+  box-shadow: inset 0 12px 24px -16px rgba(0, 0, 0, 0.22);
+  overflow: visible;
+}
+
+/* Row of Standing 3D Hardcover Books */
+.folio-shelf3d-row {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 6px;
+  padding-bottom: 0;
+  perspective: 1400px;
+  perspective-origin: 50% 42%;
+}
+
+/* Architectural Shelf Plank & Contact Shadow */
+.folio-shelf3d-plank {
+  position: relative;
+  z-index: 1;
+  height: 15px;
+  margin: 0 -26px;
+  border-radius: 0 0 9px 9px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ui-border-strong) 42%, #8e6c4d 58%) 0%,
+    color-mix(in srgb, var(--ui-border-strong) 34%, #6a4c34 66%) 46%,
+    color-mix(in srgb, var(--ui-border-strong) 48%, #483221 52%) 100%
+  );
+  border-top: 1px solid rgba(255, 240, 215, 0.24);
+  box-shadow:
+    0 10px 22px -6px rgba(15, 23, 42, 0.34),
+    0 2px 4px rgba(15, 23, 42, 0.16);
+}
+
+/* Individual 3D Standing Book Slot */
+.folio-book3d-slot {
+  position: relative;
+  flex: none;
+  width: var(--b-thick, 40px);
+  height: var(--b-height, 222px);
+  transition:
+    width 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    z-index 0ms;
+  z-index: 1;
+}
+
+.folio-book3d-slot:hover,
+.folio-book3d-slot:focus-within,
+.folio-book3d-slot.is-context-active {
+  width: calc(var(--b-thick, 40px) + var(--b-cover-w, 152px) * 0.62);
+  margin: 0 6px;
+  z-index: 20;
+}
+
+.folio-book3d-btn {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  outline: none;
+  transform-style: preserve-3d;
+}
+
+/* Actual 3D Hardcover Box */
+.folio-book3d-body {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: var(--b-thick, 40px);
+  height: var(--b-height, 222px);
+  transform-style: preserve-3d;
+  transform-origin: left bottom;
+  transform: translate3d(0, 0, 0) rotateY(0deg);
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.folio-book3d-slot:hover .folio-book3d-body,
+.folio-book3d-slot:focus-within .folio-book3d-body,
+.folio-book3d-slot.is-context-active .folio-book3d-body {
+  transform: translate3d(4px, -9px, 34px) rotateY(-46deg);
+}
+
+/* Grounded Shelf Contact Shadow */
+.folio-book3d-shadow {
+  position: absolute;
+  left: -3px;
+  right: -4px;
+  bottom: -4px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0.45) 0%,
+    transparent 72%
+  );
+  pointer-events: none;
+  transition:
+    opacity 280ms ease,
+    transform 280ms ease;
+}
+
+.folio-book3d-slot:hover .folio-book3d-shadow {
+  opacity: 0.65;
+  transform: translateX(18px) scaleX(1.6);
+}
+
+/* Front Face: Tactile Linen/Buckram Hardcover Spine */
+.folio-book3d-spine {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 4px 10px;
+  border-radius: 3px 2px 2px 3px;
+  background:
+    /* Fine cloth linen grain + cylindrical spine curvature shading */
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      rgba(255, 255, 255, 0.04) 16%,
+      rgba(0, 0, 0, 0) 48%,
+      rgba(0, 0, 0, 0.24) 100%
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.025) 0px,
+      rgba(255, 255, 255, 0.025) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    var(--b-cloth, #2f3a63);
+  color: var(--b-ink, #f1ede4);
+  box-shadow:
+    inset 1px 0 0 rgba(255, 255, 255, 0.18),
+    inset -1px 0 0 rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backface-visibility: hidden;
+  overflow: hidden;
+}
+
+/* Debossed foil binding ribs at top & bottom of spine */
+.folio-book3d-spine::before,
+.folio-book3d-spine::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--b-foil, #d4b46a) 22%,
+    var(--b-foil, #d4b46a) 78%,
+    transparent 100%
+  );
+  opacity: 0.58;
+  pointer-events: none;
+}
+
+.folio-book3d-spine::before {
+  top: 7px;
+}
+
+.folio-book3d-spine::after {
+  bottom: 24px;
+}
+
+.folio-book3d-spine-title {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  line-height: 1.25;
+  max-height: calc(100% - 26px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 0;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.28);
+}
+
+.folio-book3d-spine-badge {
+  flex: none;
+  font: 700 8.5px/1 var(--ui-font-mono, ui-monospace, monospace);
+  letter-spacing: 0.06em;
+  color: var(--b-ink-muted, rgba(255, 255, 255, 0.72));
+  opacity: 0.9;
+}
+
+/* Silk Reading Progress Ribbon Bookmark at Top of Spine */
+.folio-book3d-ribbon {
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  width: 7px;
+  height: 13px;
+  transform: translateX(-50%);
+  background: linear-gradient(180deg, #c93b42 0%, #992228 100%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+/* Right Side Face: Actual Book Cover (Revealed Smoothly on Hover!) */
+.folio-book3d-cover {
+  position: absolute;
+  top: 0;
+  left: var(--b-thick, 40px);
+  width: var(--b-cover-w, 152px);
+  height: var(--b-height, 222px);
+  transform-origin: left center;
+  transform: rotateY(90deg);
+  border-radius: 0 4px 4px 0;
+  background: var(--b-cloth-deep, #1d2542);
+  overflow: hidden;
+  box-shadow:
+    inset 6px 0 12px rgba(0, 0, 0, 0.36),
+    inset 1px 0 0 rgba(255, 255, 255, 0.16),
+    2px 6px 18px rgba(0, 0, 0, 0.32);
+  backface-visibility: hidden;
+}
+
+.folio-book3d-cover img,
+.folio-book3d-cover .ebook-pdf-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.folio-book3d-cover-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 14px 14px 18px;
+  box-sizing: border-box;
+  background: linear-gradient(
+    145deg,
+    var(--b-cloth-light) 0%,
+    var(--b-cloth) 55%,
+    var(--b-cloth-deep) 100%
+  );
+  color: var(--b-ink);
+}
+
+.folio-book3d-cover-fallback strong {
+  font-size: 13px;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.folio-book3d-cover-fallback span {
+  font-size: 10px;
+  color: var(--b-ink-muted);
+  font-family: var(--ui-font-mono, monospace);
+}
+
+/* Cover Hover Overlay Progress Pill */
+.folio-book3d-cover-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 18px 10px 8px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(12, 16, 24, 0.84) 100%
+  );
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.folio-book3d-cover-foot-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  font-family: var(--ui-font-mono, monospace);
+}
+
+.folio-book3d-cover-bar {
+  height: 2.5px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.folio-book3d-cover-bar i {
+  display: block;
+  height: 100%;
+  background: #f5b963;
+}
+
+/* Top Face: Layered Warm Paper Block Edges */
+.folio-book3d-top {
+  position: absolute;
+  top: 0;
+  left: 2px;
+  width: calc(var(--b-thick, 40px) - 4px);
+  height: calc(var(--b-cover-w, 152px) - 4px);
+  transform-origin: top center;
+  transform: rotateX(90deg);
+  background: repeating-linear-gradient(
+    90deg,
+    #ebe2cf 0px,
+    #ebe2cf 2px,
+    #d8ccb4 2px,
+    #d8ccb4 3px
+  );
+  box-shadow: inset 0 0 8px rgba(40, 30, 18, 0.22);
+}
+
+/* Tactile Standing "Add Book" Wooden Bookend Button */
+.folio-book3d-add-end {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 44px;
+  height: 186px;
+  margin-left: 8px;
+  border-radius: 4px 4px 2px 2px;
+  border: 1.5px dashed var(--ui-border-strong);
+  background: color-mix(in srgb, var(--ui-surface-card) 56%, transparent);
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    color 150ms ease,
+    background-color 150ms ease,
+    transform 180ms ease;
+}
+
+.folio-book3d-add-end:hover:not(:disabled) {
+  border-color: var(--ui-accent-primary);
+  color: var(--ui-ink-primary);
+  background: var(--ui-surface-card);
+  transform: translateY(-4px);
+}
+
+.folio-book3d-add-end span {
+  writing-mode: vertical-rl;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+}

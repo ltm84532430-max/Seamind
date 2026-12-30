@@ -1,0 +1,1151 @@
+/* Physical surfaces are local to the studio. Keep ink, focus and action
+   colours on the application's two accent tracks. */
+.math-studio-root {
+  --ms-frame: #c9ced3;
+  --ms-plate: #e3e6e9;
+  --ms-well: #f5f6f7;
+  --ms-glint: #fff;
+  --ms-seam: #a2abb4;
+  --ms-edge: #79858f;
+  --ms-ink: #202932;
+  --ms-muted: #505e6b;
+  --ms-screen: #182631;
+  --ms-digit: #e1f4ff;
+  --ms-grain: rgba(15, 35, 55, 0.058);
+  --ms-thread: rgba(255, 255, 255, 0.225);
+  --ms-sidebar: var(--ms-plate);
+  --ms-surface: var(--ms-well);
+  --ms-subtle: color-mix(in srgb, var(--ms-frame) 45%, var(--ms-plate));
+  --ms-line: var(--ms-seam);
+  --ms-accent: var(--ui-accent-ink, var(--accent, #1566a8));
+  --ms-key-color: var(--ui-accent-solid, var(--ms-accent));
+  --ms-key-ink: var(--ui-accent-solid-on, var(--ui-ink-inverse, white));
+  --ms-hover: color-mix(in srgb, var(--ms-accent) 7%, var(--ms-well));
+  --ms-active: color-mix(in srgb, var(--ms-accent) 13%, var(--ms-well));
+  --ms-brush:
+    repeating-linear-gradient(
+      0deg,
+      var(--ms-grain) 0 1px,
+      transparent 1px 3px,
+      var(--ms-thread) 3px 4px,
+      transparent 4px 7px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      transparent 0 4px,
+      var(--ms-grain) 4px 5px,
+      transparent 5px 11px
+    ),
+    linear-gradient(
+      103deg,
+      transparent,
+      var(--ms-thread) 19%,
+      transparent 42%,
+      var(--ms-thread) 83%,
+      transparent
+    );
+  --ms-bevel: inset 0 1px var(--ms-glint), inset 0 -1px var(--ms-seam);
+  --ms-recess: inset 0 1px 3px #0c172326, 0 1px var(--ms-glint);
+  --ms-key-shadow:
+    inset 0 1px var(--ms-glint), inset 1px 0 var(--ms-thread),
+    0 2px var(--ms-edge), 0 3px 2px #0b131e22;
+  --ms-cap: linear-gradient(
+    180deg,
+    var(--ms-well),
+    var(--ms-plate) 80%,
+    var(--ms-frame)
+  );
+  color-scheme: light;
+}
+.math-studio-root:is(
+  [data-theme='dark'],
+  [data-theme='navy'],
+  [data-theme='purple']
+) {
+  --ms-frame: #333a42;
+  --ms-plate: #252b31;
+  --ms-well: #161b20;
+  --ms-glint: #515b65;
+  --ms-seam: #101419;
+  --ms-edge: #080c10;
+  --ms-ink: #ecf0f4;
+  --ms-muted: #b2beca;
+  --ms-screen: #0e151c;
+  --ms-grain: rgba(0, 0, 0, 0.14);
+  --ms-thread: rgba(217, 235, 255, 0.065);
+  --ms-cap: linear-gradient(180deg, #404953, #303841 85%, #252b32);
+  color-scheme: dark;
+}
+.math-studio-root .math-studio-editor-pane {
+  container: editor / inline-size;
+  z-index: 2;
+  background: var(--ms-plate);
+}
+.math-studio-root .math-studio-stage-pane {
+  container: stage / inline-size;
+  background: var(--ms-frame);
+}
+.math-studio-root .math-stage-display {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--ms-canvas);
+  border: 1px solid var(--ms-edge);
+  box-shadow: 0 1px var(--ms-glint);
+  margin: 4px;
+}
+.math-studio-root
+  :is(
+    .math-kb-head,
+    .math-kb-rail,
+    .math-kb-fab-container,
+    .math-editor-topbar,
+    .math-instrument-bar,
+    .math-parallel-tabs,
+    .math-obj-toolbar,
+    .math-fs-footer-bar,
+    .math-desmos-calc,
+    .math-python-stage-bar,
+    .math-proc-selector-bar,
+    .math-proc-timeline-wrap,
+    .math-blender-scale-strip,
+    .math-blender-mode-bar,
+    .math-geo-zoom-stack,
+    .math-stage-timeline,
+    .msa-plots,
+    .msa-field-bottom > .msa-row
+  ) {
+  background-color: var(--ms-frame);
+  background-image: var(--ms-brush);
+  box-shadow: var(--ms-bevel);
+  border-color: var(--ms-edge);
+}
+.math-studio-root :is(.math-kb-head, .math-editor-topbar) {
+  flex-basis: 42px;
+  min-height: 42px;
+  gap: 4px;
+  padding-inline: 8px;
+}
+.math-studio-root .math-kb-head-tools {
+  gap: 2px;
+}
+.math-studio-root :is(.math-kb-filter-trigger, .math-kb-tab-btn) {
+  color: var(--ms-muted);
+  padding-inline: 5px;
+  gap: 4px;
+}
+.math-studio-root :is(.math-kb-filter-trigger, .math-kb-tab-btn).is-active {
+  border-color: var(--ms-accent);
+  color: var(--ms-ink);
+  background: var(--ms-thread);
+}
+.math-studio-root
+  :is(
+    .math-kb-count-pill,
+    .math-kb-folder-count,
+    .math-parallel-count,
+    .math-channel-number,
+    .math-proc-counter
+  ) {
+  font: 600 11px/1.35 var(--mono);
+  font-variant-numeric: tabular-nums;
+  border-radius: 2px;
+  color: var(--ms-muted);
+}
+.math-studio-root .math-kb-sidebar {
+  background: var(--ms-plate);
+}
+.math-studio-root .math-kb-groups {
+  padding: 6px 5px 10px;
+}
+.math-studio-root .math-kb-folder-row {
+  border-radius: 2px;
+  box-shadow: 0 1px var(--ms-thread);
+  border-bottom: 1px solid color-mix(in srgb, var(--ms-seam) 54%, transparent);
+}
+.math-studio-root .math-kb-item {
+  border-radius: 3px;
+}
+.math-studio-root .math-kb-item.is-active {
+  background: var(--ms-active);
+  box-shadow:
+    inset 3px 0 var(--ms-accent),
+    inset 0 1px 2px #09192e20;
+}
+.math-studio-root .math-kb-item-title {
+  font-size: 12px;
+}
+.math-studio-root .math-parallel-tabs {
+  flex-basis: 39px;
+  min-height: 39px;
+  gap: 2px;
+  padding: 4px 7px 6px;
+}
+.math-studio-root :is(.math-parallel-tab, .math-domain-trigger) {
+  font-size: 11.5px;
+  color: var(--ms-ink);
+}
+.math-studio-root .math-parallel-tab.is-active::before,
+.math-studio-root .math-instrument-label::before,
+.math-studio-root .msa-toolbar strong::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ms-accent);
+  box-shadow:
+    inset 0 1px 1px #0005,
+    0 0 0 1px var(--ms-glint);
+  vertical-align: middle;
+}
+.math-studio-root :is(.math-instrument-label, .msa-toolbar strong)::before {
+  margin-right: 7px;
+}
+.math-studio-root .math-parallel-count {
+  padding: 0 3px;
+  background: var(--ms-well);
+}
+.math-studio-root :is(.math-editor-scroll, .math-fs-scroll) {
+  padding: 9px 9px 16px;
+}
+.math-studio-root
+  :is(
+    .math-obj-card,
+    .math-formula-card,
+    .math-fs-params-card,
+    .math-fav-card,
+    .math-chain-factor-card,
+    .math-story-edit-card,
+    .math-proc-hero-card,
+    .math-proc-step-card,
+    .math-proc-algebra-card,
+    .math-proc-editor-card,
+    .math-proc-outline-card,
+    .math-proc-guess-card,
+    .math-story-slides-strip,
+    .math-python-card,
+    .math-loss-hud,
+    .math-probe-card,
+    .math-blender-scale-strip,
+    .math-kb-fab-popover,
+    .math-obj-dropdown,
+    .math-proc-preset-menu,
+    .math-kb-filter-menu,
+    .math-kb-ctx-menu,
+    .math-channel-menu
+  ) {
+  border: 1px solid var(--ms-seam);
+  background-color: var(--ms-well);
+  border-radius: 4px;
+  box-shadow:
+    var(--ms-bevel),
+    0 1px 2px #0a172324;
+}
+.math-studio-root
+  :is(
+    .math-kb-fab-popover,
+    .math-obj-dropdown,
+    .math-proc-preset-menu,
+    .math-kb-filter-menu,
+    .math-kb-ctx-menu,
+    .math-channel-menu
+  ) {
+  border-color: var(--ms-edge);
+  box-shadow:
+    var(--ms-bevel),
+    0 5px 14px #0815222b;
+  color: var(--ms-ink);
+}
+.math-studio-root .math-channel-menu {
+  width: 142px;
+}
+.math-studio-root .math-channel-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ms-ink);
+  padding: 6px 9px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
+  border-radius: 2px;
+}
+.math-studio-root .math-channel-menu button:hover {
+  background: var(--ms-hover);
+}
+.math-studio-root .math-channel-menu button.is-danger {
+  color: var(--ms-danger);
+}
+.math-studio-root .math-obj-card {
+  padding: 0;
+  gap: 0;
+  background: var(--ms-plate);
+}
+.math-studio-root .math-obj-card:is(.is-editing, .is-expanded) {
+  border-color: var(--ms-accent);
+}
+.math-studio-root .math-obj-card-head {
+  padding: 6px 7px;
+  gap: 5px;
+  background: var(--ms-well);
+  border-radius: 4px 4px 0 0;
+}
+.math-studio-root .math-obj-kind-pill {
+  padding: 1px 4px;
+  background: var(--ms-plate);
+  border-radius: 2px;
+}
+.math-studio-root .math-channel-number {
+  padding-right: 5px;
+  border-right: 1px solid var(--ms-line);
+}
+.math-studio-root .math-obj-actions {
+  gap: 4px;
+}
+.math-studio-root .math-obj-readout-row {
+  min-height: 26px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--ms-line);
+}
+.math-studio-root .math-obj-readout {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ms-ink);
+}
+.math-studio-root .math-obj-drawer {
+  padding: 0 8px 9px;
+  margin: 0;
+  border: 0;
+}
+.math-studio-root .math-obj-drawer-section {
+  border-top: 1px solid var(--ms-line);
+  padding-top: 7px;
+  box-shadow: inset 0 1px var(--ms-glint);
+}
+.math-studio-root .math-obj-swatch-row {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.math-studio-root .math-obj-field {
+  flex-wrap: wrap;
+  gap: 3px;
+  border-radius: 3px;
+}
+.math-studio-root .math-section-label {
+  font-size: 11.5px;
+  color: var(--ms-muted);
+  letter-spacing: 0.04em;
+}
+.math-studio-root
+  :is(
+    .math-obj-seg-group,
+    .math-desmos-angle-pill,
+    .math-seg-row,
+    .math-proc-speed-group
+  ) {
+  overflow: visible;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+}
+.math-studio-root :is(.math-obj-toolbar, .math-fs-footer-bar) {
+  padding: 7px 8px 9px;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.math-studio-root .math-desmos-calc {
+  overflow: auto;
+  max-height: 55%;
+}
+.math-studio-root :is(.math-desmos-bar, .math-desmos-tools, .math-desmos-tabs) {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.math-studio-root
+  :is(.math-fav-card, .math-python-toolbar, .math-story-header-bar) {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.math-studio-root
+  :is(
+    .math-obj-kind-pill,
+    .math-fav-kind-tag,
+    .math-fav-param-chip,
+    .math-formula-badge,
+    .math-graph-step-badge,
+    .math-pkg-pill,
+    .math-python-status,
+    .math-proc-phase-pill,
+    .math-proc-phase-chip,
+    .math-proc-preset-tag,
+    .math-chain-order-tag,
+    .math-story-slide-pill,
+    .math-desmos-dim-panel
+  ) {
+  border-radius: 2px;
+}
+.math-studio-root
+  :is(
+    .math-kb-search,
+    .math-input,
+    .math-select,
+    .math-obj-inline-input,
+    .math-vp-select,
+    .math-matrix-cell,
+    .math-matrix-cell-input,
+    .math-python-textarea,
+    .math-edge-textarea,
+    .math-scrub-input,
+    .math-proc-input-grid input,
+    .math-proc-gauss-in-row input,
+    .math-proc-field input,
+    .math-story-edit-row input,
+    .math-title-input:focus,
+    .math-chain-label-input,
+    .msa select,
+    .msa input:not([type='range'], [type='checkbox'])
+  ) {
+  color: var(--ms-ink);
+  background: var(--ms-well);
+  border: 1px solid var(--ms-seam);
+  border-radius: 3px;
+  box-shadow: var(--ms-recess);
+  font-variant-numeric: tabular-nums;
+}
+.math-studio-root
+  :is(
+    .math-scrub-num,
+    .math-matrix-cell,
+    .math-matrix-cell-input,
+    .math-proc-counter
+  ) {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.math-studio-root
+  :is(
+    .math-metric-box,
+    .math-optimizer-readings,
+    .msa-stats,
+    .msa output,
+    .math-graph-cell,
+    .msa-equation
+  ) {
+  border-radius: 3px;
+  color: var(--ms-digit);
+  background: var(--ms-screen);
+  border: 1px solid #070e16;
+  box-shadow:
+    inset 0 2px 3px #02070c66,
+    0 1px var(--ms-glint);
+  font-variant-numeric: tabular-nums;
+}
+.math-studio-root
+  :is(.math-metric-box, .math-graph-cell, .msa .msa-stats, .msa output)
+  :is(span, small) {
+  color: #adc2d0;
+}
+.math-studio-root
+  :is(.math-metric-box, .math-graph-cell, .msa .msa-stats)
+  :is(b, strong) {
+  color: var(--ms-digit);
+}
+.math-studio-root .math-metric-box {
+  overflow-wrap: anywhere;
+}
+.math-studio-root .math-optimizer-readings .math-eigen-row {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.math-studio-root
+  .math-optimizer-readings
+  :is(.math-section-label, .math-eigen-vec) {
+  color: #adc2d0;
+}
+.math-studio-root .math-metric-box strong {
+  font-family: var(--mono);
+}
+
+/* Key caps have a two-pixel foot. Depressed switches retain their state
+   without depending on colour alone. Avoid changing the hit area of swatches. */
+.math-studio-root
+  button:is(
+    .math-domain-trigger,
+    .math-parallel-tab,
+    .math-obj-icon-btn,
+    .math-obj-tool-btn,
+    .math-obj-add-primary,
+    .math-obj-seg-btn,
+    .math-obj-toggle-pill,
+    .math-obj-mini-chip,
+    .math-seg-btn,
+    .math-chip-btn,
+    .math-primary-btn,
+    .math-ghost-btn,
+    .math-kb-fab-btn,
+    .math-kb-fab-chip,
+    .math-fav-filter-chip,
+    .math-param-mini-btn,
+    .math-fs-param-play,
+    .math-desmos-key,
+    .math-desmos-tab,
+    .math-desmos-angle-btn,
+    .math-desmos-tool-btn,
+    .math-desmos-wrench-chip,
+    .math-desmos-dim-btn,
+    .math-desmos-new-matrix-btn,
+    .math-proc-kind-btn,
+    .math-proc-icon-btn,
+    .math-proc-play-btn,
+    .math-proc-speed-btn,
+    .math-proc-mini-btn,
+    .math-proc-preset-btn,
+    .math-proc-guess-choice-btn,
+    .math-fav-act-btn,
+    .math-proc-guess-toggle,
+    .math-proc-preset-trigger,
+    .math-proc-sync-btn,
+    .math-stage-play-btn,
+    .math-story-slide-pill,
+    .math-geo-zoom-btn,
+    .math-blender-mode-btn,
+    .math-blender-reset-btn,
+    .msa button,
+    .math-instrument-bar button
+  ) {
+  color: var(--ms-ink);
+  border: 1px solid var(--ms-seam);
+  border-radius: 3px;
+  box-shadow: var(--ms-key-shadow);
+  background: var(--ms-cap);
+  cursor: pointer;
+  transition:
+    transform 75ms ease-out,
+    box-shadow 75ms ease-out,
+    border-color 75ms;
+}
+.math-studio-root
+  button:is(
+    .math-domain-trigger,
+    .math-parallel-tab,
+    .math-obj-icon-btn,
+    .math-obj-tool-btn,
+    .math-obj-add-primary,
+    .math-obj-seg-btn,
+    .math-obj-toggle-pill,
+    .math-obj-mini-chip,
+    .math-seg-btn,
+    .math-chip-btn,
+    .math-primary-btn,
+    .math-ghost-btn,
+    .math-kb-fab-btn,
+    .math-kb-fab-chip,
+    .math-fav-filter-chip,
+    .math-param-mini-btn,
+    .math-fs-param-play,
+    .math-desmos-key,
+    .math-desmos-tab,
+    .math-desmos-angle-btn,
+    .math-desmos-tool-btn,
+    .math-desmos-wrench-chip,
+    .math-desmos-dim-btn,
+    .math-desmos-new-matrix-btn,
+    .math-proc-kind-btn,
+    .math-proc-icon-btn,
+    .math-proc-play-btn,
+    .math-proc-speed-btn,
+    .math-proc-mini-btn,
+    .math-proc-preset-btn,
+    .math-proc-guess-choice-btn,
+    .math-fav-act-btn,
+    .math-proc-guess-toggle,
+    .math-proc-preset-trigger,
+    .math-proc-sync-btn,
+    .math-stage-play-btn,
+    .math-story-slide-pill,
+    .math-geo-zoom-btn,
+    .math-blender-mode-btn,
+    .math-blender-reset-btn,
+    .msa button,
+    .math-instrument-bar button
+  ):hover:enabled {
+  border-color: var(--ms-accent);
+}
+.math-studio-root
+  button:is(
+    .math-domain-trigger,
+    .math-parallel-tab,
+    .math-obj-icon-btn,
+    .math-obj-tool-btn,
+    .math-obj-add-primary,
+    .math-obj-seg-btn,
+    .math-obj-toggle-pill,
+    .math-obj-mini-chip,
+    .math-seg-btn,
+    .math-chip-btn,
+    .math-primary-btn,
+    .math-ghost-btn,
+    .math-kb-fab-btn,
+    .math-kb-fab-chip,
+    .math-fav-filter-chip,
+    .math-param-mini-btn,
+    .math-fs-param-play,
+    .math-desmos-key,
+    .math-desmos-tab,
+    .math-desmos-angle-btn,
+    .math-desmos-tool-btn,
+    .math-desmos-wrench-chip,
+    .math-desmos-dim-btn,
+    .math-desmos-new-matrix-btn,
+    .math-proc-kind-btn,
+    .math-proc-icon-btn,
+    .math-proc-play-btn,
+    .math-proc-speed-btn,
+    .math-proc-mini-btn,
+    .math-proc-preset-btn,
+    .math-proc-guess-choice-btn,
+    .math-fav-act-btn,
+    .math-proc-guess-toggle,
+    .math-proc-preset-trigger,
+    .math-proc-sync-btn,
+    .math-stage-play-btn,
+    .math-story-slide-pill,
+    .math-geo-zoom-btn,
+    .math-blender-mode-btn,
+    .math-blender-reset-btn,
+    .msa button,
+    .math-instrument-bar button
+  ):is(
+    .is-active,
+    .is-shift-active,
+    [aria-pressed='true'],
+    [aria-expanded='true']
+  ) {
+  color: var(--ms-accent);
+  border-color: color-mix(in srgb, var(--ms-accent) 62%, var(--ms-seam));
+  background: var(--ms-active);
+  box-shadow:
+    var(--ms-recess),
+    inset 0 -2px var(--ms-accent);
+}
+.math-studio-root
+  button:is(
+    .math-domain-trigger,
+    .math-parallel-tab,
+    .math-obj-icon-btn,
+    .math-obj-tool-btn,
+    .math-obj-add-primary,
+    .math-obj-seg-btn,
+    .math-obj-toggle-pill,
+    .math-obj-mini-chip,
+    .math-seg-btn,
+    .math-chip-btn,
+    .math-primary-btn,
+    .math-ghost-btn,
+    .math-kb-fab-btn,
+    .math-kb-fab-chip,
+    .math-fav-filter-chip,
+    .math-param-mini-btn,
+    .math-fs-param-play,
+    .math-desmos-key,
+    .math-desmos-tab,
+    .math-desmos-angle-btn,
+    .math-desmos-tool-btn,
+    .math-desmos-wrench-chip,
+    .math-desmos-dim-btn,
+    .math-desmos-new-matrix-btn,
+    .math-proc-kind-btn,
+    .math-proc-icon-btn,
+    .math-proc-play-btn,
+    .math-proc-speed-btn,
+    .math-proc-mini-btn,
+    .math-proc-preset-btn,
+    .math-proc-guess-choice-btn,
+    .math-fav-act-btn,
+    .math-proc-guess-toggle,
+    .math-proc-preset-trigger,
+    .math-proc-sync-btn,
+    .math-stage-play-btn,
+    .math-story-slide-pill,
+    .math-geo-zoom-btn,
+    .math-blender-mode-btn,
+    .math-blender-reset-btn,
+    .msa button,
+    .math-instrument-bar button
+  ):is(
+    .math-obj-add-primary,
+    .math-primary-btn,
+    .math-kb-fab-btn,
+    .math-proc-play-btn,
+    .msa-primary,
+    .math-desmos-key.is-primary,
+    .math-analysis-key
+  ) {
+  background:
+    linear-gradient(to bottom, #ffffff1f, transparent 45%, #00000014),
+    var(--ms-key-color);
+  border-color: color-mix(in srgb, var(--ms-key-color) 74%, black);
+  color: var(--ms-key-ink);
+  box-shadow:
+    inset 0 1px #fff4,
+    0 2px color-mix(in srgb, var(--ms-key-color) 57%, black),
+    0 3px 2px #0002;
+  font-weight: 600;
+}
+.math-studio-root
+  button:is(
+    .math-domain-trigger,
+    .math-parallel-tab,
+    .math-obj-icon-btn,
+    .math-obj-tool-btn,
+    .math-obj-add-primary,
+    .math-obj-seg-btn,
+    .math-obj-toggle-pill,
+    .math-obj-mini-chip,
+    .math-seg-btn,
+    .math-chip-btn,
+    .math-primary-btn,
+    .math-ghost-btn,
+    .math-kb-fab-btn,
+    .math-kb-fab-chip,
+    .math-fav-filter-chip,
+    .math-param-mini-btn,
+    .math-fs-param-play,
+    .math-desmos-key,
+    .math-desmos-tab,
+    .math-desmos-angle-btn,
+    .math-desmos-tool-btn,
+    .math-desmos-wrench-chip,
+    .math-desmos-dim-btn,
+    .math-desmos-new-matrix-btn,
+    .math-proc-kind-btn,
+    .math-proc-icon-btn,
+    .math-proc-play-btn,
+    .math-proc-speed-btn,
+    .math-proc-mini-btn,
+    .math-proc-preset-btn,
+    .math-proc-guess-choice-btn,
+    .math-fav-act-btn,
+    .math-proc-guess-toggle,
+    .math-proc-preset-trigger,
+    .math-proc-sync-btn,
+    .math-stage-play-btn,
+    .math-story-slide-pill,
+    .math-geo-zoom-btn,
+    .math-blender-mode-btn,
+    .math-blender-reset-btn,
+    .msa button,
+    .math-instrument-bar button
+  ):active:enabled {
+  box-shadow: var(--ms-recess);
+  transform: translateY(1.5px);
+}
+.math-studio-root
+  button:is(
+    .math-domain-trigger,
+    .math-parallel-tab,
+    .math-obj-icon-btn,
+    .math-obj-tool-btn,
+    .math-obj-add-primary,
+    .math-obj-seg-btn,
+    .math-obj-toggle-pill,
+    .math-obj-mini-chip,
+    .math-seg-btn,
+    .math-chip-btn,
+    .math-primary-btn,
+    .math-ghost-btn,
+    .math-kb-fab-btn,
+    .math-kb-fab-chip,
+    .math-fav-filter-chip,
+    .math-param-mini-btn,
+    .math-fs-param-play,
+    .math-desmos-key,
+    .math-desmos-tab,
+    .math-desmos-angle-btn,
+    .math-desmos-tool-btn,
+    .math-desmos-wrench-chip,
+    .math-desmos-dim-btn,
+    .math-desmos-new-matrix-btn,
+    .math-proc-kind-btn,
+    .math-proc-icon-btn,
+    .math-proc-play-btn,
+    .math-proc-speed-btn,
+    .math-proc-mini-btn,
+    .math-proc-preset-btn,
+    .math-proc-guess-choice-btn,
+    .math-fav-act-btn,
+    .math-proc-guess-toggle,
+    .math-proc-preset-trigger,
+    .math-proc-sync-btn,
+    .math-stage-play-btn,
+    .math-story-slide-pill,
+    .math-geo-zoom-btn,
+    .math-blender-mode-btn,
+    .math-blender-reset-btn,
+    .msa button,
+    .math-instrument-bar button
+  ):disabled {
+  cursor: default;
+  opacity: 0.55;
+  box-shadow: none;
+}
+.math-studio-root .math-desmos-key.is-shaded:not(.is-shift-active) {
+  background: linear-gradient(#38495b, #26333f);
+  color: #f7fafc;
+  border-color: #192631;
+  box-shadow:
+    inset 0 1px #687887,
+    0 2px #101820;
+}
+.math-studio-root
+  :is(button, select, input, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: 1px;
+}
+.math-studio-root input[type='range'] {
+  min-width: 0;
+  height: 18px;
+  margin: 2px 0;
+  border-radius: 0;
+}
+.math-studio-root input[type='range'],
+.math-studio-root input[type='range']:hover {
+  background:
+    linear-gradient(var(--ms-edge), var(--ms-seam)) center / 100% 4px no-repeat,
+    repeating-linear-gradient(
+        to right,
+        var(--ms-muted) 0 1px,
+        transparent 1px 10%
+      )
+      center bottom / 100% 4px no-repeat;
+}
+.math-studio-root input[type='range']::-webkit-slider-thumb,
+.math-studio-root input[type='range']::-webkit-slider-thumb:hover {
+  height: 16px;
+  width: 12px;
+  background:
+    linear-gradient(
+      to right,
+      transparent 39%,
+      var(--ms-accent) 39% 61%,
+      transparent 61%
+    ),
+    var(--ms-cap);
+  border: 1px solid var(--ms-edge);
+  transform: none;
+  border-radius: 2px;
+  box-shadow: var(--ms-key-shadow);
+}
+
+/* One fixed rail shared by all canvas engines. */
+.math-studio-root .math-instrument-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+  z-index: 22;
+  padding: 5px 9px 7px;
+  min-height: 42px;
+  border-bottom: 1px solid var(--ms-edge);
+  font-size: 12px;
+}
+.math-instrument-slot,
+.math-instrument-actions,
+.math-bank-keys {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.math-instrument-slot {
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  row-gap: 7px;
+}
+.math-instrument-slot:empty,
+.math-instrument-slot:not(:empty) + .math-instrument-label {
+  display: none;
+}
+.math-instrument-actions {
+  margin-left: auto;
+  gap: 8px;
+}
+.math-instrument-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.math-studio-root .math-instrument-bar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  min-height: 26px;
+  font: 600 11.5px/1 var(--ui-font, system-ui, sans-serif);
+  white-space: nowrap;
+  padding: 0 8px;
+}
+.math-instrument-bar .math-analysis-key span {
+  font:
+    bold 16px/1 Georgia,
+    serif;
+}
+.math-studio-root .math-instrument-bar .math-bank-toggle {
+  display: none;
+}
+.math-tool-bank {
+  min-width: 0;
+}
+.math-tool-bank + .math-tool-bank {
+  padding-left: 7px;
+  border-left: 1px solid var(--ms-seam);
+  box-shadow: inset 1px 0 var(--ms-glint);
+}
+.math-studio-root .math-vp-group,
+.math-studio-root .math-three-camera-bar {
+  border: none;
+  overflow: visible;
+  gap: 2px;
+  background: none;
+}
+.math-studio-root .math-vp-bend-box {
+  border: 0;
+  gap: 5px;
+  background: transparent;
+  padding: 0;
+  flex: 1 1 150px;
+}
+.math-studio-root .math-vp-bend-box input[type='range'] {
+  flex: 1;
+  min-width: 54px;
+  max-width: 122px;
+}
+.math-studio-root .math-vp-bend-label {
+  background: var(--ms-well);
+  padding: 2px 4px;
+  border-radius: 2px;
+}
+.math-studio-root .math-bank-keys {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.math-studio-root
+  .math-instrument-bar
+  :is(.msa-toolbar, .msa-map-mode, .msa-camera) {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.math-studio-root .math-instrument-bar .msa-toolbar {
+  order: -1;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.math-studio-root .math-instrument-bar .msa-toolbar strong {
+  white-space: nowrap;
+}
+.math-studio-root .msa-toolbar span {
+  flex: 1;
+  min-width: 0;
+}
+.math-studio-root .msa-camera select {
+  flex: auto;
+  min-height: 26px;
+  max-width: 125px;
+}
+.math-studio-root .math-three-inspect-hint {
+  border: 0;
+  background: none;
+}
+.math-studio-root .math-blender-gizmo {
+  top: 12px;
+}
+.math-studio-root .math-blender-mode-bar,
+.math-studio-root .math-blender-scale-strip,
+.math-studio-root .math-geo-zoom-stack {
+  border: 1px solid var(--ms-edge);
+  border-radius: 4px;
+  padding: 4px 4px 6px;
+}
+.math-studio-root .math-blender-axis-chip {
+  background: var(--ms-well);
+  box-shadow: var(--ms-recess);
+  border-radius: 2px;
+}
+.math-studio-root .math-three-hint {
+  border: 1px solid var(--ms-seam);
+  box-shadow: var(--ms-recess);
+  border-radius: 3px;
+  color: var(--ms-ink);
+  background: var(--ms-well);
+  padding: 5px 8px;
+}
+.math-studio-root .math-scale-pill {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+}
+.math-studio-root .math-stage-timeline {
+  width: min(420px, calc(100% - 24px));
+  border-radius: 4px;
+}
+.math-studio-root .math-stage-timeline.is-grad {
+  width: min(340px, calc(100% - 268px));
+}
+.math-studio-root .math-python-stage-bar {
+  padding: 8px 10px;
+}
+.math-studio-root .math-matrix-cell {
+  min-width: 0;
+}
+.math-studio-root
+  :is(.math-matrix-section, .math-eigen-list, .math-graph-status) {
+  border-radius: 4px;
+}
+.math-studio-root .math-proc-ctrl-left,
+.math-studio-root .math-proc-ctrl-right {
+  flex-wrap: wrap;
+}
+.math-studio-root .math-vp-group button {
+  font-weight: 500;
+}
+@container stage (max-width: 1080px) {
+  .math-instrument-bar .math-stage-fullscreen-btn span,
+  .math-instrument-bar .math-three-inspect-hint {
+    display: none;
+  }
+  .math-studio-root
+    .math-instrument-bar
+    :is(.is-space, .is-display)
+    .math-bank-toggle {
+    display: inline-flex;
+  }
+}
+@container stage (max-width: 720px) {
+  .math-studio-root
+    .math-instrument-bar
+    :is(.is-tool, .is-camera)
+    .math-bank-toggle {
+    display: inline-flex;
+  }
+  .math-tool-bank + .math-tool-bank {
+    border: none;
+    box-shadow: none;
+    padding-left: 0;
+  }
+}
+@container stage (max-width: 1080px) {
+  .math-studio-root .math-instrument-bar .math-bank-keys {
+    position: absolute;
+    top: calc(100% + 2px);
+    left: clamp(5px, var(--bank-left, 5px), 100% - 310px);
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: min(300px, calc(100% - 10px));
+    padding: 7px 8px 9px;
+    background: var(--ms-plate);
+    border: 1px solid var(--ms-edge);
+    border-radius: 3px;
+    box-shadow:
+      var(--ms-bevel),
+      0 3px 8px #07131f30;
+  }
+  .math-bank-toggle[aria-expanded='false'] + .math-bank-keys {
+    display: none;
+  }
+}
+@container stage (width > 720px) and (max-width: 1080px) {
+  .math-studio-root
+    .math-instrument-bar
+    :is(.is-tool, .is-camera)
+    .math-bank-keys {
+    display: flex;
+    position: static;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+}
+@container stage (max-width: 580px) {
+  .math-studio-root .math-stage-timeline.is-grad {
+    bottom: 10px;
+    left: 8px;
+    width: calc(100% - 16px);
+  }
+  .math-studio-root .math-loss-hud {
+    bottom: 60px;
+    width: min(212px, calc(100% - 24px));
+  }
+  .math-studio-root .math-instrument-bar {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+  .math-studio-root .math-instrument-bar button {
+    padding-inline: 5px;
+  }
+  .math-instrument-actions,
+  .math-instrument-slot {
+    gap: 4px;
+  }
+  .math-studio-root .math-three-hint > span:last-child {
+    display: none;
+  }
+  .math-instrument-bar .msa-toolbar span {
+    display: none;
+  }
+  .math-instrument-bar .msa-toolbar {
+    justify-content: space-between;
+  }
+}
+@container editor (max-width: 355px) {
+  .math-studio-root .math-parallel-count,
+  .math-studio-root .math-parallel-tab.is-active::before {
+    display: none;
+  }
+  .math-studio-root .math-parallel-tab {
+    font-size: 11px;
+    padding-inline: 1px;
+  }
+  .math-studio-root .math-obj-kind-pill {
+    display: none;
+  }
+  .math-studio-root .math-obj-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .math-studio-root .math-fs-footer-bar .math-obj-tool-btn {
+    padding-inline: 4px;
+  }
+  .math-studio-root .math-obj-toolbar button {
+    padding-inline: 5px;
+  }
+}
+.app-shell.is-universal-split > .is-split-pane-secondary .math-studio-root {
+  grid-template-columns: min(var(--ms-editor-width, 380px), 50%) minmax(0, 1fr);
+}
+.app-shell.is-universal-split
+  > .is-split-pane-secondary
+  .math-studio-root.is-stage-fullscreen {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (prefers-reduced-motion: reduce) {
+  .math-studio-root :is(button, input, [role='button'], .math-kb-fab-plus) {
+    transition: none;
+  }
+  .math-studio-root button:active:enabled {
+    transform: none;
+  }
+}
