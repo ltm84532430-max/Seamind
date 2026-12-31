@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   IdeChevronIcon,
   IdeFileIcon,
@@ -66,7 +66,7 @@ type ConfirmPrompt =
   | { kind: 'undo-pushed' }
   | { kind: 'delete-branch'; name: string };
 
-export function IdeGitSidebar({
+export const IdeGitSidebar = memo(function IdeGitSidebar({
   projectRoot,
   gitStatus,
   branches,
@@ -1030,4 +1030,4 @@ export function IdeGitSidebar({
       )}
     </div>
   );
-}
+});

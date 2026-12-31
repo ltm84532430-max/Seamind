@@ -580,6 +580,7 @@
   border-right: 1px solid var(--ui-border-subtle);
   background: var(--ui-surface-subtle);
   min-height: 0;
+  contain: layout style;
 }
 
 .ide-sidebar-resizer {
@@ -1556,6 +1557,7 @@
   background: var(--ui-surface-canvas);
   flex-shrink: 0;
   min-height: 120px;
+  contain: layout style;
 }
 
 .ide-terminal-resizer {
@@ -3630,6 +3632,7 @@ button.ide-status-item:hover {
   flex-direction: column;
   overflow: hidden;
   background: var(--ui-surface-canvas);
+  contain: layout style;
 }
 
 .lg-dock-panel.is-slot-ide-right-sidebar {

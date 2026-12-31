@@ -13,6 +13,7 @@ import {
   Annotation,
   Compartment,
   EditorState,
+  MapMode,
   RangeSet,
   RangeSetBuilder,
   RangeValue,
@@ -55,6 +56,7 @@ import type {
   IdeLanguageId,
   IdeWorkspaceSymbol,
 } from './ide-types';
+import type { IdeLogicCodeHighlight } from './logic-flow/IdeLogicFlowCanvas';
 
 const externalSyncAnnotation = Annotation.define<boolean>();
 const dualSyncAnnotation = Annotation.define<boolean>();
@@ -143,10 +145,81 @@ const diagnosticsField = StateField.define<EditorDecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+class LogicLineRange extends RangeValue {
+  readonly widget = null;
+  readonly spec: { class: string };
+
+  constructor(className: string) {
+    super();
+    this.startSide = -2e8;
+    this.endSide = -2e8;
+    this.point = true;
+    this.mapMode = MapMode.TrackBefore;
+    this.spec = { class: className };
+  }
+
+  get heightRelevant(): boolean {
+    return false;
+  }
+
+  hasHeight(): boolean {
+    return false;
+  }
+
+  override eq(other: RangeValue): boolean {
+    return (
+      other instanceof LogicLineRange && this.spec.class === other.spec.class
+    );
+  }
+}
+
+const LOGIC_LINE_SELECTED = new LogicLineRange('ide-logic-line-selected');
+const LOGIC_LINE_HOVER = new LogicLineRange('ide-logic-line-hover');
+
+const setLogicHighlightEffect =
+  StateEffect.define<IdeLogicCodeHighlight | null>();
+
+const logicHighlightField = StateField.define<EditorDecorationSet>({
+  create() {
+    return RangeSet.empty as unknown as EditorDecorationSet;
+  },
+  update(decos, tr) {
+    for (const eff of tr.effects) {
+      if (eff.is(setLogicHighlightEffect)) {
+        const hl = eff.value;
+        if (!hl || tr.state.doc.lines === 0) {
+          return RangeSet.empty as unknown as EditorDecorationSet;
+        }
+        const doc = tr.state.doc;
+        const startLine = Math.max(
+          1,
+          Math.min(doc.lines, Math.floor(hl.startLine)),
+        );
+        const endLine = Math.max(
+          startLine,
+          Math.min(doc.lines, Math.floor(hl.endLine)),
+        );
+        const deco =
+          hl.mode === 'selected' ? LOGIC_LINE_SELECTED : LOGIC_LINE_HOVER;
+        const builder = new RangeSetBuilder<RangeValue>();
+        for (let ln = startLine; ln <= endLine; ln += 1) {
+          const line = doc.line(ln);
+          builder.add(line.from, line.from, deco);
+        }
+        return builder.finish() as unknown as EditorDecorationSet;
+      }
+    }
+    return decos.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 export interface IdeJumpRequest {
   line: number;
   column?: number;
   nonce: number;
+  /** When false, scrolls without stealing keyboard focus (default true). */
+  focus?: boolean;
 }
 
 export interface IdeCodeEditorProps {
@@ -164,6 +237,7 @@ export interface IdeCodeEditorProps {
   showMinimap?: boolean;
   dualPage?: boolean;
   jumpRequest?: IdeJumpRequest | null;
+  logicHighlight?: IdeLogicCodeHighlight | null;
   focusNonce?: number;
   onChange: (nextValue: string) => void;
   onSave?: (latestValue: string) => void;
@@ -339,6 +413,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   showMinimap = true,
   dualPage = false,
   jumpRequest,
+  logicHighlight = null,
   focusNonce = 0,
   onChange,
   onSave,
@@ -418,6 +493,10 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   workspaceSymbolsRef.current = workspaceSymbols;
   const diagnosticsRef = useRef(diagnostics);
   diagnosticsRef.current = diagnostics;
+  const logicHighlightRef = useRef<IdeLogicCodeHighlight | null>(
+    logicHighlight,
+  );
+  logicHighlightRef.current = logicHighlight;
   const themeRef = useRef(theme);
   themeRef.current = theme;
   const appearanceRef = useRef(appearance);
@@ -1062,6 +1141,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
           buildIdeAppearanceExtensions(themeRef.current, appearanceRef.current),
         ),
         diagnosticsField,
+        logicHighlightField,
         ...createViewExtensions('primary'),
       ],
     });
@@ -1071,6 +1151,11 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     if (diagnosticsRef.current.length > 0) {
       view.dispatch({
         effects: setDiagnosticsEffect.of(diagnosticsRef.current),
+      });
+    }
+    if (logicHighlightRef.current) {
+      view.dispatch({
+        effects: setLogicHighlightEffect.of(logicHighlightRef.current),
       });
     }
     studioViews?.set(view, { fileKey, flush: flushPendingChange });
@@ -1169,6 +1254,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
           buildIdeAppearanceExtensions(themeRef.current, appearanceRef.current),
         ),
         diagnosticsField,
+        logicHighlightField,
         ...createViewExtensions('secondary'),
       ],
     });
@@ -1178,6 +1264,11 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     if (diagnosticsRef.current.length > 0) {
       rightView.dispatch({
         effects: setDiagnosticsEffect.of(diagnosticsRef.current),
+      });
+    }
+    if (logicHighlightRef.current) {
+      rightView.dispatch({
+        effects: setLogicHighlightEffect.of(logicHighlightRef.current),
       });
     }
     studioViews?.set(rightView, { fileKey, flush: flushPendingChange });
@@ -1361,6 +1452,15 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    view.dispatch({ effects: setLogicHighlightEffect.of(logicHighlight) });
+    rightViewRef.current?.dispatch({
+      effects: setLogicHighlightEffect.of(logicHighlight),
+    });
+  }, [logicHighlight]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
     const langExt = buildIdeLanguageExtension(language, relativePath);
     view.dispatch({
       effects: languageCompartment.reconfigure(langExt),
@@ -1439,6 +1539,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
     );
     const pos = lineInfo.from + colOffset;
 
+    const shouldFocus = jumpRequest.focus !== false;
     const rightView = rightViewRef.current;
     if (dualPageRef.current && rightView) {
       const ranges = computeDualPageLineRanges(
@@ -1453,7 +1554,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
         targetLine <= ranges.rightEnd
       ) {
         rightView.dispatch({ selection: { anchor: pos } });
-        rightView.focus();
+        if (shouldFocus) rightView.focus();
         return;
       }
     }
@@ -1462,7 +1563,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
       selection: { anchor: pos },
       effects: EditorView.scrollIntoView(pos, { y: 'center' }),
     });
-    view.focus();
+    if (shouldFocus) view.focus();
   }, [jumpRequest]);
 
   const scrollEditorFromMinimap = useCallback(

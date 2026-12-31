@@ -7,7 +7,12 @@ import {
   type BookclothPalette,
 } from './folio-3d/spine-palette';
 import type { FolioLightingPreset } from './folio-3d/folio-page-shader';
-import { FolioEpubBookShell } from './folio-3d/FolioEpubBookShell';
+import {
+  FolioEpubBookShell,
+  type FolioDeskHandle,
+} from './folio-3d/FolioEpubBookShell';
+import { DeskPageTurns } from './folio-3d/desk-page-turn';
+import { visibleBookmarkCfi } from './visible-bookmark';
 import './folio-3d/epub-folio-desk.css';
 import {
   applyEpubResponsiveLayout,
@@ -539,7 +544,8 @@ export default function EpubReader({
   );
   const [activeTocId, setActiveTocId] = useState<number | null>(null);
   const [activeTocHref, setActiveTocHref] = useState('');
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [dockedOpen, setDockedOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarSection, setSidebarSection] = useState<
     'toc' | 'annotations' | 'bookmarks'
   >('toc');
@@ -596,13 +602,8 @@ export default function EpubReader({
       return next;
     });
   }, []);
-  const [folioTurnPulse, setFolioTurnPulse] = useState<{
-    dir: 'next' | 'prev';
-    nonce: number;
-  } | null>(null);
-  const folioTurnTimerRef = useRef<number | undefined>(undefined);
-  const folioDeskRef = useRef(folioDesk);
-  folioDeskRef.current = folioDesk;
+  const deskRef = useRef<FolioDeskHandle>(null);
+  const [deskTurns] = useState(() => new DeskPageTurns());
   const [folioCloth, setFolioCloth] = useState<BookclothPalette>(() =>
     fallbackClothPalette(selection.progressKey),
   );
@@ -624,16 +625,6 @@ export default function EpubReader({
     } catch {
       // Ignore storage errors
     }
-  }, []);
-  const triggerFolioTurnPulse = useCallback((dir: 'next' | 'prev') => {
-    if (folioTurnTimerRef.current !== undefined) {
-      window.clearTimeout(folioTurnTimerRef.current);
-    }
-    setFolioTurnPulse((prev) => ({ dir, nonce: (prev?.nonce ?? 0) + 1 }));
-    folioTurnTimerRef.current = window.setTimeout(() => {
-      folioTurnTimerRef.current = undefined;
-      setFolioTurnPulse(null);
-    }, 520);
   }, []);
   const [currentCfi, setCurrentCfi] = useState('');
   const [locationText, setLocationText] = useState('正在载入…');
@@ -965,6 +956,16 @@ export default function EpubReader({
   }, [theme]);
 
   const folioDeskActive = folioDesk && readerSettings.flow === 'paginated';
+  const sidebarOpen = folioDeskActive ? drawerOpen : dockedOpen;
+  // The long-lived Foliate document listeners must follow the active mode.
+  const setSidebarOpen = useCallback((open: boolean) => {
+    if (deskRef.current) setDrawerOpen(open);
+    else setDockedOpen(open);
+  }, []);
+  useEffect(() => {
+    setDrawerOpen(false);
+    return () => deskTurns.reset();
+  }, [deskTurns, folioDeskActive, selection.progressKey]);
   const folioPaperOverride = useMemo(
     () =>
       folioDeskActive
@@ -986,6 +987,9 @@ export default function EpubReader({
         // The reader remains usable when browser storage is unavailable.
       }
     }
+  }, [readerSettings, selection.progressKey]);
+
+  useEffect(() => {
     applyReaderSettings(
       viewRef.current,
       readerSettings,
@@ -1086,7 +1090,7 @@ export default function EpubReader({
 
     const applyLayoutNow = () => {
       const shellW = shell.clientWidth;
-      const stageW = stage.clientWidth;
+      const stageW = viewRef.current?.clientWidth || stage.clientWidth;
       if (shellW <= 0 || stageW <= 0) return;
       if (
         Math.abs(stageW - prevStageWidth) < 2 &&
@@ -1376,36 +1380,39 @@ export default function EpubReader({
     }
   };
 
-  const updateBookmarks = (
-    update: (previous: EpubBookmark[]) => EpubBookmark[],
-  ) => {
-    const next = update(bookmarksRef.current);
-    bookmarksRef.current = next;
-    setBookmarks(next);
-  };
+  const updateBookmarks = useCallback(
+    (update: (previous: EpubBookmark[]) => EpubBookmark[]) => {
+      const next = update(bookmarksRef.current);
+      bookmarksRef.current = next;
+      setBookmarks(next);
+    },
+    [],
+  );
 
-  const toggleBookmarkAt = (location = currentLocationRef.current) => {
-    if (!location.cfi) return;
-    if (
-      bookmarksRef.current.some((bookmark) => bookmark.cfi === location.cfi)
-    ) {
+  const toggleBookmarkAt = useCallback(
+    (location = currentLocationRef.current) => {
+      if (!location.cfi) return;
+      const match = visibleBookmarkCfi(location.cfi, bookmarksRef.current);
+      if (match) {
+        updateBookmarks((previous) =>
+          previous.filter((bookmark) => bookmark.cfi !== match),
+        );
+        return;
+      }
       updateBookmarks((previous) =>
-        previous.filter((bookmark) => bookmark.cfi !== location.cfi),
+        [
+          {
+            cfi: location.cfi,
+            label: location.chapterTitle || location.locationText,
+            fraction: location.fraction,
+            createdAt: Date.now(),
+          },
+          ...previous,
+        ].slice(0, 200),
       );
-      return;
-    }
-    updateBookmarks((previous) =>
-      [
-        {
-          cfi: location.cfi,
-          label: location.chapterTitle || location.locationText,
-          fraction: location.fraction,
-          createdAt: Date.now(),
-        },
-        ...previous,
-      ].slice(0, 200),
-    );
-  };
+    },
+    [updateBookmarks],
+  );
 
   const beginRenameBookmark = (bookmark: EpubBookmark) => {
     setEditingBookmarkCfi(bookmark.cfi);
@@ -2093,6 +2100,7 @@ export default function EpubReader({
   };
 
   useEffect(() => {
+    if (!folioDeskActive) return;
     const fallback = fallbackClothPalette(selection.progressKey);
     setFolioCloth(fallback);
     if (!coverDataUrl) return;
@@ -2105,30 +2113,17 @@ export default function EpubReader({
     return () => {
       alive = false;
     };
-  }, [coverDataUrl, selection.progressKey]);
-
-  useEffect(() => {
-    return () => {
-      if (folioTurnTimerRef.current !== undefined) {
-        window.clearTimeout(folioTurnTimerRef.current);
-      }
-    };
-  }, []);
+  }, [coverDataUrl, selection.progressKey, folioDeskActive]);
 
   const turnPage = useCallback(
     (direction: number) => {
-      const currentView = viewRef.current;
-      if (!currentView) return;
-      if (folioDeskRef.current) {
-        triggerFolioTurnPulse(direction > 0 ? 'next' : 'prev');
-      }
-      void (direction > 0 ? currentView.next() : currentView.prev()).catch(
-        () => {
-          // Ignore page-boundary errors; the reader remains on its current page.
-        },
-      );
+      const view = viewRef.current;
+      if (!view) return;
+      const dir = direction > 0 ? 'next' : 'prev';
+      if (deskRef.current) deskTurns.request(view, dir);
+      else void view[dir]().catch(() => {});
     },
-    [triggerFolioTurnPulse],
+    [deskTurns],
   );
 
   useEffect(() => {
@@ -2151,10 +2146,18 @@ export default function EpubReader({
     let hasInitialActivityBaseline = false;
     const progressKey = savedLocationKey(selection.progressKey);
 
+    let lastTranslationSection = -1;
+    let lastSavedLocation: FoliateLocation | undefined;
+    const tocIndex = new Map<string, number>();
     const getFlatToc = (currentToc: FoliateTocItem[]) => {
       if (cachedFlatTocSource !== currentToc) {
         cachedFlatTocSource = currentToc;
         cachedFlatToc = flattenTocItems(currentToc);
+        tocIndex.clear();
+        cachedFlatToc.forEach((item, index) => {
+          const href = normalizeTocHref(item.href);
+          if (!tocIndex.has(href)) tocIndex.set(href, index);
+        });
       }
       return cachedFlatToc;
     };
@@ -2452,6 +2455,21 @@ export default function EpubReader({
             keyboardEvent.preventDefault();
             toggleBookmarkAt(currentLocationRef.current);
           } else if (
+            deskRef.current &&
+            !keyboardEvent.defaultPrevented &&
+            !keyboardEvent.ctrlKey &&
+            !keyboardEvent.metaKey &&
+            !keyboardEvent.shiftKey &&
+            !keyboardEvent.altKey &&
+            ['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(
+              keyboardEvent.key,
+            )
+          ) {
+            keyboardEvent.preventDefault();
+            turnPage(
+              ['ArrowLeft', 'PageUp'].includes(keyboardEvent.key) ? -1 : 1,
+            );
+          } else if (
             (keyboardEvent.ctrlKey || keyboardEvent.metaKey) &&
             keyboardEvent.key.toLowerCase() === 'f'
           ) {
@@ -2573,9 +2591,7 @@ export default function EpubReader({
       const flatToc = getFlatToc(currentToc);
       const tocHref = detail.tocItem?.href ?? '';
       const hrefIndex = tocHref
-        ? flatToc.findIndex(
-            (item) => normalizeTocHref(item.href) === normalizeTocHref(tocHref),
-          )
+        ? (tocIndex.get(normalizeTocHref(tocHref)) ?? -1)
         : -1;
       const chapterIndex =
         (typeof detail.tocItem?.id === 'number'
@@ -2621,7 +2637,11 @@ export default function EpubReader({
         typeof total === 'number' &&
         total > 0
       ) {
-        setReadingLocation({ current, total });
+        setReadingLocation((previous) =>
+          previous?.current === current && previous.total === total
+            ? previous
+            : { current, total },
+        );
         setLocationText(`位置 ${current} / ${total}`);
       } else {
         setReadingLocation(null);
@@ -2636,16 +2656,44 @@ export default function EpubReader({
 
       const runSideEffects = () => {
         if (cancelled) return;
-        getChapterTranslation(selection.progressKey, relSec)
-          .then((record) => {
-            if (!cancelled && currentSectionIndexRef.current === relSec) {
-              setHasTranslation(
-                !!(record && record.paragraphs && record.paragraphs.length > 0),
-              );
-              currentChapterTransRef.current = record;
-            }
-          })
-          .catch(() => {});
+        if (
+          relSec !== lastTranslationSection &&
+          relSec === currentSectionIndexRef.current
+        ) {
+          lastTranslationSection = relSec;
+          getChapterTranslation(selection.progressKey, relSec)
+            .then((record) => {
+              if (!cancelled && currentSectionIndexRef.current === relSec) {
+                setHasTranslation(
+                  !!(
+                    record &&
+                    record.paragraphs &&
+                    record.paragraphs.length > 0
+                  ),
+                );
+                currentChapterTransRef.current = record;
+              }
+            })
+            .catch(() => {
+              if (lastTranslationSection === relSec)
+                lastTranslationSection = -1;
+            });
+        }
+        // Foliate can report the same spread several times while a new
+        // layout settles. Don't repeatedly write progress or notify the app.
+        if (
+          detail.cfi &&
+          lastSavedLocation?.cfi === detail.cfi &&
+          lastSavedLocation.fraction === detail.fraction &&
+          lastSavedLocation.tocItem?.href === detail.tocItem?.href &&
+          lastSavedLocation.tocItem?.label === detail.tocItem?.label
+        )
+          return;
+        lastSavedLocation = {
+          cfi: detail.cfi,
+          fraction: detail.fraction,
+          tocItem: detail.tocItem,
+        };
         if (typeof detail.fraction === 'number') {
           if (!hasInitialActivityBaseline) {
             const existingActivity = loadEpubReadingActivity(
@@ -2719,8 +2767,11 @@ export default function EpubReader({
         });
       };
 
+      if (postInitTimer !== undefined) {
+        window.clearTimeout(postInitTimer);
+        postInitTimer = undefined;
+      }
       if (deferHeavySideEffects) {
-        if (postInitTimer !== undefined) window.clearTimeout(postInitTimer);
         postInitTimer = window.setTimeout(() => {
           postInitTimer = undefined;
           runSideEffects();
@@ -2735,6 +2786,18 @@ export default function EpubReader({
       if (restoringBookLocation) {
         deferredRelocation = detail;
         return;
+      }
+      const previous = currentLocationRef.current;
+      if (
+        view &&
+        view === viewRef.current &&
+        (detail.cfi
+          ? detail.cfi !== previous.cfi
+          : typeof detail.fraction === 'number' &&
+            detail.fraction !== previous.fraction)
+      ) {
+        const dir = deskTurns.relocated(view);
+        if (dir) deskRef.current?.turn(dir);
       }
       applyRelocation(detail, false);
     };
@@ -2796,13 +2859,15 @@ export default function EpubReader({
           folioPaperOverrideRef.current,
         );
         const initialShellW = readerShellRef.current?.clientWidth ?? 0;
-        const initialStageW = stageRef.current?.clientWidth ?? initialShellW;
+        const initialStageW =
+          view.clientWidth || stageRef.current?.clientWidth || initialShellW;
         if (initialStageW > 0) {
           const initialLayout = computeEpubStageLayout(initialStageW, {
             shellWidthPx: initialShellW,
             isFixedLayout: fixedLayout,
           });
           layoutTierRef.current = initialLayout.tier;
+          setFolioSpreadLayout(initialLayout.tier === 'spread');
           if (initialLayout.autoOverlayToc) {
             overlayTocModeRef.current = true;
             setSidebarOpen(false);
@@ -2946,9 +3011,12 @@ export default function EpubReader({
         window.clearTimeout(footerToggleTimerRef.current);
         footerToggleTimerRef.current = undefined;
       }
-      if (viewRef.current === view) viewRef.current = null;
+      if (viewRef.current === view) {
+        deskTurns.reset();
+        viewRef.current = null;
+      }
     };
-  }, [selection, turnPage]);
+  }, [selection, turnPage, deskTurns]);
 
   const updateReaderSettings = (next: Partial<ReaderSettings>) => {
     const updated = { ...readerSettingsRef.current, ...next };
@@ -3009,7 +3077,21 @@ export default function EpubReader({
     }, 220);
   };
 
+  const dismissDeskDrawer = () => {
+    if (!folioDeskActive || !drawerOpen) return;
+    setDrawerOpen(false);
+    setSearchOpen(false);
+    readerShellRef.current?.focus({ preventScroll: true });
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape' && folioDeskActive && drawerOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      dismissDeskDrawer();
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
       event.preventDefault();
       setSidebarOpen(true);
@@ -3020,7 +3102,11 @@ export default function EpubReader({
     const target = event.target as HTMLElement;
     if (
       target.isContentEditable ||
-      ['INPUT', 'TEXTAREA', 'BUTTON'].includes(target.tagName)
+      ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+      (target.tagName === 'BUTTON' &&
+        !target.closest(
+          '.epub-folio-desk-pill, .epub-folio-corner-curl, .folio-desk-ribbon',
+        ))
     ) {
       return;
     }
@@ -3049,16 +3135,15 @@ export default function EpubReader({
       }
     } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
       event.preventDefault();
-      if (folioDesk) triggerFolioTurnPulse('prev');
-      void viewRef.current?.prev();
+      turnPage(-1);
     } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
       event.preventDefault();
-      if (folioDesk) triggerFolioTurnPulse('next');
-      void viewRef.current?.next();
+      turnPage(1);
     }
   };
 
   const navigateTo = (href: string) => {
+    dismissDeskDrawer();
     void viewRef.current?.goTo(href).catch((cause) => {
       setError(
         cause instanceof Error
@@ -3073,8 +3158,9 @@ export default function EpubReader({
         (annotation) => annotation.id === activeAiFootnote.annotationId,
       )
     : undefined;
-  const currentBookmarkExists = bookmarks.some(
-    (bookmark) => bookmark.cfi === currentCfi,
+  const currentBookmarkExists = useMemo(
+    () => Boolean(visibleBookmarkCfi(currentCfi, bookmarks)),
+    [currentCfi, bookmarks],
   );
 
   const chapterExamPlan = useMemo(() => {
@@ -3099,6 +3185,7 @@ export default function EpubReader({
   return (
     <div
       ref={readerShellRef}
+      tabIndex={folioDeskActive ? -1 : undefined}
       className={`epub-reader${embedded ? ' is-workspace' : ''}`}
       data-theme={theme}
       data-palette={isFixedLayout ? 'light' : readerSettings.palette}
@@ -3133,9 +3220,20 @@ export default function EpubReader({
               type="button"
               className="epub-reader-tool"
               onClick={() => {
-                setSidebarOpen(true);
+                setSidebarOpen(
+                  !(
+                    folioDeskActive &&
+                    drawerOpen &&
+                    sidebarSection === 'toc' &&
+                    !searchOpen
+                  ),
+                );
+                setSearchOpen(false);
                 setSidebarSection('toc');
               }}
+              aria-expanded={
+                sidebarOpen && sidebarSection === 'toc' && !searchOpen
+              }
               aria-label="打开目录"
             >
               目录
@@ -3350,8 +3448,17 @@ export default function EpubReader({
       />
 
       <div
-        className={`epub-reader-layout${sidebarOpen ? '' : ' is-toc-closed'}`}
+        className={`epub-reader-layout${sidebarOpen ? '' : ' is-toc-closed'}${folioDeskActive ? ' is-desk-layout' : ''}`}
       >
+        {folioDeskActive && drawerOpen && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="收起书桌侧栏"
+            className="epub-desk-dismiss"
+            onClick={dismissDeskDrawer}
+          />
+        )}
         {sidebarOpen && (
           <aside
             className="epub-reader-toc epub-reader-sidebar"
@@ -3711,7 +3818,10 @@ export default function EpubReader({
                         onClick={() => {
                           void viewRef.current
                             ?.goTo(result.cfi)
-                            .then(() => setSearchOpen(false))
+                            .then(() => {
+                              setSearchOpen(false);
+                              dismissDeskDrawer();
+                            })
                             .catch((cause) => {
                               setSearchError(
                                 cause instanceof Error
@@ -3869,6 +3979,7 @@ export default function EpubReader({
                             className="epub-reader-annotation-jump"
                             onClick={() => {
                               setActiveAnnotationId(annotation.id);
+                              dismissDeskDrawer();
                               void viewRef.current
                                 ?.showAnnotation?.({ value: annotation.cfi })
                                 .catch(
@@ -4012,9 +4123,10 @@ export default function EpubReader({
                       >
                         <button
                           type="button"
-                          onClick={() =>
-                            void viewRef.current?.goTo(bookmark.cfi)
-                          }
+                          onClick={() => {
+                            dismissDeskDrawer();
+                            void viewRef.current?.goTo(bookmark.cfi);
+                          }}
                         >
                           <strong>{bookmark.label || '书签'}</strong>
                           <small>{Math.round(bookmark.fraction * 100)}%</small>
@@ -4084,11 +4196,7 @@ export default function EpubReader({
             folioDeskActive && folioPaperOverride
               ? ({
                   '--folio-cloth': folioCloth.cloth,
-                  '--folio-cloth-dark': folioCloth.clothDeep,
                   '--folio-paper-bg': folioPaperOverride.background,
-                  '--folio-left-stack-px': `${Math.round(8 + fraction * 24)}px`,
-                  '--folio-right-stack-px': `${Math.round(8 + (1 - fraction) * 24)}px`,
-                  '--folio-cast-shadow-x': `${Math.round(14 + (1 - fraction) * 22)}px`,
                 } as CSSProperties)
               : undefined
           }
@@ -4103,13 +4211,16 @@ export default function EpubReader({
           {folioDeskActive && (
             <FolioEpubBookShell
               isSpread={folioSpreadLayout}
-              fraction={fraction}
-              clothHex={folioCloth.cloth}
-              clothDeepHex={folioCloth.clothDeep}
+              title={title}
+              chapter={chapterTitle}
+              bookmarked={currentBookmarkExists}
+              canBookmark={!!currentCfi && !loading && !error}
+              onBookmark={toggleBookmarkAt}
+              fraction={Math.round(fraction * 100) / 100}
               lighting={folioLighting}
               darkPaper={folioDarkPaper}
-              turnPulse={folioTurnPulse}
-              onTurnPage={(dir) => turnPage(dir)}
+              ref={deskRef}
+              onTurnPage={turnPage}
               onSelectLighting={selectFolioLighting}
               onToggleDarkPaper={toggleFolioDarkPaper}
             />

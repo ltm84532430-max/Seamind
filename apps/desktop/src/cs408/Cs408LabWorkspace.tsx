@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CS408_LABS,
   CS408_SUBJECTS,
@@ -37,6 +37,16 @@ const COMPACT_SUBJECT_LABEL: Record<Cs408SubjectId, string> = {
   cc: '编译',
 };
 
+const SIDEBAR_STORAGE_KEY = 'seamind:cs408:sidebar-open';
+
+function loadSidebarPref(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function Cs408LabWorkspace({
   initialLabId,
   initialSubject,
@@ -47,6 +57,17 @@ export function Cs408LabWorkspace({
     initialSubject ?? 'co',
   );
   const [labId, setLabId] = useState<Cs408LabId>(initialLabId ?? 'logic-gates');
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(loadSidebarPref);
+  const [expandedSubjects, setExpandedSubjects] = useState<
+    Record<Cs408SubjectId, boolean>
+  >({
+    co: true,
+    cn: true,
+    os: true,
+    ds: true,
+    cc: true,
+  });
+
   const stateRef = useRef({ subject, labId });
   stateRef.current = { subject, labId };
 
@@ -74,7 +95,37 @@ export function Cs408LabWorkspace({
     });
   }, []);
 
-  const subjectLabs = CS408_LABS.filter((l) => l.subject === subject);
+  const toggleSidebar = () => {
+    setSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const subjectLabs = useMemo(
+    () => CS408_LABS.filter((l) => l.subject === subject),
+    [subject],
+  );
+
+  const labsBySubject = useMemo(() => {
+    const map = new Map<Cs408SubjectId, typeof CS408_LABS>();
+    for (const s of CS408_SUBJECTS) {
+      map.set(
+        s.id,
+        CS408_LABS.filter((l) => l.subject === s.id),
+      );
+    }
+    return map;
+  }, []);
+
+  const activeSubjectMeta =
+    CS408_SUBJECTS.find((s) => s.id === subject) ?? CS408_SUBJECTS[0];
+  const activeLabMeta = CS408_LABS.find((l) => l.id === labId) ?? CS408_LABS[0];
 
   function chooseSubject(next: Cs408SubjectId) {
     setSubject(next);
@@ -82,13 +133,42 @@ export function Cs408LabWorkspace({
     if (first) setLabId(first.id);
   }
 
+  function chooseLab(nextLabId: Cs408LabId) {
+    setLabId(nextLabId);
+    const found = CS408_LABS.find((l) => l.id === nextLabId);
+    if (found) setSubject(found.subject);
+  }
+
   return (
     <div className="cs408-root" aria-label="408 动手实验室">
       <header className="cs408-topbar">
-        <div className="cs408-brand">
+        <button
+          type="button"
+          className={`cs408-nav-toggle${sidebarOpen ? ' is-on' : ''}`}
+          aria-pressed={sidebarOpen}
+          title={sidebarOpen ? '收起实验导航侧栏' : '展开 408 实验导航侧栏'}
+          onClick={toggleSidebar}
+        >
           <svg
             width="14"
             height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.45"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="2" y="2.5" width="12" height="11" rx="1.6" />
+            <path d="M5.6 2.5v11" />
+          </svg>
+        </button>
+
+        <div className="cs408-brand">
+          <svg
+            width="13"
+            height="13"
             viewBox="0 0 16 16"
             fill="none"
             stroke="currentColor"
@@ -104,38 +184,53 @@ export function Cs408LabWorkspace({
           <strong>408 实验台</strong>
         </div>
 
-        <nav className="cs408-subjects" aria-label="408 科目分区">
-          {CS408_SUBJECTS.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              className={`cs408-subject-btn${subject === s.id ? ' is-on' : ''}`}
-              title={`${s.code} · ${s.label}`}
-              onClick={() => chooseSubject(s.id)}
-            >
-              <span className="cs408-subject-code">{s.code}</span>
-              <span>{COMPACT_SUBJECT_LABEL[s.id]}</span>
-            </button>
-          ))}
-        </nav>
+        {sidebarOpen ? (
+          <div className="cs408-breadcrumb" aria-label="当前实验路径">
+            <span className="cs408-subject-code">{activeSubjectMeta.code}</span>
+            <span>{activeSubjectMeta.label}</span>
+            <span className="cs408-bc-sep">/</span>
+            <strong>{activeLabMeta.shortTitle}</strong>
+          </div>
+        ) : (
+          <>
+            <nav className="cs408-subjects" aria-label="408 科目分区">
+              {CS408_SUBJECTS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`cs408-subject-btn${subject === s.id ? ' is-on' : ''}`}
+                  title={`${s.code} · ${s.label}`}
+                  onClick={() => chooseSubject(s.id)}
+                >
+                  <span className="cs408-subject-code">{s.code}</span>
+                  <span>{COMPACT_SUBJECT_LABEL[s.id]}</span>
+                </button>
+              ))}
+            </nav>
 
-        <span className="cs-bar-divider" aria-hidden="true" />
+            <span className="cs-bar-divider" aria-hidden="true" />
 
-        <div className="cs408-lab-tabs" role="tablist" aria-label="科目实验">
-          {subjectLabs.map((l) => (
-            <button
-              key={l.id}
-              type="button"
-              role="tab"
-              aria-selected={labId === l.id}
-              className={`cs408-lab-tab${labId === l.id ? ' is-on' : ''}`}
-              title={l.subtitle}
-              onClick={() => setLabId(l.id)}
+            <div
+              className="cs408-lab-tabs"
+              role="tablist"
+              aria-label="科目实验"
             >
-              {l.shortTitle}
-            </button>
-          ))}
-        </div>
+              {subjectLabs.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={labId === l.id}
+                  className={`cs408-lab-tab${labId === l.id ? ' is-on' : ''}`}
+                  title={l.subtitle}
+                  onClick={() => setLabId(l.id)}
+                >
+                  {l.shortTitle}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
 
         <div className="cs408-topbar-right">
           {onOpenStudio && (
@@ -159,21 +254,77 @@ export function Cs408LabWorkspace({
         </div>
       </header>
 
-      <main className="cs408-stage">
-        {labId === 'logic-gates' && <LogicGateLab />}
-        {labId === 'alu-ieee754' && <AluIeee754Lab />}
-        {labId === 'asm-cpu' && <CpuPipelineLab />}
-        {labId === 'cache-sim' && <CacheSimLab />}
-        {labId === 'net-mini-internet' && <MiniInternetLab />}
-        {labId === 'net-link' && <NetLinkLab />}
-        {labId === 'net-routing' && <NetRoutingLab />}
-        {labId === 'net-tcp' && <NetTcpLab />}
-        {labId === 'net-capture' && <NetCaptureLab />}
-        {labId === 'os-process' && <OsProcessLab />}
-        {labId === 'os-memory' && <OsMemoryDiskLab />}
-        {labId === 'ds-structures' && <DsTreeGraphLab />}
-        {labId === 'compiler-vm' && <CompilerVmLab />}
-      </main>
+      <div className="cs408-body">
+        {sidebarOpen && (
+          <aside className="cs408-sidebar" aria-label="408 学科实验目录">
+            <div className="cs408-sidebar-scroll">
+              {CS408_SUBJECTS.map((s) => {
+                const labs = labsBySubject.get(s.id) ?? [];
+                const isOpen = expandedSubjects[s.id];
+                const isSubjActive = subject === s.id;
+                return (
+                  <div
+                    key={s.id}
+                    className={`cs408-sb-group${isSubjActive ? ' is-active-subj' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className="cs408-sb-head"
+                      aria-expanded={isOpen}
+                      onClick={() =>
+                        setExpandedSubjects((prev) => ({
+                          ...prev,
+                          [s.id]: !prev[s.id],
+                        }))
+                      }
+                    >
+                      <span className="cs408-sb-caret">
+                        {isOpen ? '▾' : '▸'}
+                      </span>
+                      <span className="cs408-subject-code">{s.code}</span>
+                      <span className="cs408-sb-title">{s.label}</span>
+                      <small className="cs408-sb-count cs-mono">
+                        {labs.length}
+                      </small>
+                    </button>
+                    {isOpen && (
+                      <div className="cs408-sb-list">
+                        {labs.map((l) => (
+                          <button
+                            key={l.id}
+                            type="button"
+                            className={`cs408-sb-item${labId === l.id ? ' is-on' : ''}`}
+                            title={l.subtitle}
+                            onClick={() => chooseLab(l.id)}
+                          >
+                            <span>{l.shortTitle}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+
+        <main className="cs408-stage">
+          {labId === 'logic-gates' && <LogicGateLab />}
+          {labId === 'alu-ieee754' && <AluIeee754Lab />}
+          {labId === 'asm-cpu' && <CpuPipelineLab />}
+          {labId === 'cache-sim' && <CacheSimLab />}
+          {labId === 'net-mini-internet' && <MiniInternetLab />}
+          {labId === 'net-link' && <NetLinkLab />}
+          {labId === 'net-routing' && <NetRoutingLab />}
+          {labId === 'net-tcp' && <NetTcpLab />}
+          {labId === 'net-capture' && <NetCaptureLab />}
+          {labId === 'os-process' && <OsProcessLab />}
+          {labId === 'os-memory' && <OsMemoryDiskLab />}
+          {labId === 'ds-structures' && <DsTreeGraphLab />}
+          {labId === 'compiler-vm' && <CompilerVmLab />}
+        </main>
+      </div>
     </div>
   );
 }

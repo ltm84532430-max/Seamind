@@ -1,0 +1,622 @@
+/* ==========================================================================
+   IDE Fast Static Logic Flow — Institutional Workstation Aesthetic
+   100% theme-aligned to Seamind `--ui-*` semantic token ladder.
+   100% isolated from Jupyter/CodeLab (`src/terminal/logic-graph/`).
+   Engineered for 60fps pure-DOM panning, zooming, and single-node dragging.
+   ========================================================================== */
+
+.ilf-dock {
+  --ilf-bg: var(--ui-surface-canvas);
+  --ilf-header-bg: var(--ui-surface-sidebar);
+  --ilf-grid: color-mix(in srgb, var(--ui-border-subtle) 58%, transparent);
+  --ilf-surface: var(--ui-surface-card);
+  --ilf-surface-elevated: var(--ui-surface-elevated);
+  --ilf-surface-muted: var(--ui-surface-subtle);
+  --ilf-border: var(--ui-border-default);
+  --ilf-border-subtle: var(--ui-border-subtle);
+  --ilf-border-strong: var(--ui-border-strong);
+  --ilf-ink: var(--ui-ink-primary);
+  --ilf-ink-secondary: var(--ui-ink-secondary);
+  --ilf-muted: var(--ui-ink-muted);
+  --ilf-accent: var(--ui-accent-solid);
+  --ilf-accent-ink: var(--ui-accent-ink);
+  --ilf-accent-soft: var(--ui-accent-soft);
+  --ilf-accent-glow: var(--ui-accent-ring);
+  --ilf-green: var(--ui-success);
+  --ilf-green-bg: var(--ui-success-soft);
+  --ilf-amber: var(--ui-warning);
+  --ilf-amber-bg: var(--ui-warning-soft);
+  --ilf-edge: color-mix(
+    in srgb,
+    var(--ui-ink-muted) 68%,
+    var(--ui-border-strong)
+  );
+  --ilf-container-bg: color-mix(
+    in srgb,
+    var(--ui-surface-subtle) 52%,
+    transparent
+  );
+  --ilf-container-head-bg: color-mix(
+    in srgb,
+    var(--ui-surface-card) 82%,
+    var(--ui-surface-canvas)
+  );
+
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--ilf-bg);
+  color: var(--ilf-ink);
+  overflow: hidden;
+  contain: layout style;
+}
+
+/* Compact Single-Row Institutional Dock Header (matches IDE tabbar rhythm) */
+.ilf-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--ilf-border-subtle);
+  background: var(--ilf-header-bg);
+}
+
+.ilf-header-left,
+.ilf-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ilf-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--ilf-border-subtle);
+  background: var(--ilf-bg);
+}
+
+.ilf-mode-tabs button {
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ilf-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.ilf-mode-tabs button:hover:not(.is-active) {
+  color: var(--ilf-ink);
+}
+
+.ilf-mode-tabs button.is-active {
+  background: var(--ilf-accent-soft);
+  color: var(--ilf-accent-ink);
+  font-weight: 600;
+}
+
+.ilf-file-chip {
+  font: 500 11px/1 var(--ui-font-mono, monospace);
+  color: var(--ilf-ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 128px;
+}
+
+.ilf-stat-badge {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--ilf-border-subtle);
+  background: var(--ilf-bg);
+  color: var(--ilf-muted);
+  font: 500 10px/1.2 var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ilf-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ilf-muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.ilf-icon-btn:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ilf-ink);
+}
+
+.ilf-icon-btn.is-on {
+  color: var(--ilf-accent-ink);
+  border-color: color-mix(in srgb, var(--ilf-accent) 36%, transparent);
+  background: var(--ilf-accent-soft);
+}
+
+/* Main Architectural Hairline Grid Viewport */
+.ilf-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+  outline: none;
+  background-color: var(--ilf-bg);
+  background-image:
+    linear-gradient(to right, var(--ilf-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--ilf-grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+  contain: layout paint;
+}
+
+.ilf-viewport.is-panning,
+.ilf-viewport.is-dragging-node {
+  cursor: grabbing;
+}
+
+/* Disable hover churn on sibling nodes while dragging for locked 60fps */
+.ilf-viewport.is-dragging-node .ilf-node:not(.is-dragging),
+.ilf-viewport.is-panning .ilf-node {
+  pointer-events: none;
+}
+
+.ilf-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+/* ── Stately-Style Collapsible Compound Containers (Loops / Functions) ──── */
+.ilf-container {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 9px;
+  border: 1px solid var(--ilf-border-subtle);
+  background: var(--ilf-container-bg);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.ilf-container.is-selected {
+  border-color: var(--ilf-accent);
+  box-shadow: 0 0 0 2px var(--ilf-accent-glow);
+}
+
+.ilf-container-head {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 27px;
+  padding: 0 8px;
+  border-radius: 8px 8px 0 0;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--ilf-border-subtle) 72%, transparent);
+  background: var(--ilf-container-head-bg);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.ilf-container-collapse {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ilf-muted);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.ilf-container-collapse:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ilf-ink);
+}
+
+.ilf-container-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ilf-ink);
+  font: 500 11px/1.1 var(--ui-font-mono, monospace);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ilf-container-title-btn strong {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.ilf-container-title-btn:hover {
+  background: var(--ui-surface-hover);
+}
+
+.ilf-container-title-btn span {
+  flex: none;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--ilf-bg);
+  border: 1px solid var(--ilf-border-subtle);
+  font-size: 9.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ilf-muted);
+  white-space: nowrap;
+}
+
+/* ── SVG Orthogonal Edges & Centered Pill Labels ────────────────────────── */
+.ilf-edge-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ilf-edge-group {
+  color: var(--ilf-edge);
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    opacity 140ms ease,
+    color 130ms ease;
+}
+
+.ilf-edge-group.is-dimmed {
+  opacity: 0.22;
+}
+
+.ilf-edge-group.is-edge-break {
+  color: var(--ilf-amber);
+}
+
+.ilf-edge-group.is-lit,
+.ilf-edge-group:hover {
+  color: var(--ilf-accent);
+  opacity: 1;
+}
+
+.ilf-edge-group.is-lit .ilf-edge-path {
+  filter: drop-shadow(0 0 3px var(--ilf-accent-glow));
+}
+
+.ilf-edge-pill-bg {
+  fill: var(--ilf-surface);
+  stroke: var(--ilf-border);
+  stroke-width: 1;
+}
+
+.ilf-edge-group.is-lit .ilf-edge-pill-bg,
+.ilf-edge-group:hover .ilf-edge-pill-bg {
+  stroke: var(--ilf-accent);
+  stroke-width: 1.3;
+}
+
+.ilf-edge-pill-txt {
+  fill: var(--ilf-ink-secondary);
+  font: 500 9.5px/1 var(--ui-font-mono, monospace);
+  user-select: none;
+}
+
+.ilf-edge-group.is-lit .ilf-edge-pill-txt,
+.ilf-edge-group:hover .ilf-edge-pill-txt {
+  fill: var(--ilf-accent-ink);
+  font-weight: 600;
+}
+
+/* ── Semantic Geometric Nodes (Card / Capsule / Hexagon / Cylinder) ─────── */
+.ilf-node {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-sizing: border-box;
+  will-change: transform;
+  transition:
+    opacity 140ms ease,
+    border-color 130ms ease,
+    box-shadow 130ms ease;
+}
+
+.ilf-node.is-dragging {
+  cursor: grabbing;
+  z-index: 20;
+  transition: none;
+}
+
+.ilf-node.is-dimmed {
+  opacity: 0.3;
+}
+
+/* Initial entry curved dot-arrow marker inside compound containers */
+.ilf-entry-marker {
+  position: absolute;
+  left: -20px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ilf-muted);
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.ilf-node-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0 11px;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.ilf-node.is-shape-hexagon .ilf-node-inner {
+  padding: 0 19px;
+}
+
+.ilf-node.is-shape-cylinder .ilf-node-inner {
+  padding-top: 8px;
+}
+
+.ilf-diamond-glyph {
+  flex: none;
+  font-size: 9.5px;
+  color: var(--ilf-accent-ink);
+  line-height: 1;
+}
+
+.ilf-node-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 11.5px/1.25 var(--ui-font-mono, monospace);
+  letter-spacing: -0.01em;
+  color: var(--ilf-ink);
+}
+
+.ilf-node-line {
+  flex: none;
+  font: 500 9.5px/1 var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--ilf-muted);
+  opacity: 0.78;
+}
+
+/* Standard Card Shape (Institutional Crisp Hairline) */
+.ilf-node.is-shape-card {
+  border-radius: 7px;
+  border: 1px solid var(--ilf-border-strong);
+  background: var(--ilf-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+/* Capsule / Pill Shape (Start / Output / Return / Break) */
+.ilf-node.is-shape-capsule {
+  border-radius: 999px;
+  border: 1px solid var(--ilf-border-strong);
+  background: var(--ilf-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.ilf-node.is-kind-output,
+.ilf-node.is-kind-return {
+  border-color: color-mix(in srgb, var(--ilf-green) 48%, var(--ilf-border));
+  background: color-mix(in srgb, var(--ilf-green-bg) 48%, var(--ilf-surface));
+}
+
+.ilf-node.is-kind-jump {
+  border-color: color-mix(in srgb, var(--ilf-amber) 52%, var(--ilf-border));
+  background: color-mix(in srgb, var(--ilf-amber-bg) 42%, var(--ilf-surface));
+}
+
+/* SVG Geometric Shapes (Hexagon Decision & Cylinder Data) */
+.ilf-shape-svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.ilf-hex-poly,
+.ilf-cyl-body,
+.ilf-cyl-cap {
+  fill: var(--ilf-surface);
+  stroke: var(--ilf-border-strong);
+  stroke-width: 1.15;
+  transition:
+    stroke 130ms ease,
+    filter 130ms ease;
+}
+
+.ilf-cyl-cap {
+  fill: var(--ilf-surface-muted);
+}
+
+/* Active / Hover / Selected / Cursor-Bound States (Theme-Aligned Accent!) */
+.ilf-node.is-shape-card:hover,
+.ilf-node.is-shape-capsule:hover,
+.ilf-node.is-shape-card.is-lineage,
+.ilf-node.is-shape-capsule.is-lineage {
+  border-color: var(--ilf-accent);
+}
+
+.ilf-node.is-shape-card.is-selected,
+.ilf-node.is-shape-capsule.is-selected {
+  border-color: var(--ilf-accent);
+  border-width: 1.5px;
+  box-shadow:
+    0 0 0 2.5px var(--ilf-accent-glow),
+    0 4px 14px rgba(0, 0, 0, 0.18);
+}
+
+.ilf-node.is-shape-card.is-cursor:not(.is-selected),
+.ilf-node.is-shape-capsule.is-cursor:not(.is-selected) {
+  border-color: var(--ilf-green);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ilf-green) 26%, transparent);
+}
+
+.ilf-hex-poly.is-hi,
+.ilf-cyl-body.is-hi,
+.ilf-cyl-cap.is-hi {
+  stroke: var(--ilf-accent);
+}
+
+.ilf-hex-poly.is-selected,
+.ilf-cyl-body.is-selected,
+.ilf-cyl-cap.is-selected {
+  stroke: var(--ilf-accent);
+  stroke-width: 1.75;
+  filter: drop-shadow(0 0 5px var(--ilf-accent-glow));
+}
+
+/* Floating Bottom Institutional HUD */
+.ilf-hud {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 5px;
+  border-radius: 7px;
+  border: 1px solid var(--ilf-border);
+  background: color-mix(in srgb, var(--ilf-surface-elevated) 92%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+}
+
+.ilf-hud-btn {
+  height: 21px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ilf-ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
+}
+
+.ilf-hud-btn:hover {
+  background: var(--ui-surface-hover);
+  color: var(--ilf-ink);
+}
+
+.ilf-hud-btn.is-accent {
+  color: var(--ilf-accent-ink);
+  background: var(--ilf-accent-soft);
+}
+
+.ilf-hud-zoom {
+  min-width: 36px;
+  text-align: center;
+  font: 600 10.5px/1 var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--ilf-muted);
+}
+
+.ilf-hud-step {
+  min-width: 28px;
+  text-align: center;
+  font: 600 10.5px/1 var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--ilf-accent-ink);
+}
+
+.ilf-hud-sep {
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  background: var(--ilf-border-subtle);
+}
+
+/* Empty State */
+.ilf-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  color: var(--ilf-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* ── CodeMirror IDE Bound Source-Line Illumination (Theme-Aligned Single + Dual Page) */
+.cm-line.ide-logic-line-selected {
+  background: color-mix(
+    in srgb,
+    var(--ui-accent-solid) 15%,
+    transparent
+  ) !important;
+  box-shadow: inset 2.5px 0 0 var(--ui-accent-solid);
+}
+
+.cm-line.ide-logic-line-hover {
+  background: color-mix(
+    in srgb,
+    var(--ui-accent-solid) 8%,
+    transparent
+  ) !important;
+  box-shadow: inset 2px 0 0
+    color-mix(in srgb, var(--ui-accent-solid) 55%, transparent);
+}

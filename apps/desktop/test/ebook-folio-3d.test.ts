@@ -18,12 +18,91 @@ import {
 import { getFolioLightingConfig } from '../src/ebook/folio-3d/folio-page-shader';
 import { buildCurvedBookEdgePaths } from '../src/ebook/folio-3d/FolioEpubBookShell';
 import { getFolioDeskPaperOverride } from '../src/ebook/reader-state';
+import { DeskPageTurns } from '../src/ebook/folio-3d/desk-page-turn';
+import { visibleBookmarkCfi } from '../src/ebook/visible-bookmark';
 import {
   pagesForMode,
   readPreferences,
   resolvedMode,
 } from '../src/literature/paper-pdf-layout';
 import { preferenceKey } from '../src/literature/paper-reader-keys';
+
+describe('EPUB desk navigation', () => {
+  function makeView() {
+    const turns = new DeskPageTurns();
+    const calls: string[] = [];
+    let release = () => {};
+    const step = (dir: string) => {
+      calls.push(dir);
+      return new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    };
+    const view = Object.assign({} as HTMLElement, {
+      next: () => step('next'),
+      prev: () => step('prev'),
+    });
+    return { turns, view, calls, finish: () => release() };
+  }
+
+  it('only keeps the latest trailing direction and signals a changed page once', async () => {
+    const { turns, view, calls, finish } = makeView();
+    turns.request(view, 'next');
+    turns.request(view, 'next');
+    turns.request(view, 'prev');
+    expect(turns.relocated(makeView().view)).toBeUndefined();
+    expect(turns.relocated(view)).toBe('next');
+    expect(turns.relocated(view)).toBeUndefined();
+    expect(calls).toEqual(['next']);
+    finish();
+    await Promise.resolve();
+    expect(calls).toEqual(['next', 'prev']);
+    expect(turns.relocated(view)).toBe('prev');
+    finish();
+  });
+
+  it('drops queued input on detach and ignores an old relocation', async () => {
+    const { turns, view, calls, finish } = makeView();
+    turns.request(view, 'next');
+    turns.request(view, 'prev');
+    turns.reset();
+    finish();
+    await Promise.resolve();
+    expect(calls).toEqual(['next']);
+    expect(turns.relocated(view)).toBeUndefined();
+  });
+
+  it('releases the turn lock when a chapter fails to load', async () => {
+    const { turns, view, calls, finish } = makeView();
+    view.next = () => Promise.reject(new Error('unavailable'));
+    turns.request(view, 'next');
+    await Promise.resolve();
+    expect(turns.relocated(view)).toBeUndefined();
+    turns.request(view, 'prev');
+    expect(calls).toEqual(['prev']);
+    finish();
+  });
+
+  it('tracks the start of the saved passage across reflow without bleeding into other pages', () => {
+    const mark = 'epubcfi(/6/2!/4,/122,/160/1:18)';
+    const bookmarks = [{ cfi: mark }];
+    expect(
+      visibleBookmarkCfi('epubcfi(/6/2!/4,/122,/134/1:7)', bookmarks),
+    ).toBe(mark);
+    expect(visibleBookmarkCfi('epubcfi(/6/2!/4,/98,/130)', bookmarks)).toBe(
+      mark,
+    );
+    expect(
+      visibleBookmarkCfi('epubcfi(/6/2!/4,/98,/122)', bookmarks),
+    ).toBeUndefined();
+    expect(
+      visibleBookmarkCfi('epubcfi(/6/2!/4,/134,/160)', bookmarks),
+    ).toBeUndefined();
+    expect(
+      visibleBookmarkCfi('epubcfi(/6/4!/4,/98,/130)', bookmarks),
+    ).toBeUndefined();
+  });
+});
 
 describe('F1 Bookshelf 3D spine palette and physical metrics', () => {
   it('assigns deterministic cloth palettes for identical book keys', () => {
@@ -278,6 +357,25 @@ describe('F3 EPUB photorealistic hardcover book shell & paper calibration', () =
     expect(darkPaper.colorScheme).toBe('dark');
     expect(lampPaper.background).toMatch(/^#[0-9a-f]{6}$/i);
     expect(lampPaper.heading).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+
+  it('moves the paper stack from right to left and clamps invalid progress', () => {
+    const edge = (progress: number) =>
+      buildCurvedBookEdgePaths('bottom', progress);
+    const start = edge(0);
+    const end = edge(1);
+    for (const invalid of [-1, NaN, Infinity]) {
+      expect(edge(invalid)).toEqual(start);
+    }
+    expect(edge(2)).toEqual(end);
+
+    const heights = (path: string) => {
+      const values = path.match(/[\d.]+/g)!.map(Number);
+      return [values[1], values[values.length - 1]];
+    };
+    const [left, right] = heights(start.spineShadowPath);
+    expect(left).toBeGreaterThan(right);
+    expect(heights(end.spineShadowPath)).toEqual([right, left]);
   });
 
   it('builds continuous curved gull-wing top and bottom SVG paths with stacked sheet strata', () => {

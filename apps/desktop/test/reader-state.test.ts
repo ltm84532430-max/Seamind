@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   applyReaderSettings,
   estimateBookWordCount,
+  getFolioDeskPaperOverride,
   getReaderTranslationTheme,
   loadReaderSettings,
   normalizeTocLabel,
@@ -146,6 +147,30 @@ describe('reader state', () => {
       flow: 'paginated',
     });
     vi.unstubAllGlobals();
+  });
+
+  it('changes desk lighting without resetting the paginator flow', () => {
+    const renderer = {
+      getAttribute: () => 'paginated',
+      setAttribute: vi.fn(),
+      setStyles: vi.fn(),
+    };
+    const settings = {
+      fontSize: 18,
+      lineHeight: 1.6,
+      palette: 'light',
+      flow: 'paginated',
+    } as const;
+    for (const light of ['lamp', 'night'] as const) {
+      const paper = getFolioDeskPaperOverride(light);
+      applyReaderSettings({ renderer }, settings, 'light', paper);
+      expect(renderer.setStyles).toHaveBeenLastCalledWith(
+        expect.stringContaining(paper.background),
+      );
+    }
+    expect(renderer.setAttribute).not.toHaveBeenCalled();
+    applyReaderSettings({ renderer }, { ...settings, flow: 'scrolled' });
+    expect(renderer.setAttribute).toHaveBeenCalledWith('flow', 'scrolled');
   });
 
   it('provides distinct high-contrast translation palettes per theme and injects CSS variables into renderer', () => {

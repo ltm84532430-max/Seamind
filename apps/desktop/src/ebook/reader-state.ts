@@ -27,6 +27,7 @@ export function defaultPaletteForTheme(appTheme: Theme): ReaderPalette {
 
 export interface ReaderStyleTarget {
   renderer?: {
+    getAttribute?(qualifiedName: string): string | null;
     setAttribute(qualifiedName: string, value: string): void;
     setStyles?: (styles: string) => void;
   };
@@ -495,7 +496,7 @@ export function getFolioDeskPaperOverride(
   }
   // Warm tungsten reading lamp paper matching physical hardcover books
   return {
-    background: '#ece0c9',
+    background: '#f3dfbc',
     foreground: '#231d16',
     heading: '#1f293a',
     link: '#6c4223',
@@ -511,7 +512,10 @@ export function applyReaderSettings(
 ) {
   const renderer = view?.renderer;
   if (!renderer) return;
-  renderer.setAttribute('flow', settings.flow);
+  // Foliate renders the entire spread on every flow write, even for the same value.
+  if (renderer.getAttribute?.('flow') !== settings.flow) {
+    renderer.setAttribute('flow', settings.flow);
+  }
   if (!renderer.setStyles || view?.isFixedLayout) return;
 
   const basePalette = getReaderPalette(settings.palette, appTheme);
@@ -535,6 +539,9 @@ export function applyReaderSettings(
       : 'light';
   const headingStyle = folioOverride
     ? `
+    body, h1, h2, h3, h4 {
+      font-family: Georgia, "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
+    }
     h1, h2, h3, h4 {
       color: ${folioOverride.heading} !important;
     }`

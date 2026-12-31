@@ -13,7 +13,8 @@ import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import type { ProviderSettings, Theme } from '../../app/app-storage';
-import type { LibrarySnapshot } from '../../library/library';
+import type { LibrarySnapshot, MapDocument } from '../../library/library';
+import { libraryApi } from '../../library/library-api';
 import { useWorkspaceStore } from '../../stores/use-workspace-store';
 import { SEAMIND_OPEN_NETTRACE_HOST_EVENT } from '../../development/development-context';
 import { publishApi } from '../../publish/publish-api';
@@ -107,13 +108,19 @@ import {
 } from './ide-testing-model';
 import type { IdeTestingRecord } from './ide-testing-types';
 import {
-  CodeLogicDockPanel,
+  closeLogicGraphDock,
   openLogicGraphDock,
   reportCodeCursorPosition,
+  setLogicGraphDockPanelMode,
   subscribeLocateCodeAnchor,
   syncLogicGraphLiveCells,
   useLogicGraphDockState,
 } from '../logic-graph';
+import { IdeLogicFlowDock } from './logic-flow/IdeLogicFlowDock';
+import type { IdeLogicCodeHighlight } from './logic-flow/IdeLogicFlowCanvas';
+import { IdeKnowledgeSplitPicker } from './knowledge-split/IdeKnowledgeSplitPicker';
+import { IdeKnowledgeSplitDock } from './knowledge-split/IdeKnowledgeSplitDock';
+import type { IdeKnowledgeKind } from './knowledge-split/ide-knowledge-split-model';
 import {
   buildIdeLogicGraphCells,
   IDE_LOGIC_CELL_ID,
@@ -238,9 +245,12 @@ export function ProjectIdeWorkspace({
     useState<IdeActivityPanel>('explorer');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(216);
-  const sidebarDragRef = useRef<{ startX: number; startW: number } | null>(
-    null,
-  );
+  const sidebarHostRef = useRef<HTMLElement | null>(null);
+  const sidebarDragRef = useRef<{
+    startX: number;
+    startW: number;
+    latestW: number;
+  } | null>(null);
 
   // Explorer directory tree state (Obsidian / Jupyter unified sidebar UI)
   const [dirEntries, setDirEntries] = useState<Record<string, IdeDirEntry[]>>(
@@ -321,7 +331,9 @@ export function ProjectIdeWorkspace({
   const mdSplitDragRef = useRef<{
     startX: number;
     startRatio: number;
+    latestRatio: number;
     width: number;
+    slotEl: HTMLElement | null;
   } | null>(null);
   const [mdFocusNonce, setMdFocusNonce] = useState<{
     path: string;
@@ -470,10 +482,13 @@ export function ProjectIdeWorkspace({
     }>
   >([]);
   const terminalRef = useRef<TerminalSessionViewHandle | null>(null);
+  const terminalDrawerRef = useRef<HTMLDivElement | null>(null);
   const pendingTerminalCmdRef = useRef<string | null>(null);
-  const terminalDragRef = useRef<{ startY: number; startH: number } | null>(
-    null,
-  );
+  const terminalDragRef = useRef<{
+    startY: number;
+    startH: number;
+    latestH: number;
+  } | null>(null);
 
   // LSP status & active servers
   const [lspDetection, setLspDetection] = useState<IdeLspDetection | null>(
@@ -493,6 +508,7 @@ export function ProjectIdeWorkspace({
     setCenterMode('editor');
     setDataTab((t) => t && 'background');
     setLogicGraphOpen(false);
+    setKnowledgeSplitDoc(null);
     setInteractiveOpen(false);
     setStudioOpen(true);
     if (mode) setCanvasMode(mode);
@@ -531,6 +547,7 @@ export function ProjectIdeWorkspace({
       setCs408Target({ labId: detail.labId, subject: detail.subject });
       setStudioOpen(false);
       setLogicGraphOpen(false);
+      setKnowledgeSplitDoc(null);
       setInteractiveOpen(false);
       setCenterMode('cs408');
     };
@@ -539,7 +556,128 @@ export function ProjectIdeWorkspace({
       window.removeEventListener(SEAMIND_OPEN_CS408_LAB_EVENT, onOpenCs408);
     };
   }, []);
-  const logicDragRef = useRef<{ startX: number; startW: number } | null>(null);
+  const logicDragRef = useRef<{
+    startX: number;
+    startW: number;
+    latestW: number;
+  } | null>(null);
+  const logicHostRef = useRef<HTMLDivElement | null>(null);
+  const [ideLogicHighlight, setIdeLogicHighlight] = useState<{
+    path: string;
+    hl: IdeLogicCodeHighlight;
+  } | null>(null);
+
+  // Right-side Knowledge Base Document / Mindmap Split Dock
+  const [fallbackLibrarySnapshot, setFallbackLibrarySnapshot] =
+    useState<LibrarySnapshot | null>(null);
+  const [loadingLibrarySnapshot, setLoadingLibrarySnapshot] = useState(false);
+  const effectiveLibrarySnapshot =
+    librarySnapshot && librarySnapshot.documents.length > 0
+      ? librarySnapshot
+      : (fallbackLibrarySnapshot ?? librarySnapshot ?? null);
+  const [knowledgeSplitDoc, setKnowledgeSplitDoc] =
+    useState<MapDocument | null>(null);
+  const [knowledgeSplitViewMode, setKnowledgeSplitViewMode] =
+    useState<IdeKnowledgeKind>('doc');
+  const [knowledgeSplitWidth, setKnowledgeSplitWidth] = useState(460);
+  const knowledgeSplitHostRef = useRef<HTMLDivElement | null>(null);
+  const knowledgeSplitDragRef = useRef<{
+    startX: number;
+    startW: number;
+    latestW: number;
+  } | null>(null);
+
+  const requestRefreshLibrarySnapshot = useCallback(() => {
+    if (!isTauri() || loadingLibrarySnapshot) return;
+    setLoadingLibrarySnapshot(true);
+    void libraryApi
+      .status()
+      .then((snap) => setFallbackLibrarySnapshot(snap))
+      .catch(() => {})
+      .finally(() => setLoadingLibrarySnapshot(false));
+  }, [loadingLibrarySnapshot]);
+
+  // Proactively warm library snapshot when entering IDE if parent snapshot isn't populated yet
+  const warmedLibraryRef = useRef(false);
+  useEffect(() => {
+    if (!active || warmedLibraryRef.current) return;
+    if (
+      effectiveLibrarySnapshot &&
+      effectiveLibrarySnapshot.documents.length > 0
+    ) {
+      warmedLibraryRef.current = true;
+      return;
+    }
+    warmedLibraryRef.current = true;
+    requestRefreshLibrarySnapshot();
+  }, [active, effectiveLibrarySnapshot, requestRefreshLibrarySnapshot]);
+
+  const activeKnowledgeSplitDoc = useMemo(() => {
+    if (!knowledgeSplitDoc) return null;
+    const fresh = effectiveLibrarySnapshot?.documents.find(
+      (d) => d.relativePath === knowledgeSplitDoc.relativePath,
+    );
+    return fresh ?? knowledgeSplitDoc;
+  }, [effectiveLibrarySnapshot, knowledgeSplitDoc]);
+
+  const handleSelectKnowledgeSplitDoc = useCallback(
+    (doc: MapDocument, initialView: IdeKnowledgeKind) => {
+      setCenterMode('editor');
+      setInteractiveOpen(false);
+      setStudioOpen(false);
+      setLogicGraphOpen(false);
+      setIdeLogicHighlight(null);
+      setKnowledgeSplitDoc(doc);
+      setKnowledgeSplitViewMode(initialView);
+    },
+    [],
+  );
+
+  const handleCloseKnowledgeSplit = useCallback(() => {
+    setKnowledgeSplitDoc(null);
+  }, []);
+
+  const handleKnowledgeSplitResizerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const startW = Math.round(
+        knowledgeSplitHostRef.current?.getBoundingClientRect().width ||
+          knowledgeSplitWidth,
+      );
+      knowledgeSplitDragRef.current = {
+        startX: e.clientX,
+        startW,
+        latestW: startW,
+      };
+      document.body.style.cursor = 'col-resize';
+    },
+    [knowledgeSplitWidth],
+  );
+
+  const handleKnowledgeSplitResizerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = knowledgeSplitDragRef.current;
+      if (!drag) return;
+      const next = Math.round(
+        Math.max(320, Math.min(860, drag.startW + (drag.startX - e.clientX))),
+      );
+      drag.latestW = next;
+      if (knowledgeSplitHostRef.current) {
+        knowledgeSplitHostRef.current.style.width = `${next}px`;
+      }
+    },
+    [],
+  );
+
+  const handleKnowledgeSplitResizerUp = useCallback(() => {
+    const drag = knowledgeSplitDragRef.current;
+    knowledgeSplitDragRef.current = null;
+    document.body.style.cursor = '';
+    if (drag && drag.latestW !== knowledgeSplitWidth) {
+      setKnowledgeSplitWidth(drag.latestW);
+    }
+  }, [knowledgeSplitWidth]);
   const [pythonEnvs, setPythonEnvs] = useState<PythonEnvInfo[]>([]);
   const [selectedPythonPath, setSelectedPythonPath] = useState('');
   const [kernelState, setKernelState] = useState<
@@ -1759,6 +1897,7 @@ export function ProjectIdeWorkspace({
       setCenterMode('editor');
       setInteractiveOpen(false);
       setStudioOpen(false);
+      setKnowledgeSplitDoc(null);
       setLogicGraphOpen(true);
       openLogicGraphDock({
         ownerKind: 'file',
@@ -1830,9 +1969,15 @@ export function ProjectIdeWorkspace({
     logicGraphOpen,
   ]);
 
-  // Digest-gated sync of source edits and live Python runtime telemetry into the Logic Graph
+  // Digest-gated sync of source edits only when Step-Through mode is active (IDE Logic Flow reads activeBuffer directly with 0 IPC/bus overhead)
   useEffect(() => {
-    if (!active || !ideLogicDockActive || !activeBuffer || !ideLogicOwnerId) {
+    if (
+      !active ||
+      !ideLogicDockActive ||
+      logicDock.panelMode !== 'step-through' ||
+      !activeBuffer ||
+      !ideLogicOwnerId
+    ) {
       return;
     }
     const cells = buildIdeLogicGraphCells(activeBuffer, {
@@ -1854,28 +1999,90 @@ export function ProjectIdeWorkspace({
     inspectedVars,
     interactiveRuns,
     kernelState,
+    logicDock.panelMode,
   ]);
 
-  // Keep Logic Graph active-node indicator synced to editor cursor line
+  // Keep Step-Through active-node indicator synced to editor cursor line
   useEffect(() => {
-    if (!active || !ideLogicDockActive || !ideLogicOwnerId) return;
+    if (
+      !active ||
+      !ideLogicDockActive ||
+      logicDock.panelMode !== 'step-through' ||
+      !ideLogicOwnerId
+    ) {
+      return;
+    }
     reportCodeCursorPosition(
       ideLogicOwnerId,
       IDE_LOGIC_CELL_ID,
       activeCursor.line,
     );
-  }, [active, activeCursor.line, ideLogicDockActive, ideLogicOwnerId]);
+  }, [
+    active,
+    activeCursor.line,
+    ideLogicDockActive,
+    ideLogicOwnerId,
+    logicDock.panelMode,
+  ]);
 
-  // Bi-directional jump: clicking a node in the Logic Graph scrolls the IDE editor to that line
+  // Clear bound code-line illumination when closing the dock or switching files
+  useEffect(() => {
+    setIdeLogicHighlight(null);
+  }, [ideLogicDockActive, activeBuffer?.relativePath]);
+
+  const handleIdeLogicHighlight = useCallback(
+    (
+      payload: Omit<IdeLogicCodeHighlight, 'nonce'> | null,
+      scroll: boolean,
+      focusEditor: boolean,
+    ) => {
+      if (!activeBuffer) return;
+      if (!payload) {
+        setIdeLogicHighlight(null);
+        return;
+      }
+      const nonce = Date.now() + Math.random();
+      setIdeLogicHighlight({
+        path: activeBuffer.relativePath,
+        hl: { ...payload, nonce },
+      });
+      if (scroll) {
+        setJumpRequest({
+          path: activeBuffer.relativePath,
+          req: {
+            line: Math.max(1, payload.startLine),
+            column: 1,
+            nonce,
+            focus: focusEditor,
+          },
+        });
+      }
+    },
+    [activeBuffer],
+  );
+
+  // Bi-directional jump & highlight from Step-Through mode
   useEffect(() => {
     if (!active || !ideLogicOwnerId || !activeBuffer) return;
     return subscribeLocateCodeAnchor((payload) => {
       if (payload.tabId !== ideLogicOwnerId) return;
-      if (
-        payload.mode === 'clear' ||
-        payload.mode === 'hover' ||
-        payload.scroll === false
-      ) {
+      if (payload.mode === 'clear') {
+        setIdeLogicHighlight(null);
+        return;
+      }
+      const nonce = Date.now() + Math.random();
+      setIdeLogicHighlight({
+        path: activeBuffer.relativePath,
+        hl: {
+          startLine: Math.max(1, payload.startLine),
+          endLine: Math.max(payload.startLine, payload.endLine),
+          mode: payload.mode === 'hover' ? 'hover' : 'selected',
+          label: payload.label,
+          kind: payload.kind,
+          nonce,
+        },
+      });
+      if (payload.mode === 'hover' || payload.scroll === false) {
         return;
       }
       setJumpRequest({
@@ -1883,17 +2090,49 @@ export function ProjectIdeWorkspace({
         req: {
           line: Math.max(1, payload.startLine),
           column: 1,
-          nonce: Date.now(),
+          nonce,
+          focus: Boolean(payload.focusEditor),
         },
       });
     });
   }, [active, activeBuffer, ideLogicOwnerId]);
 
+  const handleCloseIdeLogicDock = useCallback(() => {
+    setLogicGraphOpen(false);
+    setIdeLogicHighlight(null);
+    closeLogicGraphDock();
+  }, []);
+
+  const ideStepThroughProps = useMemo(
+    () => ({
+      tabId: logicDock.tabId,
+      ownerKey: logicDock.ownerKey,
+      ownerPrefix: logicDock.ownerPrefix,
+      cells: logicDock.cells,
+      activeCursorCellId: logicDock.activeCursorCellId,
+      scopeCellId: logicDock.scopeCellId,
+      maximized: logicDock.maximized,
+    }),
+    [
+      logicDock.activeCursorCellId,
+      logicDock.cells,
+      logicDock.maximized,
+      logicDock.ownerKey,
+      logicDock.ownerPrefix,
+      logicDock.scopeCellId,
+      logicDock.tabId,
+    ],
+  );
+
   const handleLogicResizerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
-      logicDragRef.current = { startX: e.clientX, startW: logicGraphWidth };
+      const startW = Math.round(
+        logicHostRef.current?.getBoundingClientRect().width || logicGraphWidth,
+      );
+      logicDragRef.current = { startX: e.clientX, startW, latestW: startW };
+      document.body.style.cursor = 'col-resize';
     },
     [logicGraphWidth],
   );
@@ -1902,18 +2141,25 @@ export function ProjectIdeWorkspace({
     (e: ReactPointerEvent<HTMLDivElement>) => {
       const drag = logicDragRef.current;
       if (!drag) return;
-      const next = Math.max(
-        320,
-        Math.min(760, drag.startW + (drag.startX - e.clientX)),
+      const next = Math.round(
+        Math.max(300, Math.min(820, drag.startW + (drag.startX - e.clientX))),
       );
-      setLogicGraphWidth(next);
+      drag.latestW = next;
+      if (logicHostRef.current) {
+        logicHostRef.current.style.width = `${next}px`;
+      }
     },
     [],
   );
 
   const handleLogicResizerUp = useCallback(() => {
+    const drag = logicDragRef.current;
     logicDragRef.current = null;
-  }, []);
+    document.body.style.cursor = '';
+    if (drag && drag.latestW !== logicGraphWidth) {
+      setLogicGraphWidth(drag.latestW);
+    }
+  }, [logicGraphWidth]);
 
   const blameCacheRef = useRef(blameCache);
   blameCacheRef.current = blameCache;
@@ -2033,12 +2279,17 @@ export function ProjectIdeWorkspace({
         320,
         container?.getBoundingClientRect().width ?? 800,
       );
+      const slotEl = e.currentTarget
+        .previousElementSibling as HTMLElement | null;
       e.currentTarget.setPointerCapture(e.pointerId);
       mdSplitDragRef.current = {
         startX: e.clientX,
         startRatio: mdSplitRatio,
+        latestRatio: mdSplitRatio,
         width,
+        slotEl,
       };
+      document.body.style.cursor = 'col-resize';
     },
     [mdSplitRatio],
   );
@@ -2049,14 +2300,22 @@ export function ProjectIdeWorkspace({
       if (!drag) return;
       const delta = (e.clientX - drag.startX) / drag.width;
       const next = Math.max(0.26, Math.min(0.74, drag.startRatio + delta));
-      setMdSplitRatio(next);
+      drag.latestRatio = next;
+      if (drag.slotEl) {
+        drag.slotEl.style.flex = `0 0 ${(next * 100).toFixed(2)}%`;
+      }
     },
     [],
   );
 
   const handleMdSplitResizerUp = useCallback(() => {
+    const drag = mdSplitDragRef.current;
     mdSplitDragRef.current = null;
-  }, []);
+    document.body.style.cursor = '';
+    if (drag && drag.latestRatio !== mdSplitRatio) {
+      setMdSplitRatio(drag.latestRatio);
+    }
+  }, [mdSplitRatio]);
 
   // Capture-phase Alt+D shortcut for Markdown rendered view toggle (runs before
   // CodeMirror keymaps so Alt+D never deletes words or inserts special chars)
@@ -2999,45 +3258,92 @@ export function ProjectIdeWorkspace({
     (d) => d.severity === 'warning',
   ).length;
 
-  // Sidebar & terminal resize pointer handlers
-  const startSidebarResize = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    sidebarDragRef.current = { startX: e.clientX, startW: sidebarWidth };
-  };
-  const moveSidebarResize = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const d = sidebarDragRef.current;
-    if (!d) return;
-    setSidebarWidth(
-      Math.max(168, Math.min(400, d.startW + (e.clientX - d.startX))),
-    );
-  };
-  const endSidebarResize = (e: ReactPointerEvent<HTMLDivElement>) => {
-    sidebarDragRef.current = null;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-  };
+  // Zero-rerender direct-DOM sidebar & terminal resize pointer handlers
+  const startSidebarResize = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const startW = Math.round(
+        sidebarHostRef.current?.getBoundingClientRect().width || sidebarWidth,
+      );
+      sidebarDragRef.current = { startX: e.clientX, startW, latestW: startW };
+      document.body.style.cursor = 'col-resize';
+    },
+    [sidebarWidth],
+  );
+  const moveSidebarResize = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const d = sidebarDragRef.current;
+      if (!d) return;
+      const next = Math.round(
+        Math.max(168, Math.min(400, d.startW + (e.clientX - d.startX))),
+      );
+      d.latestW = next;
+      if (sidebarHostRef.current) {
+        sidebarHostRef.current.style.width = `${next}px`;
+      }
+    },
+    [],
+  );
+  const endSidebarResize = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const d = sidebarDragRef.current;
+      sidebarDragRef.current = null;
+      document.body.style.cursor = '';
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      if (d && d.latestW !== sidebarWidth) {
+        setSidebarWidth(d.latestW);
+      }
+    },
+    [sidebarWidth],
+  );
 
-  const startTerminalResize = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    terminalDragRef.current = { startY: e.clientY, startH: terminalHeight };
-  };
-  const moveTerminalResize = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const d = terminalDragRef.current;
-    if (!d) return;
-    setTerminalMaximized(false);
-    setTerminalHeight(
-      Math.max(120, Math.min(600, d.startH - (e.clientY - d.startY))),
-    );
-  };
-  const endTerminalResize = (e: ReactPointerEvent<HTMLDivElement>) => {
-    terminalDragRef.current = null;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-  };
+  const startTerminalResize = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const startH = Math.round(
+        terminalDrawerRef.current?.getBoundingClientRect().height ||
+          terminalHeight,
+      );
+      if (terminalMaximized) setTerminalMaximized(false);
+      terminalDragRef.current = { startY: e.clientY, startH, latestH: startH };
+      document.body.style.cursor = 'row-resize';
+    },
+    [terminalHeight, terminalMaximized],
+  );
+  const moveTerminalResize = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const d = terminalDragRef.current;
+      if (!d) return;
+      const next = Math.round(
+        Math.max(120, Math.min(600, d.startH - (e.clientY - d.startY))),
+      );
+      d.latestH = next;
+      if (terminalDrawerRef.current) {
+        terminalDrawerRef.current.style.height = `${next}px`;
+      }
+    },
+    [],
+  );
+  const endTerminalResize = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const d = terminalDragRef.current;
+      terminalDragRef.current = null;
+      document.body.style.cursor = '';
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      if (d && d.latestH !== terminalHeight) {
+        setTerminalHeight(d.latestH);
+      }
+    },
+    [terminalHeight],
+  );
 
   // Dismiss Explorer popovers on outside click
   useEffect(() => {
@@ -3325,6 +3631,11 @@ export function ProjectIdeWorkspace({
         dualPage={dualPageOpen && !splitEditorOpen && mdMode === 'source'}
         jumpRequest={
           jumpRequest?.path === buf.relativePath ? jumpRequest.req : null
+        }
+        logicHighlight={
+          ideLogicHighlight?.path === buf.relativePath
+            ? ideLogicHighlight.hl
+            : null
         }
         focusNonce={
           mdFocusNonce?.path === buf.relativePath ? mdFocusNonce.nonce : 0
@@ -4609,6 +4920,7 @@ export function ProjectIdeWorkspace({
           centerMode !== 'architecture' &&
           centerMode !== 'cs408' && (
             <aside
+              ref={sidebarHostRef}
               className="ide-sidebar"
               style={{ width: sidebarWidth }}
               aria-label="工程侧栏"
@@ -5901,11 +6213,24 @@ export function ProjectIdeWorkspace({
                 <button
                   type="button"
                   className={`ide-tab-action${ideLogicDockActive ? ' is-active' : ''}`}
-                  title="打开代码逻辑图与分步执行（CPG 静态解析 · AI 精绘 · 运行状态）"
+                  title="打开代码逻辑图与分步执行（亚 2ms 静态控制流 · 双向代码点亮）"
                   onClick={toggleIdeLogicGraph}
                 >
                   逻辑图
                 </button>
+                <IdeKnowledgeSplitPicker
+                  snapshot={effectiveLibrarySnapshot}
+                  activeRelativePath={
+                    activeKnowledgeSplitDoc?.relativePath ?? null
+                  }
+                  activeViewMode={
+                    activeKnowledgeSplitDoc ? knowledgeSplitViewMode : null
+                  }
+                  loadingLibrary={loadingLibrarySnapshot}
+                  onSelectDocument={handleSelectKnowledgeSplitDoc}
+                  onCloseSplit={handleCloseKnowledgeSplit}
+                  onRequestRefreshLibrary={requestRefreshLibrarySnapshot}
+                />
                 {!(
                   activeBuffer &&
                   isIdeMarkdownFile(
@@ -6377,6 +6702,7 @@ export function ProjectIdeWorkspace({
           {/* Collapsible Bottom Panel: VS Code-aligned Problems / Output / Terminal */}
           {terminalOpen && (
             <div
+              ref={terminalDrawerRef}
               className="ide-terminal-drawer"
               style={{
                 height: terminalMaximized ? '58%' : terminalHeight,
@@ -6748,8 +7074,8 @@ export function ProjectIdeWorkspace({
           />
         )}
 
-        {/* Right Shared Code Logic Graph & Step-Through Panel */}
-        {ideLogicDockActive && (
+        {/* Right IDE Fast Static Logic Flow & Step-Through Panel (isolated from Jupyter) */}
+        {ideLogicDockActive && activeBuffer && !activeIsBinary && (
           <>
             <div
               className="ide-logic-resizer"
@@ -6762,13 +7088,59 @@ export function ProjectIdeWorkspace({
               onPointerCancel={handleLogicResizerUp}
             />
             <div
+              ref={logicHostRef}
               className="ide-logic-dock-host"
               style={{ width: `${logicGraphWidth}px` }}
             >
-              <CodeLogicDockPanel
+              <IdeLogicFlowDock
                 theme={theme}
-                hostSlot="ide-right-sidebar"
                 provider={provider}
+                fileKey={`${projectRoot}::${activeBuffer.relativePath}`}
+                fileName={activeBuffer.name}
+                language={activeBuffer.language}
+                source={activeBuffer.content}
+                cursorLine={activeCursor.line}
+                panelMode={logicDock.panelMode}
+                onPanelModeChange={setLogicGraphDockPanelMode}
+                onHighlightCode={handleIdeLogicHighlight}
+                onClose={handleCloseIdeLogicDock}
+                stepThrough={ideStepThroughProps}
+              />
+            </div>
+          </>
+        )}
+
+        {/* Right Institutional Knowledge Base Document / Mindmap Split Dock */}
+        {activeKnowledgeSplitDoc && centerMode === 'editor' && (
+          <>
+            <div
+              className="ide-logic-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整知识分屏面板宽度"
+              onPointerDown={handleKnowledgeSplitResizerDown}
+              onPointerMove={handleKnowledgeSplitResizerMove}
+              onPointerUp={handleKnowledgeSplitResizerUp}
+              onPointerCancel={handleKnowledgeSplitResizerUp}
+            />
+            <div
+              ref={knowledgeSplitHostRef}
+              className="ide-knowledge-split-host"
+              style={{ width: `${knowledgeSplitWidth}px` }}
+            >
+              <IdeKnowledgeSplitDock
+                theme={theme}
+                snapshot={effectiveLibrarySnapshot}
+                document={activeKnowledgeSplitDoc}
+                viewMode={knowledgeSplitViewMode}
+                loadingLibrary={loadingLibrarySnapshot}
+                renderDocumentPreview={
+                  renderDocumentPreview ?? defaultPublishPreviewRenderer
+                }
+                onChangeViewMode={setKnowledgeSplitViewMode}
+                onSelectDocument={handleSelectKnowledgeSplitDoc}
+                onRequestRefreshLibrary={requestRefreshLibrarySnapshot}
+                onClose={handleCloseKnowledgeSplit}
               />
             </div>
           </>
