@@ -10,7 +10,10 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     net::IpAddr,
     path::{Component, Path, PathBuf},
-    sync::{mpsc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Arc, Mutex,
+    },
     thread,
     time::Duration,
     time::{SystemTime, UNIX_EPOCH},
@@ -48,9 +51,66 @@ const MAX_TEXT_DOCUMENTS: usize = 10_000;
 const MAX_DIAGRAM_SOURCE_BYTES: u64 = 50_000;
 const MAX_SEARCH_RESULTS: usize = 10_000;
 
+struct CachedLibrarySnapshot {
+    root: PathBuf,
+    generation: u64,
+    snapshot: LibrarySnapshot,
+}
+
 #[derive(Default)]
 pub struct WatcherState {
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    watched_root: Mutex<Option<PathBuf>>,
+    generation: Arc<AtomicU64>,
+    cached_snapshot: Mutex<Option<CachedLibrarySnapshot>>,
+}
+
+impl WatcherState {
+    fn invalidate(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut guard) = self.cached_snapshot.lock() {
+            *guard = None;
+        }
+    }
+
+    fn current_generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    fn get_cached(&self, root: &Path) -> Option<LibrarySnapshot> {
+        let watched = self.watched_root.lock().ok()?;
+        if watched.as_deref() != Some(root) {
+            return None;
+        }
+        drop(watched);
+        let gen = self.current_generation();
+        let guard = self.cached_snapshot.lock().ok()?;
+        let cached = guard.as_ref()?;
+        if cached.root == root && cached.generation == gen {
+            Some(cached.snapshot.clone())
+        } else {
+            None
+        }
+    }
+
+    fn put_cached(&self, root: PathBuf, generation: u64, snapshot: LibrarySnapshot) {
+        if self.current_generation() != generation {
+            return;
+        }
+        if let Ok(mut guard) = self.cached_snapshot.lock() {
+            *guard = Some(CachedLibrarySnapshot {
+                root,
+                generation,
+                snapshot,
+            });
+        }
+    }
+}
+
+fn invalidate_library_snapshot_cache(app: &AppHandle) {
+    if let Some(state) = app.try_state::<WatcherState>() {
+        state.invalidate();
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -357,17 +417,31 @@ fn document_kind(metadata: Option<&DocumentMetadata>) -> String {
     .to_string()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn library_status(app: AppHandle) -> Result<LibrarySnapshot, String> {
     let root = configured_root(&app)?;
+    if let Some(ref root_path) = root {
+        if let Some(state) = app.try_state::<WatcherState>() {
+            if let Some(cached) = state.get_cached(root_path) {
+                return Ok(cached);
+            }
+        }
+    }
+    let generation = app
+        .try_state::<WatcherState>()
+        .map(|s| s.current_generation())
+        .unwrap_or(0);
     let snapshot = snapshot_for(&app, root.clone())?;
-    if let Some(root) = root {
-        let _ = start_library_watcher(&app, &root);
+    if let Some(root_path) = root {
+        let _ = start_library_watcher(&app, &root_path);
+        if let Some(state) = app.try_state::<WatcherState>() {
+            state.put_cached(root_path, generation, snapshot.clone());
+        }
     }
     Ok(snapshot)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_library_root(app: AppHandle, path: String) -> Result<LibrarySnapshot, String> {
     let selected = PathBuf::from(path.trim());
     if selected.as_os_str().is_empty() {
@@ -386,12 +460,20 @@ pub fn set_library_root(app: AppHandle, path: String) -> Result<LibrarySnapshot,
             root_path: Some(root.to_string_lossy().into_owned()),
         },
     )?;
+    invalidate_library_snapshot_cache(&app);
+    let generation = app
+        .try_state::<WatcherState>()
+        .map(|s| s.current_generation())
+        .unwrap_or(0);
     let snapshot = snapshot_for(&app, Some(root.clone()))?;
     let _ = start_library_watcher(&app, &root);
+    if let Some(state) = app.try_state::<WatcherState>() {
+        state.put_cached(root, generation, snapshot.clone());
+    }
     Ok(snapshot)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn search_library(
     app: AppHandle,
     query: String,
@@ -402,7 +484,6 @@ pub fn search_library(
     let Some(_root) = root else {
         return Ok(Vec::new());
     };
-    let connection = open_database(&app)?;
     let query = query.trim().to_lowercase();
     let category = category.unwrap_or_default();
     let kind = match kind.as_deref() {
@@ -411,44 +492,46 @@ pub fn search_library(
         Some(KIND_MINDMAP) => Some(KIND_MINDMAP),
         Some(_) => return Err("未知的文档类型。".to_string()),
     };
-    let mut statement = connection
-        .prepare(
-            "SELECT id, relative_path, title, category, map_type, tags, created_at, updated_at, kind, origin, source_ref
-             FROM maps
-             WHERE (?1 = '' OR instr(lower(title), ?1) > 0 OR instr(lower(category), ?1) > 0
-                    OR instr(lower(map_type), ?1) > 0 OR instr(lower(tags), ?1) > 0
-                    OR instr(lower(content), ?1) > 0)
-               AND (?2 = '' OR category = ?2 OR substr(category, 1, length(?2) + 1) = ?2 || '/')
-               AND (?3 IS NULL OR kind = ?3)
-             ORDER BY updated_at DESC, title COLLATE NOCASE
-             LIMIT ?4",
-        )
-        .map_err(db_error)?;
-    let rows = statement
-        .query_map(
-            params![query, category, kind, MAX_SEARCH_RESULTS as i64],
-            |row| {
-                let tags_json: String = row.get(5)?;
-                let tags = serde_json::from_str(&tags_json).unwrap_or_default();
-                Ok(MapDocument {
-                    id: row.get(0)?,
-                    relative_path: row.get(1)?,
-                    title: row.get(2)?,
-                    category: row.get(3)?,
-                    map_type: row.get(4)?,
-                    tags,
-                    created_at: row.get(6)?,
-                    updated_at: row.get(7)?,
-                    kind: row.get(8)?,
-                    origin: row.get(9)?,
-                    source_ref: row
-                        .get::<_, Option<String>>(10)?
-                        .and_then(|raw| serde_json::from_str(&raw).ok()),
-                })
-            },
-        )
-        .map_err(db_error)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+    with_database(&app, |connection| {
+        let mut statement = connection
+            .prepare(
+                "SELECT id, relative_path, title, category, map_type, tags, created_at, updated_at, kind, origin, source_ref
+                 FROM maps
+                 WHERE (?1 = '' OR instr(lower(title), ?1) > 0 OR instr(lower(category), ?1) > 0
+                        OR instr(lower(map_type), ?1) > 0 OR instr(lower(tags), ?1) > 0
+                        OR instr(lower(content), ?1) > 0)
+                   AND (?2 = '' OR category = ?2 OR substr(category, 1, length(?2) + 1) = ?2 || '/')
+                   AND (?3 IS NULL OR kind = ?3)
+                 ORDER BY updated_at DESC, title COLLATE NOCASE
+                 LIMIT ?4",
+            )
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map(
+                params![query, category, kind, MAX_SEARCH_RESULTS as i64],
+                |row| {
+                    let tags_json: String = row.get(5)?;
+                    let tags = serde_json::from_str(&tags_json).unwrap_or_default();
+                    Ok(MapDocument {
+                        id: row.get(0)?,
+                        relative_path: row.get(1)?,
+                        title: row.get(2)?,
+                        category: row.get(3)?,
+                        map_type: row.get(4)?,
+                        tags,
+                        created_at: row.get(6)?,
+                        updated_at: row.get(7)?,
+                        kind: row.get(8)?,
+                        origin: row.get(9)?,
+                        source_ref: row
+                            .get::<_, Option<String>>(10)?
+                            .and_then(|raw| serde_json::from_str(&raw).ok()),
+                    })
+                },
+            )
+            .map_err(db_error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+    })
 }
 
 #[tauri::command]
@@ -464,7 +547,8 @@ pub async fn read_graph_markdown(
         if require_root(&app)? != Path::new(&root_path) {
             return Err("知识库位置已变更。".into());
         }
-        let contents = read_graph_sources(&open_database(&app)?, relative_paths)?;
+        let contents =
+            with_database(&app, |conn| read_graph_sources(conn, relative_paths))?;
         if require_root(&app)? != Path::new(&root_path) {
             return Err("知识库位置已变更。".into());
         }
@@ -495,7 +579,7 @@ fn read_graph_sources(
     Ok(contents)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_graph_file(app: AppHandle, relative_path: String, reveal: bool) -> Result<(), String> {
     let root = require_root(&app)?;
     let relative = Path::new(&relative_path);
@@ -541,7 +625,7 @@ pub fn open_graph_file(app: AppHandle, relative_path: String, reveal: bool) -> R
     command.spawn().map(|_| ()).map_err(|error| format!("无法打开图谱文件：{error}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_document(app: AppHandle, relative_path: String) -> Result<OpenedDocument, String> {
     let root = require_root(&app)?;
     let relative = validate_markdown_path(&relative_path)?;
@@ -569,14 +653,15 @@ pub fn open_document(app: AppHandle, relative_path: String) -> Result<OpenedDocu
         .map(|meta| meta.created_at)
         .unwrap_or(modified);
     let updated_at = modified.max(metadata.as_ref().map(|meta| meta.updated_at).unwrap_or(0));
-    let indexed_id = open_database(&app)?
-        .query_row(
+    let indexed_id = with_database(&app, |conn| {
+        conn.query_row(
             "SELECT id FROM maps WHERE relative_path = ?1",
             params![relative_string],
             |row| row.get::<_, String>(0),
         )
         .optional()
-        .map_err(db_error)?;
+        .map_err(db_error)
+    })?;
     let document = MapDocument {
         id: indexed_id.unwrap_or_else(|| {
             metadata
@@ -609,7 +694,7 @@ pub fn open_document(app: AppHandle, relative_path: String) -> Result<OpenedDocu
     Ok(OpenedDocument { document, markdown })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_epub_book(app: AppHandle, relative_path: String) -> Result<String, String> {
     let root = require_root(&app)?;
     let relative = validate_epub_path(&relative_path)?;
@@ -623,7 +708,7 @@ pub fn open_epub_book(app: AppHandle, relative_path: String) -> Result<String, S
     Ok(path.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_pdf_book(app: AppHandle, relative_path: String) -> Result<OpenedPdfBook, String> {
     let root = require_root(&app)?;
     let relative = validate_pdf_path(&relative_path)?;
@@ -647,7 +732,7 @@ pub fn open_pdf_book(app: AppHandle, relative_path: String) -> Result<OpenedPdfB
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_epub_book(app: AppHandle, relative_path: String) -> Result<(), String> {
     let root = require_root(&app)?;
     let relative = validate_epub_path(&relative_path)?;
@@ -662,7 +747,7 @@ pub fn delete_epub_book(app: AppHandle, relative_path: String) -> Result<(), Str
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_pdf_book(app: AppHandle, relative_path: String) -> Result<(), String> {
     let root = require_root(&app)?;
     let relative = validate_pdf_path(&relative_path)?;
@@ -676,7 +761,7 @@ pub fn delete_pdf_book(app: AppHandle, relative_path: String) -> Result<(), Stri
     fs::remove_file(&path).map_err(|error| format!("无法删除 PDF 文件：{error}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_plantuml_document(app: AppHandle, relative_path: String) -> Result<String, String> {
     let root = require_root(&app)?;
     let relative = validate_plantuml_path(&relative_path)?;
@@ -692,7 +777,7 @@ pub fn open_plantuml_document(app: AppHandle, relative_path: String) -> Result<S
     fs::read_to_string(&path).map_err(|error| format!("无法读取 PUML 文件：{error}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_plantuml_document(
     app: AppHandle,
     relative_path: String,
@@ -732,7 +817,7 @@ pub fn save_plantuml_document(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_plantuml_document(app: AppHandle, relative_path: String) -> Result<(), String> {
     let root = require_root(&app)?;
     let relative = validate_plantuml_path(&relative_path)?;
@@ -745,7 +830,7 @@ pub fn delete_plantuml_document(app: AppHandle, relative_path: String) -> Result
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_plantuml_document(
     app: AppHandle,
     category: String,
@@ -755,7 +840,7 @@ pub fn create_plantuml_document(
     create_plantuml_document_in(&require_root(&app)?, &category, &title, &source)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_text_document(
     app: AppHandle,
     kind: String,
@@ -766,7 +851,7 @@ pub fn create_text_document(
     create_text_document_in(&require_root(&app)?, &kind, &category, &title, &source)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_text_document(
     app: AppHandle,
     relative_path: String,
@@ -776,7 +861,7 @@ pub fn open_text_document(
 
 /// Saves the source of a diagram file. A `title` that differs from the stored one also renames the
 /// file, so the result may live at a new relative path.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_text_document(
     app: AppHandle,
     relative_path: String,
@@ -791,7 +876,7 @@ pub fn save_text_document(
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_text_document(app: AppHandle, relative_path: String) -> Result<(), String> {
     delete_text_document_in(&require_root(&app)?, &relative_path)
 }
@@ -1061,7 +1146,7 @@ fn delete_text_document_in(root: &Path, relative_path: &str) -> Result<(), Strin
     fs::remove_file(&path).map_err(|error| format!("无法删除图表文件：{error}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_epub_book(app: AppHandle, source_path: String) -> Result<EpubBookDocument, String> {
     let root = require_root(&app)?;
     let source = PathBuf::from(source_path);
@@ -1121,7 +1206,7 @@ pub fn import_epub_book(app: AppHandle, source_path: String) -> Result<EpubBookD
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_pdf_book(app: AppHandle, source_path: String) -> Result<PdfBookDocument, String> {
     let root = require_root(&app)?;
     let source = PathBuf::from(source_path);
@@ -1180,7 +1265,7 @@ pub fn import_pdf_book(app: AppHandle, source_path: String) -> Result<PdfBookDoc
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_document(app: AppHandle, input: SaveDocumentInput) -> Result<MapDocument, String> {
     static SAVE_DOCUMENT_LOCK: Mutex<()> = Mutex::new(());
     if input.markdown.len() > MAX_DOCUMENT_BYTES {
@@ -1378,17 +1463,27 @@ pub fn save_document(app: AppHandle, input: SaveDocumentInput) -> Result<MapDocu
     };
     record_document_version(&app, &document, &markdown, history_source)
         .map_err(|error| format!("文件已保存，但版本历史写入失败：{error}"))?;
-    let connection = open_database(&app)?;
-    upsert_with_connection(&connection, &document, &markdown)?;
-    if substantive_change {
-        let action = if is_new_file { "create" } else { "edit" };
-        let date_key = local_date_key_from_timestamp(now);
-        record_daily_write_with_connection(&connection, &document, action, char_delta, now, &date_key)?;
-    }
+    with_database(&app, |connection| {
+        upsert_with_connection(connection, &document, &markdown)?;
+        if substantive_change {
+            let action = if is_new_file { "create" } else { "edit" };
+            let date_key = local_date_key_from_timestamp(now);
+            record_daily_write_with_connection(
+                connection,
+                &document,
+                action,
+                char_delta,
+                now,
+                &date_key,
+            )?;
+        }
+        Ok(())
+    })?;
+    invalidate_library_snapshot_cache(&app);
     Ok(document)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_document_versions(
     app: AppHandle,
     document_id: String,
@@ -1396,77 +1491,78 @@ pub fn list_document_versions(
     if document_id.trim().is_empty() {
         return Err("当前思维导图没有可用的文件 ID。".to_string());
     }
-    let connection = open_history_database(&app)?;
-    let mut statement = connection
-        .prepare(
-            "SELECT version_id, document_id, relative_path, title, category, map_type,
-                    tags, source, created_at, length(CAST(markdown AS BLOB))
-             FROM document_versions
-             WHERE document_id = ?1
-             ORDER BY created_at DESC, rowid DESC",
-        )
-        .map_err(history_db_error)?;
-    let rows = statement
-        .query_map(params![document_id], |row| {
-            let tags_json: String = row.get(6)?;
-            Ok(DocumentVersion {
-                version_id: row.get(0)?,
-                document_id: row.get(1)?,
-                relative_path: row.get(2)?,
-                title: row.get(3)?,
-                category: row.get(4)?,
-                map_type: row.get(5)?,
-                tags: serde_json::from_str(&tags_json).unwrap_or_default(),
-                source: row.get(7)?,
-                created_at: row.get(8)?,
-                markdown_bytes: row.get::<_, i64>(9)?.max(0) as usize,
+    with_history_database(&app, |connection| {
+        let mut statement = connection
+            .prepare(
+                "SELECT version_id, document_id, relative_path, title, category, map_type,
+                        tags, source, created_at, length(CAST(markdown AS BLOB))
+                 FROM document_versions
+                 WHERE document_id = ?1
+                 ORDER BY created_at DESC, rowid DESC",
+            )
+            .map_err(history_db_error)?;
+        let rows = statement
+            .query_map(params![document_id], |row| {
+                let tags_json: String = row.get(6)?;
+                Ok(DocumentVersion {
+                    version_id: row.get(0)?,
+                    document_id: row.get(1)?,
+                    relative_path: row.get(2)?,
+                    title: row.get(3)?,
+                    category: row.get(4)?,
+                    map_type: row.get(5)?,
+                    tags: serde_json::from_str(&tags_json).unwrap_or_default(),
+                    source: row.get(7)?,
+                    created_at: row.get(8)?,
+                    markdown_bytes: row.get::<_, i64>(9)?.max(0) as usize,
+                })
             })
-        })
-        .map_err(history_db_error)?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(history_db_error)
+            .map_err(history_db_error)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(history_db_error)
+    })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn load_document_version(
     app: AppHandle,
     document_id: String,
     version_id: String,
 ) -> Result<DocumentVersionSnapshot, String> {
-    let connection = open_history_database(&app)?;
-    let row = connection
-        .query_row(
-            "SELECT version_id, document_id, relative_path, title, category, map_type,
-                    tags, source, created_at, length(CAST(markdown AS BLOB)), markdown
-             FROM document_versions
-             WHERE document_id = ?1 AND version_id = ?2",
-            params![document_id, version_id],
-            |row| {
-                let tags_json: String = row.get(6)?;
-                Ok(DocumentVersionSnapshot {
-                    version: DocumentVersion {
-                        version_id: row.get(0)?,
-                        document_id: row.get(1)?,
-                        relative_path: row.get(2)?,
-                        title: row.get(3)?,
-                        category: row.get(4)?,
-                        map_type: row.get(5)?,
-                        tags: serde_json::from_str(&tags_json).unwrap_or_default(),
-                        source: row.get(7)?,
-                        created_at: row.get(8)?,
-                        markdown_bytes: row.get::<_, i64>(9)?.max(0) as usize,
-                    },
-                    markdown: row.get(10)?,
-                })
-            },
-        )
-        .optional()
-        .map_err(history_db_error)?
-        .ok_or_else(|| "找不到所选的历史版本。".to_string())?;
-    Ok(row)
+    with_history_database(&app, |connection| {
+        connection
+            .query_row(
+                "SELECT version_id, document_id, relative_path, title, category, map_type,
+                        tags, source, created_at, length(CAST(markdown AS BLOB)), markdown
+                 FROM document_versions
+                 WHERE document_id = ?1 AND version_id = ?2",
+                params![document_id, version_id],
+                |row| {
+                    let tags_json: String = row.get(6)?;
+                    Ok(DocumentVersionSnapshot {
+                        version: DocumentVersion {
+                            version_id: row.get(0)?,
+                            document_id: row.get(1)?,
+                            relative_path: row.get(2)?,
+                            title: row.get(3)?,
+                            category: row.get(4)?,
+                            map_type: row.get(5)?,
+                            tags: serde_json::from_str(&tags_json).unwrap_or_default(),
+                            source: row.get(7)?,
+                            created_at: row.get(8)?,
+                            markdown_bytes: row.get::<_, i64>(9)?.max(0) as usize,
+                        },
+                        markdown: row.get(10)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(history_db_error)?
+            .ok_or_else(|| "找不到所选的历史版本。".to_string())
+    })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_document_version(
     app: AppHandle,
     document_id: String,
@@ -1514,7 +1610,7 @@ pub fn restore_document_version(
     open_document(app, restored.relative_path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_html_asset(
     app: AppHandle,
     document_relative_path: String,
@@ -1626,7 +1722,7 @@ pub fn import_html_asset(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_generated_html_assets(
     app: AppHandle,
     document_relative_path: String,
@@ -1708,7 +1804,7 @@ pub fn save_generated_html_assets(
     result
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn discard_generated_html_assets(
     app: AppHandle,
     document_relative_path: String,
@@ -1754,7 +1850,7 @@ pub fn discard_generated_html_assets(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn resolve_html_asset(
     app: AppHandle,
     document_relative_path: String,
@@ -1800,14 +1896,15 @@ fn document_media_directory(
     let path = ensure_existing_inside_root(&root, &root.join(&relative))?;
     let markdown =
         fs::read_to_string(&path).map_err(|error| format!("无法读取当前文档：{error}"))?;
-    let indexed_id: Option<String> = open_database(app)?
-        .query_row(
+    let indexed_id: Option<String> = with_database(app, |conn| {
+        conn.query_row(
             "SELECT id FROM maps WHERE relative_path = ?1",
             params![path_to_relative_string(&relative)],
             |row| row.get(0),
         )
         .optional()
-        .map_err(db_error)?;
+        .map_err(db_error)
+    })?;
     let document_id = indexed_id
         .or_else(|| metadata_from_markdown(&markdown).map(|meta| meta.id))
         .filter(|id| !id.trim().is_empty())
@@ -2223,7 +2320,7 @@ fn document_tables_directory(
     Ok((root, owner_dir.join("tables")))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_mindmap_table_asset(
     app: AppHandle,
     document_relative_path: String,
@@ -2257,7 +2354,7 @@ pub fn save_mindmap_table_asset(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_mindmap_table_asset(
     app: AppHandle,
     document_relative_path: String,
@@ -2276,6 +2373,28 @@ pub fn read_mindmap_table_asset(
         return Err("表格资源不是普通文件。".to_string());
     }
     fs::read_to_string(&path).map_err(|error| format!("读取表格资源失败：{error}"))
+}
+
+pub(crate) fn resolve_document_media_for_protocol(
+    app: &AppHandle,
+    document_relative_path: &str,
+    media_id: &str,
+) -> Result<(PathBuf, String), String> {
+    let (path, mime_type) = locate_document_media_file(app, document_relative_path, media_id)?;
+    Ok((path, mime_type.to_string()))
+}
+
+pub(crate) fn resolve_epub_book_path_for_protocol(
+    app: &AppHandle,
+    relative_path: &str,
+) -> Result<PathBuf, String> {
+    let root = require_root(app)?;
+    let relative = validate_epub_path(relative_path)?;
+    let path = ensure_existing_inside_root(&root, &root.join(&relative))?;
+    if !path.is_file() {
+        return Err("找不到 EPUB 电子书文件。".to_string());
+    }
+    Ok(path)
 }
 
 fn locate_document_media_file(
@@ -2380,7 +2499,7 @@ fn copy_document_media(
     Ok(pending)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn resolve_document_media(
     app: AppHandle,
     document_relative_path: String,
@@ -2393,7 +2512,7 @@ pub fn resolve_document_media(
     Ok(path.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_document_media_data_url(
     app: AppHandle,
     document_relative_path: String,
@@ -2407,28 +2526,33 @@ pub fn read_document_media_data_url(
     Ok(format!("data:{mime_type};base64,{}", BASE64.encode(&bytes)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_document(app: AppHandle, relative_path: String) -> Result<(), String> {
     let root = require_root(&app)?;
     let relative = validate_markdown_path(&relative_path)?;
     let path = ensure_existing_inside_root(&root, &root.join(&relative))?;
     let relative_string = path_to_relative_string(&relative);
-    let connection = open_database(&app)?;
-    let indexed_document_id: Option<String> = connection
-        .query_row(
-            "SELECT id FROM maps WHERE relative_path = ?1",
-            params![relative_string],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(db_error)?;
+    let indexed_document_id: Option<String> = with_database(&app, |connection| {
+        connection
+            .query_row(
+                "SELECT id FROM maps WHERE relative_path = ?1",
+                params![relative_string],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(db_error)
+    })?;
     fs::remove_file(&path).map_err(|error| format!("无法删除思维导图：{error}"))?;
-    connection
-        .execute(
-            "DELETE FROM maps WHERE relative_path = ?1",
-            params![relative_string],
-        )
-        .map_err(db_error)?;
+    with_database(&app, |connection| {
+        connection
+            .execute(
+                "DELETE FROM maps WHERE relative_path = ?1",
+                params![relative_string],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    })?;
+    invalidate_library_snapshot_cache(&app);
     if let Some(document_id) = indexed_document_id {
         let asset_owner = Path::new("assets").join(asset_owner_directory_name(&document_id));
         let asset_owner_path = root.join(&asset_owner);
@@ -2444,7 +2568,7 @@ pub fn delete_document(app: AppHandle, relative_path: String) -> Result<(), Stri
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_category(
     app: AppHandle,
     category: String,
@@ -2468,10 +2592,11 @@ pub fn create_category(
         target.push(category);
         write_category_scopes(&root, &scopes)?;
     }
+    invalidate_library_snapshot_cache(&app);
     snapshot_for(&app, Some(root))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rename_library_folder(
     app: AppHandle,
     relative_path: String,
@@ -2555,19 +2680,44 @@ pub fn rename_library_folder(
         }
     }
     write_category_scopes(&root, &scopes)?;
+    invalidate_library_snapshot_cache(&app);
     snapshot_for(&app, Some(root))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rebuild_library_index(app: AppHandle) -> Result<LibrarySnapshot, String> {
+    invalidate_library_snapshot_cache(&app);
     let root = configured_root(&app)?;
-    snapshot_for(&app, root)
+    let generation = app
+        .try_state::<WatcherState>()
+        .map(|s| s.current_generation())
+        .unwrap_or(0);
+    let snapshot = snapshot_for(&app, root.clone())?;
+    if let Some(root_path) = root {
+        if let Some(state) = app.try_state::<WatcherState>() {
+            state.put_cached(root_path, generation, snapshot.clone());
+        }
+    }
+    Ok(snapshot)
 }
 
 fn start_library_watcher(app: &AppHandle, root: &Path) -> Result<(), String> {
+    let state = app.state::<WatcherState>();
+    if let Ok(watched) = state.watched_root.lock() {
+        if watched.as_deref() == Some(root) {
+            if let Ok(w) = state.watcher.lock() {
+                if w.is_some() {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     let (sender, receiver) = mpsc::channel::<()>();
+    let gen_counter = Arc::clone(&state.generation);
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         if event.is_ok() {
+            gen_counter.fetch_add(1, Ordering::SeqCst);
             let _ = sender.send(());
         }
     })
@@ -2576,12 +2726,14 @@ fn start_library_watcher(app: &AppHandle, root: &Path) -> Result<(), String> {
         .watch(root, notify::RecursiveMode::Recursive)
         .map_err(|error| format!("无法监控文件库目录：{error}"))?;
 
-    let state = app.state::<WatcherState>();
     let previous = state
         .watcher
         .lock()
         .map_err(|_| "文件库监控状态异常。".to_string())?
         .replace(watcher);
+    if let Ok(mut watched) = state.watched_root.lock() {
+        *watched = Some(root.to_path_buf());
+    }
     drop(previous);
 
     let app = app.clone();
@@ -2598,8 +2750,15 @@ fn start_library_watcher(app: &AppHandle, root: &Path) -> Result<(), String> {
             if configured_root(&app).ok().flatten().as_deref() != Some(root.as_path()) {
                 continue;
             }
+            let generation = app
+                .try_state::<WatcherState>()
+                .map(|s| s.current_generation())
+                .unwrap_or(0);
             if let Ok(snapshot) = snapshot_for(&app, Some(root.clone())) {
                 if configured_root(&app).ok().flatten().as_deref() == Some(root.as_path()) {
+                    if let Some(state) = app.try_state::<WatcherState>() {
+                        state.put_cached(root.clone(), generation, snapshot.clone());
+                    }
                     let _ = app.emit("library-changed", snapshot);
                 }
             }
@@ -2811,15 +2970,19 @@ fn history_database_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(directory.join(HISTORY_DATABASE_FILE))
 }
 
-fn open_history_database(app: &AppHandle) -> Result<Connection, String> {
-    let connection = Connection::open(history_database_path(app)?).map_err(history_db_error)?;
-    prepare_history_database(&connection)?;
-    Ok(connection)
+fn with_history_database<T, F>(app: &AppHandle, op: F) -> Result<T, String>
+where
+    F: FnOnce(&Connection) -> Result<T, String>,
+{
+    let path = history_database_path(app)?;
+    crate::sqlite_pool::with_pooled_connection(&path, prepare_history_database, op)
 }
 
 fn prepare_history_database(connection: &Connection) -> Result<(), String> {
     connection
-        .execute_batch("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;")
+        .execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;",
+        )
         .map_err(history_db_error)?;
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -2874,126 +3037,131 @@ fn record_document_version(
     markdown: &str,
     source: &str,
 ) -> Result<(), String> {
-    let connection = open_history_database(app)?;
     let tags = serde_json::to_string(&document.tags).map_err(|error| error.to_string())?;
     let now = timestamp_now();
-    let latest = connection
-        .query_row(
-            "SELECT version_id, source, created_at, relative_path, title, category,
-                    map_type, tags, markdown
-             FROM document_versions
-             WHERE document_id = ?1
-             ORDER BY created_at DESC, rowid DESC
-             LIMIT 1",
-            params![document.id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, u64>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, String>(7)?,
-                    row.get::<_, String>(8)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(history_db_error)?;
-
-    if let Some((
-        version_id,
-        latest_source,
-        created_at,
-        relative_path,
-        title,
-        category,
-        map_type,
-        latest_tags,
-        latest_markdown,
-    )) = latest
-    {
-        let unchanged = relative_path == document.relative_path
-            && title == document.title
-            && category == document.category
-            && map_type == document.map_type
-            && latest_tags == tags
-            && latest_markdown == markdown;
-        if source != "restore" && unchanged {
-            return Ok(());
-        }
-        if source == "autosave"
-            && latest_source == "autosave"
-            && now.saturating_sub(created_at) <= 45
-        {
-            connection
-                .execute(
-                    "UPDATE document_versions
-                     SET relative_path = ?2, title = ?3, category = ?4, map_type = ?5,
-                         tags = ?6, source = ?7, markdown = ?8
-                     WHERE version_id = ?1",
-                    params![
-                        version_id,
-                        document.relative_path,
-                        document.title,
-                        document.category,
-                        document.map_type,
-                        tags,
-                        source,
-                        markdown,
-                    ],
-                )
-                .map_err(history_db_error)?;
-            return Ok(());
-        }
-    }
-
-    let version_id = Uuid::new_v4().to_string();
-    connection
-        .execute(
-            "INSERT INTO document_versions
-             (version_id, document_id, relative_path, title, category, map_type,
-              tags, source, created_at, markdown)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                version_id,
-                document.id,
-                document.relative_path,
-                document.title,
-                document.category,
-                document.map_type,
-                tags,
-                source,
-                now,
-                markdown,
-            ],
-        )
-        .map_err(history_db_error)?;
-    connection
-        .execute(
-            "DELETE FROM document_versions
-             WHERE document_id = ?1 AND version_id NOT IN (
-                 SELECT version_id FROM document_versions
+    with_history_database(app, |connection| {
+        let latest = connection
+            .query_row(
+                "SELECT version_id, source, created_at, relative_path, title, category,
+                        map_type, tags, markdown
+                 FROM document_versions
                  WHERE document_id = ?1
-                 ORDER BY created_at DESC, rowid DESC LIMIT 100
-             )",
-            params![document.id],
-        )
-        .map_err(history_db_error)?;
-    Ok(())
+                 ORDER BY created_at DESC, rowid DESC
+                 LIMIT 1",
+                params![document.id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, u64>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                        row.get::<_, String>(7)?,
+                        row.get::<_, String>(8)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(history_db_error)?;
+
+        if let Some((
+            version_id,
+            latest_source,
+            created_at,
+            relative_path,
+            title,
+            category,
+            map_type,
+            latest_tags,
+            latest_markdown,
+        )) = latest
+        {
+            let unchanged = relative_path == document.relative_path
+                && title == document.title
+                && category == document.category
+                && map_type == document.map_type
+                && latest_tags == tags
+                && latest_markdown == markdown;
+            if source != "restore" && unchanged {
+                return Ok(());
+            }
+            if source == "autosave"
+                && latest_source == "autosave"
+                && now.saturating_sub(created_at) <= 45
+            {
+                connection
+                    .execute(
+                        "UPDATE document_versions
+                         SET relative_path = ?2, title = ?3, category = ?4, map_type = ?5,
+                             tags = ?6, source = ?7, markdown = ?8
+                         WHERE version_id = ?1",
+                        params![
+                            version_id,
+                            document.relative_path,
+                            document.title,
+                            document.category,
+                            document.map_type,
+                            tags,
+                            source,
+                            markdown,
+                        ],
+                    )
+                    .map_err(history_db_error)?;
+                return Ok(());
+            }
+        }
+
+        let version_id = Uuid::new_v4().to_string();
+        connection
+            .execute(
+                "INSERT INTO document_versions
+                 (version_id, document_id, relative_path, title, category, map_type,
+                  tags, source, created_at, markdown)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    version_id,
+                    document.id,
+                    document.relative_path,
+                    document.title,
+                    document.category,
+                    document.map_type,
+                    tags,
+                    source,
+                    now,
+                    markdown,
+                ],
+            )
+            .map_err(history_db_error)?;
+        connection
+            .execute(
+                "DELETE FROM document_versions
+                 WHERE document_id = ?1 AND version_id NOT IN (
+                     SELECT version_id FROM document_versions
+                     WHERE document_id = ?1
+                     ORDER BY created_at DESC, rowid DESC LIMIT 100
+                 )",
+                params![document.id],
+            )
+            .map_err(history_db_error)?;
+        Ok(())
+    })
 }
 
-fn open_database(app: &AppHandle) -> Result<Connection, String> {
-    let connection = Connection::open(database_path(app)?).map_err(db_error)?;
-    prepare_database(&connection)?;
-    Ok(connection)
+fn with_database<T, F>(app: &AppHandle, op: F) -> Result<T, String>
+where
+    F: FnOnce(&Connection) -> Result<T, String>,
+{
+    let path = database_path(app)?;
+    crate::sqlite_pool::with_pooled_connection(&path, prepare_database, op)
 }
 
 fn prepare_database(connection: &Connection) -> Result<(), String> {
     connection
-        .execute_batch("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;")
+        .execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;",
+        )
         .map_err(db_error)?;
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -3123,18 +3291,19 @@ fn ensure_maps_kind_column(connection: &Connection) -> Result<(), String> {
 }
 
 fn replace_index(app: &AppHandle, documents: &[MapDocument], root: &Path) -> Result<(), String> {
-    let connection = open_database(app)?;
-    let transaction = connection.unchecked_transaction().map_err(db_error)?;
-    transaction
-        .execute("DELETE FROM maps", [])
-        .map_err(db_error)?;
-    for document in documents {
-        let path = root.join(validate_markdown_path(&document.relative_path)?);
-        let raw =
-            fs::read_to_string(path).map_err(|error| format!("重建索引时无法读取文件：{error}"))?;
-        upsert_with_connection(&transaction, document, strip_metadata(&raw))?;
-    }
-    transaction.commit().map_err(db_error)
+    with_database(app, |connection| {
+        let transaction = connection.unchecked_transaction().map_err(db_error)?;
+        transaction
+            .execute("DELETE FROM maps", [])
+            .map_err(db_error)?;
+        for document in documents {
+            let path = root.join(validate_markdown_path(&document.relative_path)?);
+            let raw = fs::read_to_string(path)
+                .map_err(|error| format!("重建索引时无法读取文件：{error}"))?;
+            upsert_with_connection(&transaction, document, strip_metadata(&raw))?;
+        }
+        transaction.commit().map_err(db_error)
+    })
 }
 
 fn upsert_with_connection(
@@ -4071,7 +4240,7 @@ fn remove_empty_parent_directories(root: &Path, relative: Option<&Path>) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn knowledge_writing_heatmap(
     app: AppHandle,
     from_date: Option<String>,
@@ -4079,34 +4248,38 @@ pub fn knowledge_writing_heatmap(
     kind_filter: Option<String>,
     origin_filter: Option<String>,
 ) -> Result<KnowledgeHeatmapSummary, String> {
-    let connection = open_database(&app)?;
-    let history_conn = open_history_database(&app).ok();
-    backfill_daily_writes_with_connections(&connection, history_conn.as_ref())?;
-    query_heatmap_with_connection(
-        &connection,
-        from_date.as_deref(),
-        to_date.as_deref(),
-        kind_filter.as_deref(),
-        origin_filter.as_deref(),
-    )
+    with_database(&app, |connection| {
+        let _ = with_history_database(&app, |history_conn| {
+            backfill_daily_writes_with_connections(connection, Some(history_conn))
+        });
+        query_heatmap_with_connection(
+            connection,
+            from_date.as_deref(),
+            to_date.as_deref(),
+            kind_filter.as_deref(),
+            origin_filter.as_deref(),
+        )
+    })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn knowledge_writing_day_detail(
     app: AppHandle,
     date: String,
     kind_filter: Option<String>,
     origin_filter: Option<String>,
 ) -> Result<Vec<KnowledgeHeatmapDayEntry>, String> {
-    let connection = open_database(&app)?;
-    let history_conn = open_history_database(&app).ok();
-    backfill_daily_writes_with_connections(&connection, history_conn.as_ref())?;
-    query_day_detail_with_connection(
-        &connection,
-        &date,
-        kind_filter.as_deref(),
-        origin_filter.as_deref(),
-    )
+    with_database(&app, |connection| {
+        let _ = with_history_database(&app, |history_conn| {
+            backfill_daily_writes_with_connections(connection, Some(history_conn))
+        });
+        query_day_detail_with_connection(
+            connection,
+            &date,
+            kind_filter.as_deref(),
+            origin_filter.as_deref(),
+        )
+    })
 }
 
 fn local_date_key_from_timestamp(timestamp_secs: u64) -> String {

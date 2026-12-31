@@ -119,7 +119,7 @@ struct EnrichmentStats {
     warnings: Vec<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_epub_toc(path: String) -> Result<EpubOutline, String> {
     let path = Path::new(path.trim());
     let mut archive = open_epub_archive(path)?;

@@ -1217,7 +1217,7 @@ async fn send_r_request(kernel: &SharedRKernel, wire_line: String) -> Result<REv
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn r_kernel_detect_envs(
     extra_paths: Option<Vec<String>>,
 ) -> Result<Vec<REnvInfo>, String> {

@@ -11,10 +11,14 @@
    is unavailable (e.g. Node/Vitest unit tests).
    ========================================================================== */
 
+import { WeightedLru } from '../performance/memory/weighted-lru';
+import { budget, stringBytes } from '../performance/memory/cache-budget';
+
 export const EPUB_COVER_DB_NAME = 'seamind_epub_book_covers';
 export const EPUB_COVER_STORE_NAME = 'covers';
 export const EPUB_COVER_DB_VERSION = 1;
 export const EPUB_METADATA_STORAGE_PREFIX = 'seamind:epub-metadata:v1:';
+const MAX_MEMORY_EPUB_COVERS = 128;
 
 interface StoredEpubCoverRecord {
   key: string;
@@ -31,7 +35,33 @@ export interface EpubCoverHydrationResult {
 let dbPromise: Promise<IDBDatabase> | null = null;
 let hydrationPromise: Promise<EpubCoverHydrationResult> | null = null;
 let coverIdbActive = false;
-const memoryCovers = new Map<string, string>();
+const memoryCovers = new WeightedLru<string, string>(
+  budget.covers,
+  stringBytes,
+  MAX_MEMORY_EPUB_COVERS,
+);
+const hydrationListeners = new Set<() => void>();
+
+export function subscribeEpubCoverHydration(listener: () => void): () => void {
+  hydrationListeners.add(listener);
+  return () => {
+    hydrationListeners.delete(listener);
+  };
+}
+
+function notifyEpubCoverHydrated(): void {
+  for (const listener of hydrationListeners) {
+    try {
+      listener();
+    } catch {
+      // ignore subscriber errors
+    }
+  }
+}
+
+export function getEpubCoverCacheStats(): { entries: number; bytes: number } {
+  return { entries: memoryCovers.size, bytes: memoryCovers.bytes };
+}
 
 export function isEpubCoverIdbActive(): boolean {
   return coverIdbActive;
@@ -194,6 +224,7 @@ export function hydrateEpubCoverStore(): Promise<EpubCoverHydrationResult> {
         }
 
         coverIdbActive = true;
+        notifyEpubCoverHydrated();
         return {
           backend: 'indexeddb',
           migratedCovers: legacyEntries.length,
@@ -202,6 +233,7 @@ export function hydrateEpubCoverStore(): Promise<EpubCoverHydrationResult> {
       }
 
       coverIdbActive = true;
+      notifyEpubCoverHydrated();
       return {
         backend: 'indexeddb',
         migratedCovers: 0,
@@ -229,9 +261,12 @@ export function findCachedEpubCoverByEncodedBookKey(
   encodedTarget: string,
 ): string | null {
   if (!coverIdbActive || !encodedTarget) return null;
-  for (const [key, coverDataUrl] of memoryCovers.entries()) {
-    if (key.includes(encodedTarget) && isValidImageDataUrl(coverDataUrl)) {
-      return coverDataUrl;
+  for (const key of memoryCovers.keys()) {
+    if (key.includes(encodedTarget)) {
+      const coverDataUrl = memoryCovers.get(key);
+      if (isValidImageDataUrl(coverDataUrl)) {
+        return coverDataUrl;
+      }
     }
   }
   return null;

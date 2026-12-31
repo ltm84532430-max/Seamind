@@ -956,6 +956,29 @@ export default function EpubReader({
   }, [theme]);
 
   const folioDeskActive = folioDesk && readerSettings.flow === 'paginated';
+  const viewActive = useWorkspacePhase('reader') === 'active';
+  useEffect(() => {
+    const view = viewRef.current;
+    if (
+      folioDeskActive &&
+      viewActive &&
+      view &&
+      !loading &&
+      !error &&
+      !isFixedLayout
+    ) {
+      return deskTurns.attach(view, folioSpreadLayout);
+    }
+  }, [
+    deskTurns,
+    folioDeskActive,
+    folioSpreadLayout,
+    viewActive,
+    loading,
+    error,
+    isFixedLayout,
+    selection.progressKey,
+  ]);
   const sidebarOpen = folioDeskActive ? drawerOpen : dockedOpen;
   // The long-lived Foliate document listeners must follow the active mode.
   const setSidebarOpen = useCallback((open: boolean) => {
@@ -1019,7 +1042,6 @@ export default function EpubReader({
   }, [annotations, selection.progressKey]);
 
   // Active reading duration heartbeat (15s flush, 90s idle cutoff, pauses when hidden)
-  const viewActive = useWorkspacePhase('reader') === 'active';
   useEffect(() => {
     if (!viewActive) return;
 
@@ -4210,6 +4232,7 @@ export default function EpubReader({
           />
           {folioDeskActive && (
             <FolioEpubBookShell
+              turns={deskTurns}
               isSpread={folioSpreadLayout}
               title={title}
               chapter={chapterTitle}

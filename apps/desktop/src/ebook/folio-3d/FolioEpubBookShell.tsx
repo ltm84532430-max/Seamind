@@ -10,10 +10,13 @@ import {
   type Ref,
 } from 'react';
 import { computeTurnCommitDecision } from './turn-gesture';
+import type { DeskPageTurns } from './desk-page-turn';
+import { papers, type DeskPaper } from './desk-motion';
 import type { FolioLightingPreset } from './folio-page-shader';
 
-const TURN_SOUND = new URL('./paper-turn.wav', import.meta.url).href;
 const SOUND_KEY = 'seamind:epub:folio-sound';
+const VOLUME_KEY = 'seamind:epub:folio-volume';
+const PAPER_KEY = 'seamind:epub:folio-paper';
 const LIGHT_KEY = 'seamind:epub:folio-brightness';
 
 // A lightweight veil dims the desk and paper together, without rewriting
@@ -34,6 +37,7 @@ export interface FolioDeskHandle {
 }
 
 export interface FolioEpubBookShellProps {
+  turns: DeskPageTurns;
   /** Whether the reader is currently displaying a wide 2-column open spread. */
   isSpread: boolean;
   title: string;
@@ -177,7 +181,9 @@ function PageCorner({
   next,
   isSpread,
   onTurn,
+  turns,
 }: {
+  turns: DeskPageTurns;
   next: boolean;
   isSpread: boolean;
   onTurn: (direction: 1 | -1) => void;
@@ -190,6 +196,7 @@ function PageCorner({
     lastX: number;
     lastTime: number;
     speed: number;
+    live: boolean;
   } | null>(null);
   const dragged = useRef(false);
   const direction = next ? 1 : -1;
@@ -216,6 +223,7 @@ function PageCorner({
           lastX: e.clientX,
           lastTime: e.timeStamp,
           speed: 0,
+          live: false,
         };
       }}
       onPointerMove={(e) => {
@@ -234,6 +242,18 @@ function PageCorner({
           d.lastTime = e.timeStamp;
         }
         const distance = Math.max(0, direction * (d.x - e.clientX));
+        if (
+          turns.drag(
+            next ? 'next' : 'prev',
+            distance / d.width,
+            (d.y - e.clientY) / d.width,
+            d.speed,
+          )
+        ) {
+          d.live = true;
+          e.currentTarget.style.setProperty('--peel', '0');
+          return;
+        }
         e.currentTarget.style.setProperty(
           '--peel',
           String(Math.min(4, 0.7 + distance / 64)),
@@ -246,23 +266,23 @@ function PageCorner({
         e.currentTarget.style.removeProperty('--peel');
         const dx = d.x - e.clientX;
         dragged.current ||= Math.hypot(dx, d.y - e.clientY) >= 6;
-        if (!dragged.current || Math.abs(dx) < Math.abs(d.y - e.clientY) * 0.5)
-          return;
+        if (!dragged.current) return;
         const progress = (next ? 0 : 1) + dx / d.width;
         const speed = e.timeStamp - d.lastTime < 85 ? d.speed : 0;
-        if (
+        const commit =
+          Math.abs(dx) >= Math.abs(d.y - e.clientY) * 0.5 &&
           computeTurnCommitDecision(
             next ? 'next' : 'prev',
             progress,
             speed,
             false,
-          )
-        ) {
-          onTurn(direction);
-        }
+          );
+        if (d.live) turns.release(commit, direction * speed);
+        else if (commit) onTurn(direction);
       }}
       onLostPointerCapture={(e) => {
         if (drag.current?.id !== e.pointerId) return;
+        if (drag.current.live) turns.release(false, 0);
         drag.current = null;
         dragged.current = true;
         e.currentTarget.style.removeProperty('--peel');
@@ -277,6 +297,7 @@ function PageCorner({
 }
 
 export const FolioEpubBookShell = memo(function FolioEpubBookShell({
+  turns,
   isSpread,
   title,
   chapter,
@@ -309,23 +330,72 @@ export const FolioEpubBookShell = memo(function FolioEpubBookShell({
       return true;
     }
   });
-  const audio = useRef<HTMLAudioElement>(null);
-  const sequence = useRef(0);
+  const [volume, setVolume] = useState(() => {
+    try {
+      const v = Number(localStorage.getItem(VOLUME_KEY) ?? 52);
+      if (v > 0 && v <= 100) return v;
+    } catch {
+      /* Session only */
+    }
+    return 52;
+  });
+  const [paper, setPaper] = useState<DeskPaper>(() => {
+    try {
+      const stored = localStorage.getItem(PAPER_KEY);
+      if (stored === 'thin' || stored === 'coated') return stored;
+    } catch {
+      /* Session only */
+    }
+    return 'book';
+  });
+  const [openMenu, setOpenMenu] = useState<
+    'lighting' | 'paper' | 'sound' | null
+  >(null);
+  const deskPillRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (
+        deskPillRef.current &&
+        !deskPillRef.current.contains(e.target as Node)
+      ) {
+        setOpenMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [openMenu]);
+  useEffect(() => {
+    turns.paper = paper;
+    turns.sound.configure(sound ? volume / 100 : 0);
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(SOUND_KEY, sound ? '1' : '0');
+        localStorage.setItem(VOLUME_KEY, String(volume));
+        localStorage.setItem(PAPER_KEY, paper);
+      } catch {
+        /* Session only */
+      }
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [turns, sound, paper, volume]);
+  useEffect(() => () => turns.sound.dispose(), [turns]);
   useImperativeHandle(
     ref,
     () => ({
       turn(dir) {
-        const nonce = ++sequence.current;
-        const player = audio.current;
-        if (!player || !sound) return;
-        player.volume = 0.52;
-        player.playbackRate = (dir === 'next' ? 1 : 0.94) + (nonce % 3) * 0.025;
-        player.currentTime = 0;
-        // Autoplay restrictions or missing audio devices must never block reading.
-        void player.play().catch(() => {});
+        turns.sound.simple(turns.paper, dir);
       },
     }),
-    [sound],
+    [turns],
   );
 
   const bindingStyle = {
@@ -333,9 +403,20 @@ export const FolioEpubBookShell = memo(function FolioEpubBookShell({
     '--stack-right': `${(4 + (1 - fraction) * 22).toFixed(1)}px`,
   } as CSSProperties;
 
+  const lightingLabel =
+    lighting === 'lamp'
+      ? '暖台灯'
+      : lighting === 'daylight'
+        ? '日光桌'
+        : '深夜桌';
+  const paperDescriptions: Record<DeskPaper, string> = {
+    thin: '轻柔薄页',
+    book: '经典胶版',
+    coated: '挺括铜版',
+  };
+
   return (
     <>
-      {sound && <audio hidden preload="auto" ref={audio} src={TURN_SOUND} />}
       <div className="folio-desk-pen" aria-hidden="true">
         <span />
       </div>
@@ -346,105 +427,327 @@ export const FolioEpubBookShell = memo(function FolioEpubBookShell({
           style={{ opacity: (100 - brightness) / 100 }}
         />
       )}
-      {/* Studio desk lighting bar positioned cleanly in top desk margin above the book */}
+      {/* Compact grouped studio desk control capsule (Lighting / Paper / Sound) */}
       <div
-        className="epub-folio-desk-pill"
-        role="group"
-        aria-label="书桌光照与纸张"
+        ref={deskPillRef}
+        className={`epub-folio-desk-pill${openMenu ? ' has-open-menu' : ''}`}
+        role="toolbar"
+        aria-label="书桌环境控制"
       >
-        {(['lamp', 'daylight', 'night'] as const).map((preset) => (
-          <button
-            key={preset}
-            type="button"
-            className={lighting === preset ? 'is-active' : ''}
-            aria-pressed={lighting === preset}
-            onClick={() => onSelectLighting(preset)}
-          >
-            {preset === 'lamp'
-              ? '暖台灯'
-              : preset === 'daylight'
-                ? '日光桌'
-                : '深夜桌'}
-          </button>
-        ))}
-        <label
-          className="folio-brightness"
-          title={`书桌亮度 ${brightness}% · 双击恢复`}
+        <button
+          type="button"
+          className={`folio-pill-trigger${openMenu === 'lighting' ? ' is-open' : ''}`}
+          aria-expanded={openMenu === 'lighting'}
+          aria-haspopup="dialog"
+          title={`书桌光影：${lightingLabel} · 亮度 ${brightness}%`}
+          onClick={() =>
+            setOpenMenu((prev) => (prev === 'lighting' ? null : 'lighting'))
+          }
         >
           <svg
-            width="14"
-            height="14"
+            width="12.5"
+            height="12.5"
             viewBox="0 0 24 24"
             stroke="currentColor"
-            strokeWidth="1.8"
+            strokeWidth="1.85"
             fill="none"
             strokeLinecap="round"
             aria-hidden="true"
           >
             <circle cx="12" cy="12" r="4" />
-            <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4L19 5" />
+            <path d="M12 2.5v2.2m0 14.6v2.2M2.5 12h2.2m14.6 0h2.2M5.3 5.3l1.5 1.5m10.4 10.4 1.5 1.5M5.3 18.7l1.5-1.5m10.4-10.4 1.5-1.5" />
           </svg>
-          <input
-            type="range"
-            aria-label="书桌亮度"
-            aria-valuetext={`${brightness}%`}
-            min="65"
-            max="100"
-            value={brightness}
-            onChange={(event) =>
-              setBrightness(event.currentTarget.valueAsNumber)
-            }
-            onDoubleClick={() => setBrightness(100)}
-          />
-        </label>
-        <span className="epub-folio-desk-pill-sep" aria-hidden="true" />
-        <button
-          type="button"
-          className={darkPaper ? 'is-active' : ''}
-          aria-pressed={darkPaper}
-          title={
-            darkPaper
-              ? '切回真实实体书纸张'
-              : '切换为深色护眼内页（保留实体书壳）'
-          }
-          onClick={onToggleDarkPaper}
-        >
-          {darkPaper ? '实体纸' : '暗色纸'}
+          <span>{lightingLabel}</span>
+          {brightness < 100 && (
+            <em className="folio-pill-meta">{brightness}%</em>
+          )}
+          <i className="folio-pill-caret" aria-hidden="true">
+            ▾
+          </i>
         </button>
+
         <span className="epub-folio-desk-pill-sep" aria-hidden="true" />
+
         <button
           type="button"
-          className={sound ? 'is-active' : ''}
-          aria-label="翻页声"
-          aria-pressed={sound}
-          title={sound ? '关闭翻页声' : '开启翻页声'}
-          onClick={() => {
-            if (sound) audio.current?.pause();
-            setSound(!sound);
-            try {
-              localStorage.setItem(SOUND_KEY, sound ? '0' : '1');
-            } catch {
-              /* Session only */
-            }
-          }}
+          className={`folio-pill-trigger${openMenu === 'paper' ? ' is-open' : ''}`}
+          aria-expanded={openMenu === 'paper'}
+          aria-haspopup="dialog"
+          title={`纸张与内页：${papers[paper].label} · ${darkPaper ? '暗色护眼' : '实体书纸'}`}
+          onClick={() =>
+            setOpenMenu((prev) => (prev === 'paper' ? null : 'paper'))
+          }
+        >
+          <svg
+            width="12.5"
+            height="12.5"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.35"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3.2 2.4h6.4l3.2 3.2v8a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V3.4a1 1 0 0 1 1-1Z" />
+            <path d="M9.4 2.4v3.4h3.4" />
+          </svg>
+          <span>{papers[paper].label}</span>
+          {darkPaper && <em className="folio-pill-meta">暗</em>}
+          <i className="folio-pill-caret" aria-hidden="true">
+            ▾
+          </i>
+        </button>
+
+        <span className="epub-folio-desk-pill-sep" aria-hidden="true" />
+
+        <button
+          type="button"
+          className={`folio-pill-trigger${openMenu === 'sound' ? ' is-open' : ''}${!sound ? ' is-muted' : ''}`}
+          aria-expanded={openMenu === 'sound'}
+          aria-haspopup="dialog"
+          title={sound ? `翻页音效：${volume}%` : '翻页音效：已静音'}
+          onClick={() =>
+            setOpenMenu((prev) => (prev === 'sound' ? null : 'sound'))
+          }
         >
           <svg
             viewBox="0 0 24 24"
-            width="15"
-            height="15"
+            width="13"
+            height="13"
             fill="none"
             stroke="currentColor"
-            strokeWidth="1.8"
+            strokeWidth="1.85"
             strokeLinecap="round"
             strokeLinejoin="round"
             aria-hidden="true"
           >
             <path d="M3 9h4l5-4v14l-5-4H3z" />
             <path
-              d={sound ? 'M16 8q4 4 0 8M19 5q7 7 0 14' : 'M16 9l6 6m0-6-6 6'}
+              d={
+                sound
+                  ? 'M16 8.5q3.5 3.5 0 7M19 5.5q6 6.5 0 13'
+                  : 'M16 9l6 6m0-6-6 6'
+              }
             />
           </svg>
+          <em className="folio-pill-meta">{sound ? `${volume}%` : '静音'}</em>
+          <i className="folio-pill-caret" aria-hidden="true">
+            ▾
+          </i>
         </button>
+
+        {openMenu === 'lighting' && (
+          <div
+            className="folio-desk-popover"
+            role="dialog"
+            aria-label="书桌光影设置"
+          >
+            <div className="folio-pop-section">
+              <div className="folio-pop-head">
+                <span>书桌场景</span>
+              </div>
+              <div
+                className="folio-pop-grid-3"
+                role="group"
+                aria-label="书桌光照预设"
+              >
+                {(
+                  [
+                    { id: 'lamp', label: '暖台灯', swatch: 'is-lamp' },
+                    { id: 'daylight', label: '日光桌', swatch: 'is-daylight' },
+                    { id: 'night', label: '深夜桌', swatch: 'is-night' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`folio-pop-card${lighting === item.id ? ' is-active' : ''}`}
+                    aria-pressed={lighting === item.id}
+                    onClick={() => onSelectLighting(item.id)}
+                  >
+                    <span
+                      className={`folio-pop-swatch ${item.swatch}`}
+                      aria-hidden="true"
+                    />
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="folio-pop-divider" aria-hidden="true" />
+
+            <div className="folio-pop-section">
+              <div className="folio-pop-head">
+                <span>桌面亮度</span>
+                <div className="folio-pop-head-right">
+                  {brightness < 100 && (
+                    <button
+                      type="button"
+                      className="folio-pop-reset"
+                      onClick={() => setBrightness(100)}
+                    >
+                      复原
+                    </button>
+                  )}
+                  <em className="folio-pop-val">{brightness}%</em>
+                </div>
+              </div>
+              <input
+                type="range"
+                className="folio-pop-range"
+                aria-label="书桌亮度"
+                aria-valuetext={`${brightness}%`}
+                min="65"
+                max="100"
+                value={brightness}
+                onChange={(event) =>
+                  setBrightness(event.currentTarget.valueAsNumber)
+                }
+                onDoubleClick={() => setBrightness(100)}
+              />
+            </div>
+          </div>
+        )}
+
+        {openMenu === 'paper' && (
+          <div
+            className="folio-desk-popover"
+            role="dialog"
+            aria-label="纸张与内页设置"
+          >
+            <div className="folio-pop-section">
+              <div className="folio-pop-head">
+                <span>纸张质感</span>
+              </div>
+              <div
+                className="folio-pop-grid-3"
+                role="group"
+                aria-label="翻页纸张"
+              >
+                {(
+                  Object.entries(papers) as Array<
+                    [DeskPaper, (typeof papers)[DeskPaper]]
+                  >
+                ).map(([key, preset]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`folio-pop-card is-paper${paper === key ? ' is-active' : ''}`}
+                    aria-pressed={paper === key}
+                    onClick={() => setPaper(key)}
+                  >
+                    <strong>{preset.label}</strong>
+                    <small>{paperDescriptions[key]}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="folio-pop-divider" aria-hidden="true" />
+
+            <div className="folio-pop-section">
+              <div className="folio-pop-head">
+                <span>内页色调</span>
+              </div>
+              <div
+                className="folio-pop-seg-2"
+                role="group"
+                aria-label="纸张色调"
+              >
+                <button
+                  type="button"
+                  className={!darkPaper ? 'is-active' : ''}
+                  aria-pressed={!darkPaper}
+                  onClick={() => {
+                    if (darkPaper) onToggleDarkPaper();
+                  }}
+                >
+                  <span
+                    className="folio-tone-dot is-light"
+                    aria-hidden="true"
+                  />
+                  <span>实体书纸</span>
+                </button>
+                <button
+                  type="button"
+                  className={darkPaper ? 'is-active' : ''}
+                  aria-pressed={darkPaper}
+                  onClick={() => {
+                    if (!darkPaper) onToggleDarkPaper();
+                  }}
+                >
+                  <span className="folio-tone-dot is-dark" aria-hidden="true" />
+                  <span>暗色护眼</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {openMenu === 'sound' && (
+          <div
+            className="folio-desk-popover is-compact"
+            role="dialog"
+            aria-label="翻页音效设置"
+          >
+            <div className="folio-pop-section">
+              <div className="folio-pop-head">
+                <span>翻页声效</span>
+                <button
+                  type="button"
+                  className={`folio-pop-switch${sound ? ' is-on' : ''}`}
+                  role="switch"
+                  aria-checked={sound}
+                  onClick={() => setSound((v) => !v)}
+                >
+                  <span className="folio-pop-switch-thumb" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div className="folio-pop-divider" aria-hidden="true" />
+
+            <div className="folio-pop-section">
+              <div className="folio-pop-head">
+                <span>音量大小</span>
+                <div className="folio-pop-head-right">
+                  {sound && volume !== 52 && (
+                    <button
+                      type="button"
+                      className="folio-pop-reset"
+                      onClick={() => {
+                        setSound(true);
+                        setVolume(52);
+                      }}
+                    >
+                      默认
+                    </button>
+                  )}
+                  <em className="folio-pop-val">{sound ? volume : 0}%</em>
+                </div>
+              </div>
+              <input
+                type="range"
+                className="folio-pop-range"
+                aria-label="翻页音量"
+                aria-valuetext={`${sound ? volume : 0}%`}
+                min="0"
+                max="100"
+                value={sound ? volume : 0}
+                onChange={(event) => {
+                  const v = event.currentTarget.valueAsNumber;
+                  if (v > 0) setVolume(v);
+                  setSound(v > 0);
+                }}
+                onDoubleClick={() => {
+                  setSound(true);
+                  setVolume(52);
+                }}
+              />
+            </div>
+          </div>
+        )}
       </div>
       <div className="folio-board-bed" aria-hidden="true" style={bindingStyle}>
         <div className="folio-board" />
@@ -481,8 +784,18 @@ export const FolioEpubBookShell = memo(function FolioEpubBookShell({
         </button>
         {onTurnPage && (
           <>
-            <PageCorner next={false} isSpread={isSpread} onTurn={onTurnPage} />
-            <PageCorner next isSpread={isSpread} onTurn={onTurnPage} />
+            <PageCorner
+              turns={turns}
+              next={false}
+              isSpread={isSpread}
+              onTurn={onTurnPage}
+            />
+            <PageCorner
+              turns={turns}
+              next
+              isSpread={isSpread}
+              onTurn={onTurnPage}
+            />
           </>
         )}
       </div>

@@ -565,6 +565,14 @@
 }
 .is-workspace-hidden {
   display: none !important;
+  contain: strict;
+}
+[data-ws-phase='suspended'],
+[data-ws-phase='suspended'] *,
+[data-ws-phase='evicted'],
+[data-ws-phase='evicted'] * {
+  animation-play-state: paused !important;
+  transition: none !important;
 }
 .is-workspace-hidden-offscreen {
   position: fixed !important;
@@ -597,10 +605,15 @@
     .outline-row,
     .task-row,
     .lit-card,
-    .ebook-book-card
+    .ebook-book-card,
+    .feed-article-card
   ):not(:focus-within):not(:hover) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 42px;
+}
+.folio-shelf3d-tier:not(:focus-within):not(:hover) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 295px;
 }
 :where(.lit-card, .ebook-book-card):not(:focus-within):not(:hover) {
   contain-intrinsic-block-size: auto 196px;

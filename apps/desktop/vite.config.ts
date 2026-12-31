@@ -368,5 +368,68 @@ export default defineConfig({
       process.env.TAURI_ENV_PLATFORM === 'windows' ? 'chrome105' : 'safari13',
     minify: !process.env.TAURI_ENV_DEBUG ? 'esbuild' : false,
     sourcemap: Boolean(process.env.TAURI_ENV_DEBUG),
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            normalized.includes('/react/') ||
+            normalized.includes('/react-dom/') ||
+            normalized.includes('/scheduler/') ||
+            normalized.includes('/zustand/')
+          ) {
+            return 'vendor-react';
+          }
+          if (
+            normalized.includes('/@codemirror/') ||
+            normalized.includes('/codemirror/') ||
+            normalized.includes('/@lezer/')
+          ) {
+            return 'vendor-codemirror';
+          }
+          if (normalized.includes('/three/')) return 'vendor-three';
+          if (
+            normalized.includes('/echarts/') ||
+            normalized.includes('/zrender/')
+          ) {
+            return 'vendor-echarts';
+          }
+          if (normalized.includes('/pdfjs-dist/')) return 'vendor-pdfjs';
+          if (
+            normalized.includes('/mermaid/') ||
+            normalized.includes('/cytoscape/')
+          ) {
+            return 'vendor-mermaid';
+          }
+          if (normalized.includes('/elkjs/')) return 'vendor-elk';
+          if (normalized.includes('/@dimforge/rapier')) return 'vendor-rapier';
+          if (normalized.includes('/@xterm/')) return 'vendor-xterm';
+          if (
+            normalized.includes('/youtubei.js/') ||
+            normalized.includes('/shaka-player/') ||
+            normalized.includes('/googlevideo/') ||
+            normalized.includes('/bgutils-js/')
+          ) {
+            return 'vendor-youtube';
+          }
+          if (normalized.includes('/katex/')) return 'vendor-katex';
+          if (
+            normalized.includes('/d3-') ||
+            normalized.includes('/d3/') ||
+            normalized.includes('/dagre')
+          ) {
+            return 'vendor-d3';
+          }
+          if (
+            normalized.includes('/markdown-it') ||
+            normalized.includes('/pele/')
+          ) {
+            return 'vendor-markdown';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

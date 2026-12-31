@@ -39,8 +39,12 @@ fn database_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(directory.join(DATABASE_FILE))
 }
 
-fn open(app: &AppHandle) -> Result<Connection, String> {
-    store::open(&database_path(app)?)
+fn with_db<T, F>(app: &AppHandle, op: F) -> Result<T, String>
+where
+    F: FnOnce(&Connection) -> Result<T, String>,
+{
+    let path = database_path(app)?;
+    crate::sqlite_pool::with_pooled_connection(&path, store::prepare, op)
 }
 
 fn now() -> i64 {
@@ -54,7 +58,7 @@ fn now() -> i64 {
 
 #[tauri::command(async)]
 pub fn player_overview(app: AppHandle) -> Result<store::Overview, String> {
-    store::overview(&open(&app)?)
+    with_db(&app, store::overview)
 }
 
 #[tauri::command(async)]
@@ -62,7 +66,7 @@ pub fn player_settings_save(
     app: AppHandle,
     settings: store::PlayerSettings,
 ) -> Result<store::PlayerSettings, String> {
-    store::save_settings(&open(&app)?, &settings)
+    with_db(&app, |conn| store::save_settings(conn, &settings))
 }
 
 #[tauri::command(async)]
@@ -70,17 +74,17 @@ pub fn player_subscribe(
     app: AppHandle,
     channel: store::ChannelInput,
 ) -> Result<store::Channel, String> {
-    store::subscribe(&open(&app)?, &channel, now())
+    with_db(&app, |conn| store::subscribe(conn, &channel, now()))
 }
 
 #[tauri::command(async)]
 pub fn player_unsubscribe(app: AppHandle, channel_id: String) -> Result<(), String> {
-    store::unsubscribe(&open(&app)?, &channel_id, now())
+    with_db(&app, |conn| store::unsubscribe(conn, &channel_id, now()))
 }
 
 #[tauri::command(async)]
 pub fn player_update_channel(app: AppHandle, channel: store::ChannelInput) -> Result<(), String> {
-    store::update_channel_info(&open(&app)?, &channel)
+    with_db(&app, |conn| store::update_channel_info(conn, &channel))
 }
 
 #[tauri::command(async)]
@@ -88,7 +92,7 @@ pub fn player_import_channels(
     app: AppHandle,
     channels: Vec<store::ChannelInput>,
 ) -> Result<store::ImportSummary, String> {
-    store::import_channels(&open(&app)?, &channels, now())
+    with_db(&app, |conn| store::import_channels(conn, &channels, now()))
 }
 
 #[tauri::command(async)]
@@ -96,7 +100,7 @@ pub fn player_store_videos(
     app: AppHandle,
     videos: Vec<store::VideoInput>,
 ) -> Result<Vec<store::VideoItem>, String> {
-    store::store_videos(&open(&app)?, &videos, now())
+    with_db(&app, |conn| store::store_videos(conn, &videos, now()))
 }
 
 #[tauri::command(async)]
@@ -104,7 +108,7 @@ pub fn player_video_items(
     app: AppHandle,
     video_ids: Vec<String>,
 ) -> Result<Vec<store::VideoItem>, String> {
-    store::video_items(&open(&app)?, &video_ids)
+    with_db(&app, |conn| store::video_items(conn, &video_ids))
 }
 
 #[tauri::command(async)]
@@ -112,7 +116,7 @@ pub fn player_feed(
     app: AppHandle,
     query: store::FeedQuery,
 ) -> Result<Vec<store::VideoItem>, String> {
-    store::feed(&open(&app)?, &query)
+    with_db(&app, |conn| store::feed(conn, &query))
 }
 
 #[tauri::command(async)]
@@ -121,22 +125,22 @@ pub fn player_history(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<store::VideoItem>, String> {
-    store::history(&open(&app)?, limit, offset)
+    with_db(&app, |conn| store::history(conn, limit, offset))
 }
 
 #[tauri::command(async)]
 pub fn player_history_remove(app: AppHandle, video_id: String) -> Result<(), String> {
-    store::remove_from_history(&open(&app)?, &video_id)
+    with_db(&app, |conn| store::remove_from_history(conn, &video_id))
 }
 
 #[tauri::command(async)]
 pub fn player_history_clear(app: AppHandle) -> Result<(), String> {
-    store::clear_history(&open(&app)?)
+    with_db(&app, store::clear_history)
 }
 
 #[tauri::command(async)]
 pub fn player_mark_played(app: AppHandle, video_id: String) -> Result<(), String> {
-    store::mark_played(&open(&app)?, &video_id, now())
+    with_db(&app, |conn| store::mark_played(conn, &video_id, now()))
 }
 
 #[tauri::command(async)]
@@ -147,18 +151,19 @@ pub fn player_save_progress(
     duration_seconds: Option<f64>,
     watched_delta_seconds: Option<f64>,
 ) -> Result<Option<store::WatchState>, String> {
-    let connection = open(&app)?;
-    let timestamp = now();
-    if let Some(delta) = watched_delta_seconds.filter(|value| value.is_finite() && *value > 0.0) {
-        store::record_watch_time(&connection, &video_id, delta, timestamp)?;
-    }
-    store::save_progress(
-        &connection,
-        &video_id,
-        progress_seconds,
-        duration_seconds,
-        timestamp,
-    )
+    with_db(&app, |connection| {
+        let timestamp = now();
+        if let Some(delta) = watched_delta_seconds.filter(|value| value.is_finite() && *value > 0.0) {
+            store::record_watch_time(connection, &video_id, delta, timestamp)?;
+        }
+        store::save_progress(
+            connection,
+            &video_id,
+            progress_seconds,
+            duration_seconds,
+            timestamp,
+        )
+    })
 }
 
 #[tauri::command(async)]
@@ -169,13 +174,15 @@ pub fn player_watch_heatmap(
     subscription_groups: Option<Vec<store::SubscriptionGroupRule>>,
     category_filter: Option<String>,
 ) -> Result<store::WatchHeatmapSummary, String> {
-    store::watch_heatmap(
-        &open(&app)?,
-        from_date.as_deref(),
-        to_date.as_deref(),
-        subscription_groups.as_deref().unwrap_or(&[]),
-        category_filter.as_deref(),
-    )
+    with_db(&app, |conn| {
+        store::watch_heatmap(
+            conn,
+            from_date.as_deref(),
+            to_date.as_deref(),
+            subscription_groups.as_deref().unwrap_or(&[]),
+            category_filter.as_deref(),
+        )
+    })
 }
 
 #[tauri::command(async)]
@@ -185,12 +192,14 @@ pub fn player_watch_day_detail(
     subscription_groups: Option<Vec<store::SubscriptionGroupRule>>,
     category_filter: Option<String>,
 ) -> Result<Vec<store::WatchDayVideoEntry>, String> {
-    store::watch_day_detail(
-        &open(&app)?,
-        &date,
-        subscription_groups.as_deref().unwrap_or(&[]),
-        category_filter.as_deref(),
-    )
+    with_db(&app, |conn| {
+        store::watch_day_detail(
+            conn,
+            &date,
+            subscription_groups.as_deref().unwrap_or(&[]),
+            category_filter.as_deref(),
+        )
+    })
 }
 
 #[tauri::command(async)]
@@ -198,17 +207,17 @@ pub fn player_watch_state(
     app: AppHandle,
     video_id: String,
 ) -> Result<Option<store::WatchState>, String> {
-    store::watch_state(&open(&app)?, &video_id)
+    with_db(&app, |conn| store::watch_state(conn, &video_id))
 }
 
 #[tauri::command(async)]
 pub fn player_set_watched(app: AppHandle, video_id: String, watched: bool) -> Result<(), String> {
-    store::set_watched(&open(&app)?, &video_id, watched, now())
+    with_db(&app, |conn| store::set_watched(conn, &video_id, watched, now()))
 }
 
 #[tauri::command(async)]
 pub fn player_playlist_create(app: AppHandle, name: String) -> Result<store::Playlist, String> {
-    store::playlist_create(&open(&app)?, &name, now())
+    with_db(&app, |conn| store::playlist_create(conn, &name, now()))
 }
 
 #[tauri::command(async)]
@@ -217,12 +226,14 @@ pub fn player_playlist_rename(
     playlist_id: String,
     name: String,
 ) -> Result<(), String> {
-    store::playlist_rename(&open(&app)?, &playlist_id, &name, now())
+    with_db(&app, |conn| {
+        store::playlist_rename(conn, &playlist_id, &name, now())
+    })
 }
 
 #[tauri::command(async)]
 pub fn player_playlist_delete(app: AppHandle, playlist_id: String) -> Result<(), String> {
-    store::playlist_delete(&open(&app)?, &playlist_id, now())
+    with_db(&app, |conn| store::playlist_delete(conn, &playlist_id, now()))
 }
 
 #[tauri::command(async)]
@@ -231,7 +242,9 @@ pub fn player_playlist_add(
     playlist_id: String,
     video_id: String,
 ) -> Result<(), String> {
-    store::playlist_add(&open(&app)?, &playlist_id, &video_id, now())
+    with_db(&app, |conn| {
+        store::playlist_add(conn, &playlist_id, &video_id, now())
+    })
 }
 
 #[tauri::command(async)]
@@ -240,7 +253,9 @@ pub fn player_playlist_remove(
     playlist_id: String,
     video_id: String,
 ) -> Result<(), String> {
-    store::playlist_remove(&open(&app)?, &playlist_id, &video_id, now())
+    with_db(&app, |conn| {
+        store::playlist_remove(conn, &playlist_id, &video_id, now())
+    })
 }
 
 #[tauri::command(async)]
@@ -249,7 +264,9 @@ pub fn player_playlist_toggle(
     playlist_id: String,
     video_id: String,
 ) -> Result<bool, String> {
-    store::playlist_toggle(&open(&app)?, &playlist_id, &video_id, now())
+    with_db(&app, |conn| {
+        store::playlist_toggle(conn, &playlist_id, &video_id, now())
+    })
 }
 
 #[tauri::command(async)]
@@ -257,7 +274,7 @@ pub fn player_playlist_items(
     app: AppHandle,
     playlist_id: String,
 ) -> Result<Vec<store::VideoItem>, String> {
-    store::playlist_items(&open(&app)?, &playlist_id)
+    with_db(&app, |conn| store::playlist_items(conn, &playlist_id))
 }
 
 #[tauri::command(async)]
@@ -268,19 +285,21 @@ pub fn player_course_save(
     channel_name: Option<String>,
     videos: Vec<store::VideoInput>,
 ) -> Result<store::Playlist, String> {
-    store::course_save(
-        &open(&app)?,
-        &remote_id,
-        &name,
-        channel_name.as_deref(),
-        &videos,
-        now(),
-    )
+    with_db(&app, |conn| {
+        store::course_save(
+            conn,
+            &remote_id,
+            &name,
+            channel_name.as_deref(),
+            &videos,
+            now(),
+        )
+    })
 }
 
 #[tauri::command(async)]
 pub fn player_favorites_snapshot(app: AppHandle) -> Result<store::FavoritesSnapshot, String> {
-    store::favorites_snapshot(&open(&app)?)
+    with_db(&app, store::favorites_snapshot)
 }
 
 #[tauri::command(async)]
@@ -288,12 +307,14 @@ pub fn player_favorite_category_save(
     app: AppHandle,
     input: store::FavoriteCategoryInput,
 ) -> Result<store::FavoriteCategory, String> {
-    store::favorite_category_save(&open(&app)?, &input, now())
+    with_db(&app, |conn| store::favorite_category_save(conn, &input, now()))
 }
 
 #[tauri::command(async)]
 pub fn player_favorite_category_delete(app: AppHandle, category_id: String) -> Result<(), String> {
-    store::favorite_category_delete(&open(&app)?, &category_id, now())
+    with_db(&app, |conn| {
+        store::favorite_category_delete(conn, &category_id, now())
+    })
 }
 
 #[tauri::command(async)]
@@ -301,7 +322,9 @@ pub fn player_favorite_categories_reorder(
     app: AppHandle,
     category_ids: Vec<String>,
 ) -> Result<Vec<store::FavoriteCategory>, String> {
-    store::favorite_categories_reorder(&open(&app)?, &category_ids, now())
+    with_db(&app, |conn| {
+        store::favorite_categories_reorder(conn, &category_ids, now())
+    })
 }
 
 #[tauri::command(async)]
@@ -311,13 +334,15 @@ pub fn player_favorite_assign(
     category_id: Option<String>,
     target_index: Option<usize>,
 ) -> Result<(), String> {
-    store::favorite_assign_category(
-        &open(&app)?,
-        &video_ids,
-        category_id.as_deref(),
-        target_index,
-        now(),
-    )
+    with_db(&app, |conn| {
+        store::favorite_assign_category(
+            conn,
+            &video_ids,
+            category_id.as_deref(),
+            target_index,
+            now(),
+        )
+    })
 }
 
 #[tauri::command(async)]
@@ -326,7 +351,9 @@ pub fn player_favorite_set_note(
     video_id: String,
     note: Option<String>,
 ) -> Result<(), String> {
-    store::favorite_set_note(&open(&app)?, &video_id, note.as_deref(), now())
+    with_db(&app, |conn| {
+        store::favorite_set_note(conn, &video_id, note.as_deref(), now())
+    })
 }
 
 #[tauri::command(async)]
@@ -334,7 +361,7 @@ pub fn player_learning_path_get(
     app: AppHandle,
     path_id: String,
 ) -> Result<Option<store::LearningPathDetail>, String> {
-    store::learning_path_get(&open(&app)?, &path_id)
+    with_db(&app, |conn| store::learning_path_get(conn, &path_id))
 }
 
 #[tauri::command(async)]
@@ -342,17 +369,19 @@ pub fn player_learning_path_save(
     app: AppHandle,
     input: store::LearningPathInput,
 ) -> Result<store::LearningPathDetail, String> {
-    store::learning_path_save(&open(&app)?, &input, now())
+    with_db(&app, |conn| store::learning_path_save(conn, &input, now()))
 }
 
 #[tauri::command(async)]
 pub fn player_learning_path_delete(app: AppHandle, path_id: String) -> Result<(), String> {
-    store::learning_path_delete(&open(&app)?, &path_id, now())
+    with_db(&app, |conn| {
+        store::learning_path_delete(conn, &path_id, now())
+    })
 }
 
 #[tauri::command(async)]
 pub fn player_export_backup(app: AppHandle) -> Result<String, String> {
-    let backup = store::export_backup(&open(&app)?, now())?;
+    let backup = with_db(&app, |conn| store::export_backup(conn, now()))?;
     serde_json::to_string_pretty(&backup).map_err(|error| format!("无法生成备份：{error}"))
 }
 
@@ -360,7 +389,7 @@ pub fn player_export_backup(app: AppHandle) -> Result<String, String> {
 pub fn player_import_backup(app: AppHandle, text: String) -> Result<store::BackupSummary, String> {
     let backup: store::Backup =
         serde_json::from_str(&text).map_err(|_| "这不是 Seamind 播放器的备份文件。".to_string())?;
-    store::import_backup(&open(&app)?, &backup, now())
+    with_db(&app, |conn| store::import_backup(conn, &backup, now()))
 }
 
 // ---- the network --------------------------------------------------------------------------------
@@ -516,8 +545,13 @@ pub async fn player_clear_channel_errors(
     app: AppHandle,
     channel_id: Option<String>,
 ) -> Result<(), String> {
-    let connection = open(&app)?;
-    store::clear_channel_errors(&connection, channel_id.as_deref())
+    tauri::async_runtime::spawn_blocking(move || {
+        with_db(&app, |connection| {
+            store::clear_channel_errors(connection, channel_id.as_deref())
+        })
+    })
+    .await
+    .map_err(|e| format!("清空频道错误状态失败：{e}"))?
 }
 
 /// Checks one channel for new videos and keeps them. A failure is recorded on the channel, which
@@ -542,34 +576,39 @@ pub async fn player_fetch_feed(
         let client = net.client(RedirectScope::YouTube)?;
         fetch_channel_feed(&client, &channel_id).await
     };
-    let connection = open(&app)?;
-    let timestamp = now();
-    match outcome {
-        Ok(fetched) => {
-            let new_video_ids = store::new_video_ids(&connection, &fetched.videos)?;
-            let videos: Vec<store::VideoInput> = fetched
-                .videos
-                .into_iter()
-                .map(|mut video| {
-                    video.channel_name =
-                        video.channel_name.or_else(|| fetched.channel_name.clone());
-                    video
-                })
-                .collect();
-            store::store_videos(&connection, &videos, timestamp)?;
-            store::mark_channel_checked(&connection, &channel_id, timestamp)?;
-            store::prune(&connection, timestamp)?;
-            Ok(FeedFetchResult {
-                channel_name: fetched.channel_name,
-                total: videos.len(),
-                new_video_ids,
-            })
-        }
-        Err(message) => {
-            store::mark_channel_error(&connection, &channel_id, &message)?;
-            Err(message)
-        }
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        with_db(&app, |connection| {
+            let timestamp = now();
+            match outcome {
+                Ok(fetched) => {
+                    let new_video_ids = store::new_video_ids(connection, &fetched.videos)?;
+                    let videos: Vec<store::VideoInput> = fetched
+                        .videos
+                        .into_iter()
+                        .map(|mut video| {
+                            video.channel_name =
+                                video.channel_name.or_else(|| fetched.channel_name.clone());
+                            video
+                        })
+                        .collect();
+                    store::store_videos(connection, &videos, timestamp)?;
+                    store::mark_channel_checked(connection, &channel_id, timestamp)?;
+                    store::prune(connection, timestamp)?;
+                    Ok(FeedFetchResult {
+                        channel_name: fetched.channel_name,
+                        total: videos.len(),
+                        new_video_ids,
+                    })
+                }
+                Err(message) => {
+                    store::mark_channel_error(connection, &channel_id, &message)?;
+                    Err(message)
+                }
+            }
+        })
+    })
+    .await
+    .map_err(|e| format!("保存频道更新失败：{e}"))?
 }
 
 #[derive(Debug, PartialEq, Serialize)]

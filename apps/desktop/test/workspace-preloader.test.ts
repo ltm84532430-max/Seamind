@@ -71,6 +71,8 @@ describe('workspace transition preloader & progress model', () => {
       'reader',
       'epub',
       'pdf',
+      'exams',
+      'knowledge',
       'player',
       'tasks',
       'literature',
@@ -94,9 +96,9 @@ describe('workspace transition preloader & progress model', () => {
 
     expect(mapActiveWorkspaceToChunkId('reader')).toBe('reader');
     expect(mapActiveWorkspaceToChunkId('lab')).toBe('lab');
-    expect(mapActiveWorkspaceToChunkId('knowledge')).toBeNull();
+    expect(mapActiveWorkspaceToChunkId('knowledge')).toBe('knowledge');
+    expect(mapActiveWorkspaceToChunkId('exams')).toBe('exams');
     expect(mapActiveWorkspaceToChunkId('mindmap')).toBeNull();
-    expect(mapActiveWorkspaceToChunkId('exams')).toBeNull();
   });
 
   it('keeps React.lazy and memo(lazy) out of WorkspaceStagesSection & BookReaderSection to prevent React 19 RetryLane starvation', async () => {

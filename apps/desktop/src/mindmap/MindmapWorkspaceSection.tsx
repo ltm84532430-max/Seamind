@@ -1,5 +1,50 @@
 import { useState } from 'react';
+import { useLibraryStore } from '../stores/use-library-store';
 import { MindmapToolbar } from './MindmapToolbar';
+
+function LiveSaveStatusText({
+  override,
+  className,
+  role,
+}: {
+  override: string;
+  className?: string;
+  role?: string;
+}) {
+  const globalSaveMessage = useLibraryStore((s) => s.saveMessage);
+  return (
+    <span className={className} role={role}>
+      {override || globalSaveMessage}
+    </span>
+  );
+}
+
+function LiveMindmapSaveButton({
+  saveDisabled,
+  isDocumentMapPreview,
+  onSaveMindmap,
+}: {
+  saveDisabled: boolean;
+  isDocumentMapPreview: boolean;
+  onSaveMindmap: () => void;
+}) {
+  const isSaving = useLibraryStore((s) => s.saveMessage === '正在保存…');
+  return (
+    <button
+      type="button"
+      className="knowledge-file-save-btn"
+      onClick={onSaveMindmap}
+      disabled={saveDisabled || isSaving}
+      title={
+        isDocumentMapPreview
+          ? '当前为文档导图预览'
+          : '保存当前思维导图 (Ctrl+S)'
+      }
+    >
+      保存
+    </button>
+  );
+}
 import type { OpenDocumentVideo } from '../knowledge/document-video';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { PureNode } from 'markmap-lib';
@@ -533,23 +578,17 @@ export function MindmapWorkspaceSection(props: MindmapWorkspaceSectionProps) {
               ? (openPlantUmlPath ?? '独立图表')
               : (editorDraft.relativePath ?? '未保存草稿')}
           </span>
-          <span className="knowledge-file-save-state" role="status">
-            {saveMessage}
-          </span>
+          <LiveSaveStatusText
+            override={saveMessage}
+            className="knowledge-file-save-state"
+            role="status"
+          />
           {!isStandalonePlantUml && (
-            <button
-              type="button"
-              className="knowledge-file-save-btn"
-              onClick={onSaveMindmap}
-              disabled={saveDisabled}
-              title={
-                isDocumentMapPreview
-                  ? '当前为文档导图预览'
-                  : '保存当前思维导图 (Ctrl+S)'
-              }
-            >
-              保存
-            </button>
+            <LiveMindmapSaveButton
+              saveDisabled={saveDisabled}
+              isDocumentMapPreview={isDocumentMapPreview}
+              onSaveMindmap={onSaveMindmap}
+            />
           )}
         </div>
       )}
@@ -918,7 +957,7 @@ export function MindmapWorkspaceSection(props: MindmapWorkspaceSectionProps) {
             </>
           ) : (
             <>
-              <span>{saveMessage}</span>
+              <LiveSaveStatusText override={saveMessage} />
               <span>{editorDraft.markdown.length} 字符</span>
             </>
           )}

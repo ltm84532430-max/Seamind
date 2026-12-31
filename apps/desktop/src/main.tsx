@@ -3,9 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { readTheme, type Theme } from './app/app-storage';
 import { LaunchSplash } from './app/LaunchSplash';
-import { runBackgroundStorageHygiene } from './app/storage-hygiene';
 import { hydrateEpubCoverStore } from './ebook/epub-cover-store';
-import { hydrateCodeLabStorage } from './terminal/codelab-storage-engine';
 import {
   applyThemePaletteToDocument,
   loadThemePaletteConfig,
@@ -140,17 +138,30 @@ function Root() {
 }
 
 async function bootstrapApp() {
-  // Hydrate Rust local-disk vault + IndexedDB stores (CodeLab notebooks/drafts/logic-graphs + EPUB covers)
-  // before first render, with a generous guard so cold-disk startups finish hydrating cleanly.
-  await Promise.race([
-    Promise.allSettled([hydrateCodeLabStorage(), hydrateEpubCoverStore()]),
-    new Promise<void>((resolve) => {
-      window.setTimeout(resolve, 2500);
-    }),
-  ]);
+  // Start background hydration immediately without blocking first paint.
+  // Standalone terminal windows wait briefly so CodeLab drafts hydrate first;
+  // normal workspace startup mounts instantly while lazy Lab/Reader chunks
+  // reconcile with the in-flight promises.
+  const codeLabHydration = import('./terminal/codelab-storage-engine').then(
+    (m) => m.hydrateCodeLabStorage(),
+  );
+  void hydrateEpubCoverStore();
 
-  // Run non-blocking cleanup for redundant localStorage translation caches.
-  void runBackgroundStorageHygiene();
+  if (isStandaloneTerminal) {
+    await Promise.race([
+      codeLabHydration.catch(() => undefined),
+      new Promise<void>((resolve) => {
+        window.setTimeout(resolve, 1200);
+      }),
+    ]);
+  }
+
+  // Run non-blocking cleanup for redundant localStorage translation caches after startup settles.
+  window.setTimeout(() => {
+    void import('./app/storage-hygiene').then((m) =>
+      m.runBackgroundStorageHygiene(),
+    );
+  }, 2000);
 
   createRoot(document.getElementById('root')!).render(
     <React.StrictMode>

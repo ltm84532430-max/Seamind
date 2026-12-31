@@ -102,7 +102,7 @@ pub fn learning_tasks_import_plan(
     core::import_plan(&open(&app)?, &draft, core::now())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn learning_tasks_sync_plan(
     app: AppHandle,
     request: SyncImportRequest,

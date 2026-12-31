@@ -2169,7 +2169,7 @@ pub(crate) fn collect_candidate_envs(
     results
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn python_kernel_detect_envs(
     cwd: Option<String>,
     extra_paths: Option<Vec<String>>,

@@ -15,6 +15,8 @@ mod browser_store;
 
 mod development;
 mod ide;
+mod media_protocol;
+mod sqlite_pool;
 
 #[path = "exams/c_exam_runner.rs"]
 mod c_exam_runner;
@@ -147,6 +149,10 @@ use tauri::Manager;
 pub fn run() {
     youtube_net::apply_webview_proxy_env();
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol(
+            "seamind-media",
+            media_protocol::handle_wry_request,
+        )
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(library::WatcherState::default())

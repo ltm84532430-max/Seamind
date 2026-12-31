@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
+import { useLibraryStore } from '../stores/use-library-store';
 import './workbench.css';
+
+function LiveWorkbenchStatus({ text }: { text: string }) {
+  const globalSaveMessage = useLibraryStore((s) => s.saveMessage);
+  return <span>{text || globalSaveMessage}</span>;
+}
 
 /** How the panes of a document sit next to each other. Each kind picks the one that suits it. */
 export type WorkbenchLayout = 'source-canvas' | 'source-preview-outline';
@@ -142,7 +148,7 @@ export default function WorkbenchShell({
       </div>
       {!fullscreen && (
         <footer className="workbench-status">
-          <span>{statusText}</span>
+          <LiveWorkbenchStatus text={statusText} />
           <span className="workbench-status-right">
             <span className="workbench-status-path" title={path}>
               {path}

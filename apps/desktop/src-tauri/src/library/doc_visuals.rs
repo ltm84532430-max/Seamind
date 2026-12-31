@@ -289,7 +289,7 @@ pub fn rename_record_in_dir(
     Ok(true)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn doc_visual_load(app: AppHandle, doc_path: String) -> Result<Option<DocVisualRecord>, String> {
     let _guard = store_lock()
         .lock()
@@ -298,7 +298,7 @@ pub fn doc_visual_load(app: AppHandle, doc_path: String) -> Result<Option<DocVis
     load_record_from_dir(&store_dir, &doc_path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn doc_visual_save(
     app: AppHandle,
     record: DocVisualRecord,
@@ -310,7 +310,7 @@ pub fn doc_visual_save(
     save_record_to_dir(&store_dir, record)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn doc_visual_delete(app: AppHandle, doc_path: String) -> Result<bool, String> {
     let _guard = store_lock()
         .lock()
@@ -319,7 +319,7 @@ pub fn doc_visual_delete(app: AppHandle, doc_path: String) -> Result<bool, Strin
     delete_record_in_dir(&store_dir, &doc_path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn doc_visual_rename(
     app: AppHandle,
     old_path: String,
@@ -332,7 +332,7 @@ pub fn doc_visual_rename(
     rename_record_in_dir(&store_dir, &old_path, &new_path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn doc_visual_prepare_runtime_file(
     app: AppHandle,
     doc_path: String,

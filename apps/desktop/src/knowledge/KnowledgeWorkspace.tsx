@@ -42,7 +42,6 @@ import {
 import { isDirty, type ActiveDocument } from '../workbench/active-document';
 import {
   clampKnowledgeSidebarWidth,
-  KNOWLEDGE_SIDEBAR_DEFAULT_WIDTH,
   KNOWLEDGE_SIDEBAR_MAX_WIDTH,
   KNOWLEDGE_SIDEBAR_MIN_WIDTH,
 } from '../workbench/workbench-pane-resize';
@@ -200,11 +199,18 @@ function defaultCompactPaneViewMode(
   return paneIndex > 0 ? 'read' : readStoredViewMode();
 }
 
+import {
+  SIDEBAR_WIDTH_STORAGE_KEY,
+  SIDEBAR_COLLAPSED_STORAGE_KEY,
+  DEFAULT_SIDEBAR_WIDTH,
+  readKnowledgeSidebarWidth,
+  readKnowledgeSidebarCollapsed,
+} from './knowledge-sidebar-storage';
+
+export { readKnowledgeSidebarWidth, readKnowledgeSidebarCollapsed };
+
 const COLLAPSED_STORAGE_KEY = 'seamind.knowledge.collapsedFolders';
-const SIDEBAR_WIDTH_STORAGE_KEY = 'seamind.knowledge.sidebarWidth';
-const SIDEBAR_COLLAPSED_STORAGE_KEY = 'seamind.knowledge.sidebarCollapsed';
 const SOURCE_PAGE_STORAGE_KEY = 'seamind.knowledge.sourcePage';
-const DEFAULT_SIDEBAR_WIDTH = KNOWLEDGE_SIDEBAR_DEFAULT_WIDTH;
 
 function readSourcePage(): KnowledgeSourcePage {
   try {
@@ -237,27 +243,6 @@ function writeCollapsedFolders(folders: Set<string>): void {
 
 function clampSidebarWidth(value: number, containerWidth?: number): number {
   return clampKnowledgeSidebarWidth(value, containerWidth);
-}
-
-export function readKnowledgeSidebarWidth(): number {
-  try {
-    const raw = localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
-    if (!raw) return DEFAULT_SIDEBAR_WIDTH;
-    const parsed = Number(raw);
-    return Number.isFinite(parsed)
-      ? clampSidebarWidth(parsed)
-      : DEFAULT_SIDEBAR_WIDTH;
-  } catch {
-    return DEFAULT_SIDEBAR_WIDTH;
-  }
-}
-
-export function readKnowledgeSidebarCollapsed(): boolean {
-  try {
-    return localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
 }
 
 function writeSidebarCollapsed(collapsed: boolean): void {

@@ -59,6 +59,7 @@ import {
   type StandaloneWorkspaceTarget,
 } from './workspace-window';
 import { SEAMIND_MATH_STUDIO_CHANGED_EVENT } from '../math/domain/math-studio-types';
+import { useLibraryStore } from '../stores/use-library-store';
 import { useModalStore } from '../stores/use-modal-store';
 import { usePreferencesStore } from '../stores/use-preferences-store';
 import { useTerminalDockStore } from '../stores/use-terminal-dock-store';
@@ -93,10 +94,7 @@ import {
   setCachedCodeBlockResult,
 } from '../workbench/code-execution-service';
 import type { ExcelImportConfirmPayload } from '../mindmap/MindmapExcelImportDialog';
-import {
-  generateOfflineMindmapHtml,
-  type OfflineExportOptions,
-} from '../mindmap/offline-export';
+import type { OfflineExportOptions } from '../mindmap/offline-export-types';
 import type {
   AgentWorkspaceContextSnapshot,
   AgentWorkspaceSubView,
@@ -106,7 +104,7 @@ import {
   getActiveLabTabSnapshot,
   subscribeActiveLabTabSnapshot,
 } from '../terminal/codelab-live-bridge';
-import { useLogicGraphDockState } from '../terminal/logic-graph';
+import { useLogicGraphDockState } from '../terminal/logic-graph/application/logic-graph-bus';
 import type { CodeLabSourceOrigin } from '../terminal/terminal-codelab-model';
 import type {
   MarkdownEditorHandle,
@@ -121,7 +119,7 @@ import {
 import {
   readKnowledgeSidebarCollapsed,
   readKnowledgeSidebarWidth,
-} from '../knowledge/KnowledgeWorkspace';
+} from '../knowledge/knowledge-sidebar-storage';
 import {
   normalizeKnowledgeFolderPath,
   UNFILED_FOLDER,
@@ -802,7 +800,20 @@ export function useAppController(options?: {
   const setBookDropKind = useModalStore((s) => s.setBookDropKind);
   const [bookImportResetPending, setBookImportResetPending] = useState(false);
   const [libraryError, setLibraryError] = useState('');
-  const [saveMessage, setSaveMessage] = useState('正在初始化文件库…');
+  // Write save status directly into Zustand without subscribing useAppController
+  // so 80+ status updates never trigger root-level cascade re-renders.
+  const setSaveMessage = useCallback(
+    (next: string | ((prev: string) => string)) => {
+      const store = useLibraryStore.getState();
+      const resolved =
+        typeof next === 'function' ? next(store.saveMessage) : next;
+      if (resolved !== store.saveMessage) {
+        store.setSaveMessage(resolved);
+      }
+    },
+    [],
+  );
+  const saveMessage = '';
   const [recoverableDraft, setRecoverableDraft] =
     useState<RecoverableDraft | null>(readRecoverableDraft);
   const historyOpen = useModalStore((s) => s.historyOpen);
@@ -2028,6 +2039,8 @@ export function useAppController(options?: {
 
       const direction =
         mindmapStyles.find((s) => s.id === mindmapStyle)?.direction || 'both';
+      const { generateOfflineMindmapHtml } =
+        await import('../mindmap/offline-export');
       const { html } = await generateOfflineMindmapHtml({
         title: baseTitle,
         documentId: draftRef.current.id,
@@ -8493,7 +8506,7 @@ export function useAppController(options?: {
       if (readerSplitActive) setReaderFocus('mindmap');
     },
     onSwitchToDocuments: () => void showKnowledgeDocuments(),
-    saveDisabled: saveMessage === '正在保存…' || isDocumentMapPreview,
+    saveDisabled: isDocumentMapPreview,
     onSaveMindmap: () => {
       if (activeDocument) void workbench.controller.save({ manual: true });
       else void saveDraft(true);

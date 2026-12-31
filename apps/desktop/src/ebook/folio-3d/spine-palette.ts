@@ -16,74 +16,187 @@ export interface BookclothPalette {
   inkMuted: string;
   /** Decorative gold/silver binding band tint */
   foil: string;
+  /** Secondary accent tone for editorial belly-band & cartouche plaque */
+  bandAccent?: string;
+  /** True when the cloth is light archival linen (adjusts plaque & shadow contrast) */
+  isLight?: boolean;
 }
+
+export type BookBindingVariant =
+  'classic-ribbed' | 'cartouche' | 'editorial-split' | 'minimal-buckram';
+
+export type BookshelfCabinetMaterial = 'walnut' | 'oak' | 'obsidian';
+export type BookshelfDisplayMode = 'showcase' | 'compact';
 
 export const LITERARY_CLOTH_PALETTES: readonly BookclothPalette[] = [
   {
-    cloth: '#2f3a63',
-    clothDeep: '#1d2542',
-    clothLight: '#455385',
-    ink: '#f1ede4',
-    inkMuted: 'rgba(241, 237, 228, 0.72)',
-    foil: '#d4b46a',
+    cloth: '#2b3656',
+    clothDeep: '#1a2238',
+    clothLight: '#3f4d78',
+    ink: '#f0eadf',
+    inkMuted: 'rgba(240, 234, 223, 0.68)',
+    foil: '#d2b068',
+    bandAccent: '#1b243b',
   },
   {
-    cloth: '#5e2c36',
-    clothDeep: '#3d1a22',
-    clothLight: '#7a3d49',
-    ink: '#f5efe6',
-    inkMuted: 'rgba(245, 239, 230, 0.72)',
-    foil: '#deb872',
+    cloth: '#5a2934',
+    clothDeep: '#3a1720',
+    clothLight: '#753946',
+    ink: '#f4ede3',
+    inkMuted: 'rgba(244, 237, 227, 0.68)',
+    foil: '#dcb670',
+    bandAccent: '#3d1922',
   },
   {
-    cloth: '#264439',
-    clothDeep: '#182d25',
-    clothLight: '#385f51',
-    ink: '#eff1ea',
-    inkMuted: 'rgba(239, 241, 234, 0.72)',
+    cloth: '#244136',
+    clothDeep: '#162b23',
+    clothLight: '#345a4c',
+    ink: '#eef0e8',
+    inkMuted: 'rgba(238, 240, 232, 0.68)',
+    foil: '#d3b572',
+    bandAccent: '#182f26',
+  },
+  {
+    cloth: '#4b3629',
+    clothDeep: '#312219',
+    clothLight: '#654a39',
+    ink: '#f3ece2',
+    inkMuted: 'rgba(243, 236, 226, 0.68)',
+    foil: '#d8b26a',
+    bandAccent: '#35241b',
+  },
+  {
+    cloth: '#2a333f',
+    clothDeep: '#1b212a',
+    clothLight: '#3d4a5a',
+    ink: '#eceff3',
+    inkMuted: 'rgba(236, 239, 243, 0.66)',
+    foil: '#c4cad2',
+    bandAccent: '#1f2731',
+  },
+  {
+    cloth: '#22424d',
+    clothDeep: '#152c34',
+    clothLight: '#325a68',
+    ink: '#edf2f0',
+    inkMuted: 'rgba(237, 242, 240, 0.68)',
+    foil: '#d4ba7e',
+    bandAccent: '#18323b',
+  },
+  {
+    cloth: '#673d2c',
+    clothDeep: '#45281c',
+    clothLight: '#82513d',
+    ink: '#f5eee5',
+    inkMuted: 'rgba(245, 238, 229, 0.68)',
+    foil: '#ddba76',
+    bandAccent: '#4a2b1f',
+  },
+  {
+    cloth: '#3d3354',
+    clothDeep: '#272038',
+    clothLight: '#544771',
+    ink: '#f1edf6',
+    inkMuted: 'rgba(241, 237, 246, 0.68)',
+    foil: '#d4b878',
+    bandAccent: '#2b233e',
+  },
+  {
+    cloth: '#3c452d',
+    clothDeep: '#272d1c',
+    clothLight: '#525e3e',
+    ink: '#f0efe6',
+    inkMuted: 'rgba(240, 239, 230, 0.68)',
     foil: '#d6ba78',
+    bandAccent: '#2a311f',
   },
   {
-    cloth: '#4d382c',
-    clothDeep: '#33241c',
-    clothLight: '#694e3e',
-    ink: '#f4eee6',
-    inkMuted: 'rgba(244, 238, 230, 0.72)',
-    foil: '#d9b56c',
-  },
-  {
-    cloth: '#2a3441',
-    clothDeep: '#1b222b',
-    clothLight: '#3f4d5e',
-    ink: '#eef1f5',
-    inkMuted: 'rgba(238, 241, 245, 0.7)',
-    foil: '#c6cdd6',
-  },
-  {
-    cloth: '#234652',
-    clothDeep: '#162f38',
-    clothLight: '#34606f',
-    ink: '#eef3f2',
-    inkMuted: 'rgba(238, 243, 242, 0.72)',
-    foil: '#d7be82',
-  },
-  {
-    cloth: '#6c4130',
-    clothDeep: '#4a2b1f',
-    clothLight: '#895642',
-    ink: '#f6f0e8',
-    inkMuted: 'rgba(246, 240, 232, 0.72)',
-    foil: '#e0be7a',
-  },
-  {
-    cloth: '#3e3559',
-    clothDeep: '#28213b',
-    clothLight: '#564b78',
-    ink: '#f2eff7',
-    inkMuted: 'rgba(242, 239, 247, 0.72)',
-    foil: '#d6bb7a',
+    cloth: '#bfb4a0',
+    clothDeep: '#9e927d',
+    clothLight: '#cfc5b4',
+    ink: '#2b231b',
+    inkMuted: 'rgba(43, 35, 27, 0.64)',
+    foil: '#8f6c38',
+    bandAccent: '#3a2f25',
+    isLight: true,
   },
 ];
+
+const BINDING_VARIANTS: readonly BookBindingVariant[] = [
+  'classic-ribbed',
+  'cartouche',
+  'editorial-split',
+  'minimal-buckram',
+];
+
+export function selectBookBindingVariant(key: string): BookBindingVariant {
+  // Mix hash bits so variant distribution is orthogonal to cloth palette index
+  const mixed = hashBookKey(`binding::${key}`);
+  return BINDING_VARIANTS[mixed % BINDING_VARIANTS.length];
+}
+
+/**
+ * Cleans trailing trial/distribution tags from raw book filenames for refined spine display
+ * while preserving the meaningful title start (full title remains in tooltip & hover card).
+ */
+export function formatSpineDisplayTitle(rawTitle: string): string {
+  const cleaned = rawTitle
+    .replace(
+      /\s*[（(][^）)]*(?:z-?lib|epub\s*trial|trial|ocr|扫描|文字版|高清)[^）)]*[）)]/gi,
+      '',
+    )
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned || rawTitle.trim();
+}
+
+export function computeSpineFontSizePx(
+  title: string,
+  thicknessPx: number,
+  heightPx: number,
+): number {
+  const len = title.length;
+  let size = thicknessPx >= 46 ? 12.2 : thicknessPx >= 38 ? 11.4 : 10.6;
+  const usableHeight = Math.max(120, heightPx - 54);
+  if (len * size * 0.92 > usableHeight) {
+    size = Math.max(
+      9.8,
+      Math.min(size, usableHeight / Math.max(10, len * 0.92)),
+    );
+  }
+  return Math.round(size * 10) / 10;
+}
+
+/**
+ * Picks the best book on a shelf tier to stand face-out in Bookstore Showcase mode:
+ * prefers the most recently read in-progress book, falling back to the most recently updated book.
+ */
+export function pickTierShowcaseItem<
+  T extends {
+    key: string;
+    progressPercent: number;
+    pageNumber?: number;
+    updatedAt: number;
+  },
+>(items: readonly T[]): T | null {
+  if (items.length < 2) return null;
+  let bestActive: T | null = null;
+  let bestRecent: T | null = null;
+  for (const item of items) {
+    const isReading =
+      (item.progressPercent > 0 && item.progressPercent < 98) ||
+      (item.pageNumber ?? 0) > 1;
+    if (isReading) {
+      if (!bestActive || item.updatedAt > bestActive.updatedAt) {
+        bestActive = item;
+      }
+    }
+    if (!bestRecent || item.updatedAt > bestRecent.updatedAt) {
+      bestRecent = item;
+    }
+  }
+  return bestActive ?? bestRecent;
+}
 
 export function hashBookKey(input: string): number {
   let h = 2166136261;
@@ -183,28 +296,33 @@ export function buildClothPaletteFromRgb(
   b: number,
 ): BookclothPalette {
   const [h, rawS, rawL] = rgbToHsl(r, g, b);
-  // Keep very light paper/cream covers as warm linen with dark ink; otherwise rich deep buckram
-  if (rawL > 0.74 && rawS < 0.35) {
-    const s = Math.min(0.18, rawS);
-    const l = 0.84;
+  // Calibrate bright/white covers into warm archival parchment linen (never glaring white plastic!)
+  if (rawL > 0.72 && rawS < 0.36) {
+    const warmHue = rawS < 0.1 ? 36 : h * 0.35 + 36 * 0.65;
+    const s = Math.max(0.11, Math.min(0.19, rawS + 0.08));
+    const l = 0.74;
     return {
-      cloth: hslToHex(h, s, l),
-      clothDeep: hslToHex(h, s, l - 0.14),
-      clothLight: hslToHex(h, s, Math.min(0.94, l + 0.06)),
-      ink: '#252b34',
-      inkMuted: 'rgba(37, 43, 52, 0.66)',
-      foil: '#9b7b42',
+      cloth: hslToHex(warmHue, s, l),
+      clothDeep: hslToHex(warmHue, s + 0.03, l - 0.14),
+      clothLight: hslToHex(warmHue, Math.max(0.08, s - 0.02), 0.81),
+      ink: '#2a2219',
+      inkMuted: 'rgba(42, 34, 25, 0.64)',
+      foil: '#906e39',
+      bandAccent: '#3c3127',
+      isLight: true,
     };
   }
-  const s = Math.max(0.16, Math.min(0.52, rawS * 0.85));
-  const l = Math.max(0.22, Math.min(0.38, rawL * 0.78));
+  const s = Math.max(0.17, Math.min(0.45, rawS * 0.8));
+  const l = Math.max(0.2, Math.min(0.34, rawL * 0.74));
   return {
     cloth: hslToHex(h, s, l),
-    clothDeep: hslToHex(h, s, Math.max(0.12, l - 0.1)),
-    clothLight: hslToHex(h, s, Math.min(0.52, l + 0.1)),
-    ink: '#f3efe7',
-    inkMuted: 'rgba(243, 239, 231, 0.74)',
-    foil: '#d8ba76',
+    clothDeep: hslToHex(h, s, Math.max(0.11, l - 0.09)),
+    clothLight: hslToHex(h, s, Math.min(0.46, l + 0.09)),
+    ink: '#f2ece2',
+    inkMuted: 'rgba(242, 236, 226, 0.7)',
+    foil: '#d6b672',
+    bandAccent: hslToHex(h, Math.min(0.5, s + 0.06), Math.max(0.14, l - 0.07)),
+    isLight: false,
   };
 }
 

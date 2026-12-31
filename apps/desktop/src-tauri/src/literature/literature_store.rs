@@ -259,8 +259,7 @@ pub struct TagCount {
     pub count: usize,
 }
 
-pub fn open(path: &std::path::Path) -> Result<Connection, String> {
-    let conn = Connection::open(path).map_err(|e| format!("无法打开文献数据库：{e}"))?;
+pub fn prepare(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
          PRAGMA journal_mode = WAL;
@@ -270,22 +269,28 @@ pub fn open(path: &std::path::Path) -> Result<Connection, String> {
     .map_err(|e| format!("启用文献数据库关联约束失败：{e}"))?;
     conn.execute_batch(SCHEMA)
         .map_err(|e| format!("初始化文献数据库结构失败：{e}"))?;
-    ensure_column(&conn, "papers", "pdf_sha256", "TEXT")?;
+    ensure_column(conn, "papers", "pdf_sha256", "TEXT")?;
     ensure_column(
-        &conn,
+        conn,
         "paper_annotations",
         "rects_json",
         "TEXT NOT NULL DEFAULT '[]'",
     )?;
-    ensure_column(&conn, "paper_annotations", "context_before", "TEXT")?;
-    ensure_column(&conn, "paper_annotations", "context_after", "TEXT")?;
-    ensure_column(&conn, "paper_annotations", "pdf_sha256", "TEXT")?;
+    ensure_column(conn, "paper_annotations", "context_before", "TEXT")?;
+    ensure_column(conn, "paper_annotations", "context_after", "TEXT")?;
+    ensure_column(conn, "paper_annotations", "pdf_sha256", "TEXT")?;
     ensure_column(
-        &conn,
+        conn,
         "paper_annotations",
         "updated_at",
         "INTEGER NOT NULL DEFAULT 0",
     )?;
+    Ok(())
+}
+
+pub fn open(path: &std::path::Path) -> Result<Connection, String> {
+    let conn = Connection::open(path).map_err(|e| format!("无法打开文献数据库：{e}"))?;
+    prepare(&conn)?;
     Ok(conn)
 }
 

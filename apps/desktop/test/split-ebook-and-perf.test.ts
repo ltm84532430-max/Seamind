@@ -151,8 +151,14 @@ describe('Dual-screen Ebook layout, split interaction fixes, and preview LRU cac
     expect(stagesTsx).toContain(
       'onLostPointerCapture={onUniversalSplitPointerUp}',
     );
+    expect(stagesTsx).toContain(
+      "const literatureVisible = isVisible('literature');",
+    );
     expect(stagesTsx).toMatch(
-      /workspace="literature"[\s\S]{0,120}active:\s*isVisible\('literature'\)/,
+      /const literatureProps = useMemo\([\s\S]{0,120}active:\s*literatureVisible/,
+    );
+    expect(stagesTsx).toMatch(
+      /<WorkspaceModuleHost[\s\S]{0,80}workspace="literature"[\s\S]{0,80}componentProps=\{literatureProps\}/,
     );
   });
 });

@@ -5,7 +5,7 @@ import type { Theme } from '../app/app-storage';
 import {
   analyzeExportTreeStats,
   type OfflineExportOptions,
-} from './offline-export';
+} from './offline-export-types';
 
 interface MindmapExportHtmlDialogProps {
   title: string;

@@ -123,6 +123,15 @@
   height: 100%;
   background: var(--folio-paper-bg) !important;
 }
+.epub-reader .epub-reader-stage > .folio-turn-sheet {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(var(--head-band) 0 3.2%);
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
 .epub-folio-desk-overlay {
   --edge-lit: #ddbf91;
   --edge-mid: #b29064;
@@ -161,6 +170,11 @@
 }
 .epub-folio-desk-overlay[data-spread='false'] {
   --fold: linear-gradient(90deg, #2918052b, transparent 4%);
+}
+.epub-reader-stage:has(> .folio-turn-sheet)
+  ~ .epub-folio-desk-overlay[data-spread='true']
+  .folio-page-light {
+  --fold: linear-gradient(transparent, transparent);
 }
 .folio-bookbinding,
 .folio-page-light,
@@ -591,7 +605,7 @@
   }
 }
 
-/* ── Top-Desk Unobtrusive Lighting Bar (NEVER overlaps the book cover!) ─── */
+/* ── Top-Desk Compact Grouped Control Capsule & Popovers ─────────────────── */
 .folio-desk-dimmer {
   position: absolute;
   inset: 0 0 36px;
@@ -599,97 +613,377 @@
   pointer-events: none;
   z-index: 4;
 }
-.folio-brightness {
-  display: inline-flex;
-  align-items: center;
-  padding-inline: 5px;
-  gap: 4px;
-}
-.epub-reader .folio-brightness input[type='range'] {
-  width: clamp(40px, 6cqw, 72px);
-  height: 18px;
-  margin: 0;
-  padding: 0;
-  border: none;
-  background: none;
-  cursor: pointer;
-  accent-color: #c38e4a;
-}
+
 .epub-folio-desk-pill {
+  --fp-bg: rgba(24, 19, 15, 0.64);
+  --fp-pop-bg: rgba(26, 21, 17, 0.94);
+  --fp-border: rgba(245, 224, 188, 0.14);
+  --fp-border-strong: rgba(245, 224, 188, 0.28);
+  --fp-ink: rgba(246, 238, 226, 0.92);
+  --fp-muted: rgba(219, 203, 180, 0.68);
+  --fp-hover: rgba(255, 241, 218, 0.1);
+  --fp-active-bg: rgba(214, 161, 88, 0.22);
+  --fp-active-border: rgba(214, 161, 88, 0.56);
+  --fp-accent: #d4a056;
+  --fp-track: rgba(255, 242, 220, 0.16);
+
   position: absolute;
   top: 6px;
-  right: 12px;
-  max-width: calc(100% - 24px);
-  overflow-x: auto;
-  white-space: nowrap;
-  z-index: 6;
+  right: 14px;
+  z-index: 10;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px 5px;
+  gap: 1px;
+  height: 26px;
+  padding: 2px 3px;
   border-radius: 7px;
-  background: rgba(24, 20, 16, 0.56);
-  border: 1px solid rgba(255, 246, 232, 0.14);
-  color: rgba(248, 242, 232, 0.88);
+  background: var(--fp-bg);
+  border: 1px solid var(--fp-border);
+  color: var(--fp-ink);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 2px 10px rgba(10, 6, 3, 0.28);
+  opacity: 0.84;
+  transition:
+    opacity 150ms ease,
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.epub-folio-desk-pill:hover,
+.epub-folio-desk-pill.has-open-menu {
+  opacity: 1;
+  border-color: var(--fp-border-strong);
 }
 
 .epub-reader-main.is-folio-desk[data-folio-lighting='daylight']
   .epub-folio-desk-pill {
-  background: rgba(252, 252, 250, 0.84);
-  border-color: rgba(28, 34, 42, 0.14);
-  color: #262b33;
+  --fp-bg: rgba(251, 248, 241, 0.82);
+  --fp-pop-bg: rgba(253, 250, 244, 0.96);
+  --fp-border: rgba(66, 48, 28, 0.14);
+  --fp-border-strong: rgba(66, 48, 28, 0.28);
+  --fp-ink: #322417;
+  --fp-muted: #76604a;
+  --fp-hover: rgba(66, 48, 28, 0.08);
+  --fp-active-bg: rgba(168, 114, 48, 0.15);
+  --fp-active-border: rgba(168, 114, 48, 0.48);
+  --fp-accent: #a66e2c;
+  --fp-track: rgba(66, 48, 28, 0.16);
+  box-shadow: 0 2px 10px rgba(48, 32, 14, 0.12);
 }
 
 .epub-folio-desk-pill-sep {
   width: 1px;
   height: 11px;
-  margin: 0 3px;
-  background: rgba(255, 246, 232, 0.18);
+  margin: 0 2px;
+  background: var(--fp-border);
 }
 
-.epub-reader-main.is-folio-desk[data-folio-lighting='daylight']
-  .epub-folio-desk-pill-sep {
-  background: rgba(28, 34, 42, 0.14);
-}
-
-.epub-folio-desk-pill button {
+.epub-folio-desk-pill .folio-pill-trigger {
   appearance: none;
-  border: none;
+  border: 0;
   background: transparent;
   color: inherit;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  height: 22px;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
   font-size: 11px;
   font-weight: 500;
-  padding: 2.5px 7px;
-  border-radius: 5px;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
-  line-height: 1.2;
-  transition: background 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
-.epub-folio-desk-pill button:hover {
-  background: rgba(255, 255, 255, 0.12);
+.epub-folio-desk-pill .folio-pill-trigger:hover {
+  background: var(--fp-hover);
 }
 
-.epub-reader-main.is-folio-desk[data-folio-lighting='daylight']
-  .epub-folio-desk-pill
-  button:hover {
-  background: rgba(24, 30, 38, 0.08);
+.epub-folio-desk-pill .folio-pill-trigger.is-open {
+  background: var(--fp-active-bg);
+  color: var(--fp-ink);
 }
 
-.epub-folio-desk-pill button.is-active {
-  background: rgba(255, 238, 208, 0.24);
-  color: #fff9ee;
+.epub-folio-desk-pill .folio-pill-trigger.is-muted {
+  color: var(--fp-muted);
 }
 
-.epub-reader-main.is-folio-desk[data-folio-lighting='daylight']
-  .epub-folio-desk-pill
-  button.is-active {
-  background: rgba(24, 30, 38, 0.12);
-  color: #11151b;
+.folio-pill-meta {
+  font-style: normal;
+  font-size: 10px;
+  font-family: var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--fp-muted);
+}
+
+.folio-pill-caret {
+  font-style: normal;
+  font-size: 8.5px;
+  color: var(--fp-muted);
+  margin-left: -1px;
+}
+
+/* Grouped Dropdown Popover */
+.folio-desk-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  width: 236px;
+  padding: 10px;
+  border-radius: 9px;
+  border: 1px solid var(--fp-border-strong);
+  background: var(--fp-pop-bg);
+  color: var(--fp-ink);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 30px rgba(8, 5, 2, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  user-select: none;
+}
+
+.folio-desk-popover.is-compact {
+  width: 212px;
+}
+
+.folio-pop-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.folio-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--fp-muted);
+}
+
+.folio-pop-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.folio-pop-val {
+  font-style: normal;
+  font-size: 10.5px;
+  font-family: var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--fp-ink);
+}
+
+.folio-pop-reset {
+  appearance: none;
+  border: 0;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fp-accent);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.folio-pop-reset:hover {
+  background: var(--fp-hover);
+}
+
+.folio-pop-divider {
+  height: 1px;
+  background: var(--fp-border);
+}
+
+.folio-pop-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.folio-pop-card {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 7px 4px;
+  border-radius: 6px;
+  border: 1px solid var(--fp-border);
+  background: transparent;
+  color: var(--fp-ink);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.folio-pop-card:hover {
+  background: var(--fp-hover);
+}
+
+.folio-pop-card.is-active {
+  background: var(--fp-active-bg);
+  border-color: var(--fp-active-border);
+  font-weight: 600;
+}
+
+.folio-pop-card.is-paper strong {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.folio-pop-card.is-paper small {
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--fp-muted);
+  line-height: 1.1;
+}
+
+.folio-pop-swatch {
+  width: 18px;
+  height: 10px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.folio-pop-swatch.is-lamp {
+  background: linear-gradient(135deg, #e5b067, #7a4c28);
+}
+
+.folio-pop-swatch.is-daylight {
+  background: linear-gradient(135deg, #fbf4df, #cab89a);
+  border-color: rgba(66, 48, 28, 0.22);
+}
+
+.folio-pop-swatch.is-night {
+  background: linear-gradient(135deg, #4b3d4a, #14131c);
+}
+
+.folio-pop-seg-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.folio-pop-seg-2 button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--fp-border);
+  background: transparent;
+  color: var(--fp-ink);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.folio-pop-seg-2 button:hover {
+  background: var(--fp-hover);
+}
+
+.folio-pop-seg-2 button.is-active {
+  background: var(--fp-active-bg);
+  border-color: var(--fp-active-border);
+  font-weight: 600;
+}
+
+.folio-tone-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid var(--fp-border-strong);
+}
+
+.folio-tone-dot.is-light {
+  background: #efe2c8;
+}
+
+.folio-tone-dot.is-dark {
+  background: #231f1b;
+}
+
+/* Custom Slim Brass Range Slider inside Popovers */
+.epub-reader .folio-pop-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  margin: 4px 0 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fp-track);
+  cursor: pointer;
+  accent-color: var(--fp-accent);
+}
+
+.epub-reader .folio-pop-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--fp-accent);
+  border: 1.5px solid rgba(255, 249, 236, 0.85);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+
+/* Crisp Sound Toggle Switch */
+.folio-pop-switch {
+  appearance: none;
+  position: relative;
+  width: 30px;
+  height: 16px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--fp-border-strong);
+  background: var(--fp-track);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.folio-pop-switch.is-on {
+  background: var(--fp-accent);
+  border-color: var(--fp-accent);
+}
+
+.folio-pop-switch-thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fffaf0;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 140ms ease;
+}
+
+.folio-pop-switch.is-on .folio-pop-switch-thumb {
+  transform: translateX(14px);
 }
 
 /* The ruler can disappear without resizing the live document. */

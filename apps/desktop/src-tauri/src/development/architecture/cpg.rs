@@ -2152,7 +2152,7 @@ pub fn analyze_code_cpg(request: CpgAnalyzeRequest) -> CpgAnalyzeResponse {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn development_analyze_code_cpg(
     request: CpgAnalyzeRequest,
 ) -> Result<CpgAnalyzeResponse, String> {

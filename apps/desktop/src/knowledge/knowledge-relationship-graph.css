@@ -129,8 +129,7 @@
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: color-mix(in srgb, var(--panel) 88%, transparent);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
   color: var(--muted);
   font-size: 11.5px;
 }
@@ -187,8 +186,7 @@
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: color-mix(in srgb, var(--panel) 88%, transparent);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
   color: var(--muted);
   font-size: 13px;
   cursor: pointer;
@@ -221,8 +219,7 @@
   align-items: center;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: color-mix(in srgb, var(--panel) 88%, transparent);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
   overflow: hidden;
 }
 
@@ -260,8 +257,7 @@
   max-height: calc(100% - 96px);
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
-  backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--panel) 97%, transparent);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
   overflow: hidden;
 }
@@ -467,8 +463,7 @@
   flex-direction: column;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
-  backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--panel) 97%, transparent);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.18);
   overflow: hidden;
 }
@@ -523,8 +518,7 @@
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: color-mix(in srgb, var(--panel) 95%, transparent);
-  backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--panel) 98%, transparent);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
   pointer-events: none;
   overflow-wrap: anywhere;

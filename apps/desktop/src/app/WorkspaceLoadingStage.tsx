@@ -1,4 +1,5 @@
 import {
+  memo,
   Suspense,
   useEffect,
   useId,
@@ -236,7 +237,7 @@ export function WorkspaceLoadingStage({
  * bypassing React 19 Suspense RetryLane starvation while keeping an inner
  * Suspense safety boundary for nested lazy subviews.
  */
-export function WorkspaceModuleHost<P extends object>({
+function WorkspaceModuleHostInner<P extends object>({
   workspace,
   componentProps,
 }: {
@@ -338,6 +339,10 @@ export function WorkspaceModuleHost<P extends object>({
     </Suspense>
   );
 }
+
+export const WorkspaceModuleHost = memo(
+  WorkspaceModuleHostInner,
+) as typeof WorkspaceModuleHostInner;
 
 /**
  * Global 2px hairline progress bar mounted at the top edge of `.app-shell`.

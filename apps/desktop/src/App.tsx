@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  type CSSProperties,
+} from 'react';
 import {
   getCurrentWebviewWindow,
   WebviewWindow,
@@ -6,7 +13,6 @@ import {
 import 'katex/dist/katex.min.css';
 import './ebook/ebook-workspace.css';
 import './player/player-workspace.css';
-import './player/learning-path.css';
 
 import { readActiveWorkspace } from './app/app-storage';
 import {
@@ -44,15 +50,18 @@ import {
   MindmapWorkspaceSection,
 } from './mindmap/MindmapWorkspaceSection';
 import PetStageOverlay from './pet/PetStageOverlay';
-import YouTubePlayerDialog from './player/YouTubePlayerDialog';
 import { usePreferencesStore } from './stores/use-preferences-store';
 import InstallerComponentSetup from './system/InstallerComponentSetup';
 import { TerminalDockHost } from './system/TerminalDockHost';
-import {
-  CodeLogicDockPanel,
-  setLogicGraphSplitBottomPct,
-} from './terminal/logic-graph';
+import { setLogicGraphSplitBottomPct } from './terminal/logic-graph/application/logic-graph-bus';
 import { resolveThemeTokens } from './ui/theme-engine';
+
+const YouTubePlayerDialog = lazy(() => import('./player/YouTubePlayerDialog'));
+const CodeLogicDockPanel = lazy(() =>
+  import('./terminal/logic-graph/presentation/CodeLogicDockPanel').then(
+    (m) => ({ default: m.CodeLogicDockPanel }),
+  ),
+);
 
 export default function App({
   standaloneWorkspace = null,
@@ -307,10 +316,12 @@ function AppShell({
         <HtmlPreviewDrawer {...overlays.htmlPreview} />
 
         {overlays.youtubePreview && (
-          <YouTubePlayerDialog
-            selection={overlays.youtubePreview}
-            onClose={overlays.closeYouTubePreview}
-          />
+          <Suspense fallback={null}>
+            <YouTubePlayerDialog
+              selection={overlays.youtubePreview}
+              onClose={overlays.closeYouTubePreview}
+            />
+          </Suspense>
         )}
 
         <AiCreateMapDialog {...overlays.aiCreateMap} />
@@ -353,11 +364,13 @@ function AppShell({
                 }
               }}
             />
-            <CodeLogicDockPanel
-              theme={logicDock.theme}
-              hostSlot="app-secondary-bottom"
-              provider={logicDock.provider}
-            />
+            <Suspense fallback={null}>
+              <CodeLogicDockPanel
+                theme={logicDock.theme}
+                hostSlot="app-secondary-bottom"
+                provider={logicDock.provider}
+              />
+            </Suspense>
           </div>
         )}
 

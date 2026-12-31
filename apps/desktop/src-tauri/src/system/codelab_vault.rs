@@ -361,7 +361,7 @@ pub fn vault_status_in_dir(vault_dir: &Path) -> CodeLabVaultStatus {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn codelab_vault_load(app: AppHandle) -> Result<Option<CodeLabVaultSnapshot>, String> {
     let _guard = vault_lock()
         .lock()
@@ -370,7 +370,7 @@ pub fn codelab_vault_load(app: AppHandle) -> Result<Option<CodeLabVaultSnapshot>
     load_vault_from_dir(&vault_dir)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn codelab_vault_save(
     app: AppHandle,
     snapshot: CodeLabVaultSnapshot,
@@ -383,7 +383,7 @@ pub fn codelab_vault_save(
     save_vault_to_dir(&vault_dir, snapshot, allow_shrink.unwrap_or(false))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn codelab_vault_status(app: AppHandle) -> Result<CodeLabVaultStatus, String> {
     let _guard = vault_lock()
         .lock()

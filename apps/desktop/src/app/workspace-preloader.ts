@@ -6,6 +6,8 @@ export type WorkspaceChunkId =
   | 'reader'
   | 'epub'
   | 'pdf'
+  | 'exams'
+  | 'knowledge'
   | 'player'
   | 'tasks'
   | 'literature'
@@ -53,6 +55,24 @@ export const WORKSPACE_LOADING_DESCRIPTORS: Record<
     icon: 'literature',
     skeleton: 'canvas',
     stages: ['载入 PDF 渲染内核', '建立页面纹理与大纲', '即将展开文档视图'],
+  },
+  exams: {
+    id: 'exams',
+    title: '试卷与复习',
+    icon: 'exams',
+    skeleton: 'split-ide',
+    stages: ['载入题库与复习调度器', '同步错题与遗忘曲线', '即将进入试卷中心'],
+  },
+  knowledge: {
+    id: 'knowledge',
+    title: '知识库',
+    icon: 'knowledge',
+    skeleton: 'split-ide',
+    stages: [
+      '载入双链编辑器与目录树',
+      '建立笔记反向引用索引',
+      '即将进入知识库',
+    ],
   },
   literature: {
     id: 'literature',
@@ -313,6 +333,16 @@ const CHUNK_LOADERS: Record<
   pdf: createDirectLoader('pdf', () =>
     import('../literature/PaperPdfReader').then((m) => m.default),
   ),
+  exams: createDirectLoader(
+    'exams',
+    () => import('../exams/ExamCenterWorkspace').then((m) => m.default),
+    { memoize: true },
+  ),
+  knowledge: createDirectLoader(
+    'knowledge',
+    () => import('../knowledge/KnowledgeWorkspace').then((m) => m.default),
+    { memoize: true },
+  ),
   player: createDirectLoader('player', () =>
     import('../player/PlayerWorkspace').then((m) => m.default),
   ),
@@ -353,9 +383,15 @@ const CHUNK_LOADERS: Record<
       (m) => m.ProjectIdeWorkspace,
     ),
   ),
-  lab: createDirectLoader('lab', () =>
-    import('../terminal/FocusedWorkspaces').then((m) => m.LabWorkspace),
-  ),
+  lab: createDirectLoader('lab', async () => {
+    const [mod] = await Promise.all([
+      import('../terminal/FocusedWorkspaces'),
+      import('../terminal/codelab-storage-engine').then((s) =>
+        s.hydrateCodeLabStorage().catch(() => undefined),
+      ),
+    ]);
+    return mod.LabWorkspace;
+  }),
   agent: createDirectLoader('agent', () =>
     import('../terminal/FocusedWorkspaces').then((m) => m.AgentWorkspace),
   ),
@@ -382,6 +418,8 @@ export function mapActiveWorkspaceToChunkId(
 ): WorkspaceChunkId | null {
   switch (workspace) {
     case 'reader':
+    case 'exams':
+    case 'knowledge':
     case 'player':
     case 'tasks':
     case 'literature':
@@ -491,10 +529,12 @@ export function preloadWorkspaceImmediately(workspace: ActiveWorkspace): void {
 }
 
 const IDLE_WARMUP_ORDER: readonly WorkspaceChunkId[] = [
+  'knowledge',
   'reader',
   'feed',
   'literature',
   'tasks',
+  'exams',
   'whiteboard',
   'player',
 ];

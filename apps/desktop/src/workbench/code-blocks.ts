@@ -11,10 +11,7 @@ import {
   type MathVisualizationRangeControl,
   type MathVisualizationWorkerResponse,
 } from './math-visualization';
-import {
-  renderMathSurface3d,
-  type MathSurface3dController,
-} from './math-surface-3d';
+import type { MathSurface3dController } from './math-surface-3d';
 import type { Theme } from '../app/app-storage';
 import { readLiveCssVar } from '../ui/theme-engine';
 import { parseSafeSvgElement, preparePastedSvg } from '../app/svg-sanitize';
@@ -907,6 +904,13 @@ async function renderMathVisualization(
       if (spec.kind === 'surface-3d') {
         if (!result.surface) throw new Error('三维曲面计算没有返回网格数据。');
         if (!surfaceRenderer) {
+          const { renderMathSurface3d } = await import('./math-surface-3d');
+          if (
+            signal.aborted ||
+            revision !== renderRevision ||
+            !output.isConnected
+          )
+            return;
           surfaceRenderer = renderMathSurface3d(
             output,
             theme,

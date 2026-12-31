@@ -950,8 +950,7 @@ button.wb-file-disclosure:hover,
   scrollbar-width: none;
   border: 1px solid color-mix(in srgb, var(--wb-border-strong) 72%, transparent);
   border-radius: 7px;
-  background: color-mix(in srgb, var(--wb-surface) 92%, transparent);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--wb-surface) 97%, transparent);
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
   color: var(--wb-text);
   font-size: 11.5px;
@@ -3047,8 +3046,7 @@ button.wb-file-disclosure:hover,
   scrollbar-width: none;
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--wb-border-strong) 80%, transparent);
-  background: color-mix(in srgb, var(--wb-surface) 94%, transparent);
-  backdrop-filter: blur(12px) saturate(1.1);
+  background: color-mix(in srgb, var(--wb-surface) 98%, transparent);
   box-shadow:
     0 1px 2px rgba(15, 23, 42, 0.05),
     0 8px 22px -6px rgba(15, 23, 42, 0.13),
@@ -3874,8 +3872,7 @@ button.wb-file-disclosure:hover,
   padding: 4px 6px;
   border-radius: 8px;
   border: 1px solid var(--wb-border-strong);
-  background: color-mix(in srgb, var(--wb-surface) 96%, transparent);
-  backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--wb-surface) 98%, transparent);
   box-shadow: 0 6px 18px color-mix(in srgb, var(--wb-text) 16%, transparent);
   white-space: nowrap;
   cursor: default;

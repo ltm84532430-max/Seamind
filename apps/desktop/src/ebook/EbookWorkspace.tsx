@@ -40,6 +40,7 @@ import {
   saveEpubBookMetadata,
   saveEpubReadingPlan,
 } from './ebook-storage';
+import { subscribeEpubCoverHydration } from './epub-cover-store';
 import type { EpubBookMetadata, EpubReadingPlan } from './ebook-storage';
 import { formatReadingDurationCompact } from './ebook-reading-analytics';
 import {
@@ -222,9 +223,11 @@ export default function EbookWorkspace({
     };
     window.addEventListener(EBOOK_READING_ACTIVITY_EVENT, syncActivity);
     window.addEventListener('storage', onStorage);
+    const unsubCovers = subscribeEpubCoverHydration(syncActivity);
     return () => {
       window.removeEventListener(EBOOK_READING_ACTIVITY_EVENT, syncActivity);
       window.removeEventListener('storage', onStorage);
+      unsubCovers();
     };
   }, []);
 

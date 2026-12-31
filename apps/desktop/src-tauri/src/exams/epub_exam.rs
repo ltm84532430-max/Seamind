@@ -384,7 +384,7 @@ pub async fn generate_epub_exam(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_epub_exam(app: AppHandle, exam: EpubExam) -> Result<(), String> {
     validate_exam(&exam)?;
     let _guard = store_lock()?;
@@ -396,7 +396,7 @@ pub fn save_epub_exam(app: AppHandle, exam: EpubExam) -> Result<(), String> {
     write_book_store(&app, &store)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_epub_exams(
     app: AppHandle,
     book_key: Option<String>,
@@ -419,7 +419,7 @@ pub fn list_epub_exams(
     Ok(summaries)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_epub_exam(
     app: AppHandle,
     book_key: String,
@@ -433,7 +433,7 @@ pub fn get_epub_exam(
         .ok_or_else(|| "找不到这份试卷。".to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_epub_exam_progress(
     app: AppHandle,
     book_key: String,
@@ -515,7 +515,7 @@ pub fn save_epub_exam_progress(
     Ok(saved)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restart_epub_exam(
     app: AppHandle,
     book_key: String,
@@ -549,7 +549,7 @@ pub fn restart_epub_exam(
     Ok(restarted)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_epub_exam(app: AppHandle, book_key: String, exam_id: String) -> Result<(), String> {
     let _guard = store_lock()?;
     let mut store = read_book_store(&app, &book_key)?;
