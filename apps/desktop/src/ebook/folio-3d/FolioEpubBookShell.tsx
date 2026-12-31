@@ -12,6 +12,7 @@ import {
 import { computeTurnCommitDecision } from './turn-gesture';
 import type { DeskPageTurns } from './desk-page-turn';
 import { papers, type DeskPaper } from './desk-motion';
+import { buildCurvedBookEdgePaths } from './desk-trim';
 import type { FolioLightingPreset } from './folio-page-shader';
 
 const SOUND_KEY = 'seamind:epub:folio-sound';
@@ -58,44 +59,7 @@ export interface FolioEpubBookShellProps {
   onToggleDarkPaper: () => void;
 }
 
-/**
- * Generates curved gull-wing SVG Bézier contour paths for the top or bottom edge
- * of an open hardcover book, dipping into the central spine V-notch and arching
- * gracefully over the inner third of each open page.
- */
-export function buildCurvedBookEdgePaths(
-  edge: 'top' | 'bottom',
-  fraction: number,
-): {
-  paperFillPath: string;
-  strataPaths: string[];
-  spineShadowPath: string;
-} {
-  const f = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0));
-  // Local 1000 x 32 edge, mirrored across the fold. More accumulated leaves
-  // lift that page towards the viewer and reveal a deeper fore-edge.
-  const top = edge === 'top';
-  const left = top ? 17 - 10 * f : 22 - 14 * f;
-  const right = top ? 7 + 10 * f : 8 + 14 * f;
-  const fold = top ? 27.5 : 5.5;
-  const profile = (depth: number) => {
-    const l = left + (29 - left) * depth;
-    const r = right + (29 - right) * depth;
-    const h = fold + (20 - fold) * depth;
-    const arch = top ? -6 : -4;
-    return `M 0 ${l} C 180 ${l - 1} 340 ${l + 4} 435 ${l + arch}
-      Q 486 ${l + arch - 2} 500 ${h}
-      Q 516 ${r + arch - 2} 565 ${r + arch}
-      C 670 ${r + 3} 840 ${r - 2} 1000 ${r}`;
-  };
-  const y = top ? 32 : 0;
-  const surface = profile(0);
-  return {
-    paperFillPath: `${surface} V ${y} H 0 Z`,
-    strataPaths: Array.from({ length: 9 }, (_, i) => profile((i + 1) / 10)),
-    spineShadowPath: surface,
-  };
-}
+export { buildCurvedBookEdgePaths };
 
 // Both the paper colour and incident light use the same continuous silhouette.
 // The central 936 units are reserved for the live, untransformed text.
@@ -196,7 +160,7 @@ function PageCorner({
     lastX: number;
     lastTime: number;
     speed: number;
-    live: boolean;
+    live?: boolean;
   } | null>(null);
   const dragged = useRef(false);
   const direction = next ? 1 : -1;
@@ -223,7 +187,6 @@ function PageCorner({
           lastX: e.clientX,
           lastTime: e.timeStamp,
           speed: 0,
-          live: false,
         };
       }}
       onPointerMove={(e) => {
@@ -242,7 +205,11 @@ function PageCorner({
           d.lastTime = e.timeStamp;
         }
         const distance = Math.max(0, direction * (d.x - e.clientX));
+        // Choose one renderer for the gesture. A page becoming available
+        // halfway through a drag should not make the paper jump.
         if (
+          d.live !== false &&
+          (d.live || distance / d.width > 0.003) &&
           turns.drag(
             next ? 'next' : 'prev',
             distance / d.width,
@@ -254,6 +221,7 @@ function PageCorner({
           e.currentTarget.style.setProperty('--peel', '0');
           return;
         }
+        if (distance / d.width > 0.003) d.live = false;
         e.currentTarget.style.setProperty(
           '--peel',
           String(Math.min(4, 0.7 + distance / 64)),
@@ -755,6 +723,7 @@ export const FolioEpubBookShell = memo(function FolioEpubBookShell({
       <div
         className="epub-folio-desk-overlay"
         data-spread={isSpread}
+        data-fraction={fraction}
         data-dark-paper={darkPaper}
         style={bindingStyle}
       >

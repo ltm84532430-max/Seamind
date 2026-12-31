@@ -25,8 +25,429 @@ export interface BookclothPalette {
 export type BookBindingVariant =
   'classic-ribbed' | 'cartouche' | 'editorial-split' | 'minimal-buckram';
 
-export type BookshelfCabinetMaterial = 'walnut' | 'oak' | 'obsidian';
+export type BookshelfCabinetMaterial =
+  'walnut' | 'oak' | 'bauhaus' | 'midnight';
 export type BookshelfDisplayMode = 'showcase' | 'compact';
+export type BookshelfSpotlightFilter =
+  'all' | 'reading' | 'annotated' | 'exams' | 'completed';
+
+export interface BookshelfSignalLike {
+  key: string;
+  progressPercent: number;
+  pageNumber?: number;
+  updatedAt: number;
+  lastReadAt?: number;
+  hasCover?: boolean;
+  annotationCount?: number;
+  hasNote?: boolean;
+  examCount?: number;
+  dueExamCount?: number;
+}
+
+export type ShowcaseCuratorRole =
+  'reading' | 'annotated' | 'due-exam' | 'completed' | 'featured';
+
+export interface CuratedShowcaseEntry<T extends BookshelfSignalLike> {
+  item: T;
+  role: ShowcaseCuratorRole;
+}
+
+export type TierShowcaseSlipVariant = 'side' | 'foot';
+
+export interface CuratedTierShelfLayout<T extends BookshelfSignalLike> {
+  standing: T[];
+  stacked: T[];
+  showcases: CuratedShowcaseEntry<T>[];
+  slipVariant: TierShowcaseSlipVariant;
+  showCatalogCard: boolean;
+}
+
+export function normalizeCabinetMaterial(
+  raw: string | null | undefined,
+): BookshelfCabinetMaterial {
+  if (raw === 'oak' || raw === 'bauhaus' || raw === 'midnight') return raw;
+  if (raw === 'obsidian') return 'midnight';
+  return 'walnut';
+}
+
+export function isBookActivelyReading(item: {
+  progressPercent: number;
+  pageNumber?: number;
+}): boolean {
+  return (
+    (item.progressPercent > 0 && item.progressPercent < 98) ||
+    (item.pageNumber ?? 0) > 1
+  );
+}
+
+export function isBookCompleted(item: { progressPercent: number }): boolean {
+  return item.progressPercent >= 98;
+}
+
+export function computeStickyTabCount(annotationCount = 0): number {
+  if (!Number.isFinite(annotationCount) || annotationCount <= 0) return 0;
+  if (annotationCount <= 2) return 1;
+  if (annotationCount <= 7) return 2;
+  return 3;
+}
+
+export function matchesShelfSpotlight(
+  item: BookshelfSignalLike,
+  filter: BookshelfSpotlightFilter,
+): boolean {
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'reading':
+      return isBookActivelyReading(item);
+    case 'annotated':
+      return (item.annotationCount ?? 0) > 0 || Boolean(item.hasNote);
+    case 'exams':
+      return (item.examCount ?? 0) > 0;
+    case 'completed':
+      return isBookCompleted(item);
+  }
+}
+
+export interface TierCatalogStats {
+  total: number;
+  readingCount: number;
+  completedCount: number;
+  totalAnnotations: number;
+  noteCount: number;
+  totalExams: number;
+  dueExams: number;
+  avgProgress: number;
+}
+
+export function computeTierCatalogStats(
+  items: readonly BookshelfSignalLike[],
+): TierCatalogStats {
+  let readingCount = 0;
+  let completedCount = 0;
+  let totalAnnotations = 0;
+  let noteCount = 0;
+  let totalExams = 0;
+  let dueExams = 0;
+  let progressSum = 0;
+
+  for (const item of items) {
+    if (isBookCompleted(item)) completedCount += 1;
+    else if (isBookActivelyReading(item)) readingCount += 1;
+    totalAnnotations += Math.max(0, item.annotationCount ?? 0);
+    if (item.hasNote) noteCount += 1;
+    totalExams += Math.max(0, item.examCount ?? 0);
+    dueExams += Math.max(0, item.dueExamCount ?? 0);
+    progressSum += Math.max(0, Math.min(100, item.progressPercent));
+  }
+
+  return {
+    total: items.length,
+    readingCount,
+    completedCount,
+    totalAnnotations,
+    noteCount,
+    totalExams,
+    dueExams,
+    avgProgress: items.length ? Math.round(progressSum / items.length) : 0,
+  };
+}
+
+/**
+ * Splits a shelf tier into upright standing spines, an optional scholarly horizontal
+ * book stack (2-3 completed or archival volumes resting flat beside the bookend),
+ * and an optional right-hand face-out showcase book.
+ */
+export function partitionTierShelfLayout<T extends BookshelfSignalLike>(
+  items: readonly T[],
+  displayMode: BookshelfDisplayMode,
+): {
+  standing: T[];
+  stacked: T[];
+  showcase: T | null;
+} {
+  if (displayMode === 'compact' || items.length < 2) {
+    return { standing: [...items], stacked: [], showcase: null };
+  }
+
+  const showcase = pickTierShowcaseItem(items);
+  const rest = showcase
+    ? items.filter((item) => item.key !== showcase.key)
+    : [...items];
+
+  const completedRest = rest.filter((item) => isBookCompleted(item));
+  const dormantRest = rest.filter(
+    (item) => !isBookCompleted(item) && !isBookActivelyReading(item),
+  );
+
+  let stackDesired = 0;
+  if (rest.length >= 8) {
+    stackDesired = 3;
+  } else if (rest.length >= 5) {
+    stackDesired = 2;
+  } else if (rest.length >= 3 && completedRest.length >= 2) {
+    stackDesired = 2;
+  }
+
+  if (stackDesired === 0) {
+    return { standing: rest, stacked: [], showcase };
+  }
+
+  const stackCandidates: T[] = [];
+  const pickedKeys = new Set<string>();
+  const tryPush = (candidate: T) => {
+    if (stackCandidates.length >= stackDesired) return;
+    if (pickedKeys.has(candidate.key)) return;
+    // Always preserve at least 1 upright standing book (3+ on larger shelves)
+    const minStanding = rest.length >= 5 ? 3 : 1;
+    if (rest.length - (stackCandidates.length + 1) < minStanding) return;
+    pickedKeys.add(candidate.key);
+    stackCandidates.push(candidate);
+  };
+
+  for (const item of completedRest) tryPush(item);
+  for (const item of dormantRest) tryPush(item);
+
+  // Need at least 2 volumes to form an authentic horizontal book stack
+  if (stackCandidates.length < 2) {
+    return { standing: rest, stacked: [], showcase };
+  }
+
+  const standing = rest.filter((item) => !pickedKeys.has(item.key));
+  return { standing, stacked: stackCandidates, showcase };
+}
+
+function getEffectiveRecency(item: BookshelfSignalLike): number {
+  return Math.max(item.lastReadAt ?? 0, item.updatedAt ?? 0);
+}
+
+function resolveShowcaseRole(
+  item: BookshelfSignalLike,
+  preferred?: ShowcaseCuratorRole,
+): ShowcaseCuratorRole {
+  if (preferred === 'reading' && isBookActivelyReading(item)) {
+    return 'reading';
+  }
+  if ((item.dueExamCount ?? 0) > 0) {
+    return 'due-exam';
+  }
+  if (
+    preferred === 'annotated' &&
+    ((item.annotationCount ?? 0) > 0 || Boolean(item.hasNote))
+  ) {
+    return 'annotated';
+  }
+  if (preferred === 'completed' && isBookCompleted(item)) {
+    return 'completed';
+  }
+  if (isBookActivelyReading(item)) return 'reading';
+  if ((item.annotationCount ?? 0) > 0 || Boolean(item.hasNote)) {
+    return 'annotated';
+  }
+  if (isBookCompleted(item)) return 'completed';
+  return 'featured';
+}
+
+/**
+ * Curates a Tsutaya-style bookstore shelf tier: balances upright cloth spines,
+ * optional horizontal archival stack, catalog card, and 1-3 face-out showcase covers
+ * with real reading slips calibrated to the live bay width so sparse shelves feel
+ * intentional and dense shelves never overcrowd.
+ */
+export function curateTierShelfLayout<T extends BookshelfSignalLike>(
+  items: readonly T[],
+  displayMode: BookshelfDisplayMode,
+  options?: { bayWidthPx?: number },
+): CuratedTierShelfLayout<T> {
+  if (displayMode === 'compact' || items.length === 0) {
+    return {
+      standing: [...items],
+      stacked: [],
+      showcases: [],
+      slipVariant: 'foot',
+      showCatalogCard: false,
+    };
+  }
+
+  const bayWidth = Math.max(520, options?.bayWidthPx ?? 1280);
+  const AVG_SPINE_PX = 45;
+  const BOOKEND_PX = 28;
+  const STACK_PX = 172;
+  const CATALOG_PX = 160;
+  const SLIP_SIDE_UNIT_PX = 240;
+  const SLIP_FOOT_UNIT_PX = 152;
+  const FLOOR_GAP_PX = 30;
+
+  const maxSlotsByWidth = bayWidth >= 1120 ? 3 : bayWidth >= 760 ? 2 : 1;
+
+  let desiredShowcases = 1;
+  if (items.length === 1) {
+    desiredShowcases = 1;
+  } else if (items.length === 2) {
+    desiredShowcases = bayWidth >= 920 ? 2 : 1;
+  } else if (items.length <= 4) {
+    desiredShowcases = Math.min(2, maxSlotsByWidth);
+  } else {
+    desiredShowcases = 1;
+    for (let k = maxSlotsByWidth; k >= 1; k -= 1) {
+      const rem = items.length - k;
+      if (rem < 2) continue;
+      const needed =
+        rem * AVG_SPINE_PX + BOOKEND_PX + FLOOR_GAP_PX + k * SLIP_SIDE_UNIT_PX;
+      if (needed <= bayWidth + 40) {
+        desiredShowcases = k;
+        break;
+      }
+      const neededCompact =
+        rem * AVG_SPINE_PX + BOOKEND_PX + FLOOR_GAP_PX + k * SLIP_FOOT_UNIT_PX;
+      if (k <= 2 && neededCompact <= bayWidth + 20) {
+        desiredShowcases = k;
+        break;
+      }
+    }
+  }
+
+  const pickedKeys = new Set<string>();
+  const showcases: CuratedShowcaseEntry<T>[] = [];
+  const takeCandidate = (
+    pool: readonly T[],
+    scoreFn: (item: T) => number,
+    preferredRole?: ShowcaseCuratorRole,
+  ) => {
+    let best: T | null = null;
+    let bestScore = -Infinity;
+    for (const item of pool) {
+      if (pickedKeys.has(item.key)) continue;
+      const score = scoreFn(item);
+      if (score > bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+    if (!best) return;
+    pickedKeys.add(best.key);
+    showcases.push({
+      item: best,
+      role: resolveShowcaseRole(best, preferredRole),
+    });
+  };
+
+  // Slot 1: primary active reading book (most recently read), else cover-rich recent book
+  takeCandidate(
+    items,
+    (item) => {
+      const activeBonus = isBookActivelyReading(item) ? 1e15 : 0;
+      const coverBonus = item.hasCover ? 1e13 : 0;
+      return activeBonus + coverBonus + getEffectiveRecency(item);
+    },
+    'reading',
+  );
+
+  // Slot 2: richest study-signal book (due exams / annotations / companion note), else next active/cover book
+  if (showcases.length < desiredShowcases) {
+    takeCandidate(
+      items,
+      (item) => {
+        const studyWeight =
+          (item.dueExamCount ?? 0) * 12 +
+          (item.annotationCount ?? 0) * 3 +
+          (item.hasNote ? 8 : 0) +
+          (item.examCount ?? 0) * 2;
+        const studyTier = studyWeight > 0 ? 1e15 + studyWeight * 1e11 : 0;
+        const activeTier = isBookActivelyReading(item) ? 5e14 : 0;
+        const coverBonus = item.hasCover ? 1e13 : 0;
+        return studyTier + activeTier + coverBonus + getEffectiveRecency(item);
+      },
+      'annotated',
+    );
+  }
+
+  // Slot 3: distinct curatorial pick (due exam, completed volume, or visual cover pick)
+  if (showcases.length < desiredShowcases) {
+    takeCandidate(
+      items,
+      (item) => {
+        const dueTier = (item.dueExamCount ?? 0) > 0 ? 2e15 : 0;
+        const doneTier = isBookCompleted(item) ? 1e15 : 0;
+        const coverTier = item.hasCover ? 6e14 : 0;
+        const progressTier =
+          Math.max(0, Math.min(100, item.progressPercent)) * 1e10;
+        return (
+          dueTier +
+          doneTier +
+          coverTier +
+          progressTier +
+          getEffectiveRecency(item)
+        );
+      },
+      'featured',
+    );
+  }
+
+  const rest = items.filter((item) => !pickedKeys.has(item.key));
+
+  // Decide side vs foot Reading Slip based on real horizontal budget
+  const baseStandingW =
+    rest.length > 0 ? rest.length * AVG_SPINE_PX + BOOKEND_PX : 0;
+  const sideGalleryW = showcases.length * SLIP_SIDE_UNIT_PX;
+  const slipVariant: TierShowcaseSlipVariant =
+    baseStandingW + FLOOR_GAP_PX + sideGalleryW <= bayWidth + 32
+      ? 'side'
+      : 'foot';
+  const galleryUnitW =
+    slipVariant === 'side' ? SLIP_SIDE_UNIT_PX : SLIP_FOOT_UNIT_PX;
+  const galleryW = showcases.length * galleryUnitW;
+
+  // Optional 2-book horizontal stack when shelf has completed/dormant surplus AND room to breathe
+  const stacked: T[] = [];
+  if (rest.length >= 5) {
+    const completedOrDormant = [
+      ...rest.filter((item) => isBookCompleted(item)),
+      ...rest.filter(
+        (item) => !isBookCompleted(item) && !isBookActivelyReading(item),
+      ),
+    ];
+    const standingAfterStackW =
+      (rest.length - 2) * AVG_SPINE_PX + BOOKEND_PX + STACK_PX;
+    if (
+      completedOrDormant.length >= 2 &&
+      standingAfterStackW + FLOOR_GAP_PX + galleryW <= bayWidth
+    ) {
+      stacked.push(completedOrDormant[0], completedOrDormant[1]);
+    }
+  }
+
+  const stackedKeys = new Set(stacked.map((item) => item.key));
+  const standing = rest.filter((item) => !stackedKeys.has(item.key));
+  const leftClusterW =
+    (standing.length > 0 ? standing.length * AVG_SPINE_PX + BOOKEND_PX : 0) +
+    (stacked.length > 0 ? STACK_PX : 0);
+  const showCatalogCard =
+    items.length >= 1 &&
+    leftClusterW + CATALOG_PX + FLOOR_GAP_PX + galleryW <= bayWidth + 24;
+
+  return {
+    standing,
+    stacked,
+    showcases,
+    slipVariant,
+    showCatalogCard,
+  };
+}
+
+export function formatReadingSlipSnippet(
+  raw: string | null | undefined,
+  maxChars = 34,
+): string {
+  const cleaned = (raw ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[「“"'`]+|[」”"'`]+$/g, '')
+    .trim();
+  if (!cleaned) return '';
+  if (cleaned.length <= maxChars) return cleaned;
+  return `${cleaned.slice(0, Math.max(8, maxChars - 1)).trimEnd()}…`;
+}
 
 export const LITERARY_CLOTH_PALETTES: readonly BookclothPalette[] = [
   {

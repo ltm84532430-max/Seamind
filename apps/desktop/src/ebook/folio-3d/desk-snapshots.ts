@@ -23,6 +23,7 @@ type Spread = {
 export type DeskPrint = {
   current: HTMLCanvasElement;
   target: HTMLCanvasElement;
+  origin: string;
   expected: string;
 };
 
@@ -79,10 +80,13 @@ function layout(view: HTMLElement, spread: boolean) {
     if (covered < size - 1.5) return;
     const key = [
       paper,
+      window.devicePixelRatio,
       box.width,
       box.height,
       size,
+      outer.width,
       outer.height,
+      box.top - outer.top,
       ...fragments.map((f) =>
         [id(f.doc), Math.round((f.x / size) * 2), f.width].join('/'),
       ),
@@ -169,9 +173,11 @@ function serializeChapter({ doc, overlayer }: Chapter) {
   return { content, marks };
 }
 
+type ChapterSource = ReturnType<typeof serializeChapter>;
+
 async function rasterize(
   spread: Spread,
-  sources: Map<Document, ReturnType<typeof serializeChapter>>,
+  sources: Map<Document, ChapterSource>,
 ) {
   const { width, height, inset, top, bodyHeight, paper, fragments } = spread;
   const scale = Math.min(
@@ -199,9 +205,12 @@ async function rasterize(
         <foreignObject width="${f.width}" height="${bodyHeight}">${source.content}</foreignObject>${source.marks}
       </svg></svg>`;
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-    await image.decode();
-    ctx.drawImage(image, 0, 0, width, height);
-    image.removeAttribute('src');
+    try {
+      await image.decode();
+      ctx.drawImage(image, 0, 0, width, height);
+    } finally {
+      image.removeAttribute('src');
+    }
   }
   // Reject tainted canvases before GPU upload.
   ctx.getImageData(0, 0, 1, 1);
@@ -209,8 +218,14 @@ async function rasterize(
 }
 
 export class DeskSnapshots {
-  private cache = new Map<string, HTMLCanvasElement>();
-  private observer = new MutationObserver(() => this.invalidate());
+  private cache = new Map<
+    string,
+    { canvas: HTMLCanvasElement; docs: Document[] }
+  >();
+  // Keep just the active chapter's markup. Moving one spread within the
+  // chapter should not clone the DOM or re-encode every illustration.
+  private chapter?: { doc: Document; source: ChapterSource };
+  private observers: MutationObserver[] = [];
   private sizeObserver = new ResizeObserver(() => this.invalidate());
   private timer = 0;
   private generation = 0;
@@ -218,16 +233,27 @@ export class DeskSnapshots {
   constructor(
     private view: HTMLElement,
     private spread: boolean,
-    private interrupt: () => void,
+    private interrupt: (invalidated?: Set<string>) => void,
   ) {
     this.sizeObserver.observe(view);
     view.addEventListener('relocate', this.refresh);
     this.refresh();
   }
-  private invalidate() {
-    this.cache.clear();
-    this.interrupt();
+  private invalidate(doc?: Document) {
+    if (!doc || this.chapter?.doc === doc) this.chapter = undefined;
+    const removed = new Set<string>();
+    for (const [key, entry] of this.cache) {
+      if (doc && !entry.docs.includes(doc)) continue;
+      this.cache.delete(key);
+      removed.add(key);
+    }
+    if (!doc || removed.size) this.interrupt(doc ? removed : undefined);
     this.refresh();
+  }
+  private unwatch() {
+    for (const observer of this.observers) observer.disconnect();
+    this.observers.length = 0;
+    this.listeners.abort();
   }
   private refresh = () => {
     const generation = ++this.generation;
@@ -240,10 +266,13 @@ export class DeskSnapshots {
   };
   private async prepare(generation: number) {
     const info = layout(this.view, this.spread);
-    this.observer.disconnect();
-    this.listeners.abort();
+    this.unwatch();
     this.listeners = new AbortController();
-    if (!info) return;
+    if (!info) {
+      this.chapter = undefined;
+      this.cache.clear();
+      return;
+    }
     const { signal } = this.listeners;
     for (const { doc, overlayer } of info.frames) {
       const observe = {
@@ -252,13 +281,16 @@ export class DeskSnapshots {
         characterData: true,
         subtree: true,
       };
-      this.observer.observe(doc.documentElement, observe);
-      if (overlayer?.element) this.observer.observe(overlayer.element, observe);
-      doc.addEventListener('load', () => this.invalidate(), {
+      const invalidate = () => this.invalidate(doc);
+      const observer = new MutationObserver(invalidate);
+      this.observers.push(observer);
+      observer.observe(doc.documentElement, observe);
+      if (overlayer?.element) observer.observe(overlayer.element, observe);
+      doc.addEventListener('load', invalidate, {
         capture: true,
         signal,
       });
-      doc.fonts.addEventListener('loadingdone', () => this.invalidate(), {
+      doc.fonts.addEventListener('loadingdone', invalidate, {
         signal,
       });
     }
@@ -266,14 +298,25 @@ export class DeskSnapshots {
     for (const key of this.cache.keys()) {
       if (!pages.some((page) => page?.key === key)) this.cache.delete(key);
     }
-    if (!pages[0]) return;
-    const sources = new Map<Document, ReturnType<typeof serializeChapter>>();
+    const activeDoc = pages[0]?.fragments[0].doc;
+    const sources = new Map<Document, ChapterSource>();
+    if (this.chapter && this.chapter.doc === activeDoc) {
+      sources.set(activeDoc, this.chapter.source);
+    } else this.chapter = undefined;
+    if (!activeDoc) return;
     for (const page of pages) {
       if (!page || this.cache.has(page.key)) continue;
       if (generation !== this.generation) return;
-      const canvas = await rasterize(page, sources);
+      // One broken image on the next spread must not disable backward curl.
+      const canvas = await rasterize(page, sources).catch(() => undefined);
       if (generation !== this.generation) return;
-      if (canvas) this.cache.set(page.key, canvas);
+      if (sources.has(activeDoc))
+        this.chapter = { doc: activeDoc, source: sources.get(activeDoc) };
+      if (canvas)
+        this.cache.set(page.key, {
+          canvas,
+          docs: page.fragments.map((f) => f.doc),
+        });
       else if (page === pages[0]) return;
     }
   }
@@ -281,18 +324,20 @@ export class DeskSnapshots {
     return layout(this.view, this.spread)?.page(0)?.key;
   }
   pair(dir: DeskDirection): DeskPrint | undefined {
+    if (this.cache.size < 2) return;
     const info = layout(this.view, this.spread);
     const from = info?.page(0),
       to = info?.page(dir === 'next' ? 1 : -1);
     if (!from || !to) return;
-    const current = this.cache.get(from.key),
-      target = this.cache.get(to.key);
-    if (current && target) return { current, target, expected: to.key };
+    const current = this.cache.get(from.key)?.canvas,
+      target = this.cache.get(to.key)?.canvas;
+    if (current && target)
+      return { current, target, origin: from.key, expected: to.key };
   }
   dispose() {
     ++this.generation;
-    this.listeners.abort();
-    this.observer.disconnect();
+    this.unwatch();
+    this.chapter = undefined;
     this.sizeObserver.disconnect();
     window.clearTimeout(this.timer);
     this.view.removeEventListener('relocate', this.refresh);

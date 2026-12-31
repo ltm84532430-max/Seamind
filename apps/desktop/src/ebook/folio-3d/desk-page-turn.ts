@@ -12,35 +12,67 @@ type PageView = HTMLElement & {
   startViewTransition?: (update: () => Promise<void>) => ViewTransition;
 };
 
+// Follow the 50% contour of the fold's radial gradient. The print covers
+// only the body of the book, so sample it in the full stage's coordinates.
+export function sweepClip(
+  sign: number,
+  x: number,
+  angle: number,
+  width: number,
+  aspect: number,
+  inset: number,
+  body: number,
+) {
+  const edge = sign === 1 ? 0 : 100;
+  const tilt = Math.tan((angle * Math.PI) / 180) * aspect * 100;
+  const arc = Array.from({ length: 33 }, (_, i) => {
+    const y = i / 32;
+    const dy = inset + body * y - 0.5;
+    const bow = 50 * width * (Math.sqrt(Math.max(0, 1 - (dy / 0.8) ** 2)) - 1);
+    const u = 50 + sign * (x + bow - tilt * dy);
+    return `${u.toFixed(4)}% ${100 * y}%`;
+  });
+  return `polygon(${edge}% 0%, ${arc.join(', ')}, ${edge}% 100%)`;
+}
+
 // Move the outgoing print and the crease on the same animation clock. The
 // binding stays still, and the underlying iframe remains the real reader.
 function sweep(view: PageView, dir: DeskDirection, withPrint: boolean) {
   const stage = view.parentElement;
-  if (!stage?.animate || !stage.clientWidth || !view.clientHeight) return;
+  if (
+    !stage?.animate ||
+    !stage.clientWidth ||
+    !stage.clientHeight ||
+    !view.clientHeight
+  )
+    return;
   const sign = dir === 'next' ? 1 : -1;
-  const aspect = view.clientHeight / stage.clientWidth;
   const timing = {
     duration: withPrint ? 370 : 260,
     easing: 'cubic-bezier(.28,.09,.24,1)',
   };
   const poses = [
-    { x: 50, angle: 0, width: 0.3, opacity: 0 },
+    { x: 54, angle: 0, width: 0.3, opacity: 0 },
     { x: 35, angle: 5, width: 0.85, opacity: 0.95 },
     { x: 0, angle: 2, width: 1, opacity: 1 },
     { x: -35, angle: -2, width: 0.65, opacity: 0.86 },
-    { x: -50, angle: 0, width: 0.22, opacity: 0 },
+    { x: -52, angle: 0, width: 0.22, opacity: 0 },
   ];
   if (withPrint) {
+    const outer = stage.getBoundingClientRect();
+    const inner = view.getBoundingClientRect();
     view.animate(
-      poses.map(({ x, angle }) => {
-        const tilt = Math.tan((angle * Math.PI) / 180) * aspect * 50;
-        const top = 50 + sign * (x + tilt);
-        const bottom = 50 + sign * (x - tilt);
-        const edge = sign === 1 ? 0 : 100;
-        return {
-          clipPath: `polygon(${edge}% 0, ${top}% 0, ${bottom}% 100%, ${edge}% 100%)`,
-        };
-      }),
+      poses.map(({ x, angle, width }) => ({
+        clipPath: sweepClip(
+          sign,
+          x,
+          angle,
+          width,
+          outer.height / outer.width,
+          (inner.top - outer.top) / outer.height,
+          inner.height / outer.height,
+        ),
+      })),
       {
         ...timing,
         pseudoElement: '::view-transition-old(root)',
@@ -68,6 +100,7 @@ type PendingTurn = {
 
 type Leaf = {
   dir: DeskDirection;
+  origin: string;
   expected: string;
   progress: number;
   grip: number;
@@ -110,9 +143,16 @@ export class DeskPageTurns {
         .then(({ DeskSheet }) => {
           if (version !== revision || !view.parentElement) return;
           this.sheet = new DeskSheet(view.parentElement);
-          this.snapshots = new DeskSnapshots(view, spread, () =>
-            this.cancelLeaf(),
-          );
+          this.snapshots = new DeskSnapshots(view, spread, (removed) => {
+            const leaf = this.leaf;
+            if (
+              leaf &&
+              (!removed ||
+                removed.has(leaf.origin) ||
+                removed.has(leaf.expected))
+            )
+              this.cancelLeaf();
+          });
         })
         .catch(() => {
           if (version === revision) clear();
@@ -133,6 +173,7 @@ export class DeskPageTurns {
       ++revision;
       reduced.removeEventListener('change', sync);
       view.removeEventListener('relocate', checkLocation);
+      this.reset();
       this.attached = undefined;
       clear();
     };
@@ -154,6 +195,7 @@ export class DeskPageTurns {
         return;
       this.leaf = {
         dir,
+        origin: print.origin,
         expected: print.expected,
         progress: 0,
         grip: 0.72,
@@ -172,6 +214,9 @@ export class DeskPageTurns {
   drag(dir: DeskDirection, distance: number, rise: number, speed: number) {
     if (this.pending || this.transition || this.shadow?.playState === 'running')
       return false;
+    // A new gesture can take over immediately after a release. Foliate has
+    // already settled on the real spread when its navigation lock clears.
+    if (this.leaf && !this.leaf.dragging) this.cancelLeaf();
     const leaf =
       this.leaf ?? (distance > 0.003 ? this.begin(dir, true) : undefined);
     if (!leaf?.dragging || leaf.dir !== dir) return false;

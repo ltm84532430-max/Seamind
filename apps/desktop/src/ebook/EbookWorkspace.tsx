@@ -34,12 +34,14 @@ import {
   deleteEpubReadingPlan,
   EBOOK_READING_ACTIVITY_EVENT,
   epubProgressKey,
+  loadEpubAnnotations,
   loadEpubBookMetadata,
   loadEpubReadingActivity,
   loadEpubReadingPlan,
   saveEpubBookMetadata,
   saveEpubReadingPlan,
 } from './ebook-storage';
+import { scheduleExamReview } from '../exams/review-schedule';
 import { subscribeEpubCoverHydration } from './epub-cover-store';
 import type { EpubBookMetadata, EpubReadingPlan } from './ebook-storage';
 import { formatReadingDurationCompact } from './ebook-reading-analytics';
@@ -562,43 +564,137 @@ export default function EbookWorkspace({
       : '';
   };
   const examCounts = new Map<string, number>();
+  const dueExamCounts = new Map<string, number>();
+  const examNow = Date.now();
   for (const exam of exams) {
     examCounts.set(exam.bookKey, (examCounts.get(exam.bookKey) ?? 0) + 1);
+    const urgency = scheduleExamReview(exam, examNow).urgency;
+    if (urgency === 'overdue' || urgency === 'today') {
+      dueExamCounts.set(
+        exam.bookKey,
+        (dueExamCounts.get(exam.bookKey) ?? 0) + 1,
+      );
+    }
   }
   const linkedExamCount = deleteTarget
     ? (examCounts.get(examKey(deleteTarget)) ?? 0)
     : 0;
 
+  const companionBookNoteTitles = useMemo(() => {
+    const matched = new Set<string>();
+    const docs = snapshot?.documents ?? [];
+    for (const doc of docs) {
+      const ref = doc.sourceRef as
+        | { bookKey?: string; relativePath?: string; title?: string }
+        | null
+        | undefined;
+      if (ref?.relativePath) matched.add(ref.relativePath.toLowerCase());
+      if (ref?.bookKey) matched.add(ref.bookKey.toLowerCase());
+      if (ref?.title) matched.add(ref.title.trim().toLowerCase());
+      const normTitle = doc.title.trim().toLowerCase();
+      if (normTitle) matched.add(normTitle);
+    }
+    return matched;
+  }, [snapshot?.documents]);
+
+  const hasBookCompanionNote = (
+    relativePath: string,
+    title: string,
+    progressKey?: string,
+  ): boolean => {
+    if (companionBookNoteTitles.has(relativePath.toLowerCase())) return true;
+    if (progressKey && companionBookNoteTitles.has(progressKey.toLowerCase()))
+      return true;
+    const normTitle = title.trim().toLowerCase();
+    if (!normTitle) return false;
+    if (companionBookNoteTitles.has(normTitle)) return true;
+    for (const docTitle of companionBookNoteTitles) {
+      if (
+        docTitle.length >= 4 &&
+        (docTitle.includes(normTitle) || normTitle.includes(docTitle))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const shelf3dTiers = useMemo<Bookshelf3DTier[]>(() => {
     if (shelfViewMode !== 'shelf3d') return [];
     const toEpubItem = (
       row: (typeof visibleBooks)[number],
-    ): Bookshelf3DItem => ({
-      kind: 'epub',
-      key: `epub:${row.book.relativePath}`,
-      title: row.metadata?.title?.trim() || row.book.title,
-      fileSize: row.book.fileSize,
-      updatedAt: row.book.updatedAt,
-      progressPercent: Math.round((row.metadata?.progress ?? 0) * 100),
-      coverDataUrl: row.metadata?.coverDataUrl ?? null,
-      category: row.manualCategory,
-      epub: row.book,
-      epubMeta: row.metadata,
-    });
+    ): Bookshelf3DItem => {
+      const pKey = epubProgressKey(row.book);
+      const eKey = examKey(row.book);
+      const displayTitle = row.metadata?.title?.trim() || row.book.title;
+      const annotations = loadEpubAnnotations(pKey);
+      const activity = loadEpubReadingActivity(pKey);
+      let totalSeconds = 0;
+      for (const sec of Object.values(activity?.dailySeconds ?? {})) {
+        totalSeconds += sec;
+      }
+      let latestExcerpt = '';
+      if (annotations.length > 0) {
+        let newest = annotations[0];
+        for (const ann of annotations) {
+          if (
+            (ann.updatedAt || ann.createdAt) >
+            (newest.updatedAt || newest.createdAt)
+          ) {
+            newest = ann;
+          }
+        }
+        latestExcerpt = newest.note?.trim() || newest.text?.trim() || '';
+      }
+      return {
+        kind: 'epub',
+        key: `epub:${row.book.relativePath}`,
+        title: displayTitle,
+        fileSize: row.book.fileSize,
+        updatedAt: row.book.updatedAt,
+        lastReadAt: row.metadata?.lastReadAt ?? 0,
+        hasCover: Boolean(row.metadata?.coverDataUrl),
+        progressPercent: Math.round((row.metadata?.progress ?? 0) * 100),
+        coverDataUrl: row.metadata?.coverDataUrl ?? null,
+        currentChapterLabel: row.metadata?.currentChapterLabel?.trim() || '',
+        latestExcerpt,
+        category: row.manualCategory,
+        annotationCount: annotations.length,
+        hasNote: hasBookCompanionNote(
+          row.book.relativePath,
+          displayTitle,
+          pKey,
+        ),
+        examCount: eKey ? (examCounts.get(eKey) ?? 0) : 0,
+        dueExamCount: eKey ? (dueExamCounts.get(eKey) ?? 0) : 0,
+        readingMinutes: Math.round(totalSeconds / 60),
+        epub: row.book,
+        epubMeta: row.metadata,
+      };
+    };
     const toPdfItem = (
       row: (typeof visiblePdfBooks)[number],
-    ): Bookshelf3DItem => ({
-      kind: 'pdf',
-      key: `pdf:${row.book.relativePath}`,
-      title: row.book.title,
-      fileSize: row.book.fileSize,
-      updatedAt: row.book.updatedAt,
-      progressPercent: 0,
-      pageNumber: row.progress?.pageNumber,
-      coverDataUrl: null,
-      category: row.manualCategory,
-      pdf: row.book,
-    });
+    ): Bookshelf3DItem => {
+      const eKey = examKey(row.book);
+      return {
+        kind: 'pdf',
+        key: `pdf:${row.book.relativePath}`,
+        title: row.book.title,
+        fileSize: row.book.fileSize,
+        updatedAt: row.book.updatedAt,
+        hasCover: true,
+        progressPercent: 0,
+        pageNumber: row.progress?.pageNumber,
+        coverDataUrl: null,
+        category: row.manualCategory,
+        annotationCount: 0,
+        hasNote: hasBookCompanionNote(row.book.relativePath, row.book.title),
+        examCount: eKey ? (examCounts.get(eKey) ?? 0) : 0,
+        dueExamCount: eKey ? (dueExamCounts.get(eKey) ?? 0) : 0,
+        readingMinutes: 0,
+        pdf: row.book,
+      };
+    };
 
     if (categoryFilter === 'all') {
       const tiers: Bookshelf3DTier[] = [];
@@ -621,6 +717,7 @@ export default function EbookWorkspace({
           tiers.push({
             id: `cat:${category}`,
             label: category,
+            categoryValue: category,
             items: tierItems,
           });
         }
@@ -633,6 +730,7 @@ export default function EbookWorkspace({
         tiers.push({
           id: 'tier:library',
           label: tiers.length ? '未分类藏书' : '我的书架',
+          categoryValue: '',
           items: ungroupedItems,
         });
       }
@@ -656,6 +754,9 @@ export default function EbookWorkspace({
     visiblePdfBooks,
     ungroupedBooks,
     ungroupedPdfBooks,
+    exams,
+    companionBookNoteTitles,
+    dashboardRevision,
   ]);
 
   const activeContext3dKey = bookContextMenu
@@ -1044,6 +1145,13 @@ export default function EbookWorkspace({
                   activeContextKey={activeContext3dKey}
                   onOpenItem={openShelf3dItem}
                   onContextMenuItem={openShelf3dContextMenu}
+                  onMoveItemCategory={(item, targetCategory) => {
+                    if (item.kind === 'epub' && item.epub) {
+                      persistBookCategory(item.epub, targetCategory);
+                    } else if (item.kind === 'pdf' && item.pdf) {
+                      persistPdfBookCategory(item.pdf, targetCategory);
+                    }
+                  }}
                   onImport={onImport}
                 />
               ) : (

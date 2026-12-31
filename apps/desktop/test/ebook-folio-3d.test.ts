@@ -3,11 +3,22 @@ import {
   buildClothPaletteFromRgb,
   computeBookPhysicalMetrics,
   computeSpineFontSizePx,
+  computeStickyTabCount,
+  computeTierCatalogStats,
+  curateTierShelfLayout,
   fallbackClothPalette,
+  formatReadingSlipSnippet,
   formatSpineDisplayTitle,
+  matchesShelfSpotlight,
+  normalizeCabinetMaterial,
+  partitionTierShelfLayout,
   pickTierShowcaseItem,
   selectBookBindingVariant,
 } from '../src/ebook/folio-3d/spine-palette';
+import {
+  computeShelfGlideAcousticParams,
+  normalizeShelfSoundPrefs,
+} from '../src/ebook/folio-3d/shelf-sound';
 import {
   computeBookDimensions,
   computePageArchHeight,
@@ -22,7 +33,8 @@ import {
 import { getFolioLightingConfig } from '../src/ebook/folio-3d/folio-page-shader';
 import { buildCurvedBookEdgePaths } from '../src/ebook/folio-3d/FolioEpubBookShell';
 import { getFolioDeskPaperOverride } from '../src/ebook/reader-state';
-import { DeskPageTurns } from '../src/ebook/folio-3d/desk-page-turn';
+import { DeskPageTurns, sweepClip } from '../src/ebook/folio-3d/desk-page-turn';
+import { sampleBookTrim } from '../src/ebook/folio-3d/desk-trim';
 import {
   papers,
   releasePose,
@@ -40,6 +52,55 @@ describe('EPUB desk paper motion', () => {
   const columns = 56,
     rows = 32;
   const sheet = new Float32Array(3 * (columns + 1) * (rows + 1));
+  it('bows the free edge even when the corner travels horizontally', () => {
+    for (const side of [1, -1]) {
+      const tip = (j: number) =>
+        side * sheet[(j * (columns + 1) + columns) * 3];
+      for (const grip of [0, 0.72, 1.55]) {
+        shapeLeaf(
+          sheet,
+          columns,
+          rows,
+          0.625,
+          side,
+          true,
+          0.5,
+          papers.book.bend,
+          grip,
+        );
+        expect(tip(rows / 2) - (tip(0) + tip(rows)) / 2).toBeGreaterThan(0.05);
+      }
+    }
+  });
+  it('samples the shared head and foot at the fold and both ends of the stack', () => {
+    for (const f of [0, 1]) {
+      const { head, foot } = sampleBookTrim(columns, f, true);
+      expect(head[0]).toBeCloseTo(0.983 + f * 0.01, 5);
+      expect(head[columns]).toBeCloseTo(0.9725, 5);
+      expect(head[2 * columns]).toBeCloseTo(0.993 - f * 0.01, 5);
+      expect(foot[0]).toBeCloseTo(0.01 + f * 0.014, 5);
+      expect(foot[columns]).toBeCloseTo(0.0265, 5);
+      expect(foot[2 * columns]).toBeCloseTo(0.024 - f * 0.014, 5);
+    }
+    const single = sampleBookTrim(columns, 0.5, false);
+    expect(single.head.every((v) => v === 1)).toBe(true);
+    expect(single.foot.every((v) => v === 0)).toBe(true);
+  });
+  it('mirrors the fallback print along a bowed crease and clears the page at both ends', () => {
+    const contour = (side: number, x: number, width: number) =>
+      sweepClip(side, x, 0, width, 0.625, 0.05, 0.9)
+        .split(', ')
+        .slice(1, -1)
+        .map(parseFloat);
+    const next = contour(1, 0, 1);
+    const prev = contour(-1, 0, 1);
+    expect(next[16]).toBe(50);
+    expect(next[0]).toBeLessThan(45);
+    expect(next[32]).toBeCloseTo(next[0]);
+    next.forEach((x, i) => expect(x + prev[i]).toBeCloseTo(100));
+    expect(Math.min(...contour(1, 54, 0.3))).toBeGreaterThan(100);
+    expect(Math.max(...contour(1, -52, 0.22))).toBeLessThan(0);
+  });
   it('keeps the binding fixed and the leading corner under the pointer in both directions', () => {
     for (const { bend } of Object.values(papers)) {
       for (const side of [1, -1]) {
@@ -536,5 +597,311 @@ describe('F3 EPUB photorealistic hardcover book shell & paper calibration', () =
     );
     expect(css).toContain('.folio-book3d-slot.is-parted-right');
     expect(tsx).toContain("sibling.classList.add('is-parted-right')");
+  });
+
+  it('supports Scheme B institutional features: 4 lighting themes, sticky tabs, horizontal stack partitioning, catalog telemetry, and spotlight filters', () => {
+    expect(normalizeCabinetMaterial('obsidian')).toBe('midnight');
+    expect(normalizeCabinetMaterial('bauhaus')).toBe('bauhaus');
+    expect(normalizeCabinetMaterial('midnight')).toBe('midnight');
+    expect(normalizeCabinetMaterial('unknown')).toBe('walnut');
+
+    expect(computeStickyTabCount(0)).toBe(0);
+    expect(computeStickyTabCount(2)).toBe(1);
+    expect(computeStickyTabCount(5)).toBe(2);
+    expect(computeStickyTabCount(12)).toBe(3);
+
+    const sampleBooks = [
+      {
+        key: 'b1',
+        progressPercent: 45,
+        updatedAt: 500,
+        annotationCount: 4,
+        hasNote: true,
+        examCount: 2,
+        dueExamCount: 1,
+      },
+      {
+        key: 'b2',
+        progressPercent: 100,
+        updatedAt: 400,
+        annotationCount: 1,
+        hasNote: true,
+        examCount: 1,
+        dueExamCount: 0,
+      },
+      {
+        key: 'b3',
+        progressPercent: 100,
+        updatedAt: 300,
+        annotationCount: 0,
+        hasNote: false,
+        examCount: 0,
+        dueExamCount: 0,
+      },
+      {
+        key: 'b4',
+        progressPercent: 18,
+        updatedAt: 200,
+        annotationCount: 0,
+        hasNote: false,
+        examCount: 0,
+        dueExamCount: 0,
+      },
+      {
+        key: 'b5',
+        progressPercent: 0,
+        updatedAt: 100,
+        annotationCount: 0,
+        hasNote: false,
+        examCount: 0,
+        dueExamCount: 0,
+      },
+      {
+        key: 'b6',
+        progressPercent: 0,
+        updatedAt: 90,
+        annotationCount: 0,
+        hasNote: false,
+        examCount: 0,
+        dueExamCount: 0,
+      },
+    ];
+
+    // Showcase mode picks active book b1 for easel, stacks completed b2 & b3 horizontally, keeps rest standing
+    const layout = partitionTierShelfLayout(sampleBooks, 'showcase');
+    expect(layout.showcase?.key).toBe('b1');
+    expect(layout.stacked.map((b) => b.key)).toEqual(['b2', 'b3']);
+    expect(layout.standing.map((b) => b.key)).toEqual(['b4', 'b5', 'b6']);
+
+    // Compact mode keeps every volume upright with zero stack/showcase
+    const compact = partitionTierShelfLayout(sampleBooks, 'compact');
+    expect(compact.showcase).toBeNull();
+    expect(compact.stacked).toHaveLength(0);
+    expect(compact.standing).toHaveLength(6);
+
+    // Real catalog stats
+    const stats = computeTierCatalogStats(sampleBooks);
+    expect(stats.total).toBe(6);
+    expect(stats.readingCount).toBe(2);
+    expect(stats.completedCount).toBe(2);
+    expect(stats.totalAnnotations).toBe(5);
+    expect(stats.noteCount).toBe(2);
+    expect(stats.totalExams).toBe(3);
+    expect(stats.dueExams).toBe(1);
+
+    // Spotlight filters
+    expect(matchesShelfSpotlight(sampleBooks[0], 'reading')).toBe(true);
+    expect(matchesShelfSpotlight(sampleBooks[0], 'annotated')).toBe(true);
+    expect(matchesShelfSpotlight(sampleBooks[0], 'exams')).toBe(true);
+    expect(matchesShelfSpotlight(sampleBooks[1], 'completed')).toBe(true);
+    expect(matchesShelfSpotlight(sampleBooks[4], 'reading')).toBe(false);
+  });
+
+  it('supports Scheme C Tsutaya multi-cover curation, adaptive reading slips, and architectural backplates', () => {
+    const sevenActiveBooks = [
+      {
+        key: 'py1',
+        progressPercent: 53,
+        updatedAt: 700,
+        lastReadAt: 900,
+        hasCover: true,
+        annotationCount: 18,
+        hasNote: true,
+        examCount: 2,
+        dueExamCount: 0,
+      },
+      {
+        key: 'rust',
+        progressPercent: 28,
+        updatedAt: 600,
+        lastReadAt: 800,
+        hasCover: true,
+        annotationCount: 26,
+        hasNote: false,
+        examCount: 3,
+        dueExamCount: 2,
+      },
+      {
+        key: 'cpp',
+        progressPercent: 12,
+        updatedAt: 500,
+        lastReadAt: 650,
+        hasCover: true,
+        annotationCount: 4,
+        hasNote: false,
+        examCount: 1,
+        dueExamCount: 0,
+      },
+      {
+        key: 'c',
+        progressPercent: 15,
+        updatedAt: 400,
+        lastReadAt: 600,
+        hasCover: true,
+        annotationCount: 8,
+        hasNote: false,
+        examCount: 1,
+        dueExamCount: 0,
+      },
+      {
+        key: 'algo',
+        progressPercent: 9,
+        updatedAt: 300,
+        lastReadAt: 500,
+        hasCover: true,
+        annotationCount: 0,
+        hasNote: false,
+        examCount: 0,
+        dueExamCount: 0,
+      },
+      {
+        key: 'lp',
+        progressPercent: 5,
+        updatedAt: 200,
+        lastReadAt: 400,
+        hasCover: true,
+        annotationCount: 0,
+        hasNote: false,
+        examCount: 0,
+        dueExamCount: 0,
+      },
+      {
+        key: 'pdf',
+        progressPercent: 0,
+        pageNumber: 12,
+        updatedAt: 100,
+        lastReadAt: 350,
+        hasCover: true,
+        annotationCount: 0,
+        hasNote: false,
+        examCount: 0,
+        dueExamCount: 0,
+      },
+    ];
+
+    // Wide widescreen shelf (1400px): curates 3 distinct face-out covers + 4 standing spines + side slips + catalog card
+    const wide = curateTierShelfLayout(sevenActiveBooks, 'showcase', {
+      bayWidthPx: 1400,
+    });
+    expect(wide.showcases).toHaveLength(3);
+    expect(new Set(wide.showcases.map((s) => s.item.key)).size).toBe(3);
+    expect(wide.showcases[0].item.key).toBe('py1');
+    expect(wide.showcases[0].role).toBe('reading');
+    expect(wide.showcases[1].item.key).toBe('rust');
+    expect(wide.showcases[1].role).toBe('due-exam');
+    expect(wide.standing).toHaveLength(4);
+    expect(wide.slipVariant).toBe('side');
+    expect(wide.showCatalogCard).toBe(true);
+
+    // Narrow viewport (700px): gracefully adapts down to 1 showcase without overcrowding
+    const narrow = curateTierShelfLayout(sevenActiveBooks, 'showcase', {
+      bayWidthPx: 700,
+    });
+    expect(narrow.showcases).toHaveLength(1);
+    expect(narrow.standing).toHaveLength(6);
+
+    // Two-book boutique tier on wide display: showcases both covers face-out
+    const pair = curateTierShelfLayout(
+      sevenActiveBooks.slice(0, 2),
+      'showcase',
+      {
+        bayWidthPx: 1280,
+      },
+    );
+    expect(pair.showcases).toHaveLength(2);
+    expect(pair.standing).toHaveLength(0);
+
+    // Dense 20-book shelf: drops to compact foot slips so standing spines stay clean
+    const denseItems = Array.from({ length: 20 }, (_, i) => ({
+      key: `book-${i}`,
+      progressPercent: i === 0 ? 40 : 0,
+      updatedAt: 1000 - i,
+      hasCover: true,
+    }));
+    const dense = curateTierShelfLayout(denseItems, 'showcase', {
+      bayWidthPx: 1120,
+    });
+    expect(dense.showcases.length).toBeGreaterThanOrEqual(1);
+    expect(dense.slipVariant).toBe('foot');
+
+    // Compact mode disables all face-out showcases
+    const compact = curateTierShelfLayout(sevenActiveBooks, 'compact', {
+      bayWidthPx: 1400,
+    });
+    expect(compact.showcases).toHaveLength(0);
+    expect(compact.standing).toHaveLength(7);
+
+    // Reading slip snippet formatting
+    expect(formatReadingSlipSnippet('  “13.2   创建第一个外星人”  ', 28)).toBe(
+      '13.2 创建第一个外星人',
+    );
+    expect(
+      formatReadingSlipSnippet(
+        '这是一个非常长的章节标题用来验证荐书卡摘要在超出长度限制时能否优雅截断',
+        16,
+      ).endsWith('…'),
+    ).toBe(true);
+  });
+
+  it('calibrates physical bookshelf glide foley by book thickness, sweep velocity, and cabinet material', () => {
+    expect(normalizeShelfSoundPrefs(null)).toEqual({
+      enabled: true,
+      volume: 0.62,
+    });
+    expect(normalizeShelfSoundPrefs({ enabled: false, volume: 1.8 })).toEqual({
+      enabled: false,
+      volume: 1,
+    });
+
+    const slimWalnut = computeShelfGlideAcousticParams({
+      thicknessPx: 30,
+      surface: 'standing',
+      material: 'walnut',
+      intervalMs: 420,
+      sequenceStep: 1,
+    });
+    const thickWalnut = computeShelfGlideAcousticParams({
+      thicknessPx: 54,
+      surface: 'standing',
+      material: 'walnut',
+      intervalMs: 420,
+      sequenceStep: 1,
+    });
+    expect(slimWalnut.pitchRate).toBeGreaterThan(thickWalnut.pitchRate);
+    expect(slimWalnut.bodyHz).toBeGreaterThan(thickWalnut.bodyHz);
+
+    const briskSweep = computeShelfGlideAcousticParams({
+      thicknessPx: 40,
+      surface: 'standing',
+      material: 'walnut',
+      intervalMs: 70,
+      sequenceStep: 2,
+    });
+    const slowPull = computeShelfGlideAcousticParams({
+      thicknessPx: 40,
+      surface: 'standing',
+      material: 'walnut',
+      intervalMs: 520,
+      sequenceStep: 2,
+    });
+    expect(briskSweep.velocity).toBeGreaterThan(slowPull.velocity);
+    expect(briskSweep.durationSec).toBeLessThan(slowPull.durationSec);
+    expect(briskSweep.frictionHz).toBeGreaterThan(slowPull.frictionHz);
+
+    const bauhausSteel = computeShelfGlideAcousticParams({
+      thicknessPx: 40,
+      surface: 'standing',
+      material: 'bauhaus',
+      intervalMs: 300,
+      sequenceStep: 1,
+    });
+    const midnightVelvet = computeShelfGlideAcousticParams({
+      thicknessPx: 40,
+      surface: 'standing',
+      material: 'midnight',
+      intervalMs: 300,
+      sequenceStep: 1,
+    });
+    expect(bauhausSteel.bodyHz).toBeGreaterThan(midnightVelvet.bodyHz);
   });
 });

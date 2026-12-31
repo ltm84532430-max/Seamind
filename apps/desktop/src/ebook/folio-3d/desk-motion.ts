@@ -27,8 +27,8 @@ export const papers = {
 export type DeskPaper = keyof typeof papers;
 export const unit = (n: number) => Math.max(0, Math.min(1, n));
 
-// Wrap a flat sheet around an oblique cylinder. Only the component normal
-// to the crease bends, preserving paper length even across a diagonal curl.
+// Bend each strip around its own crease. The held corner leads, the centre
+// bows and the free upper corner trails, including on a horizontal swipe.
 export function shapeLeaf(
   positions: Float32Array,
   columns: number,
@@ -42,33 +42,36 @@ export function shapeLeaf(
 ) {
   const p = unit(progress);
   const width = spread ? 1 : 2;
-  const angle = 0.28 * grip * (1 - p) ** 1.4;
-  const nx = Math.cos(angle),
-    ny = Math.sin(angle);
-  const travel = (2 * p) / nx;
-  // Limit the bend near the spine so it can never pull the binding loose.
-  const radius = Math.min(
-    (0.28 * Math.sin(Math.PI * p) ** 0.68) / curl,
-    Math.max(0, (2 * nx - travel) / Math.PI),
-  );
-  const arc = Math.PI * radius;
-  // Solve for the crease position from the held corner, not vice versa.
-  let tip = (travel + arc) / 2;
-  if (travel < arc) {
-    let lo = 0,
-      hi = arc;
-    for (let k = 0; k < 16; k++) {
-      const mid = (lo + hi) / 2;
-      if (mid - radius * Math.sin(mid / radius) < travel) lo = mid;
-      else hi = mid;
-    }
-    tip = (lo + hi) / 2;
-  }
-  const base = Math.max(0, nx - tip);
+  const pulse = 4 * p * (1 - p);
+  const tilt = Math.min(0.32 * grip, (0.65 * aspect) / width) * (1 - p) ** 1.4;
   let i = 0;
   for (let row = 0; row <= rows; row++) {
-    const y = aspect * (1 - (2 * row) / rows);
-    const start = base + (ny * (y + aspect)) / width;
+    const v = row / rows;
+    const y = aspect * (1 - 2 * v);
+    const phase = p - pulse * (1 - v) * (0.045 + grip * 0.06 + 0.15 * v);
+    const slope = tilt * (0.18 + 0.82 * v);
+    const nx = 1 / Math.sqrt(1 + slope * slope);
+    const ny = nx * slope;
+    const travel = (2 * phase) / nx;
+    // Limit the radius at the spine and solve the rolled arc from the
+    // corner displacement. A straight tail follows a full half-circle.
+    const radius = Math.min(
+      (0.28 * Math.sin(Math.PI * phase) ** 0.68) / curl,
+      Math.max(0, (2 * nx - travel) / Math.PI),
+    );
+    const arc = Math.PI * radius;
+    let tip = (travel + arc) / 2;
+    if (travel < arc) {
+      let lo = 0,
+        hi = arc;
+      for (let k = 0; k < 16; k++) {
+        const mid = (lo + hi) / 2;
+        if (mid - radius * Math.sin(mid / radius) < travel) lo = mid;
+        else hi = mid;
+      }
+      tip = (lo + hi) / 2;
+    }
+    const start = Math.max(0, nx - tip);
     for (let col = 0; col <= columns; col++) {
       const u = col / columns;
       const s = Math.max(0, u * nx - start);
