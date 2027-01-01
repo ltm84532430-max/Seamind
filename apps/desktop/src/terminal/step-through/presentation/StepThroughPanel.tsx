@@ -60,7 +60,15 @@ const StepTutorPanel = lazy(async () => ({
     .StepTutorPanel,
 }));
 
+export interface EditorReplay {
+  trace: StepThroughTrace;
+  index: number;
+  stdin: string;
+}
+
 export interface StepThroughPanelProps {
+  initialEditorReplay?: EditorReplay;
+  onEditorReplay?: (value: EditorReplay | undefined) => void;
   provider?: ProviderSettings;
   tutorOpen?: boolean;
   onTutorOpen?: (open: boolean) => void;
@@ -92,6 +100,8 @@ function isTraceableEditorLang(
 }
 
 export const StepThroughPanel = memo(function StepThroughPanel({
+  initialEditorReplay,
+  onEditorReplay,
   tabId,
   ownerPrefix,
   cells,
@@ -133,8 +143,10 @@ export const StepThroughPanel = memo(function StepThroughPanel({
     () =>
       getStepThroughExample('aliasing', editorLang ?? 'javascript')?.code ?? '',
   );
-  const [harness, setHarness] = useState<string>('');
-  const [stdinText, setStdinText] = useState<string>('');
+  const [harness, setHarness] = useState(
+    initialEditorReplay?.trace.harness ?? '',
+  );
+  const [stdinText, setStdinText] = useState(initialEditorReplay?.stdin ?? '');
   const [harnessOpen, setHarnessOpen] = useState(false);
   const [tutorMounted, setTutorMounted] = useState(tutorOpen);
   useEffect(() => {
@@ -144,8 +156,12 @@ export const StepThroughPanel = memo(function StepThroughPanel({
   const [focus, setFocus] = useState<TutorFocus | null>(null);
   const [pinned, setPinned] = useState(false);
   const [locateTarget, setLocateTarget] = useState<{ id: string } | null>(null);
-  const [tracedInput, setTracedInput] = useState('');
-  const [tracedSource, setTracedSource] = useState('');
+  const [tracedInput, setTracedInput] = useState(
+    initialEditorReplay?.stdin ?? '',
+  );
+  const [tracedSource, setTracedSource] = useState(
+    initialEditorReplay ? 'cell:' + activeEditorCell?.id : '',
+  );
   const runId = useRef(0);
   const [codeWidth, setCodeWidth] = useStoredWidth('codeWidth', 0);
   const [tutorWidth, setTutorWidth] = useStoredWidth('width', 380);
@@ -154,8 +170,10 @@ export const StepThroughPanel = memo(function StepThroughPanel({
   const [activeTab, setActiveTab] = useState<'memory' | 'call-tree'>('memory');
   const [memoryZoom, setMemoryZoom] = useState(1);
   const [callTreeZoom, setCallTreeZoom] = useState(1);
-  const [trace, setTrace] = useState<StepThroughTrace | null>(null);
-  const [stepIndex, setStepIndex] = useState(0);
+  const [trace, setTrace] = useState<StepThroughTrace | null>(
+    initialEditorReplay?.trace ?? null,
+  );
+  const [stepIndex, setStepIndex] = useState(initialEditorReplay?.index ?? 0);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
 
@@ -218,6 +236,25 @@ export const StepThroughPanel = memo(function StepThroughPanel({
       trace.source !== effectiveSource ||
       trace.harness !== harness.trim() ||
       trace.language !== language);
+
+  useEffect(() => {
+    onEditorReplay?.(
+      !running &&
+        !isStale &&
+        sourceIdentity !== 'scratch' &&
+        trace?.steps.length
+        ? { trace, index: stepIndex, stdin: tracedInput }
+        : undefined,
+    );
+  }, [
+    onEditorReplay,
+    trace,
+    stepIndex,
+    tracedInput,
+    isStale,
+    running,
+    sourceIdentity,
+  ]);
 
   const currentStep = trace?.steps[stepIndex];
   const prevStep = stepIndex > 0 ? trace?.steps[stepIndex - 1] : undefined;
@@ -363,7 +400,7 @@ export const StepThroughPanel = memo(function StepThroughPanel({
   );
 
   // Auto-run an initial trace on first mount for instant-local languages (JS / C / C++)
-  const didAutoRunRef = useRef(false);
+  const didAutoRunRef = useRef(Boolean(initialEditorReplay));
   useEffect(() => {
     if (didAutoRunRef.current) return;
     didAutoRunRef.current = true;

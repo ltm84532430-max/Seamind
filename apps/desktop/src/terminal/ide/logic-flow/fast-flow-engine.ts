@@ -2,12 +2,14 @@
 // built exclusively for the IDE Logic Flow panel (100% isolated from Jupyter/CodeLab).
 //
 // Features:
-// - Sub-2ms parsing for Python (indentation blocks) and brace languages (JS/TS/C/C++/Rust/Java/Go/R)
+// - Reuses the statement tree of the IDE overview.
 // - First-class compound containers for loops (`while`/`for`), functions (`def`/`fn`/`function`), and classes
 // - Semantic node shapes: capsule (start/output/return/exit), hexagon (decision `if`/`elif`),
 //   cylinder (data/IO/storage), card (assignment/call/statement)
 // - Deterministic top-down (`TB`, default) and left-right (`LR`) nested layout with zero ELK lag
 // - Crisp rounded-elbow orthogonal edge routing (`rx = 8`) with centered pill edge labels
+
+import { parseFlowStatements, type ParsedStmt } from './flow-statements';
 
 export type FlowNodeShape = 'capsule' | 'hexagon' | 'card' | 'cylinder';
 
@@ -97,467 +99,6 @@ export interface IdeFlowGraph {
   parseDurationMs: number;
 }
 
-// ── Internal Parsed Statement IR ────────────────────────────────────────────
-
-type ParsedStmt =
-  | {
-      type: 'simple';
-      kind: FlowNodeKind;
-      shape: FlowNodeShape;
-      label: string;
-      detail?: string;
-      startLine: number;
-      endLine: number;
-    }
-  | {
-      type: 'if';
-      cond: string;
-      startLine: number;
-      endLine: number;
-      thenBody: ParsedStmt[];
-      elseBody: ParsedStmt[];
-      elseStartLine?: number;
-    }
-  | {
-      type: 'loop';
-      header: string;
-      startLine: number;
-      endLine: number;
-      body: ParsedStmt[];
-    }
-  | {
-      type: 'func';
-      kind: 'function' | 'class';
-      title: string;
-      startLine: number;
-      endLine: number;
-      body: ParsedStmt[];
-    };
-
-function truncateLabel(text: string, max = 34): string {
-  const clean = text.replace(/\s+/g, ' ').trim();
-  if (clean.length <= max) return clean;
-  return `${clean.slice(0, max - 1)}…`;
-}
-
-function stripComment(line: string, isHashComment: boolean): string {
-  let inQ: string | null = null;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inQ) {
-      if (ch === '\\') {
-        i++;
-        continue;
-      }
-      if (ch === inQ) inQ = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      inQ = ch;
-      continue;
-    }
-    if (isHashComment && ch === '#') return line.slice(0, i);
-    if (!isHashComment && ch === '/' && line[i + 1] === '/') {
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
-
-const DATA_IO_RE =
-  /(?:\b(?:read_csv|read_excel|read_parquet|read_json|read_sql|to_csv|to_parquet|open|connect|cursor|fetch|SELECT|INSERT|UPDATE|DataFrame|load|save|torch\.load|pickle)\b|(?:^|[\s.(])(?:save|load|store|write|fetch|query|insert|update|persist)[A-Z_][A-Za-z0-9_]*\s*\()/i;
-const OUTPUT_RE =
-  /^(?:print|console\.(?:log|info|warn|error)|println!|print!|printf|std::cout|cout|cat|fmt\.Print|System\.out\.print)/;
-const IMPORT_RE =
-  /^(?:import\s|from\s+\S+\s+import\s|#include\b|using\s+namespace\b|use\s+[a-zA-Z_]|package\s|library\s*\(|require\s*\()/;
-
-function classifySimpleStatement(
-  text: string,
-  lineNo: number,
-): Extract<ParsedStmt, { type: 'simple' }> {
-  const clean = text.replace(/;+$/, '').trim();
-  if (/^(?:break|continue)\b/.test(clean)) {
-    return {
-      type: 'simple',
-      kind: 'jump',
-      shape: 'capsule',
-      label: truncateLabel(clean, 24),
-      startLine: lineNo,
-      endLine: lineNo,
-    };
-  }
-  if (/^return\b/.test(clean)) {
-    return {
-      type: 'simple',
-      kind: 'return',
-      shape: 'capsule',
-      label: truncateLabel(clean, 30),
-      startLine: lineNo,
-      endLine: lineNo,
-    };
-  }
-  if (OUTPUT_RE.test(clean)) {
-    return {
-      type: 'simple',
-      kind: 'output',
-      shape: 'capsule',
-      label: truncateLabel(clean, 32),
-      startLine: lineNo,
-      endLine: lineNo,
-    };
-  }
-  if (DATA_IO_RE.test(clean)) {
-    return {
-      type: 'simple',
-      kind: 'data',
-      shape: 'cylinder',
-      label: truncateLabel(clean, 30),
-      startLine: lineNo,
-      endLine: lineNo,
-    };
-  }
-  if (/(?:=|<-|\+=|-=|\*=|\/=)/.test(clean) && !/(?:==|!=|<=|>=)/.test(clean)) {
-    return {
-      type: 'simple',
-      kind: 'assign',
-      shape: 'card',
-      label: truncateLabel(clean, 32),
-      startLine: lineNo,
-      endLine: lineNo,
-    };
-  }
-  return {
-    type: 'simple',
-    kind: 'stmt',
-    shape: 'card',
-    label: truncateLabel(clean, 32),
-    startLine: lineNo,
-    endLine: lineNo,
-  };
-}
-
-// ── Python Indentation Parser ───────────────────────────────────────────────
-
-interface IndentLine {
-  indent: number;
-  text: string;
-  lineNo: number;
-}
-
-function parsePythonLines(source: string): ParsedStmt[] {
-  const raw = source.split(/\r?\n/);
-  const lines: IndentLine[] = [];
-  raw.forEach((r, idx) => {
-    const stripped = stripComment(r, true).replace(/\t/g, '    ');
-    const trimmed = stripped.trim();
-    if (!trimmed || trimmed.startsWith('@') || IMPORT_RE.test(trimmed)) return;
-    lines.push({
-      indent: stripped.length - stripped.trimStart().length,
-      text: trimmed,
-      lineNo: idx + 1,
-    });
-  });
-
-  const collectBlock = (
-    arr: IndentLine[],
-    startIdx: number,
-    parentIndent: number,
-  ): { block: IndentLine[]; nextIdx: number; endLine: number } => {
-    const block: IndentLine[] = [];
-    let j = startIdx;
-    let endLine = arr[startIdx - 1]?.lineNo ?? 1;
-    while (j < arr.length && arr[j].indent > parentIndent) {
-      block.push(arr[j]);
-      endLine = arr[j].lineNo;
-      j++;
-    }
-    return { block, nextIdx: j, endLine };
-  };
-
-  const parseSeq = (arr: IndentLine[]): ParsedStmt[] => {
-    const out: ParsedStmt[] = [];
-    let i = 0;
-    while (i < arr.length) {
-      const cur = arr[i];
-      if (cur.text === 'pass') {
-        i++;
-        continue;
-      }
-
-      // Function / Class definition
-      const defM = cur.text.match(/^(?:async\s+)?(def|class)\s+(.+):$/);
-      if (defM) {
-        const { block, nextIdx, endLine } = collectBlock(
-          arr,
-          i + 1,
-          cur.indent,
-        );
-        out.push({
-          type: 'func',
-          kind: defM[1] === 'class' ? 'class' : 'function',
-          title: truncateLabel(`${defM[1]} ${defM[2]}`, 36),
-          startLine: cur.lineNo,
-          endLine,
-          body: parseSeq(block),
-        });
-        i = nextIdx;
-        continue;
-      }
-
-      // Loop (`while` / `for`)
-      const loopM = cur.text.match(/^(while|for)\s+(.+):$/);
-      if (loopM) {
-        const { block, nextIdx, endLine } = collectBlock(
-          arr,
-          i + 1,
-          cur.indent,
-        );
-        out.push({
-          type: 'loop',
-          header: truncateLabel(`${loopM[1]} ${loopM[2]}`, 34),
-          startLine: cur.lineNo,
-          endLine,
-          body: parseSeq(block),
-        });
-        i = nextIdx;
-        continue;
-      }
-
-      // Conditional (`if` / `elif` / `else`)
-      const ifM = cur.text.match(/^if\s+(.+):$/);
-      if (ifM) {
-        const {
-          block: thenBlock,
-          nextIdx,
-          endLine: thenEnd,
-        } = collectBlock(arr, i + 1, cur.indent);
-        let j = nextIdx;
-        let fullEnd = thenEnd;
-        const elseBody: ParsedStmt[] = [];
-        let elseStartLine: number | undefined;
-
-        if (j < arr.length && arr[j].indent === cur.indent) {
-          const elifM = arr[j].text.match(/^elif\s+(.+):$/);
-          if (elifM) {
-            elseStartLine = arr[j].lineNo;
-            // Collect entire remaining elif/else chain at the same indent
-            const chain: IndentLine[] = [
-              { ...arr[j], text: `if ${elifM[1]}:` },
-            ];
-            let cIdx = j + 1;
-            while (
-              cIdx < arr.length &&
-              (arr[cIdx].indent > cur.indent ||
-                (arr[cIdx].indent === cur.indent &&
-                  /^(?:elif\b|else:)/.test(arr[cIdx].text)))
-            ) {
-              chain.push(arr[cIdx]);
-              fullEnd = arr[cIdx].lineNo;
-              cIdx++;
-            }
-            elseBody.push(...parseSeq(chain));
-            j = cIdx;
-          } else if (arr[j].text === 'else:') {
-            elseStartLine = arr[j].lineNo;
-            const eRes = collectBlock(arr, j + 1, arr[j].indent);
-            elseBody.push(...parseSeq(eRes.block));
-            fullEnd = eRes.endLine;
-            j = eRes.nextIdx;
-          }
-        }
-
-        out.push({
-          type: 'if',
-          cond: truncateLabel(ifM[1], 28),
-          startLine: cur.lineNo,
-          endLine: fullEnd,
-          thenBody: parseSeq(thenBlock),
-          elseBody,
-          elseStartLine,
-        });
-        i = j;
-        continue;
-      }
-
-      out.push(classifySimpleStatement(cur.text, cur.lineNo));
-      i++;
-    }
-    return out;
-  };
-
-  return parseSeq(lines);
-}
-
-// ── Brace-Language Parser (JS/TS/C/C++/Rust/Java/Go/R) ──────────────────────
-
-interface BraceLine {
-  text: string;
-  lineNo: number;
-}
-
-function parseBraceLines(source: string, isR: boolean): ParsedStmt[] {
-  const raw = source.split(/\r?\n/);
-  const lines: BraceLine[] = [];
-  raw.forEach((r, idx) => {
-    const trimmed = stripComment(r, isR).trim();
-    if (!trimmed || IMPORT_RE.test(trimmed)) return;
-    lines.push({ text: trimmed, lineNo: idx + 1 });
-  });
-
-  const collectBlock = (
-    arr: BraceLine[],
-    startIdx: number,
-  ): {
-    body: BraceLine[];
-    nextIdx: number;
-    endLine: number;
-    closeText: string;
-  } => {
-    let depth = 0;
-    const body: BraceLine[] = [];
-    for (let j = startIdx; j < arr.length; j++) {
-      const s = arr[j].text;
-      if (j === startIdx) {
-        // Start counting from the opening `{` (handles `} else {` cleanly)
-        const openPos = s.indexOf('{');
-        const slice = openPos >= 0 ? s.slice(openPos) : s;
-        for (const ch of slice) {
-          if (ch === '{') depth++;
-          else if (ch === '}') depth--;
-        }
-        if (depth <= 0) {
-          return { body, nextIdx: j + 1, endLine: arr[j].lineNo, closeText: s };
-        }
-        continue;
-      }
-      const prev = depth;
-      let closedHere = false;
-      for (const ch of s) {
-        if (ch === '}') {
-          depth--;
-          if (depth <= 0 && prev > 0) {
-            closedHere = true;
-            break;
-          }
-        } else if (ch === '{') {
-          depth++;
-        }
-      }
-      if (closedHere) {
-        return { body, nextIdx: j + 1, endLine: arr[j].lineNo, closeText: s };
-      }
-      body.push(arr[j]);
-    }
-    const last = arr[arr.length - 1];
-    return {
-      body,
-      nextIdx: arr.length,
-      endLine: last?.lineNo ?? 1,
-      closeText: '}',
-    };
-  };
-
-  const parseSeq = (arr: BraceLine[]): ParsedStmt[] => {
-    const out: ParsedStmt[] = [];
-    let i = 0;
-    while (i < arr.length) {
-      const cur = arr[i];
-      if (cur.text === '{' || cur.text === '}' || cur.text === '};') {
-        i++;
-        continue;
-      }
-
-      // Loop: `while (...) {` or `for (...) {` or Rust `while cond {`
-      const loopM = cur.text.match(/^(while|for)\s*(?:\((.+)\)|([^{]+))\s*\{$/);
-      if (loopM) {
-        const cond = (loopM[2] ?? loopM[3] ?? '').trim();
-        const { body, nextIdx, endLine } = collectBlock(arr, i);
-        out.push({
-          type: 'loop',
-          header: truncateLabel(`${loopM[1]} ${cond}`, 34),
-          startLine: cur.lineNo,
-          endLine,
-          body: parseSeq(body),
-        });
-        i = nextIdx;
-        continue;
-      }
-
-      // If / else
-      const ifM = cur.text.match(/^if\s*(?:\((.+)\)|([^{]+))\s*\{$/);
-      if (ifM) {
-        const cond = (ifM[1] ?? ifM[2] ?? '').trim();
-        const { body, nextIdx, endLine, closeText } = collectBlock(arr, i);
-        let j = nextIdx;
-        let fullEnd = endLine;
-        const elseBody: ParsedStmt[] = [];
-        let elseStartLine: number | undefined;
-
-        if (/}\s*else\s*\{/.test(closeText)) {
-          elseStartLine = endLine;
-          const eRes = collectBlock(arr, nextIdx - 1);
-          elseBody.push(...parseSeq(eRes.body));
-          fullEnd = eRes.endLine;
-          j = eRes.nextIdx;
-        } else if (j < arr.length && /^else\s*\{/.test(arr[j].text)) {
-          elseStartLine = arr[j].lineNo;
-          const eRes = collectBlock(arr, j);
-          elseBody.push(...parseSeq(eRes.body));
-          fullEnd = eRes.endLine;
-          j = eRes.nextIdx;
-        }
-
-        out.push({
-          type: 'if',
-          cond: truncateLabel(cond, 28),
-          startLine: cur.lineNo,
-          endLine: fullEnd,
-          thenBody: parseSeq(body),
-          elseBody,
-          elseStartLine,
-        });
-        i = j;
-        continue;
-      }
-
-      // Function / Class / Impl
-      const fnM =
-        cur.text.match(
-          /^(?:export\s+)?(?:async\s+)?(function|fn|class|struct|impl)\s+([^{]+)\{$/,
-        ) ??
-        cur.text.match(/^([A-Za-z_]\w*)\s*<-\s*function\s*\(([^)]*)\)\s*\{$/) ??
-        cur.text.match(
-          /^(?:[A-Za-z_][\w:*&<>]*\s+)+([A-Za-z_]\w*\s*\([^)]*\))\s*\{$/,
-        );
-      if (fnM && !cur.text.startsWith('return ')) {
-        const { body, nextIdx, endLine } = collectBlock(arr, i);
-        const isCls =
-          fnM[1] === 'class' || fnM[1] === 'struct' || fnM[1] === 'impl';
-        const titleRaw =
-          fnM.length >= 3 && fnM[2] !== undefined
-            ? `${fnM[1]} ${fnM[2].trim()}`
-            : fnM[1];
-        out.push({
-          type: 'func',
-          kind: isCls ? 'class' : 'function',
-          title: truncateLabel(titleRaw, 36),
-          startLine: cur.lineNo,
-          endLine,
-          body: parseSeq(body),
-        });
-        i = nextIdx;
-        continue;
-      }
-
-      out.push(classifySimpleStatement(cur.text, cur.lineNo));
-      i++;
-    }
-    return out;
-  };
-
-  return parseSeq(lines);
-}
-
 // ── Control-Flow Graph Builder + Compound Containers + Deterministic Layout ─
 
 function measureTextUnits(text: string): number {
@@ -595,6 +136,7 @@ function estimateNodeSize(
 }
 
 interface BuildFlowOptions {
+  statements?: ParsedStmt[];
   source: string;
   language: string;
   title: string;
@@ -619,13 +161,8 @@ export function buildIdeFlowGraph(opts: BuildFlowOptions): IdeFlowGraph {
   const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
   const direction: FlowDirection = opts.direction ?? 'TB';
   const collapsedSet = opts.collapsedContainerIds ?? new Set<string>();
-  const lowerLang = opts.language.toLowerCase();
-  const isPython = lowerLang === 'python' || lowerLang === 'py';
-  const isR = lowerLang === 'r';
-
-  const parsed = isPython
-    ? parsePythonLines(opts.source)
-    : parseBraceLines(opts.source, isR);
+  const parsed =
+    opts.statements ?? parseFlowStatements(opts.source, opts.language);
 
   const nodes: FlowNode[] = [];
   const containers: FlowContainer[] = [];
@@ -701,6 +238,7 @@ export function buildIdeFlowGraph(opts: BuildFlowOptions): IdeFlowGraph {
   const buildSeq = (
     stmts: ParsedStmt[],
     containerId?: string,
+    loopHead?: string,
   ): BuildBlockResult => {
     let entryId: string | null = null;
     let pendingExits: ExitRef[] = [];
@@ -720,10 +258,19 @@ export function buildIdeFlowGraph(opts: BuildFlowOptions): IdeFlowGraph {
         );
         const isBreak = st.kind === 'jump' && /^break\b/.test(st.label);
         const isRet = st.kind === 'return';
+        if (loopHead && st.kind === 'jump' && !isBreak)
+          addEdge(
+            n.id,
+            loopHead,
+            'loop_back',
+            st.startLine,
+            st.endLine,
+            'continue',
+          );
         curRes = {
           entryId: n.id,
           exits:
-            isBreak || isRet
+            st.kind === 'jump' || isRet
               ? []
               : [{ nodeId: n.id, kind: 'next', line: st.startLine }],
           breaks: isBreak
@@ -746,8 +293,8 @@ export function buildIdeFlowGraph(opts: BuildFlowOptions): IdeFlowGraph {
           st.endLine,
           containerId,
         );
-        const thenRes = buildSeq(st.thenBody, containerId);
-        const elseRes = buildSeq(st.elseBody, containerId);
+        const thenRes = buildSeq(st.thenBody, containerId, loopHead);
+        const elseRes = buildSeq(st.elseBody, containerId, loopHead);
 
         const exits: ExitRef[] = [];
         if (thenRes.entryId) {
@@ -757,14 +304,14 @@ export function buildIdeFlowGraph(opts: BuildFlowOptions): IdeFlowGraph {
             'true',
             st.startLine,
             st.startLine,
-            'yes',
+            st.exception ? '正常' : '是',
           );
           exits.push(...thenRes.exits);
         } else {
           exits.push({
             nodeId: condNode.id,
             kind: 'true',
-            label: 'yes',
+            label: st.exception ? '正常' : '是',
             line: st.startLine,
           });
         }
@@ -776,14 +323,14 @@ export function buildIdeFlowGraph(opts: BuildFlowOptions): IdeFlowGraph {
             'false',
             st.elseStartLine ?? st.startLine,
             st.elseStartLine ?? st.startLine,
-            'no',
+            st.exception ? '异常' : '否',
           );
           exits.push(...elseRes.exits);
         } else {
           exits.push({
             nodeId: condNode.id,
             kind: 'false',
-            label: 'no',
+            label: st.exception ? '异常' : '否',
             line: st.startLine,
           });
         }
@@ -827,10 +374,34 @@ export function buildIdeFlowGraph(opts: BuildFlowOptions): IdeFlowGraph {
           };
         } else {
           const beforeCount = nodes.length;
-          const bodyRes = buildSeq(st.body, cid);
+          // Keep single-action loops compact, with a separate condition for branching bodies.
+          const head =
+            st.body.length === 1 &&
+            st.body[0].type === 'simple' &&
+            !['jump', 'return'].includes(st.body[0].kind)
+              ? null
+              : addNode(
+                  'loop',
+                  'card',
+                  st.header,
+                  st.startLine,
+                  st.startLine,
+                  cid,
+                );
+          const bodyRes = buildSeq(st.body, cid, head?.id);
+          const entry = head?.id ?? bodyRes.entryId;
+          if (head && bodyRes.entryId)
+            addEdge(
+              head.id,
+              bodyRes.entryId,
+              'true',
+              st.startLine,
+              st.startLine,
+              '进入',
+            );
           const childIds = nodes.slice(beforeCount).map((n) => n.id);
-          if (bodyRes.entryId) {
-            const entryN = nodes.find((n) => n.id === bodyRes.entryId);
+          if (entry) {
+            const entryN = nodes.find((n) => n.id === entry);
             if (entryN) entryN.isContainerEntry = true;
           }
           containers.push({
@@ -842,53 +413,37 @@ export function buildIdeFlowGraph(opts: BuildFlowOptions): IdeFlowGraph {
             endLine: st.endLine,
             collapsed: false,
             childNodeIds: childIds,
-            entryNodeId: bodyRes.entryId,
+            entryNodeId: entry,
             x: 0,
             y: 0,
             width: 0,
             height: 0,
           });
 
-          // Loop-back edge from inner exits to loop entry
-          if (bodyRes.entryId && bodyRes.exits.length > 0) {
-            const tail = bodyRes.exits[bodyRes.exits.length - 1];
-            if (tail.nodeId !== bodyRes.entryId) {
+          if (head)
+            for (const ex of bodyRes.exits) {
               addEdge(
-                tail.nodeId,
-                bodyRes.entryId,
+                ex.nodeId,
+                head.id,
                 'loop_back',
+                ex.line,
                 st.startLine,
-                st.endLine,
-                'loop',
+                ex.label ?? '循环',
               );
             }
-          }
-
-          const loopExits: ExitRef[] = [
-            ...bodyRes.breaks,
-            ...(bodyRes.exits.length > 0
+          curRes = {
+            entryId: entry,
+            exits: entry
               ? [
+                  ...bodyRes.breaks,
                   {
-                    nodeId: bodyRes.exits[bodyRes.exits.length - 1].nodeId,
-                    kind: 'false' as FlowEdgeKind,
-                    label: 'done',
+                    nodeId: entry,
+                    kind: 'false',
+                    label: '结束',
                     line: st.endLine,
                   },
                 ]
-              : bodyRes.entryId
-                ? [
-                    {
-                      nodeId: bodyRes.entryId,
-                      kind: 'next' as FlowEdgeKind,
-                      line: st.endLine,
-                    },
-                  ]
-                : []),
-          ];
-
-          curRes = {
-            entryId: bodyRes.entryId,
-            exits: loopExits,
+              : [],
             breaks: [],
           };
         }
@@ -920,11 +475,6 @@ export function buildIdeFlowGraph(opts: BuildFlowOptions): IdeFlowGraph {
             width: 0,
             height: 0,
           });
-          curRes = {
-            entryId: summaryNode.id,
-            exits: [{ nodeId: summaryNode.id, kind: 'next', line: st.endLine }],
-            breaks: [],
-          };
         } else {
           const beforeCount = nodes.length;
           const bodyRes = buildSeq(st.body, cid);
@@ -948,12 +498,9 @@ export function buildIdeFlowGraph(opts: BuildFlowOptions): IdeFlowGraph {
             width: 0,
             height: 0,
           });
-          curRes = {
-            entryId: bodyRes.entryId,
-            exits: bodyRes.exits,
-            breaks: [],
-          };
         }
+        // A declaration is independent of the surrounding execution path.
+        continue;
       }
 
       if (curRes.entryId) {

@@ -1,13 +1,24 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { ProviderSettings, Theme } from '../../../app/app-storage';
 import type { CodeLogicAnchorCellInput } from '../../logic-graph/domain/types';
-import { StepThroughPanel } from '../../step-through/presentation/StepThroughPanel';
+import {
+  analyzeFlow,
+  buildFlowSteps,
+  scopeAtLine,
+  type FlowScope,
+} from './flow-overview';
+import { FlowOverview, type FlowView } from './FlowOverview';
+import {
+  StepThroughPanel,
+  type EditorReplay,
+} from '../../step-through/presentation/StepThroughPanel';
 import { buildIdeFlowGraph, type FlowDirection } from './fast-flow-engine';
 import {
   IdeLogicFlowCanvas,
   type IdeLogicCodeHighlight,
 } from './IdeLogicFlowCanvas';
 import './ide-logic-flow.css';
+import './flow-overview.css';
 
 const DIRECTION_STORAGE_KEY = 'seamind:ide-logic-flow-dir:v1';
 const CURSOR_FOLLOW_STORAGE_KEY = 'seamind:ide-logic-flow-follow:v1';
@@ -74,10 +85,15 @@ export interface IdeLogicFlowDockProps {
   stepThrough: IdeLogicFlowStepThroughProps;
 }
 
-export const IdeLogicFlowDock = memo(function IdeLogicFlowDock({
+export const IdeLogicFlowDock = memo(function IdeLogicFlowDock(
+  props: IdeLogicFlowDockProps,
+) {
+  return <FileLogicDock key={props.fileKey} {...props} />;
+});
+
+function FileLogicDock({
   theme,
   provider,
-  fileKey,
   fileName,
   language,
   source,
@@ -88,99 +104,107 @@ export const IdeLogicFlowDock = memo(function IdeLogicFlowDock({
   onClose,
   stepThrough,
 }: IdeLogicFlowDockProps) {
-  const [direction, setDirection] = useState<FlowDirection>(readSavedDirection);
-  const [cursorFollow, setCursorFollow] = useState<boolean>(readSavedFollow);
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(
-    () => new Set(),
-  );
-  const [tutorOpen, setTutorOpen] = useState<boolean>(readSavedTutorOpen);
-
-  // Instant parse on file switch; smooth 180ms debounce while typing in the same file
-  const [debounced, setDebounced] = useState(() => ({
-    fileKey,
-    source,
-    language,
-    fileName,
-  }));
-  const lastKeyRef = useRef(fileKey);
+  const [cursorFollow, setCursorFollow] = useState(readSavedFollow);
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
+  const [view, setView] = useState<FlowView>('思路');
+  const [tutorOpen, setTutorOpen] = useState(readSavedTutorOpen);
+  const [debounced, setDebounced] = useState(source);
+  const [replay, setReplay] = useState<EditorReplay>();
+  const [playingPath, setPlayingPath] = useState(false);
+  const supported = /^(python|py|c|cpp|c\+\+|cc|cxx)$/i.test(language);
+  const validReplay =
+    supported && replay?.trace.source === source ? replay : undefined;
 
   useEffect(() => {
-    if (fileKey !== lastKeyRef.current) {
-      lastKeyRef.current = fileKey;
-      setCollapsedIds(new Set());
-      setDebounced({ fileKey, source, language, fileName });
+    setReplay(undefined);
+    setPlayingPath(false);
+    const timer = window.setTimeout(() => setDebounced(source), 180);
+    return () => window.clearTimeout(timer);
+  }, [source, language]);
+
+  const model = useMemo(
+    () =>
+      panelMode === 'logic-graph'
+        ? analyzeFlow(debounced, language, fileName)
+        : null,
+    [debounced, language, fileName, panelMode],
+  );
+  const activeReplay = playingPath ? validReplay : undefined;
+  const current = activeReplay?.trace.steps[activeReplay.index];
+  const trackedLine =
+    current && activeReplay
+      ? current.line > 0 && current.line <= activeReplay.trace.userLineCount
+        ? current.line
+        : null
+      : cursorLine;
+  const following = cursorFollow && !pinnedId;
+  const scope = useMemo(
+    () =>
+      model &&
+      (activeReplay || following
+        ? scopeAtLine(model.scopes, trackedLine)
+        : (model.scopes.find((s) => s.id === pinnedId) ?? model.root)),
+    [model, trackedLine, following, pinnedId, activeReplay],
+  );
+  const steps = useMemo(() => (scope ? buildFlowSteps(scope) : []), [scope]);
+  function selectScope(next: FlowScope) {
+    setPlayingPath(false);
+    setPinnedId(next.id);
+    setView('思路');
+    if (next.kind === 'file') onHighlightCode(null, false, false);
+    else
+      onHighlightCode(
+        {
+          startLine: next.startLine,
+          endLine: next.startLine,
+          label: next.name,
+          mode: 'selected',
+        },
+        true,
+        false,
+      );
+  }
+  function handleToggleCursorFollow() {
+    setPlayingPath(false);
+    setPinnedId(following ? (scope?.id ?? null) : null);
+    setCursorFollow(!following);
+    try {
+      localStorage.setItem(CURSOR_FOLLOW_STORAGE_KEY, following ? '0' : '1');
+    } catch {
+      /* storage unavailable */
+    }
+  }
+  function seekReplay(index: number | null) {
+    if (!validReplay) return;
+    if (index === null) {
+      setPlayingPath(false);
+      onHighlightCode(null, false, false);
       return;
     }
-    const timer = window.setTimeout(() => {
-      setDebounced({ fileKey, source, language, fileName });
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [fileKey, source, language, fileName]);
-
-  const graph = useMemo(() => {
-    if (panelMode !== 'logic-graph') return null;
-    return buildIdeFlowGraph({
-      source: debounced.source,
-      language: debounced.language,
-      title: debounced.fileName,
-      direction,
-      collapsedContainerIds: collapsedIds,
-    });
-  }, [panelMode, debounced, direction, collapsedIds]);
-
-  const handleToggleDirection = useCallback(() => {
-    setDirection((prev) => {
-      const next: FlowDirection = prev === 'TB' ? 'LR' : 'TB';
-      try {
-        localStorage.setItem(DIRECTION_STORAGE_KEY, next);
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
-
-  const handleToggleCursorFollow = useCallback(() => {
-    setCursorFollow((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(CURSOR_FOLLOW_STORAGE_KEY, next ? '1' : '0');
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
-
-  const handleToggleContainerCollapse = useCallback((containerId: string) => {
-    setCollapsedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(containerId)) next.delete(containerId);
-      else next.add(containerId);
-      return next;
-    });
-  }, []);
-
-  const handleToggleAllContainers = useCallback(
-    (collapse: boolean) => {
-      if (!graph) return;
-      if (!collapse) {
-        setCollapsedIds(new Set());
-        return;
-      }
-      setCollapsedIds(new Set(graph.containers.map((c) => c.id)));
-    },
-    [graph],
-  );
-
-  const handleResetLayout = useCallback(() => {
-    setCollapsedIds(new Set());
-  }, []);
+    const item = validReplay.trace.steps[index];
+    if (!item) return;
+    setReplay({ ...validReplay, index });
+    setPlayingPath(true);
+    setView('思路');
+    onHighlightCode(
+      item.line > 0 && item.line <= validReplay.trace.userLineCount
+        ? {
+            startLine: item.line,
+            endLine: item.line,
+            mode: 'selected',
+            label: '追踪 · ' + (index + 1),
+          }
+        : null,
+      true,
+      false,
+    );
+  }
 
   const handleSwitchMode = useCallback(
     (nextMode: 'logic-graph' | 'step-through') => {
       if (nextMode === panelMode) return;
       onHighlightCode(null, false, false);
+      setPlayingPath(false);
       onPanelModeChange(nextMode);
     },
     [onHighlightCode, onPanelModeChange, panelMode],
@@ -195,19 +219,11 @@ export const IdeLogicFlowDock = memo(function IdeLogicFlowDock({
     }
   }, []);
 
-  const isEmpty = debounced.source.trim().length === 0;
-  const parseLabel =
-    graph && graph.parseDurationMs < 1
-      ? '<1ms'
-      : graph
-        ? `${graph.parseDurationMs.toFixed(1)}ms`
-        : '';
-
   return (
     <section
       className="ilf-dock"
       data-theme={theme}
-      aria-label="IDE 静态代码逻辑流面板"
+      aria-label="IDE 代码逻辑图"
     >
       <header className="ilf-header">
         <div className="ilf-header-left">
@@ -237,23 +253,26 @@ export const IdeLogicFlowDock = memo(function IdeLogicFlowDock({
         </div>
 
         <div className="ilf-header-right">
-          {panelMode === 'logic-graph' && graph && (
+          {model && scope && (
             <>
               <span
                 className="ilf-stat-badge"
-                title={`静态控制流：${graph.nodes.length} 节点 · ${graph.edges.length} 连线 · 解析 ${parseLabel}`}
+                title="当前范围的静态步骤与文件定义数"
               >
-                {graph.nodes.length} 节点 · {parseLabel}
+                {steps.length > 1 && steps.at(-1)?.terminal
+                  ? steps.length - 1
+                  : steps.length}{' '}
+                步 · {model.scopes.length - 1} 定义
               </span>
               <button
                 type="button"
-                className={`ilf-icon-btn${cursorFollow ? ' is-on' : ''}`}
+                className={`ilf-icon-btn${following ? ' is-on' : ''}`}
                 title={
-                  cursorFollow
+                  following
                     ? '光标联动已开启（编辑代码时自动指示当前节点）'
                     : '光标联动已关闭（点击开启）'
                 }
-                aria-pressed={cursorFollow}
+                aria-pressed={following}
                 onClick={handleToggleCursorFollow}
               >
                 <svg
@@ -309,6 +328,8 @@ export const IdeLogicFlowDock = memo(function IdeLogicFlowDock({
       {panelMode === 'step-through' ? (
         <StepThroughPanel
           key={`${stepThrough.tabId}:${stepThrough.ownerKey ?? ''}`}
+          initialEditorReplay={validReplay}
+          onEditorReplay={supported ? setReplay : undefined}
           provider={provider}
           tutorOpen={tutorOpen}
           onTutorOpen={handleChangeTutor}
@@ -319,26 +340,122 @@ export const IdeLogicFlowDock = memo(function IdeLogicFlowDock({
           activeCursorCellId={stepThrough.activeCursorCellId}
           scopeCellId={stepThrough.scopeCellId}
         />
-      ) : isEmpty || !graph || graph.nodes.length === 0 ? (
+      ) : !model || !scope || !model.root.body.length ? (
         <div className="ilf-empty">
-          <strong>暂无可解析的控制流节点</strong>
-          <span>
-            编写或打开 Python / JS / TS / C / C++ / Rust / Go / R
-            代码后将自动生成静态逻辑图
-          </span>
+          <strong>暂无可展示的逻辑步骤</strong>
+          <span>编写函数或执行语句后将在这里展示编程思路</span>
         </div>
       ) : (
-        <IdeLogicFlowCanvas
-          graph={graph}
-          cursorLine={cursorLine}
-          cursorFollow={cursorFollow}
+        <FlowOverview
+          model={model}
+          scope={scope}
+          steps={steps}
+          view={view}
+          cursorLine={trackedLine}
+          follow={following || !!activeReplay}
+          onView={setView}
+          onScope={selectScope}
           onHighlightCode={onHighlightCode}
-          onToggleContainerCollapse={handleToggleContainerCollapse}
-          onToggleAllContainers={handleToggleAllContainers}
-          onToggleDirection={handleToggleDirection}
-          onResetLayout={handleResetLayout}
-        />
+          replay={validReplay}
+          replayActive={!!activeReplay}
+          onSeek={seekReplay}
+          source={debounced}
+          language={language}
+          provider={provider}
+        >
+          {view === '细节' && (
+            <DetailGraph
+              key={scope.id}
+              scope={scope}
+              language={language}
+              cursorLine={trackedLine}
+              cursorFollow={following}
+              onHighlightCode={onHighlightCode}
+            />
+          )}
+        </FlowOverview>
       )}
     </section>
   );
-});
+}
+
+function DetailGraph({
+  scope,
+  language,
+  onHighlightCode,
+  cursorLine,
+  cursorFollow,
+}: Pick<
+  IdeLogicFlowDockProps,
+  'language' | 'onHighlightCode' | 'cursorLine'
+> & { scope: FlowScope; cursorFollow: boolean }) {
+  const [direction, setDirection] = useState<FlowDirection>(readSavedDirection);
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const graph = useMemo(
+    () =>
+      buildIdeFlowGraph({
+        statements: scope.body.filter((st) => st.type !== 'func'),
+        source: '',
+        language,
+        title: scope.name,
+        direction,
+        collapsedContainerIds: collapsedIds,
+      }),
+    [scope, language, direction, collapsedIds],
+  );
+  const handleToggleDirection = useCallback(() => {
+    setDirection((prev) => {
+      const next: FlowDirection = prev === 'TB' ? 'LR' : 'TB';
+      try {
+        localStorage.setItem(DIRECTION_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleContainerCollapse = useCallback((containerId: string) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(containerId)) next.delete(containerId);
+      else next.add(containerId);
+      return next;
+    });
+  }, []);
+
+  const handleToggleAllContainers = useCallback(
+    (collapse: boolean) => {
+      if (!graph) return;
+      if (!collapse) {
+        setCollapsedIds(new Set());
+        return;
+      }
+      setCollapsedIds(new Set(graph.containers.map((c) => c.id)));
+    },
+    [graph],
+  );
+
+  const handleResetLayout = useCallback(() => {
+    setCollapsedIds(new Set());
+  }, []);
+
+  if (!graph.nodes.length)
+    return (
+      <div className="ilf-empty">该范围没有独立的控制流，请选择具体函数</div>
+    );
+  return (
+    <IdeLogicFlowCanvas
+      graph={graph}
+      cursorLine={cursorLine}
+      cursorFollow={cursorFollow}
+      onHighlightCode={onHighlightCode}
+      onToggleContainerCollapse={handleToggleContainerCollapse}
+      onToggleAllContainers={handleToggleAllContainers}
+      onToggleDirection={handleToggleDirection}
+      onResetLayout={handleResetLayout}
+    />
+  );
+}

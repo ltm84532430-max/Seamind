@@ -42,18 +42,25 @@ import {
   buildIdeTerminalRunCommand,
   detectIdeLanguage,
   detectInteractiveCells,
+  ensureIdeTerminalSession,
   extractInteractiveCellAtLine,
   fuzzyFilterPaths,
   ideLanguageLabel,
   isRunnableIdeLanguage,
+  loadIdeTerminalDrawerPrefs,
   loadRecentIdeProjects,
   ML_TENSOR_PROBE_PYTHON,
+  normalizeIdeTerminalProjectKey,
   parseTensorProbeStdout,
   projectFolderName,
   removeRecentIdeProject,
   replaceRecentIdeProjects,
   resolveActiveSymbolChain,
+  restartIdeTerminalSession,
+  saveIdeTerminalDrawerPrefs,
   saveRecentIdeProject,
+  type IdeBottomPanelTab,
+  type IdeTerminalSessionEntry,
 } from './ide-model';
 import { IdeCodeEditor, type IdeJumpRequest } from './IdeCodeEditor';
 import type { CanvasMode, StudioHost } from '../engineering-studio/bridge';
@@ -462,13 +469,22 @@ export function ProjectIdeWorkspace({
   const [paletteIdx, setPaletteIdx] = useState(0);
 
   // Bottom real PTY terminal, Output log & Problems drawer (VS Code-aligned)
+  // Once booted on first launch, PTY sessions stay mounted & alive across drawer hide/show and tab switches.
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const [bottomTab, setBottomTab] = useState<
-    'problems' | 'output' | 'terminal'
-  >('terminal');
-  const [terminalHeight, setTerminalHeight] = useState(240);
+  const [bottomTab, setBottomTab] = useState<IdeBottomPanelTab>(
+    () => loadIdeTerminalDrawerPrefs().bottomTab,
+  );
+  const [terminalHeight, setTerminalHeight] = useState<number>(
+    () => loadIdeTerminalDrawerPrefs().height,
+  );
   const [terminalMaximized, setTerminalMaximized] = useState(false);
-  const [terminalSessionNonce, setTerminalSessionNonce] = useState(1);
+  const [terminalSessions, setTerminalSessions] = useState<
+    IdeTerminalSessionEntry[]
+  >([]);
+  const [terminalStatusById, setTerminalStatusById] = useState<
+    Record<string, TerminalTab['status']>
+  >({});
+  const terminalNonceRef = useRef(1);
   const [outputLogs, setOutputLogs] = useState<
     Array<{
       id: string;
@@ -481,14 +497,21 @@ export function ProjectIdeWorkspace({
       stderr: string;
     }>
   >([]);
-  const terminalRef = useRef<TerminalSessionViewHandle | null>(null);
+  const terminalHandlesRef = useRef<Map<string, TerminalSessionViewHandle>>(
+    new Map(),
+  );
   const terminalDrawerRef = useRef<HTMLDivElement | null>(null);
   const pendingTerminalCmdRef = useRef<string | null>(null);
+  const prevTerminalVisibleRef = useRef(false);
   const terminalDragRef = useRef<{
     startY: number;
     startH: number;
     latestH: number;
   } | null>(null);
+
+  useEffect(() => {
+    saveIdeTerminalDrawerPrefs({ height: terminalHeight, bottomTab });
+  }, [bottomTab, terminalHeight]);
 
   // LSP status & active servers
   const [lspDetection, setLspDetection] = useState<IdeLspDetection | null>(
@@ -2555,31 +2578,62 @@ export function ProjectIdeWorkspace({
     ],
   );
 
-  // Embedded bottom terminal tab model
-  const terminalTab = useMemo<TerminalTab>(
-    () => ({
-      id: `ide-pty-${projectRoot || 'default'}-${terminalSessionNonce}`,
-      kind: 'shell',
-      title: 'powershell',
-      shell: 'powershell',
-      cwd: projectRoot || '.',
-      status: 'starting',
-      createdAt: terminalSessionNonce,
-    }),
-    [projectRoot, terminalSessionNonce],
+  // Persistent per-project bottom terminal sessions (lazy-booted on first launch, preserved across hide/show)
+  const currentTerminalProjectKey = useMemo(
+    () => normalizeIdeTerminalProjectKey(projectRoot),
+    [projectRoot],
+  );
+  const activeTerminalSession = useMemo(
+    () =>
+      terminalSessions.find(
+        (entry) => entry.projectKey === currentTerminalProjectKey,
+      ) ?? null,
+    [currentTerminalProjectKey, terminalSessions],
+  );
+  const activeTerminalStatus: TerminalTab['status'] | null =
+    activeTerminalSession
+      ? (terminalStatusById[activeTerminalSession.tab.id] ??
+        activeTerminalSession.tab.status)
+      : null;
+  const hasLiveBackgroundTerminal = Boolean(
+    activeTerminalSession && activeTerminalStatus !== 'exited',
   );
 
-  // Flush queued run command as soon as the bottom TerminalSessionView mounts
+  // Lazy-boot a persistent PTY session the first time the user opens the Terminal tab for this project
   useEffect(() => {
     if (!terminalOpen || bottomTab !== 'terminal') return;
+    setTerminalSessions((prev) =>
+      ensureIdeTerminalSession(prev, projectRoot, terminalNonceRef.current),
+    );
+  }, [bottomTab, projectRoot, terminalOpen]);
+
+  // Focus the restored live terminal cleanly when re-opening the drawer or switching back to the Terminal tab
+  useEffect(() => {
+    const visible = active && terminalOpen && bottomTab === 'terminal';
+    const justBecameVisible = visible && !prevTerminalVisibleRef.current;
+    prevTerminalVisibleRef.current = visible;
+    if (!justBecameVisible || !activeTerminalSession) return;
+    const handle = terminalHandlesRef.current.get(activeTerminalSession.tab.id);
+    if (!handle) return;
+    const rafId = requestAnimationFrame(() => {
+      handle.focus();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [active, activeTerminalSession, bottomTab, terminalOpen]);
+
+  // Flush queued run command as soon as the project's persistent TerminalSessionView mounts
+  useEffect(() => {
+    if (!terminalOpen || bottomTab !== 'terminal' || !activeTerminalSession) {
+      return;
+    }
     const cmd = pendingTerminalCmdRef.current;
     if (!cmd) return;
-    const handle = terminalRef.current;
+    const handle = terminalHandlesRef.current.get(activeTerminalSession.tab.id);
     if (!handle) return;
     pendingTerminalCmdRef.current = null;
     handle.sendCommand(cmd, true);
     handle.focus();
-  }, [bottomTab, terminalOpen, terminalSessionNonce]);
+  }, [activeTerminalSession, bottomTab, terminalOpen]);
 
   const handleRunActiveFileInTerminal = useCallback(async () => {
     if (!activeBuffer || !isRunnableIdeLanguage(activeBuffer.language)) return;
@@ -2595,14 +2649,36 @@ export function ProjectIdeWorkspace({
     });
     if (!cmd) return;
     setBottomTab('terminal');
-    if (terminalOpen && terminalRef.current) {
-      terminalRef.current.sendCommand(cmd, true);
-      terminalRef.current.focus();
+    const existingHandle = activeTerminalSession
+      ? terminalHandlesRef.current.get(activeTerminalSession.tab.id)
+      : null;
+    if (existingHandle && activeTerminalStatus !== 'exited') {
+      setTerminalOpen(true);
+      existingHandle.sendCommand(cmd, true);
+      requestAnimationFrame(() => existingHandle.focus());
     } else {
       pendingTerminalCmdRef.current = cmd;
+      if (activeTerminalSession && activeTerminalStatus === 'exited') {
+        terminalNonceRef.current += 1;
+        const nextNonce = terminalNonceRef.current;
+        setTerminalSessions((prev) =>
+          restartIdeTerminalSession(prev, projectRoot, nextNonce),
+        );
+      } else {
+        setTerminalSessions((prev) =>
+          ensureIdeTerminalSession(prev, projectRoot, terminalNonceRef.current),
+        );
+      }
       setTerminalOpen(true);
     }
-  }, [activeBuffer, handleSaveFile, selectedPythonPath, terminalOpen]);
+  }, [
+    activeBuffer,
+    activeTerminalSession,
+    activeTerminalStatus,
+    handleSaveFile,
+    projectRoot,
+    selectedPythonPath,
+  ]);
 
   const handleRunActivePythonFile = useCallback(() => {
     void handleRunActiveFileInTerminal();
@@ -3050,14 +3126,41 @@ export function ProjectIdeWorkspace({
         'powershell',
       );
       setBottomTab('terminal');
-      setTerminalOpen(true);
-      window.setTimeout(() => {
-        terminalRef.current?.sendCommand(cmd, true);
-        terminalRef.current?.focus();
-      }, 140);
+      const existingHandle = activeTerminalSession
+        ? terminalHandlesRef.current.get(activeTerminalSession.tab.id)
+        : null;
+      if (existingHandle && activeTerminalStatus !== 'exited') {
+        setTerminalOpen(true);
+        existingHandle.sendCommand(cmd, true);
+        requestAnimationFrame(() => existingHandle.focus());
+      } else {
+        pendingTerminalCmdRef.current = cmd;
+        if (activeTerminalSession && activeTerminalStatus === 'exited') {
+          terminalNonceRef.current += 1;
+          const nextNonce = terminalNonceRef.current;
+          setTerminalSessions((prev) =>
+            restartIdeTerminalSession(prev, projectRoot, nextNonce),
+          );
+        } else {
+          setTerminalSessions((prev) =>
+            ensureIdeTerminalSession(
+              prev,
+              projectRoot,
+              terminalNonceRef.current,
+            ),
+          );
+        }
+        setTerminalOpen(true);
+      }
       flashNotice(`已注入终端：${cmd}`);
     },
-    [flashNotice, gpuSnapshot?.devices],
+    [
+      activeTerminalSession,
+      activeTerminalStatus,
+      flashNotice,
+      gpuSnapshot?.devices,
+      projectRoot,
+    ],
   );
 
   const handleApplyKernelCuda = useCallback(
@@ -4904,10 +5007,20 @@ export function ProjectIdeWorkspace({
             <button
               type="button"
               className={`ide-activity-btn${terminalOpen ? ' is-active' : ''}`}
-              title="项目终端与问题面板 (Ctrl+`)"
+              title={
+                !terminalOpen && hasLiveBackgroundTerminal
+                  ? '项目终端在后台保持运行（点击恢复 · Ctrl+`）'
+                  : '项目终端与问题面板 (Ctrl+`)'
+              }
               onClick={() => setTerminalOpen((v) => !v)}
             >
               <IdeTerminalNavIcon />
+              {!terminalOpen && hasLiveBackgroundTerminal && (
+                <span
+                  className="ide-terminal-live-dot"
+                  aria-label="终端后台运行中"
+                />
+              )}
             </button>
           </div>
         </aside>
@@ -6699,11 +6812,12 @@ export function ProjectIdeWorkspace({
             )}
           </div>
 
-          {/* Collapsible Bottom Panel: VS Code-aligned Problems / Output / Terminal */}
-          {terminalOpen && (
+          {/* Collapsible Bottom Panel: VS Code-aligned Problems / Output / Terminal (stays mounted after first boot) */}
+          {(terminalOpen || terminalSessions.length > 0) && (
             <div
               ref={terminalDrawerRef}
-              className="ide-terminal-drawer"
+              className={`ide-terminal-drawer${terminalOpen ? '' : ' is-hidden'}`}
+              aria-hidden={!terminalOpen}
               style={{
                 height: terminalMaximized ? '58%' : terminalHeight,
               }}
@@ -6785,7 +6899,14 @@ export function ProjectIdeWorkspace({
                             strokeLinejoin="round"
                           />
                         </svg>
-                        <span>{terminalTab.shell}</span>
+                        <span
+                          className={`ide-bottom-shell-dot${activeTerminalStatus === 'exited' ? ' is-exited' : activeTerminalStatus === 'error' ? ' is-error' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {activeTerminalSession?.tab.shell ?? 'powershell'}
+                          {activeTerminalStatus === 'exited' ? ' · 已退出' : ''}
+                        </span>
                       </span>
                       <button
                         type="button"
@@ -6793,7 +6914,15 @@ export function ProjectIdeWorkspace({
                         title="新建 / 重启终端会话"
                         aria-label="新建终端会话"
                         onClick={() => {
-                          setTerminalSessionNonce((n) => n + 1);
+                          terminalNonceRef.current += 1;
+                          const nextNonce = terminalNonceRef.current;
+                          setTerminalSessions((prev) =>
+                            restartIdeTerminalSession(
+                              prev,
+                              projectRoot,
+                              nextNonce,
+                            ),
+                          );
                           setBottomTab('terminal');
                         }}
                       >
@@ -6826,7 +6955,11 @@ export function ProjectIdeWorkspace({
                       }
                       onClick={() => {
                         if (bottomTab === 'terminal') {
-                          terminalRef.current?.clear();
+                          if (activeTerminalSession) {
+                            terminalHandlesRef.current
+                              .get(activeTerminalSession.tab.id)
+                              ?.clear();
+                          }
                         } else {
                           setOutputLogs([]);
                         }
@@ -6881,8 +7014,8 @@ export function ProjectIdeWorkspace({
                   <button
                     type="button"
                     className="ide-bottom-icon-btn"
-                    title="关闭面板 (Ctrl+`)"
-                    aria-label="关闭面板"
+                    title="隐藏面板（终端后台保持运行 · Ctrl+`）"
+                    aria-label="隐藏面板"
                     onClick={() => setTerminalOpen(false)}
                   >
                     <svg
@@ -6992,15 +7125,42 @@ export function ProjectIdeWorkspace({
                     display: bottomTab === 'terminal' ? 'flex' : 'none',
                   }}
                 >
-                  <TerminalSessionView
-                    key={terminalTab.id}
-                    ref={terminalRef}
-                    tab={terminalTab}
-                    theme={theme}
-                    active={active && terminalOpen && bottomTab === 'terminal'}
-                    isFocused
-                    compact
-                  />
+                  {terminalSessions.map((entry) => {
+                    const isCurrentSession =
+                      entry.projectKey === currentTerminalProjectKey;
+                    const sessionVisible =
+                      active &&
+                      terminalOpen &&
+                      bottomTab === 'terminal' &&
+                      isCurrentSession;
+                    return (
+                      <TerminalSessionView
+                        key={entry.tab.id}
+                        ref={(instance) => {
+                          if (instance) {
+                            terminalHandlesRef.current.set(
+                              entry.tab.id,
+                              instance,
+                            );
+                          } else {
+                            terminalHandlesRef.current.delete(entry.tab.id);
+                          }
+                        }}
+                        tab={entry.tab}
+                        theme={theme}
+                        active={sessionVisible}
+                        isFocused={isCurrentSession}
+                        compact
+                        onStatusChange={(status) => {
+                          setTerminalStatusById((prev) =>
+                            prev[entry.tab.id] === status
+                              ? prev
+                              : { ...prev, [entry.tab.id]: status },
+                          );
+                        }}
+                      />
+                    );
+                  })}
                 </div>
               </div>
             </div>

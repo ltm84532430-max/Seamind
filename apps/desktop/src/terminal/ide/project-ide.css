@@ -1560,6 +1560,38 @@
   contain: layout style;
 }
 
+.ide-terminal-drawer.is-hidden {
+  display: none;
+}
+
+.ide-terminal-live-dot {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 1.5px var(--ui-surface-sidebar);
+  pointer-events: none;
+}
+
+.ide-bottom-shell-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+}
+
+.ide-bottom-shell-dot.is-exited {
+  background: #94a3b8;
+}
+
+.ide-bottom-shell-dot.is-error {
+  background: #ef4444;
+}
+
 .ide-terminal-resizer {
   position: absolute;
   top: -3px;

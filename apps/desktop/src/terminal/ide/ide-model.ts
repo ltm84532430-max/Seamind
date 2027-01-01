@@ -1,3 +1,4 @@
+import type { TerminalTab } from '../terminal-types';
 import type {
   IdeEditorMode,
   IdeLanguageId,
@@ -7,6 +8,7 @@ import type {
 
 const RECENT_PROJECTS_KEY = 'seamind.ide.recent-projects.v1';
 const EDITOR_MODE_KEY = 'seamind.ide.editor-mode.v1';
+const IDE_TERMINAL_DRAWER_KEY = 'seamind.ide.terminal-drawer.v1';
 
 export function detectIdeLanguage(relativePath: string): IdeLanguageId {
   const name = relativePath.split('/').pop()?.toLowerCase() ?? '';
@@ -807,4 +809,123 @@ export function isRunnableIdeLanguage(language: IdeLanguageId): boolean {
     language === 'rust' ||
     language === 'shell'
   );
+}
+
+export type IdeBottomPanelTab = 'problems' | 'output' | 'terminal';
+
+export interface IdeTerminalDrawerPrefs {
+  height: number;
+  bottomTab: IdeBottomPanelTab;
+}
+
+export interface IdeTerminalSessionEntry {
+  projectKey: string;
+  tab: TerminalTab;
+  lastUsedAt: number;
+}
+
+export function normalizeIdeTerminalProjectKey(projectRoot: string): string {
+  return projectRoot.trim() || 'default';
+}
+
+export function loadIdeTerminalDrawerPrefs(): IdeTerminalDrawerPrefs {
+  try {
+    const raw = window.localStorage.getItem(IDE_TERMINAL_DRAWER_KEY);
+    if (!raw) return { height: 240, bottomTab: 'terminal' };
+    const parsed = JSON.parse(raw) as {
+      height?: unknown;
+      bottomTab?: unknown;
+    };
+    const height =
+      typeof parsed.height === 'number' && Number.isFinite(parsed.height)
+        ? Math.max(140, Math.min(560, Math.round(parsed.height)))
+        : 240;
+    const bottomTab: IdeBottomPanelTab =
+      parsed.bottomTab === 'problems' ||
+      parsed.bottomTab === 'output' ||
+      parsed.bottomTab === 'terminal'
+        ? parsed.bottomTab
+        : 'terminal';
+    return { height, bottomTab };
+  } catch {
+    return { height: 240, bottomTab: 'terminal' };
+  }
+}
+
+export function saveIdeTerminalDrawerPrefs(
+  prefs: IdeTerminalDrawerPrefs,
+): void {
+  try {
+    window.localStorage.setItem(
+      IDE_TERMINAL_DRAWER_KEY,
+      JSON.stringify({
+        height: Math.max(140, Math.min(560, Math.round(prefs.height))),
+        bottomTab: prefs.bottomTab,
+      }),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Ensures a live PTY session entry exists for `projectRoot` and preserves it
+ * across drawer hide/show cycles so the first started shell keeps its exact
+ * process state, cwd, activated virtualenv, and xterm scrollback buffer.
+ */
+export function ensureIdeTerminalSession(
+  sessions: readonly IdeTerminalSessionEntry[],
+  projectRoot: string,
+  nonce: number,
+  now = Date.now(),
+  maxSessions = 4,
+): IdeTerminalSessionEntry[] {
+  const projectKey = normalizeIdeTerminalProjectKey(projectRoot);
+  const existingIdx = sessions.findIndex((s) => s.projectKey === projectKey);
+  if (existingIdx >= 0) {
+    const next = sessions.slice();
+    next[existingIdx] = { ...next[existingIdx], lastUsedAt: now };
+    return next;
+  }
+
+  const created: IdeTerminalSessionEntry = {
+    projectKey,
+    lastUsedAt: now,
+    tab: {
+      id: `ide-pty-${projectKey}-${nonce}`,
+      kind: 'shell',
+      title: 'powershell',
+      shell: 'powershell',
+      cwd: projectRoot.trim() || '.',
+      status: 'starting',
+      createdAt: now,
+    },
+  };
+
+  const next = [...sessions, created];
+  if (next.length > maxSessions) {
+    let oldestIdx = 0;
+    for (let i = 1; i < next.length - 1; i += 1) {
+      if (next[i].lastUsedAt < next[oldestIdx].lastUsedAt) {
+        oldestIdx = i;
+      }
+    }
+    next.splice(oldestIdx, 1);
+  }
+  return next;
+}
+
+/**
+ * Explicitly replaces (restarts) the PTY session for `projectRoot` when the
+ * user clicks the "New / Restart Terminal Session" (+) button.
+ */
+export function restartIdeTerminalSession(
+  sessions: readonly IdeTerminalSessionEntry[],
+  projectRoot: string,
+  nextNonce: number,
+  now = Date.now(),
+): IdeTerminalSessionEntry[] {
+  const projectKey = normalizeIdeTerminalProjectKey(projectRoot);
+  const filtered = sessions.filter((s) => s.projectKey !== projectKey);
+  return ensureIdeTerminalSession(filtered, projectRoot, nextNonce, now);
 }

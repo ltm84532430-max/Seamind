@@ -1,3 +1,8 @@
+import { spawnSync } from 'node:child_process';
+import {
+  buildPythonTracerScript,
+  parsePythonTraceOutput,
+} from '../src/terminal/step-through/tracers/python-tracer';
 import { describe, expect, it } from 'vitest';
 import {
   buildIdeFlowGraph,
@@ -9,6 +14,17 @@ import {
   routeSingleFlowEdge,
   sortFlowNodesForTraversal,
 } from '../src/terminal/ide/logic-flow/fast-flow-engine';
+import {
+  analyzeFlow,
+  buildFlowSteps,
+  buildLocalStepInsight,
+  buildScopeDataFlow,
+  buildStepReplayMap,
+  buildStepSubItems,
+  canExpandFlowStep,
+  extractScopeParameters,
+  scopeAtLine,
+} from '../src/terminal/ide/logic-flow/flow-overview';
 
 const USER_WHILE_PY = [
   'i = 1',
@@ -370,4 +386,389 @@ describe('IDE Fast Static Logic Flow Engine', () => {
       })?.id,
     ).toBe(sampleEdge.sourceId);
   });
+});
+
+const TRADING_V1_PY = `"""股票模拟交易系统 v1"""
+
+# 初始化行情数据
+stocks = {
+    "AAPL": 180.5,
+    "MSFT": 420.0,
+    "NVDA": 950.0,
+}
+
+# 初始化交易账户
+account = {
+    "cash": 100000.0,
+    "positions": {},
+}
+trades = []
+
+
+def show_stocks():
+    """展示当前行情"""
+    for sym, px in stocks.items():
+        print(sym, px)
+
+
+def buy(symbol, quantity):
+    """买入股票"""
+    # 1. 校验股票代码是否存在
+    if symbol not in stocks:
+        print(f"买入失败，未找到股票代码 {symbol}")
+        return False
+
+    # 2. 校验买入数量是否合法
+    if quantity <= 0:
+        print("买入数量必须大于 0")
+        return False
+
+    # 3. 计算所需资金并校验余额
+    price = stocks[symbol]
+    cost = price * quantity
+    if cost > account["cash"]:
+        print("买入失败，资金不足")
+        return False
+
+    # 4. 更新账户状态（扣钱 + 加仓）
+    account["cash"] -= cost
+    account["positions"][symbol] = account["positions"].get(symbol, 0) + quantity
+
+    # 5. 记录交易流水
+    trades.append({
+        "side": "BUY",
+        "symbol": symbol,
+        "quantity": quantity,
+        "price": price,
+    })
+
+    print("买入成功")
+    return True
+
+
+def sell(symbol, quantity):
+    """卖出股票"""
+    if account["positions"].get(symbol, 0) < quantity:
+        return False
+    account["positions"][symbol] -= quantity
+    account["cash"] += stocks[symbol] * quantity
+    return True
+
+
+def main():
+    """主菜单循环"""
+    while True:
+        choice = input("请选择操作: ")
+        if choice == "1":
+            show_stocks()
+        elif choice == "2":
+            buy("AAPL", 10)
+        elif choice == "3":
+            sell("AAPL", 5)
+        else:
+            break
+
+
+if __name__ == "__main__":
+    main()
+`;
+
+describe('Programming Thinking Graph (P0–P3: L1–L4, Data Flow, Call Graph & Replay)', () => {
+  it('reduces trading_v1.py into a clean L1 overview and exact 5 core steps inside buy()', () => {
+    const model = analyzeFlow(TRADING_V1_PY, 'python', 'trading_v1.py');
+
+    // L1 overview stays concise (<= 6 top-level steps, 4 cleanly separated functions)
+    const rootSteps = buildFlowSteps(model.root);
+    expect(rootSteps.length).toBeGreaterThanOrEqual(2);
+    expect(rootSteps.length).toBeLessThanOrEqual(6);
+    expect(model.scopes.map((s) => s.name)).toEqual([
+      'trading_v1.py',
+      'show_stocks',
+      'buy',
+      'sell',
+      'main',
+    ]);
+
+    // Cursor inside buy() focuses buy() scope directly
+    const buyLine =
+      TRADING_V1_PY.split('\n').findIndex((l) =>
+        l.includes('account["cash"] -= cost'),
+      ) + 1;
+    const focused = scopeAtLine(model.scopes, buyLine);
+    expect(focused.name).toBe('buy');
+    expect(focused.description).toBe('买入股票');
+
+    // L2: buy() produces exact 5 numbered thinking steps + 1 terminal return cap
+    const buySteps = buildFlowSteps(focused);
+    const nonTerminal = buySteps.filter((s) => !s.terminal);
+    const terminal = buySteps.at(-1);
+    expect(nonTerminal).toHaveLength(5);
+    expect(nonTerminal.map((s) => s.title)).toEqual([
+      '校验股票代码是否存在',
+      '校验买入数量是否合法',
+      '计算所需资金并校验余额',
+      '更新账户状态（扣钱 + 加仓）',
+      '记录交易流水',
+    ]);
+    expect(terminal?.terminal).toBe(true);
+    expect(terminal?.title).toBe('return True');
+
+    // Multi-line trades.append({...}) is merged into Step 5 (not fragmented per field!)
+    expect(nonTerminal[4].statements).toHaveLength(1);
+    expect(nonTerminal[4].changes[0]?.target).toBe('trades');
+    expect(nonTerminal[4].changes[0]?.operation).toBe('append');
+    const [log] = buildStepSubItems(nonTerminal[4]);
+    expect(log.title).toBe('trades.append()');
+    expect(log.detail).toContain('"price": price');
+
+    // Early-exit guards extracted cleanly on Steps 1, 2, 3
+    expect(nonTerminal[0].exits).toHaveLength(1);
+    expect(nonTerminal[0].exits[0].condition).toBe('symbol not in stocks');
+    expect(nonTerminal[1].exits).toHaveLength(1);
+    expect(nonTerminal[2].exits).toHaveLength(1);
+    expect(nonTerminal[2].exits[0].result).toContain('资金不足');
+
+    // L3: expanding Step 3 yields price assignment, cost calculation, and cash check with branches
+    expect(canExpandFlowStep(nonTerminal[2])).toBe(true);
+    const subItems = buildStepSubItems(nonTerminal[2]);
+    expect(subItems).toHaveLength(3);
+    expect(subItems[0].title).toContain('price');
+    expect(subItems[1].title).toContain('cost');
+    expect(subItems[2].kind).toBe('decision');
+    expect(subItems[2].branches?.length).toBe(2);
+
+    // Local structural insight stays grounded in real code facts
+    const insight = buildLocalStepInsight(nonTerminal[3], 4);
+    expect(insight).toContain('第 4 步');
+    expect(insight).toContain('account["cash"]');
+  });
+
+  it('builds accurate direct call graph, cross-step data flow, state mutations, and replay metrics', () => {
+    const model = analyzeFlow(TRADING_V1_PY, 'python', 'trading_v1.py');
+    const mainScope = model.scopes.find((s) => s.name === 'main')!;
+    const buyScope = model.scopes.find((s) => s.name === 'buy')!;
+
+    // Call graph: main calls show_stocks, buy, sell; top-level calls main
+    const mainCallees = model.calls
+      .filter((c) => c.from.id === mainScope.id)
+      .map((c) => c.to.name);
+    expect(mainCallees).toEqual(['show_stocks', 'buy', 'sell']);
+    const buyCallers = model.calls
+      .filter((c) => c.to.id === buyScope.id)
+      .map((c) => c.from.name);
+    expect(buyCallers).toEqual(['main']);
+
+    // Parameter extraction & Data Flow inside buy()
+    expect(extractScopeParameters(buyScope.signature)).toEqual([
+      'symbol',
+      'quantity',
+    ]);
+    const buySteps = buildFlowSteps(buyScope);
+    const dataFlow = buildScopeDataFlow(buyScope, buySteps);
+    expect(dataFlow.params).toEqual(['symbol', 'quantity']);
+    expect(dataFlow.externalReads).toEqual(
+      expect.arrayContaining(['stocks', 'account', 'trades']),
+    );
+    expect(dataFlow.localVars).toEqual(
+      expect.arrayContaining(['price', 'cost']),
+    );
+
+    // Cross-step derived links: cost (step 2 -> step 3) and price (step 2 -> step 4)
+    expect(
+      dataFlow.links.some(
+        (l) =>
+          l.variable === 'cost' &&
+          l.kind === 'derived' &&
+          l.fromStepIndex === 2 &&
+          l.toStepIndex === 3,
+      ),
+    ).toBe(true);
+    expect(
+      dataFlow.links.some(
+        (l) =>
+          l.variable === 'price' &&
+          l.kind === 'derived' &&
+          l.fromStepIndex === 2 &&
+          l.toStepIndex === 4,
+      ),
+    ).toBe(true);
+
+    // State mutations captured accurately
+    expect(dataFlow.mutatedTargets.map((m) => m.target)).toEqual([
+      'account["cash"]',
+      'account["positions"][symbol]',
+      'trades',
+    ]);
+
+    // Execution replay mapping links trace lines cleanly onto L2 steps
+    const step1Line = buySteps[0].startLine + 1;
+    const step3Line = buySteps[2].startLine + 1;
+    const replayMap = buildStepReplayMap(
+      buySteps,
+      [{ line: step1Line }, { line: step3Line }, { line: step3Line + 1 }],
+      2,
+      200,
+    );
+    expect(replayMap.get(0)?.hitCount).toBe(1);
+    expect(replayMap.get(2)?.hitCount).toBe(2);
+    expect(replayMap.get(2)?.isCurrent).toBe(true);
+    expect(replayMap.has(4)).toBe(false);
+  });
+});
+
+describe('Logic scope and path boundaries', () => {
+  it('never connects neighboring declarations or runs their bodies in file order', () => {
+    const source =
+      'def first():\n    print(1)\ndef second():\n    print(2)\nfirst()\nsecond()';
+    const graph = buildIdeFlowGraph({
+      source,
+      language: 'python',
+      title: 'two.py',
+      direction: 'TB',
+    });
+    const lines = new Map(graph.nodes.map((n) => [n.id, n.startLine]));
+    expect(
+      graph.edges.map((e) => [lines.get(e.sourceId), lines.get(e.targetId)]),
+    ).toEqual([[5, 6]]);
+    const model = analyzeFlow(source, 'python', 'two.py');
+    expect(model.calls.map((c) => [c.from.name, c.to.name])).toEqual([
+      ['two.py', 'first'],
+      ['two.py', 'second'],
+    ]);
+  });
+
+  it('keeps multi-line TS objects and arrow-function calls in their own scopes', () => {
+    const model = analyzeFlow(
+      [
+        'const double = item => item * 2;',
+        'export function calculate(value: number) {',
+        '  const record = {',
+        '    cost: double(value),',
+        '    label: "double(notACall)",',
+        '  };',
+        '  return record;',
+        '}',
+        'calculate(2);',
+      ].join('\n'),
+      'typescript',
+      'cost.ts',
+    );
+    const scope = scopeAtLine(model.scopes, 4);
+    expect(scope.name).toBe('calculate');
+    expect(extractScopeParameters(model.scopes[1].signature)).toEqual(['item']);
+    expect(model.calls.map((c) => [c.from.name, c.to.name])).toEqual([
+      ['calculate', 'double'],
+      ['cost.ts', 'calculate'],
+    ]);
+    const [step, ret] = buildFlowSteps(scope);
+    expect(step).toMatchObject({ startLine: 3, endLine: 6 });
+    expect(step.statements).toHaveLength(1);
+    expect(canExpandFlowStep(step)).toBe(true);
+    expect(buildStepSubItems(step)[0].detail).toContain('cost: double(value)');
+    expect(ret.terminal).toBe(true);
+  });
+
+  it('keeps nested definitions local and reports loop bindings as locals', () => {
+    const model = analyzeFlow(
+      [
+        'def total(rows):',
+        '    def normalize(x):',
+        '        return x + 1',
+        '    result = 0',
+        '    for i, row in enumerate(rows):',
+        '        result += normalize(row) * i',
+        '    return result',
+        'normalize(1)',
+      ].join('\n'),
+      'python',
+      'total.py',
+    );
+    const outer = scopeAtLine(model.scopes, 5);
+    expect(scopeAtLine(model.scopes, 3).parentId).toBe(outer.id);
+    expect(model.calls.map((c) => c.from.name)).toEqual(['total']);
+    const data = buildScopeDataFlow(outer, buildFlowSteps(outer));
+    expect(data.localVars).toEqual(
+      expect.arrayContaining(['i', 'row', 'result']),
+    );
+    expect(data.externalReads).toEqual([]);
+  });
+
+  it('keeps each early return within a single phase and ignores harness and future trace lines', () => {
+    const model = analyzeFlow(
+      [
+        'def process(x):',
+        '    # 1. 校验输入',
+        '    if x < 0:',
+        '        return -1',
+        '    if x == 0:',
+        '        return 0',
+        '    # 2. 计算结果',
+        '    result = x * 2',
+        '    return result',
+      ].join('\n'),
+      'python',
+      'guard.py',
+    );
+    const steps = buildFlowSteps(model.scopes[1]);
+    expect(steps[0].exits.map((ex) => ex.line)).toEqual([4, 6]);
+    const path = buildStepReplayMap(
+      steps,
+      [12, 0, 3, 5, 8, 9].map((line) => ({ line })),
+      3,
+      9,
+    );
+    expect([...path.entries()]).toEqual([
+      [
+        0,
+        { firstTraceIndex: 2, lastTraceIndex: 3, hitCount: 2, isCurrent: true },
+      ],
+    ]);
+  });
+
+  it('retains a source anchor for deeply nested branches', () => {
+    const model = analyzeFlow(
+      'if a:\n    if b:\n        if c:\n            print(1)\n            print(2)',
+      'python',
+      'deep.py',
+    );
+    let item = buildStepSubItems(buildFlowSteps(model.root)[0])[0];
+    for (let depth = 0; depth < 3; depth++) item = item.branches![0].items[0];
+    expect(item).toMatchObject({ startLine: 4, endLine: 5 });
+  });
+});
+
+it('maps an actual Python early return without marking the balance update or trade log', (ctx) => {
+  const source =
+    TRADING_V1_PY.split('if __name__')[0] + '\nbuy("AAPL", 100000)\n';
+  const res = spawnSync('python', ['-'], {
+    input: buildPythonTracerScript({ combinedSource: source }),
+    encoding: 'utf8',
+    env: { ...process.env, PYTHONUTF8: '1' },
+    timeout: 4000,
+  });
+  if ((res.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT')
+    return ctx.skip();
+  expect(res.status, res.stderr).toBe(0);
+  const trace = parsePythonTraceOutput(res.stdout, {
+    source,
+    harness: '',
+    combinedSource: source,
+    userLineCount: source.split('\n').length,
+    maxSteps: 3000,
+    durationMs: 10,
+  });
+  expect(trace.error).toBeUndefined();
+  const steps = buildFlowSteps(
+    analyzeFlow(source, 'python', 'trading.py').scopes.find(
+      (s) => s.name === 'buy',
+    )!,
+  );
+  const path = buildStepReplayMap(
+    steps,
+    trace.steps,
+    trace.steps.length - 1,
+    trace.userLineCount,
+  );
+  expect([...path.keys()]).toEqual([0, 1, 2]);
+  expect(trace.steps[trace.steps.length - 1].stdoutAll).toContain('资金不足');
 });

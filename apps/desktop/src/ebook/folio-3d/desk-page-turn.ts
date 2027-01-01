@@ -80,12 +80,17 @@ function sweep(view: PageView, dir: DeskDirection, withPrint: boolean) {
       },
     );
   }
-  return stage.animate(
+  // The header and footer are painted over the stage. Put the crease on
+  // their shared, trim-clipped paper layer so it reaches both page edges.
+  const paper = stage.parentElement?.querySelector(
+    ':scope > .epub-folio-desk-overlay .folio-page-light',
+  );
+  return paper?.animate(
     poses.map(({ x, angle, width, opacity }) => ({
       transform: `translateX(${x * sign}%) skewX(${-angle * sign}deg) scaleX(${width * sign})`,
       opacity,
     })),
-    { ...timing, pseudoElement: '::after' },
+    { ...timing, pseudoElement: '::before' },
   );
 }
 

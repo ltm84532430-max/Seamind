@@ -944,6 +944,7 @@ export const TerminalSessionView = forwardRef<
         }
         try {
           fitAddon.fit();
+          terminal.refresh(0, Math.max(0, terminal.rows - 1));
           setDimensions({ cols: terminal.cols, rows: terminal.rows });
           setViewportTick((n) => n + 1);
           const pixelWidth = Math.max(0, Math.round(hostEl.clientWidth));
@@ -1111,7 +1112,19 @@ export const TerminalSessionView = forwardRef<
   }, [theme]);
 
   useEffect(() => {
-    if (active) resizeScheduleRef.current();
+    if (!active) return;
+    resizeScheduleRef.current();
+    const rafId = requestAnimationFrame(() => {
+      const term = terminalRef.current;
+      if (!term) return;
+      try {
+        webglAddonRef.current?.clearTextureAtlas();
+      } catch {
+        // ignore lost webgl context
+      }
+      term.refresh(0, Math.max(0, term.rows - 1));
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [active]);
 
   const runSearch = (direction: 'next' | 'prev', term = searchQuery) => {

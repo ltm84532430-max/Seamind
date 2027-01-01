@@ -175,10 +175,15 @@
 .epub-folio-desk-overlay[data-spread='false'] {
   --fold: linear-gradient(90deg, #2918052b, transparent 4%);
 }
+.epub-reader-stage:has(> .folio-turn-sheet) ~ .epub-folio-desk-overlay {
+  /* Leave the page block below the lifted leaf. The corner handles and
+     bookmark keep their own stacking order so a drag can take over. */
+  z-index: auto;
+}
 .epub-reader-stage:has(> .folio-turn-sheet)
   ~ .epub-folio-desk-overlay
-  :is(.folio-page-light, .folio-running-head) {
-  /* Printed and lit on the moving mesh until it lands. */
+  :is(.folio-page-light, .folio-running-head, .epub-folio-corner-peel) {
+  /* The mesh supplies the heading, light and curled corner until landing. */
   visibility: hidden;
 }
 .folio-bookbinding,
@@ -271,6 +276,7 @@
   clip-path: polygon(0 0, 100% 1%, 100% 99.7%, 0 100%);
 }
 .folio-page-light {
+  overflow: clip;
   background:
     var(--fold), var(--incident),
     linear-gradient(
@@ -390,17 +396,10 @@
 
 /* The live page is never scaled. Only the outgoing snapshot and a narrow
    band of folded paper move. The binding supplies continuous fibre and light. */
-.epub-reader .epub-reader-main.is-folio-desk .epub-reader-stage::after {
+.epub-reader .epub-reader-main.is-folio-desk .folio-page-light::before {
   content: '';
   position: absolute;
   inset: 0;
-  mask-image: linear-gradient(
-    to bottom,
-    transparent,
-    black 4%,
-    black 96%,
-    transparent
-  );
   pointer-events: none;
   opacity: 0;
   /* 50% of this ellipse is the advancing edge in sweepClip(). */
@@ -487,6 +486,7 @@
 /* Bound into the top of the book, just outside the typeset area. */
 .epub-reader button.folio-desk-ribbon {
   position: absolute;
+  z-index: 3;
   top: -6px;
   right: max(1%, 2px);
   width: 36px;
