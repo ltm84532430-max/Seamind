@@ -61,7 +61,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 34px;
+  height: 36px;
   padding: 0 10px;
   border-bottom: 1px solid var(--ilf-border-subtle);
   background: var(--ilf-header-bg);
@@ -78,36 +78,47 @@
 .ilf-mode-tabs {
   display: inline-flex;
   align-items: center;
+  gap: 2px;
   padding: 2px;
-  border-radius: 6px;
+  border-radius: 7px;
   border: 1px solid var(--ilf-border-subtle);
-  background: var(--ilf-bg);
+  background: color-mix(in srgb, var(--ilf-bg) 78%, var(--ilf-surface-muted));
 }
 
 .ilf-mode-tabs button {
-  height: 20px;
-  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 5px;
   background: transparent;
   color: var(--ilf-muted);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   transition:
-    background-color 120ms ease,
-    color 120ms ease;
+    background-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .ilf-mode-tabs button:hover:not(.is-active) {
   color: var(--ilf-ink);
 }
 
+.ilf-mode-tabs button:focus-visible {
+  outline: 2px solid var(--ilf-accent);
+  outline-offset: 1px;
+}
+
 .ilf-mode-tabs button.is-active {
-  background: var(--ilf-accent-soft);
+  background: var(--ilf-surface);
   color: var(--ilf-accent-ink);
   font-weight: 600;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ilf-ink) 8%, transparent);
 }
 
 .ilf-file-chip {
@@ -120,12 +131,12 @@
 }
 
 .ilf-stat-badge {
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: 3px 7px;
+  border-radius: 5px;
   border: 1px solid var(--ilf-border-subtle);
-  background: var(--ilf-bg);
-  color: var(--ilf-muted);
-  font: 500 10px/1.2 var(--ui-font-mono, monospace);
+  background: var(--ilf-surface);
+  color: var(--ilf-ink-secondary);
+  font: 500 10.5px/1.2 var(--ui-font-mono, monospace);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -133,19 +144,20 @@
 .ilf-icon-btn {
   display: inline-grid;
   place-items: center;
-  height: 22px;
-  min-width: 22px;
+  height: 24px;
+  min-width: 24px;
   padding: 0 5px;
-  border-radius: 5px;
+  border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ilf-muted);
   font-size: 11px;
   cursor: pointer;
   transition:
-    background-color 120ms ease,
-    color 120ms ease,
-    border-color 120ms ease;
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease,
+    transform 100ms ease;
 }
 
 .ilf-icon-btn:hover {
@@ -153,13 +165,22 @@
   color: var(--ilf-ink);
 }
 
+.ilf-icon-btn:active {
+  transform: scale(0.95);
+}
+
+.ilf-icon-btn:focus-visible {
+  outline: 2px solid var(--ilf-accent);
+  outline-offset: 1px;
+}
+
 .ilf-icon-btn.is-on {
   color: var(--ilf-accent-ink);
-  border-color: color-mix(in srgb, var(--ilf-accent) 36%, transparent);
+  border-color: color-mix(in srgb, var(--ilf-accent) 34%, transparent);
   background: var(--ilf-accent-soft);
 }
 
-/* Main Architectural Hairline Grid Viewport */
+/* Main Architectural Dot-Grid Viewport */
 .ilf-viewport {
   position: relative;
   flex: 1 1 auto;
@@ -168,11 +189,16 @@
   cursor: grab;
   user-select: none;
   outline: none;
-  background-color: var(--ilf-bg);
-  background-image:
-    linear-gradient(to right, var(--ilf-grid) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--ilf-grid) 1px, transparent 1px);
-  background-size: 24px 24px;
+  background-color: color-mix(
+    in srgb,
+    var(--ilf-surface-muted) 32%,
+    var(--ilf-bg)
+  );
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--ilf-ink) 12%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 22px 22px;
   contain: layout paint;
 }
 
@@ -433,20 +459,26 @@
   opacity: 0.78;
 }
 
-/* Standard Card Shape (Institutional Crisp Hairline) */
+/* Standard Card Shape (Editorial Crisp Hairline + Tinted Shadow) */
 .ilf-node.is-shape-card {
-  border-radius: 7px;
-  border: 1px solid var(--ilf-border-strong);
+  border-radius: 8px;
+  border: 1px solid var(--ilf-border);
   background: var(--ilf-surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ilf-ink) 7%, transparent);
+}
+
+.ilf-node.is-shape-card.is-kind-assign {
+  box-shadow:
+    inset 2.5px 0 0 color-mix(in srgb, var(--ilf-accent) 62%, transparent),
+    0 1px 3px color-mix(in srgb, var(--ilf-ink) 7%, transparent);
 }
 
 /* Capsule / Pill Shape (Start / Output / Return / Break) */
 .ilf-node.is-shape-capsule {
   border-radius: 999px;
-  border: 1px solid var(--ilf-border-strong);
+  border: 1px solid var(--ilf-border);
   background: var(--ilf-surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ilf-ink) 7%, transparent);
 }
 
 .ilf-node.is-kind-output,
@@ -489,6 +521,7 @@
 .ilf-node.is-shape-card.is-lineage,
 .ilf-node.is-shape-capsule.is-lineage {
   border-color: var(--ilf-accent);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--ilf-ink) 9%, transparent);
 }
 
 .ilf-node.is-shape-card.is-selected,
@@ -497,7 +530,7 @@
   border-width: 1.5px;
   box-shadow:
     0 0 0 2.5px var(--ilf-accent-glow),
-    0 4px 14px rgba(0, 0, 0, 0.18);
+    0 6px 16px color-mix(in srgb, var(--ilf-ink) 12%, transparent);
 }
 
 .ilf-node.is-shape-card.is-cursor:not(.is-selected),
@@ -523,19 +556,19 @@
 /* Floating Bottom Institutional HUD */
 .ilf-hud {
   position: absolute;
-  bottom: 10px;
+  bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 12;
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 3px 5px;
-  border-radius: 7px;
+  padding: 4px 6px;
+  border-radius: 9px;
   border: 1px solid var(--ilf-border);
   background: color-mix(in srgb, var(--ilf-surface-elevated) 92%, transparent);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--ilf-ink) 11%, transparent);
 }
 
 .ilf-hud-btn {
@@ -594,11 +627,36 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 24px;
+  gap: 8px;
+  padding: 28px 24px;
   color: var(--ilf-muted);
   font-size: 12px;
   text-align: center;
+}
+
+.ilf-empty-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--ilf-border-subtle);
+  background: var(--ilf-surface);
+  color: var(--ilf-accent-ink);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ilf-ink) 6%, transparent);
+  margin-bottom: 2px;
+}
+
+.ilf-empty strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ilf-ink);
+}
+
+.ilf-empty span {
+  max-width: 240px;
+  line-height: 1.5;
+  color: var(--ilf-muted);
 }
 
 /* ── CodeMirror IDE Bound Source-Line Illumination (Theme-Aligned Single + Dual Page) */

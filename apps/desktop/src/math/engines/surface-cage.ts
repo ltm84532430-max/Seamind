@@ -1,6 +1,11 @@
 import * as T from 'three';
 import { pickGeoGebraMajorStep } from '../scene-graph/math-ticks';
 import type { Vec3 } from '../solvers/multivariable';
+import {
+  buildMergedDashedLineSegments,
+  sharedThreeGeometryPool,
+  type DashedSegmentInput,
+} from '../../performance/gpu/three-batch-utils';
 
 export interface AxisTickSpec {
   step: number;
@@ -84,7 +89,7 @@ export function getCagePalette(isDark: boolean): CagePalette {
       tickNeedle: 0x7c8b9b,
       accentX: '#38a8e8',
       accentY: '#1fb88a',
-      accentZ: '#94a8bc',
+      accentZ: '#f0bc69',
       dropPlumb: '#cbd5e1',
     };
   }
@@ -105,19 +110,29 @@ export function getCagePalette(isDark: boolean): CagePalette {
     tickNeedle: 0x5b6c7d,
     accentX: '#0b74bd',
     accentY: '#0d8a64',
-    accentZ: '#4a6075',
+    accentZ: '#985a0b',
     dropPlumb: '#475569',
   };
 }
 
-export function formatCageTick(value: number): string {
+export function formatCageTick(value: number, step?: number): string {
   if (!Number.isFinite(value)) return '';
-  const cleaned = Math.abs(value) < 1e-10 ? 0 : value;
-  const abs = Math.abs(cleaned);
-  if (abs >= 1e4 || (abs > 0 && abs < 1e-3)) {
-    return cleaned.toExponential(1).replace(/\.0e/, 'e');
-  }
-  return String(Number(cleaned.toPrecision(4)));
+  if (value === 0) return '0';
+  const abs = Math.abs(value);
+  const digits =
+    step && step > 0
+      ? Math.min(
+          15,
+          Math.max(
+            4,
+            Math.floor(Math.log10(abs)) - Math.floor(Math.log10(step)) + 2,
+          ),
+        )
+      : 4;
+  const rounded = Number(value.toPrecision(digits));
+  return abs >= 1e6 || abs < 1e-3
+    ? rounded.toExponential().replace('e+', 'e')
+    : String(rounded);
 }
 
 export function generateAxisTicks(
@@ -126,13 +141,14 @@ export function generateAxisTicks(
   targetPx = 78,
 ): AxisTickSpec {
   const span = Math.max(max - min, 1e-9);
-  const step = pickGeoGebraMajorStep(span, 340, targetPx);
+  const step = pickGeoGebraMajorStep(span, 430, targetPx);
   const firstIdx = Math.ceil((min - step * 1e-6) / step);
   const lastIdx = Math.floor((max + step * 1e-6) / step);
   const major: number[] = [];
-  for (let i = firstIdx; i <= lastIdx; i++) {
+  for (let j = 0; j <= Math.min(64, lastIdx - firstIdx); j++) {
+    const i = firstIdx + j;
     const val =
-      Math.abs(i * step) < step * 1e-9 ? 0 : Number((i * step).toPrecision(10));
+      Math.abs(i * step) < step * 1e-9 ? 0 : Number((i * step).toPrecision(15));
     if (val >= min - span * 1e-5 && val <= max + span * 1e-5) {
       major.push(val);
     }
@@ -145,9 +161,10 @@ export function generateAxisTicks(
   const minorStep = step / 2;
   const mFirst = Math.ceil((min - minorStep * 1e-6) / minorStep);
   const mLast = Math.floor((max + minorStep * 1e-6) / minorStep);
-  for (let i = mFirst; i <= mLast; i++) {
+  for (let j = 0; j <= Math.min(64, mLast - mFirst); j++) {
+    const i = mFirst + j;
     if (i % 2 === 0) continue;
-    const val = Number((i * minorStep).toPrecision(10));
+    const val = Number((i * minorStep).toPrecision(15));
     if (val > min + span * 1e-4 && val < max - span * 1e-4) {
       minor.push(val);
     }
@@ -161,13 +178,16 @@ export function computeCageGeometrySpec(
 ): CageGeometrySpec {
   const dataMin: Vec3 = [bounds.min.x, bounds.min.y, bounds.min.z];
   const dataMax: Vec3 = [bounds.max.x, bounds.max.y, bounds.max.z];
-  const xSpan = Math.max(dataMax[0] - dataMin[0], 1e-4);
-  const ySpan = Math.max(dataMax[1] - dataMin[1], 1e-4);
-  const zSpan = Math.max(dataMax[2] - dataMin[2], 1e-4);
-  // Deliberate architectural breathing clearance so the 3D manifold never scrapes the coordinate cage
-  const xPad = xSpan * 0.085;
-  const yPad = ySpan * 0.085;
-  const zPad = zSpan * 0.085;
+  // Keep a visible reference frame for constant graphs without inflating
+  // the footprint of a tall surface with a compressed display Z scale.
+  const spanXY = Math.max(
+    dataMax[0] - dataMin[0],
+    dataMax[1] - dataMin[1],
+    1e-9,
+  );
+  const [xPad, yPad, zPad] = dataMax.map((max, i) =>
+    Math.max((max - dataMin[i]) * 0.06, spanXY * 0.04),
+  );
   const cageMin: Vec3 = [
     dataMin[0] - xPad,
     dataMin[1] - yPad,
@@ -351,8 +371,8 @@ export function buildInstitutionalCage(
     pushSeg(tickCoords, pTick, pTip);
     anchors.push({
       id: `tx-${xv}`,
-      text: formatCageTick(xv),
-      worldPos: pTick.clone().add(new T.Vector3(0, outDirY * tickLen * 2.8, 0)),
+      text: formatCageTick(xv, cage.ticks.x.step),
+      worldPos: pTick,
       role: 'tick',
       axis: 'x',
     });
@@ -371,8 +391,8 @@ export function buildInstitutionalCage(
     pushSeg(tickCoords, pTick, pTip);
     anchors.push({
       id: `ty-${yv}`,
-      text: formatCageTick(yv),
-      worldPos: pTick.clone().add(new T.Vector3(outDirX * tickLen * 2.8, 0, 0)),
+      text: formatCageTick(yv, cage.ticks.y.step),
+      worldPos: pTick,
       role: 'tick',
       axis: 'y',
     });
@@ -401,8 +421,8 @@ export function buildInstitutionalCage(
     pushSeg(tickCoords, pTick, pTip);
     anchors.push({
       id: `tz-${zv}`,
-      text: formatCageTick(zv),
-      worldPos: pTick.clone().addScaledVector(zTickVec, tickLen * 3.0),
+      text: formatCageTick(zv, cage.ticks.z.step),
+      worldPos: pTick,
       role: 'tick',
       axis: 'z',
     });
@@ -473,35 +493,49 @@ export function buildInstitutionalCage(
   );
   if (readingRails) group.add(readingRails);
 
-  // 5. Editorial monochrome axis titles sitting cleanly outside the tick row
-  anchors.push(
-    {
-      id: 'axis-x',
-      text: 'X',
-      worldPos: new T.Vector3(midX, pFrontY + outDirY * tickLen * 7.6, pFloorZ),
+  // The reading rails move with the camera. Mark the actual positive end
+  // in every quadrant, sharing a single draw call for the three tips.
+  const tips: number[] = [];
+  const colors: number[] = [];
+  function markPositive(axis: 'x' | 'y' | 'z', end: T.Vector3, color: string) {
+    const dir = new T.Vector3();
+    dir[axis] = 1;
+    const tip = end.clone().addScaledVector(dir, tickLen * 1.15);
+    const ink = new T.Color(color);
+    const u = new T.Vector3(axis === 'x' ? 0 : 1, axis === 'x' ? 1 : 0, 0);
+    const v = new T.Vector3().crossVectors(dir, u);
+    const ring = [u, v, u.clone().negate(), v.clone().negate()].map((offset) =>
+      end.clone().addScaledVector(offset, tickLen * 0.36),
+    );
+    for (let i = 0; i < 4; i++) {
+      tips.push(
+        ...tip.toArray(),
+        ...ring[i].toArray(),
+        ...ring[(i + 1) % 4].toArray(),
+      );
+      for (let j = 0; j < 3; j++) colors.push(ink.r, ink.g, ink.b);
+    }
+    anchors.push({
+      id: 'axis-' + axis,
+      text: axis.toUpperCase(),
+      worldPos: end.clone().addScaledVector(dir, tickLen * 3),
       role: 'axis',
-      axis: 'x',
-    },
-    {
-      id: 'axis-y',
-      text: 'Y',
-      worldPos: new T.Vector3(pFrontX + outDirX * tickLen * 7.6, midY, pFloorZ),
-      role: 'axis',
-      axis: 'y',
-    },
-    {
-      id: 'axis-z',
-      text: 'Z',
-      worldPos: new T.Vector3(
-        pZRailX,
-        pZRailY,
-        pCeilZ + (orient.floorZ < 0 ? 1 : -1) * tickLen * 3.1,
-      ),
-      role: 'axis',
-      axis: 'z',
-    },
+      axis,
+      colorCss: color,
+    });
+  }
+  markPositive('x', new T.Vector3(pMax.x, pFrontY, pFloorZ), pal.accentX);
+  markPositive('y', new T.Vector3(pFrontX, pMax.y, pFloorZ), pal.accentY);
+  markPositive('z', new T.Vector3(pZRailX, pZRailY, pMax.z), pal.accentZ);
+  const tipsGeometry = new T.BufferGeometry();
+  tipsGeometry.setAttribute('position', new T.Float32BufferAttribute(tips, 3));
+  tipsGeometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+  group.add(
+    new T.Mesh(
+      tipsGeometry,
+      new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }),
+    ),
   );
-
   return { group, anchors };
 }
 
@@ -545,6 +579,7 @@ export function buildProbeDropLines(
   const pRailY = project([frontX, y0, floorZ]);
   const pRailZ = project([zRailX, zRailY, z0]);
 
+  const dashedSegments: DashedSegmentInput[] = [];
   const addDashed = (
     a: T.Vector3,
     b: T.Vector3,
@@ -552,25 +587,20 @@ export function buildProbeDropLines(
     opacity: number,
     dash = 0.032,
   ) => {
-    const geo = new T.BufferGeometry().setFromPoints([a, b]);
-    const mat = new T.LineDashedMaterial({
+    dashedSegments.push({
+      a,
+      b,
       color,
-      dashSize: dash,
-      gapSize: dash * 0.72,
-      transparent: true,
       opacity,
-      depthWrite: false,
+      dashSize: dash,
+      gapRatio: 0.72,
     });
-    const line = new T.Line(geo, mat);
-    line.computeLineDistances();
-    line.renderOrder = 2;
-    group.add(line);
   };
 
   // Vertical plumb drop-line to floor + crisp drafting crosshair ring on floor
   addDashed(pProbe, pFloor, pal.dropPlumb, 0.58, 0.03);
   const ring = new T.Mesh(
-    new T.RingGeometry(0.013, 0.022, 24),
+    sharedThreeGeometryPool.unitRing(0.013, 0.022, 24),
     new T.MeshBasicMaterial({
       color: pal.dropPlumb,
       side: T.DoubleSide,
@@ -620,11 +650,19 @@ export function buildProbeDropLines(
     addDashed(pProbe, pOnYZ, pal.dropPlumb, 0.22, 0.03);
   }
 
+  // Merge all dashed probe drop lines into a single GPU shader draw call
+  const batchedDrops = buildMergedDashedLineSegments(dashedSegments, {
+    renderOrder: 2,
+  });
+  if (batchedDrops) {
+    group.add(batchedDrops);
+  }
+
   // Subtle live crosshair index ticks on X, Y, Z rails (no neon pills — clean monochrome HUD markers)
   const probeAnchors: CageHudAnchor[] = [
     {
       id: 'probe-x',
-      text: `x ${formatCageTick(x0)}`,
+      text: `x ${formatCageTick(x0, cage.ticks.x.step / 100)}`,
       worldPos: pRailX,
       role: 'probe',
       axis: 'x',
@@ -632,7 +670,7 @@ export function buildProbeDropLines(
     },
     {
       id: 'probe-y',
-      text: `y ${formatCageTick(y0)}`,
+      text: `y ${formatCageTick(y0, cage.ticks.y.step / 100)}`,
       worldPos: pRailY,
       role: 'probe',
       axis: 'y',
@@ -640,7 +678,7 @@ export function buildProbeDropLines(
     },
     {
       id: 'probe-z',
-      text: `z ${formatCageTick(z0)}`,
+      text: `z ${formatCageTick(z0, cage.ticks.z.step / 100)}`,
       worldPos: pRailZ,
       role: 'probe',
       axis: 'z',

@@ -42,6 +42,7 @@ self.onmessage = ({ data }: MessageEvent<AnalysisJob>) => {
           transfer: [
             mesh.positions.buffer,
             mesh.indices.buffer,
+            ...(mesh.normals ? [mesh.normals.buffer] : []),
             ...(mesh.uv ? [mesh.uv.buffer] : []),
           ],
         },

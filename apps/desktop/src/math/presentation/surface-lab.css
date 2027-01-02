@@ -336,6 +336,7 @@
 }
 .msa .msa-scene {
   position: relative;
+  container-type: inline-size;
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -409,7 +410,34 @@
 }
 
 /* Top-Left Bloomberg Institutional Telemetry Readout Strip */
+.msa-height-key {
+  position: absolute;
+  z-index: 4;
+  top: 12px;
+  right: 14px;
+  max-width: calc(100% - 28px);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border: 1px solid color-mix(in srgb, var(--ms-line) 46%, transparent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ms-canvas) 92%, transparent);
+  color: var(--ms-ink);
+  font: 500 11px/1.25 var(--mono, ui-monospace, Consolas, monospace);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.msa-height-key i {
+  width: clamp(48px, 9cqi, 100px);
+  height: 6px;
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px #0001;
+}
 .msa-telemetry-strip {
+  max-width: calc(100% - 300px);
+  box-sizing: border-box;
   position: absolute;
   top: 12px;
   left: 14px;
@@ -490,8 +518,9 @@
   );
   font-variant-numeric: tabular-nums;
   line-height: 1;
-  transition: opacity 90ms linear;
-  will-change: transform, opacity;
+  text-shadow:
+    0 0 3px var(--ms-canvas),
+    0 0 2px var(--ms-canvas);
 }
 .msa-hud-item.is-tick {
   font-size: 10px;
@@ -499,15 +528,18 @@
   color: color-mix(in srgb, var(--ms-muted) 86%, var(--ms-ink));
 }
 .msa-hud-item.is-slopeTick {
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 500;
-  color: color-mix(in srgb, var(--ms-muted) 72%, transparent);
+  color: var(--ms-muted);
 }
 .msa-hud-item.is-axis {
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.1em;
-  color: color-mix(in srgb, var(--ms-ink) 82%, var(--ms-muted));
+  color: var(--hud-accent, var(--ms-ink));
+  border: 1px solid color-mix(in srgb, currentColor 48%, transparent);
+  background: var(--ms-canvas);
+  border-radius: 3px;
+  padding: 3px 5px;
 }
 .msa-hud-item.is-probe {
   font-size: 10px;
@@ -519,6 +551,34 @@
   padding: 2px 5px;
   border-radius: 2px;
   z-index: 3;
+}
+@container (max-width: 850px) {
+  .msa-telemetry-strip {
+    gap: 7px;
+  }
+  .msa-tel-kv small {
+    display: none;
+  }
+  .msa .msa-caption-left > span {
+    display: none;
+  }
+}
+@container (max-width: 620px) {
+  .msa .msa-scene:has(.msa-telemetry-strip) .msa-height-key {
+    top: 46px;
+    left: 14px;
+    right: auto;
+  }
+  .msa-telemetry-strip {
+    max-width: calc(100% - 28px);
+    min-height: 26px;
+    padding: 4px 6px;
+  }
+}
+@container (max-width: 410px) {
+  .msa .msa-scene:has(.msa-telemetry-strip) .msa-height-key {
+    display: none;
+  }
 }
 .msa .msa-scene [role='status'] {
   max-width: 90%;

@@ -92,6 +92,7 @@ function initial(spec: SurfaceSpec): Vec3 {
 }
 function sources({ gradient, doc, objects, parameters }: Props) {
   const options: Record<string, SurfaceSpec> = {};
+  const tints = new Map<string, string>();
   if (gradient) {
     const g = doc.gradient3d;
     options['当前损失曲面'] = {
@@ -106,7 +107,9 @@ function sources({ gradient, doc, objects, parameters }: Props) {
   for (const [i, o] of objects.entries()) {
     if (o.kind !== 'surface-3d' || !o.visible) continue;
     const b = resolveSurfaceDomain(o.domain);
-    options['对象 ' + (i + 1) + ' · ' + (o.label || o.raw)] = {
+    const key = '对象 ' + (i + 1) + ' · ' + (o.label || o.raw);
+    tints.set(key, o.color);
+    options[key] = {
       kind: 'graph',
       params: Object.fromEntries(parameters.map((p) => [p.name, p.value])),
       formulas: [surfaceExpression(o.raw)],
@@ -115,7 +118,7 @@ function sources({ gradient, doc, objects, parameters }: Props) {
       bounds: [b.min, b.max, b.min2 ?? b.min, b.max2 ?? b.max, -1, 1],
     };
   }
-  return { ...options, ...examples };
+  return { choices: { ...options, ...examples }, tints };
 }
 
 function Coordinate({
@@ -153,7 +156,7 @@ function Coordinate({
 
 export default function SurfaceLab(props: Props) {
   const { doc, panel, gradient, onSave, pythonPath, onClose } = props;
-  const [choices] = useState(() => sources(props));
+  const [{ choices, tints }] = useState(() => sources(props));
   const [source, setSource] = useState(Object.keys(choices)[0]);
   const [draft, setDraft] = useState(choices[source]);
   const [spec, setSpec] = useState(draft);
@@ -1089,6 +1092,7 @@ export default function SurfaceLab(props: Props) {
         </StageTools>
         <div className="msa-scene">
           <SurfaceAnalysisViewport
+            tint={tints.get(source)}
             clip={clip}
             mesh={mesh}
             graph={graph}

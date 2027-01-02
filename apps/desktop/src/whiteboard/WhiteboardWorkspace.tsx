@@ -56,6 +56,7 @@ import {
   whiteboardToSvg,
 } from './whiteboard-export';
 import { readExcalidraw, writeExcalidraw } from './whiteboard-excalidraw';
+import { WhiteboardGpuUnderlay } from './engine';
 import {
   WhiteboardInspector,
   type WhiteboardInspectorAction,
@@ -4278,6 +4279,23 @@ export default function WhiteboardWorkspace({
     () => new Set(selectedStrokeIds),
     [selectedStrokeIds],
   );
+  const [gpuStrokeUnderlayReady, setGpuStrokeUnderlayReady] = useState(false);
+  const shouldOffloadStrokesToGpu = (doc?.strokes.length ?? 0) >= 64;
+  const gpuBackgroundStrokes = useMemo(() => {
+    if (!shouldOffloadStrokesToGpu || !doc) return emptyStrokes;
+    return doc.strokes.filter((s) => !selectedStrokeSet.has(s.id));
+  }, [shouldOffloadStrokesToGpu, doc, selectedStrokeSet]);
+  const svgForegroundStrokes = useMemo(() => {
+    const all = doc?.strokes ?? emptyStrokes;
+    if (!shouldOffloadStrokesToGpu || !gpuStrokeUnderlayReady) return all;
+    if (selectedStrokeSet.size === 0) return emptyStrokes;
+    return all.filter((s) => selectedStrokeSet.has(s.id));
+  }, [
+    doc?.strokes,
+    shouldOffloadStrokesToGpu,
+    gpuStrokeUnderlayReady,
+    selectedStrokeSet,
+  ]);
   const selectedStrokesBounds = useMemo(() => {
     if (!doc || selectedStrokeSet.size === 0) return null;
     const matched = doc.strokes.filter((s) => selectedStrokeSet.has(s.id));
@@ -5311,6 +5329,21 @@ export default function WhiteboardWorkspace({
                 <small>双击画布建立节点 · Tab 延展分支 · 空格拖动画布</small>
               </div>
             )}
+          {/* WebGL2 GPU Underlay for high stroke-count boards (>= 64 strokes) */}
+          {shouldOffloadStrokesToGpu &&
+            viewportSize.width > 0 &&
+            viewportSize.height > 0 && (
+              <WhiteboardGpuUnderlay
+                width={viewportSize.width}
+                height={viewportSize.height}
+                panX={vp.x}
+                panY={vp.y}
+                zoom={vp.zoom}
+                paperPattern="blank"
+                strokes={gpuBackgroundStrokes}
+                onAvailabilityChange={setGpuStrokeUnderlayReady}
+              />
+            )}
           {/* World Transform Container */}
           <div
             className="wb-world"
@@ -5560,9 +5593,9 @@ export default function WhiteboardWorkspace({
               ),
             )}
 
-            {/* Freehand Strokes SVG Layer */}
+            {/* Freehand Strokes SVG Layer (selected/live strokes when GPU underlay handles bulk ink) */}
             <WhiteboardStrokeLayer
-              strokes={doc?.strokes ?? emptyStrokes}
+              strokes={svgForegroundStrokes}
               liveStroke={liveStroke}
               selectedStrokeIds={selectedStrokeSet}
             />

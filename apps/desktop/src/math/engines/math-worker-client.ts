@@ -1,4 +1,5 @@
 import { evaluateBytecodeGrid2D } from './math-bytecode-vm';
+import { nativeMathEngine } from './NativeMathEngine';
 import type {
   MathWorkerRequest,
   MathWorkerResponse,
@@ -47,6 +48,16 @@ export async function evalGrid2DInWorker(
   xValues: number[],
   yValues: number[],
 ): Promise<Float64Array> {
+  // Primary path: multi-threaded Rust bytecode VM + zero-copy binary Float64Array
+  const nativeValues = await nativeMathEngine.evalGrid2D(
+    expression,
+    xValues,
+    yValues,
+  );
+  if (nativeValues && nativeValues.length === xValues.length * yValues.length) {
+    return nativeValues;
+  }
+
   const worker = ensureWorker();
   if (!worker) {
     return evaluateBytecodeGrid2D(expression, xValues, yValues);

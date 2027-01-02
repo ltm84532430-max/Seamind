@@ -39,6 +39,11 @@ import {
   type SpatialPickGrid,
 } from './architecture-constellation-model';
 import { ArchitectureAiExplainPanel } from './ArchitectureAiExplainPanel';
+import {
+  GraphInstanceBatch,
+  parseCssColorToRgba,
+  WebGL2GraphRenderer,
+} from '../../performance/gpu/webgl2-graph-engine';
 import './architecture-constellation.css';
 
 export interface ArchitectureConstellationProps {
@@ -214,6 +219,9 @@ export function ArchitectureConstellation({
 
   // Refs for Retina Canvas 2D + Sleep-on-Rest RAF + zero-rerender tooltip
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glRendererRef = useRef<WebGL2GraphRenderer | null>(null);
+  const gpuBatchRef = useRef<GraphInstanceBatch>(new GraphInstanceBatch());
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const tooltipPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -719,6 +727,10 @@ export function ArchitectureConstellation({
     };
     syncCanvasSize();
 
+    const glEl = glCanvasRef.current;
+    const glRenderer = glEl ? WebGL2GraphRenderer.tryCreate(glEl) : null;
+    glRendererRef.current = glRenderer;
+
     const resizeObserver = new ResizeObserver(syncCanvasSize);
     if (stageRef.current) resizeObserver.observe(stageRef.current);
 
@@ -734,11 +746,33 @@ export function ArchitectureConstellation({
       const { surfaceCanvas, inkPrimary, inkSecondary, accent, borderStrong } =
         themeColorsRef.current;
 
+      const useGpuEdges = Boolean(glRendererRef.current?.isAvailable());
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = surfaceCanvas;
-      ctx.fillRect(0, 0, w, h);
+      if (useGpuEdges) {
+        ctx.clearRect(0, 0, w, h);
+      } else {
+        ctx.fillStyle = surfaceCanvas;
+        ctx.fillRect(0, 0, w, h);
+      }
 
-      if (!snap || !buf || buf.count === 0) return;
+      if (!snap || !buf || buf.count === 0) {
+        if (useGpuEdges && glRendererRef.current) {
+          const emptyBatch = gpuBatchRef.current;
+          emptyBatch.reset();
+          glRendererRef.current.render(
+            {
+              width: w,
+              height: h,
+              dpr,
+              offsetX: -w * 0.5,
+              offsetY: -h * 0.5,
+              zoom: 1,
+            },
+            emptyBatch,
+          );
+        }
+        return;
+      }
 
       const nodes = snap.nodes;
       const edges = snap.edges;
@@ -988,8 +1022,147 @@ export function ArchitectureConstellation({
       }
       topBarHitsRef.current = nextHits;
 
-      // ── 2) Batched Directory Structure Mesh (max 2 stroke calls!) ──
-      if (layers.dir && (vMode === 'structure' || vMode === 'all')) {
+      // ── 2 & 3) GPU Instanced WebGL2 Edge Pass (dir + dependency + cycle curves) ──
+      const showImportLayer =
+        layers.dep &&
+        (vMode === 'imports' || vMode === 'all' || vMode === 'structure');
+      const showCallLayer =
+        layers.dep && (vMode === 'calls' || vMode === 'all');
+
+      let edgesRenderedOnGpu = false;
+      if (useGpuEdges && glRendererRef.current) {
+        const batch = gpuBatchRef.current;
+        batch.reset();
+
+        if (layers.dir && (vMode === 'structure' || vMode === 'all')) {
+          const dirRgba = parseCssColorToRgba(
+            borderStrong,
+            hasFocus ? 0.045 : 0.26,
+          );
+          const dirW = 0.8 / cam.scale;
+          for (let i = 0; i < edges.length; i += 1) {
+            const e = edges[i];
+            if (e.kind !== 'dir') continue;
+            if (mask && (!mask[e.from] || !mask[e.to])) continue;
+            batch.pushStraightEdge(
+              buf.x[e.from],
+              buf.y[e.from],
+              buf.x[e.to],
+              buf.y[e.to],
+              dirW,
+              dirRgba,
+            );
+          }
+          if (hasFocus) {
+            const relRgba = parseCssColorToRgba(inkSecondary, 0.65);
+            const relW = 1.25 / cam.scale;
+            for (let i = 0; i < edges.length; i += 1) {
+              const e = edges[i];
+              if (e.kind !== 'dir') continue;
+              if (mask && (!mask[e.from] || !mask[e.to])) continue;
+              const isRel =
+                focusIdx !== null
+                  ? e.from === focusIdx || e.to === focusIdx
+                  : focusFam !== null &&
+                    nodes[e.from].familyKey === focusFam &&
+                    nodes[e.to].familyKey === focusFam;
+              if (!isRel) continue;
+              batch.pushStraightEdge(
+                buf.x[e.from],
+                buf.y[e.from],
+                buf.x[e.to],
+                buf.y[e.to],
+                relW,
+                relRgba,
+              );
+            }
+          }
+        }
+
+        if (showImportLayer || showCallLayer) {
+          const bgBudget =
+            vMode === 'structure' ? 320 : vMode === 'all' ? 1400 : 1800;
+          let drawnBg = 0;
+          const depRgba = parseCssColorToRgba(
+            vMode === 'calls' ? '#2f8572' : inkSecondary,
+            hasFocus ? 0.035 : vMode === 'structure' ? 0.08 : 0.22,
+          );
+          const depW = (vMode === 'structure' ? 0.6 : 0.8) / cam.scale;
+          for (let i = 0; i < edges.length; i += 1) {
+            const e = edges[i];
+            if (e.kind === 'dir') continue;
+            if (e.isCycle && layers.cycles) continue;
+            if (vMode === 'structure' && e.isCrossFamily && e.count < 2)
+              continue;
+            if (vMode === 'calls' && e.kind !== 'call' && e.kind !== 'ipc')
+              continue;
+            if (vMode === 'imports' && e.kind !== 'import' && e.kind !== 'ipc')
+              continue;
+            if (mask && (!mask[e.from] || !mask[e.to])) continue;
+            if (focusIdx !== null && (e.from === focusIdx || e.to === focusIdx))
+              continue;
+            if (drawnBg >= bgBudget && cam.scale < 1.35) break;
+            drawnBg += 1;
+            const ax = buf.x[e.from];
+            const ay = buf.y[e.from];
+            const bx = buf.x[e.to];
+            const by = buf.y[e.to];
+            const mx = (ax + bx) * 0.5 - (by - ay) * 0.08;
+            const my = (ay + by) * 0.5 + (bx - ax) * 0.08;
+            batch.pushCurvedEdge(ax, ay, mx, my, bx, by, depW, depRgba);
+          }
+        }
+
+        if (layers.cycles && snap.stats.cycleCount > 0) {
+          const showFullCycles =
+            scopeRef.current === 'risk' ||
+            vMode === 'imports' ||
+            vMode === 'all';
+          const cycleEdgeCap = showFullCycles ? 600 : 28;
+          let drawnCycles = 0;
+          const cycRgba = parseCssColorToRgba(
+            '#e11d48',
+            showFullCycles ? (hasFocus ? 0.16 : 0.62) : hasFocus ? 0.06 : 0.22,
+          );
+          const cycW = (showFullCycles ? 1.15 : 0.85) / cam.scale;
+          for (let i = 0; i < edges.length; i += 1) {
+            const e = edges[i];
+            if (!e.isCycle || e.kind === 'dir') continue;
+            if (mask && (!mask[e.from] || !mask[e.to])) continue;
+            if (focusIdx !== null && (e.from === focusIdx || e.to === focusIdx))
+              continue;
+            if (!showFullCycles && e.isCrossFamily) continue;
+            if (drawnCycles >= cycleEdgeCap) break;
+            drawnCycles += 1;
+            const ax = buf.x[e.from];
+            const ay = buf.y[e.from];
+            const bx = buf.x[e.to];
+            const by = buf.y[e.to];
+            const mx = (ax + bx) * 0.5 - (by - ay) * 0.12;
+            const my = (ay + by) * 0.5 + (bx - ax) * 0.12;
+            batch.pushCurvedEdge(ax, ay, mx, my, bx, by, cycW, cycRgba);
+          }
+        }
+
+        edgesRenderedOnGpu = glRendererRef.current.render(
+          {
+            width: w,
+            height: h,
+            dpr,
+            offsetX: cam.tx - w * 0.5,
+            offsetY: cam.ty - h * 0.5,
+            zoom: cam.scale,
+          },
+          batch,
+        );
+      }
+
+      // Fallback Canvas2D edge passes when WebGL2 is unavailable
+      if (
+        !edgesRenderedOnGpu &&
+        layers.dir &&
+        (vMode === 'structure' || vMode === 'all')
+      ) {
         ctx.strokeStyle = borderStrong;
         ctx.lineWidth = 0.8 / cam.scale;
         ctx.globalAlpha = hasFocus ? 0.045 : 0.26;
@@ -1026,15 +1199,8 @@ export function ArchitectureConstellation({
         }
       }
 
-      // ── 3) Batched Import / Call / IPC Dependency Curves + Blast Radius + Cycle Highlights ──
-      const showImportLayer =
-        layers.dep &&
-        (vMode === 'imports' || vMode === 'all' || vMode === 'structure');
-      const showCallLayer =
-        layers.dep && (vMode === 'calls' || vMode === 'all');
-
-      // Pass A: Background dependency mesh (whisper-clean in structure overview, full in imports/calls/all)
-      if (showImportLayer || showCallLayer) {
+      // Pass A: Background dependency mesh (Canvas2D fallback)
+      if (!edgesRenderedOnGpu && (showImportLayer || showCallLayer)) {
         const bgBudget =
           vMode === 'structure' ? 320 : vMode === 'all' ? 1400 : 1800;
         let drawnBg = 0;
@@ -1049,15 +1215,15 @@ export function ArchitectureConstellation({
         for (let i = 0; i < edges.length; i += 1) {
           const e = edges[i];
           if (e.kind === 'dir') continue;
-          if (e.isCycle && layers.cycles) continue; // drawn in dedicated cycle pass
-          if (vMode === 'structure' && e.isCrossFamily && e.count < 2) continue; // avoid cross-canvas spaghetti in overview
+          if (e.isCycle && layers.cycles) continue;
+          if (vMode === 'structure' && e.isCrossFamily && e.count < 2) continue;
           if (vMode === 'calls' && e.kind !== 'call' && e.kind !== 'ipc')
             continue;
           if (vMode === 'imports' && e.kind !== 'import' && e.kind !== 'ipc')
             continue;
           if (mask && (!mask[e.from] || !mask[e.to])) continue;
           if (focusIdx !== null && (e.from === focusIdx || e.to === focusIdx)) {
-            continue; // drawn in vibrant focus pass
+            continue;
           }
           if (drawnBg >= bgBudget && cam.scale < 1.35) break;
           drawnBg += 1;
@@ -1075,11 +1241,8 @@ export function ArchitectureConstellation({
         ctx.stroke();
       }
 
-      // Pass B: Tarjan Circular Dependency Loop Edges
-      // In default Directory overview, keep a whisper-soft capped backbone (nodes keep dashed coral halos,
-      // and hovering/selecting any cycle node illuminates its full crimson loop via Pass C!).
-      // In Risk scope or Imports/All modes, show full vivid coral cycle curves.
-      if (layers.cycles && snap.stats.cycleCount > 0) {
+      // Pass B: Tarjan Circular Dependency Loop Edges (Canvas2D fallback)
+      if (!edgesRenderedOnGpu && layers.cycles && snap.stats.cycleCount > 0) {
         const showFullCycles =
           scopeRef.current === 'risk' || vMode === 'imports' || vMode === 'all';
         const cycleEdgeCap = showFullCycles ? 600 : 28;
@@ -1488,6 +1651,8 @@ export function ArchitectureConstellation({
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
+      glRenderer?.dispose();
+      glRendererRef.current = null;
       scheduleTickRef.current = () => {};
     };
   }, [active, readThemeColors, requestPaint]);
@@ -2041,10 +2206,24 @@ export function ArchitectureConstellation({
             </div>
           )}
 
-          {/* Main Retina Canvas 2D Stage */}
+          {/* Main WebGL2 GPU Underlay + Retina Canvas 2D Stage */}
           <div className="aconst-stage" ref={stageRef}>
             <canvas
+              ref={glCanvasRef}
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                pointerEvents: 'none',
+                display: 'block',
+                background: 'var(--ui-surface-canvas)',
+              }}
+            />
+            <canvas
               ref={canvasRef}
+              style={{ position: 'relative', zIndex: 1 }}
               className={`aconst-canvas${cursorStyle === 'grabbing' ? ' is-dragging' : cursorStyle === 'pointer' ? ' is-pointer' : ''}`}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}

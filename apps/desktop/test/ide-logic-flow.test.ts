@@ -16,12 +16,15 @@ import {
 } from '../src/terminal/ide/logic-flow/fast-flow-engine';
 import {
   analyzeFlow,
+  buildClassBlueprint,
   buildFlowSteps,
   buildLocalStepInsight,
   buildScopeDataFlow,
   buildStepReplayMap,
   buildStepSubItems,
   canExpandFlowStep,
+  classifyFlowStepRole,
+  detectFlowSyntaxWarnings,
   extractScopeParameters,
   scopeAtLine,
 } from '../src/terminal/ide/logic-flow/flow-overview';
@@ -734,6 +737,83 @@ describe('Logic scope and path boundaries', () => {
     let item = buildStepSubItems(buildFlowSteps(model.root)[0])[0];
     for (let depth = 0; depth < 3; depth++) item = item.branches![0].items[0];
     expect(item).toMatchObject({ startLine: 4, endLine: 5 });
+  });
+
+  it('builds OOP class blueprint (attributes, method roles, instance calls) and detects Python indent anomalies', () => {
+    const cleanAccountPy = [
+      'class Account:',
+      '    # 初始化账户余额',
+      '    def __init__(self, balance):',
+      '        self.balance = balance',
+      '',
+      '    # 存钱',
+      '    def deposit(self, money):',
+      '        self.balance += money',
+      '',
+      '    # 取钱',
+      '    def withdraw(self, money):',
+      '        self.balance -= money',
+      '',
+      '    # 查询余额',
+      '    def show(self):',
+      '        print("账户余额:", self.balance)',
+      '',
+      'account1 = Account(1000)',
+      'account1.deposit(500)',
+      'account1.withdraw(300)',
+      'account1.show()',
+    ].join('\n');
+
+    expect(detectFlowSyntaxWarnings(cleanAccountPy, 'python')).toEqual([]);
+
+    const model = analyzeFlow(cleanAccountPy, 'python', 'account.py');
+    const accountClass = model.scopes.find(
+      (s) => s.kind === 'class' && s.name === 'Account',
+    )!;
+    expect(accountClass).toBeDefined();
+
+    const bp = buildClassBlueprint(accountClass, model);
+    expect(bp.methods.map((m) => [m.scope.name, m.role])).toEqual([
+      ['__init__', 'ctor'],
+      ['deposit', 'mutator'],
+      ['withdraw', 'mutator'],
+      ['show', 'reader'],
+    ]);
+    expect(
+      bp.methods.every((m) => m.calledFromMain || m.scope.name === '__init__'),
+    ).toBe(true);
+    expect(bp.attributes).toHaveLength(1);
+    expect(bp.attributes[0]).toMatchObject({
+      name: 'self.balance',
+      initializedIn: ['__init__'],
+      mutatedIn: ['deposit', 'withdraw'],
+      readIn: ['show'],
+    });
+    expect(bp.usageCalls.map((c) => c.to.name)).toEqual([
+      'Account',
+      'deposit',
+      'withdraw',
+      'show',
+    ]);
+
+    // Indentation anomaly (5 spaces on `def show` vs 4 spaces on sibling methods)
+    const brokenIndentPy = cleanAccountPy.replace(
+      '    def show(self):',
+      '     def show(self):',
+    );
+    const warnings = detectFlowSyntaxWarnings(brokenIndentPy, 'python');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.line).toBe(15);
+    expect(warnings[0]?.message).toContain('show');
+
+    // Step role classification on trading_v1 buy()
+    const tradingModel = analyzeFlow(TRADING_V1_PY, 'python', 'trading_v1.py');
+    const buySteps = buildFlowSteps(
+      tradingModel.scopes.find((s) => s.name === 'buy')!,
+    );
+    expect(classifyFlowStepRole(buySteps[0]!)).toBe('guard');
+    expect(classifyFlowStepRole(buySteps[3]!)).toBe('mutation');
+    expect(classifyFlowStepRole(buySteps[buySteps.length - 1]!)).toBe('return');
   });
 });
 

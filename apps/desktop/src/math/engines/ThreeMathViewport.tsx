@@ -24,6 +24,14 @@ import type {
 } from '../step-through/math-process-types';
 import { createSurfaceContourShaderMaterial } from './glsl-math-shaders';
 import {
+  buildInstancedMarkerBatch,
+  buildMergedVertexColorLineSegments,
+  disposeObject3DSafe,
+  sharedThreeGeometryPool,
+  type ColoredPolylineInput,
+  type InstancedMarkerInput,
+} from '../../performance/gpu/three-batch-utils';
+import {
   projectToScreen,
   type HudAxisTick,
   type HudSceneAnchors,
@@ -94,31 +102,7 @@ const OPTIMIZER_COLORS: Record<GradientOptimizerKind, number> = {
 };
 
 function disposeObject3D(obj: THREE.Object3D): void {
-  obj.traverse((child) => {
-    if (child instanceof THREE.Sprite) {
-      const mat = child.material;
-      if (mat.map && !mat.userData.sharedCachedTexture) {
-        mat.map.dispose();
-      }
-      mat.dispose();
-      return;
-    }
-    if (
-      child instanceof THREE.Mesh ||
-      child instanceof THREE.Line ||
-      child instanceof THREE.LineSegments ||
-      child instanceof THREE.Points ||
-      child instanceof THREE.InstancedMesh
-    ) {
-      child.geometry?.dispose();
-      const mat = child.material;
-      if (Array.isArray(mat)) {
-        mat.forEach((m) => m.dispose());
-      } else if (mat) {
-        mat.dispose();
-      }
-    }
-  });
+  disposeObject3DSafe(obj);
 }
 
 function heightColor(t: number, dark: boolean): THREE.Color {
@@ -1766,7 +1750,7 @@ function buildGradient3dScene(
     }
   }
 
-  // Optimizer trajectories & active markers
+  // Optimizer trajectories & active markers (batched into 3 GPU draw calls total)
   let leadPoint: {
     x: number;
     y: number;
@@ -1774,6 +1758,10 @@ function buildGradient3dScene(
     gx: number;
     gy: number;
   } | null = null;
+  const trajPolylines: ColoredPolylineInput[] = [];
+  const shadowPolylines: ColoredPolylineInput[] = [];
+  const activeMarkers: InstancedMarkerInput[] = [];
+
   for (let optIdx = 0; optIdx < config.optimizers.length; optIdx += 1) {
     const opt = config.optimizers[optIdx]!;
     const fullPath = result.trajectories[opt];
@@ -1792,47 +1780,44 @@ function buildGradient3dScene(
       return p;
     });
     if (worldPts.length >= 2) {
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(worldPts);
-      root.add(
-        new THREE.Line(
-          lineGeo,
-          new THREE.LineBasicMaterial({ color: colorHex }),
-        ),
-      );
-      // Floor shadow projection of trajectory
-      const floorPts = worldPts.map(
-        (p) => new THREE.Vector3(p.x, floorY + 0.02, p.z),
-      );
-      root.add(
-        new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints(floorPts),
-          new THREE.LineBasicMaterial({
-            color: colorHex,
-            transparent: true,
-            opacity: 0.32,
-          }),
-        ),
-      );
+      trajPolylines.push({ points: worldPts, color: colorHex });
+      shadowPolylines.push({
+        points: worldPts.map((p) => new THREE.Vector3(p.x, floorY + 0.02, p.z)),
+        color: colorHex,
+      });
     }
 
     const active = slice[slice.length - 1]!;
     const activeWorld = worldPts[worldPts.length - 1]!;
-    const ball = new THREE.Mesh(
-      new THREE.SphereGeometry(0.045, 16, 16),
-      new THREE.MeshStandardMaterial({
-        color: colorHex,
-        emissive: colorHex,
-        emissiveIntensity: 0.28,
-        roughness: 0.25,
-      }),
-    );
-    ball.position.copy(activeWorld);
-    root.add(ball);
+    activeMarkers.push({
+      position: activeWorld,
+      radius: 0.045,
+      color: colorHex,
+    });
 
     if (!leadPoint) {
       leadPoint = active;
     }
   }
+
+  const batchedTraj = buildMergedVertexColorLineSegments(trajPolylines, {
+    opacity: 1,
+    transparent: false,
+  });
+  if (batchedTraj) root.add(batchedTraj);
+
+  const batchedShadows = buildMergedVertexColorLineSegments(shadowPolylines, {
+    opacity: 0.32,
+    transparent: true,
+    depthWrite: false,
+  });
+  if (batchedShadows) root.add(batchedShadows);
+
+  const batchedBalls = buildInstancedMarkerBatch(activeMarkers, {
+    segments: 16,
+    roughness: 0.25,
+  });
+  if (batchedBalls) root.add(batchedBalls);
 
   // Tangent plane & negative gradient descent arrow at lead point
   if (config.showTangentPlane && leadPoint) {
@@ -1957,10 +1942,8 @@ function buildVectorField3dScene(
   // GPU InstancedMesh Vector Lattice Arrows (2 draw calls total instead of 2*N^3)
   const validArrows = result.arrows.filter((a) => a.magnitude >= 1e-4);
   if (validArrows.length > 0) {
-    const unitShaftGeo = new THREE.CylinderGeometry(0.007, 0.007, 1, 6);
-    unitShaftGeo.translate(0, 0.5, 0);
-    const unitHeadGeo = new THREE.ConeGeometry(0.018, 1, 8);
-    unitHeadGeo.translate(0, 0.5, 0);
+    const unitShaftGeo = sharedThreeGeometryPool.unitCylinder(0.007, 6);
+    const unitHeadGeo = sharedThreeGeometryPool.unitCone(0.018, 8);
     const instMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
     });
@@ -2019,25 +2002,24 @@ function buildVectorField3dScene(
     root.add(shaftInst, headInst);
   }
 
-  // RK4 Streamlines
+  // RK4 Streamlines (merged into 1 vertex-colored GPU LineSegments draw call)
   const streamColors = [
     0x38bdf8, 0xf59e0b, 0x34d399, 0xf472b6, 0xa78bfa, 0xfb7185,
   ];
+  const streamPolylines: ColoredPolylineInput[] = [];
   result.streamlines.forEach((pts, idx) => {
-    const worldPts = pts.map(([x, y, z]) => mathToThree(x, y, z));
-    if (worldPts.length < 2) return;
-    const geo = new THREE.BufferGeometry().setFromPoints(worldPts);
-    root.add(
-      new THREE.Line(
-        geo,
-        new THREE.LineBasicMaterial({
-          color: streamColors[idx % streamColors.length],
-          transparent: true,
-          opacity: 0.9,
-        }),
-      ),
-    );
+    if (pts.length < 2) return;
+    streamPolylines.push({
+      points: pts.map(([x, y, z]) => mathToThree(x, y, z)),
+      color: streamColors[idx % streamColors.length]!,
+    });
   });
+  const batchedStreams = buildMergedVertexColorLineSegments(streamPolylines, {
+    opacity: 0.9,
+    transparent: true,
+    depthWrite: false,
+  });
+  if (batchedStreams) root.add(batchedStreams);
 }
 
 function buildParametric3dScene(

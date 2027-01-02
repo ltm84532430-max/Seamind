@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
 import * as THREE from 'three';
 import { spreadStart } from '../../literature/paper-pdf-layout';
+import type { PdfDocumentSession } from '../../pdf';
+import { PdfTextureProvider } from '../../pdf/PdfTextureProvider';
 import {
   clampNumber,
   computeBookDimensions,
@@ -29,7 +31,6 @@ import { fallbackClothPalette } from './spine-palette';
 import './folio-pdf-3d.css';
 
 const LIGHTING_STORAGE_KEY = 'seamind:folio3d:lighting';
-const MAX_TEXTURE_CACHE = 8;
 
 function loadLightingPreset(): FolioLightingPreset {
   try {
@@ -49,164 +50,6 @@ function saveLightingPreset(preset: FolioLightingPreset): void {
   }
 }
 
-interface CachedPageTexture {
-  texture: THREE.CanvasTexture;
-  scale: number;
-  lastUsed: number;
-}
-
-class PdfPageTextureCache {
-  private readonly cache = new Map<number, CachedPageTexture>();
-  private readonly inflight = new Map<
-    number,
-    { scale: number; task: RenderTask | null; cancelled: boolean }
-  >();
-  private tick = 0;
-  private disposed = false;
-
-  constructor(
-    private readonly pdf: PDFDocumentProxy,
-    private readonly maxAnisotropy: number,
-    private readonly onTextureReady: (pageNumber: number) => void,
-  ) {}
-
-  get(pageNumber: number): THREE.CanvasTexture | null {
-    const hit = this.cache.get(pageNumber);
-    if (!hit) return null;
-    hit.lastUsed = ++this.tick;
-    return hit.texture;
-  }
-
-  request(pageNumber: number, desiredScale: number, pageCount: number): void {
-    if (this.disposed) return;
-    if (pageNumber < 1 || pageNumber > pageCount) return;
-
-    const existing = this.cache.get(pageNumber);
-    if (existing && existing.scale >= desiredScale - 0.15) {
-      existing.lastUsed = ++this.tick;
-      return;
-    }
-
-    const pending = this.inflight.get(pageNumber);
-    if (pending && pending.scale >= desiredScale - 0.15) return;
-    if (pending) {
-      pending.cancelled = true;
-      try {
-        pending.task?.cancel();
-      } catch {
-        // Ignore cancel errors
-      }
-      this.inflight.delete(pageNumber);
-    }
-
-    const entry = {
-      scale: desiredScale,
-      task: null as RenderTask | null,
-      cancelled: false,
-    };
-    this.inflight.set(pageNumber, entry);
-
-    void this.renderPage(pageNumber, desiredScale, entry);
-  }
-
-  private async renderPage(
-    pageNumber: number,
-    scale: number,
-    entry: { scale: number; task: RenderTask | null; cancelled: boolean },
-  ): Promise<void> {
-    try {
-      const page = await this.pdf.getPage(pageNumber);
-      if (this.disposed || entry.cancelled) return;
-
-      const viewport = page.getViewport({ scale });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(2, Math.floor(viewport.width));
-      canvas.height = Math.max(2, Math.floor(viewport.height));
-      const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) return;
-
-      // Crisp warm-white paper base before pdf.js draws ink
-      ctx.fillStyle = '#fcfaf4';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      const task = page.render({
-        canvasContext: ctx,
-        canvas,
-        viewport,
-      });
-      entry.task = task;
-      await task.promise;
-
-      if (this.disposed || entry.cancelled) {
-        canvas.width = 1;
-        canvas.height = 1;
-        return;
-      }
-
-      const texture = new THREE.CanvasTexture(canvas);
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.anisotropy = Math.min(8, this.maxAnisotropy);
-      texture.minFilter = THREE.LinearMipmapLinearFilter;
-      texture.magFilter = THREE.LinearFilter;
-      texture.generateMipmaps = true;
-      texture.needsUpdate = true;
-
-      const old = this.cache.get(pageNumber);
-      if (old) {
-        old.texture.dispose();
-      }
-      this.cache.set(pageNumber, {
-        texture,
-        scale,
-        lastUsed: ++this.tick,
-      });
-      this.evictIfNeeded(pageNumber);
-      this.onTextureReady(pageNumber);
-    } catch {
-      // Cancelled render task or transient pdf.js interruption
-    } finally {
-      if (this.inflight.get(pageNumber) === entry) {
-        this.inflight.delete(pageNumber);
-      }
-    }
-  }
-
-  private evictIfNeeded(keepPage: number): void {
-    while (this.cache.size > MAX_TEXTURE_CACHE) {
-      let oldestKey = -1;
-      let oldestTick = Infinity;
-      for (const [key, item] of this.cache.entries()) {
-        if (key === keepPage) continue;
-        if (item.lastUsed < oldestTick) {
-          oldestTick = item.lastUsed;
-          oldestKey = key;
-        }
-      }
-      if (oldestKey === -1) break;
-      const evicted = this.cache.get(oldestKey);
-      evicted?.texture.dispose();
-      this.cache.delete(oldestKey);
-    }
-  }
-
-  dispose(): void {
-    this.disposed = true;
-    for (const pending of this.inflight.values()) {
-      pending.cancelled = true;
-      try {
-        pending.task?.cancel();
-      } catch {
-        // Ignore cancel errors
-      }
-    }
-    this.inflight.clear();
-    for (const item of this.cache.values()) {
-      item.texture.dispose();
-    }
-    this.cache.clear();
-  }
-}
-
 interface TurnState {
   dir: 'next' | 'prev';
   /** Manifold progress: 0 = resting on right side, 1 = resting on left side. */
@@ -223,6 +66,7 @@ interface TurnState {
 
 export interface FolioPdfBook3DProps {
   pdf: PDFDocumentProxy;
+  nativeSession?: PdfDocumentSession | null;
   pageNumber: number;
   pageCount: number;
   bookTitle: string;
@@ -234,6 +78,7 @@ export interface FolioPdfBook3DProps {
 
 export function FolioPdfBook3D({
   pdf,
+  nativeSession = null,
   pageNumber,
   pageCount,
   bookTitle,
@@ -698,7 +543,7 @@ export function FolioPdfBook3D({
 
     const setPageMaterialTex = (
       mat: THREE.ShaderMaterial,
-      tex: THREE.CanvasTexture | null,
+      tex: THREE.Texture | null,
     ) => {
       mat.uniforms.uPageTex.value = tex;
       mat.uniforms.uHasTexture.value = tex ? 1.0 : 0.0;
@@ -717,8 +562,9 @@ export function FolioPdfBook3D({
       return clampNumber(dpr * 1.32 * zoomBoost, 1.5, 2.75);
     };
 
-    const textureCache = new PdfPageTextureCache(
+    const textureCache = new PdfTextureProvider(
       pdf,
+      nativeSession,
       renderer.capabilities.getMaxAnisotropy(),
       () => {
         assignTexturesForCurrentState();
@@ -739,8 +585,18 @@ export function FolioPdfBook3D({
       ];
       for (const pg of order) {
         if (pg >= 1 && pg <= total) {
-          textureCache.request(pg, scale, total);
+          const isActiveSpread = pg === leftPage || pg === leftPage + 1;
+          textureCache.request(pg, scale, total, isActiveSpread);
         }
+      }
+      if (nativeSession && !nativeSession.isDisposed()) {
+        const metric = nativeSession.getPageMetrics(leftPage);
+        const natW = metric?.width ?? 612;
+        nativeSession.triggerPrefetch(
+          leftPage,
+          Math.max(256, Math.min(2400, Math.round(natW * scale))),
+          { format: 'png', backgroundHex: 'fcfaf4', radius: 2 },
+        );
       }
     };
 
@@ -1513,7 +1369,13 @@ export function FolioPdfBook3D({
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [pdf, pageCount, clothPalette.cloth, clothPalette.clothDeep]);
+  }, [
+    pdf,
+    nativeSession,
+    pageCount,
+    clothPalette.cloth,
+    clothPalette.clothDeep,
+  ]);
 
   // Keep 3D book synchronized when page changes externally (outline jump, search, toolbar input)
   useEffect(() => {

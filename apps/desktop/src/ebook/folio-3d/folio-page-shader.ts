@@ -108,19 +108,40 @@ float hash21(vec2 p) {
   return fract(p.x * p.y);
 }
 
+// Oren-Nayar physically-based rough matte diffuse reflectance for uncoated cotton-rag book paper
+float orenNayarDiffuse(vec3 N, vec3 L, vec3 V, float roughness) {
+  float sigma2 = roughness * roughness;
+  float A = 1.0 - 0.5 * (sigma2 / (sigma2 + 0.33));
+  float B = 0.45 * (sigma2 / (sigma2 + 0.09));
+  float ndl = clamp(dot(N, L), 0.0, 1.0);
+  float ndv = clamp(dot(N, V), 0.0, 1.0);
+  float thetaL = acos(ndl);
+  float thetaV = acos(ndv);
+  float alpha = max(thetaL, thetaV);
+  float beta = min(thetaL, thetaV);
+  vec3 lProj = L - N * ndl;
+  vec3 vProj = V - N * ndv;
+  float cosPhi = max(0.0, dot(normalize(lProj + vec3(1e-5)), normalize(vProj + vec3(1e-5))));
+  float wrapNdl = clamp((dot(N, L) + 0.28) / 1.28, 0.0, 1.0);
+  return wrapNdl * (A + B * cosPhi * sin(alpha) * tan(min(beta, 1.45)));
+}
+
 void main() {
   // Sample crisp PDF page canvas (or clean warm book paper when loading/blank)
   vec3 rawTex = uHasTexture > 0.5
     ? texture2D(uPageTex, vUv).rgb
     : vec3(0.985, 0.98, 0.968);
 
-  // Subtle natural fiber paper grain (matte, tactile, zero glossy plastic sheen)
-  float grainFine = (hash21(floor(vUv * vec2(420.0, 580.0))) - 0.5) * 0.022;
-  float grainBroad = (hash21(floor(vUv * vec2(46.0, 64.0))) - 0.5) * 0.014;
-  vec3 paperBase = uPaperTint + vec3(grainFine + grainBroad);
+  // Multi-octave anisotropic laid-paper & cotton-rag fiber microstructure (matte, zero plastic sheen)
+  float grainFine = (hash21(floor(vUv * vec2(440.0, 620.0))) - 0.5) * 0.020;
+  float grainFiberX = (hash21(floor(vUv * vec2(120.0, 560.0))) - 0.5) * 0.013;
+  float grainBroad = (hash21(floor(vUv * vec2(44.0, 60.0))) - 0.5) * 0.014;
+  float laidRibs = sin(vUv.y * 540.0) * 0.0035;
+  vec3 paperBase = uPaperTint + vec3(grainFine + grainFiberX + grainBroad + laidRibs);
 
   // Ink-on-paper multiply blend keeps crisp dark PDF typography with warm paper substrate
   vec3 albedo = rawTex * paperBase;
+  float paperLuma = dot(rawTex, vec3(0.299, 0.587, 0.114));
 
   // Distance from the central spine gutter [0 at spine .. 1 at outer fore-edge]
   float distFromSpine = mix(vUv.x, 1.0 - vUv.x, uGutterSide);
@@ -147,16 +168,16 @@ void main() {
   float topBotEdge = smoothstep(0.465, 0.5, abs(vUv.y - 0.5));
   float edgeShade = 1.0 - (outerEdge * 0.068 + topBotEdge * 0.052);
 
-  // Calibrated Lambertian + soft wrap lighting from the warm overhead desk lamp
+  // Physically-based Oren-Nayar rough-paper diffuse from the warm overhead desk lamp
   vec3 N = normalize(gl_FrontFacing ? vWorldNormal : -vWorldNormal);
   vec3 L = normalize(uLampDir);
-  float ndl = dot(N, L);
-  float wrapLight = clamp((ndl + 0.34) / 1.34, 0.0, 1.0);
+  vec3 V = normalize(cameraPosition - vWorldPos);
+  float roughDiffuse = orenNayarDiffuse(N, L, V, 0.52);
 
   // Subtle horizontal desk-lamp distance falloff (warmer/brighter near top-left lamp)
   float lampFalloff = clamp(1.06 - length(vWorldPos.xz - vec2(-1.55, -1.15)) * 0.072, 0.74, 1.08);
 
-  vec3 lighting = (vec3(uAmbient) + uLampColor * (uDiffuse * wrapLight)) * lampFalloff * crestBoost;
+  vec3 lighting = (vec3(uAmbient) + uLampColor * (uDiffuse * roughDiffuse)) * lampFalloff * crestBoost;
 
   // Dynamic soft shadow band cast by a page currently arching overhead during a turn
   float castWidth = max(0.06, uTurnShadowWidth);
@@ -164,11 +185,14 @@ void main() {
   float castBand = exp(-castDist * castDist * 1.8) * uTurnShadow;
   float castFactor = 1.0 - castBand * 0.42;
 
-  // Cylindrical curl specular sheen & subtle warm backlit translucency on the turning leaf itself
+  // Cylindrical curl specular sheen & view-dependent warm subsurface transmittance on turning leaves
+  // (dark printed ink subtly attenuates transmitted light while blank paper margins glow softly)
   float turnArc = sin(3.14159265 * uTurnProgress);
   float ridgeSheen = uIsTurningSheet * turnArc * exp(-pow((distFromSpine - 0.58) / 0.24, 2.0)) * 0.075;
-  vec3 backlitGlow = uIsTurningSheet * turnArc * uLampColor * 0.045 * smoothstep(0.0, 0.8, distFromSpine);
-  float edgeRim = uIsTurningSheet * turnArc * smoothstep(0.955, 1.0, distFromSpine) * 0.08;
+  float sssAngle = 0.42 + 0.58 * pow(clamp(dot(-L, V), 0.0, 1.0), 2.2);
+  float inkTransmit = mix(0.28, 1.0, smoothstep(0.18, 0.85, paperLuma));
+  vec3 backlitGlow = uIsTurningSheet * turnArc * uLampColor * (0.056 * sssAngle * inkTransmit) * smoothstep(0.0, 0.78, distFromSpine);
+  float edgeRim = uIsTurningSheet * turnArc * smoothstep(0.955, 1.0, distFromSpine) * 0.085;
 
   vec3 finalColor = albedo * (lighting + vec3(ridgeSheen + edgeRim)) * gutterAO * edgeShade * castFactor + backlitGlow;
   gl_FragColor = vec4(finalColor, 1.0);

@@ -19,6 +19,16 @@ import type {
   LayoutNode,
   LayoutRequest,
 } from './vault-graph-layout.worker';
+import {
+  GraphInstanceBatch,
+  parseCssColorToRgba,
+  SpatialHash2D,
+  WebGL2GraphRenderer,
+} from '../performance/gpu/webgl2-graph-engine';
+import {
+  NativeGraphLayoutSession,
+  type DecodedGraphFrame,
+} from '../performance/gpu/NativeGraphLayoutClient';
 
 type Point = { x: number; y: number };
 type Viewport = Point & { zoom: number };
@@ -111,7 +121,23 @@ function extractPreviewLine(markdown: string | undefined): string {
 export function VaultGraphCanvas(props: Props) {
   const { view, cache, relayout, recenter, fitNonce, forces } = props;
   const host = useRef<HTMLDivElement>(null);
+  const glCanvas = useRef<HTMLCanvasElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const glRenderer = useRef<WebGL2GraphRenderer | null>(null);
+  const gpuBatch = useRef<GraphInstanceBatch>(new GraphInstanceBatch());
+  const spatialIndex = useRef<SpatialHash2D<LayoutNode>>(new SpatialHash2D(64));
+  const spatialDirty = useRef(true);
+  const labelWidthCache = useRef<Map<string, number>>(new Map());
+  const [renderBackend, setRenderBackend] = useState<'webgl2' | 'canvas2d'>(
+    'canvas2d',
+  );
+  const [layoutBackend, setLayoutBackend] = useState<'rust-native' | 'worker'>(
+    'worker',
+  );
+  const nativeLayout = useRef<NativeGraphLayoutSession | null>(null);
+  const nativeStepTimer = useRef<number | null>(null);
+  const nativeSettled = useRef(true);
+  const pausedRef = useRef(false);
   const worker = useRef<Worker | null>(null);
   const options = useRef(props);
   options.current = props;
@@ -149,12 +175,15 @@ export function VaultGraphCanvas(props: Props) {
 
   const paused =
     props.paused || !props.active || !onscreen || !tabVisible || lessMotion;
+  pausedRef.current = paused;
 
   const paint = useCallback(() => {
     const ctx = canvas.current?.getContext('2d');
     if (!ctx || !host.current) return;
     const model = options.current;
     const { w, h } = bounds.current;
+    if (w <= 0 || h <= 0) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
     const { zoom, x, y } = viewport.current;
     const colors = getComputedStyle(host.current);
     const accent = colors.getPropertyValue('--accent').trim() || '#246ab3';
@@ -163,9 +192,6 @@ export function VaultGraphCanvas(props: Props) {
     const lineColor = colors.getPropertyValue('--line').trim() || '#cbd5e1';
 
     ctx.clearRect(0, 0, w, h);
-    ctx.save();
-    ctx.translate(w / 2 + x, h / 2 + y);
-    ctx.scale(zoom, zoom);
 
     const cutoff = model.timelapseCutoff;
     const activeNodeSet = new Set<string>();
@@ -201,98 +227,6 @@ export function VaultGraphCanvas(props: Props) {
     const points = model.cache.points;
     const baseLineWidth = Math.max(0.4, model.linkThickness);
 
-    // 1. Draw edges
-    if (model.showEdges) {
-      for (const edge of model.view.edges) {
-        if (
-          !activeNodeSet.has(edge.sourceId) ||
-          !activeNodeSet.has(edge.targetId)
-        )
-          continue;
-        const source = points.get(edge.sourceId);
-        const target = points.get(edge.targetId);
-        if (!source || !target) continue;
-        const emphasized =
-          Boolean(highlight) &&
-          (edge.sourceId === highlight || edge.targetId === highlight);
-        const isMemoEdge =
-          edge.targetId.startsWith('memo:') ||
-          edge.sourceId.startsWith('memo:');
-        const isGhostEdge =
-          edge.targetId.startsWith('unresolved:') ||
-          edge.targetId.startsWith('tag:');
-        ctx.globalAlpha = emphasized
-          ? 0.94
-          : highlight
-            ? 0.08
-            : isMemoEdge
-              ? 0.62
-              : isGhostEdge
-                ? 0.28
-                : 0.42;
-        ctx.fillStyle = ctx.strokeStyle = emphasized
-          ? isMemoEdge
-            ? '#f59e0b'
-            : accent
-          : isMemoEdge
-            ? '#f59e0b'
-            : lineColor;
-        ctx.lineWidth =
-          (baseLineWidth *
-            (0.85 + Math.log2(Math.max(1, edge.weight)) * 0.35)) /
-          zoom;
-        ctx.setLineDash(
-          edge.planTitle ||
-            edge.targetId.startsWith('unresolved:') ||
-            isMemoEdge
-            ? [4 / zoom, 3 / zoom]
-            : [],
-        );
-
-        const dx = target.x - source.x;
-        const dy = target.y - source.y;
-        const distance = Math.hypot(dx, dy);
-        if (source === target) {
-          ctx.beginPath();
-          ctx.arc(
-            source.x + source.radius,
-            source.y - source.radius,
-            source.radius * 0.9,
-            0,
-            Math.PI * 2,
-          );
-          ctx.stroke();
-          continue;
-        }
-        if (distance < 0.001) continue;
-        const ux = dx / distance;
-        const uy = dy / distance;
-        const endX = target.x - ux * (target.radius + 1 / zoom);
-        const endY = target.y - uy * (target.radius + 1 / zoom);
-        ctx.beginPath();
-        ctx.moveTo(source.x, source.y);
-        ctx.lineTo(endX, endY);
-        ctx.stroke();
-
-        if (model.showArrows && distance * zoom > 18) {
-          const arrow = (5.5 + baseLineWidth * 0.8) / zoom;
-          ctx.beginPath();
-          ctx.moveTo(endX, endY);
-          ctx.lineTo(
-            endX - ux * arrow - uy * arrow * 0.5,
-            endY - uy * arrow + ux * arrow * 0.5,
-          );
-          ctx.lineTo(
-            endX - ux * arrow + uy * arrow * 0.5,
-            endY - uy * arrow - ux * arrow * 0.5,
-          );
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
-    }
-    ctx.setLineDash([]);
-
     // Pre-resolve custom group colors
     const resolveNodeColor = (node: DocumentNode): string => {
       for (const group of model.colorGroups) {
@@ -308,7 +242,6 @@ export function VaultGraphCanvas(props: Props) {
       return muted;
     };
 
-    // 2. Draw nodes & collect label candidates
     interface LabelCandidate {
       node: DocumentNode;
       x: number;
@@ -322,7 +255,6 @@ export function VaultGraphCanvas(props: Props) {
     }
 
     // Obsidian Text Fade Threshold: threshold -3..+3 shifts zoom level where labels appear
-    // At threshold=0: labels start fading in at zoom 0.72, full opacity by zoom 1.25
     const fadeStart = Math.max(0.18, 0.72 + model.textFadeThreshold * 0.22);
     const fadeEnd = fadeStart + 0.52;
     const baseLabelAlpha = Math.max(
@@ -331,113 +263,436 @@ export function VaultGraphCanvas(props: Props) {
     );
 
     const labelCandidates: LabelCandidate[] = [];
+    const renderer = glRenderer.current;
+    let renderedOnGpu = false;
 
-    for (const node of visibleNodes) {
-      const point = points.get(node.id);
-      if (!point) continue;
-      const screenX = point.x * zoom + w / 2 + x;
-      const screenY = point.y * zoom + h / 2 + y;
-      if (
-        screenX < -48 ||
-        screenX > w + 48 ||
-        screenY < -48 ||
-        screenY > h + 48
-      ) {
-        continue;
-      }
+    if (renderer?.isAvailable()) {
+      const batch = gpuBatch.current;
+      batch.reset();
 
-      const isHovered = node.id === highlight;
-      const isRelated = Boolean(highlight) && related.has(node.id);
-      const isCurrent = node.id === model.current;
-      const isSelected = node.id === model.selected;
-      const dimmed = Boolean(highlight) && !isRelated;
+      if (model.showEdges) {
+        for (const edge of model.view.edges) {
+          if (
+            !activeNodeSet.has(edge.sourceId) ||
+            !activeNodeSet.has(edge.targetId)
+          )
+            continue;
+          const source = points.get(edge.sourceId);
+          const target = points.get(edge.targetId);
+          if (!source || !target) continue;
+          const emphasized =
+            Boolean(highlight) &&
+            (edge.sourceId === highlight || edge.targetId === highlight);
+          const isMemoEdge =
+            edge.targetId.startsWith('memo:') ||
+            edge.sourceId.startsWith('memo:');
+          const isGhostEdge =
+            edge.targetId.startsWith('unresolved:') ||
+            edge.targetId.startsWith('tag:');
+          const alpha = emphasized
+            ? 0.94
+            : highlight
+              ? 0.08
+              : isMemoEdge
+                ? 0.62
+                : isGhostEdge
+                  ? 0.28
+                  : 0.42;
+          const strokeCss = emphasized
+            ? isMemoEdge
+              ? '#f59e0b'
+              : accent
+            : isMemoEdge
+              ? '#f59e0b'
+              : lineColor;
+          const rgba = parseCssColorToRgba(strokeCss, alpha);
+          const lineWidth =
+            (baseLineWidth *
+              (0.85 + Math.log2(Math.max(1, edge.weight)) * 0.35)) /
+            zoom;
+          const isDashed = Boolean(
+            edge.planTitle ||
+            edge.targetId.startsWith('unresolved:') ||
+            isMemoEdge,
+          );
 
-      ctx.globalAlpha = dimmed ? 0.14 : node.type === 'unresolved' ? 0.55 : 1;
+          if (source === target) {
+            const loopR = source.radius * 0.9;
+            const dashCount = isDashed
+              ? Math.max(8, Math.round((Math.PI * 2 * loopR) / (7 / zoom)))
+              : 0;
+            batch.pushNode(
+              source.x + source.radius,
+              source.y - source.radius,
+              loopR,
+              'ring',
+              [0, 0, 0, 0],
+              rgba,
+              lineWidth,
+              dashCount,
+            );
+            continue;
+          }
 
-      const fillColor =
-        isHovered && node.type !== 'memo' ? accent : resolveNodeColor(node);
-      ctx.fillStyle = fillColor;
-      if (node.type === 'memo') {
-        const r = point.radius * 1.18;
-        ctx.beginPath();
-        ctx.moveTo(point.x, point.y - r);
-        ctx.lineTo(point.x + r, point.y);
-        ctx.lineTo(point.x, point.y + r);
-        ctx.lineTo(point.x - r, point.y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = fillColor;
-        ctx.lineWidth = 1.1 / zoom;
-        ctx.globalAlpha = dimmed ? 0.08 : 0.38;
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, point.radius + 3.2 / zoom, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.globalAlpha = dimmed ? 0.14 : 1;
-      } else {
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, point.radius, 0, Math.PI * 2);
-        ctx.fill();
-      }
+          const dx = target.x - source.x;
+          const dy = target.y - source.y;
+          const distance = Math.hypot(dx, dy);
+          if (distance < 0.001) continue;
+          const ux = dx / distance;
+          const uy = dy / distance;
+          const endX = target.x - ux * (target.radius + 1 / zoom);
+          const endY = target.y - uy * (target.radius + 1 / zoom);
 
-      if (node.type === 'unresolved') {
-        ctx.strokeStyle = fillColor;
-        ctx.lineWidth = 1.1 / zoom;
-        ctx.setLineDash([2 / zoom, 2 / zoom]);
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, point.radius + 1.6 / zoom, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
+          batch.pushStraightEdge(
+            source.x,
+            source.y,
+            endX,
+            endY,
+            lineWidth,
+            rgba,
+            isDashed ? 7 / zoom : 0,
+          );
 
-      if (isHovered || isCurrent || isSelected || point.pinned) {
-        ctx.strokeStyle = isHovered || isCurrent ? accent : ink;
-        ctx.lineWidth = (isHovered || isCurrent ? 2 : 1.3) / zoom;
-        if (point.pinned && !isHovered && !isCurrent) {
-          ctx.setLineDash([3 / zoom, 2 / zoom]);
+          if (model.showArrows && distance * zoom > 18) {
+            const arrow = (5.5 + baseLineWidth * 0.8) / zoom;
+            batch.pushArrow(endX, endY, ux, uy, arrow, arrow * 0.5, rgba);
+          }
         }
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, point.radius + 2.8 / zoom, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
       }
 
-      const degree = node.inDegree + node.outDegree;
-      const forceShow = isHovered || isRelated || isCurrent || isSelected;
-      const hubBoost = degree >= 4 ? Math.min(0.65, (zoom - 0.35) * 0.9) : 0;
-      const effectiveAlpha = forceShow
-        ? isHovered
-          ? 1
-          : 0.92
-        : Math.max(baseLabelAlpha, Math.max(0, hubBoost));
+      for (const node of visibleNodes) {
+        const point = points.get(node.id);
+        if (!point) continue;
+        const screenX = point.x * zoom + w / 2 + x;
+        const screenY = point.y * zoom + h / 2 + y;
+        if (
+          screenX < -48 ||
+          screenX > w + 48 ||
+          screenY < -48 ||
+          screenY > h + 48
+        ) {
+          continue;
+        }
 
-      if (effectiveAlpha > 0.04) {
-        labelCandidates.push({
-          node,
-          x: point.x,
-          y: point.y,
-          screenX,
-          screenY,
-          radius: point.radius,
-          priority:
-            (isHovered ? 10000 : 0) +
-            (isCurrent ? 5000 : 0) +
-            (isRelated ? 2000 : 0) +
-            (isSelected ? 1000 : 0) +
-            (node.type === 'memo' ? 350 : 0) +
-            degree * 10 +
-            (node.type === 'tag' ? 5 : 0),
-          forceShow: isHovered || isCurrent,
-          alpha: dimmed ? 0.08 : effectiveAlpha,
-        });
+        const isHovered = node.id === highlight;
+        const isRelated = Boolean(highlight) && related.has(node.id);
+        const isCurrent = node.id === model.current;
+        const isSelected = node.id === model.selected;
+        const dimmed = Boolean(highlight) && !isRelated;
+
+        const nodeAlpha = dimmed ? 0.14 : node.type === 'unresolved' ? 0.55 : 1;
+        const fillColor =
+          isHovered && node.type !== 'memo' ? accent : resolveNodeColor(node);
+        const fillRgba = parseCssColorToRgba(fillColor, nodeAlpha);
+
+        if (node.type === 'memo') {
+          batch.pushNode(
+            point.x,
+            point.y,
+            point.radius * 1.18,
+            'diamond',
+            fillRgba,
+          );
+          batch.pushNode(
+            point.x,
+            point.y,
+            point.radius + 3.2 / zoom,
+            'ring',
+            [0, 0, 0, 0],
+            parseCssColorToRgba(fillColor, dimmed ? 0.08 : 0.38),
+            1.1 / zoom,
+            0,
+          );
+        } else {
+          batch.pushNode(point.x, point.y, point.radius, 'circle', fillRgba);
+        }
+
+        if (node.type === 'unresolved') {
+          const r = point.radius + 1.6 / zoom;
+          const dashCount = Math.max(
+            8,
+            Math.round((Math.PI * 2 * r) / (4 / zoom)),
+          );
+          batch.pushNode(
+            point.x,
+            point.y,
+            r,
+            'ring',
+            [0, 0, 0, 0],
+            fillRgba,
+            1.1 / zoom,
+            dashCount,
+          );
+        }
+
+        if (isHovered || isCurrent || isSelected || point.pinned) {
+          const r = point.radius + 2.8 / zoom;
+          const ringColor = parseCssColorToRgba(
+            isHovered || isCurrent ? accent : ink,
+            nodeAlpha,
+          );
+          const ringW = (isHovered || isCurrent ? 2 : 1.3) / zoom;
+          const dashCount =
+            point.pinned && !isHovered && !isCurrent
+              ? Math.max(8, Math.round((Math.PI * 2 * r) / (5 / zoom)))
+              : 0;
+          batch.pushNode(
+            point.x,
+            point.y,
+            r,
+            'ring',
+            [0, 0, 0, 0],
+            ringColor,
+            ringW,
+            dashCount,
+          );
+        }
+
+        const degree = node.inDegree + node.outDegree;
+        const forceShow = isHovered || isRelated || isCurrent || isSelected;
+        const hubBoost = degree >= 4 ? Math.min(0.65, (zoom - 0.35) * 0.9) : 0;
+        const effectiveAlpha = forceShow
+          ? isHovered
+            ? 1
+            : 0.92
+          : Math.max(baseLabelAlpha, Math.max(0, hubBoost));
+
+        if (effectiveAlpha > 0.04) {
+          labelCandidates.push({
+            node,
+            x: point.x,
+            y: point.y,
+            screenX,
+            screenY,
+            radius: point.radius,
+            priority:
+              (isHovered ? 10000 : 0) +
+              (isCurrent ? 5000 : 0) +
+              (isRelated ? 2000 : 0) +
+              (isSelected ? 1000 : 0) +
+              (node.type === 'memo' ? 350 : 0) +
+              degree * 10 +
+              (node.type === 'tag' ? 5 : 0),
+            forceShow: isHovered || isCurrent,
+            alpha: dimmed ? 0.08 : effectiveAlpha,
+          });
+        }
       }
+
+      renderedOnGpu = renderer.render(
+        { width: w, height: h, dpr, offsetX: x, offsetY: y, zoom },
+        batch,
+      );
     }
 
-    // 3. Draw labels sorted by importance with real text-box collision culling
+    if (!renderedOnGpu) {
+      // Automatic Canvas2D fallback when WebGL2 is unavailable
+      ctx.save();
+      ctx.translate(w / 2 + x, h / 2 + y);
+      ctx.scale(zoom, zoom);
+
+      if (model.showEdges) {
+        for (const edge of model.view.edges) {
+          if (
+            !activeNodeSet.has(edge.sourceId) ||
+            !activeNodeSet.has(edge.targetId)
+          )
+            continue;
+          const source = points.get(edge.sourceId);
+          const target = points.get(edge.targetId);
+          if (!source || !target) continue;
+          const emphasized =
+            Boolean(highlight) &&
+            (edge.sourceId === highlight || edge.targetId === highlight);
+          const isMemoEdge =
+            edge.targetId.startsWith('memo:') ||
+            edge.sourceId.startsWith('memo:');
+          const isGhostEdge =
+            edge.targetId.startsWith('unresolved:') ||
+            edge.targetId.startsWith('tag:');
+          ctx.globalAlpha = emphasized
+            ? 0.94
+            : highlight
+              ? 0.08
+              : isMemoEdge
+                ? 0.62
+                : isGhostEdge
+                  ? 0.28
+                  : 0.42;
+          ctx.fillStyle = ctx.strokeStyle = emphasized
+            ? isMemoEdge
+              ? '#f59e0b'
+              : accent
+            : isMemoEdge
+              ? '#f59e0b'
+              : lineColor;
+          ctx.lineWidth =
+            (baseLineWidth *
+              (0.85 + Math.log2(Math.max(1, edge.weight)) * 0.35)) /
+            zoom;
+          ctx.setLineDash(
+            edge.planTitle ||
+              edge.targetId.startsWith('unresolved:') ||
+              isMemoEdge
+              ? [4 / zoom, 3 / zoom]
+              : [],
+          );
+
+          const dx = target.x - source.x;
+          const dy = target.y - source.y;
+          const distance = Math.hypot(dx, dy);
+          if (source === target) {
+            ctx.beginPath();
+            ctx.arc(
+              source.x + source.radius,
+              source.y - source.radius,
+              source.radius * 0.9,
+              0,
+              Math.PI * 2,
+            );
+            ctx.stroke();
+            continue;
+          }
+          if (distance < 0.001) continue;
+          const ux = dx / distance;
+          const uy = dy / distance;
+          const endX = target.x - ux * (target.radius + 1 / zoom);
+          const endY = target.y - uy * (target.radius + 1 / zoom);
+          ctx.beginPath();
+          ctx.moveTo(source.x, source.y);
+          ctx.lineTo(endX, endY);
+          ctx.stroke();
+
+          if (model.showArrows && distance * zoom > 18) {
+            const arrow = (5.5 + baseLineWidth * 0.8) / zoom;
+            ctx.beginPath();
+            ctx.moveTo(endX, endY);
+            ctx.lineTo(
+              endX - ux * arrow - uy * arrow * 0.5,
+              endY - uy * arrow + ux * arrow * 0.5,
+            );
+            ctx.lineTo(
+              endX - ux * arrow + uy * arrow * 0.5,
+              endY - uy * arrow - ux * arrow * 0.5,
+            );
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+      }
+      ctx.setLineDash([]);
+
+      for (const node of visibleNodes) {
+        const point = points.get(node.id);
+        if (!point) continue;
+        const screenX = point.x * zoom + w / 2 + x;
+        const screenY = point.y * zoom + h / 2 + y;
+        if (
+          screenX < -48 ||
+          screenX > w + 48 ||
+          screenY < -48 ||
+          screenY > h + 48
+        ) {
+          continue;
+        }
+
+        const isHovered = node.id === highlight;
+        const isRelated = Boolean(highlight) && related.has(node.id);
+        const isCurrent = node.id === model.current;
+        const isSelected = node.id === model.selected;
+        const dimmed = Boolean(highlight) && !isRelated;
+
+        ctx.globalAlpha = dimmed ? 0.14 : node.type === 'unresolved' ? 0.55 : 1;
+
+        const fillColor =
+          isHovered && node.type !== 'memo' ? accent : resolveNodeColor(node);
+        ctx.fillStyle = fillColor;
+        if (node.type === 'memo') {
+          const r = point.radius * 1.18;
+          ctx.beginPath();
+          ctx.moveTo(point.x, point.y - r);
+          ctx.lineTo(point.x + r, point.y);
+          ctx.lineTo(point.x, point.y + r);
+          ctx.lineTo(point.x - r, point.y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = fillColor;
+          ctx.lineWidth = 1.1 / zoom;
+          ctx.globalAlpha = dimmed ? 0.08 : 0.38;
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, point.radius + 3.2 / zoom, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = dimmed ? 0.14 : 1;
+        } else {
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, point.radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        if (node.type === 'unresolved') {
+          ctx.strokeStyle = fillColor;
+          ctx.lineWidth = 1.1 / zoom;
+          ctx.setLineDash([2 / zoom, 2 / zoom]);
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, point.radius + 1.6 / zoom, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        if (isHovered || isCurrent || isSelected || point.pinned) {
+          ctx.strokeStyle = isHovered || isCurrent ? accent : ink;
+          ctx.lineWidth = (isHovered || isCurrent ? 2 : 1.3) / zoom;
+          if (point.pinned && !isHovered && !isCurrent) {
+            ctx.setLineDash([3 / zoom, 2 / zoom]);
+          }
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, point.radius + 2.8 / zoom, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        const degree = node.inDegree + node.outDegree;
+        const forceShow = isHovered || isRelated || isCurrent || isSelected;
+        const hubBoost = degree >= 4 ? Math.min(0.65, (zoom - 0.35) * 0.9) : 0;
+        const effectiveAlpha = forceShow
+          ? isHovered
+            ? 1
+            : 0.92
+          : Math.max(baseLabelAlpha, Math.max(0, hubBoost));
+
+        if (effectiveAlpha > 0.04) {
+          labelCandidates.push({
+            node,
+            x: point.x,
+            y: point.y,
+            screenX,
+            screenY,
+            radius: point.radius,
+            priority:
+              (isHovered ? 10000 : 0) +
+              (isCurrent ? 5000 : 0) +
+              (isRelated ? 2000 : 0) +
+              (isSelected ? 1000 : 0) +
+              (node.type === 'memo' ? 350 : 0) +
+              degree * 10 +
+              (node.type === 'tag' ? 5 : 0),
+            forceShow: isHovered || isCurrent,
+            alpha: dimmed ? 0.08 : effectiveAlpha,
+          });
+        }
+      }
+
+      ctx.restore();
+    }
+
+    // 3. Draw crisp screen-space labels on transparent Canvas2D overlay with cached measureText widths
     labelCandidates.sort((a, b) => b.priority - a.priority);
     const fontPx = 11.5;
+    ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.font = `${fontPx / zoom}px var(--ui-font, system-ui, sans-serif)`;
+    ctx.font = `${fontPx}px var(--ui-font, system-ui, sans-serif)`;
+    const widthCache = labelWidthCache.current;
     const placedBoxes: Array<{
       x1: number;
       y1: number;
@@ -449,8 +704,13 @@ export function VaultGraphCanvas(props: Props) {
       const chars = Array.from(item.node.title);
       const label =
         chars.length > 22 ? `${chars.slice(0, 21).join('')}…` : item.node.title;
-      const worldWidth = ctx.measureText(label).width;
-      const screenWidth = worldWidth * zoom + 10;
+      let textW = widthCache.get(label);
+      if (textW === undefined) {
+        textW = ctx.measureText(label).width;
+        if (widthCache.size >= 2048) widthCache.clear();
+        widthCache.set(label, textW);
+      }
+      const screenWidth = textW + 10;
       const screenHeight = fontPx + 6;
       const boxY = item.screenY + item.radius * zoom + 4;
       const box = {
@@ -484,7 +744,7 @@ export function VaultGraphCanvas(props: Props) {
           : item.node.type === 'unresolved'
             ? muted
             : ink;
-      ctx.fillText(label, item.x, item.y + item.radius + 4 / zoom);
+      ctx.fillText(label, item.screenX, boxY);
     }
 
     ctx.restore();
@@ -542,6 +802,12 @@ export function VaultGraphCanvas(props: Props) {
     const container = host.current;
     const el = canvas.current;
     if (!container || !el) return;
+
+    const glEl = glCanvas.current;
+    const renderer = glEl ? WebGL2GraphRenderer.tryCreate(glEl) : null;
+    glRenderer.current = renderer;
+    setRenderBackend(renderer ? 'webgl2' : 'canvas2d');
+
     const syncSize = () => {
       const rect = container.getBoundingClientRect();
       const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -560,7 +826,10 @@ export function VaultGraphCanvas(props: Props) {
       setOnscreen(entries[0]?.isIntersecting ?? true);
     });
     intersection.observe(container);
-    const appearance = new MutationObserver(draw);
+    const appearance = new MutationObserver(() => {
+      labelWidthCache.current.clear();
+      draw();
+    });
     appearance.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['data-theme', 'class', 'style'],
@@ -571,12 +840,11 @@ export function VaultGraphCanvas(props: Props) {
     const visibility = () => setTabVisible(!document.hidden);
     document.addEventListener('visibilitychange', visibility);
 
-    const layout = new Worker(
-      new URL('./vault-graph-layout.worker.ts', import.meta.url),
-      { type: 'module' },
-    );
-    worker.current = layout;
-    layout.onmessage = ({ data }: MessageEvent<LayoutFrame>) => {
+    const applyFrame = (data: {
+      generation: number;
+      positions: Float32Array;
+      settled: boolean;
+    }) => {
       if (data.generation !== generation.current) return;
       for (const [index, node] of layoutNodes.current.entries()) {
         if (mouse.current?.moved && mouse.current.node?.id === node.id) {
@@ -585,6 +853,8 @@ export function VaultGraphCanvas(props: Props) {
         node.x = data.positions[index * 2];
         node.y = data.positions[index * 2 + 1];
       }
+      spatialDirty.current = true;
+      nativeSettled.current = data.settled;
       setSettled(data.settled);
       if (data.settled) {
         options.current.cache.settledGeometry = geometryRef.current;
@@ -592,8 +862,38 @@ export function VaultGraphCanvas(props: Props) {
       if (!manuallyPositioned.current) fit(false);
       draw();
     };
+
+    const useRustLayout = NativeGraphLayoutSession.isAvailable();
+    if (useRustLayout) {
+      nativeLayout.current = new NativeGraphLayoutSession(
+        `vault-graph-${Math.random().toString(36).slice(2, 10)}`,
+      );
+      setLayoutBackend('rust-native');
+    } else {
+      setLayoutBackend('worker');
+      const layout = new Worker(
+        new URL('./vault-graph-layout.worker.ts', import.meta.url),
+        { type: 'module' },
+      );
+      worker.current = layout;
+      layout.onmessage = ({ data }: MessageEvent<LayoutFrame>) => {
+        applyFrame(data);
+      };
+    }
+
+    // Store applyFrame on ref-like closure via helper for Rust stepping loop
+    nativeApplyRef.current = applyFrame;
+
     return () => {
-      layout.terminate();
+      if (nativeStepTimer.current !== null) {
+        window.clearTimeout(nativeStepTimer.current);
+        nativeStepTimer.current = null;
+      }
+      void nativeLayout.current?.dispose();
+      nativeLayout.current = null;
+      renderer?.dispose();
+      glRenderer.current = null;
+      worker.current?.terminate();
       worker.current = null;
       resize.disconnect();
       intersection.disconnect();
@@ -604,6 +904,30 @@ export function VaultGraphCanvas(props: Props) {
       raf.current = 0;
     };
   }, [draw, fit]);
+
+  const nativeApplyRef = useRef<((frame: DecodedGraphFrame) => void) | null>(
+    null,
+  );
+
+  const scheduleNativeStep = useCallback(() => {
+    const session = nativeLayout.current;
+    if (!session || pausedRef.current || nativeSettled.current) return;
+    if (nativeStepTimer.current !== null) return;
+    const delay = layoutNodes.current.length > 600 ? 24 : 16;
+    nativeStepTimer.current = window.setTimeout(() => {
+      nativeStepTimer.current = null;
+      if (!nativeLayout.current || pausedRef.current || nativeSettled.current) {
+        return;
+      }
+      void nativeLayout.current.step(2).then((frame) => {
+        if (!frame) return;
+        nativeApplyRef.current?.(frame);
+        if (!frame.settled && !pausedRef.current) {
+          scheduleNativeStep();
+        }
+      });
+    }, delay);
+  }, []);
 
   const geometry = useMemo(
     () =>
@@ -648,39 +972,72 @@ export function VaultGraphCanvas(props: Props) {
       model.cache.points.set(node.id, next);
       return next;
     });
+    spatialDirty.current = true;
     const reheat = reset || model.cache.settledGeometry !== geometry;
     if (reheat) model.cache.settledGeometry = undefined;
-    worker.current?.postMessage({
-      type: 'graph',
-      generation: ++generation.current,
-      nodes: layoutNodes.current,
-      links: model.view.edges
-        .filter((edge) => ids.has(edge.sourceId) && ids.has(edge.targetId))
-        .map((edge) => [
-          ids.get(edge.sourceId)!,
-          ids.get(edge.targetId)!,
-          edge.weight,
-        ]),
-      forces: model.forces,
-      reheat,
-    } satisfies LayoutRequest);
+    const gen = ++generation.current;
+    const linkPairs: [number, number, number][] = model.view.edges
+      .filter((edge) => ids.has(edge.sourceId) && ids.has(edge.targetId))
+      .map((edge) => [
+        ids.get(edge.sourceId)!,
+        ids.get(edge.targetId)!,
+        edge.weight,
+      ]);
+
+    if (nativeLayout.current) {
+      nativeSettled.current = !reheat || layoutNodes.current.length <= 1;
+      void nativeLayout.current
+        .sync(
+          gen,
+          layoutNodes.current,
+          linkPairs,
+          model.forces,
+          reheat,
+          reheat ? 3 : 0,
+        )
+        .then((frame) => {
+          if (!frame) return;
+          nativeApplyRef.current?.(frame);
+          if (!frame.settled) scheduleNativeStep();
+        });
+    } else {
+      worker.current?.postMessage({
+        type: 'graph',
+        generation: gen,
+        nodes: layoutNodes.current,
+        links: linkPairs,
+        forces: model.forces,
+        reheat,
+      } satisfies LayoutRequest);
+    }
     if (!manuallyPositioned.current) fit(false);
     draw();
-  }, [geometry, relayout, draw, fit]);
+  }, [geometry, relayout, draw, fit, scheduleNativeStep]);
 
   useEffect(() => {
-    worker.current?.postMessage({
-      type: 'forces',
-      forces,
-    } satisfies LayoutRequest);
-  }, [forces]);
+    if (nativeLayout.current) {
+      nativeSettled.current = false;
+      void nativeLayout.current.updateForces(forces).then(() => {
+        scheduleNativeStep();
+      });
+    } else {
+      worker.current?.postMessage({
+        type: 'forces',
+        forces,
+      } satisfies LayoutRequest);
+    }
+  }, [forces, scheduleNativeStep]);
 
   useEffect(() => {
-    worker.current?.postMessage({
-      type: 'pause',
-      paused,
-    } satisfies LayoutRequest);
-  }, [paused]);
+    if (nativeLayout.current) {
+      if (!paused && !nativeSettled.current) scheduleNativeStep();
+    } else {
+      worker.current?.postMessage({
+        type: 'pause',
+        paused,
+      } satisfies LayoutRequest);
+    }
+  }, [paused, scheduleNativeStep]);
 
   useLayoutEffect(() => {
     draw();
@@ -757,19 +1114,22 @@ export function VaultGraphCanvas(props: Props) {
   }
 
   function hitTest(point: Point) {
-    let hit: LayoutNode | undefined;
-    let closest = Infinity;
-    for (const node of layoutNodes.current) {
-      const distance = (node.x - point.x) ** 2 + (node.y - point.y) ** 2;
-      if (
-        distance < closest &&
-        distance <= Math.max(node.radius + 3, 8 / viewport.current.zoom) ** 2
-      ) {
-        hit = node;
-        closest = distance;
+    if (spatialDirty.current) {
+      const index = spatialIndex.current;
+      index.clear();
+      for (const node of layoutNodes.current) {
+        index.insert(node.x, node.y, node.radius, node);
       }
+      spatialDirty.current = false;
     }
-    return hit;
+    const zoom = viewport.current.zoom;
+    const extraPad = Math.max(3, 8 / zoom);
+    return spatialIndex.current.queryPoint(
+      point.x,
+      point.y,
+      extraPad,
+      (_node, baseRadius) => Math.max(baseRadius + 3, 8 / zoom),
+    );
   }
 
   function handleMove(event: PointerEvent<HTMLCanvasElement>) {
@@ -784,13 +1144,20 @@ export function VaultGraphCanvas(props: Props) {
         point.x = drag.initial.x + dx / viewport.current.zoom;
         point.y = drag.initial.y + dy / viewport.current.zoom;
         point.pinned = true;
-        worker.current?.postMessage({
-          type: 'pin',
-          id: point.id,
-          x: point.x,
-          y: point.y,
-          pinned: true,
-        } satisfies LayoutRequest);
+        spatialDirty.current = true;
+        if (nativeLayout.current) {
+          nativeSettled.current = false;
+          void nativeLayout.current.pin(point.id, point.x, point.y, true);
+          scheduleNativeStep();
+        } else {
+          worker.current?.postMessage({
+            type: 'pin',
+            id: point.id,
+            x: point.x,
+            y: point.y,
+            pinned: true,
+          } satisfies LayoutRequest);
+        }
         draw();
       } else {
         updateViewport(
@@ -838,10 +1205,16 @@ export function VaultGraphCanvas(props: Props) {
       // Obsidian elastic drag: release unless Shift was held or node was already pinned
       if (!event.shiftKey && !drag.wasPinned) {
         drag.node.pinned = false;
-        worker.current?.postMessage({
-          type: 'release',
-          id: drag.node.id,
-        } satisfies LayoutRequest);
+        if (nativeLayout.current) {
+          nativeSettled.current = false;
+          void nativeLayout.current.release(drag.node.id);
+          scheduleNativeStep();
+        } else {
+          worker.current?.postMessage({
+            type: 'release',
+            id: drag.node.id,
+          } satisfies LayoutRequest);
+        }
       }
       return;
     }
@@ -889,9 +1262,24 @@ export function VaultGraphCanvas(props: Props) {
       ref={host}
       className="vault-graph-canvas"
       data-layout={paused ? 'paused' : settled ? 'settled' : 'moving'}
+      data-render-backend={renderBackend}
+      data-layout-backend={layoutBackend}
     >
       <canvas
+        ref={glCanvas}
+        aria-hidden="true"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          pointerEvents: 'none',
+          display: 'block',
+        }}
+      />
+      <canvas
         ref={canvas}
+        style={{ position: 'relative', zIndex: 1 }}
         aria-label="可交互的文件星系图"
         onPointerMove={handleMove}
         onPointerUp={handleEnd}

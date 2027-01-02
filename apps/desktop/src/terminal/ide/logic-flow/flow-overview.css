@@ -1,12 +1,37 @@
 /* ==========================================================================
-   Programming Thinking Graph — Editorial Engineering Layout
-   Faithful to the restrained visual language of logic.png / buy.html,
-   seamlessly bound to Seamind's `--ui-*` light & dark semantic tokens.
+   Programming Thinking Graph — Editorial Engineering Workstation UI
+   100% bound to Seamind `--ui-*` light & dark semantic tokens.
+   Flat CSS rules only (compliant with css-structure.test.ts).
    ========================================================================== */
+
+@keyframes ilf-stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ilf-skel-pulse {
+  0%,
+  100% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
 
 .ilf-ov-root {
   container: logic-flow / inline-size;
-  --ov-bg: var(--ui-surface-canvas);
+  --ov-bg: color-mix(
+    in srgb,
+    var(--ui-surface-subtle) 36%,
+    var(--ui-surface-canvas)
+  );
   --ov-paper: var(--ui-surface-card);
   --ov-subtle: var(--ui-surface-subtle);
   --ov-ink: var(--ui-ink-primary);
@@ -16,16 +41,29 @@
   --ov-rule-strong: var(--ui-border-default);
   --ov-line: color-mix(
     in srgb,
-    var(--ui-ink-muted) 56%,
+    var(--ui-ink-muted) 42%,
     var(--ui-border-default)
   );
   --ov-blue: var(--ui-accent-solid);
   --ov-blue-ink: var(--ui-accent-ink);
   --ov-wash: var(--ui-accent-soft);
-  --ov-ok: var(--ui-success, #0f8a67);
-  --ov-ok-bg: var(--ui-success-soft, rgba(15, 138, 103, 0.13));
-  --ov-warn: var(--ui-warning, #c4682b);
-  --ov-warn-bg: var(--ui-warning-soft, rgba(196, 104, 43, 0.14));
+  --ov-ring: var(--ui-accent-ring);
+  --ov-ok: var(--ui-success, #197d4f);
+  --ov-ok-bg: var(--ui-success-soft, rgba(25, 125, 79, 0.1));
+  --ov-warn: var(--ui-warning, #a86209);
+  --ov-warn-bg: var(--ui-warning-soft, rgba(168, 98, 9, 0.1));
+  --ov-info: var(--ui-info, #246db2);
+  --ov-info-bg: var(--ui-info-soft, rgba(36, 109, 178, 0.1));
+  --ov-prop: var(--ui-syntax-prop, #6645d4);
+  --ov-prop-bg: color-mix(
+    in srgb,
+    var(--ui-syntax-prop, #6645d4) 11%,
+    transparent
+  );
+  --ov-shadow-card: 0 1px 2px
+    color-mix(in srgb, var(--ui-ink-primary) 5%, transparent);
+  --ov-shadow-hover: 0 4px 12px
+    color-mix(in srgb, var(--ui-ink-primary) 7%, transparent);
 
   flex: 1 1 auto;
   min-height: 0;
@@ -44,8 +82,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 36px;
-  padding: 5px 12px;
+  min-height: 34px;
+  padding: 4px 12px;
   border-bottom: 1px solid var(--ov-rule);
   background: var(--ov-paper);
 }
@@ -56,19 +94,20 @@
   flex-wrap: wrap;
   gap: 2px;
   min-width: 0;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .ilf-ov-crumb-pair {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
 }
 
 .ilf-ov-crumb-sep {
   color: var(--ov-quiet);
-  opacity: 0.7;
+  opacity: 0.55;
+  font-size: 11px;
   user-select: none;
 }
 
@@ -76,40 +115,60 @@
   appearance: none;
   border: 0;
   background: transparent;
-  padding: 2px 5px;
-  border-radius: 4px;
-  color: var(--ov-blue-ink);
-  font: 500 12px/1.3 var(--ui-font-mono, monospace);
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: var(--ov-ink-2);
+  font: 500 11.5px/1.3 var(--ui-font-mono, monospace);
   cursor: pointer;
   max-width: 170px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   transition:
-    background-color 120ms ease,
-    color 120ms ease;
+    background-color 140ms ease,
+    color 140ms ease;
 }
 
 .ilf-ov-crumb:hover {
   background: var(--ov-wash);
+  color: var(--ov-blue-ink);
+}
+
+.ilf-ov-crumb:focus-visible {
+  outline: 2px solid var(--ov-blue);
+  outline-offset: 1px;
 }
 
 .ilf-ov-crumb.is-current {
   color: var(--ov-ink);
   font-weight: 600;
+  background: color-mix(in srgb, var(--ov-subtle) 80%, transparent);
 }
 
 .ilf-ov-scope-select {
   flex: none;
-  max-width: 146px;
+  max-width: 150px;
   height: 24px;
-  padding: 0 7px;
-  border-radius: 5px;
+  padding: 0 8px;
+  border-radius: 6px;
   border: 1px solid var(--ov-rule-strong);
   background: var(--ov-bg);
   color: var(--ov-ink-2);
   font: 500 11px/1 var(--ui-font-mono, monospace);
   cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ilf-ov-scope-select:hover {
+  border-color: color-mix(in srgb, var(--ov-blue) 48%, var(--ov-rule-strong));
+  color: var(--ov-ink);
+}
+
+.ilf-ov-scope-select:focus-visible {
+  outline: 2px solid var(--ov-blue);
+  outline-offset: 1px;
 }
 
 /* ── Row 2: Thinking Dimensions Tab Strip ────────────────────────────────── */
@@ -119,10 +178,16 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 12px;
-  height: 33px;
+  padding: 0 10px;
+  height: 34px;
   border-bottom: 1px solid var(--ov-rule);
   background: var(--ov-paper);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ilf-ov-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .ilf-ov-tab {
@@ -131,20 +196,27 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 32px;
+  height: 33px;
   padding: 0 10px;
   border: 0;
   background: transparent;
   color: var(--ov-quiet);
   font-size: 12px;
   font-weight: 500;
+  letter-spacing: -0.005em;
   cursor: pointer;
   white-space: nowrap;
-  transition: color 120ms ease;
+  transition: color 140ms ease;
 }
 
 .ilf-ov-tab:hover {
   color: var(--ov-ink);
+}
+
+.ilf-ov-tab:focus-visible {
+  outline: 2px solid var(--ov-blue);
+  outline-offset: -3px;
+  border-radius: 4px;
 }
 
 .ilf-ov-tab.is-active {
@@ -165,9 +237,20 @@
 
 .ilf-ov-tab-count {
   font-style: normal;
-  font: 500 10px/1 var(--ui-font-mono, monospace);
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--ov-subtle);
+  color: var(--ov-quiet);
+  font: 600 10px/1.25 var(--ui-font-mono, monospace);
   font-variant-numeric: tabular-nums;
-  opacity: 0.68;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.ilf-ov-tab.is-active .ilf-ov-tab-count {
+  background: var(--ov-wash);
+  color: var(--ov-blue-ink);
 }
 
 /* ── Optional Execution Replay Strip ─────────────────────────────────────── */
@@ -178,9 +261,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 12px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--ov-rule);
-  background: color-mix(in srgb, var(--ov-ok-bg) 55%, var(--ov-paper));
+  background: color-mix(in srgb, var(--ov-ok-bg) 52%, var(--ov-paper));
   font-size: 11px;
 }
 
@@ -190,6 +273,7 @@
   gap: 6px;
   color: var(--ov-ok);
   font: 600 11px/1 var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
 }
 
 .ilf-ov-replay-badge i {
@@ -197,6 +281,14 @@
   height: 6px;
   border-radius: 50%;
   background: var(--ov-ok);
+  box-shadow: 0 0 0 3px var(--ov-ok-bg);
+}
+
+.ilf-ov-replay-bar .ilf-ov-scrub {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 28px;
+  accent-color: var(--ov-ok);
 }
 
 .ilf-ov-replay-controls {
@@ -207,18 +299,31 @@
 
 .ilf-ov-replay-controls button {
   appearance: none;
-  height: 21px;
+  height: 22px;
   padding: 0 7px;
-  border-radius: 4px;
+  border-radius: 5px;
   border: 1px solid var(--ov-rule-strong);
   background: var(--ov-paper);
   color: var(--ov-ink-2);
   font-size: 10.5px;
   cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    transform 100ms ease;
+}
+
+.ilf-ov-replay-controls button:hover:not(:disabled) {
+  border-color: var(--ov-ok);
+  color: var(--ov-ink);
+}
+
+.ilf-ov-replay-controls button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .ilf-ov-replay-controls button:disabled {
-  opacity: 0.4;
+  opacity: 0.38;
   cursor: default;
 }
 
@@ -227,6 +332,18 @@
   background: var(--ov-ok-bg);
   color: var(--ov-ok);
   font-weight: 600;
+}
+
+.ilf-ov-trace-info {
+  flex: none;
+  padding: 6px 12px;
+  font: 11.5px/1.45 var(--ui-font-mono, monospace);
+  color: var(--ov-ink);
+  background: var(--ov-paper);
+  border-bottom: 1px solid var(--ov-rule);
+  overflow-wrap: anywhere;
+  max-height: 5em;
+  overflow: auto;
 }
 
 /* ── Main Scrollable Stage & Detail Slot ─────────────────────────────────── */
@@ -244,22 +361,294 @@
   overflow-y: auto;
   overflow-x: hidden;
   outline: none;
-  padding: 16px 16px 20px;
+  padding: 16px 14px 22px;
+  background-color: var(--ov-bg);
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--ov-ink) 10%, transparent) 0.9px,
+    transparent 0.9px
+  );
+  background-size: 20px 20px;
 }
 
 .ilf-ov-canvas {
-  max-width: 560px;
+  max-width: 580px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 16px;
+  animation: ilf-stage-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
+
+/* ── Scope Blueprint Hero Card ───────────────────────────────────────────── */
+
+.ilf-blueprint-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ov-rule-strong);
+  background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-card);
+  overflow: hidden;
+}
+
+.ilf-blueprint-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  background: var(--ov-blue);
+  opacity: 0.72;
+}
+
+.ilf-blueprint-card.is-kind-class::before {
+  background: var(--ui-syntax-type, var(--ov-blue));
+}
+
+.ilf-blueprint-card.is-kind-function::before {
+  background: var(--ui-syntax-fn, var(--ov-info));
+}
+
+.ilf-blueprint-card.is-kind-file::before {
+  background: color-mix(in srgb, var(--ov-blue) 75%, var(--ov-quiet));
+}
+
+.ilf-blueprint-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ilf-blueprint-title-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ilf-blueprint-kicker-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ilf-kind-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font: 700 9.5px/1 var(--ui-font-mono, monospace);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: var(--ov-wash);
+  color: var(--ov-blue-ink);
+}
+
+.ilf-kind-pill.is-class {
+  background: color-mix(
+    in srgb,
+    var(--ui-syntax-type, var(--ov-blue)) 13%,
+    transparent
+  );
+  color: var(--ui-syntax-type, var(--ov-blue-ink));
+}
+
+.ilf-kind-pill.is-function {
+  background: var(--ov-info-bg);
+  color: var(--ov-info);
+}
+
+.ilf-kind-pill.is-file {
+  background: var(--ov-subtle);
+  color: var(--ov-ink-2);
+}
+
+.ilf-range-chip {
+  appearance: none;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--ov-rule);
+  background: var(--ov-bg);
+  color: var(--ov-quiet);
+  font: 500 10.5px/1 var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    color 140ms ease,
+    background-color 140ms ease;
+}
+
+.ilf-range-chip:hover {
+  border-color: var(--ov-blue);
+  background: var(--ov-wash);
+  color: var(--ov-blue-ink);
+}
+
+.ilf-blueprint-title-wrap h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--ov-ink);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.ilf-blueprint-sig {
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--ov-rule);
+  background: color-mix(in srgb, var(--ov-subtle) 65%, var(--ov-bg));
+}
+
+.ilf-blueprint-sig code {
+  display: block;
+  overflow-wrap: anywhere;
+  font: 500 11.5px/1.4 var(--ui-font-mono, monospace);
+  color: var(--ov-ink-2);
+}
+
+.ilf-blueprint-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ov-rule);
+}
+
+.ilf-metric-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ov-quiet);
+}
+
+.ilf-metric-item em {
+  font-style: normal;
+  font-weight: 500;
+}
+
+.ilf-metric-item b {
+  font: 600 12px/1 var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--ov-ink);
+}
+
+.ilf-metric-item.is-warn b {
+  color: var(--ov-warn);
+}
+
+.ilf-metric-item.is-ok b {
+  color: var(--ov-ok);
+}
+
+.ilf-metric-jump {
+  margin-left: auto;
+  appearance: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--ov-blue) 28%, var(--ov-rule));
+  background: color-mix(in srgb, var(--ov-wash) 65%, var(--ov-paper));
+  color: var(--ov-blue-ink);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 100ms ease;
+}
+
+.ilf-metric-jump:hover {
+  background: var(--ov-wash);
+  border-color: var(--ov-blue);
+}
+
+.ilf-metric-jump:active {
+  transform: scale(0.97);
+}
+
+/* ── Syntax / Indentation Diagnostic Notice ──────────────────────────────── */
+
+.ilf-syntax-warn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+}
+
+.ilf-syntax-warn {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--ov-warn) 36%, var(--ov-rule));
+  background: color-mix(in srgb, var(--ov-warn-bg) 72%, var(--ov-paper));
+  color: var(--ov-ink-2);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.ilf-syntax-warn:hover {
+  border-color: var(--ov-warn);
+  background: var(--ov-warn-bg);
+}
+
+.ilf-syntax-warn-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ov-warn);
+}
+
+.ilf-syntax-warn-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ov-ink);
+}
+
+.ilf-syntax-warn-go {
+  flex: none;
+  font: 600 10.5px/1 var(--ui-font-mono, monospace);
+  color: var(--ov-warn);
+  white-space: nowrap;
+}
+
+/* ── Secondary View Header Bar (Call / DataFlow / State) ─────────────────── */
 
 .ilf-ov-bar {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--ov-rule-strong);
+  background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-card);
 }
 
 .ilf-ov-heading {
@@ -271,10 +660,12 @@
 
 .ilf-ov-heading h2 {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 14.5px;
+  font-weight: 650;
   line-height: 1.3;
+  letter-spacing: -0.015em;
   color: var(--ov-ink);
+  overflow-wrap: anywhere;
 }
 
 .ilf-ov-sig {
@@ -296,39 +687,49 @@
 .ilf-ov-scenario {
   flex: none;
   max-width: 170px;
-  height: 27px;
+  height: 26px;
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--ov-rule-strong);
-  background: var(--ov-paper);
+  background: var(--ov-bg);
   color: var(--ov-ink);
   font-size: 11.5px;
   cursor: pointer;
+}
+
+.ilf-ov-scenario:hover {
+  border-color: var(--ov-blue);
 }
 
 .ilf-ov-reset-btn {
   appearance: none;
   height: 24px;
   padding: 0 9px;
-  border-radius: 5px;
+  border-radius: 6px;
   border: 1px solid var(--ov-rule-strong);
-  background: var(--ov-paper);
+  background: var(--ov-bg);
   color: var(--ov-ink-2);
   font-size: 11px;
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease;
 }
 
 .ilf-ov-reset-btn:hover {
-  color: var(--ov-ink);
+  color: var(--ov-blue-ink);
   border-color: var(--ov-blue);
+  background: var(--ov-wash);
 }
 
-/* ── L2 Numbered Vertical Thinking Track (faithful to logic.png) ─────────── */
+/* ── L2 Numbered Vertical Thinking Track ─────────────────────────────────── */
 
 .ilf-ov-track {
   display: flex;
   flex-direction: column;
-  gap: 17px;
+  gap: 18px;
 }
 
 .ilf-ov-step-group {
@@ -338,14 +739,14 @@
   gap: 8px;
 }
 
-/* Crisp thin vertical arrow linking step i-1 -> step i */
+/* Crisp vertical flow spine aligned pixel-exact to center of 24px index badge (1px border + 12px pad + 12px half = 25px) */
 .ilf-ov-step-group:not(.is-first):not(.is-after-stop)::before {
   content: '';
   position: absolute;
   bottom: 100%;
-  left: 25px;
-  width: 1px;
-  height: 17px;
+  left: 24.25px;
+  width: 1.5px;
+  height: 18px;
   background: var(--ov-line);
   pointer-events: none;
 }
@@ -354,82 +755,164 @@
   content: '';
   position: absolute;
   bottom: calc(100% + 2px);
-  left: 22.5px;
+  left: 22px;
   width: 5px;
   height: 5px;
-  border-right: 1px solid var(--ov-line);
-  border-bottom: 1px solid var(--ov-line);
+  border-right: 1.5px solid var(--ov-line);
+  border-bottom: 1.5px solid var(--ov-line);
   transform: rotate(45deg);
   pointer-events: none;
 }
 
 .ilf-ov-step {
+  position: relative;
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) auto;
   align-items: center;
   gap: 11px;
-  padding: 10px 13px;
-  border-radius: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
   border: 1px solid var(--ov-rule-strong);
   background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-card);
   cursor: pointer;
+  overflow: hidden;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    opacity 140ms ease;
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 150ms ease,
+    opacity 150ms ease;
+}
+
+.ilf-ov-step::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: 0 2px 2px 0;
+  background: transparent;
+  transition: background-color 150ms ease;
 }
 
 .ilf-ov-step:hover {
-  background: color-mix(in srgb, var(--ov-wash) 65%, var(--ov-paper));
-  border-color: color-mix(in srgb, var(--ov-blue) 42%, var(--ov-rule-strong));
+  border-color: color-mix(in srgb, var(--ov-blue) 48%, var(--ov-rule-strong));
+  box-shadow: var(--ov-shadow-hover);
+  transform: translateY(-1px);
+}
+
+.ilf-ov-step:hover::before {
+  background: color-mix(in srgb, var(--ov-blue) 58%, transparent);
+}
+
+.ilf-ov-step:active {
+  transform: scale(0.992);
 }
 
 .ilf-ov-step.is-cursor:not(.is-selected):not(.is-stop) {
-  border-color: color-mix(in srgb, var(--ov-blue) 48%, var(--ov-rule-strong));
+  border-color: color-mix(in srgb, var(--ov-blue) 52%, var(--ov-rule-strong));
+}
+
+.ilf-ov-step.is-cursor:not(.is-selected):not(.is-stop)::before {
+  background: var(--ov-blue);
 }
 
 .ilf-ov-step.is-selected {
-  background: var(--ov-wash);
+  background: color-mix(in srgb, var(--ov-wash) 70%, var(--ov-paper));
   border-color: var(--ov-blue);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ov-blue) 22%, transparent),
+    var(--ov-shadow-hover);
 }
 
-.ilf-ov-step.is-selected .ilf-ov-no,
+.ilf-ov-step.is-selected::before {
+  background: var(--ov-blue);
+}
+
 .ilf-ov-step.is-selected .ilf-ov-step-title {
   color: var(--ov-blue-ink);
 }
 
 .ilf-ov-step.is-replay-current {
   border-color: var(--ov-ok);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ov-ok) 32%, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ov-ok) 32%, transparent);
 }
 
 .ilf-ov-step.is-stop {
-  background: var(--ov-warn-bg);
+  background: color-mix(in srgb, var(--ov-warn-bg) 82%, var(--ov-paper));
   border-color: var(--ov-warn);
 }
 
-.ilf-ov-step.is-stop .ilf-ov-no,
+.ilf-ov-step.is-stop::before {
+  background: var(--ov-warn);
+}
+
 .ilf-ov-step.is-stop .ilf-ov-step-title {
   color: var(--ov-warn);
 }
 
 .ilf-ov-step.is-skip {
-  opacity: 0.45;
+  opacity: 0.42;
+  box-shadow: none;
 }
 
+/* Crisp Rounded-Square Number Badge */
 .ilf-ov-no {
-  font: 500 12.5px/1 var(--ui-font-mono, monospace);
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--ov-subtle);
+  border: 1px solid var(--ov-rule);
+  font: 600 11px/1 var(--ui-font-mono, monospace);
   font-variant-numeric: tabular-nums;
-  color: var(--ov-quiet);
-  text-align: center;
+  color: var(--ov-ink-2);
   user-select: none;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ilf-ov-no.is-role-guard {
+  background: var(--ov-warn-bg);
+  border-color: color-mix(in srgb, var(--ov-warn) 28%, transparent);
+  color: var(--ov-warn);
+}
+
+.ilf-ov-no.is-role-mutation {
+  background: var(--ov-ok-bg);
+  border-color: color-mix(in srgb, var(--ov-ok) 28%, transparent);
+  color: var(--ov-ok);
+}
+
+.ilf-ov-no.is-role-loop,
+.ilf-ov-no.is-role-branch {
+  background: var(--ov-info-bg);
+  border-color: color-mix(in srgb, var(--ov-info) 28%, transparent);
+  color: var(--ov-info);
+}
+
+.ilf-ov-step.is-selected .ilf-ov-no {
+  background: var(--ov-blue);
+  border-color: var(--ov-blue);
+  color: var(--ui-accent-solid-on, #ffffff);
+}
+
+.ilf-ov-step.is-stop .ilf-ov-no {
+  background: var(--ov-warn);
+  border-color: var(--ov-warn);
+  color: #ffffff;
 }
 
 .ilf-ov-step-main {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .ilf-ov-step-title-row {
@@ -441,12 +924,45 @@
 
 .ilf-ov-step-title {
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 560;
   line-height: 1.35;
   color: var(--ov-ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ilf-role-tag {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  background: var(--ov-subtle);
+  color: var(--ov-quiet);
+}
+
+.ilf-role-tag.is-role-guard {
+  background: var(--ov-warn-bg);
+  color: var(--ov-warn);
+}
+
+.ilf-role-tag.is-role-mutation {
+  background: var(--ov-ok-bg);
+  color: var(--ov-ok);
+}
+
+.ilf-role-tag.is-role-loop,
+.ilf-role-tag.is-role-branch {
+  background: var(--ov-info-bg);
+  color: var(--ov-info);
+}
+
+.ilf-role-tag.is-role-call,
+.ilf-role-tag.is-role-io {
+  background: var(--ov-prop-bg);
+  color: var(--ov-prop);
 }
 
 .ilf-ov-hit-tag {
@@ -460,7 +976,7 @@
 
 .ilf-ov-step-sub {
   font-size: 11.5px;
-  line-height: 1.35;
+  line-height: 1.38;
   color: var(--ov-quiet);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -475,19 +991,22 @@
 }
 
 .ilf-ov-line-ref {
-  font: 500 11px/1 var(--ui-font-mono, monospace);
+  font: 500 10.5px/1 var(--ui-font-mono, monospace);
   font-variant-numeric: tabular-nums;
   color: var(--ov-quiet);
 }
 
 .ilf-ov-stop-tag {
-  font-size: 11px;
-  font-weight: 500;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ov-warn-bg);
+  font-size: 10.5px;
+  font-weight: 600;
   color: var(--ov-warn);
 }
 
 .ilf-ov-skip-tag {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ov-quiet);
 }
 
@@ -495,19 +1014,24 @@
   appearance: none;
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  border: 0;
-  border-radius: 4px;
+  width: 22px;
+  height: 22px;
+  border: 1px solid transparent;
+  border-radius: 5px;
   background: transparent;
   color: var(--ov-quiet);
   font-size: 11px;
   cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
 }
 
 .ilf-ov-expand-btn:hover,
 .ilf-ov-expand-btn.is-open {
-  background: color-mix(in srgb, var(--ov-ink) 8%, transparent);
+  background: var(--ov-subtle);
+  border-color: var(--ov-rule);
   color: var(--ov-ink);
 }
 
@@ -526,7 +1050,7 @@
   flex-wrap: wrap;
   gap: 6px;
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: 7px;
   border: 1px dashed
     color-mix(in srgb, var(--ov-warn) 46%, var(--ov-rule-strong));
   background: color-mix(in srgb, var(--ov-warn-bg) 52%, var(--ov-paper));
@@ -534,6 +1058,9 @@
   font-size: 11.5px;
   text-align: left;
   cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
 }
 
 .ilf-ov-guard-chip:hover,
@@ -562,9 +1089,12 @@
 .ilf-ov-l3-drawer {
   margin-left: 24px;
   padding: 10px 12px;
-  border-left: 2px solid color-mix(in srgb, var(--ov-blue) 48%, var(--ov-rule));
-  border-radius: 0 7px 7px 0;
-  background: color-mix(in srgb, var(--ov-subtle) 65%, var(--ov-bg));
+  border-left: 2px solid color-mix(in srgb, var(--ov-blue) 52%, var(--ov-rule));
+  border-top: 1px solid var(--ov-rule);
+  border-right: 1px solid var(--ov-rule);
+  border-bottom: 1px solid var(--ov-rule);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--ov-subtle) 58%, var(--ov-paper));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -604,15 +1134,18 @@
   color: var(--ov-ink);
   text-align: left;
   cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
 }
 
 .ilf-l3-node:hover {
   border-color: var(--ov-blue);
-  background: var(--ov-wash);
+  background: color-mix(in srgb, var(--ov-wash) 55%, var(--ov-paper));
 }
 
 .ilf-l3-node.is-decision {
-  border-color: color-mix(in srgb, var(--ov-blue) 38%, var(--ov-rule-strong));
+  border-color: color-mix(in srgb, var(--ov-info) 42%, var(--ov-rule-strong));
 }
 
 .ilf-l3-node.is-exit {
@@ -655,7 +1188,7 @@
 }
 
 .ilf-l3-copy small.is-source {
-  font: 12px/1.55 var(--ui-font-mono, monospace);
+  font: 11.5px/1.55 var(--ui-font-mono, monospace);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 15em;
@@ -665,6 +1198,7 @@
 
 .ilf-l3-line {
   font: 500 10.5px/1 var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
   color: var(--ov-quiet);
 }
 
@@ -705,28 +1239,36 @@
 .ilf-ov-end {
   position: relative;
   appearance: none;
-  border: 0;
-  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--ov-ok) 26%, var(--ov-rule));
+  background: color-mix(in srgb, var(--ov-ok-bg) 42%, var(--ov-paper));
   display: flex;
   align-items: center;
   gap: 9px;
-  min-height: 30px;
-  padding: 4px 8px 4px 18px;
-  border-radius: 6px;
+  min-height: 34px;
+  padding: 6px 12px 6px 18px;
+  border-radius: 8px;
   color: var(--ov-ok);
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 600;
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.ilf-ov-end:hover {
+  border-color: var(--ov-ok);
+  background: var(--ov-ok-bg);
 }
 
 .ilf-ov-end::before {
   content: '';
   position: absolute;
   bottom: 100%;
-  left: 25px;
-  width: 1px;
-  height: 17px;
+  left: 24.25px;
+  width: 1.5px;
+  height: 18px;
   background: var(--ov-line);
   pointer-events: none;
 }
@@ -735,11 +1277,11 @@
   content: '';
   position: absolute;
   bottom: calc(100% + 2px);
-  left: 22.5px;
+  left: 22px;
   width: 5px;
   height: 5px;
-  border-right: 1px solid var(--ov-line);
-  border-bottom: 1px solid var(--ov-line);
+  border-right: 1.5px solid var(--ov-line);
+  border-bottom: 1.5px solid var(--ov-line);
   transform: rotate(45deg);
   pointer-events: none;
 }
@@ -751,29 +1293,33 @@
 
 .ilf-ov-end i {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  border: 3px solid var(--ov-ok-bg);
+  border: 2.5px solid var(--ov-ok-bg);
   background: var(--ov-ok);
 }
 
 .ilf-ov-end small {
   color: var(--ov-quiet);
+  font-weight: 400;
   font-size: 11.5px;
 }
 
 .ilf-ov-end code {
   margin-left: auto;
-  font: 500 11px/1 var(--ui-font-mono, monospace);
+  font: 500 10.5px/1 var(--ui-font-mono, monospace);
   color: var(--ov-quiet);
 }
 
 .ilf-ov-end.is-selected {
   background: var(--ov-ok-bg);
+  border-color: var(--ov-ok);
 }
 
 .ilf-ov-end.is-bad {
+  border-color: color-mix(in srgb, var(--ov-warn) 36%, var(--ov-rule));
+  background: color-mix(in srgb, var(--ov-warn-bg) 56%, var(--ov-paper));
   color: var(--ov-warn);
   cursor: default;
   margin-top: 6px;
@@ -784,7 +1330,11 @@
   border-color: var(--ov-warn-bg);
 }
 
-/* ── L1 Module Operations & Child Scopes ─────────────────────────────────── */
+.ilf-ov-end.is-skip {
+  opacity: 0.48;
+}
+
+/* ── Class Blueprint Sections: Attributes, Methods & Usages ──────────────── */
 
 .ilf-ov-defs-section,
 .ilf-state-sec {
@@ -798,8 +1348,10 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  padding: 0 2px;
+  font-size: 11.5px;
   font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--ov-ink-2);
 }
 
@@ -809,45 +1361,182 @@
   color: var(--ov-quiet);
 }
 
+/* Class Instance State Fields */
+.ilf-class-attrs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ilf-class-attr-row {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--ov-rule-strong);
+  background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-card);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
+}
+
+.ilf-class-attr-row:hover {
+  border-color: var(--ov-blue);
+  box-shadow: var(--ov-shadow-hover);
+  transform: translateY(-1px);
+}
+
+.ilf-class-attr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ilf-class-attr-name {
+  font: 600 12px/1.2 var(--ui-font-mono, monospace);
+  color: var(--ov-prop);
+}
+
+.ilf-class-attr-flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ilf-attr-tag {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font: 500 10.5px/1.25 var(--ui-font-mono, monospace);
+}
+
+.ilf-attr-tag.is-init {
+  background: var(--ov-info-bg);
+  color: var(--ov-info);
+}
+
+.ilf-attr-tag.is-mut {
+  background: var(--ov-warn-bg);
+  color: var(--ov-warn);
+}
+
+.ilf-attr-tag.is-read {
+  background: var(--ov-ok-bg);
+  color: var(--ov-ok);
+}
+
+/* Class Member Methods & File Definitions Rail */
 .ilf-ov-summary-branch {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-left: 14px;
-  margin-left: 6px;
-  border-left: 1px solid var(--ov-line);
+  padding-left: 12px;
+  margin-left: 5px;
+  border-left: 1.5px solid var(--ov-rule-strong);
 }
 
 .ilf-ov-action-card {
+  position: relative;
   appearance: none;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
   width: 100%;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: 9px;
   border: 1px solid var(--ov-rule-strong);
   background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-card);
   color: var(--ov-ink);
   text-align: left;
   cursor: pointer;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease;
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
+}
+
+.ilf-ov-action-card::before {
+  content: '';
+  position: absolute;
+  left: -13px;
+  top: 50%;
+  width: 12px;
+  height: 1.5px;
+  background: var(--ov-rule-strong);
+  pointer-events: none;
 }
 
 .ilf-ov-action-card:hover,
 .ilf-ov-action-card.is-cursor {
-  background: var(--ov-wash);
+  background: color-mix(in srgb, var(--ov-wash) 45%, var(--ov-paper));
   border-color: var(--ov-blue);
+  box-shadow: var(--ov-shadow-hover);
+  transform: translateY(-1px);
+}
+
+.ilf-ov-action-card:active {
+  transform: scale(0.992);
+}
+
+.ilf-ov-action-card:focus-visible {
+  outline: 2px solid var(--ov-blue);
+  outline-offset: 1px;
+}
+
+.ilf-method-role {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 34px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--ov-subtle);
+  color: var(--ov-ink-2);
+}
+
+.ilf-method-role.is-mrole-ctor,
+.ilf-method-role.is-scope-class {
+  background: color-mix(
+    in srgb,
+    var(--ui-syntax-type, var(--ov-blue)) 13%,
+    transparent
+  );
+  color: var(--ui-syntax-type, var(--ov-blue-ink));
+}
+
+.ilf-method-role.is-mrole-mutator {
+  background: var(--ov-warn-bg);
+  color: var(--ov-warn);
+}
+
+.ilf-method-role.is-mrole-reader {
+  background: var(--ov-ok-bg);
+  color: var(--ov-ok);
+}
+
+.ilf-method-role.is-scope-function {
+  background: var(--ov-info-bg);
+  color: var(--ov-info);
 }
 
 .ilf-ov-action-copy {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .ilf-ov-action-title-row {
@@ -859,14 +1548,36 @@
 
 .ilf-ov-action-title-row strong {
   font: 600 12.5px/1.3 var(--ui-font-mono, monospace);
+  color: var(--ov-ink);
+}
+
+.ilf-action-params {
+  font-weight: 400;
+  color: var(--ov-quiet);
 }
 
 .ilf-ov-action-copy small {
   font-size: 11.5px;
+  line-height: 1.38;
   color: var(--ov-quiet);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ilf-method-muts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 1px;
+}
+
+.ilf-method-muts code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ov-subtle);
+  color: var(--ov-ink-2);
+  font: 500 10px/1.35 var(--ui-font-mono, monospace);
 }
 
 .ilf-ov-mini-tag {
@@ -875,7 +1586,7 @@
   background: var(--ov-wash);
   color: var(--ov-blue-ink);
   font-size: 10px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .ilf-ov-mini-tag.is-warn {
@@ -883,12 +1594,61 @@
   color: var(--ov-warn);
 }
 
-.ilf-ov-action-cta {
+.ilf-ov-action-right {
   flex: none;
-  font-size: 11.5px;
-  font-weight: 500;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.ilf-ov-action-cta {
+  font-size: 11px;
+  font-weight: 600;
   color: var(--ov-blue-ink);
   white-space: nowrap;
+}
+
+/* External Class Instantiation & Call Pills */
+.ilf-usage-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ilf-usage-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--ov-rule-strong);
+  background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-card);
+  color: var(--ov-ink);
+  font: 500 11.5px/1.2 var(--ui-font-mono, monospace);
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    transform 120ms ease;
+}
+
+.ilf-usage-pill:hover {
+  border-color: var(--ov-blue);
+  background: color-mix(in srgb, var(--ov-wash) 55%, var(--ov-paper));
+  transform: translateY(-1px);
+}
+
+.ilf-usage-target {
+  color: var(--ov-ink);
+}
+
+.ilf-usage-line {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ov-quiet);
 }
 
 /* ── View 2: Function Call Graph ─────────────────────────────────────────── */
@@ -897,17 +1657,18 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: 6px;
 }
 
 .ilf-call-band {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--ov-rule);
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ov-rule-strong);
   background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-card);
 }
 
 .ilf-call-band-label {
@@ -919,26 +1680,35 @@
 .ilf-call-center {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 11px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--ov-blue);
-  background: var(--ov-wash);
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1.5px solid var(--ov-blue);
+  background: color-mix(in srgb, var(--ov-wash) 62%, var(--ov-paper));
   color: var(--ov-blue-ink);
+  box-shadow: var(--ov-shadow-card);
+}
+
+.ilf-call-center strong {
+  flex: 1 1 auto;
+  min-width: 0;
   font: 600 12.5px/1.3 var(--ui-font-mono, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ilf-call-center code {
-  font-size: 11px;
-  opacity: 0.78;
+  flex: none;
+  font: 500 10.5px/1 var(--ui-font-mono, monospace);
+  color: var(--ov-quiet);
 }
 
 .ilf-call-arrow {
-  text-align: center;
+  display: flex;
+  justify-content: center;
   color: var(--ov-line);
-  font-size: 13px;
-  line-height: 1;
+  line-height: 0;
 }
 
 .ilf-call-chips {
@@ -954,17 +1724,22 @@
   justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: 7px;
   border: 1px solid var(--ov-rule);
   background: var(--ov-bg);
   color: var(--ov-ink);
   text-align: left;
   cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    transform 120ms ease;
 }
 
 .ilf-call-card:hover {
   border-color: var(--ov-blue);
-  background: var(--ov-wash);
+  background: color-mix(in srgb, var(--ov-wash) 55%, var(--ov-paper));
+  transform: translateY(-1px);
 }
 
 .ilf-call-card strong {
@@ -983,6 +1758,7 @@
 
 .ilf-call-card code {
   font: 500 10.5px/1 var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
   color: var(--ov-quiet);
 }
 
@@ -993,10 +1769,11 @@
 }
 
 .ilf-call-row {
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
   border: 1px solid var(--ov-rule-strong);
   background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-card);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1012,6 +1789,10 @@
   justify-content: space-between;
   color: var(--ov-ink);
   cursor: pointer;
+}
+
+.ilf-call-row-head:hover strong {
+  color: var(--ov-blue-ink);
 }
 
 .ilf-call-row-head strong {
@@ -1035,12 +1816,16 @@
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  border-radius: 5px;
+  border-radius: 6px;
   border: 1px solid var(--ov-rule);
   background: var(--ov-bg);
   color: var(--ov-ink-2);
   font: 500 11.5px/1.2 var(--ui-font-mono, monospace);
   cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
 }
 
 .ilf-call-target-pill:hover {
@@ -1051,17 +1836,19 @@
 
 .ilf-call-target-pill code {
   font-size: 10px;
-  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
 }
 
 .ilf-call-empty,
 .ilf-ov-empty-inline {
-  padding: 10px 12px;
-  border-radius: 7px;
+  padding: 12px 13px;
+  border-radius: 8px;
   border: 1px dashed var(--ov-rule-strong);
+  background: color-mix(in srgb, var(--ov-paper) 70%, transparent);
   color: var(--ov-quiet);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 /* ── View 3: Data Flow ───────────────────────────────────────────────────── */
@@ -1070,10 +1857,11 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--ov-rule);
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--ov-rule-strong);
   background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-card);
 }
 
 .ilf-df-group {
@@ -1085,7 +1873,7 @@
 .ilf-df-group-label {
   flex: 0 0 88px;
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--ov-quiet);
 }
 
@@ -1104,13 +1892,35 @@
   color: var(--ov-ink-2);
   font: 500 11.5px/1.4 var(--ui-font-mono, monospace);
   cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.ilf-df-chip.is-param {
+  border-color: color-mix(in srgb, var(--ov-ok) 32%, var(--ov-rule));
+  background: color-mix(in srgb, var(--ov-ok-bg) 52%, var(--ov-paper));
+  color: var(--ov-ok);
+}
+
+.ilf-df-chip.is-ext {
+  border-color: color-mix(in srgb, var(--ov-warn) 32%, var(--ov-rule));
+  background: color-mix(in srgb, var(--ov-warn-bg) 52%, var(--ov-paper));
+  color: var(--ov-warn);
+}
+
+.ilf-df-chip.is-local {
+  border-color: color-mix(in srgb, var(--ov-info) 30%, var(--ov-rule));
+  background: color-mix(in srgb, var(--ov-info-bg) 48%, var(--ov-paper));
+  color: var(--ov-info);
 }
 
 .ilf-df-chip:hover,
 .ilf-df-chip.is-active {
   border-color: var(--ov-blue);
-  background: var(--ov-wash);
-  color: var(--ov-blue-ink);
+  background: var(--ov-blue);
+  color: var(--ui-accent-solid-on, #ffffff);
 }
 
 .ilf-df-steps {
@@ -1122,29 +1932,32 @@
 .ilf-df-step-card {
   appearance: none;
   width: 100%;
-  padding: 9px 12px;
-  border-radius: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
   border: 1px solid var(--ov-rule-strong);
   background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-card);
   color: var(--ov-ink);
   text-align: left;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
   transition:
     opacity 140ms ease,
-    border-color 120ms ease;
+    border-color 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .ilf-df-step-card:hover,
 .ilf-df-step-card.is-selected {
   border-color: var(--ov-blue);
   background: color-mix(in srgb, var(--ov-wash) 45%, var(--ov-paper));
+  box-shadow: var(--ov-shadow-hover);
 }
 
 .ilf-df-step-card.is-dim {
-  opacity: 0.36;
+  opacity: 0.34;
 }
 
 .ilf-df-step-head {
@@ -1156,7 +1969,7 @@
 
 .ilf-df-step-head strong {
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 560;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1164,13 +1977,14 @@
 
 .ilf-df-step-head code {
   font: 500 10.5px/1 var(--ui-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
   color: var(--ov-quiet);
 }
 
 .ilf-df-io-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   padding-left: 32px;
 }
 
@@ -1189,12 +2003,12 @@
   font-size: 10px;
   font-weight: 600;
   color: var(--ov-quiet);
-  width: 16px;
+  width: 18px;
 }
 
 .ilf-df-io-in code,
 .ilf-df-io-out code {
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 4px;
   background: var(--ov-subtle);
   color: var(--ov-ink-2);
@@ -1228,18 +2042,26 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 9px 12px;
-  border-radius: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
   border: 1px solid var(--ov-rule-strong);
   background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-card);
   color: var(--ov-ink);
   text-align: left;
   cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 120ms ease;
 }
 
 .ilf-state-row:hover {
   border-color: var(--ov-blue);
-  background: var(--ov-wash);
+  background: color-mix(in srgb, var(--ov-wash) 45%, var(--ov-paper));
+  box-shadow: var(--ov-shadow-hover);
+  transform: translateY(-1px);
 }
 
 .ilf-state-row.is-guard {
@@ -1250,6 +2072,7 @@
 .ilf-state-row.is-guard:hover {
   background: var(--ov-paper);
   border-color: var(--ov-warn);
+  transform: none;
 }
 
 .ilf-state-copy {
@@ -1277,31 +2100,42 @@
 
 .ilf-state-sim-btn {
   appearance: none;
-  padding: 4px 8px;
-  border-radius: 5px;
+  padding: 4px 9px;
+  border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--ov-warn) 48%, transparent);
   background: var(--ov-warn-bg);
   color: var(--ov-warn);
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    transform 100ms ease;
 }
 
-.ilf-state-sim-btn:hover {
+.ilf-state-sim-btn:hover:not(:disabled) {
   border-color: var(--ov-warn);
+  background: color-mix(in srgb, var(--ov-warn) 18%, var(--ov-paper));
+}
+
+.ilf-state-sim-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 /* ── On-Demand Agent Semantic Card (Strictly Separated from Static Facts) ── */
 
 .ilf-agent-card {
-  max-width: 560px;
+  max-width: 580px;
   margin: 14px auto 0;
-  border-radius: 8px;
+  border-radius: 10px;
   border: 1px solid
     color-mix(in srgb, var(--ov-blue) 42%, var(--ov-rule-strong));
   background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-hover);
   overflow: hidden;
+  animation: ilf-stage-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .ilf-agent-head {
@@ -1309,30 +2143,31 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 8px 11px;
   border-bottom: 1px solid var(--ov-rule);
-  background: color-mix(in srgb, var(--ov-wash) 45%, var(--ov-paper));
+  background: color-mix(in srgb, var(--ov-wash) 42%, var(--ov-paper));
 }
 
 .ilf-agent-title-group {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
 }
 
 .ilf-agent-badge {
   flex: none;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 4px;
   background: var(--ov-blue);
-  color: #fff;
+  color: var(--ui-accent-solid-on, #ffffff);
   font-size: 10px;
   font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .ilf-agent-title-group strong {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1348,14 +2183,18 @@
 
 .ilf-agent-modes button {
   appearance: none;
-  height: 21px;
-  padding: 0 6px;
-  border-radius: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ov-quiet);
   font-size: 10.5px;
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .ilf-agent-modes button:hover:not(:disabled) {
@@ -1371,17 +2210,43 @@
 }
 
 .ilf-agent-close {
-  font-size: 13px !important;
-  padding: 0 5px !important;
+  font-size: 14px !important;
+  padding: 0 6px !important;
 }
 
 .ilf-agent-body {
-  padding: 10px 12px;
+  padding: 12px 13px;
+}
+
+.ilf-agent-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ilf-skel-line {
+  display: block;
+  height: 10px;
+  border-radius: 4px;
+  background: var(--ov-subtle);
+  animation: ilf-skel-pulse 1.2s ease-in-out infinite;
+}
+
+.ilf-skel-line.is-w82 {
+  width: 82%;
+}
+
+.ilf-skel-line.is-w94 {
+  width: 94%;
+}
+
+.ilf-skel-line.is-w64 {
+  width: 64%;
 }
 
 .ilf-agent-status {
-  margin: 0;
-  font-size: 12px;
+  margin: 4px 0 0;
+  font-size: 11.5px;
   color: var(--ov-quiet);
 }
 
@@ -1389,19 +2254,76 @@
   margin: 0;
   font-size: 12px;
   color: var(--ov-warn);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
-.ilf-agent-text {
-  margin: 0;
-  font:
-    400 12px/1.6 system-ui,
-    -apple-system,
-    'Microsoft YaHei',
-    sans-serif;
+.ilf-agent-md {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.6;
   color: var(--ov-ink);
-  white-space: pre-wrap;
-  word-break: break-word;
+}
+
+.ilf-agent-gap {
+  height: 4px;
+}
+
+.ilf-agent-h {
+  margin: 4px 0 1px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ov-ink);
+}
+
+.ilf-agent-p {
+  margin: 0;
+  color: var(--ov-ink-2);
+}
+
+.ilf-agent-li {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: var(--ov-ink-2);
+}
+
+.ilf-agent-dot {
+  flex: none;
+  width: 4.5px;
+  height: 4.5px;
+  margin-top: 7px;
+  border-radius: 50%;
+  background: var(--ov-blue);
+}
+
+.ilf-agent-md code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ov-subtle);
+  color: var(--ov-ink);
+  font: 500 11px/1.3 var(--ui-font-mono, monospace);
+}
+
+.ilf-agent-line-link {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  margin: 0 1px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--ov-blue) 32%, transparent);
+  background: var(--ov-wash);
+  color: var(--ov-blue-ink);
+  font: 600 10.5px/1.45 var(--ui-font-mono, monospace);
+  cursor: pointer;
+}
+
+.ilf-agent-line-link:hover {
+  background: var(--ov-blue);
+  color: var(--ui-accent-solid-on, #ffffff);
 }
 
 /* ── Calm Structural Fact Footer + Compact Utility Bar ───────────────────── */
@@ -1410,8 +2332,8 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 9px 12px;
+  gap: 8px;
+  padding: 9px 12px 10px;
   border-top: 1px solid var(--ov-rule);
   background: var(--ov-paper);
 }
@@ -1432,95 +2354,45 @@
 
 .ilf-ov-density {
   display: inline-flex;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--ov-rule);
+  background: var(--ov-bg);
 }
-.ilf-ov-density .ilf-ov-foot-btn:not(:first-child) {
-  margin-left: -1px;
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
+
+.ilf-ov-density .ilf-ov-foot-btn {
+  height: 21px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
 }
-.ilf-ov-density .ilf-ov-foot-btn:not(:last-child) {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
+
+.ilf-ov-density .ilf-ov-foot-btn.is-on {
+  background: var(--ov-paper);
+  box-shadow: var(--ov-shadow-card);
+  color: var(--ov-ink);
 }
-.ilf-ov-density .is-on {
-  z-index: 1;
-}
+
 .ilf-ov-track[data-density='精简'] .ilf-ov-step:not(.is-expanded) {
-  padding-block: 5px;
-  min-height: 36px;
+  padding-block: 6px;
+  min-height: 38px;
 }
+
 .ilf-ov-track[data-density='精简']
   .ilf-ov-step:not(.is-expanded)
   .ilf-ov-step-sub {
   display: none;
 }
-.ilf-ov-end.is-skip {
-  opacity: 0.5;
-}
-.ilf-ov-replay-bar .ilf-ov-scrub {
-  flex: 1 1 0;
-  width: 0;
-  min-width: 28px;
-  accent-color: var(--ov-ok);
-}
-.ilf-ov-trace-info {
-  flex: none;
-  padding: 6px 12px;
-  font: 12px/1.45 var(--ui-font-mono, monospace);
-  color: var(--ov-ink);
-  border-bottom: 1px solid var(--ov-rule);
-  overflow-wrap: anywhere;
-  max-height: 5em;
-  overflow: auto;
-}
-.ilf-ov-heading h2 {
-  overflow-wrap: anywhere;
-}
-.ilf-ov-tabs {
-  overflow-x: auto;
-}
-@container logic-flow (max-width: 440px) {
-  .ilf-ov-tabs {
-    padding-inline: 4px;
-  }
-  .ilf-ov-tab {
-    padding-inline: 7px;
-  }
-  .ilf-ov-tab-count {
-    display: none;
-  }
-  .ilf-ov-bar,
-  .ilf-ov-replay-bar {
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-  .ilf-ov-scroll {
-    padding: 10px 8px;
-  }
-  .ilf-ov-step {
-    gap: 7px;
-    padding: 8px;
-  }
-  .ilf-ov-step-title {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .ilf-ov-footer {
-    padding: 7px 8px;
-  }
-  .ilf-ov-footer-actions {
-    gap: 4px;
-  }
-  .ilf-ov-footer-actions .ilf-ov-foot-btn {
-    padding-inline: 6px;
-  }
-}
 
 .ilf-ov-foot-btn {
   appearance: none;
-  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
   padding: 0 9px;
-  border-radius: 5px;
+  border-radius: 6px;
   border: 1px solid var(--ov-rule-strong);
   background: var(--ov-bg);
   color: var(--ov-ink-2);
@@ -1528,14 +2400,25 @@
   font-weight: 500;
   cursor: pointer;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease;
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    transform 100ms ease;
 }
 
 .ilf-ov-foot-btn:hover {
   color: var(--ov-ink);
-  border-color: var(--ov-blue);
+  border-color: color-mix(in srgb, var(--ov-blue) 52%, var(--ov-rule-strong));
+  background: var(--ov-paper);
+}
+
+.ilf-ov-foot-btn:active {
+  transform: scale(0.975);
+}
+
+.ilf-ov-foot-btn:focus-visible {
+  outline: 2px solid var(--ov-blue);
+  outline-offset: 1px;
 }
 
 .ilf-ov-foot-btn.is-on {
@@ -1547,4 +2430,96 @@
 
 .ilf-ov-foot-btn.is-agent {
   margin-left: auto;
+  border-color: color-mix(in srgb, var(--ov-blue) 36%, var(--ov-rule-strong));
+  background: color-mix(in srgb, var(--ov-wash) 55%, var(--ov-paper));
+  color: var(--ov-blue-ink);
+  font-weight: 600;
+}
+
+.ilf-ov-foot-btn.is-agent:hover,
+.ilf-ov-foot-btn.is-agent.is-on {
+  background: var(--ov-blue);
+  border-color: var(--ov-blue);
+  color: var(--ui-accent-solid-on, #ffffff);
+}
+
+/* ── Narrow Dock Container Adaptations ───────────────────────────────────── */
+
+@container logic-flow (max-width: 440px) {
+  .ilf-ov-tabs {
+    padding-inline: 6px;
+  }
+
+  .ilf-ov-tab {
+    padding-inline: 8px;
+  }
+
+  .ilf-ov-tab-count {
+    display: none;
+  }
+
+  .ilf-ov-bar,
+  .ilf-ov-replay-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .ilf-ov-scroll {
+    padding: 12px 10px 18px;
+  }
+
+  .ilf-blueprint-card {
+    padding: 11px 12px;
+  }
+
+  .ilf-ov-step {
+    gap: 8px;
+    padding: 9px 10px;
+  }
+
+  .ilf-ov-step-group:not(.is-first):not(.is-after-stop)::before,
+  .ilf-ov-end::before {
+    left: 22.25px;
+  }
+
+  .ilf-ov-step-group:not(.is-first):not(.is-after-stop)::after,
+  .ilf-ov-end::after {
+    left: 20px;
+  }
+
+  .ilf-ov-end {
+    padding-left: 16px;
+  }
+
+  .ilf-ov-step-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .ilf-ov-action-card {
+    padding: 9px 10px;
+    gap: 8px;
+  }
+
+  .ilf-ov-footer {
+    padding: 8px 10px;
+  }
+
+  .ilf-ov-footer-actions {
+    gap: 5px;
+  }
+}
+
+@container logic-flow (max-width: 340px) {
+  .ilf-ov-scope-select {
+    max-width: 112px;
+  }
+
+  .ilf-ov-action-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .ilf-method-role {
+    display: none;
+  }
 }

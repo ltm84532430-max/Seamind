@@ -6,9 +6,11 @@ import React, {
   useState,
 } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import type { PdfDocumentSession } from '../pdf';
 
 export interface PaperPdfThumbnailsProps {
   pdf: PDFDocumentProxy | null;
+  nativeSession?: PdfDocumentSession | null;
   pageCount: number;
   currentPage: number;
   columns: 2 | 3;
@@ -94,6 +96,7 @@ function encodeCanvasFast(canvas: HTMLCanvasElement): Promise<string> {
  */
 export const PaperPdfThumbnails: React.FC<PaperPdfThumbnailsProps> = ({
   pdf,
+  nativeSession = null,
   pageCount,
   currentPage,
   columns,
@@ -146,7 +149,15 @@ export const PaperPdfThumbnails: React.FC<PaperPdfThumbnailsProps> = ({
     });
   }, []);
 
+  const useNativeThumbs = Boolean(nativeSession && !nativeSession.isDisposed());
+  const thumbTargetWidth = useMemo(() => {
+    const targetCssWidth = columns === 2 ? 136 : 92;
+    const renderDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    return Math.round(targetCssWidth * renderDpr);
+  }, [columns]);
+
   const pump = useCallback(() => {
+    if (useNativeThumbs) return;
     const activePdf = pdfRef.current;
     const total = pageCountRef.current;
     if (!activePdf || total <= 0) return;
@@ -280,6 +291,11 @@ export const PaperPdfThumbnails: React.FC<PaperPdfThumbnailsProps> = ({
 
   // Reset & hydrate immediately when switching PDF document or column density
   useEffect(() => {
+    if (useNativeThumbs) {
+      setFailedPages({});
+      setThumbUrls({});
+      return;
+    }
     sessionIdRef.current += 1;
     inFlightRef.current.clear();
     failedRef.current.clear();
@@ -323,10 +339,11 @@ export const PaperPdfThumbnails: React.FC<PaperPdfThumbnailsProps> = ({
         flushRafRef.current = null;
       }
     };
-  }, [pdf, pageCount, columns, pump]);
+  }, [pdf, pageCount, columns, pump, useNativeThumbs]);
 
   // Observe visible tiles inside scrollable grid without ever resetting active workers
   useEffect(() => {
+    if (useNativeThumbs) return;
     const root = containerRef.current;
     if (!root || !pdf || pageCount <= 0) return;
 
@@ -362,27 +379,29 @@ export const PaperPdfThumbnails: React.FC<PaperPdfThumbnailsProps> = ({
     }
 
     return () => observer.disconnect();
-  }, [pdf, pageCount, columns, pump]);
+  }, [pdf, pageCount, columns, pump, useNativeThumbs]);
 
   // Prioritize newly navigated page & keep active card visible
   useEffect(() => {
-    if (!pdf || pageCount <= 0) return;
-    for (
-      let p = Math.max(1, currentPage - 4);
-      p <= Math.min(pageCount, currentPage + 4);
-      p += 1
-    ) {
-      visiblePagesRef.current.add(p);
+    if ((!pdf && !useNativeThumbs) || pageCount <= 0) return;
+    if (!useNativeThumbs) {
+      for (
+        let p = Math.max(1, currentPage - 4);
+        p <= Math.min(pageCount, currentPage + 4);
+        p += 1
+      ) {
+        visiblePagesRef.current.add(p);
+      }
+      pump();
     }
-    pump();
 
     const activeEl = itemRefs.current.get(currentPage);
     if (activeEl) {
       activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
-  }, [currentPage, pageCount, pdf, pump]);
+  }, [currentPage, pageCount, pdf, pump, useNativeThumbs]);
 
-  if (!pdf || pageCount <= 0) {
+  if ((!pdf && !useNativeThumbs) || pageCount <= 0) {
     return <div className="paper-thumb-empty">正在加载 PDF 页面缩略图…</div>;
   }
 
@@ -390,12 +409,22 @@ export const PaperPdfThumbnails: React.FC<PaperPdfThumbnailsProps> = ({
     <div
       ref={containerRef}
       className={`paper-thumb-grid is-cols-${columns}`}
+      data-render-backend={useNativeThumbs ? 'rust-native' : 'pdfjs-fallback'}
       role="listbox"
       aria-label="PDF 页面缩略图目录"
     >
       {pages.map((pageNum) => {
         const isActive = pageNum === currentPage;
-        const url = thumbUrls[pageNum];
+        const nativeUrl =
+          useNativeThumbs && nativeSession
+            ? nativeSession.buildPageUrl(pageNum, {
+                targetWidth: thumbTargetWidth,
+                format: 'jpeg',
+                backgroundHex: 'ffffff',
+                priority: 'normal',
+              })
+            : null;
+        const url = nativeUrl ?? thumbUrls[pageNum];
         const isFailed = Boolean(failedPages[pageNum]);
         const isBookmarked = bookmarkedPages.has(pageNum);
         const noteCount = annotationCounts.get(pageNum) ?? 0;
@@ -416,13 +445,21 @@ export const PaperPdfThumbnails: React.FC<PaperPdfThumbnailsProps> = ({
             onClick={() => onSelectPage(pageNum)}
           >
             <span className="paper-thumb-frame" style={{ aspectRatio }}>
-              {url ? (
+              {url && !isFailed ? (
                 <img
                   src={url}
                   alt={`第 ${pageNum} 页缩略图`}
                   className="paper-thumb-img"
+                  loading="lazy"
                   decoding="async"
                   draggable={false}
+                  onError={() => {
+                    if (useNativeThumbs) {
+                      setFailedPages((prev) =>
+                        prev[pageNum] ? prev : { ...prev, [pageNum]: true },
+                      );
+                    }
+                  }}
                 />
               ) : (
                 <span className="paper-thumb-skeleton" aria-hidden="true">

@@ -305,6 +305,11 @@ function createDirectLoader(
     chunkStatus.set(id, 'loading');
     const pending = rawImport()
       .then((Comp) => {
+        if (!Comp) {
+          throw new Error(
+            `Workspace chunk "${id}" resolved to an empty module`,
+          );
+        }
         const finalComp = options?.memoize ? memo(Comp) : Comp;
         loadedComponents.set(id, finalComp);
         chunkStatus.set(id, 'loaded');

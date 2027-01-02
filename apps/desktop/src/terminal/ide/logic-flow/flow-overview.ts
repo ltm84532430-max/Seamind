@@ -109,6 +109,7 @@ export function analyzeFlow(
   const scopes = [root];
   const byId = new Map([[root.id, root]]);
   const definitions = new Map<string, FlowScope[]>();
+  const instanceBindings = new Map<string, string>();
   const sites: { from: FlowScope; name: string; statement: ParsedStmt }[] = [];
   function collect(scope: FlowScope) {
     visit(scope.body, (st) => {
@@ -134,6 +135,14 @@ export function analyzeFlow(
         collect(child);
         return;
       }
+      if (st.type === 'simple' && st.text) {
+        const ctorMatch = st.text.match(
+          /^(?:(?:const|let|var)\s+)?([\p{L}_$][\p{L}\p{N}_$]*)\s*(?::[^=]+)?=\s*(?:new\s+)?([\p{L}_$][\p{L}\p{N}_$]*)\s*\(/u,
+        );
+        if (ctorMatch) {
+          instanceBindings.set(scope.id + '/' + ctorMatch[1], ctorMatch[2]);
+        }
+      }
       const names =
         st.calls ??
         Array.from(
@@ -147,15 +156,51 @@ export function analyzeFlow(
     });
   }
   collect(root);
+
+  const resolveClassScope = (
+    fromScope: FlowScope,
+    className: string,
+  ): FlowScope | undefined => {
+    let cur: FlowScope | undefined = fromScope;
+    while (cur) {
+      const defs = definitions.get(cur.id + '/' + className);
+      if (defs) {
+        return defs.length === 1 && defs[0].kind === 'class'
+          ? defs[0]
+          : undefined;
+      }
+      cur = byId.get(cur.parentId ?? '');
+    }
+    return undefined;
+  };
+
   const calls: FlowCall[] = [];
   for (const site of sites) {
     let owner: FlowScope | undefined = site.from;
     let name = site.name;
     if (name.includes('.')) {
-      if (!/^(self|this)\.[^.]+$/.test(name)) continue;
-      name = name.split('.')[1];
-      while (owner && owner.kind !== 'class')
-        owner = byId.get(owner.parentId ?? '');
+      const dotParts = name.split('.');
+      if (dotParts.length !== 2) continue;
+      const [recv, methodName] = dotParts;
+      if (recv === 'self' || recv === 'this') {
+        name = methodName;
+        while (owner && owner.kind !== 'class')
+          owner = byId.get(owner.parentId ?? '');
+      } else {
+        // Conservative lexical instance binding: `acc = Account(...)` -> `acc.deposit()`
+        let boundClassName: string | undefined;
+        let cur: FlowScope | undefined = site.from;
+        while (cur && !boundClassName) {
+          boundClassName = instanceBindings.get(cur.id + '/' + recv);
+          cur = byId.get(cur.parentId ?? '');
+        }
+        const cls = boundClassName
+          ? resolveClassScope(site.from, boundClassName)
+          : undefined;
+        if (!cls) continue;
+        owner = cls;
+        name = methodName;
+      }
     }
     while (owner) {
       const targets = definitions.get(owner.id + '/' + name);
@@ -943,4 +988,263 @@ export function buildLocalStepInsight(
     parts.push(`共聚合 ${step.statements.length} 条语句，双击可展开局部算法`);
   }
   return parts.join(' · ');
+}
+
+// ── Class Blueprint, Step Role & Indentation Diagnostics ────────────────────
+
+export type FlowStepRole =
+  | 'guard'
+  | 'mutation'
+  | 'loop'
+  | 'branch'
+  | 'io'
+  | 'call'
+  | 'compute'
+  | 'return';
+
+export function classifyFlowStepRole(step: FlowStep): FlowStepRole {
+  if (step.terminal) return 'return';
+  if (step.exits.length > 0) return 'guard';
+  const hasLoop = step.statements.some((st) => st.type === 'loop');
+  if (hasLoop) return 'loop';
+  const hasIf = step.statements.some((st) => st.type === 'if');
+  if (hasIf) return 'branch';
+  if (
+    step.changes.some(
+      (c) => !['=', ':=', '<-'].includes(c.operation) || /[.[]/.test(c.target),
+    )
+  ) {
+    return 'mutation';
+  }
+  const only = step.statements[0];
+  if (only?.type === 'simple') {
+    if (only.kind === 'data' || only.kind === 'output') return 'io';
+    if (only.calls && only.calls.length > 0 && step.writes.length === 0) {
+      return 'call';
+    }
+  }
+  return 'compute';
+}
+
+export type MethodSemanticRole = 'ctor' | 'mutator' | 'reader' | 'action';
+
+export interface ClassAttributeSummary {
+  name: string;
+  shortName: string;
+  initializedIn: string[];
+  mutatedIn: string[];
+  readIn: string[];
+  firstLine: number;
+  lines: number[];
+}
+
+export interface ClassMethodBlueprint {
+  scope: FlowScope;
+  role: MethodSemanticRole;
+  params: string[];
+  stepCount: number;
+  guardCount: number;
+  mutations: string[];
+  calledFromMain: boolean;
+}
+
+export interface ClassBlueprint {
+  attributes: ClassAttributeSummary[];
+  methods: ClassMethodBlueprint[];
+  usageCalls: FlowCall[];
+}
+
+const CTOR_NAMES = new Set(['__init__', 'constructor', 'new', '__new__']);
+
+/**
+ * Builds an architectural blueprint for a `class` scope:
+ * instance state fields (`self.*` / `this.*`), categorized member methods,
+ * and external instantiation/method call sites across the file.
+ */
+export function buildClassBlueprint(
+  classScope: FlowScope,
+  model: FlowModel,
+): ClassBlueprint {
+  const methodsRaw = model.scopes.filter((s) => s.parentId === classScope.id);
+  const methodIds = new Set(methodsRaw.map((m) => m.id));
+  const attrMap = new Map<string, ClassAttributeSummary>();
+
+  const ensureAttr = (
+    fullName: string,
+    line: number,
+  ): ClassAttributeSummary => {
+    let item = attrMap.get(fullName);
+    if (!item) {
+      const shortName = fullName.replace(/^(?:self|this)\./, '');
+      item = {
+        name: fullName,
+        shortName,
+        initializedIn: [],
+        mutatedIn: [],
+        readIn: [],
+        firstLine: line,
+        lines: [],
+      };
+      attrMap.set(fullName, item);
+    }
+    if (line < item.firstLine) item.firstLine = line;
+    if (!item.lines.includes(line)) item.lines.push(line);
+    return item;
+  };
+
+  // Follow reachable calls from top-level file scope so methods invoked via `acc.deposit()` light up
+  const adj = new Map<string, string[]>();
+  for (const c of model.calls) {
+    const list = adj.get(c.from.id);
+    if (list) list.push(c.to.id);
+    else adj.set(c.from.id, [c.to.id]);
+  }
+  const reachableFromRoot = new Set<string>([model.root.id]);
+  for (const id of reachableFromRoot) {
+    for (const next of adj.get(id) ?? []) reachableFromRoot.add(next);
+  }
+
+  const methods: ClassMethodBlueprint[] = methodsRaw.map((method) => {
+    const methodSteps = buildFlowSteps(method);
+    const nonTerm = methodSteps.filter((s) => !s.terminal);
+    const guardCount = methodSteps.reduce((sum, s) => sum + s.exits.length, 0);
+    const isCtor = CTOR_NAMES.has(method.name);
+    const mutations: string[] = [];
+    let readsAttr = false;
+
+    for (const step of methodSteps) {
+      for (const ch of step.changes) {
+        const cleanTarget = ch.target.split('[')[0];
+        if (/^(?:self|this)\.[\p{L}_$][\p{L}\p{N}_$]*$/u.test(cleanTarget)) {
+          const attr = ensureAttr(cleanTarget, ch.startLine);
+          if (isCtor) {
+            if (!attr.initializedIn.includes(method.name)) {
+              attr.initializedIn.push(method.name);
+            }
+          } else if (!attr.mutatedIn.includes(method.name)) {
+            attr.mutatedIn.push(method.name);
+          }
+        }
+        const opLabel = /^\w+$/.test(ch.operation)
+          ? `${ch.target}.${ch.operation}()`
+          : `${ch.target} ${ch.operation}`;
+        if (!mutations.includes(opLabel)) mutations.push(opLabel);
+      }
+
+      visit(step.statements, (st) => {
+        if (st.type === 'func' || !st.text) return;
+        const textNoStrings = fallbackTokens(st.text);
+        const matches = textNoStrings.matchAll(
+          /\b((?:self|this)\.[\p{L}_$][\p{L}\p{N}_$]*)\b(?!\s*\()/gu,
+        );
+        for (const m of matches) {
+          const full = m[1];
+          const wasWrittenHere = step.changes.some(
+            (c) => c.startLine === st.startLine && c.target.startsWith(full),
+          );
+          if (!wasWrittenHere) {
+            readsAttr = true;
+            const attr = ensureAttr(full, st.startLine);
+            if (!attr.readIn.includes(method.name)) {
+              attr.readIn.push(method.name);
+            }
+          }
+        }
+      });
+    }
+
+    const role: MethodSemanticRole = isCtor
+      ? 'ctor'
+      : mutations.length > 0
+        ? 'mutator'
+        : readsAttr ||
+            methodSteps.some((s) =>
+              s.statements.some(
+                (st) =>
+                  st.type === 'simple' &&
+                  (st.kind === 'output' || st.kind === 'return'),
+              ),
+            )
+          ? 'reader'
+          : 'action';
+
+    return {
+      scope: method,
+      role,
+      params: extractScopeParameters(method.signature),
+      stepCount: nonTerm.length || methodSteps.length,
+      guardCount,
+      mutations: mutations.slice(0, 3),
+      calledFromMain: reachableFromRoot.has(method.id),
+    };
+  });
+
+  const usageCalls = model.calls.filter(
+    (c) =>
+      (c.to.id === classScope.id || methodIds.has(c.to.id)) &&
+      c.from.id !== classScope.id &&
+      !methodIds.has(c.from.id),
+  );
+
+  const attributes = [...attrMap.values()].sort(
+    (a, b) => a.firstLine - b.firstLine,
+  );
+  return { attributes, methods, usageCalls };
+}
+
+export interface FlowSyntaxWarning {
+  line: number;
+  message: string;
+}
+
+/**
+ * Detects subtle Python indentation anomalies (such as an extra leading space on
+ * a class method `     def show(self):`) that cause AST parsers to prematurely
+ * close a class or function scope.
+ */
+export function detectFlowSyntaxWarnings(
+  source: string,
+  language: string,
+): FlowSyntaxWarning[] {
+  if (!/^(py|python)$/i.test(language)) return [];
+  const lines = source.split(/\r?\n/);
+  const warnings: FlowSyntaxWarning[] = [];
+  let classIndent: number | null = null;
+  let expectedMemberIndent: number | null = null;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = raw.length - raw.trimStart().length;
+
+    if (/^class\s+[\p{L}_][\p{L}\p{N}_]*/u.test(trimmed)) {
+      classIndent = indent;
+      expectedMemberIndent = null;
+      continue;
+    }
+
+    if (classIndent !== null) {
+      if (indent <= classIndent) {
+        classIndent = null;
+        expectedMemberIndent = null;
+        continue;
+      }
+      if (/^(?:async\s+)?def\s+([\p{L}_][\p{L}\p{N}_]*)/u.test(trimmed)) {
+        const fnName = trimmed.match(/def\s+([\p{L}_][\p{L}\p{N}_]*)/u)?.[1];
+        if (expectedMemberIndent === null) {
+          expectedMemberIndent = indent;
+        } else if (
+          indent !== expectedMemberIndent &&
+          Math.abs(indent - expectedMemberIndent) <= 2
+        ) {
+          warnings.push({
+            line: i + 1,
+            message: `L${i + 1} ${fnName ? `def ${fnName}()` : '方法定义'} 缩进为 ${indent} 空格（同级应为 ${expectedMemberIndent} 空格），可能导致作用域归属中断`,
+          });
+        }
+      }
+    }
+  }
+  return warnings;
 }

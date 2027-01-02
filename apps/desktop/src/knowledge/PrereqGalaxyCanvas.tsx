@@ -28,6 +28,12 @@ import {
   type GalaxyMark,
   type LabelTarget,
 } from './prereq-canvas-marks';
+import {
+  GraphInstanceBatch,
+  parseCssColorToRgba,
+  SpatialHash2D,
+  WebGL2GraphRenderer,
+} from '../performance/gpu/webgl2-graph-engine';
 export interface PrereqGalaxyCanvasProps {
   galaxy: PrereqGalaxyDoc;
   selectedNodeId: string | null;
@@ -157,7 +163,13 @@ export function PrereqGalaxyCanvas({
   onAutoLayout,
 }: PrereqGalaxyCanvasProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glRendererRef = useRef<WebGL2GraphRenderer | null>(null);
+  const gpuBatchRef = useRef<GraphInstanceBatch>(new GraphInstanceBatch());
+  const [renderBackend, setRenderBackend] = useState<'webgl2' | 'canvas2d'>(
+    'canvas2d',
+  );
   const boundsRef = useRef({ w: 800, h: 600 });
   const viewportRef = useRef<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [viewportTick, setViewportTick] = useState(0);
@@ -364,16 +376,28 @@ export function PrereqGalaxyCanvas({
     };
   }, []);
 
+  const nodeSpatialIndex = useMemo(() => {
+    const index = new SpatialHash2D<{ node: PrereqGalaxyNode; order: number }>(
+      72,
+    );
+    for (let i = 0; i < galaxy.nodes.length; i += 1) {
+      const raw = galaxy.nodes[i]!;
+      const n = nodeMap.get(raw.id) ?? raw;
+      index.insert(n.x, n.y, Math.max(8, getRadius(n)), { node: n, order: i });
+    }
+    return index;
+  }, [galaxy.nodes, nodeMap, getRadius]);
+
   const hitTestNode = useCallback(
     (wx: number, wy: number): PrereqGalaxyNode | null => {
       const hitPad = 8 / viewportRef.current.zoom;
-      for (let i = galaxy.nodes.length - 1; i >= 0; i -= 1) {
-        const raw = galaxy.nodes[i]!;
-        const n = nodeMap.get(raw.id) ?? raw;
-        const r = Math.max(8, getRadius(n)) + hitPad;
-        if ((wx - n.x) ** 2 + (wy - n.y) ** 2 <= r * r) {
-          return n;
+      const candidates = nodeSpatialIndex.queryPointAll(wx, wy, hitPad);
+      if (candidates.length > 0) {
+        let top = candidates[0]!;
+        for (let i = 1; i < candidates.length; i += 1) {
+          if (candidates[i]!.order > top.order) top = candidates[i]!;
         }
+        return top.node;
       }
       const { sx, sy } = worldToScreen(wx, wy);
       const label = labelTargets.current.find(
@@ -381,7 +405,7 @@ export function PrereqGalaxyCanvas({
       );
       return label ? (nodeMap.get(label.id) ?? null) : null;
     },
-    [galaxy.nodes, nodeMap, getRadius, worldToScreen],
+    [nodeSpatialIndex, nodeMap, worldToScreen],
   );
 
   const hitTestEdge = useCallback(
@@ -451,179 +475,10 @@ export function PrereqGalaxyCanvas({
 
     const { x, y, zoom } = viewportRef.current;
     const px = 1 / zoom;
-
-    if (guides) {
-      const step = Math.max(20, Math.min(36, Math.round(24 * zoom)));
-      ctx.save();
-      ctx.fillStyle = muted;
-      ctx.globalAlpha = 0.18;
-      ctx.beginPath();
-      for (let gx = (w / 2 + x) % step; gx < w; gx += step)
-        for (let gy = (h / 2 + y) % step; gy < h; gy += step)
-          ctx.rect(Math.round(gx), Math.round(gy), 1.25, 1.25);
-      ctx.fill();
-      ctx.restore();
-    }
-    ctx.save();
-    ctx.translate(w / 2 + x, h / 2 + y);
-    ctx.scale(zoom, zoom);
-
     const rootNode = nodeMap.get(galaxy.rootNodeId);
-    if (guides && rootNode) {
-      ctx.save();
-      ctx.lineWidth = px;
-      ctx.strokeStyle = muted;
-      ctx.setLineDash([3 * px, 6 * px]);
-      for (let i = 0; i < 3; i++) {
-        ctx.globalAlpha = 0.18 - i * 0.045;
-        ctx.beginPath();
-        ctx.arc(rootNode.x, rootNode.y, 175 + i * 145, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-    // 2. Draw crisp 1px vector edges with precision technical arrowheads
-    for (const edge of galaxy.edges) {
-      const a = nodeMap.get(edge.sourceId);
-      const b = nodeMap.get(edge.targetId);
-      if (!a || !b) continue;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist < 1) continue;
+    const renderer = glRendererRef.current;
+    let renderedOnGpu = false;
 
-      const isSelectedEdge = selectedEdgeId === edge.id;
-      const isInLineage = lineage?.highlightedEdgeIds.has(edge.id) ?? false;
-      const isDimmed =
-        !isSelectedEdge &&
-        !isInLineage &&
-        ((!!activeFocusId && !linkingFrom) ||
-          (kindFilter !== 'all' &&
-            a.kind !== kindFilter &&
-            b.kind !== kindFilter));
-
-      const edgeColor =
-        edge.relation === 'prerequisite'
-          ? b.kind === 'foundation'
-            ? colors.foundation
-            : colors.theory
-          : edge.relation === 'application'
-            ? colors.application
-            : muted;
-
-      const { cpx, cpy } = edgeCurveControlPoint(
-        a.x,
-        a.y,
-        b.x,
-        b.y,
-        edge.relation,
-      );
-
-      const ra = getRadius(a);
-      const rb = getRadius(b);
-      const sdx = cpx - a.x;
-      const sdy = cpy - a.y;
-      const sLen = Math.hypot(sdx, sdy) || 1;
-      const startX = a.x + (sdx / sLen) * (ra + 4);
-      const startY = a.y + (sdy / sLen) * (ra + 4);
-
-      const edx = b.x - cpx;
-      const edy = b.y - cpy;
-      const eLen = Math.hypot(edx, edy) || 1;
-      const tux = edx / eLen;
-      const tuy = edy / eLen;
-      const endX = b.x - tux * (rb + 5);
-      const endY = b.y - tuy * (rb + 5);
-
-      ctx.save();
-      ctx.globalAlpha = isSelectedEdge
-        ? 1
-        : isInLineage
-          ? 0.92
-          : isDimmed
-            ? 0.14
-            : 0.76;
-      ctx.strokeStyle = isSelectedEdge ? accent : edgeColor;
-      ctx.fillStyle = isSelectedEdge ? accent : edgeColor;
-      ctx.lineWidth = (isSelectedEdge ? 1.75 : isInLineage ? 1.8 : 1.3) * px;
-      ctx.lineCap = 'butt';
-      if (edge.relation === 'prerequisite') {
-        ctx.setLineDash([4 * px, 3 * px]);
-      } else {
-        ctx.setLineDash([]);
-      }
-
-      ctx.beginPath();
-      ctx.moveTo(startX, startY);
-      ctx.quadraticCurveTo(cpx, cpy, endX, endY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Razor-sharp 1px engineering arrowhead
-      const arrowLen = (isInLineage || isSelectedEdge ? 8 : 6.8) * px;
-      const arrowW = arrowLen * 0.42;
-      ctx.beginPath();
-      ctx.moveTo(endX, endY);
-      ctx.lineTo(
-        endX - tux * arrowLen - tuy * arrowW,
-        endY - tuy * arrowLen + tux * arrowW,
-      );
-      ctx.lineTo(
-        endX - tux * arrowLen + tuy * arrowW,
-        endY - tuy * arrowLen - tux * arrowW,
-      );
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // 3. Interactive linking rubber-band preview
-    if (linkingFrom && pointerWorld) {
-      const src = nodeMap.get(linkingFrom.sourceId);
-      if (src) {
-        const isSupport = linkingFrom.mode === 'support';
-        const lineColor = isSupport ? colors.foundation : colors.theory;
-        ctx.save();
-        ctx.strokeStyle = lineColor;
-        ctx.fillStyle = lineColor;
-        ctx.lineWidth = 1.25 * px;
-        ctx.setLineDash([4 * px, 3 * px]);
-        ctx.beginPath();
-        ctx.moveTo(src.x, src.y);
-        ctx.lineTo(pointerWorld.x, pointerWorld.y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        const pdx = pointerWorld.x - src.x;
-        const pdy = pointerWorld.y - src.y;
-        const pLen = Math.hypot(pdx, pdy);
-        if (pLen > 18) {
-          const ux = pdx / pLen;
-          const uy = pdy / pLen;
-          const midX = (src.x + pointerWorld.x) * 0.5;
-          const midY = (src.y + pointerWorld.y) * 0.5;
-          const dirX = isSupport ? -ux : ux;
-          const dirY = isSupport ? -uy : uy;
-          const aLen = 6.5 * px;
-          const aW = 3 * px;
-          ctx.beginPath();
-          ctx.moveTo(midX + dirX * aLen * 0.5, midY + dirY * aLen * 0.5);
-          ctx.lineTo(
-            midX - dirX * aLen * 0.5 - dirY * aW,
-            midY - dirY * aLen * 0.5 + dirX * aW,
-          );
-          ctx.lineTo(
-            midX - dirX * aLen * 0.5 + dirY * aW,
-            midY - dirY * aLen * 0.5 - dirX * aW,
-          );
-          ctx.closePath();
-          ctx.fill();
-        }
-        ctx.restore();
-      }
-    }
-
-    ctx.restore();
     const marks: GalaxyMark[] = [];
     for (const node of nodeMap.values()) {
       const sx = w / 2 + x + node.x * zoom,
@@ -656,6 +511,340 @@ export function PrereqGalaxyCanvas({
           (filtered || !!(activeFocusId && !related && !linkingFrom)),
       });
     }
+
+    if (renderer?.isAvailable()) {
+      const batch = gpuBatchRef.current;
+      batch.reset();
+
+      // GPU instanced curved Bézier edges + engineering arrowheads
+      for (const edge of galaxy.edges) {
+        const a = nodeMap.get(edge.sourceId);
+        const b = nodeMap.get(edge.targetId);
+        if (!a || !b) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 1) continue;
+
+        const isSelectedEdge = selectedEdgeId === edge.id;
+        const isInLineage = lineage?.highlightedEdgeIds.has(edge.id) ?? false;
+        const isDimmed =
+          !isSelectedEdge &&
+          !isInLineage &&
+          ((!!activeFocusId && !linkingFrom) ||
+            (kindFilter !== 'all' &&
+              a.kind !== kindFilter &&
+              b.kind !== kindFilter));
+
+        const edgeColor =
+          edge.relation === 'prerequisite'
+            ? b.kind === 'foundation'
+              ? colors.foundation
+              : colors.theory
+            : edge.relation === 'application'
+              ? colors.application
+              : muted;
+
+        const { cpx, cpy } = edgeCurveControlPoint(
+          a.x,
+          a.y,
+          b.x,
+          b.y,
+          edge.relation,
+        );
+
+        const ra = getRadius(a);
+        const rb = getRadius(b);
+        const sdx = cpx - a.x;
+        const sdy = cpy - a.y;
+        const sLen = Math.hypot(sdx, sdy) || 1;
+        const startX = a.x + (sdx / sLen) * (ra + 4);
+        const startY = a.y + (sdy / sLen) * (ra + 4);
+
+        const edx = b.x - cpx;
+        const edy = b.y - cpy;
+        const eLen = Math.hypot(edx, edy) || 1;
+        const tux = edx / eLen;
+        const tuy = edy / eLen;
+        const endX = b.x - tux * (rb + 5);
+        const endY = b.y - tuy * (rb + 5);
+
+        const alpha = isSelectedEdge
+          ? 1
+          : isInLineage
+            ? 0.92
+            : isDimmed
+              ? 0.14
+              : 0.76;
+        const rgba = parseCssColorToRgba(
+          isSelectedEdge ? accent : edgeColor,
+          alpha,
+        );
+        const lineW = (isSelectedEdge ? 1.75 : isInLineage ? 1.8 : 1.3) * px;
+
+        batch.pushCurvedEdge(
+          startX,
+          startY,
+          cpx,
+          cpy,
+          endX,
+          endY,
+          lineW,
+          rgba,
+          edge.relation === 'prerequisite' ? 7 * px : 0,
+        );
+
+        const arrowLen = (isInLineage || isSelectedEdge ? 8 : 6.8) * px;
+        const arrowW = arrowLen * 0.42;
+        batch.pushArrow(endX, endY, tux, tuy, arrowLen, arrowW, rgba);
+      }
+
+      // Interactive linking rubber-band preview
+      if (linkingFrom && pointerWorld) {
+        const src = nodeMap.get(linkingFrom.sourceId);
+        if (src) {
+          const isSupport = linkingFrom.mode === 'support';
+          const lineRgba = parseCssColorToRgba(
+            isSupport ? colors.foundation : colors.theory,
+            1,
+          );
+          batch.pushStraightEdge(
+            src.x,
+            src.y,
+            pointerWorld.x,
+            pointerWorld.y,
+            1.25 * px,
+            lineRgba,
+            7 * px,
+          );
+          const pdx = pointerWorld.x - src.x;
+          const pdy = pointerWorld.y - src.y;
+          const pLen = Math.hypot(pdx, pdy);
+          if (pLen > 18) {
+            const ux = pdx / pLen;
+            const uy = pdy / pLen;
+            const midX = (src.x + pointerWorld.x) * 0.5;
+            const midY = (src.y + pointerWorld.y) * 0.5;
+            const dirX = isSupport ? -ux : ux;
+            const dirY = isSupport ? -uy : uy;
+            const aLen = 6.5 * px;
+            batch.pushArrow(
+              midX + dirX * aLen * 0.5,
+              midY + dirY * aLen * 0.5,
+              dirX,
+              dirY,
+              aLen,
+              3 * px,
+              lineRgba,
+            );
+          }
+        }
+      }
+
+      // Delicate GPU node aura glow under focused & root badges
+      for (const m of marks) {
+        if (!m.focused && m.node.kind !== 'root') continue;
+        batch.pushNode(
+          m.node.x,
+          m.node.y,
+          getRadius(m.node) * (m.focused ? 2.15 : 1.85),
+          'glow',
+          parseCssColorToRgba(m.color, m.focused ? 0.16 : 0.09),
+        );
+      }
+
+      const step = Math.max(20, Math.min(36, Math.round(24 * zoom)));
+      renderedOnGpu = renderer.render(
+        { width: w, height: h, dpr, offsetX: x, offsetY: y, zoom },
+        batch,
+        {
+          showGrid: guides,
+          gridStepPx: step,
+          gridColor: parseCssColorToRgba(muted, 0.18),
+          showOrbits: Boolean(guides && rootNode),
+          orbitCenterX: rootNode?.x ?? 0,
+          orbitCenterY: rootNode?.y ?? 0,
+          orbitRadii: [175, 320, 465],
+          orbitAlphas: [0.18, 0.135, 0.09],
+          orbitColor: parseCssColorToRgba(muted, 1),
+        },
+      );
+    }
+
+    if (!renderedOnGpu) {
+      if (guides) {
+        const step = Math.max(20, Math.min(36, Math.round(24 * zoom)));
+        ctx.save();
+        ctx.fillStyle = muted;
+        ctx.globalAlpha = 0.18;
+        ctx.beginPath();
+        for (let gx = (w / 2 + x) % step; gx < w; gx += step)
+          for (let gy = (h / 2 + y) % step; gy < h; gy += step)
+            ctx.rect(Math.round(gx), Math.round(gy), 1.25, 1.25);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.translate(w / 2 + x, h / 2 + y);
+      ctx.scale(zoom, zoom);
+
+      if (guides && rootNode) {
+        ctx.save();
+        ctx.lineWidth = px;
+        ctx.strokeStyle = muted;
+        ctx.setLineDash([3 * px, 6 * px]);
+        for (let i = 0; i < 3; i++) {
+          ctx.globalAlpha = 0.18 - i * 0.045;
+          ctx.beginPath();
+          ctx.arc(rootNode.x, rootNode.y, 175 + i * 145, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      // 2. Draw crisp 1px vector edges with precision technical arrowheads
+      for (const edge of galaxy.edges) {
+        const a = nodeMap.get(edge.sourceId);
+        const b = nodeMap.get(edge.targetId);
+        if (!a || !b) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 1) continue;
+
+        const isSelectedEdge = selectedEdgeId === edge.id;
+        const isInLineage = lineage?.highlightedEdgeIds.has(edge.id) ?? false;
+        const isDimmed =
+          !isSelectedEdge &&
+          !isInLineage &&
+          ((!!activeFocusId && !linkingFrom) ||
+            (kindFilter !== 'all' &&
+              a.kind !== kindFilter &&
+              b.kind !== kindFilter));
+
+        const edgeColor =
+          edge.relation === 'prerequisite'
+            ? b.kind === 'foundation'
+              ? colors.foundation
+              : colors.theory
+            : edge.relation === 'application'
+              ? colors.application
+              : muted;
+
+        const { cpx, cpy } = edgeCurveControlPoint(
+          a.x,
+          a.y,
+          b.x,
+          b.y,
+          edge.relation,
+        );
+
+        const ra = getRadius(a);
+        const rb = getRadius(b);
+        const sdx = cpx - a.x;
+        const sdy = cpy - a.y;
+        const sLen = Math.hypot(sdx, sdy) || 1;
+        const startX = a.x + (sdx / sLen) * (ra + 4);
+        const startY = a.y + (sdy / sLen) * (ra + 4);
+
+        const edx = b.x - cpx;
+        const edy = b.y - cpy;
+        const eLen = Math.hypot(edx, edy) || 1;
+        const tux = edx / eLen;
+        const tuy = edy / eLen;
+        const endX = b.x - tux * (rb + 5);
+        const endY = b.y - tuy * (rb + 5);
+
+        ctx.save();
+        ctx.globalAlpha = isSelectedEdge
+          ? 1
+          : isInLineage
+            ? 0.92
+            : isDimmed
+              ? 0.14
+              : 0.76;
+        ctx.strokeStyle = isSelectedEdge ? accent : edgeColor;
+        ctx.fillStyle = isSelectedEdge ? accent : edgeColor;
+        ctx.lineWidth = (isSelectedEdge ? 1.75 : isInLineage ? 1.8 : 1.3) * px;
+        ctx.lineCap = 'butt';
+        if (edge.relation === 'prerequisite') {
+          ctx.setLineDash([4 * px, 3 * px]);
+        } else {
+          ctx.setLineDash([]);
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.quadraticCurveTo(cpx, cpy, endX, endY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Razor-sharp 1px engineering arrowhead
+        const arrowLen = (isInLineage || isSelectedEdge ? 8 : 6.8) * px;
+        const arrowW = arrowLen * 0.42;
+        ctx.beginPath();
+        ctx.moveTo(endX, endY);
+        ctx.lineTo(
+          endX - tux * arrowLen - tuy * arrowW,
+          endY - tuy * arrowLen + tux * arrowW,
+        );
+        ctx.lineTo(
+          endX - tux * arrowLen + tuy * arrowW,
+          endY - tuy * arrowLen - tux * arrowW,
+        );
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 3. Interactive linking rubber-band preview
+      if (linkingFrom && pointerWorld) {
+        const src = nodeMap.get(linkingFrom.sourceId);
+        if (src) {
+          const isSupport = linkingFrom.mode === 'support';
+          const lineColor = isSupport ? colors.foundation : colors.theory;
+          ctx.save();
+          ctx.strokeStyle = lineColor;
+          ctx.fillStyle = lineColor;
+          ctx.lineWidth = 1.25 * px;
+          ctx.setLineDash([4 * px, 3 * px]);
+          ctx.beginPath();
+          ctx.moveTo(src.x, src.y);
+          ctx.lineTo(pointerWorld.x, pointerWorld.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const pdx = pointerWorld.x - src.x;
+          const pdy = pointerWorld.y - src.y;
+          const pLen = Math.hypot(pdx, pdy);
+          if (pLen > 18) {
+            const ux = pdx / pLen;
+            const uy = pdy / pLen;
+            const midX = (src.x + pointerWorld.x) * 0.5;
+            const midY = (src.y + pointerWorld.y) * 0.5;
+            const dirX = isSupport ? -ux : ux;
+            const dirY = isSupport ? -uy : uy;
+            const aLen = 6.5 * px;
+            const aW = 3 * px;
+            ctx.beginPath();
+            ctx.moveTo(midX + dirX * aLen * 0.5, midY + dirY * aLen * 0.5);
+            ctx.lineTo(
+              midX - dirX * aLen * 0.5 - dirY * aW,
+              midY - dirY * aLen * 0.5 + dirX * aW,
+            );
+            ctx.lineTo(
+              midX - dirX * aLen * 0.5 + dirY * aW,
+              midY - dirY * aLen * 0.5 - dirX * aW,
+            );
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+    }
+
     labelTargets.current = paintGalaxyMarks(ctx, marks, w, h, {
       paper: canvasBg,
       ink,
@@ -701,6 +890,11 @@ export function PrereqGalaxyCanvas({
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    const glEl = glCanvasRef.current;
+    const renderer = glEl ? WebGL2GraphRenderer.tryCreate(glEl) : null;
+    glRendererRef.current = renderer;
+    setRenderBackend(renderer ? 'webgl2' : 'canvas2d');
+
     const resize = () => {
       const w = host.clientWidth,
         h = host.clientHeight;
@@ -744,6 +938,8 @@ export function PrereqGalaxyCanvas({
         attributeFilter: ['data-theme', 'style', 'class'],
       });
     return () => {
+      renderer?.dispose();
+      glRendererRef.current = null;
       observer?.disconnect();
       themes.disconnect();
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
@@ -970,9 +1166,26 @@ export function PrereqGalaxyCanvas({
           }}
         />
       )}
-      <div className="pg-canvas-host" ref={hostRef}>
+      <div
+        className="pg-canvas-host"
+        ref={hostRef}
+        data-render-backend={renderBackend}
+      >
+        <canvas
+          ref={glCanvasRef}
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            pointerEvents: 'none',
+            display: 'block',
+          }}
+        />
         <canvas
           ref={canvasRef}
+          style={{ position: 'relative', zIndex: 1 }}
           className={`pg-canvas${linkingFrom ? ' is-linking' : hoveredNodeId ? ' is-hovered' : ''}`}
           aria-label={`知识前置星系画布：${galaxy.title}`}
           onPointerDown={handlePointerDown}

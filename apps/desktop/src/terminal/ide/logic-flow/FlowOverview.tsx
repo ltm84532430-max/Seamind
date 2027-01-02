@@ -17,17 +17,23 @@ import { formatTraceValueForLang } from '../../step-through/domain/types';
 import type { EditorReplay } from '../../step-through/presentation/StepThroughPanel';
 import type { IdeLogicCodeHighlight } from './IdeLogicFlowCanvas';
 import {
+  buildClassBlueprint,
   buildFlowSteps,
   buildLocalStepInsight,
   buildScopeDataFlow,
   buildStepReplayMap,
   buildStepSubItems,
   canExpandFlowStep,
+  classifyFlowStepRole,
+  detectFlowSyntaxWarnings,
+  extractScopeParameters,
   includesLine,
   rangeLabel,
   type FlowModel,
   type FlowScope,
   type FlowStep,
+  type FlowStepRole,
+  type MethodSemanticRole,
   type StepSubItem,
 } from './flow-overview';
 import {
@@ -111,6 +117,106 @@ function summarizeGuardOption(cond: string): string {
   const clean = cond.replace(/\s+/g, ' ').trim();
   return clean.length > 22 ? `${clean.slice(0, 21)}…` : clean;
 }
+
+const STEP_ROLE_META: Record<
+  FlowStepRole,
+  { label: string; showBadge: boolean }
+> = {
+  guard: { label: '校验', showBadge: true },
+  mutation: { label: '变更', showBadge: true },
+  loop: { label: '循环', showBadge: true },
+  branch: { label: '分支', showBadge: true },
+  io: { label: 'I/O', showBadge: true },
+  call: { label: '调用', showBadge: true },
+  compute: { label: '计算', showBadge: false },
+  return: { label: '返回', showBadge: false },
+};
+
+const METHOD_ROLE_META: Record<MethodSemanticRole, { label: string }> = {
+  ctor: { label: '构造' },
+  mutator: { label: '变更' },
+  reader: { label: '查询' },
+  action: { label: '方法' },
+};
+
+function renderInlineMarkdown(
+  text: string,
+  onJumpLine: (start: number, end: number) => void,
+): ReactNode[] {
+  const parts: ReactNode[] = [];
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\bL(\d+)(?:[–-](\d+))?\b)/g;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parts.push(text.slice(lastIdx, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(<code key={key++}>{token.slice(1, -1)}</code>);
+    } else if (match[2]) {
+      const start = Number(match[2]);
+      const end = match[3] ? Number(match[3]) : start;
+      parts.push(
+        <button
+          key={key++}
+          type="button"
+          className="ilf-agent-line-link"
+          onClick={() => onJumpLine(start, end)}
+          title={`定位到源码 ${token}`}
+        >
+          {token}
+        </button>,
+      );
+    }
+    lastIdx = match.index + token.length;
+  }
+  if (lastIdx < text.length) parts.push(text.slice(lastIdx));
+  return parts;
+}
+
+const AgentReplyBody = memo(function AgentReplyBody({
+  text,
+  onJumpLine,
+}: {
+  text: string;
+  onJumpLine: (start: number, end: number) => void;
+}) {
+  const lines = useMemo(() => text.split(/\r?\n/), [text]);
+  return (
+    <div className="ilf-agent-md">
+      {lines.map((raw, i) => {
+        const line = raw.trim();
+        if (!line) return <div key={i} className="ilf-agent-gap" />;
+        const heading = line.match(/^#{1,4}\s+(.+)$/);
+        if (heading) {
+          return (
+            <h4 key={i} className="ilf-agent-h">
+              {renderInlineMarkdown(heading[1], onJumpLine)}
+            </h4>
+          );
+        }
+        const bullet = line.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
+        if (bullet) {
+          return (
+            <p key={i} className="ilf-agent-li">
+              <span className="ilf-agent-dot" aria-hidden="true" />
+              <span>{renderInlineMarkdown(bullet[1], onJumpLine)}</span>
+            </p>
+          );
+        }
+        return (
+          <p key={i} className="ilf-agent-p">
+            {renderInlineMarkdown(line, onJumpLine)}
+          </p>
+        );
+      })}
+    </div>
+  );
+});
 
 function isProviderConfigured(provider?: ProviderSettings): boolean {
   if (!provider) return false;
@@ -283,6 +389,32 @@ export const FlowOverview = memo(function FlowOverview({
     [model.scopes, scope.id],
   );
 
+  // Rich class blueprint (attributes, categorized methods, external usage calls)
+  const classBlueprint = useMemo(
+    () => (scope.kind === 'class' ? buildClassBlueprint(scope, model) : null),
+    [scope, model],
+  );
+
+  // Non-intrusive syntax/indentation diagnostics (e.g. off-by-1 Python method indent)
+  const syntaxWarnings = useMemo(
+    () => detectFlowSyntaxWarnings(source, language),
+    [source, language],
+  );
+
+  // Parameters for function/method blueprint card
+  const scopeParams = useMemo(
+    () =>
+      scope.kind === 'function' ? extractScopeParameters(scope.signature) : [],
+    [scope.kind, scope.signature],
+  );
+
+  // Top-level step count for quick jump back from class/function to file main flow
+  const rootStepCount = useMemo(
+    () =>
+      scope.kind === 'file' ? steps.length : buildFlowSteps(model.root).length,
+    [model.root, scope.kind, steps.length],
+  );
+
   // Precompute step counts & summary signals for child scopes shown in L1 overview
   const childScopeMeta = useMemo(() => {
     const map = new Map<
@@ -349,10 +481,21 @@ export const FlowOverview = memo(function FlowOverview({
 
   // Direct call graph relations for current scope or entire file
   const callRelations = useMemo(() => {
+    if (scope.kind === 'class' && classBlueprint) {
+      const methodIds = new Set(classBlueprint.methods.map((m) => m.scope.id));
+      const callers = classBlueprint.usageCalls;
+      const callees = model.calls.filter(
+        (c) =>
+          (c.from.id === scope.id || methodIds.has(c.from.id)) &&
+          c.to.id !== scope.id &&
+          !methodIds.has(c.to.id),
+      );
+      return { callers, callees };
+    }
     const callers = model.calls.filter((c) => c.to.id === scope.id);
     const callees = model.calls.filter((c) => c.from.id === scope.id);
     return { callers, callees };
-  }, [model.calls, scope.id]);
+  }, [classBlueprint, model.calls, scope.id, scope.kind]);
 
   // Real execution trace mapping (L4 replay linkage)
   const replayMap = useMemo(
@@ -627,24 +770,46 @@ export const FlowOverview = memo(function FlowOverview({
       return buildLocalStepInsight(inspectedStep, inspectedIdx + 1);
     }
     if (scope.kind === 'file') {
-      return `文件总览 · ${steps.length} 个顶层步骤，${model.scopes.length - 1} 个函数/类定义，${model.calls.length} 条直接调用。`;
+      return `文件总览 · ${steps.length} 个顶层步骤，${model.scopes.length - 1} 个类/函数定义，${model.calls.length} 条直接调用。`;
+    }
+    if (scope.kind === 'class' && classBlueprint) {
+      const parts = [
+        `class ${scope.name}`,
+        `${classBlueprint.methods.length} 个成员方法`,
+      ];
+      if (classBlueprint.attributes.length > 0) {
+        parts.push(`${classBlueprint.attributes.length} 个状态属性`);
+      }
+      if (classBlueprint.usageCalls.length > 0) {
+        parts.push(`${classBlueprint.usageCalls.length} 处外部调用`);
+      }
+      return `${parts.join(' · ')}（点击方法钻入步骤，悬停可联动高亮源码）。`;
     }
     return `${scope.signature} · 共 ${mainSteps.length} 个核心步骤（单击定位代码，双击展开局部算法）。`;
   }, [
+    classBlueprint,
     inspectedIdx,
     inspectedStep,
     mainSteps.length,
     model.calls.length,
     model.scopes.length,
     scope.kind,
+    scope.name,
     scope.signature,
     simFailIdx,
     steps.length,
   ]);
 
   const totalStateItems =
-    dataFlow.mutatedTargets.length +
-    steps.reduce((sum, s) => sum + s.exits.length, 0);
+    scope.kind === 'class' && classBlueprint
+      ? classBlueprint.attributes.length
+      : dataFlow.mutatedTargets.length +
+        steps.reduce((sum, s) => sum + s.exits.length, 0);
+
+  const dataTabCount =
+    scope.kind === 'class' && classBlueprint
+      ? classBlueprint.attributes.length
+      : dataFlow.variables.length;
 
   return (
     <div className="ilf-ov-root">
@@ -718,7 +883,7 @@ export const FlowOverview = memo(function FlowOverview({
                 ? model.calls.length
                 : callRelations.callers.length + callRelations.callees.length
               : tab.id === '数据'
-                ? dataFlow.variables.length
+                ? dataTabCount
                 : tab.id === '状态'
                   ? totalStateItems
                   : 0;
@@ -815,36 +980,186 @@ export const FlowOverview = memo(function FlowOverview({
           {/* ── VIEW 1: 思路 (L1 Overview / L2 Function Steps / L3 Local Algorithm) ── */}
           {view === '思路' && (
             <div className="ilf-ov-canvas">
-              <header className="ilf-ov-bar">
-                <div className="ilf-ov-heading">
-                  <h2 title={scope.description || scope.name}>
-                    {scope.kind === 'file'
-                      ? '程序总览'
-                      : scope.description.split(/[，。,\n]/, 1)[0] ||
-                        scope.name}
-                  </h2>
-                  <span className="ilf-ov-sig">
-                    <code>
-                      {scope.kind === 'file' ? scope.name : scope.signature}
-                    </code>
-                    <span>{rangeLabel(scope)}</span>
-                  </span>
+              <header className={`ilf-blueprint-card is-kind-${scope.kind}`}>
+                <div className="ilf-blueprint-top">
+                  <div className="ilf-blueprint-title-wrap">
+                    <div className="ilf-blueprint-kicker-row">
+                      <span className={`ilf-kind-pill is-${scope.kind}`}>
+                        {scope.kind === 'file'
+                          ? 'FILE'
+                          : scope.kind === 'class'
+                            ? 'CLASS'
+                            : scope.parentId && scope.parentId !== 'file'
+                              ? 'METHOD'
+                              : 'FUNC'}
+                      </span>
+                      <button
+                        type="button"
+                        className="ilf-range-chip"
+                        title={`高亮并定位 ${scope.name} (${rangeLabel(scope)})`}
+                        onClick={() =>
+                          onHighlightCode(
+                            {
+                              startLine: scope.startLine,
+                              endLine: scope.endLine,
+                              mode: 'selected',
+                              label: scope.name,
+                            },
+                            true,
+                            false,
+                          )
+                        }
+                      >
+                        {rangeLabel(scope)}
+                      </button>
+                    </div>
+                    <h2 title={scope.description || scope.name}>
+                      {scope.kind === 'file'
+                        ? '程序总览'
+                        : scope.description.split(/[，。,\n]/, 1)[0] ||
+                          scope.name}
+                    </h2>
+                  </div>
+
+                  {!replayActive && guardScenarios.length > 0 && (
+                    <select
+                      className="ilf-ov-scenario"
+                      aria-label="模拟提前退出路径"
+                      value={activeSimGuard?.id ?? ''}
+                      onChange={(e) => simulateExit(e.target.value)}
+                    >
+                      <option value="">主路径</option>
+                      {guardScenarios.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          提前退出 · {g.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
-                {!replayActive && guardScenarios.length > 0 && (
-                  <select
-                    className="ilf-ov-scenario"
-                    aria-label="模拟提前退出路径"
-                    value={activeSimGuard?.id ?? ''}
-                    onChange={(e) => simulateExit(e.target.value)}
-                  >
-                    <option value="">主路径</option>
-                    {guardScenarios.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        提前退出 · {g.label}
-                      </option>
+                <div className="ilf-blueprint-sig">
+                  <code>
+                    {scope.kind === 'file' ? scope.name : scope.signature}
+                  </code>
+                </div>
+
+                <div className="ilf-blueprint-metrics">
+                  {scope.kind === 'class' && classBlueprint ? (
+                    <>
+                      <span className="ilf-metric-item">
+                        <em>方法</em>
+                        <b>{classBlueprint.methods.length}</b>
+                      </span>
+                      <span className="ilf-metric-item">
+                        <em>状态属性</em>
+                        <b>{classBlueprint.attributes.length}</b>
+                      </span>
+                      <span className="ilf-metric-item">
+                        <em>外部调用</em>
+                        <b>{classBlueprint.usageCalls.length}</b>
+                      </span>
+                      {rootStepCount > 0 && (
+                        <button
+                          type="button"
+                          className="ilf-metric-jump"
+                          onClick={() => onScope(model.root)}
+                          title="返回文件顶层，查看实例化与主流程步骤"
+                        >
+                          顶层流程 ({rootStepCount}) →
+                        </button>
+                      )}
+                    </>
+                  ) : scope.kind === 'file' ? (
+                    <>
+                      <span className="ilf-metric-item">
+                        <em>顶层步骤</em>
+                        <b>{mainSteps.length}</b>
+                      </span>
+                      <span className="ilf-metric-item">
+                        <em>类与函数</em>
+                        <b>{model.scopes.length - 1}</b>
+                      </span>
+                      <span className="ilf-metric-item">
+                        <em>调用关系</em>
+                        <b>{model.calls.length}</b>
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="ilf-metric-item">
+                        <em>核心步骤</em>
+                        <b>{mainSteps.length}</b>
+                      </span>
+                      {guardScenarios.length > 0 && (
+                        <span className="ilf-metric-item is-warn">
+                          <em>校验守卫</em>
+                          <b>{guardScenarios.length}</b>
+                        </span>
+                      )}
+                      {dataFlow.mutatedTargets.length > 0 && (
+                        <span className="ilf-metric-item is-ok">
+                          <em>状态写入</em>
+                          <b>{dataFlow.mutatedTargets.length}</b>
+                        </span>
+                      )}
+                      {scopeParams.length > 0 && (
+                        <span className="ilf-metric-item">
+                          <em>参数</em>
+                          <b>{scopeParams.length}</b>
+                        </span>
+                      )}
+                      {scope.parentId && (
+                        <button
+                          type="button"
+                          className="ilf-metric-jump"
+                          onClick={() => {
+                            const parent = model.scopes.find(
+                              (s) => s.id === scope.parentId,
+                            );
+                            if (parent) onScope(parent);
+                          }}
+                        >
+                          返回上级 ↑
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {syntaxWarnings.length > 0 && (
+                  <div className="ilf-syntax-warn-list" role="note">
+                    {syntaxWarnings.slice(0, 2).map((warn) => (
+                      <button
+                        key={warn.line}
+                        type="button"
+                        className="ilf-syntax-warn"
+                        onClick={() =>
+                          onHighlightCode(
+                            {
+                              startLine: warn.line,
+                              endLine: warn.line,
+                              mode: 'selected',
+                              label: `缩进提示 L${warn.line}`,
+                            },
+                            true,
+                            true,
+                          )
+                        }
+                      >
+                        <span
+                          className="ilf-syntax-warn-dot"
+                          aria-hidden="true"
+                        />
+                        <span className="ilf-syntax-warn-msg">
+                          {warn.message}
+                        </span>
+                        <span className="ilf-syntax-warn-go">
+                          定位 L{warn.line} →
+                        </span>
+                      </button>
                     ))}
-                  </select>
+                  </div>
                 )}
               </header>
 
@@ -869,6 +1184,8 @@ export const FlowOverview = memo(function FlowOverview({
                     const replayHit = replayMap.get(idx);
                     const replayDim = replayActive && !replayHit;
                     const subItems = isExpanded ? buildStepSubItems(step) : [];
+                    const role = classifyFlowStepRole(step);
+                    const roleMeta = STEP_ROLE_META[role];
 
                     return (
                       <div
@@ -884,8 +1201,10 @@ export const FlowOverview = memo(function FlowOverview({
                       >
                         <div
                           data-step-index={idx}
+                          data-role={role}
                           className={[
                             'ilf-ov-step',
+                            `is-role-${role}`,
                             isSelected ? 'is-selected' : '',
                             isCursor ? 'is-cursor' : '',
                             isStop ? 'is-stop' : '',
@@ -917,7 +1236,7 @@ export const FlowOverview = memo(function FlowOverview({
                             }
                           }}
                         >
-                          <span className="ilf-ov-no">
+                          <span className={`ilf-ov-no is-role-${role}`}>
                             {formatStepIndex(idx)}
                           </span>
 
@@ -926,6 +1245,13 @@ export const FlowOverview = memo(function FlowOverview({
                               <strong className="ilf-ov-step-title">
                                 {step.title}
                               </strong>
+                              {roleMeta.showBadge && !isStop && (
+                                <span
+                                  className={`ilf-role-tag is-role-${role}`}
+                                >
+                                  {roleMeta.label}
+                                </span>
+                              )}
                               {replayHit && (
                                 <span
                                   className="ilf-ov-hit-tag"
@@ -962,8 +1288,8 @@ export const FlowOverview = memo(function FlowOverview({
                                 }
                                 title={
                                   isExpanded
-                                    ? '收起 局部算法'
-                                    : '展开 局部算法（或双击步骤卡片）'
+                                    ? '收起局部算法'
+                                    : '展开局部算法（或双击步骤卡片）'
                                 }
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -1057,36 +1383,42 @@ export const FlowOverview = memo(function FlowOverview({
                 </div>
               )}
 
-              {/* L1 Child Definitions (Functions & Classes) inside File / Class Overview */}
-              {childScopes.length > 0 && (
-                <div className="ilf-ov-defs-section">
-                  <div className="ilf-ov-section-head">
-                    <span>
-                      {scope.kind === 'file'
-                        ? '主要函数与模块操作'
-                        : scope.kind === 'class'
-                          ? '类成员方法'
-                          : '嵌套定义'}
-                    </span>
-                    <small>{childScopes.length} 项 · 点击查看实现</small>
-                  </div>
-                  <div className="ilf-ov-summary-branch">
-                    {childScopes.map((child) => {
-                      const meta = childScopeMeta.get(child.id);
-                      const childHasCursor = includesLine(child, cursorLine);
-                      return (
+              {/* Class Instance State Attributes Strip (when focusing a class) */}
+              {scope.kind === 'class' &&
+                classBlueprint &&
+                classBlueprint.attributes.length > 0 && (
+                  <section className="ilf-ov-defs-section">
+                    <div className="ilf-ov-section-head">
+                      <span>实例状态字段</span>
+                      <small>
+                        {classBlueprint.attributes.length} 项 · 点击定位定义
+                      </small>
+                    </div>
+                    <div className="ilf-class-attrs">
+                      {classBlueprint.attributes.map((attr) => (
                         <button
-                          key={child.id}
+                          key={attr.name}
                           type="button"
-                          className={`ilf-ov-action-card${childHasCursor ? ' is-cursor' : ''}`}
-                          onClick={() => onScope(child)}
+                          className="ilf-class-attr-row"
+                          onClick={() =>
+                            onHighlightCode(
+                              {
+                                startLine: attr.firstLine,
+                                endLine: attr.firstLine,
+                                mode: 'selected',
+                                label: attr.name,
+                              },
+                              true,
+                              false,
+                            )
+                          }
                           onMouseEnter={() =>
                             onHighlightCode(
                               {
-                                startLine: child.startLine,
-                                endLine: child.startLine,
+                                startLine: attr.firstLine,
+                                endLine: attr.firstLine,
                                 mode: 'hover',
-                                label: child.name,
+                                label: attr.name,
                               },
                               false,
                               false,
@@ -1096,38 +1428,286 @@ export const FlowOverview = memo(function FlowOverview({
                             onHighlightCode(null, false, false)
                           }
                         >
-                          <div className="ilf-ov-action-copy">
-                            <div className="ilf-ov-action-title-row">
-                              <strong>
-                                {child.kind === 'class'
-                                  ? `class ${child.name}`
-                                  : `${child.name}()`}
-                              </strong>
-                              {meta?.calledFromMain && (
-                                <span className="ilf-ov-mini-tag">主流程</span>
-                              )}
-                              {(meta?.guardCount ?? 0) > 0 && (
-                                <span className="ilf-ov-mini-tag is-warn">
-                                  {meta!.guardCount} 校验
-                                </span>
-                              )}
-                            </div>
-                            <small>
-                              {child.description ||
-                                `${child.signature} · ${rangeLabel(child)}`}
-                            </small>
+                          <div className="ilf-class-attr-head">
+                            <code className="ilf-class-attr-name">
+                              {attr.name}
+                            </code>
+                            <code className="ilf-ov-line-ref">
+                              L{attr.firstLine}
+                            </code>
                           </div>
-                          <span className="ilf-ov-action-cta">
-                            {meta && meta.stepCount > 0
-                              ? `查看 ${meta.stepCount} 步 →`
-                              : '进入 →'}
-                          </span>
+                          <div className="ilf-class-attr-flow">
+                            {attr.initializedIn.length > 0 && (
+                              <span className="ilf-attr-tag is-init">
+                                初始化 {attr.initializedIn.join(', ')}
+                              </span>
+                            )}
+                            {attr.mutatedIn.length > 0 && (
+                              <span className="ilf-attr-tag is-mut">
+                                变更 {attr.mutatedIn.join(', ')}
+                              </span>
+                            )}
+                            {attr.readIn.length > 0 && (
+                              <span className="ilf-attr-tag is-read">
+                                读取 {attr.readIn.join(', ')}
+                              </span>
+                            )}
+                          </div>
                         </button>
-                      );
-                    })}
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+              {/* L1 Child Definitions (Functions & Classes) inside File / Class Overview */}
+              {childScopes.length > 0 && (
+                <section className="ilf-ov-defs-section">
+                  <div className="ilf-ov-section-head">
+                    <span>
+                      {scope.kind === 'file'
+                        ? '主要类与函数定义'
+                        : scope.kind === 'class'
+                          ? '类成员方法'
+                          : '嵌套定义'}
+                    </span>
+                    <small>{childScopes.length} 项 · 点击钻入实现</small>
                   </div>
-                </div>
+                  <div className="ilf-ov-summary-branch">
+                    {scope.kind === 'class' && classBlueprint
+                      ? classBlueprint.methods.map((mb) => {
+                          const child = mb.scope;
+                          const childHasCursor = includesLine(
+                            child,
+                            cursorLine,
+                          );
+                          const roleLabel = METHOD_ROLE_META[mb.role].label;
+                          const paramPreview = mb.params.length
+                            ? `(${mb.params.join(', ')})`
+                            : '()';
+                          return (
+                            <button
+                              key={child.id}
+                              type="button"
+                              className={`ilf-ov-action-card is-method is-mrole-${mb.role}${childHasCursor ? ' is-cursor' : ''}`}
+                              onClick={() => onScope(child)}
+                              onMouseEnter={() =>
+                                onHighlightCode(
+                                  {
+                                    startLine: child.startLine,
+                                    endLine: child.endLine,
+                                    mode: 'hover',
+                                    label: child.name,
+                                  },
+                                  false,
+                                  false,
+                                )
+                              }
+                              onMouseLeave={() =>
+                                onHighlightCode(null, false, false)
+                              }
+                            >
+                              <span
+                                className={`ilf-method-role is-mrole-${mb.role}`}
+                              >
+                                {roleLabel}
+                              </span>
+                              <div className="ilf-ov-action-copy">
+                                <div className="ilf-ov-action-title-row">
+                                  <strong>
+                                    {child.name}
+                                    <span className="ilf-action-params">
+                                      {paramPreview}
+                                    </span>
+                                  </strong>
+                                  {mb.calledFromMain && (
+                                    <span className="ilf-ov-mini-tag">
+                                      主流程
+                                    </span>
+                                  )}
+                                  {mb.guardCount > 0 && (
+                                    <span className="ilf-ov-mini-tag is-warn">
+                                      {mb.guardCount} 校验
+                                    </span>
+                                  )}
+                                </div>
+                                <small>
+                                  {child.description ||
+                                    (mb.mutations.length > 0
+                                      ? mb.mutations.join(' · ')
+                                      : `${child.signature}`)}
+                                </small>
+                                {mb.mutations.length > 0 &&
+                                  child.description && (
+                                    <div className="ilf-method-muts">
+                                      {mb.mutations.map((m) => (
+                                        <code key={m}>{m}</code>
+                                      ))}
+                                    </div>
+                                  )}
+                              </div>
+                              <div className="ilf-ov-action-right">
+                                <code className="ilf-ov-line-ref">
+                                  {rangeLabel(child)}
+                                </code>
+                                <span className="ilf-ov-action-cta">
+                                  {mb.stepCount > 0
+                                    ? `${mb.stepCount} 步 →`
+                                    : '进入 →'}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })
+                      : childScopes.map((child) => {
+                          const meta = childScopeMeta.get(child.id);
+                          const childHasCursor = includesLine(
+                            child,
+                            cursorLine,
+                          );
+                          const childParams =
+                            child.kind === 'function'
+                              ? extractScopeParameters(child.signature)
+                              : [];
+                          const childMethodsCount =
+                            child.kind === 'class'
+                              ? model.scopes.filter(
+                                  (s) => s.parentId === child.id,
+                                ).length
+                              : 0;
+                          return (
+                            <button
+                              key={child.id}
+                              type="button"
+                              className={`ilf-ov-action-card is-scope-${child.kind}${childHasCursor ? ' is-cursor' : ''}`}
+                              onClick={() => onScope(child)}
+                              onMouseEnter={() =>
+                                onHighlightCode(
+                                  {
+                                    startLine: child.startLine,
+                                    endLine: child.startLine,
+                                    mode: 'hover',
+                                    label: child.name,
+                                  },
+                                  false,
+                                  false,
+                                )
+                              }
+                              onMouseLeave={() =>
+                                onHighlightCode(null, false, false)
+                              }
+                            >
+                              <span
+                                className={`ilf-method-role is-scope-${child.kind}`}
+                              >
+                                {child.kind === 'class' ? '类' : '函数'}
+                              </span>
+                              <div className="ilf-ov-action-copy">
+                                <div className="ilf-ov-action-title-row">
+                                  <strong>
+                                    {child.kind === 'class'
+                                      ? child.name
+                                      : child.name}
+                                    {child.kind === 'function' && (
+                                      <span className="ilf-action-params">
+                                        ({childParams.slice(0, 3).join(', ')}
+                                        {childParams.length > 3 ? ', …' : ''})
+                                      </span>
+                                    )}
+                                  </strong>
+                                  {meta?.calledFromMain && (
+                                    <span className="ilf-ov-mini-tag">
+                                      主流程
+                                    </span>
+                                  )}
+                                  {(meta?.guardCount ?? 0) > 0 && (
+                                    <span className="ilf-ov-mini-tag is-warn">
+                                      {meta!.guardCount} 校验
+                                    </span>
+                                  )}
+                                </div>
+                                <small>
+                                  {child.description || child.signature}
+                                </small>
+                              </div>
+                              <div className="ilf-ov-action-right">
+                                <code className="ilf-ov-line-ref">
+                                  {rangeLabel(child)}
+                                </code>
+                                <span className="ilf-ov-action-cta">
+                                  {child.kind === 'class'
+                                    ? `${childMethodsCount} 方法 →`
+                                    : meta && meta.stepCount > 0
+                                      ? `${meta.stepCount} 步 →`
+                                      : '进入 →'}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                  </div>
+                </section>
               )}
+
+              {/* Class External Instantiation & Method Call Sites */}
+              {scope.kind === 'class' &&
+                classBlueprint &&
+                classBlueprint.usageCalls.length > 0 && (
+                  <section className="ilf-ov-defs-section">
+                    <div className="ilf-ov-section-head">
+                      <span>文件内实例化与调用点</span>
+                      <small>
+                        {classBlueprint.usageCalls.length} 处 · 点击高亮调用行
+                      </small>
+                    </div>
+                    <div className="ilf-usage-pills">
+                      {classBlueprint.usageCalls
+                        .slice(0, 12)
+                        .map((call, idx) => (
+                          <button
+                            key={`${call.to.id}-${call.startLine}-${idx}`}
+                            type="button"
+                            className="ilf-usage-pill"
+                            onClick={() =>
+                              onHighlightCode(
+                                {
+                                  startLine: call.startLine,
+                                  endLine: call.endLine,
+                                  mode: 'selected',
+                                  label: `${call.to.name}()`,
+                                },
+                                true,
+                                false,
+                              )
+                            }
+                            onMouseEnter={() =>
+                              onHighlightCode(
+                                {
+                                  startLine: call.startLine,
+                                  endLine: call.endLine,
+                                  mode: 'hover',
+                                  label: `${call.to.name}()`,
+                                },
+                                false,
+                                false,
+                              )
+                            }
+                            onMouseLeave={() =>
+                              onHighlightCode(null, false, false)
+                            }
+                          >
+                            <span className="ilf-usage-target">
+                              {call.to.kind === 'class'
+                                ? `new ${call.to.name}()`
+                                : `.${call.to.name}()`}
+                            </span>
+                            <code className="ilf-usage-line">
+                              {rangeLabel(call)}
+                            </code>
+                          </button>
+                        ))}
+                    </div>
+                  </section>
+                )}
 
               {mainSteps.length === 0 && childScopes.length === 0 && (
                 <div className="ilf-ov-empty-inline">
@@ -1197,16 +1777,35 @@ export const FlowOverview = memo(function FlowOverview({
                   </div>
 
                   <div className="ilf-call-arrow" aria-hidden="true">
-                    ↓
+                    <svg width="14" height="18" viewBox="0 0 14 18" fill="none">
+                      <path
+                        d="M7 1V15M3.5 11.8L7 15.5L10.5 11.8"
+                        stroke="currentColor"
+                        strokeWidth="1.35"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
                   </div>
 
                   <div className="ilf-call-center">
+                    <span className={`ilf-kind-pill is-${scope.kind}`}>
+                      {scope.kind === 'class' ? 'CLASS' : 'FUNC'}
+                    </span>
                     <strong>{scope.signature}</strong>
                     <code>{rangeLabel(scope)}</code>
                   </div>
 
                   <div className="ilf-call-arrow" aria-hidden="true">
-                    ↓
+                    <svg width="14" height="18" viewBox="0 0 14 18" fill="none">
+                      <path
+                        d="M7 1V15M3.5 11.8L7 15.5L10.5 11.8"
+                        stroke="currentColor"
+                        strokeWidth="1.35"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
                   </div>
 
                   <div className="ilf-call-band">
@@ -1335,7 +1934,56 @@ export const FlowOverview = memo(function FlowOverview({
                 )}
               </header>
 
-              {dataFlow.variables.length === 0 ? (
+              {dataFlow.variables.length === 0 &&
+              scope.kind === 'class' &&
+              classBlueprint &&
+              classBlueprint.attributes.length > 0 ? (
+                <div className="ilf-class-attrs">
+                  {classBlueprint.attributes.map((attr) => (
+                    <button
+                      key={attr.name}
+                      type="button"
+                      className="ilf-class-attr-row"
+                      onClick={() =>
+                        onHighlightCode(
+                          {
+                            startLine: attr.firstLine,
+                            endLine: attr.firstLine,
+                            mode: 'selected',
+                            label: attr.name,
+                          },
+                          true,
+                          false,
+                        )
+                      }
+                    >
+                      <div className="ilf-class-attr-head">
+                        <code className="ilf-class-attr-name">{attr.name}</code>
+                        <code className="ilf-ov-line-ref">
+                          共 {attr.lines.length} 处读写
+                        </code>
+                      </div>
+                      <div className="ilf-class-attr-flow">
+                        {attr.initializedIn.length > 0 && (
+                          <span className="ilf-attr-tag is-init">
+                            写入(初始化) {attr.initializedIn.join(', ')}
+                          </span>
+                        )}
+                        {attr.mutatedIn.length > 0 && (
+                          <span className="ilf-attr-tag is-mut">
+                            变更 {attr.mutatedIn.join(', ')}
+                          </span>
+                        )}
+                        {attr.readIn.length > 0 && (
+                          <span className="ilf-attr-tag is-read">
+                            读取 {attr.readIn.join(', ')}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : dataFlow.variables.length === 0 ? (
                 <div className="ilf-call-empty">
                   当前范围未检测到变量读写流转。可进入具体函数查看局部数据流。
                 </div>
@@ -1501,10 +2149,68 @@ export const FlowOverview = memo(function FlowOverview({
 
               <section className="ilf-state-sec">
                 <div className="ilf-ov-section-head">
-                  <span>状态变化（副作用与对象更新）</span>
-                  <small>{dataFlow.mutatedTargets.length} 处</small>
+                  <span>
+                    {scope.kind === 'class'
+                      ? '类状态字段生命周期'
+                      : '状态变化（副作用与对象更新）'}
+                  </span>
+                  <small>
+                    {scope.kind === 'class' && classBlueprint
+                      ? `${classBlueprint.attributes.length} 项`
+                      : `${dataFlow.mutatedTargets.length} 处`}
+                  </small>
                 </div>
-                {dataFlow.mutatedTargets.length === 0 ? (
+                {scope.kind === 'class' &&
+                classBlueprint &&
+                classBlueprint.attributes.length > 0 ? (
+                  <div className="ilf-class-attrs">
+                    {classBlueprint.attributes.map((attr) => (
+                      <button
+                        key={attr.name}
+                        type="button"
+                        className="ilf-class-attr-row"
+                        onClick={() =>
+                          onHighlightCode(
+                            {
+                              startLine: attr.firstLine,
+                              endLine: attr.firstLine,
+                              mode: 'selected',
+                              label: attr.name,
+                            },
+                            true,
+                            false,
+                          )
+                        }
+                      >
+                        <div className="ilf-class-attr-head">
+                          <code className="ilf-class-attr-name">
+                            {attr.name}
+                          </code>
+                          <code className="ilf-ov-line-ref">
+                            L{attr.firstLine}
+                          </code>
+                        </div>
+                        <div className="ilf-class-attr-flow">
+                          {attr.initializedIn.length > 0 && (
+                            <span className="ilf-attr-tag is-init">
+                              初始化 {attr.initializedIn.join(', ')}
+                            </span>
+                          )}
+                          {attr.mutatedIn.length > 0 && (
+                            <span className="ilf-attr-tag is-mut">
+                              变更 {attr.mutatedIn.join(', ')}
+                            </span>
+                          )}
+                          {attr.readIn.length > 0 && (
+                            <span className="ilf-attr-tag is-read">
+                              读取 {attr.readIn.join(', ')}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ) : dataFlow.mutatedTargets.length === 0 ? (
                   <div className="ilf-call-empty">
                     当前范围没有对外部/复合对象的就地状态修改（偏纯计算或仅局部赋值）。
                   </div>
@@ -1631,13 +2337,32 @@ export const FlowOverview = memo(function FlowOverview({
               </div>
               <div className="ilf-agent-body">
                 {agentLoading ? (
-                  <p className="ilf-agent-status">
-                    正在结合当前步骤的静态结构事实生成语义讲解…
-                  </p>
+                  <div className="ilf-agent-skeleton" aria-busy="true">
+                    <span className="ilf-skel-line is-w82" />
+                    <span className="ilf-skel-line is-w94" />
+                    <span className="ilf-skel-line is-w64" />
+                    <p className="ilf-agent-status">
+                      正在结合当前作用域的静态结构事实生成语义讲解…
+                    </p>
+                  </div>
                 ) : agentError ? (
                   <p className="ilf-agent-error">{agentError}</p>
                 ) : (
-                  <pre className="ilf-agent-text">{agentReply}</pre>
+                  <AgentReplyBody
+                    text={agentReply}
+                    onJumpLine={(start, end) =>
+                      onHighlightCode(
+                        {
+                          startLine: start,
+                          endLine: end,
+                          mode: 'selected',
+                          label: `AI 引用 L${start}`,
+                        },
+                        true,
+                        false,
+                      )
+                    }
+                  />
                 )}
               </div>
             </aside>
@@ -1693,7 +2418,21 @@ export const FlowOverview = memo(function FlowOverview({
               onClick={() => void runAgentExplain(agentMode)}
               title="结合静态结构事实按需调用 Agent 解释当前步骤"
             >
-              Agent 讲解
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M8 1.8L9.5 6.2L14 7.8L9.5 9.4L8 13.8L6.5 9.4L2 7.8L6.5 6.2L8 1.8Z"
+                  stroke="currentColor"
+                  strokeWidth="1.35"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>Agent 讲解</span>
             </button>
           </div>
         </footer>

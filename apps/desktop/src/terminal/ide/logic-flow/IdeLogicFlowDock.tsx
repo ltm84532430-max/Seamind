@@ -147,6 +147,25 @@ function FileLogicDock({
     [model, trackedLine, following, pinnedId, activeReplay],
   );
   const steps = useMemo(() => (scope ? buildFlowSteps(scope) : []), [scope]);
+  const headerStatLabel = useMemo(() => {
+    if (!model || !scope) return '';
+    const defCount = Math.max(0, model.scopes.length - 1);
+    const coreSteps =
+      steps.length > 1 && steps.at(-1)?.terminal
+        ? steps.length - 1
+        : steps.length;
+    if (scope.kind === 'class') {
+      const methodCount = model.scopes.filter(
+        (s) => s.parentId === scope.id,
+      ).length;
+      return `${methodCount} 方法 · ${defCount} 定义`;
+    }
+    if (scope.kind === 'function') {
+      const lineCount = Math.max(1, scope.endLine - scope.startLine + 1);
+      return `${coreSteps} 步 · ${lineCount} 行`;
+    }
+    return `${coreSteps} 步 · ${defCount} 定义`;
+  }, [model, scope, steps]);
   function selectScope(next: FlowScope) {
     setPlayingPath(false);
     setPinnedId(next.id);
@@ -235,7 +254,39 @@ function FileLogicDock({
               className={panelMode === 'logic-graph' ? 'is-active' : ''}
               onClick={() => handleSwitchMode('logic-graph')}
             >
-              逻辑图
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <rect
+                  x="2"
+                  y="2.2"
+                  width="5"
+                  height="3.4"
+                  rx="1"
+                  stroke="currentColor"
+                  strokeWidth="1.35"
+                />
+                <rect
+                  x="9"
+                  y="10.4"
+                  width="5"
+                  height="3.4"
+                  rx="1"
+                  stroke="currentColor"
+                  strokeWidth="1.35"
+                />
+                <path
+                  d="M4.5 5.6V8.2C4.5 9.1 5.2 9.8 6.1 9.8H9.9C10.8 9.8 11.5 10.1 11.5 10.4"
+                  stroke="currentColor"
+                  strokeWidth="1.35"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span>逻辑图</span>
             </button>
             <button
               type="button"
@@ -244,33 +295,43 @@ function FileLogicDock({
               className={panelMode === 'step-through' ? 'is-active' : ''}
               onClick={() => handleSwitchMode('step-through')}
             >
-              分步执行
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4.5 3.2L12.2 8L4.5 12.8V3.2Z"
+                  stroke="currentColor"
+                  strokeWidth="1.35"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>分步执行</span>
             </button>
           </div>
-          <span className="ilf-file-chip" title={fileName}>
-            {fileName}
-          </span>
+          {panelMode === 'step-through' && (
+            <span className="ilf-file-chip" title={fileName}>
+              {fileName}
+            </span>
+          )}
         </div>
 
         <div className="ilf-header-right">
           {model && scope && (
             <>
-              <span
-                className="ilf-stat-badge"
-                title="当前范围的静态步骤与文件定义数"
-              >
-                {steps.length > 1 && steps.at(-1)?.terminal
-                  ? steps.length - 1
-                  : steps.length}{' '}
-                步 · {model.scopes.length - 1} 定义
+              <span className="ilf-stat-badge" title="当前作用域的静态结构统计">
+                {headerStatLabel}
               </span>
               <button
                 type="button"
                 className={`ilf-icon-btn${following ? ' is-on' : ''}`}
                 title={
                   following
-                    ? '光标联动已开启（编辑代码时自动指示当前节点）'
-                    : '光标联动已关闭（点击开启）'
+                    ? '光标联动已开启（移动光标自动聚焦对应节点）'
+                    : '光标联动已关闭（点击开启自动跟随）'
                 }
                 aria-pressed={following}
                 onClick={handleToggleCursorFollow}
@@ -285,14 +346,15 @@ function FileLogicDock({
                   <circle
                     cx="8"
                     cy="8"
-                    r="4.6"
+                    r="4.4"
                     stroke="currentColor"
                     strokeWidth="1.4"
                   />
+                  <circle cx="8" cy="8" r="1.4" fill="currentColor" />
                   <path
-                    d="M8 1.5V4M8 12V14.5M1.5 8H4M12 8H14.5"
+                    d="M8 1.5V3.6M8 12.4V14.5M1.5 8H3.6M12.4 8H14.5"
                     stroke="currentColor"
-                    strokeWidth="1.4"
+                    strokeWidth="1.35"
                     strokeLinecap="round"
                   />
                 </svg>
@@ -342,8 +404,38 @@ function FileLogicDock({
         />
       ) : !model || !scope || !model.root.body.length ? (
         <div className="ilf-empty">
+          <div className="ilf-empty-mark" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <rect
+                x="3.5"
+                y="3.5"
+                width="7.5"
+                height="5"
+                rx="1.5"
+                stroke="currentColor"
+                strokeWidth="1.4"
+              />
+              <rect
+                x="13"
+                y="15.5"
+                width="7.5"
+                height="5"
+                rx="1.5"
+                stroke="currentColor"
+                strokeWidth="1.4"
+              />
+              <path
+                d="M7.25 8.5V12.2C7.25 13.4 8.2 14.3 9.4 14.3H14.6C15.8 14.3 16.75 14.8 16.75 15.5"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+              />
+            </svg>
+          </div>
           <strong>暂无可展示的逻辑步骤</strong>
-          <span>编写函数或执行语句后将在这里展示编程思路</span>
+          <span>
+            编写类、函数或可执行语句后，这里将实时呈现结构化编程思路图
+          </span>
         </div>
       ) : (
         <FlowOverview

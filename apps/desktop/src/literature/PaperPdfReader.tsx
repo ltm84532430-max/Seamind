@@ -1,10 +1,7 @@
-import { WeightedLru } from '../performance/memory/weighted-lru';
-import {
-  budget,
-  stringBytes,
-  pdfRenderRadius,
-} from '../performance/memory/cache-budget';
+import { pdfRenderRadius } from '../performance/memory/cache-budget';
 import { useWorkspacePhase } from '../performance/lifecycle/use-workspace-runtime';
+import { pdfEngineClient, type PdfDocumentSession } from '../pdf';
+import { PdfTextSearchEngine } from './pdf-reader';
 import React, {
   lazy,
   Suspense,
@@ -191,6 +188,10 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   const readerId = paper?.id ?? `book:${rootPath}:${book?.relativePath}`;
   const readerTitle = paper?.title ?? book?.title ?? 'PDF';
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+  const [nativeSession, setNativeSession] = useState<PdfDocumentSession | null>(
+    null,
+  );
+  const nativeSessionRef = useRef<PdfDocumentSession | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
   const [pageCount, setPageCount] = useState(0);
   const [scale, setScale] = useState(1);
@@ -313,12 +314,9 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   const pdfTaskRef = useRef<ReturnType<typeof getDocument> | null>(null);
   const translationCancelRef = useRef(false);
   const preferencesReadyRef = useRef(false);
-  const searchRequestRef = useRef(0);
-  const pageTextCacheRef = useRef(
-    new WeightedLru<number, string>(budget.text, stringBytes),
-  );
+  const searchEngineRef = useRef(new PdfTextSearchEngine());
   useEffect(() => {
-    if (phase === 'evicted') pageTextCacheRef.current.clear();
+    if (phase === 'evicted') searchEngineRef.current.clear();
   }, [phase]);
   const radius = pdfRenderRadius(
     basePageSize.width,
@@ -534,7 +532,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     let cancelled = false;
     let loadingTask: ReturnType<typeof getDocument> | null = null;
     preferencesReadyRef.current = false;
-    searchRequestRef.current += 1;
+    searchEngineRef.current.clear();
     setSearchBusy(false);
     setSearchResults([]);
     setSearchProgress(0);
@@ -542,7 +540,11 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     setLoading(true);
     setError(null);
     setPdf(null);
-    pageTextCacheRef.current.clear();
+    setNativeSession(null);
+    if (nativeSessionRef.current) {
+      void nativeSessionRef.current.dispose(false);
+      nativeSessionRef.current = null;
+    }
     setMeasuredPageHeights({});
     setScrollWindow({ start: 1, end: 5 });
     setOutline([]);
@@ -598,14 +600,23 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
           setSidebarTab(preferences.sidebarTab);
         }
 
+        // Open Rust native PDF rendering session concurrently with pdf.js text/outline loader
+        const nativeOpenPromise = pdfEngineClient.openSession(opened.path);
+
         const task = getDocument({ url: convertFileSrc(opened.path) });
         loadingTask = task;
         pdfTaskRef.current = task;
-        const loadedPdf = await task.promise;
+        const [loadedPdf, openedNativeSession] = await Promise.all([
+          task.promise,
+          nativeOpenPromise,
+        ]);
         if (cancelled) {
           await task.destroy();
+          void openedNativeSession?.dispose(false);
           return;
         }
+        nativeSessionRef.current = openedNativeSession;
+        setNativeSession(openedNativeSession);
         const safePage = clamp(
           initialBookPage ?? progress?.pageNumber ?? 1,
           1,
@@ -708,6 +719,10 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     void load();
     return () => {
       cancelled = true;
+      if (nativeSessionRef.current) {
+        void nativeSessionRef.current.dispose(false);
+        nativeSessionRef.current = null;
+      }
       if (loadingTask) void loadingTask.destroy();
       if (pdfTaskRef.current && pdfTaskRef.current !== loadingTask) {
         void pdfTaskRef.current.destroy();
@@ -721,6 +736,38 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     paper?.id,
     readerId,
     rootPath,
+  ]);
+
+  // Directional native Rust prefetch when navigating pages or changing scale
+  useEffect(() => {
+    if (
+      !nativeSession ||
+      nativeSession.isDisposed() ||
+      suspended ||
+      loading ||
+      effectiveMode === 'folio3d'
+    ) {
+      return;
+    }
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetWidth = Math.max(
+      256,
+      Math.round(basePageSize.width * scale * dpr),
+    );
+    nativeSession.triggerPrefetch(pageNumber, targetWidth, {
+      format: 'png',
+      backgroundHex: 'ffffff',
+      radius: Math.min(3, Math.max(1, radius)),
+    });
+  }, [
+    basePageSize.width,
+    effectiveMode,
+    loading,
+    nativeSession,
+    pageNumber,
+    radius,
+    scale,
+    suspended,
   ]);
 
   useEffect(() => {
@@ -1642,10 +1689,17 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   };
 
   const switchLoadedPdfPath = async (targetPath: string) => {
+    const nativeOpenPromise = pdfEngineClient.openSession(targetPath);
     const task = getDocument({ url: convertFileSrc(targetPath) });
     const previousTask = pdfTaskRef.current;
     pdfTaskRef.current = task;
-    const loadedPdf = await task.promise;
+    const [loadedPdf, nextNativeSession] = await Promise.all([
+      task.promise,
+      nativeOpenPromise,
+    ]);
+    const previousNative = nativeSessionRef.current;
+    nativeSessionRef.current = nextNativeSession;
+    setNativeSession(nextNativeSession);
     const firstPage = await loadedPdf.getPage(1);
     const vp = firstPage.getViewport({ scale: 1 });
     setBasePageSize({ width: vp.width, height: vp.height });
@@ -1653,6 +1707,10 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
     setPageNumber((curr) => clamp(curr, 1, loadedPdf.numPages));
     setPdf(loadedPdf);
     setBlocksByPage({});
+    searchEngineRef.current.clear();
+    if (previousNative && previousNative !== nextNativeSession) {
+      void previousNative.dispose(false);
+    }
     if (previousTask && previousTask !== task) {
       void previousTask.destroy();
     }
@@ -1775,66 +1833,38 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
   };
 
   const runSearch = async () => {
-    const query = searchQuery.trim().toLocaleLowerCase();
+    const query = searchQuery.trim();
     if (!pdf || !query || searchBusy) return;
-    const requestId = ++searchRequestRef.current;
     setSearchBusy(true);
     setSearchError('');
     setSearchResults([]);
     setSearchProgress(0);
     try {
-      const results: PaperSearchResult[] = [];
-      for (let page = 1; page <= pageCount; page += 1) {
-        if (requestId !== searchRequestRef.current) return;
-        let text = pageTextCacheRef.current.get(page);
-        if (text === undefined) {
-          text = (await (await pdf.getPage(page)).getTextContent()).items
-            .map((item) => ('str' in item ? item.str : ''))
-            .join(' ');
-          if (requestId !== searchRequestRef.current) return;
-          pageTextCacheRef.current.set(page, text);
-        }
-        if (requestId !== searchRequestRef.current) return;
-        const normalized = text.toLocaleLowerCase();
-        const firstMatch = normalized.indexOf(query);
-        if (firstMatch >= 0) {
-          let matchCount = 0;
-          let index = firstMatch;
-          while (index >= 0 && matchCount < 999) {
-            matchCount += 1;
-            index = normalized.indexOf(query, index + query.length);
-          }
-          results.push({
-            pageNumber: page,
-            excerpt: text
-              .slice(
-                Math.max(0, firstMatch - 65),
-                firstMatch + query.length + 100,
-              )
-              .replace(/\s+/g, ' ')
-              .trim(),
-            matchCount,
-          });
-        }
-        if (page % 6 === 0 || page === pageCount) {
-          setSearchProgress(Math.round((page / pageCount) * 100));
-          setSearchResults([...results]);
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-        }
-      }
-      if (requestId !== searchRequestRef.current) return;
-      if (!results.length)
+      const results = await searchEngineRef.current.search(
+        pdf,
+        pageCount,
+        query,
+        {
+          onProgress: (percent, partial) => {
+            setSearchProgress(percent);
+            setSearchResults(partial);
+          },
+        },
+      );
+      if (results === null) return;
+      setSearchResults(results);
+      setSearchProgress(100);
+      if (!results.length) {
         setSearchError('没有找到匹配内容。扫描版 PDF 可能不含可搜索文字。');
-    } catch (searchCause) {
-      if (requestId === searchRequestRef.current) {
-        setSearchError(
-          searchCause instanceof Error
-            ? searchCause.message
-            : String(searchCause),
-        );
       }
+    } catch (searchCause) {
+      setSearchError(
+        searchCause instanceof Error
+          ? searchCause.message
+          : String(searchCause),
+      );
     } finally {
-      if (requestId === searchRequestRef.current) setSearchBusy(false);
+      setSearchBusy(false);
     }
   };
 
@@ -1886,7 +1916,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
         window.cancelAnimationFrame(scrollFrameRef.current);
       if (progressTimerRef.current !== null)
         window.clearTimeout(progressTimerRef.current);
-      searchRequestRef.current += 1;
+      searchEngineRef.current.cancel();
     },
     [],
   );
@@ -2386,6 +2416,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                 >
                   <FolioPdfBook3D
                     pdf={pdf}
+                    nativeSession={nativeSession}
                     pageNumber={pageNumber}
                     pageCount={pageCount}
                     bookTitle={readerTitle}
@@ -2412,6 +2443,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                     <PaperPdfPage
                       key={number}
                       pdf={pdf}
+                      nativeSession={nativeSession}
                       pageNumber={number}
                       scale={scale}
                       pdfSha256={pdfSha256}
@@ -2775,6 +2807,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                   {outlineViewMode === 'thumbnails' ? (
                     <PaperPdfThumbnails
                       pdf={pdf}
+                      nativeSession={nativeSession}
                       pageCount={pageCount}
                       currentPage={pageNumber}
                       columns={thumbColumns}
@@ -2834,7 +2867,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                       ref={searchInputRef}
                       value={searchQuery}
                       onChange={(event) => {
-                        searchRequestRef.current += 1;
+                        searchEngineRef.current.cancel();
                         setSearchBusy(false);
                         setSearchResults([]);
                         setSearchProgress(0);
@@ -2854,7 +2887,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          searchRequestRef.current += 1;
+                          searchEngineRef.current.cancel();
                           setSearchBusy(false);
                         }}
                       >

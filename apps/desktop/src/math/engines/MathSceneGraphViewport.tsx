@@ -32,6 +32,10 @@ import {
   createMathHairlineMaterial,
 } from './mathbox-glsl-primitives';
 import {
+  disposeObject3DSafe,
+  sharedThreeGeometryPool,
+} from '../../performance/gpu/three-batch-utils';
+import {
   SurfaceLayer,
   fitSurface,
   surfaceBounds,
@@ -91,17 +95,7 @@ interface DraggableHandleMeta {
 }
 
 function disposeObject3D(obj: THREE.Object3D): void {
-  obj.traverse((child) => {
-    const mesh = child as THREE.Mesh;
-    if (mesh.geometry) mesh.geometry.dispose();
-    if (mesh.material) {
-      if (Array.isArray(mesh.material)) {
-        mesh.material.forEach((m) => m.dispose());
-      } else {
-        mesh.material.dispose();
-      }
-    }
-  });
+  disposeObject3DSafe(obj);
 }
 
 function mathToWorld(
@@ -1013,7 +1007,10 @@ function buildEvaluatedObjectGroup(
         side: THREE.DoubleSide,
         depthTest: false,
       });
-      const dot = new THREE.Mesh(new THREE.CircleGeometry(1, 16), dotMat);
+      const dot = new THREE.Mesh(
+        sharedThreeGeometryPool.unitCircle(16),
+        dotMat,
+      );
       dot.position.copy(wp);
       dot.scale.setScalar(Math.max(0.02, extent * 0.005));
       dot.renderOrder = 6;
@@ -1033,7 +1030,7 @@ function buildEvaluatedObjectGroup(
         alwaysShowWhenZoomed: false,
       });
       const hit = new THREE.Mesh(
-        new THREE.SphereGeometry(1, 8, 8),
+        sharedThreeGeometryPool.unitSphere(8),
         new THREE.MeshBasicMaterial({ visible: false }),
       );
       hit.position.copy(wp);
@@ -1082,7 +1079,7 @@ function buildEvaluatedObjectGroup(
     });
 
     const pin = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 12, 12),
+      sharedThreeGeometryPool.unitSphere(12),
       new THREE.MeshBasicMaterial({
         color: new THREE.Color(obj.color),
         depthTest: is3d,
@@ -1098,7 +1095,7 @@ function buildEvaluatedObjectGroup(
     group.add(pin);
 
     const hit = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 8, 8),
+      sharedThreeGeometryPool.unitSphere(8),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
     hit.position.copy(tipWorld);
@@ -1126,7 +1123,7 @@ function buildEvaluatedObjectGroup(
     if (pp.mode === 'point') {
       const wp = mathToWorld(pp.coords[0], pp.coords[1], pp.coords[2], is3d);
       const dot = new THREE.Mesh(
-        new THREE.SphereGeometry(1, 14, 14),
+        sharedThreeGeometryPool.unitSphere(14),
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(obj.color),
           depthTest: is3d,
@@ -1154,7 +1151,7 @@ function buildEvaluatedObjectGroup(
       });
 
       const hit = new THREE.Mesh(
-        new THREE.SphereGeometry(1, 8, 8),
+        sharedThreeGeometryPool.unitSphere(8),
         new THREE.MeshBasicMaterial({ visible: false }),
       );
       hit.position.copy(wp);
@@ -1375,7 +1372,7 @@ function buildEvaluatedObjectGroup(
 
           // Foot point P₀ piercing marker dot — locked to sleek constant 3.2px radius!
           const footDot = new THREE.Mesh(
-            new THREE.SphereGeometry(1, 14, 14),
+            sharedThreeGeometryPool.unitSphere(14),
             new THREE.MeshBasicMaterial({
               color: new THREE.Color(normalColor),
             }),
@@ -1400,7 +1397,7 @@ function buildEvaluatedObjectGroup(
             alwaysShowWhenZoomed: true,
           });
           const footHit = new THREE.Mesh(
-            new THREE.SphereGeometry(1, 8, 8),
+            sharedThreeGeometryPool.unitSphere(8),
             new THREE.MeshBasicMaterial({ visible: false }),
           );
           footHit.position.copy(footWorld);
@@ -1431,7 +1428,7 @@ function buildEvaluatedObjectGroup(
             alwaysShowWhenZoomed: false,
           });
           const tipHit = new THREE.Mesh(
-            new THREE.SphereGeometry(1, 8, 8),
+            sharedThreeGeometryPool.unitSphere(8),
             new THREE.MeshBasicMaterial({ visible: false }),
           );
           tipHit.position.copy(tipWorld);
@@ -1892,22 +1889,26 @@ function buildEvaluatedObjectGroup(
       mesh.userData.isHairline = true;
       group.add(mesh);
     }
+    // Batch all vector-field streamlines into a single GPU hairline draw call
+    const streamSegs: number[] = [];
     for (const stream of vf.streamlines) {
       if (stream.length < 2) continue;
-      const flat = new Float32Array(stream.length * 3);
-      for (let i = 0; i < stream.length; i += 1) {
-        flat[i * 3] = stream[i]![0];
-        flat[i * 3 + 1] = stream[i]![1];
-        flat[i * 3 + 2] = stream[i]![2];
+      for (let i = 0; i < stream.length - 1; i += 1) {
+        const a = stream[i]!;
+        const b = stream[i + 1]!;
+        streamSegs.push(a[0], a[1], a[2], b[0], b[1], b[2]);
       }
+    }
+    if (streamSegs.length >= 6) {
       const smesh = new THREE.Mesh(
-        buildHairlineRibbonGeometry(flat),
+        buildHairlineSegmentsGeometry(new Float32Array(streamSegs)),
         createMathHairlineMaterial({
           color: '#f59e0b',
           lineWidth: 1.8,
           opacity: 0.9,
           is3dView: true,
           resolution,
+          proximity: 1e6,
         }),
       );
       smesh.userData.isHairline = true;

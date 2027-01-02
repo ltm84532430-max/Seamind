@@ -138,24 +138,39 @@ function occupiedAreas() {
   };
 }
 
+const labelWidthCache = new Map<string, number>();
+
+function measureTextCached(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+): number {
+  const key = `${ctx.font}\0${text}`;
+  const cached = labelWidthCache.get(key);
+  if (cached !== undefined) return cached;
+  const width = ctx.measureText(text).width;
+  if (labelWidthCache.size >= 1536) labelWidthCache.clear();
+  labelWidthCache.set(key, width);
+  return width;
+}
+
 function measureLabel(
   ctx: CanvasRenderingContext2D,
   original: string,
   limit: number,
 ) {
-  const textWidth = ctx.measureText(original).width;
+  const textWidth = measureTextCached(ctx, original);
   if (textWidth <= limit) return { title: original, textWidth };
   const chars = Array.from(original);
   let lo = 0,
     hi = chars.length;
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    if (ctx.measureText(chars.slice(0, mid).join('') + '…').width > limit)
+    if (measureTextCached(ctx, chars.slice(0, mid).join('') + '…') > limit)
       hi = mid - 1;
     else lo = mid;
   }
   const title = chars.slice(0, lo).join('') + '…';
-  return { title, textWidth: ctx.measureText(title).width };
+  return { title, textWidth: measureTextCached(ctx, title) };
 }
 
 export function paintGalaxyMarks(

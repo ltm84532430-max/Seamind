@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { surfaceStyleGLSL } from './surface-style';
 import type {
   MathCoordSpace,
   MathStrokeStyle,
@@ -694,33 +695,12 @@ export function createBentSurfaceShaderMaterial(): THREE.ShaderMaterial {
       varying vec3 vViewPos;
       varying vec3 vMathPos;
 
-      // Width in screen pixels, faded before the curves alias at grazing angles.
-      float isoline(float level, float radius) {
-        float w = fwidth(level);
-        float d = abs(fract(level + 0.5) - 0.5) / max(w, 1e-7);
-        return (1.0 - smoothstep(radius - 0.5, radius + 0.5, d))
-          * (1.0 - smoothstep(0.25, 0.55, w));
-      }
-
-      vec3 palette(float t) {
-        vec3 low = mix(vec3(0.105,0.23,0.58), vec3(0.02,0.59,0.77), min(1.0,t*3.0));
-        vec3 mid = mix(low, vec3(0.20,0.78,0.65), clamp(t*3.0-1.0,0.0,1.0));
-        return mix(mid, vec3(1.0,0.73,0.255), max(0.0,t*3.0-2.0));
-      }
+      ${surfaceStyleGLSL}
 
       void main() {
         float span = uZMax - uZMin;
         float h = span > 0.0 ? clamp((vMathPos.z-uZMin)/span,0.0,1.0) : 0.5;
-        vec3 base = mix(palette(h), uTint, 0.12);
-        vec3 N = normalize(vNormalView);
-        vec3 V = normalize(vViewPos);
-        if (dot(N,V) < 0.0) N = -N;
-        vec3 L = normalize(vec3(-0.45,0.72,0.58));
-        float diffuse = dot(N,L)*0.5+0.5;
-        float spec = pow(max(dot(N,normalize(L+V)),0.0),32.0);
-        float rim = pow(clamp(1.0-dot(N,V),0.0,1.0),3.0);
-        vec3 color = base * (0.51 + 0.57*diffuse + 0.05*uDark)
-          + vec3(0.13*spec) + vec3(0.08,0.15,0.18)*rim;
+        vec3 color = shadeSurface(h, uTint, uDark, vNormalView, vViewPos);
         if (uShowGrid > 0.5) {
           vec2 cell = (vMathPos.xy-uDomain.xy) / uDomain.zw * 16.0;
           float grid = max(isoline(cell.x,0.51),isoline(cell.y,0.51));

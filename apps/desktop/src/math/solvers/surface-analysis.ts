@@ -35,6 +35,8 @@ export interface MeshData {
   /** Keep height, colors and probe transforms fixed throughout a time series. */
   rangeZ?: [number, number];
   positions: Float32Array;
+  /** Unit normals in mathematical coordinates, before display scaling. */
+  normals?: Float32Array;
   indices: Uint16Array | Uint32Array;
   uv?: Float32Array;
   skipped?: number;
@@ -85,6 +87,7 @@ export function buildMesh(s: SurfaceSpec, layer: Layer = 'value'): MeshData {
     if (layer === 'value')
       return {
         positions: g.positions,
+        normals: g.normals,
         indices: g.indices,
         skipped: 6 * (g.nx - 1) * (g.ny - 1) - g.indices.length,
       };

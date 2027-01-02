@@ -4,12 +4,14 @@ import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import type { PaperAnnotation, PaperAnnotationRect } from './types';
 
 import type { PaperParagraphBlock } from './paper-pdf-layout';
+import { PdfTileScheduler, type PdfDocumentSession } from '../pdf';
 
 export type PaperTranslationDisplayMode =
   'off' | 'sidebar' | 'overlay' | 'bilingual';
 
 interface PaperPdfPageProps {
   pdf: PDFDocumentProxy;
+  nativeSession?: PdfDocumentSession | null;
   pageNumber: number;
   scale: number;
   pdfSha256: string;
@@ -33,6 +35,7 @@ const DEFAULT_HIGHLIGHT = '#f4d35e';
 
 export const PaperPdfPage: React.FC<PaperPdfPageProps> = ({
   pdf,
+  nativeSession = null,
   pageNumber,
   scale,
   pdfSha256,
@@ -64,6 +67,9 @@ export const PaperPdfPage: React.FC<PaperPdfPageProps> = ({
   const [hasText, setHasText] = useState(true);
   const [retry, setRetry] = useState(0);
   const [pageBaseSize, setPageBaseSize] = useState(baseSize);
+  const [activeBackend, setActiveBackend] = useState<
+    'rust-native' | 'pdfjs-fallback'
+  >(nativeSession ? 'rust-native' : 'pdfjs-fallback');
 
   const visibleAnnotations = useMemo(
     () =>
@@ -88,6 +94,7 @@ export const PaperPdfPage: React.FC<PaperPdfPageProps> = ({
     let cancelled = false;
     let renderTask: RenderTask | null = null;
     let textLayer: TextLayer | null = null;
+    const abortController = new AbortController();
     setRenderStatus('loading');
     setRenderError('');
 
@@ -105,40 +112,111 @@ export const PaperPdfPage: React.FC<PaperPdfPageProps> = ({
         onSizeMeasured?.(pageNumber, naturalViewport.height);
         pageContainer.style.setProperty('--total-scale-factor', String(scale));
         const outputScale = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = Math.floor(viewport.width * outputScale);
-        canvas.height = Math.floor(viewport.height * outputScale);
+        const targetPixelWidth = Math.max(
+          64,
+          Math.floor(viewport.width * outputScale),
+        );
+        const targetPixelHeight = Math.max(
+          64,
+          Math.floor(viewport.height * outputScale),
+        );
         canvas.style.width = `${viewport.width}px`;
         canvas.style.height = `${viewport.height}px`;
         textLayerContainer.replaceChildren();
         textLayerContainer.style.width = `${viewport.width}px`;
         textLayerContainer.style.height = `${viewport.height}px`;
 
-        const context = canvas.getContext('2d');
+        const context = canvas.getContext('2d', { alpha: false });
         if (!context) throw new Error('无法创建 PDF 页面画布。');
-        renderTask = page.render({
-          canvas,
-          viewport,
-          transform:
-            outputScale === 1
-              ? undefined
-              : [outputScale, 0, 0, outputScale, 0, 0],
-        });
-        const textContent = await page.getTextContent();
-        if (cancelled) return;
-        setHasText(
-          textContent.items.some(
-            (item) => 'str' in item && item.str.trim().length > 0,
-          ),
-        );
-        textLayer = new TextLayer({
-          textContentSource: textContent,
-          container: textLayerContainer,
-          viewport,
-        });
-        await Promise.all([renderTask.promise, textLayer.render()]);
+
+        const rasterPromise = (async () => {
+          if (nativeSession && !nativeSession.isDisposed()) {
+            try {
+              if (PdfTileScheduler.shouldUseTiling(targetPixelWidth)) {
+                canvas.width = targetPixelWidth;
+                canvas.height = targetPixelHeight;
+                await PdfTileScheduler.renderTiledToCanvas(
+                  nativeSession,
+                  pageNumber,
+                  targetPixelWidth,
+                  targetPixelHeight,
+                  context,
+                  {
+                    backgroundHex: 'ffffff',
+                    signal: abortController.signal,
+                  },
+                );
+                if (!cancelled) setActiveBackend('rust-native');
+                return;
+              }
+              const rendered = await nativeSession.renderPageBitmap({
+                pageNumber,
+                targetWidth: targetPixelWidth,
+                format: 'png',
+                backgroundHex: 'ffffff',
+                priority: lazy ? 'high' : 'critical',
+                signal: abortController.signal,
+              });
+              if (cancelled) {
+                rendered.bitmap.close();
+                return;
+              }
+              canvas.width = rendered.width;
+              canvas.height = rendered.height;
+              context.drawImage(rendered.bitmap, 0, 0);
+              rendered.bitmap.close();
+              setActiveBackend('rust-native');
+              return;
+            } catch (nativeErr) {
+              if (cancelled) return;
+              if (
+                nativeErr instanceof DOMException &&
+                nativeErr.name === 'AbortError'
+              ) {
+                return;
+              }
+              // Fall through transparently to pdf.js Canvas2D fallback
+            }
+          }
+
+          canvas.width = targetPixelWidth;
+          canvas.height = targetPixelHeight;
+          context.fillStyle = '#ffffff';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          renderTask = page.render({
+            canvas,
+            viewport,
+            transform:
+              outputScale === 1
+                ? undefined
+                : [outputScale, 0, 0, outputScale, 0, 0],
+          });
+          await renderTask.promise;
+          if (!cancelled) setActiveBackend('pdfjs-fallback');
+        })();
+
+        const textPromise = (async () => {
+          const textContent = await page.getTextContent();
+          if (cancelled) return;
+          setHasText(
+            textContent.items.some(
+              (item) => 'str' in item && item.str.trim().length > 0,
+            ),
+          );
+          textLayer = new TextLayer({
+            textContentSource: textContent,
+            container: textLayerContainer,
+            viewport,
+          });
+          await textLayer.render();
+        })();
+
+        await Promise.all([rasterPromise, textPromise]);
         if (!cancelled) setRenderStatus('ready');
       } catch (cause) {
         if (cancelled) return;
+        if (cause instanceof DOMException && cause.name === 'AbortError')
+          return;
         const message = cause instanceof Error ? cause.message : String(cause);
         setRenderError(message);
         setRenderStatus('error');
@@ -148,6 +226,7 @@ export const PaperPdfPage: React.FC<PaperPdfPageProps> = ({
     void renderPage();
     return () => {
       cancelled = true;
+      abortController.abort();
       renderTask?.cancel();
       textLayer?.cancel();
       if (canvas) {
@@ -156,7 +235,16 @@ export const PaperPdfPage: React.FC<PaperPdfPageProps> = ({
         textLayerContainer.replaceChildren();
       }
     };
-  }, [lazy, onSizeMeasured, pageNumber, pdf, retry, scale, shouldRender]);
+  }, [
+    lazy,
+    nativeSession,
+    onSizeMeasured,
+    pageNumber,
+    pdf,
+    retry,
+    scale,
+    shouldRender,
+  ]);
 
   const width = Math.max(1, pageBaseSize.width * scale);
   const height = Math.max(1, pageBaseSize.height * scale);
@@ -166,6 +254,7 @@ export const PaperPdfPage: React.FC<PaperPdfPageProps> = ({
       className={`paper-pdf-page${renderStatus === 'loading' ? ' is-rendering' : ''}`}
       ref={wrapperRef}
       data-paper-page-number={pageNumber}
+      data-render-backend={activeBackend}
       aria-label={`PDF 第 ${pageNumber} 页`}
       style={{ width, height }}
     >

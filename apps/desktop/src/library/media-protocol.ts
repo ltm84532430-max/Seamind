@@ -39,3 +39,35 @@ export function buildSeamindEpubEntryUrl(
   });
   return `${protocolOrigin()}/epub-entry?${params.toString()}`;
 }
+
+export interface SeamindPdfPageUrlParams {
+  docId: string;
+  pageNumber: number;
+  width: number;
+  format?: 'png' | 'jpeg';
+  backgroundHex?: string;
+  priority?: 'critical' | 'high' | 'normal' | 'prefetch';
+  tile?: { x: number; y: number; width: number; height: number } | null;
+  diskCache?: boolean;
+}
+
+export function buildSeamindPdfPageUrl(input: SeamindPdfPageUrlParams): string {
+  const params = new URLSearchParams({
+    doc: input.docId,
+    page: String(Math.max(1, Math.round(input.pageNumber))),
+    w: String(Math.max(64, Math.min(4096, Math.round(input.width)))),
+    fmt: input.format ?? 'png',
+    bg: (input.backgroundHex ?? 'ffffff').replace(/^#/, ''),
+    p: input.priority ?? 'normal',
+  });
+  if (input.tile) {
+    params.set('tx', input.tile.x.toFixed(4));
+    params.set('ty', input.tile.y.toFixed(4));
+    params.set('tw', input.tile.width.toFixed(4));
+    params.set('th', input.tile.height.toFixed(4));
+  }
+  if (input.diskCache !== undefined) {
+    params.set('disk', input.diskCache ? '1' : '0');
+  }
+  return `${protocolOrigin()}/pdf-page?${params.toString()}`;
+}

@@ -4,8 +4,10 @@ import * as T from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { MeshData } from '../solvers/surface-analysis';
 import type { Vec3, Point2 } from '../solvers/multivariable';
+import { surfaceLegend, defaultSurfaceTint } from './surface-style';
 import { projectToScreen } from './three-hud-labels';
 import {
+  formatCageTick,
   buildInstitutionalCage,
   buildProbeDropLines,
   cageOrientationKey,
@@ -24,8 +26,10 @@ import {
 } from './surface-embedded-slice';
 import {
   createInstitutionalSurfaceMaterial,
+  setSurfaceShaderProbe,
   updateSurfaceShaderUniforms,
 } from './surface-shader';
+import { isSharedGeometry } from '../../performance/gpu/three-batch-utils';
 
 export type { EmbeddedSliceMode, EmbeddedSliceSpec };
 
@@ -42,6 +46,7 @@ export interface Overlay {
   patch?: MeshData & { errors: number[] };
 }
 interface Props {
+  tint?: string;
   clip?: [number, number, number, number];
   mesh: MeshData | undefined;
   overlay: Overlay | null;
@@ -61,7 +66,9 @@ function disposeGroup(group: T.Object3D) {
       obj instanceof T.Sprite
     ) {
       if (obj instanceof T.InstancedMesh) obj.dispose();
-      if (!(obj instanceof T.Sprite)) obj.geometry.dispose();
+      if (!(obj instanceof T.Sprite) && !isSharedGeometry(obj.geometry)) {
+        obj.geometry.dispose();
+      }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
         if ('map' in m && m.map instanceof T.Texture) m.map.dispose();
@@ -137,6 +144,7 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
   );
   let currentOrientKey = cageOrientationKey(currentOrient);
   let currentDiagSide = 1;
+  let wallEdgeOn = false;
 
   let currentOverlay: Overlay | null = null;
   let currentSlice: EmbeddedSliceSpec | null = null;
@@ -180,63 +188,65 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
     const h = host.clientHeight;
     if (!w || !h) return;
 
+    // Use one collision set across all axes, including detached slice scales.
+    // Estimate monospaced bounds to avoid measuring DOM nodes during orbit.
     const pt = { x: 0, y: 0, visible: false };
-    const placedTicksByAxis: Record<string, Array<{ x: number; y: number }>> = {
-      x: [],
-      y: [],
-      z: [],
-      slope: [],
-    };
-    const placedProbePos: Array<{ x: number; y: number }> = [];
-
-    // 1. Live probe crosshair markers & editorial axis titles first
+    const placed: Array<{ x: number; y: number; rx: number; ry: number }> = [];
+    const m = camera.matrixWorldInverse.elements;
+    const center = new T.Vector3().project(camera);
+    const cx = (1 + center.x) * w * 0.5;
+    const cy = (1 - center.y) * h * 0.5;
     for (const a of [
       ...probeAnchors,
-      ...cageAnchors.filter((x) => x.role === 'axis'),
+      ...cageAnchors.filter((anchor) => anchor.role === 'axis'),
+      ...cageAnchors.filter((anchor) => anchor.role === 'tick'),
+      ...slopeAnchors,
     ]) {
       const el = hudNodes.get(a.id);
       if (!el) continue;
+      const axis = a.role === 'axis';
+      const probe = a.role === 'probe';
+      const idx = a.axis === 'x' ? 0 : a.axis === 'y' ? 4 : 8;
       projectToScreen(a.worldPos, camera, w, h, pt);
-      if (!pt.visible) {
+      const length = Math.hypot(m[idx], m[idx + 1]);
+      if (!pt.visible || length < 0.12) {
         el.style.opacity = '0';
         continue;
       }
-      el.style.opacity = '1';
-      el.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
-      if (a.role === 'probe' || a.role === 'axis') {
-        placedProbePos.push({ x: pt.x, y: pt.y });
+      const rx = axis ? 12 : 3.45 * a.text.length + (probe ? 10 : 4);
+      const ry = probe || axis ? 11 : 8;
+      let x = pt.x;
+      let y = pt.y;
+      if (a.role === 'tick') {
+        // Offset perpendicular to the projected rail. A world-space offset
+        // vanishes in front/side views and puts the numbers on the grid.
+        const nx = m[idx + 1] / length;
+        const ny = m[idx] / length;
+        const side = nx * (x - cx) + ny * (y - cy) < 0 ? -1 : 1;
+        const gap = 9 + rx * Math.abs(nx) + ry * Math.abs(ny);
+        x += side * nx * gap;
+        y += side * ny * gap;
       }
-    }
-
-    // 2. Numeric 1-2-5 ticks + quiet right-edge secondary slope ticks with de-cluttering
-    for (const a of [...cageAnchors, ...slopeAnchors]) {
-      if (a.role !== 'tick' && a.role !== 'slopeTick') continue;
-      const el = hudNodes.get(a.id);
-      if (!el) continue;
-      projectToScreen(a.worldPos, camera, w, h, pt);
-      if (!pt.visible) {
-        el.style.opacity = '0';
-        continue;
-      }
-      const nearProbe = placedProbePos.some(
-        (p) => Math.abs(p.x - pt.x) < 38 && Math.abs(p.y - pt.y) < 16,
+      const offsets = probe || axis ? [0, -22, 22] : [0];
+      const shift = offsets.find(
+        (dy) =>
+          x - rx > 0 &&
+          x + rx < w &&
+          y + dy - ry > 0 &&
+          y + dy + ry < h &&
+          !placed.some(
+            (b) =>
+              Math.abs(x - b.x) < rx + b.rx &&
+              Math.abs(y + dy - b.y) < ry + b.ry,
+          ),
       );
-      if (nearProbe) {
+      if (shift === undefined) {
         el.style.opacity = '0';
         continue;
       }
-      const list = placedTicksByAxis[a.axis];
-      const minGap = a.role === 'slopeTick' ? 18 : 28;
-      const tooClose = list.some(
-        (p) => Math.hypot(p.x - pt.x, p.y - pt.y) < minGap,
-      );
-      if (tooClose) {
-        el.style.opacity = '0';
-        continue;
-      }
-      list.push({ x: pt.x, y: pt.y });
+      placed.push({ x, y: y + shift, rx, ry });
       el.style.opacity = '1';
-      el.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      el.style.transform = `translate3d(${x.toFixed(1)}px, ${(y + shift).toFixed(1)}px, 0) translate(-50%, -50%)`;
     }
   }
 
@@ -263,6 +273,7 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
     const activeColor =
       currentSlice && currentSlice.mode !== 'off' ? currentSlice.color : null;
     const activeWallStandoff =
+      !wallEdgeOn &&
       currentSlice &&
       (currentSlice.mode === 'fusion' || currentSlice.mode === 'wall') &&
       (currentSlice.axis === 0 || currentSlice.axis === 1)
@@ -288,12 +299,15 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
     slopeAnchors = [];
     wallHovered = false;
     if (!currentCage || !currentSlice || currentSlice.mode === 'off') return;
+    if (wallEdgeOn && currentSlice.mode === 'wall') return;
     const built = buildEmbeddedSliceAssembly(
-      currentSlice,
+      wallEdgeOn && currentSlice.mode === 'fusion'
+        ? { ...currentSlice, mode: 'curtain' }
+        : currentSlice,
       currentCage,
       currentOrient,
       project,
-      camera.position.toArray() as Vec3,
+      camera.position.clone().sub(controls.target).toArray() as Vec3,
       isDark,
     );
     sliceGroup.add(built.group);
@@ -308,18 +322,31 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
     const nextOrient = resolveCageOrientation(camArr, tgtArr);
     const nextKey = cageOrientationKey(nextOrient);
 
+    // A projection wall seen edge-on collapses to a distracting line and
+    // steals pointer events. Keep the in-surface cut, and use hysteresis
+    // around the edge to avoid rebuilding the wall on every small movement.
     let nextDiagSide = currentDiagSide;
-    if (currentSlice && currentSlice.axis === 2) {
-      const rad = (currentSlice.angleDeg * Math.PI) / 180;
-      const d = -Math.sin(rad) * camArr[0] + Math.cos(rad) * camArr[1];
-      nextDiagSide = d >= 0 ? 1 : -1;
+    let nextEdgeOn = false;
+    if (currentSlice?.mode === 'fusion' || currentSlice?.mode === 'wall') {
+      const dx = camArr[0] - tgtArr[0];
+      const dy = camArr[1] - tgtArr[1];
+      const dz = camArr[2] - tgtArr[2];
+      let facing = currentSlice.axis === 0 ? dy : dx;
+      if (currentSlice.axis === 2) {
+        const rad = (currentSlice.angleDeg * Math.PI) / 180;
+        facing = -Math.sin(rad) * dx + Math.cos(rad) * dy;
+        nextDiagSide = facing >= 0 ? 1 : -1;
+      }
+      nextEdgeOn =
+        Math.abs(facing) < (wallEdgeOn ? 0.13 : 0.09) * Math.hypot(dx, dy, dz);
     }
 
-    if (nextKey !== currentOrientKey) {
+    if (nextKey !== currentOrientKey || nextEdgeOn !== wallEdgeOn) {
+      wallEdgeOn = nextEdgeOn;
       currentOrient = nextOrient;
-      currentOrientKey = nextKey;
       currentDiagSide = nextDiagSide;
-      rebuildCage();
+      if (nextKey !== currentOrientKey) rebuildCage();
+      currentOrientKey = nextKey;
       rebuildDrops();
       rebuildEmbeddedSlice();
       syncHudPool();
@@ -330,12 +357,58 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
     }
   }
 
+  // Fit only on layout/model changes. Orbit, pan and probe movement must
+  // never change the apparent scale of the surface.
+  let needsFit = true;
+  function fitFrame() {
+    const w = host.clientWidth;
+    const h = host.clientHeight;
+    if (!currentCage || !w || !h) return;
+    camera.updateMatrixWorld();
+    const rotation = new T.Matrix3().setFromMatrix4(camera.matrixWorldInverse);
+    const p = new T.Vector3();
+    let extentX = 0;
+    let extentY = 0;
+    function include(point: T.Vector3) {
+      p.copy(point).applyMatrix3(rotation);
+      extentX = Math.max(extentX, Math.abs(p.x));
+      extentY = Math.max(extentY, Math.abs(p.y));
+    }
+    const { plotMin: lo, plotMax: hi } = currentCage;
+    for (const x of [lo.x, hi.x])
+      for (const y of [lo.y, hi.y])
+        for (const z of [lo.z, hi.z]) {
+          include(new T.Vector3(x, y, z));
+        }
+    for (const a of [...cageAnchors, ...slopeAnchors]) include(a.worldPos);
+    if (wallHitTarget) {
+      const { center, right, width } = wallHitTarget;
+      for (const side of [-0.5, 0.5]) {
+        const edge = center.clone().addScaledVector(right, width * side);
+        include(edge.setZ(lo.z));
+        include(edge.setZ(hi.z));
+      }
+    }
+    const r = Math.max(
+      extentX / Math.max(w * 0.75, w - 80),
+      extentY / Math.max(h * 0.62, h - 148),
+      1e-6,
+    );
+    camera.left = -w * r;
+    camera.right = w * r;
+    camera.top = h * r;
+    camera.bottom = -h * r;
+    camera.updateProjectionMatrix();
+    needsFit = false;
+  }
+
   let frame = 0;
   function render() {
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
       checkOrientationAutoFlip();
+      if (needsFit) fitFrame();
       renderer.render(scene, camera);
       updateHudPositions();
     });
@@ -346,13 +419,7 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
     const h = host.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h, false);
-    // Generous framing so BOTH the padded 3D cage AND the gap-separated 2D projection plane fit cleanly
-    const r = 2.42 / Math.min(w, h);
-    camera.left = -w * r;
-    camera.right = w * r;
-    camera.top = h * r;
-    camera.bottom = -h * r;
-    camera.updateProjectionMatrix();
+    needsFit = true;
     render();
   });
   resize.observe(host);
@@ -559,20 +626,22 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
     | {
         indices: MeshData['indices'];
         stretch: number;
+        tint: string;
         update: (p: Float32Array) => void;
         sz: number;
       }
     | undefined;
 
-  function show(mesh: MeshData, graph: boolean, stretch: number) {
+  function show(mesh: MeshData, graph: boolean, stretch: number, tint: string) {
     if (
       series &&
       series.indices === mesh.indices &&
+      series.tint === tint &&
       series.stretch === stretch
     ) {
       series.update(mesh.positions);
       render();
-      return series.sz;
+      return { sz: series.sz, range: lastBoundsZ };
     }
     series = undefined;
     lastGraph = graph;
@@ -604,7 +673,21 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
       }
       geo.attributes.position.needsUpdate = true;
       geo.attributes.aMathPos.needsUpdate = true;
-      geo.computeVertexNormals();
+      if (mesh.normals && !mesh.rangeZ) {
+        // Positions have the display stretch baked in. Apply its inverse transpose
+        // to a copy so changing Z scale never mutates the shared sample grid.
+        const normalMatrix = new T.Matrix3().getNormalMatrix(
+          new T.Matrix4().makeScale(scale.x, scale.y, scale.z),
+        );
+        geo.setAttribute(
+          'normal',
+          new T.BufferAttribute(mesh.normals.slice(), 3).applyNormalMatrix(
+            normalMatrix,
+          ),
+        );
+      } else {
+        geo.computeVertexNormals();
+      }
       geo.computeBoundingSphere();
     }
 
@@ -613,10 +696,12 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
     if (mesh.uv) geo.setAttribute('uv', new T.BufferAttribute(mesh.uv, 2));
     geo.setIndex(new T.BufferAttribute(mesh.indices, 1));
     update(mesh.positions);
-    if (mesh.rangeZ) series = { indices: mesh.indices, stretch, update, sz };
+    if (mesh.rangeZ)
+      series = { indices: mesh.indices, stretch, tint, update, sz };
 
     // Build data-aligned institutional 3D cage first so shader contour/graticule steps match ticks 1:1
     currentCage = computeCageGeometrySpec(bounds, project);
+    needsFit = true;
     const material = createInstitutionalSurfaceMaterial(
       bounds.min.z,
       bounds.max.z,
@@ -627,7 +712,9 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
       },
       isDark,
       graph,
+      tint,
     );
+    setSurfaceShaderProbe(material, currentOverlay?.point ?? null);
     if (clipping) material.clippingPlanes = [clipping];
     target = new T.Mesh(geo, material);
     base.add(target);
@@ -642,12 +729,20 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
     rebuildEmbeddedSlice();
     syncHudPool();
     render();
-    return sz;
+    return { sz, range: lastBoundsZ };
   }
 
   function decorate(o: Overlay, slice?: EmbeddedSliceSpec | null) {
     currentOverlay = o;
+    if (
+      currentSlice?.axis !== slice?.axis ||
+      currentSlice?.mode !== slice?.mode
+    )
+      needsFit = true;
     currentSlice = slice ?? null;
+    if (target) {
+      setSurfaceShaderProbe(target.material, o.point);
+    }
     disposeGroup(overlayGroup);
 
     const activeSliceColor =
@@ -837,7 +932,16 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
     show,
     clip,
     decorate,
-    reset: () => controls.reset(),
+    reset(preset?: string) {
+      controls.reset();
+      if (preset === 'iso') camera.position.set(4, -4, 4);
+      if (preset === 'top') camera.position.set(0, -0.0001, 8);
+      if (preset === 'front') camera.position.set(0, -8, 0);
+      if (preset === 'side') camera.position.set(8, 0, 0);
+      controls.update();
+      needsFit = true;
+      render();
+    },
     dispose() {
       resize.disconnect();
       themeObs?.disconnect();
@@ -861,6 +965,7 @@ function createView(host: HTMLDivElement, pick: Props['onPick']) {
 
 export function SurfaceAnalysisViewport({
   clip,
+  tint = defaultSurfaceTint,
   mesh,
   overlay,
   onPick,
@@ -872,7 +977,10 @@ export function SurfaceAnalysisViewport({
   const callback = useRef(onPick);
   callback.current = onPick;
   const [stretch, setStretch] = useState(0);
-  const [sz, setSz] = useState(1);
+  const [display, setDisplay] = useState<{
+    sz: number;
+    range: [number, number];
+  }>();
   const [error, setError] = useState(false);
 
   useEffect(() => {
@@ -891,17 +999,23 @@ export function SurfaceAnalysisViewport({
   }, []);
 
   useEffect(() => {
-    if (view.current && mesh) setSz(view.current.show(mesh, graph, stretch));
-  }, [mesh, graph, stretch]);
+    if (view.current && mesh) {
+      const next = view.current.show(mesh, graph, stretch, tint);
+      setDisplay((prev) =>
+        prev?.range === next.range && prev.sz === next.sz ? prev : next,
+      );
+    }
+  }, [mesh, graph, stretch, tint]);
 
   useEffect(() => {
     if (mesh) view.current?.clip(clip);
-  }, [clip, mesh, graph, stretch]);
+  }, [clip, mesh, graph, stretch, tint]);
 
   useEffect(() => {
     if (mesh && overlay) view.current?.decorate(overlay, embeddedSlice);
-  }, [overlay, embeddedSlice, mesh, graph, stretch, clip]);
+  }, [overlay, embeddedSlice, mesh, graph, stretch, clip, tint]);
 
+  const zSpan = display ? display.range[1] - display.range[0] : 0;
   return (
     <>
       <div
@@ -909,11 +1023,36 @@ export function SurfaceAnalysisViewport({
         style={{ visibility: mesh && overlay ? undefined : 'hidden' }}
         ref={host}
       >
+        {display && (
+          <div className="msa-height-key" aria-label="曲面 Z 值色带">
+            <b>Z</b>
+            {formatCageTick(display.range[0], zSpan / 1000)}
+            <i
+              style={{
+                background: surfaceLegend(tint, zSpan === 0),
+              }}
+            />
+            {zSpan > 0 && formatCageTick(display.range[1], zSpan / 1000)}
+          </div>
+        )}
         {error && <span>WebGL 不可用，仍可在左栏查看数值</span>}
       </div>
       {mesh && overlay && (
         <StageTools>
           <div className="msa msa-camera">
+            <select
+              aria-label="切换观察视角"
+              value=""
+              onChange={(e) => view.current?.reset(e.target.value)}
+            >
+              <option value="" disabled>
+                视角
+              </option>
+              <option value="iso">等轴</option>
+              <option value="top">俯视 · XY</option>
+              <option value="front">正视 · XZ</option>
+              <option value="side">侧视 · YZ</option>
+            </select>
             <button type="button" onClick={() => view.current?.reset()}>
               复位
             </button>
@@ -922,7 +1061,9 @@ export function SurfaceAnalysisViewport({
               value={stretch}
               onChange={(e) => setStretch(+e.target.value)}
             >
-              <option value={0}>自动 Z ×{+sz.toPrecision(3)}</option>
+              <option value={0}>
+                自动 Z ×{+(display?.sz ?? 1).toPrecision(3)}
+              </option>
               <option value={1}>等比 1:1</option>
               <option value={0.1}>Z ×0.1</option>
             </select>

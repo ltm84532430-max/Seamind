@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as T from 'three';
 import {
+  buildInstitutionalCage,
   computeCageGeometrySpec,
   formatCageTick,
   generateAxisTicks,
@@ -20,6 +21,11 @@ import {
   createInstitutionalSurfaceMaterial,
   updateSurfaceShaderUniforms,
 } from '../src/math/engines/surface-shader';
+import {
+  surfaceStyleGLSL,
+  surfaceLegend,
+} from '../src/math/engines/surface-style';
+import { createBentSurfaceShaderMaterial } from '../src/math/engines/mathbox-glsl-primitives';
 import type { SectionPoint } from '../src/math/solvers/surface-analysis';
 
 describe('Institutional 3D Coordinate Cage (surface-cage)', () => {
@@ -44,6 +50,36 @@ describe('Institutional 3D Coordinate Cage (surface-cage)', () => {
     expect(formatCageTick(-2.5)).toBe('-2.5');
   });
 
+  it('keeps distinct labels for small changes on offset axes and tiny nonzero probes', () => {
+    const { major, step } = generateAxisTicks(10001, 10008);
+    expect(new Set(major.map((n) => formatCageTick(n, step))).size).toBe(
+      major.length,
+    );
+    expect(formatCageTick(1.2e-12)).toBe('1.2e-12');
+  });
+
+  it('marks positive ends even when the camera flips below a constant surface', () => {
+    const project = (p: [number, number, number]) => new T.Vector3(...p);
+    const cage = computeCageGeometrySpec(
+      new T.Box3(new T.Vector3(-5, -5, 3), new T.Vector3(5, 5, 3)),
+      project,
+    );
+    expect(cage.plotMax.z - cage.plotMin.z).toBeGreaterThan(0.1);
+    for (const s of [-1, 1]) {
+      const { anchors } = buildInstitutionalCage(
+        cage,
+        resolveCageOrientation([s, -s, s]),
+        project,
+        false,
+      );
+      for (const axis of ['x', 'y', 'z'] as const) {
+        const label = anchors.find((a) => a.id === 'axis-' + axis)!;
+        expect(label.worldPos[axis]).toBeGreaterThan(cage.plotMax[axis]);
+        expect(label.colorCss).toBeTruthy();
+      }
+    }
+  });
+
   it('auto-flips back walls to the far sides of the bounding box across all 4 camera quadrants', () => {
     const q1 = resolveCageOrientation([3.5, -5.3, 5.2]);
     expect(q1.backX).toBe(-1);
@@ -62,8 +98,8 @@ describe('Institutional 3D Coordinate Cage (surface-cage)', () => {
   });
 });
 
-describe('Thermodynamic Thermal 3D Manifold Shader (surface-shader)', () => {
-  it('uses thermodynamic thermal ramp, adaptive isotherm ink, fwidth contours, and clipping planes', () => {
+describe('Shared surface shading', () => {
+  it('uses the object viewport palette, lighting and adaptive contours with analysis clipping', () => {
     const mat = createInstitutionalSurfaceMaterial(
       -5,
       5,
@@ -72,8 +108,16 @@ describe('Thermodynamic Thermal 3D Manifold Shader (surface-shader)', () => {
       true,
     );
     expect(mat.clipping).toBe(true);
-    expect(mat.fragmentShader).toContain('sampleThermalRamp');
-    expect(mat.fragmentShader).toContain('isothermInk');
+    const main = createBentSurfaceShaderMaterial();
+    for (const material of [main, mat]) {
+      expect(material.fragmentShader).toContain(surfaceStyleGLSL);
+      expect(material.fragmentShader).toContain('color = shadeSurface(');
+    }
+    main.dispose();
+    expect(surfaceLegend()).toMatch(
+      /linear-gradient\(to right, (#[0-9a-f]{6}, ){3}#[0-9a-f]{6}\)/,
+    );
+    expect(surfaceLegend('#ff0000', true)).toMatch(/^#[0-9a-f]{6}$/);
     expect(mat.fragmentShader).toContain('fwidth(');
     expect(mat.fragmentShader).toContain('#include <clipping_planes_fragment>');
     expect(mat.uniforms.uIsDark.value).toBe(1);

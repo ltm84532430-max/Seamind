@@ -3,6 +3,7 @@ import { budget, stringBytes } from '../performance/memory/cache-budget';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { libraryApi } from '../library/library-api';
 import type { PdfBookDocument } from '../library/library';
+import { pdfEngineClient } from '../pdf';
 
 const DB_NAME = 'seamind_pdf_book_covers';
 const STORE_NAME = 'covers';
@@ -121,13 +122,24 @@ function scheduleRender<T>(render: () => Promise<T>): Promise<T> {
 }
 
 async function renderFirstPage(relativePath: string): Promise<string> {
+  const opened = await libraryApi.openPdfBook({ relativePath });
+
+  // Fast path: Native Rust Direct2D/WIC JPEG rasterizer + persistent disk cache (zero pdf.js load)
+  const nativeDataUrl = await pdfEngineClient.renderCoverDataUrl(
+    opened.path,
+    320,
+  );
+  if (nativeDataUrl && nativeDataUrl.startsWith('data:image/jpeg;base64,')) {
+    return nativeDataUrl;
+  }
+
+  // Fallback path: pdf.js Canvas2D rasterization (browser preview / unsupported stream)
   const [{ GlobalWorkerOptions, getDocument }, { default: workerUrl }] =
     await Promise.all([
       import('pdfjs-dist'),
       import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
     ]);
   GlobalWorkerOptions.workerSrc = workerUrl;
-  const opened = await libraryApi.openPdfBook({ relativePath });
   const task = getDocument({ url: convertFileSrc(opened.path) });
   try {
     const pdf = await task.promise;
