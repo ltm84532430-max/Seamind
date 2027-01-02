@@ -2495,7 +2495,12 @@ dependencies = [
  "rusqlite",
  "seamind-core",
  "seamind-eda",
+ "seamind-flow",
+ "seamind-graph",
+ "seamind-math",
  "seamind-net",
+ "seamind-pdf",
+ "seamind-search",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4011,11 +4016,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "seamind-flow"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tree-sitter",
+ "tree-sitter-javascript",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+]
+
+[[package]]
+name = "seamind-graph"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "seamind-math"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "seamind-net"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "seamind-pdf"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sha2 0.10.9",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "seamind-search"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
 ]
 
 [[package]]

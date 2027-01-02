@@ -21,6 +21,11 @@ serde_json = "1"
 seamind-core = { path = "../../../crates/seamind-core" }
 seamind-eda = { path = "../../../crates/seamind-eda" }
 seamind-net = { path = "../../../crates/seamind-net" }
+seamind-pdf = { path = "../../../crates/seamind-pdf" }
+seamind-math = { path = "../../../crates/seamind-math" }
+seamind-graph = { path = "../../../crates/seamind-graph" }
+seamind-search = { path = "../../../crates/seamind-search" }
+seamind-flow = { path = "../../../crates/seamind-flow" }
 tokio = { version = "1", features = ["io-util", "net", "process", "rt", "sync", "time"] }
 url = "2"
 roxmltree = "0.21.1"

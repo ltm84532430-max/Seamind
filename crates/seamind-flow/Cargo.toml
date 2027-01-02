@@ -1,0 +1,13 @@
+[package]
+name = "seamind-flow"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust tree-sitter AST/CFG extractor and Sugiyama layered graph layout engine for Seamind"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+tree-sitter = "0.25.10"
+tree-sitter-typescript = "0.23.2"
+tree-sitter-javascript = "0.25"
+tree-sitter-python = "0.25"
+tree-sitter-rust = "0.24"

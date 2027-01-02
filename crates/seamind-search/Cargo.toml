@@ -1,0 +1,9 @@
+[package]
+name = "seamind-search"
+version = "0.1.0"
+edition = "2021"
+description = "Unified SQLite FTS5 inverted full-text search engine with CJK bigram hybrid indexing and BM25 ranking for Seamind"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }

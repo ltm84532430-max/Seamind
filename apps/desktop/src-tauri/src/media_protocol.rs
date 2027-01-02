@@ -181,6 +181,7 @@ pub fn handle_wry_request(
         let response = match route {
             "library-media" => serve_library_media(&app, &params),
             "epub-entry" => serve_epub_entry(&app, &params),
+            "pdf-page" => crate::pdf::serve_pdf_page_for_protocol(&app, &params),
             _ => error_response(StatusCode::NOT_FOUND, "unknown seamind-media route"),
         };
         responder.respond(response);

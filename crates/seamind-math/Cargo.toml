@@ -1,0 +1,8 @@
+[package]
+name = "seamind-math"
+version = "0.1.0"
+edition = "2021"
+description = "Native multi-threaded Rust math bytecode VM, 3D surface/implicit mesh generator, RK4 streamline solver, and zero-copy binary wire codec for Seamind"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

@@ -14,8 +14,14 @@ mod browser_manager;
 mod browser_store;
 
 mod development;
+mod flow_bridge;
+mod graph_bridge;
 mod ide;
+mod markdown_engine;
+mod math_bridge;
 mod media_protocol;
+mod pdf;
+mod search_bridge;
 mod sqlite_pool;
 
 #[path = "exams/c_exam_runner.rs"]
@@ -181,8 +187,19 @@ pub fn run() {
         .manage(focus_activity::FocusActivityState::default())
         .manage(eda_bridge::EdaEngineState::default())
         .manage(net_bridge::NetLabEngineState::default())
+        .manage(pdf::PdfEngineState::new())
+        .manage(graph_bridge::GraphLayoutEngineState::default())
+        .manage(search_bridge::UnifiedSearchState::default())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            if let Ok(cache_root) = app.path().app_cache_dir() {
+                app.state::<pdf::PdfEngineState>()
+                    .init_with_cache_dir(cache_root.join("pdf-raster-cache"));
+            }
+            if let Ok(data_root) = app.path().app_data_dir() {
+                app.state::<search_bridge::UnifiedSearchState>()
+                    .init_with_db_path(data_root.join("seamind-unified-search.sqlite3"));
+            }
             app.state::<agent_bridge::AgentBridgeState>()
                 .start(app.handle().clone())
                 .map_err(std::io::Error::other)?;
@@ -257,6 +274,31 @@ pub fn run() {
             net_bridge::net_run_until_idle,
             net_bridge::net_inspect_node,
             net_bridge::net_export_pcap,
+            pdf::pdf_engine_capabilities,
+            pdf::pdf_engine_open,
+            pdf::pdf_engine_close,
+            pdf::pdf_engine_prefetch,
+            pdf::pdf_engine_stats,
+            pdf::pdf_engine_evict_document,
+            math_bridge::math_engine_capabilities,
+            math_bridge::math_eval_grid_2d,
+            math_bridge::math_build_surface_mesh,
+            math_bridge::math_clt_monte_carlo,
+            math_bridge::math_integrate_streamlines_3d,
+            graph_bridge::graph_layout_sync,
+            graph_bridge::graph_layout_step,
+            graph_bridge::graph_layout_update_forces,
+            graph_bridge::graph_layout_pin,
+            graph_bridge::graph_layout_release,
+            graph_bridge::graph_layout_dispose,
+            search_bridge::search_engine_upsert_batch,
+            search_bridge::search_engine_remove_source,
+            search_bridge::search_engine_query,
+            search_bridge::search_engine_stats,
+            flow_bridge::flow_analyze_and_layout,
+            flow_bridge::flow_layout_graph,
+            markdown_engine::markdown_precompile_latex_batch,
+            markdown_engine::markdown_chunk_document,
             epub::import_epub_toc,
             library::library_status,
             library::set_library_root,

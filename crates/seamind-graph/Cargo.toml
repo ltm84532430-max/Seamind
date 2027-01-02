@@ -1,0 +1,8 @@
+[package]
+name = "seamind-graph"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust Barnes-Hut Quadtree force-directed graph layout engine with zero-copy Float32Array streaming for Seamind"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
