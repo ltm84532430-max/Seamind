@@ -11,8 +11,8 @@
    is unavailable (e.g. Node/Vitest unit tests).
    ========================================================================== */
 
-import { WeightedLru } from '../performance/memory/weighted-lru';
-import { budget, stringBytes } from '../performance/memory/cache-budget';
+import { WeightedLru } from '../performance/memory/weighted-lru.ts';
+import { budget, stringBytes } from '../performance/memory/cache-budget.ts';
 
 export const EPUB_COVER_DB_NAME = 'seamind_epub_book_covers';
 export const EPUB_COVER_STORE_NAME = 'covers';

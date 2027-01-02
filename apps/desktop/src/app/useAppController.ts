@@ -262,6 +262,7 @@ import type {
 import { renderMappedMarkdown } from '../workbench/markdown-preview-source';
 import { clearPdfBookData } from '../ebook/pdf-book-store';
 import { clearPdfBookCover } from '../ebook/pdf-book-cover';
+import { deleteEpubReadingPlan, pdfProgressKey } from '../ebook/ebook-storage';
 import type { TaskCreateRequest } from '../tasks/TaskWorkspace';
 import type { TaskResource } from '../tasks/types';
 import { usePendingHabitCount } from '../tasks/usePendingHabitCount';
@@ -5944,6 +5945,7 @@ export function useAppController(options?: {
       });
       if (snapshot.rootPath) {
         clearPdfBookData(snapshot.rootPath, book.relativePath);
+        deleteEpubReadingPlan(pdfProgressKey(book));
         void clearPdfBookCover(snapshot.rootPath, book.relativePath);
       }
     }

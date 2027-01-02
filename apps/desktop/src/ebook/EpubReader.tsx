@@ -12,6 +12,14 @@ import {
   type FolioDeskHandle,
 } from './folio-3d/FolioEpubBookShell';
 import { DeskPageTurns } from './folio-3d/desk-page-turn';
+import {
+  classifyReaderTapZone,
+  classifyReaderWheelTurn,
+  PAGE_TURN_STYLES,
+  readSavedPageTurnStyle,
+  savePageTurnStyle,
+  type PageTurnStyle,
+} from './folio-3d/turn-gesture';
 import { visibleBookmarkCfi } from './visible-bookmark';
 import './folio-3d/epub-folio-desk.css';
 import {
@@ -604,6 +612,20 @@ export default function EpubReader({
   }, []);
   const deskRef = useRef<FolioDeskHandle>(null);
   const [deskTurns] = useState(() => new DeskPageTurns());
+  const [turnStyle, setTurnStyle] = useState<PageTurnStyle>(
+    readSavedPageTurnStyle,
+  );
+  const selectTurnStyle = useCallback(
+    (next: PageTurnStyle) => {
+      setTurnStyle(next);
+      deskTurns.style = next;
+      savePageTurnStyle(next);
+    },
+    [deskTurns],
+  );
+  useEffect(() => {
+    deskTurns.style = turnStyle;
+  }, [deskTurns, turnStyle]);
   const [folioCloth, setFolioCloth] = useState<BookclothPalette>(() =>
     fallbackClothPalette(selection.progressKey),
   );
@@ -973,6 +995,7 @@ export default function EpubReader({
     deskTurns,
     folioDeskActive,
     folioSpreadLayout,
+    turnStyle,
     viewActive,
     loading,
     error,
@@ -2142,8 +2165,11 @@ export default function EpubReader({
       const view = viewRef.current;
       if (!view) return;
       const dir = direction > 0 ? 'next' : 'prev';
-      if (deskRef.current) deskTurns.request(view, dir);
-      else void view[dir]().catch(() => {});
+      if (readerSettingsRef.current.flow === 'paginated') {
+        deskTurns.request(view, dir);
+      } else {
+        void view[dir]().catch(() => {});
+      }
     },
     [deskTurns],
   );
@@ -2213,34 +2239,32 @@ export default function EpubReader({
     };
 
     const onReaderWheel = (event: WheelEvent) => {
-      if (
-        readerSettingsRef.current.flow !== 'paginated' ||
-        event.ctrlKey ||
-        Math.abs(event.deltaY) <= Math.abs(event.deltaX)
-      ) {
+      if (readerSettingsRef.current.flow !== 'paginated' || event.ctrlKey) {
         return;
       }
+      const signal = classifyReaderWheelTurn({
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+        viewportHeight: window.innerHeight,
+        viewportWidth: window.innerWidth,
+      });
+      if (!signal.delta) return;
 
       event.preventDefault();
-      const delta =
-        event.deltaY *
-        (event.deltaMode === 1
-          ? 16
-          : event.deltaMode === 2
-            ? window.innerHeight
-            : 1);
-      if (!delta) return;
 
       // Mouse wheels produce a discrete, larger delta per notch. Trackpads
-      // emit many small deltas, which we group into one page turn per gesture.
-      if (event.deltaMode !== 0 || Math.abs(delta) >= 70) {
+      // (both vertical and horizontal two-finger swipes) emit many small deltas,
+      // which we group into one clean page turn per gesture.
+      if (signal.discrete) {
         wheelAccumulator = 0;
-        turnPage(delta);
+        turnPage(signal.delta);
         return;
       }
+      const threshold = signal.axis === 'x' ? 42 : 55;
       if (!wheelGestureLocked) {
-        wheelAccumulator += delta;
-        if (Math.abs(wheelAccumulator) >= 55) {
+        wheelAccumulator += signal.delta;
+        if (Math.abs(wheelAccumulator) >= threshold) {
           turnPage(wheelAccumulator);
           wheelAccumulator = 0;
           wheelGestureLocked = true;
@@ -2431,19 +2455,42 @@ export default function EpubReader({
           }
           // Wait for double-click selection and Foliate annotation hit testing.
           if (clickEvent.detail > 1) return;
-          // If this click dismissed an active text selection, do not also toggle the reading ruler.
+          // If this click dismissed an active text selection, do not also turn or toggle chrome.
           if (down?.hadSelection) return;
-          footerToggleTimerRef.current = window.setTimeout(() => {
-            footerToggleTimerRef.current = undefined;
-            if (
-              doc.getSelection()?.toString().trim() ||
-              selectionDraftRef.current ||
-              performance.now() - annotationClickAtRef.current < 500
-            ) {
-              return;
-            }
-            setFooterVisible((visible) => !visible);
-          }, 220);
+          const stageRect = stageRef.current?.getBoundingClientRect();
+          const frameRect =
+            doc.defaultView?.frameElement?.getBoundingClientRect();
+          const absClientX = frameRect
+            ? frameRect.left + clickEvent.clientX
+            : clickEvent.clientX;
+          const tapZone =
+            readerSettingsRef.current.flow === 'paginated' && stageRect
+              ? classifyReaderTapZone(
+                  absClientX,
+                  stageRect.left,
+                  stageRect.width,
+                )
+              : 'toggle-chrome';
+          footerToggleTimerRef.current = window.setTimeout(
+            () => {
+              footerToggleTimerRef.current = undefined;
+              if (
+                doc.getSelection()?.toString().trim() ||
+                selectionDraftRef.current ||
+                performance.now() - annotationClickAtRef.current < 500
+              ) {
+                return;
+              }
+              if (tapZone === 'prev') {
+                turnPage(-1);
+              } else if (tapZone === 'next') {
+                turnPage(1);
+              } else {
+                setFooterVisible((visible) => !visible);
+              }
+            },
+            tapZone === 'toggle-chrome' ? 220 : 165,
+          );
         },
         { signal: documentListenerController.signal },
       );
@@ -2477,7 +2524,7 @@ export default function EpubReader({
             keyboardEvent.preventDefault();
             toggleBookmarkAt(currentLocationRef.current);
           } else if (
-            deskRef.current &&
+            readerSettingsRef.current.flow === 'paginated' &&
             !keyboardEvent.defaultPrevented &&
             !keyboardEvent.ctrlKey &&
             !keyboardEvent.metaKey &&
@@ -3086,6 +3133,22 @@ export default function EpubReader({
       footerToggleTimerRef.current = undefined;
     }
     if (event.detail > 1 || down?.hadSelection) return;
+    const stageRect = stageRef.current?.getBoundingClientRect();
+    const tapZone =
+      readerSettingsRef.current.flow === 'paginated' && stageRect
+        ? classifyReaderTapZone(event.clientX, stageRect.left, stageRect.width)
+        : 'toggle-chrome';
+    if (tapZone === 'prev' || tapZone === 'next') {
+      if (
+        window.getSelection()?.toString().trim() ||
+        selectionDraftRef.current ||
+        performance.now() - annotationClickAtRef.current < 500
+      ) {
+        return;
+      }
+      turnPage(tapZone === 'next' ? 1 : -1);
+      return;
+    }
     footerToggleTimerRef.current = window.setTimeout(() => {
       footerToggleTimerRef.current = undefined;
       if (
@@ -3737,6 +3800,30 @@ export default function EpubReader({
                       ))}
                     </div>
                   </div>
+                  {readerSettings.flow === 'paginated' && (
+                    <div className="epub-reader-setting-row">
+                      <span className="epub-reader-setting-label">动效</span>
+                      <div
+                        className="epub-reader-segmented"
+                        role="radiogroup"
+                        aria-label="翻页动效风格"
+                      >
+                        {PAGE_TURN_STYLES.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={turnStyle === opt.id}
+                            className={turnStyle === opt.id ? 'is-active' : ''}
+                            title={opt.description}
+                            onClick={() => selectTurnStyle(opt.id)}
+                          >
+                            {opt.shortLabel}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {isFixedLayout && (
                     <p className="epub-reader-settings-hint">
                       这本书使用固定版式，字号、行距和底色由书籍页面决定。
@@ -4242,10 +4329,12 @@ export default function EpubReader({
               fraction={Math.round(fraction * 100) / 100}
               lighting={folioLighting}
               darkPaper={folioDarkPaper}
+              turnStyle={turnStyle}
               ref={deskRef}
               onTurnPage={turnPage}
               onSelectLighting={selectFolioLighting}
               onToggleDarkPaper={toggleFolioDarkPaper}
+              onSelectTurnStyle={selectTurnStyle}
             />
           )}
           {selectionDraft && !loading && (

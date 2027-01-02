@@ -34,6 +34,12 @@ import { getFolioLightingConfig } from '../src/ebook/folio-3d/folio-page-shader'
 import { buildCurvedBookEdgePaths } from '../src/ebook/folio-3d/FolioEpubBookShell';
 import { getFolioDeskPaperOverride } from '../src/ebook/reader-state';
 import { DeskPageTurns, sweepClip } from '../src/ebook/folio-3d/desk-page-turn';
+import { sanitizeSnapshotCss } from '../src/ebook/folio-3d/desk-snapshots';
+import {
+  classifyReaderTapZone,
+  classifyReaderWheelTurn,
+  normalizePageTurnStyle,
+} from '../src/ebook/folio-3d/turn-gesture';
 import { sampleBookTrim } from '../src/ebook/folio-3d/desk-trim';
 import {
   papers,
@@ -903,5 +909,64 @@ describe('F3 EPUB photorealistic hardcover book shell & paper calibration', () =
       sequenceStep: 1,
     });
     expect(bauhausSteel.bodyHz).toBeGreaterThan(midnightVelvet.bodyHz);
+  });
+
+  it('sanitizes publisher EPUB CSS for 3D snapshots and classifies 3-zone taps, trackpad swipes, and turn styles', () => {
+    const rawCss = [
+      '@import url("../styles/base.css");',
+      '@font-face { font-family: "Song"; src: url("../Fonts/song.woff2") format("woff2"); }',
+      '@font-face { font-family: "Inline"; src: url("data:font/woff2;base64,AAAA"); }',
+      'body { color: #222; background-image: url("../Images/paper.png"); }',
+      '.badge { background: url("data:image/svg+xml,<svg/>"); clip-path: url(#clip1); }',
+    ].join('\n');
+
+    const cleaned = sanitizeSnapshotCss(rawCss);
+    expect(cleaned).not.toContain('@import');
+    expect(cleaned).not.toContain('song.woff2');
+    expect(cleaned).not.toContain('paper.png');
+    expect(cleaned).toContain('data:font/woff2;base64,AAAA');
+    expect(cleaned).toContain('color: #222');
+    expect(cleaned).toContain('data:image/svg+xml');
+    expect(cleaned).toContain('url(#clip1)');
+
+    // 3-zone horizontal tap classifier
+    expect(classifyReaderTapZone(120, 100, 1000)).toBe('prev');
+    expect(classifyReaderTapZone(319, 100, 1000)).toBe('prev');
+    expect(classifyReaderTapZone(500, 100, 1000)).toBe('toggle-chrome');
+    expect(classifyReaderTapZone(880, 100, 1000)).toBe('next');
+    expect(classifyReaderTapZone(1090, 100, 1000)).toBe('next');
+
+    // Unified mouse wheel + two-finger horizontal trackpad swipe classifier
+    expect(
+      classifyReaderWheelTurn({
+        deltaX: 28,
+        deltaY: 4,
+        deltaMode: 0,
+        viewportHeight: 900,
+        viewportWidth: 1400,
+      }),
+    ).toEqual({ delta: 28, discrete: false, axis: 'x' });
+    expect(
+      classifyReaderWheelTurn({
+        deltaX: 0,
+        deltaY: 120,
+        deltaMode: 0,
+        viewportHeight: 900,
+      }),
+    ).toEqual({ delta: 120, discrete: true, axis: 'y' });
+    expect(
+      classifyReaderWheelTurn({
+        deltaX: -120,
+        deltaY: 2,
+        deltaMode: 0,
+        viewportHeight: 900,
+      }),
+    ).toEqual({ delta: -120, discrete: true, axis: 'x' });
+
+    // Page-turn style normalization
+    expect(normalizePageTurnStyle('slide')).toBe('slide');
+    expect(normalizePageTurnStyle('fade')).toBe('fade');
+    expect(normalizePageTurnStyle('none')).toBe('none');
+    expect(normalizePageTurnStyle('invalid')).toBe('curl');
   });
 });

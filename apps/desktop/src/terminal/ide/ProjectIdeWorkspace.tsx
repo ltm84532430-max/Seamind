@@ -300,7 +300,7 @@ export function ProjectIdeWorkspace({
   // Open file buffers + isolated cursor coordinates (prevents buffers cloning on cursor moves)
   const [buffers, setBuffers] = useState<Record<string, IdeOpenFileBuffer>>({});
   const [cursorMap, setCursorMap] = useState<
-    Record<string, { line: number; col: number }>
+    Record<string, { line: number; col: number; selected?: number }>
   >({});
   const [openOrder, setOpenOrder] = useState<string[]>([]);
   const [primaryPath, setPrimaryPath] = useState<string | null>(null);
@@ -1815,8 +1815,9 @@ export function ProjectIdeWorkspace({
     ? (cursorMap[activePath] ?? {
         line: activeBuffer?.cursorLine ?? 1,
         col: activeBuffer?.cursorCol ?? 1,
+        selected: 0,
       })
-    : { line: 1, col: 1 };
+    : { line: 1, col: 1, selected: 0 };
   const activeIsBinary = activeBuffer?.isBinary ?? false;
   const editingFile = centerMode === 'editor' && !dataActive && !canvasOnly;
   const editorSession = useMemo(
@@ -3762,11 +3763,23 @@ export function ProjectIdeWorkspace({
         onRunInteractiveCode={(title, code) =>
           void handleRunInteractiveCode(title, code)
         }
-        onCursorChange={(line, col) => {
+        onCursorChange={(line, col, selectedChars) => {
+          const selected =
+            selectedChars && selectedChars > 0 ? selectedChars : 0;
           setCursorMap((prev) => {
             const cur = prev[buf.relativePath];
-            if (cur && cur.line === line && cur.col === col) return prev;
-            return { ...prev, [buf.relativePath]: { line, col } };
+            if (
+              cur &&
+              cur.line === line &&
+              cur.col === col &&
+              (cur.selected ?? 0) === selected
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              [buf.relativePath]: { line, col, selected },
+            };
           });
         }}
       />
@@ -7448,8 +7461,13 @@ export function ProjectIdeWorkspace({
           )}
           {activeBuffer && (
             <>
-              <span className="ide-status-item">
+              <span
+                className={`ide-status-item${activeCursor.selected ? ' is-accent' : ''}`}
+              >
                 Ln {activeCursor.line}, Col {activeCursor.col}
+                {activeCursor.selected
+                  ? ` (已选 ${activeCursor.selected})`
+                  : ''}
               </span>
               <button
                 type="button"

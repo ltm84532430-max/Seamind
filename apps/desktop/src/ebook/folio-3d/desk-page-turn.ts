@@ -2,18 +2,16 @@ import { papers, releasePose, unit, type DeskPaper } from './desk-motion';
 import type { DeskSheet } from './desk-sheet';
 import { DeskSnapshots } from './desk-snapshots';
 import { DeskSound } from './desk-sound';
+import type { PageTurnStyle } from './turn-gesture';
 
 export type DeskDirection = 'prev' | 'next';
 
 type PageView = HTMLElement & {
   prev(): Promise<void>;
   next(): Promise<void>;
-  // Element-scoped transitions are newer than the WebView2/TS baseline.
-  startViewTransition?: (update: () => Promise<void>) => ViewTransition;
 };
 
-// Follow the 50% contour of the fold's radial gradient. The print covers
-// only the body of the book, so sample it in the full stage's coordinates.
+// Keep exported helper for any downstream geometry / tests referencing sweepClip.
 export function sweepClip(
   sign: number,
   x: number,
@@ -35,73 +33,46 @@ export function sweepClip(
   return `polygon(${edge}% 0%, ${arc.join(', ')}, ${edge}% 100%)`;
 }
 
-// Move the outgoing print and the crease on the same animation clock. The
-// binding stays still, and the underlying iframe remains the real reader.
-function sweep(view: PageView, dir: DeskDirection, withPrint: boolean) {
-  const stage = view.parentElement;
-  if (
-    !stage?.animate ||
-    !stage.clientWidth ||
-    !stage.clientHeight ||
-    !view.clientHeight
-  )
-    return;
+// Only explicit slide mode and the original flat reader translate the view.
+function playStageGlide(
+  view: PageView,
+  dir: DeskDirection,
+  mode: 'slide' | 'fade' | 'curl',
+  rapid: boolean,
+): Animation | undefined {
+  if (typeof view.animate !== 'function') return undefined;
   const sign = dir === 'next' ? 1 : -1;
-  const timing = {
-    duration: withPrint ? 370 : 260,
-    easing: 'cubic-bezier(.28,.09,.24,1)',
-  };
-  const poses = [
-    { x: 54, angle: 0, width: 0.3, opacity: 0 },
-    { x: 35, angle: 5, width: 0.85, opacity: 0.95 },
-    { x: 0, angle: 2, width: 1, opacity: 1 },
-    { x: -35, angle: -2, width: 0.65, opacity: 0.86 },
-    { x: -52, angle: 0, width: 0.22, opacity: 0 },
-  ];
-  if (withPrint) {
-    const outer = stage.getBoundingClientRect();
-    const inner = view.getBoundingClientRect();
-    view.animate(
-      poses.map(({ x, angle, width }) => ({
-        clipPath: sweepClip(
-          sign,
-          x,
-          angle,
-          width,
-          outer.height / outer.width,
-          (inner.top - outer.top) / outer.height,
-          inner.height / outer.height,
-        ),
-      })),
+  try {
+    if (mode !== 'slide') {
+      // On a completely cold opening there isn't even an old print yet.
+      // Ease in the ink gently, keeping the underlying paper opaque.
+      const cold = mode === 'curl';
+      return view.animate([{ opacity: cold ? 0.85 : 0.58 }, { opacity: 1 }], {
+        duration: cold ? 95 : rapid ? 115 : 180,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      });
+    }
+    const width = view.clientWidth || 720;
+    const travelPx = Math.round(
+      Math.max(26, Math.min(rapid ? 58 : 118, width * (rapid ? 0.065 : 0.125))),
+    );
+    return view.animate(
+      [
+        {
+          opacity: 0.72,
+          transform: `translate3d(${sign * travelPx}px, 0, 0)`,
+        },
+        { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+      ],
       {
-        ...timing,
-        pseudoElement: '::view-transition-old(root)',
-        fill: 'forwards',
+        duration: rapid ? 140 : 235,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
       },
     );
+  } catch {
+    return undefined;
   }
-  // The header and footer are painted over the stage. Put the crease on
-  // their shared, trim-clipped paper layer so it reaches both page edges.
-  const paper = stage.parentElement?.querySelector(
-    ':scope > .epub-folio-desk-overlay .folio-page-light',
-  );
-  return paper?.animate(
-    poses.map(({ x, angle, width, opacity }) => ({
-      transform: `translateX(${x * sign}%) skewX(${-angle * sign}deg) scaleX(${width * sign})`,
-      opacity,
-    })),
-    { ...timing, pseudoElement: '::before' },
-  );
 }
-
-type PendingTurn = {
-  view: PageView;
-  dir: DeskDirection;
-  queued?: DeskDirection;
-  changed: boolean;
-  reveal?: () => void;
-  animated?: boolean;
-};
 
 type Leaf = {
   dir: DeskDirection;
@@ -109,31 +80,54 @@ type Leaf = {
   expected: string;
   progress: number;
   grip: number;
-  frame: number;
+  grabY: number;
   dragging: boolean;
-  changed: boolean;
+  frame: number;
+  slowFrames: number;
 };
 
-/** Keep one trailing input during Foliate's lock. Never queue an entire key
- * repeat, nor wait for the visual effect before accepting the next page. */
+type PendingTurn = {
+  view: PageView;
+  dir: DeskDirection;
+  queued?: DeskDirection;
+  changed: boolean;
+  rapid: boolean;
+  mode: PageTurnStyle;
+  cover?: HTMLCanvasElement;
+  frame?: number;
+  fade?: Animation;
+  navigated?: boolean;
+  landed?: boolean;
+  retracting?: boolean;
+};
+
+// Foliate releases its navigation lock before the sheet has landed. Own the
+// visual handoff until both have finished and keep only the latest input.
 export class DeskPageTurns {
   private pending?: PendingTurn;
-  private transition?: ViewTransition;
-  private shadow?: Animation;
+  private glide?: Animation;
   private attached?: PageView;
   private spread = true;
   private snapshots?: DeskSnapshots;
   private sheet?: DeskSheet;
   private leaf?: Leaf;
+  private slideDrag?: { view: PageView; dir: DeskDirection; original: string };
   readonly sound = new DeskSound();
   paper: DeskPaper = 'book';
+  style: PageTurnStyle = 'curl';
+
+  private prefersReducedMotion(view: PageView) {
+    return !!view.ownerDocument?.defaultView?.matchMedia?.(
+      '(prefers-reduced-motion: reduce)',
+    ).matches;
+  }
 
   attach(view: PageView, spread: boolean) {
     this.attached = view;
     this.spread = spread;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
     const clear = () => {
-      this.cancelLeaf();
+      this.reset();
       this.snapshots?.dispose();
       this.snapshots = undefined;
       this.sheet?.dispose();
@@ -143,33 +137,30 @@ export class DeskPageTurns {
     const sync = () => {
       clear();
       const version = ++revision;
-      if (reduced.matches || !window.WebGL2RenderingContext) return;
+      if (reduced.matches || this.style !== 'curl') return;
+      this.snapshots = new DeskSnapshots(view, spread, (removed) => {
+        // A chapter load can invalidate its old DOM while we're still
+        // turning. The uploaded textures belong to the turn, not the cache.
+        const leaf = this.leaf;
+        if (
+          leaf?.dragging &&
+          (!removed || removed.has(leaf.origin) || removed.has(leaf.expected))
+        ) {
+          this.cancelLeaf();
+        }
+      });
+      if (!window.WebGL2RenderingContext) return;
       void import('./desk-sheet')
         .then(({ DeskSheet }) => {
-          if (version !== revision || !view.parentElement) return;
-          this.sheet = new DeskSheet(view.parentElement);
-          this.snapshots = new DeskSnapshots(view, spread, (removed) => {
-            const leaf = this.leaf;
-            if (
-              leaf &&
-              (!removed ||
-                removed.has(leaf.origin) ||
-                removed.has(leaf.expected))
-            )
-              this.cancelLeaf();
-          });
+          if (version === revision && view.parentElement)
+            this.sheet = new DeskSheet(view.parentElement);
         })
         .catch(() => {
-          if (version === revision) clear();
+          // The current spread can still cover a chapter change without WebGL.
         });
     };
     const checkLocation = () => {
-      const leaf = this.leaf;
-      if (
-        leaf &&
-        (leaf.dragging || this.snapshots?.current() !== leaf.expected)
-      )
-        this.cancelLeaf();
+      if (this.leaf?.dragging) this.cancelLeaf();
     };
     sync();
     reduced.addEventListener('change', sync);
@@ -178,7 +169,6 @@ export class DeskPageTurns {
       ++revision;
       reduced.removeEventListener('change', sync);
       view.removeEventListener('relocate', checkLocation);
-      this.reset();
       this.attached = undefined;
       clear();
     };
@@ -192,8 +182,15 @@ export class DeskPageTurns {
     this.sound.stop();
   }
 
+  private clearSlideDrag() {
+    if (!this.slideDrag) return;
+    const { view, original } = this.slideDrag;
+    this.slideDrag = undefined;
+    view.style.transform = original;
+  }
+
   private begin(dir: DeskDirection, dragging: boolean) {
-    if (!this.sheet || !this.snapshots) return;
+    if (this.style !== 'curl' || !this.sheet || !this.snapshots) return;
     try {
       const print = this.snapshots.pair(dir);
       if (!print || !this.sheet.begin(print, dir, this.spread, this.paper))
@@ -204,9 +201,10 @@ export class DeskPageTurns {
         expected: print.expected,
         progress: 0,
         grip: 0.72,
+        grabY: 0.91,
         frame: 0,
         dragging,
-        changed: false,
+        slowFrames: 0,
       };
       this.sound.start(this.paper, dir);
       return this.leaf;
@@ -216,47 +214,102 @@ export class DeskPageTurns {
     }
   }
 
-  drag(dir: DeskDirection, distance: number, rise: number, speed: number) {
-    if (this.pending || this.transition || this.shadow?.playState === 'running')
-      return false;
-    // A new gesture can take over immediately after a release. Foliate has
-    // already settled on the real spread when its navigation lock clears.
-    if (this.leaf && !this.leaf.dragging) this.cancelLeaf();
-    const leaf =
-      this.leaf ?? (distance > 0.003 ? this.begin(dir, true) : undefined);
-    if (!leaf?.dragging || leaf.dir !== dir) return false;
-    // A completed turn travels two page widths, including in single-page mode.
-    leaf.progress = unit(distance / 2);
-    leaf.grip = Math.max(
-      0.12,
-      Math.min(1.55, rise / Math.max(0.2, distance) / 0.23),
-    );
-    if (distance > 0.045) this.sound.friction(Math.abs(speed));
-    if (!leaf.frame)
-      leaf.frame = requestAnimationFrame(() => {
-        leaf.frame = 0;
-        this.draw(leaf);
-      });
+  drag(
+    dir: DeskDirection,
+    distance: number,
+    rise: number,
+    speed: number,
+    grabY = 1,
+  ) {
+    const view = this.attached;
+    if (this.pending?.retracting && this.leaf && !this.leaf.dragging) {
+      this.pending = undefined;
+      this.cancelLeaf();
+    }
+    if (this.pending || !view || this.prefersReducedMotion(view)) return false;
+    if (this.glide) {
+      this.glide.cancel();
+      this.glide = undefined;
+    }
+    if (this.style === 'curl') {
+      const leaf =
+        this.leaf ?? (distance > 0.003 ? this.begin(dir, true) : undefined);
+      // A cold page uses just the CSS corner. Never move the whole book.
+      if (!leaf?.dragging || leaf.dir !== dir) return false;
+      leaf.progress = unit(distance / 2);
+      leaf.grabY = unit(grabY);
+      leaf.grip = Math.min(
+        1.55,
+        0.24 + (Math.abs(rise) / Math.max(0.3, distance)) * 2,
+      );
+      if (distance > 0.045) this.sound.friction(Math.abs(speed));
+      if (!leaf.frame) {
+        leaf.frame = requestAnimationFrame(() => {
+          leaf.frame = 0;
+          if (this.leaf === leaf) this.draw(leaf);
+        });
+      }
+      return true;
+    }
+
+    if (this.style !== 'slide') return false;
+    const sign = dir === 'next' ? -1 : 1;
+    const offset = sign * view.clientWidth * Math.min(0.28, distance * 0.42);
+    if (!this.slideDrag) {
+      this.slideDrag = { view, dir, original: view.style.transform };
+      this.sound.start(this.paper, dir);
+    }
+    view.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
+    if (distance > 0.05) this.sound.friction(Math.abs(speed));
     return true;
   }
 
   release(commit: boolean, speed: number) {
     const leaf = this.leaf;
-    const view = this.attached;
-    if (!leaf?.dragging || !view) return;
-    if (commit) this.advance(view, leaf.dir, false, leaf, speed);
-    else this.settle(leaf, false, speed);
+    if (leaf?.dragging && this.attached) {
+      const turn = this.createTurn(this.attached, leaf.dir, false);
+      turn.retracting = !commit;
+      this.settle(turn, leaf, commit, speed);
+      if (commit) void this.navigate(turn);
+      return;
+    }
+    if (!this.slideDrag) return;
+    const { view, dir } = this.slideDrag;
+    const transform = view.style.transform;
+    this.clearSlideDrag();
+    if (commit) this.request(view, dir);
+    else {
+      this.sound.stop();
+      this.glide = view.animate?.(
+        [{ transform }, { transform: view.style.transform || 'none' }],
+        {
+          duration: 210,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        },
+      );
+    }
   }
 
   private draw(leaf: Leaf) {
     try {
-      this.sheet?.draw(leaf.progress, leaf.grip);
+      this.sheet?.draw(
+        leaf.progress,
+        leaf.grip,
+        leaf.slowFrames >= 2,
+        leaf.grabY,
+      );
     } catch {
-      this.cancelLeaf();
+      this.sheet?.hide();
+      if (leaf.dragging) this.cancelLeaf();
     }
   }
 
-  private settle(leaf: Leaf, commit: boolean, speed: number) {
+  private settle(
+    turn: PendingTurn,
+    leaf: Leaf,
+    commit: boolean,
+    speed: number,
+  ) {
     leaf.dragging = false;
     cancelAnimationFrame(leaf.frame);
     const pose = releasePose(
@@ -265,47 +318,63 @@ export class DeskPageTurns {
       speed / 2,
       papers[this.paper].duration,
     );
-    const start = performance.now();
-    let rubbed = !commit;
+    let last = performance.now();
+    let elapsed = 0;
+    let rate = turn.rapid ? 1.55 : 1;
+    let rubbed = !commit || leaf.progress > 0.1;
     const tick = (now: number) => {
-      if (this.leaf !== leaf) return;
-      const elapsed = now - start;
+      if (this.pending !== turn || this.leaf !== leaf) return;
+      const dt = Math.max(0, now - last);
+      last = now;
+      if (dt > 22) leaf.slowFrames++;
+      // Integrate velocity, never restart or jump ahead in the pose on repeat.
+      if (turn.queued) rate += (2.35 - rate) * (1 - Math.exp(-dt / 70));
+      elapsed += Math.min(dt, 36) * rate;
       leaf.progress = pose.at(elapsed);
       if (!rubbed && leaf.progress > 0.1) {
         this.sound.friction(1.6 + Math.abs(speed));
         rubbed = true;
       }
+      this.draw(leaf);
       if (elapsed < pose.ms) {
         leaf.frame = requestAnimationFrame(tick);
-        this.draw(leaf);
-      } else {
-        this.leaf = undefined;
-        this.sheet?.hide();
-        if (leaf.changed) this.sound.land();
-        else this.sound.stop();
+        return;
       }
+      if (!commit) {
+        this.sound.stop();
+        this.finish(turn);
+        return;
+      }
+      turn.landed = true;
+      if (turn.changed) this.sound.land();
+      this.handoff(turn);
     };
     leaf.frame = requestAnimationFrame(tick);
   }
 
   reset() {
-    this.cancelLeaf();
-    this.pending?.reveal?.();
+    const turn = this.pending;
     this.pending = undefined;
-    this.transition?.skipTransition();
-    this.transition = undefined;
-    this.shadow?.cancel();
-    this.shadow = undefined;
+    if (turn?.frame) cancelAnimationFrame(turn.frame);
+    turn?.fade?.cancel();
+    turn?.cover?.remove();
+    this.cancelLeaf();
+    if (this.slideDrag) this.sound.stop();
+    this.clearSlideDrag();
+    this.glide?.cancel();
+    this.glide = undefined;
   }
 
   relocated(view: PageView) {
     const turn = this.pending;
     if (!turn || turn.view !== view || turn.changed) return;
     turn.changed = true;
-    turn.reveal?.();
-    if (turn.animated && this.leaf) {
-      this.leaf.changed = true;
+    if (this.leaf) {
+      if (turn.landed) this.sound.land();
       return;
+    }
+    if (turn.mode !== 'none' && !turn.cover) {
+      this.glide = playStageGlide(view, turn.dir, turn.mode, turn.rapid);
     }
     return turn.dir;
   }
@@ -315,100 +384,115 @@ export class DeskPageTurns {
       this.pending.queued = dir;
       return;
     }
-    const rapid = Boolean(
-      this.leaf || this.transition || this.shadow?.playState === 'running',
-    );
+    if (this.leaf?.dragging && this.attached === view) return;
+    const rapid = this.glide?.playState === 'running';
     this.reset();
-    const leaf =
-      !rapid && this.attached === view ? this.begin(dir, false) : undefined;
-    this.advance(view, dir, rapid, leaf, 0);
+    this.start(view, dir, rapid);
   }
 
-  private advance(
-    view: PageView,
-    dir: DeskDirection,
-    rapid: boolean,
-    leaf: Leaf | undefined,
-    speed: number,
-  ) {
-    const turn: PendingTurn = { view, dir, changed: false };
+  private createTurn(view: PageView, dir: DeskDirection, rapid: boolean) {
+    const mode = this.prefersReducedMotion(view) ? 'none' : this.style;
+    const turn: PendingTurn = { view, dir, changed: false, rapid, mode };
     this.pending = turn;
-    const motion =
-      typeof KeyframeEffect !== 'undefined' &&
-      'pseudoElement' in KeyframeEffect.prototype &&
-      !view.ownerDocument.defaultView?.matchMedia(
-        '(prefers-reduced-motion: reduce)',
-      ).matches;
-    const capture = motion && !rapid && view.startViewTransition;
-    const advance = async () => {
-      if (this.pending !== turn) return;
-      try {
-        await view[dir]();
-      } catch {
-        // A failed section load must release the input lock too.
-      } finally {
-        turn.reveal?.();
-        if (this.pending === turn) {
-          if (leaf && !turn.changed) this.cancelLeaf();
-          this.pending = undefined;
-          if (turn.queued) this.request(view, turn.queued);
-        }
-      }
-    };
-    if (leaf) {
-      turn.animated = true;
-      this.settle(leaf, true, speed);
-      void advance();
-      return;
-    }
-    if (!capture) {
-      if (motion && !rapid) {
-        turn.reveal = () => {
-          turn.reveal = undefined;
-          try {
-            if (turn.changed) this.shadow = sweep(view, dir, false);
-          } catch {
-            // Some older WebViews reject pseudo-element animation targets.
-          }
-        };
-      }
-      void advance();
-      return;
-    }
+    return turn;
+  }
 
-    // Reveal on relocation, before the paginator's post-turn delay. Never
-    // snapshot the whole desktop or freeze the book on a slow chapter load.
-    let transition: ViewTransition;
+  private start(view: PageView, dir: DeskDirection, rapid: boolean) {
+    const turn = this.createTurn(view, dir, rapid);
+    if (turn.mode === 'curl' && this.attached === view) {
+      const leaf = this.begin(dir, false);
+      if (leaf) this.settle(turn, leaf, true, 0);
+      else {
+        const cover = this.snapshots?.currentCanvas();
+        if (cover && view.parentElement) {
+          cover.className = 'folio-turn-hold';
+          cover.setAttribute('aria-hidden', 'true');
+          view.parentElement.append(cover);
+          turn.cover = cover;
+        }
+      }
+    } else if (turn.mode === 'curl') {
+      // Flat paginated reading retains the original default.
+      turn.mode = 'slide';
+    }
+    void this.navigate(turn);
+  }
+
+  private async navigate(turn: PendingTurn) {
+    this.snapshots?.prioritize(turn.dir);
+    let failed = false;
     try {
-      transition = capture.call(
-        view,
-        () =>
-          new Promise<void>((resolve) => {
-            if (this.pending !== turn) return resolve();
-            turn.reveal = resolve;
-            void advance();
-          }),
-      );
+      await turn.view[turn.dir]();
     } catch {
-      void advance();
+      failed = true;
+    }
+    if (this.pending !== turn) return;
+    const leaf = this.leaf;
+    if (!leaf && (!turn.cover || failed || !turn.changed)) {
+      this.finish(turn);
       return;
     }
-    this.transition = transition;
-    const timeout = window.setTimeout(() => transition.skipTransition(), 240);
-    void transition.ready
-      .then(() => {
-        window.clearTimeout(timeout);
-        if (transition !== this.transition || !turn.changed) {
-          transition.skipTransition();
-          return;
-        }
-        this.shadow = sweep(view, dir, true);
-      })
-      .catch(() => transition.skipTransition());
-    const finish = () => {
-      window.clearTimeout(timeout);
-      if (transition === this.transition) this.transition = undefined;
+    turn.navigated = true;
+    if (
+      leaf &&
+      !turn.changed &&
+      (failed || this.snapshots?.current() === leaf.origin)
+    ) {
+      this.settle(turn, leaf, false, 0);
+      return;
+    }
+    this.handoff(turn);
+  }
+
+  private handoff(turn: PendingTurn) {
+    if (!turn.navigated || (this.leaf && !turn.landed)) return;
+    const canvas = turn.cover ?? this.sheet?.canvas;
+    if (!canvas?.parentElement) {
+      this.finish(turn);
+      return;
+    }
+    const origin = this.leaf?.origin;
+    const deadline = performance.now() + 480;
+    let previous: string | undefined;
+    const check = (now: number) => {
+      if (this.pending !== turn) return;
+      const key = this.snapshots?.stableKey();
+      // Two identical layout samples, with a paint between them. A broken
+      // image, unsupported layout or redirected chapter cannot lock input.
+      if (now < deadline && (!key || key === origin || previous !== key)) {
+        previous = key;
+        turn.frame = requestAnimationFrame(check);
+        return;
+      }
+      const duration = turn.cover || key !== this.leaf?.expected ? 105 : 58;
+      try {
+        turn.fade = canvas.animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: turn.queued ? 40 : duration,
+          easing: 'ease-out',
+          fill: 'forwards',
+        });
+        const done = () => this.finish(turn);
+        void turn.fade.finished.then(done, done);
+      } catch {
+        this.finish(turn);
+      }
     };
-    void transition.finished.then(finish, finish);
+    turn.frame = requestAnimationFrame(check);
+  }
+
+  private finish(turn: PendingTurn) {
+    if (this.pending !== turn) return;
+    this.pending = undefined;
+    turn.cover?.remove();
+    if (this.leaf) {
+      this.sheet?.hide();
+      this.leaf = undefined;
+    }
+    turn.fade?.cancel();
+    if (turn.queued) {
+      this.glide?.cancel();
+      this.glide = undefined;
+      this.start(turn.view, turn.queued, true);
+    }
   }
 }

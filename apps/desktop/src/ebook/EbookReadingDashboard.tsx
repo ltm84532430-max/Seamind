@@ -1,20 +1,27 @@
 import { useMemo, useState } from 'react';
 import { WorkspaceMenu } from '../components/WorkspaceMenu';
-import type { EpubBookDocument } from '../library/library';
+import type { EpubBookDocument, PdfBookDocument } from '../library/library';
 import EbookLearningPaths from './EbookLearningPaths';
+import PdfBookCover from './PdfBookCover';
 import type {
   EpubBookMetadata,
   EpubReadingActivity,
   EpubReadingPlan,
 } from './ebook-storage';
-import { epubProgressKey, getEpubReadingPlanCompleted } from './ebook-storage';
+import {
+  epubProgressKey,
+  getEpubReadingPlanCompleted,
+  pdfProgressKey,
+} from './ebook-storage';
 
 export interface EbookDashboardBook {
+  kind?: 'epub' | 'pdf';
   progressKey: string;
   title: string;
   metadata: EpubBookMetadata | null;
   activity: EpubReadingActivity | null;
   plan: EpubReadingPlan | null;
+  pdfBook?: PdfBookDocument;
 }
 
 function ChevronIcon({ direction }: { direction: 'left' | 'right' }) {
@@ -90,7 +97,9 @@ export default function EbookReadingDashboard({
   onCancelPlan,
   rootPath,
   libraryBooks,
+  libraryPdfBooks = [],
   onOpenBook,
+  onOpenPdfBook,
   onShowShelf,
 }: {
   books: EbookDashboardBook[];
@@ -103,7 +112,9 @@ export default function EbookReadingDashboard({
   onCancelPlan: (progressKey: string) => void;
   rootPath: string;
   libraryBooks: EpubBookDocument[];
+  libraryPdfBooks?: PdfBookDocument[];
   onOpenBook: (book: EpubBookDocument) => void;
+  onOpenPdfBook?: (book: PdfBookDocument) => void;
   onShowShelf?: () => void;
 }) {
   const [page, setPage] = useState<'books' | 'paths'>(() => {
@@ -148,9 +159,20 @@ export default function EbookReadingDashboard({
     () => new Map(libraryBooks.map((book) => [epubProgressKey(book), book])),
     [libraryBooks],
   );
+  const availablePdfBooks = useMemo(
+    () => new Map(libraryPdfBooks.map((book) => [pdfProgressKey(book), book])),
+    [libraryPdfBooks],
+  );
   const openPlannedBook = (progressKey: string) => {
-    const book = availableBooks.get(progressKey);
-    if (book) onOpenBook(book);
+    const epub = availableBooks.get(progressKey);
+    if (epub) {
+      onOpenBook(epub);
+      return;
+    }
+    const pdf = availablePdfBooks.get(progressKey);
+    if (pdf && onOpenPdfBook) {
+      onOpenPdfBook(pdf);
+    }
   };
 
   const openRailPage = (next: 'books' | 'paths') => {
@@ -311,6 +333,7 @@ export default function EbookReadingDashboard({
               >
                 <EbookBookPlans
                   plans={plans}
+                  rootPath={rootPath}
                   onCancelPlan={onCancelPlan}
                   onOpenBook={openPlannedBook}
                   onShowShelf={onShowShelf}
@@ -327,7 +350,9 @@ export default function EbookReadingDashboard({
                   <EbookLearningPaths
                     rootPath={rootPath}
                     books={libraryBooks}
+                    pdfBooks={libraryPdfBooks}
                     onOpenBook={onOpenBook}
+                    onOpenPdfBook={onOpenPdfBook}
                   />
                 </div>
               )}
@@ -357,11 +382,13 @@ const bookPlanStatuses = {
 
 function EbookBookPlans({
   plans,
+  rootPath,
   onCancelPlan,
   onOpenBook,
   onShowShelf,
 }: {
   plans: BookPlan[];
+  rootPath: string;
   onCancelPlan(progressKey: string): void;
   onOpenBook(progressKey: string): void;
   onShowShelf?: () => void;
@@ -388,7 +415,20 @@ function EbookBookPlans({
       {plans.length ? (
         <div className="ebook-dashboard-plan-list" aria-label="单书计划列表">
           {plans.map(
-            ({ progressKey, title, metadata, plan, completed, status }) => {
+            (
+              {
+                kind,
+                progressKey,
+                title,
+                metadata,
+                pdfBook,
+                plan,
+                completed,
+                status,
+              },
+              index,
+            ) => {
+              const unitLabel = plan.unit === 'page' ? '页' : '章';
               const percent = Math.min(
                 100,
                 Math.round((100 * completed) / plan.targetChapters),
@@ -399,7 +439,14 @@ function EbookBookPlans({
                     className="ebook-dashboard-plan-cover"
                     aria-hidden="true"
                   >
-                    {metadata?.coverDataUrl ? (
+                    {kind === 'pdf' && rootPath && pdfBook ? (
+                      <PdfBookCover
+                        rootPath={rootPath}
+                        book={pdfBook}
+                        colorIndex={index}
+                        compact
+                      />
+                    ) : metadata?.coverDataUrl ? (
                       <img src={metadata.coverDataUrl} alt="" loading="lazy" />
                     ) : (
                       <span className="ebook-dashboard-plan-cover-fallback">
@@ -414,13 +461,13 @@ function EbookBookPlans({
                         ? '打开时校准起点'
                         : plan.startChapterLabel
                           ? `从「${plan.startChapterLabel}」起`
-                          : `目标 ${plan.targetChapters} 章`}
+                          : `目标 ${plan.targetChapters} ${unitLabel}`}
                     </p>
                   </div>
                   <div className="ebook-plan-progress-group">
                     <div>
                       <span>
-                        {completed} / {plan.targetChapters} 章
+                        {completed} / {plan.targetChapters} {unitLabel}
                       </span>
                       <strong>{percent}%</strong>
                     </div>
@@ -473,7 +520,10 @@ function EbookBookPlans({
       ) : (
         <div className="ebook-plan-empty">
           <strong>还没有单书计划</strong>
-          <p>在书架的书籍菜单里选择「阅读计划」，设定章节目标和截止日期。</p>
+          <p>
+            在书架右键任意 EPUB 或 PDF
+            书籍，选择「制定阅读计划」，设定目标和截止日期。
+          </p>
           {onShowShelf && (
             <button
               type="button"

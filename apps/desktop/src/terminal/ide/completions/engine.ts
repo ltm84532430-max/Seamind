@@ -12,6 +12,7 @@ import { EditorView } from 'codemirror';
 import type { MutableRefObject } from 'react';
 import '../ide-completions.css';
 import { ideApi } from '../ide-api';
+import { isDeclarationNameContext } from '../ide-editor-ergonomics';
 import type {
   IdeCompletionItem,
   IdeLanguageId,
@@ -194,6 +195,12 @@ export function computeLocalCompletions(
 
   // Skip comments unless user explicitly pressed Ctrl+Space
   if (!explicit && isInsideLineComment(language, before)) {
+    return null;
+  }
+
+  // Skip auto-popup while naming a new function / class / type declaration
+  // (e.g. `def buy`) so cross-file call snippets like `buy(${})` don't hijack it.
+  if (!explicit && isDeclarationNameContext(language, before)) {
     return null;
   }
 
@@ -530,6 +537,13 @@ export function createIdeCompletionExtension(
     const lineObj = context.state.doc.lineAt(context.pos);
     const col = context.pos - lineObj.from;
     const language = refs.languageRef.current;
+
+    if (
+      !context.explicit &&
+      isDeclarationNameContext(language, lineObj.text.slice(0, col))
+    ) {
+      return null;
+    }
 
     const local = computeLocalCompletions({
       language,

@@ -9,7 +9,11 @@ import {
   type CSSProperties,
   type Ref,
 } from 'react';
-import { computeTurnCommitDecision } from './turn-gesture';
+import {
+  computeTurnCommitDecision,
+  PAGE_TURN_STYLES,
+  type PageTurnStyle,
+} from './turn-gesture';
 import type { DeskPageTurns } from './desk-page-turn';
 import { papers, type DeskPaper } from './desk-motion';
 import { buildCurvedBookEdgePaths } from './desk-trim';
@@ -53,10 +57,13 @@ export interface FolioEpubBookShellProps {
   lighting: FolioLightingPreset;
   /** Whether user explicitly requested dark pages instead of real physical paper. */
   darkPaper: boolean;
-  /** Optional handler wired to bottom-left/bottom-right interactive corner curls. */
+  /** Active page-turn animation mode (`curl` / `slide` / `fade` / `none`). */
+  turnStyle: PageTurnStyle;
+  /** Optional handler wired to left/right edge drag strips & corner curls. */
   onTurnPage?: (direction: 1 | -1) => void;
   onSelectLighting: (next: FolioLightingPreset) => void;
   onToggleDarkPaper: () => void;
+  onSelectTurnStyle: (next: PageTurnStyle) => void;
 }
 
 export { buildCurvedBookEdgePaths };
@@ -134,6 +141,10 @@ const Binding = memo(function Binding({
         )}
       </svg>
       <div
+        className="folio-page-bed"
+        style={isSpread ? { clipPath: `url(#${uid})` } : undefined}
+      />
+      <div
         className="folio-page-light"
         style={isSpread ? { clipPath: `url(#${uid})` } : undefined}
       />
@@ -144,12 +155,14 @@ const Binding = memo(function Binding({
 function PageCorner({
   next,
   isSpread,
+  turnStyle,
   onTurn,
   turns,
 }: {
   turns: DeskPageTurns;
   next: boolean;
   isSpread: boolean;
+  turnStyle: PageTurnStyle;
   onTurn: (direction: 1 | -1) => void;
 }) {
   const drag = useRef<{
@@ -157,6 +170,8 @@ function PageCorner({
     x: number;
     y: number;
     width: number;
+    height: number;
+    grabRatioY: number;
     lastX: number;
     lastTime: number;
     speed: number;
@@ -168,14 +183,23 @@ function PageCorner({
   return (
     <button
       type="button"
-      className={`epub-folio-corner-curl is-${next ? 'next' : 'prev'}`}
+      className={`epub-folio-corner-curl is-${next ? 'next' : 'prev'}${turnStyle === 'none' ? ' is-static' : ''}`}
       aria-label={action}
-      title={`点击或向书内拖动${action}（${next ? '→' : '←'}）`}
+      title={`点击或沿书页边缘向内拖动${action}（${next ? '→' : '←'}）`}
       onPointerDown={(e) => {
         if (!e.isPrimary || e.button !== 0) return;
         const el = e.currentTarget;
+        // Keep pointer clicks out of the keyboard focus ring.
+        e.preventDefault();
+        delete el.dataset.turned;
         el.setPointerCapture(e.pointerId);
         dragged.current = false;
+        const rect = el.getBoundingClientRect();
+        const height = Math.max(1, rect.height);
+        const grabRatioY = Math.max(
+          0,
+          Math.min(1, (e.clientY - rect.top) / height),
+        );
         drag.current = {
           id: e.pointerId,
           x: e.clientX,
@@ -184,6 +208,8 @@ function PageCorner({
             1,
             (el.parentElement?.clientWidth ?? 400) / (isSpread ? 2 : 1),
           ),
+          height,
+          grabRatioY,
           lastX: e.clientX,
           lastTime: e.timeStamp,
           speed: 0,
@@ -200,11 +226,14 @@ function PageCorner({
         dragged.current = true;
         const dt = e.timeStamp - d.lastTime;
         if (dt > 0) {
-          d.speed = (1000 * (d.lastX - e.clientX)) / (d.width * dt);
+          const velocity = (1000 * (d.lastX - e.clientX)) / (d.width * dt);
+          d.speed += (velocity - d.speed) * (1 - Math.exp(-dt / 24));
           d.lastX = e.clientX;
           d.lastTime = e.timeStamp;
         }
         const distance = Math.max(0, direction * (d.x - e.clientX));
+        const verticalBias =
+          (d.grabRatioY - 0.5) * 0.28 + (d.y - e.clientY) / d.width;
         // Choose one renderer for the gesture. A page becoming available
         // halfway through a drag should not make the paper jump.
         if (
@@ -213,8 +242,9 @@ function PageCorner({
           turns.drag(
             next ? 'next' : 'prev',
             distance / d.width,
-            (d.y - e.clientY) / d.width,
+            verticalBias,
             d.speed,
+            d.grabRatioY,
           )
         ) {
           d.live = true;
@@ -238,13 +268,14 @@ function PageCorner({
         const progress = (next ? 0 : 1) + dx / d.width;
         const speed = e.timeStamp - d.lastTime < 85 ? d.speed : 0;
         const commit =
-          Math.abs(dx) >= Math.abs(d.y - e.clientY) * 0.5 &&
+          Math.abs(dx) >= Math.abs(d.y - e.clientY) * 0.45 &&
           computeTurnCommitDecision(
             next ? 'next' : 'prev',
             progress,
             speed,
             false,
           );
+        if (commit) e.currentTarget.dataset.turned = 'true';
         if (d.live) turns.release(commit, direction * speed);
         else if (commit) onTurn(direction);
       }}
@@ -255,8 +286,13 @@ function PageCorner({
         dragged.current = true;
         e.currentTarget.style.removeProperty('--peel');
       }}
+      onPointerLeave={(e) => {
+        delete e.currentTarget.dataset.turned;
+      }}
       onClick={(e) => {
-        if (e.detail === 0 || !dragged.current) onTurn(direction);
+        if (e.detail !== 0 && dragged.current) return;
+        if (e.detail !== 0) e.currentTarget.dataset.turned = 'true';
+        onTurn(direction);
       }}
     >
       <span className="epub-folio-corner-peel" aria-hidden="true" />
@@ -276,9 +312,11 @@ export const FolioEpubBookShell = memo(function FolioEpubBookShell({
   ref,
   lighting,
   darkPaper,
+  turnStyle,
   onTurnPage,
   onSelectLighting,
   onToggleDarkPaper,
+  onSelectTurnStyle,
 }: FolioEpubBookShellProps) {
   const [brightness, setBrightness] = useState(initialBrightness);
   useEffect(() => {
@@ -616,6 +654,36 @@ export const FolioEpubBookShell = memo(function FolioEpubBookShell({
 
             <div className="folio-pop-section">
               <div className="folio-pop-head">
+                <span>翻页动效</span>
+                <em className="folio-pop-val">
+                  {PAGE_TURN_STYLES.find((s) => s.id === turnStyle)?.label}
+                </em>
+              </div>
+              <div
+                className="folio-pop-grid-4"
+                role="radiogroup"
+                aria-label="翻页动效风格"
+              >
+                {PAGE_TURN_STYLES.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={turnStyle === opt.id}
+                    className={`folio-pop-card is-turn-style${turnStyle === opt.id ? ' is-active' : ''}`}
+                    title={opt.description}
+                    onClick={() => onSelectTurnStyle(opt.id)}
+                  >
+                    <span>{opt.shortLabel}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="folio-pop-divider" aria-hidden="true" />
+
+            <div className="folio-pop-section">
+              <div className="folio-pop-head">
                 <span>内页色调</span>
               </div>
               <div
@@ -757,12 +825,14 @@ export const FolioEpubBookShell = memo(function FolioEpubBookShell({
               turns={turns}
               next={false}
               isSpread={isSpread}
+              turnStyle={turnStyle}
               onTurn={onTurnPage}
             />
             <PageCorner
               turns={turns}
               next
               isSpread={isSpread}
+              turnStyle={turnStyle}
               onTurn={onTurnPage}
             />
           </>

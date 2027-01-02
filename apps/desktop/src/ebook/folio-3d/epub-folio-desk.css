@@ -156,7 +156,9 @@
     transparent 61%
   );
   pointer-events: none;
-  z-index: 3;
+  /* The paper bed stays below the stage. Light and running heads stay
+     above both the native text and the turning sheet, even on handoff. */
+  z-index: auto;
 }
 .epub-folio-desk-overlay[data-dark-paper='true'] {
   --edge-lit: #66594b;
@@ -175,18 +177,8 @@
 .epub-folio-desk-overlay[data-spread='false'] {
   --fold: linear-gradient(90deg, #2918052b, transparent 4%);
 }
-.epub-reader-stage:has(> .folio-turn-sheet) ~ .epub-folio-desk-overlay {
-  /* Leave the page block below the lifted leaf. The corner handles and
-     bookmark keep their own stacking order so a drag can take over. */
-  z-index: auto;
-}
-.epub-reader-stage:has(> .folio-turn-sheet)
-  ~ .epub-folio-desk-overlay
-  :is(.folio-page-light, .folio-running-head, .epub-folio-corner-peel) {
-  /* The mesh supplies the heading, light and curled corner until landing. */
-  visibility: hidden;
-}
 .folio-bookbinding,
+.folio-page-bed,
 .folio-page-light,
 .folio-binding {
   position: absolute;
@@ -275,7 +267,11 @@
     );
   clip-path: polygon(0 0, 100% 1%, 100% 99.7%, 0 100%);
 }
+.folio-page-bed {
+  background: var(--folio-paper-bg);
+}
 .folio-page-light {
+  z-index: 2;
   overflow: clip;
   background:
     var(--fold), var(--incident),
@@ -285,11 +281,6 @@
       transparent 0.6%,
       transparent 99.4%,
       #42230e2b
-    ),
-    linear-gradient(
-      var(--folio-paper-bg) var(--head-band),
-      transparent var(--head-band) 96.8%,
-      var(--folio-paper-bg) 96.8%
     );
 }
 .folio-page-light::after {
@@ -394,41 +385,21 @@
   }
 }
 
-/* The live page is never scaled. Only the outgoing snapshot and a narrow
-   band of folded paper move. The binding supplies continuous fibre and light. */
-.epub-reader .epub-reader-main.is-folio-desk .folio-page-light::before {
-  content: '';
+/* A cold adjacent page may still have a warm current print. Hold only
+   the type area so the live head, paper edge and footer never switch. */
+.epub-reader-stage > .folio-turn-hold {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
+  clip-path: inset(var(--head-band) 0 3.2%);
+  z-index: 2;
   pointer-events: none;
-  opacity: 0;
-  /* 50% of this ellipse is the advancing edge in sweepClip(). */
-  background: radial-gradient(
-    ellipse 100% 160% at 0% 50%,
-    transparent 33%,
-    #3517081c 41%,
-    #3118046b 46.9%,
-    var(--folio-paper-bg) 47.1%,
-    color-mix(in srgb, var(--folio-paper-bg), white 18%) 48.2%,
-    var(--folio-paper-bg) 49.2%,
-    #32190892 50%,
-    #26130652 50.6%,
-    transparent 62%
-  );
-}
-
-.epub-reader-main.is-folio-desk foliate-view::view-transition-group(root),
-.epub-reader-main.is-folio-desk foliate-view::view-transition-old(root),
-.epub-reader-main.is-folio-desk foliate-view::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
-}
-.epub-reader-main.is-folio-desk foliate-view::view-transition-old(root) {
-  z-index: 1;
 }
 
 .folio-running-head {
   position: absolute;
+  z-index: 3;
   inset: max(2.5%, 13px) 5.7% auto 4.5%;
   display: flex;
   gap: 7%;
@@ -535,27 +506,45 @@
   transform: scaleY(1.65);
 }
 
-/* Curl only in the page corners. Pointer capture stays local to the button. */
+/* Full-height outer edge drag rails (keeps inner text 100% free for selection) + tactile corner peel */
 .epub-reader .epub-folio-corner-curl {
   position: absolute;
-  bottom: 1%;
-  width: 42px;
-  height: 48px;
+  top: 52px;
+  bottom: 0.8%;
+  width: 44px;
   padding: 0;
   border: none;
   background: transparent;
-  cursor: grab;
+  cursor: pointer;
   pointer-events: auto;
   z-index: 7;
   overflow: visible;
   touch-action: none;
   user-select: none;
 }
+.epub-reader
+  button.epub-folio-corner-curl:is(:focus, :focus-visible, :active, :hover) {
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent;
+}
+.epub-reader button.epub-folio-corner-curl:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: auto 4px 4px;
+  height: 32px;
+  border-radius: 4px;
+  outline: 2px solid var(--print-ink);
+  outline-offset: -2px;
+}
 .epub-folio-corner-curl.is-prev {
   left: 0;
 }
 .epub-folio-corner-curl.is-next {
   right: 0;
+}
+.epub-folio-corner-curl.is-static .epub-folio-corner-peel {
+  opacity: 0;
 }
 .epub-folio-corner-peel {
   position: absolute;
@@ -565,10 +554,10 @@
   height: 48px;
   pointer-events: none;
   transform-origin: bottom right;
-  transform: scale(0.22);
-  opacity: 0.55;
+  transform: scale(0.24);
+  opacity: 0.52;
   transition:
-    transform 180ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 160ms ease;
   clip-path: polygon(0 100%, 100% 0, 100% 100%);
   background: linear-gradient(
@@ -592,17 +581,43 @@
     var(--edge-shadow)
   );
 }
-.epub-folio-corner-curl:is(:hover, :focus-visible) .epub-folio-corner-peel {
-  transform: scale(0.8);
+.epub-folio-corner-curl:is(:hover, :focus-visible) {
+  cursor: grab;
+}
+.epub-folio-corner-curl:not([data-turned]):is(:hover, :focus-visible)
+  .epub-folio-corner-peel {
+  transform: scale(0.84);
   opacity: 1;
 }
 .epub-folio-corner-curl:active {
   cursor: grabbing;
 }
-.epub-folio-corner-curl:active .epub-folio-corner-peel {
+.epub-folio-corner-curl:not(.is-static):active .epub-folio-corner-peel {
   transition: none;
   transform: scale(var(--peel, 1));
   opacity: 1;
+}
+
+.epub-reader-stage:has(> :is(.folio-turn-sheet, .folio-turn-hold))
+  ~ .epub-folio-desk-overlay
+  .epub-folio-corner-curl
+  .epub-folio-corner-peel,
+.epub-reader .epub-folio-corner-curl.is-static .epub-folio-corner-peel {
+  opacity: 0;
+  transform: scale(0);
+}
+
+.folio-pop-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.folio-pop-card.is-turn-style {
+  align-items: center;
+  justify-content: center;
+  padding: 6px 4px;
+  font-size: 11px;
 }
 @media (prefers-reduced-motion: reduce) {
   .epub-folio-corner-peel,

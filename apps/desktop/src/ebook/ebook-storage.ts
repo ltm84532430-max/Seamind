@@ -1,4 +1,4 @@
-import type { EpubBookDocument } from '../library/library';
+import type { EpubBookDocument, PdfBookDocument } from '../library/library';
 import {
   findCachedEpubCoverByEncodedBookKey,
   getCachedEpubCover,
@@ -32,7 +32,10 @@ export interface EpubReadingActivity {
 export const EBOOK_READING_ACTIVITY_EVENT =
   'seamind:ebook-reading-activity-changed';
 
+export type ReadingPlanUnit = 'chapter' | 'page';
+
 export interface EpubReadingPlan {
+  unit?: ReadingPlanUnit;
   targetChapters: number;
   dueDate: string;
   startPending: boolean;
@@ -96,13 +99,13 @@ function suffix(progressKey: string) {
 
 function parseLibraryProgressIdentity(
   progressKey: string,
-): { fileSize: string; updatedAt: string } | null {
-  const match = /^library:.+:(\d+):(\d+)$/.exec(progressKey);
+): { prefix: string; fileSize: string; updatedAt: string } | null {
+  const match = /^(library(?:-pdf)?):.+:(\d+):(\d+)$/.exec(progressKey);
   if (!match) return null;
-  return { fileSize: match[1], updatedAt: match[2] };
+  return { prefix: match[1], fileSize: match[2], updatedAt: match[3] };
 }
 
-/** Same EPUB bytes. A rename keeps the size and modification time. */
+/** Same EPUB or PDF bytes. A rename keeps the size and modification time. */
 export function sameEpubProgressFile(left: string, right: string): boolean {
   if (left === right) return true;
   const leftIdentity = parseLibraryProgressIdentity(left);
@@ -110,6 +113,7 @@ export function sameEpubProgressFile(left: string, right: string): boolean {
   return Boolean(
     leftIdentity &&
     rightIdentity &&
+    leftIdentity.prefix === rightIdentity.prefix &&
     leftIdentity.fileSize === rightIdentity.fileSize &&
     leftIdentity.updatedAt === rightIdentity.updatedAt,
   );
@@ -247,6 +251,10 @@ export function rebindRenamedEpubProgress(progressKey: string): void {
 
 export function epubProgressKey(book: EpubBookDocument) {
   return `library:${book.relativePath}:${book.fileSize}:${book.updatedAt}`;
+}
+
+export function pdfProgressKey(book: PdfBookDocument) {
+  return `library-pdf:${book.relativePath}:${book.fileSize}:${book.updatedAt}`;
 }
 
 /** Stable within a library when the library root moves; file changes are tracked by epubProgressKey. */
@@ -897,6 +905,7 @@ export function loadEpubReadingPlan(
       return null;
     }
     return {
+      unit: value.unit === 'page' ? 'page' : 'chapter',
       targetChapters: Math.max(1, Math.floor(value.targetChapters)),
       dueDate: value.dueDate,
       startPending: value.startPending === true,
@@ -988,6 +997,55 @@ export function recordEpubChapterProgress(
   plan.reachedBookEnd = plan.reachedBookEnd || progress >= 0.999;
   plan.updatedAt = Date.now();
   saveEpubReadingPlan(progressKey, plan);
+}
+
+export function recordPdfPageProgress(
+  progressKey: string,
+  pageNumber: number,
+  pageCount: number,
+) {
+  const plan = loadEpubReadingPlan(progressKey);
+  if (!plan) return;
+  const safePageCount = Math.max(0, Math.floor(pageCount));
+  const safePage = Math.max(1, Math.floor(pageNumber));
+  const index = safePage - 1;
+  const reachedEnd = safePageCount > 0 && safePage >= safePageCount;
+  if (plan.startPending) {
+    plan.unit = 'page';
+    plan.startPending = false;
+    plan.startChapterIndex = index;
+    plan.startChapterHref = '';
+    plan.startChapterLabel = `第 ${safePage} 页`;
+    plan.furthestChapterIndex = index;
+    plan.chapterCount = Math.max(plan.chapterCount, safePageCount);
+    plan.reachedBookEnd = reachedEnd;
+    plan.updatedAt = Date.now();
+    saveEpubReadingPlan(progressKey, plan);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(EBOOK_READING_ACTIVITY_EVENT));
+    }
+    return;
+  }
+  const nextFurthest = Math.max(plan.furthestChapterIndex, index);
+  const nextCount = Math.max(plan.chapterCount, safePageCount);
+  const nextEnd = plan.reachedBookEnd || reachedEnd;
+  if (
+    plan.unit === 'page' &&
+    nextFurthest === plan.furthestChapterIndex &&
+    nextCount === plan.chapterCount &&
+    nextEnd === plan.reachedBookEnd
+  ) {
+    return;
+  }
+  plan.unit = 'page';
+  plan.furthestChapterIndex = nextFurthest;
+  plan.chapterCount = nextCount;
+  plan.reachedBookEnd = nextEnd;
+  plan.updatedAt = Date.now();
+  saveEpubReadingPlan(progressKey, plan);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(EBOOK_READING_ACTIVITY_EVENT));
+  }
 }
 
 export function getEpubReadingPlanCompleted(plan: EpubReadingPlan) {

@@ -30,6 +30,10 @@ vi.mock('../src/ebook/folio-3d/desk-snapshots', () => ({
     current() {
       return scene.current;
     }
+    currentCanvas() {
+      return null;
+    }
+    prioritize() {}
     pair(dir: string) {
       return { origin: scene.current, expected: dir === 'next' ? 'B' : 'A' };
     }
@@ -83,7 +87,12 @@ describe('EPUB desk gestures', () => {
     turns.drag('next', 0.14, 0.04, 0.1);
     vi.advanceTimersByTime(16);
     expect(scene.draw).toHaveBeenCalledTimes(1);
-    expect(scene.draw).toHaveBeenCalledWith(0.07, expect.any(Number));
+    expect(scene.draw).toHaveBeenCalledWith(
+      0.07,
+      expect.any(Number),
+      false,
+      expect.any(Number),
+    );
     turns.release(false, 0);
     vi.advanceTimersByTime(32);
     expect(turns.drag('next', 0.18, 0.05, 0.4)).toBe(true);

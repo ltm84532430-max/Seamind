@@ -39,17 +39,21 @@ export function shapeLeaf(
   progress: number,
   curl: number,
   grip: number,
+  grabY = 1,
 ) {
   const p = unit(progress);
   const width = spread ? 1 : 2;
   const pulse = 4 * p * (1 - p);
   const tilt = Math.min(0.32 * grip, (0.65 * aspect) / width) * (1 - p) ** 1.4;
+  const bias = 2 * unit(grabY) - 1;
   let i = 0;
   for (let row = 0; row <= rows; row++) {
     const v = row / rows;
     const y = aspect * (1 - 2 * v);
-    const phase = p - pulse * (1 - v) * (0.045 + grip * 0.06 + 0.15 * v);
-    const slope = tilt * (0.18 + 0.82 * v);
+    const lag = (0.5 - v) * bias + 0.5 * Math.abs(bias);
+    const phase =
+      p - pulse * (lag * (0.045 + grip * 0.06) + 0.15 * v * (1 - v));
+    const slope = tilt * bias * (1 - 0.82 * lag);
     const nx = 1 / Math.sqrt(1 + slope * slope);
     const ny = nx * slope;
     const travel = (2 * phase) / nx;
@@ -85,7 +89,33 @@ export function shapeLeaf(
   }
 }
 
-// Hermite release with continuous launch velocity and zero landing speed.
+// Normalised time, travel and tangent at lift, roll, spine, fall and rest.
+// Adjacent Hermite segments share a tangent so the velocity never snaps.
+const stops = [
+  [0, 0, 0],
+  [0.15, 0.055, 0.77],
+  [0.45, 0.395, 1.42],
+  [0.65, 0.69, 1.4],
+  [0.9, 0.977, 0.53],
+  [1, 1, 0],
+] as const;
+function travelAt(t: number) {
+  for (let i = 1; i < stops.length; i++) {
+    const [end, to, exit] = stops[i];
+    if (t > end) continue;
+    const [start, from, enter] = stops[i - 1];
+    const span = end - start;
+    const u = (t - start) / span;
+    return (
+      from +
+      (to - from) * u * u * (3 - 2 * u) +
+      span * u * (1 - u) * ((1 - u) * enter - u * exit)
+    );
+  }
+  return 1;
+}
+
+// Blend in the release speed without overshooting the binding.
 export function releasePose(
   from: number,
   commit: boolean,
@@ -107,7 +137,10 @@ export function releasePose(
     ms,
     at(elapsed: number) {
       const t = unit(elapsed / ms);
-      return from + distance * (t * t * (3 - 2 * t) + slope * t * (1 - t) ** 2);
+      if (t === 1) return Number(commit);
+      const pace = commit ? travelAt(t) : t * t * (3 - 2 * t);
+      const flick = 1 - (1 - t) ** 3;
+      return from + distance * (pace + ((flick - pace) * slope) / 3);
     },
   };
 }

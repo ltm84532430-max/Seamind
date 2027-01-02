@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { WorkspaceMenu } from '../components/WorkspaceMenu';
-import type { EpubBookDocument } from '../library/library';
+import type { EpubBookDocument, PdfBookDocument } from '../library/library';
+import PdfBookCover from './PdfBookCover';
 import {
   epubProgressKey,
   loadEpubBookMetadata,
   loadEpubReadingActivity,
+  pdfProgressKey,
+  type EpubBookMetadata,
 } from './ebook-storage';
+import { getPdfBookSummary } from './pdf-book-store';
 import {
   learningPathBookProgress,
   learningPathId,
@@ -41,13 +45,26 @@ function formatWordsCompact(value: number): string {
 function BookThumb({
   title,
   coverDataUrl,
+  rootPath,
+  pdfBook,
+  colorIndex = 0,
 }: {
   title: string;
   coverDataUrl?: string;
+  rootPath?: string;
+  pdfBook?: PdfBookDocument;
+  colorIndex?: number;
 }) {
   return (
     <span className="ep-thumb">
-      {coverDataUrl ? (
+      {pdfBook && rootPath ? (
+        <PdfBookCover
+          rootPath={rootPath}
+          book={pdfBook}
+          colorIndex={colorIndex}
+          compact
+        />
+      ) : coverDataUrl ? (
         <img src={coverDataUrl} alt={`${title}封面`} />
       ) : (
         <span className="ep-thumb-fallback" aria-hidden="true">
@@ -61,11 +78,15 @@ function BookThumb({
 export default function EbookLearningPaths({
   rootPath,
   books,
+  pdfBooks = [],
   onOpenBook,
+  onOpenPdfBook,
 }: {
   rootPath: string;
   books: EpubBookDocument[];
+  pdfBooks?: PdfBookDocument[];
   onOpenBook: (book: EpubBookDocument) => void;
+  onOpenPdfBook?: (book: PdfBookDocument) => void;
 }) {
   const [paths, setPaths] = useState(() => loadLearningPaths(rootPath));
   const [selectedId, setSelectedId] = useState('');
@@ -95,22 +116,53 @@ export default function EbookLearningPaths({
     setCreatingStage(false);
   }, [rootPath]);
 
-  const bookChoices = useMemo(
-    () =>
-      books.map((book) => {
-        const key = epubProgressKey(book);
-        const metadata = loadEpubBookMetadata(key);
-        const activity = loadEpubReadingActivity(key);
-        return {
-          book,
-          key,
-          title: metadata?.title || book.title,
-          metadata,
-          activity,
-        };
-      }),
-    [books],
-  );
+  const bookChoices = useMemo(() => {
+    const epubChoices = books.map((book) => {
+      const key = epubProgressKey(book);
+      const metadata = loadEpubBookMetadata(key);
+      const activity = loadEpubReadingActivity(key);
+      return {
+        kind: 'epub' as const,
+        epubBook: book,
+        pdfBook: undefined as PdfBookDocument | undefined,
+        key,
+        title: metadata?.title || book.title,
+        metadata,
+        activity,
+      };
+    });
+    const pdfChoices = pdfBooks.map((book) => {
+      const key = pdfProgressKey(book);
+      const summary = getPdfBookSummary(rootPath, book.relativePath);
+      const progress =
+        summary?.pageCount && summary.pageCount > 0
+          ? Math.min(1, Math.max(0, summary.pageNumber / summary.pageCount))
+          : 0;
+      const pdfMetadata: EpubBookMetadata = {
+        title: book.title,
+        author: '',
+        progress,
+        lastReadAt: (summary?.updatedAt ?? 0) * 1000,
+      };
+      return {
+        kind: 'pdf' as const,
+        epubBook: undefined as EpubBookDocument | undefined,
+        pdfBook: book,
+        key,
+        title: book.title,
+        metadata: pdfMetadata,
+        activity: null,
+      };
+    });
+    return [...epubChoices, ...pdfChoices];
+  }, [books, pdfBooks, rootPath]);
+  const openChoiceBook = (choice: (typeof bookChoices)[number]) => {
+    if (choice.kind === 'epub' && choice.epubBook) {
+      onOpenBook(choice.epubBook);
+    } else if (choice.kind === 'pdf' && choice.pdfBook && onOpenPdfBook) {
+      onOpenPdfBook(choice.pdfBook);
+    }
+  };
   const byKey = useMemo(
     () => new Map(bookChoices.map((choice) => [choice.key, choice])),
     [bookChoices],
@@ -530,6 +582,8 @@ export default function EbookLearningPaths({
                 <BookThumb
                   title={nextBookChoice.title}
                   coverDataUrl={nextBookChoice.metadata?.coverDataUrl}
+                  rootPath={rootPath}
+                  pdfBook={nextBookChoice.pdfBook}
                 />
                 <div className="ep-next-info">
                   <span className="ep-next-tag">当前焦点</span>
@@ -540,7 +594,7 @@ export default function EbookLearningPaths({
                 <button
                   type="button"
                   className="ep-btn-primary ep-next-btn"
-                  onClick={() => onOpenBook(nextBookChoice.book)}
+                  onClick={() => openChoiceBook(nextBookChoice)}
                 >
                   继续阅读
                 </button>
@@ -599,7 +653,7 @@ export default function EbookLearningPaths({
                         className="ep-icon-btn"
                         aria-label={`向「${stage.title}」添加书籍`}
                         title="添加书籍到此阶段"
-                        disabled={!books.length}
+                        disabled={!bookChoices.length}
                         onClick={() => openBookEditor(stage.id)}
                       >
                         ＋
@@ -738,6 +792,9 @@ export default function EbookLearningPaths({
                                 <BookThumb
                                   title={displayTitle}
                                   coverDataUrl={choice?.metadata?.coverDataUrl}
+                                  rootPath={rootPath}
+                                  pdfBook={choice?.pdfBook}
+                                  colorIndex={bookIndex}
                                 />
                                 <div className="ep-book-body">
                                   <div className="ep-book-top">
@@ -747,7 +804,7 @@ export default function EbookLearningPaths({
                                       title={displayTitle}
                                       disabled={!choice}
                                       onClick={() => {
-                                        if (choice) onOpenBook(choice.book);
+                                        if (choice) openChoiceBook(choice);
                                       }}
                                     >
                                       {displayTitle}
@@ -760,9 +817,7 @@ export default function EbookLearningPaths({
                                         <button
                                           type="button"
                                           role="menuitem"
-                                          onClick={() =>
-                                            onOpenBook(choice.book)
-                                          }
+                                          onClick={() => openChoiceBook(choice)}
                                         >
                                           打开阅读
                                         </button>
@@ -978,7 +1033,9 @@ export default function EbookLearningPaths({
                                 selectBook(event.target.value)
                               }
                             >
-                              <option value="">选择书架中的 EPUB</option>
+                              <option value="">
+                                选择书架中的书籍（EPUB / PDF）
+                              </option>
                               {bookChoices
                                 .filter(
                                   (choice) =>
@@ -989,7 +1046,9 @@ export default function EbookLearningPaths({
                                 )
                                 .map((choice) => (
                                   <option key={choice.key} value={choice.key}>
-                                    {choice.title}
+                                    {choice.kind === 'pdf'
+                                      ? `[PDF] ${choice.title}`
+                                      : choice.title}
                                   </option>
                                 ))}
                             </select>

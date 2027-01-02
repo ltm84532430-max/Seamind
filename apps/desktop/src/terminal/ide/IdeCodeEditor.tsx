@@ -33,6 +33,10 @@ import {
 } from '../codelab-appearance';
 import { createIdeCompletionExtension } from './completions/engine';
 import { ideApi } from './ide-api';
+import {
+  countSelectedChars,
+  createIdeBracketErgonomicsExtension,
+} from './ide-editor-ergonomics';
 import { buildIdeLanguageExtension } from './ide-languages';
 import {
   computeDualPageLineRanges,
@@ -242,7 +246,11 @@ export interface IdeCodeEditorProps {
   onChange: (nextValue: string) => void;
   onSave?: (latestValue: string) => void;
   onFormat?: () => void;
-  onCursorChange?: (line: number, column: number) => void;
+  onCursorChange?: (
+    line: number,
+    column: number,
+    selectedChars?: number,
+  ) => void;
   onFocus?: () => void;
   onGotoDefinition?: (loc: IdeDefinitionLocation) => void;
   onRunInteractiveCode?: (title: string, code: string) => void;
@@ -313,12 +321,28 @@ function buildIdeAppearanceExtensions(
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, &.cm-focused .cm-selectionBackground, .cm-selectionBackground':
         {
           backgroundColor: isSystem
-            ? 'color-mix(in srgb, var(--ui-accent-solid) 20%, transparent)'
+            ? 'color-mix(in srgb, var(--ui-accent-solid) 32%, transparent)'
             : palette.selection,
         },
+      '.cm-selectionMatch': {
+        backgroundColor: isSystem
+          ? 'color-mix(in srgb, var(--ui-accent-solid) 14%, transparent)'
+          : palette.bracket,
+        outline: `1px solid ${
+          isSystem
+            ? 'color-mix(in srgb, var(--ui-accent-solid) 42%, transparent)'
+            : palette.border
+        }`,
+        borderRadius: '2px',
+      },
       '&.cm-focused .cm-matchingBracket, &.cm-focused .cm-nonmatchingBracket': {
-        backgroundColor: palette.bracket,
-        outline: `1px solid ${isSystem ? 'var(--ui-accent-solid)' : palette.caret}`,
+        backgroundColor: 'transparent',
+        outline: `1px solid ${
+          isSystem
+            ? 'color-mix(in srgb, var(--ui-accent-solid) 62%, transparent)'
+            : palette.caret
+        }`,
+        borderRadius: '2px',
       },
     },
     { dark: palette.isDark },
@@ -821,6 +845,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
 
       const emitCursorFromView = (view: EditorView) => {
         const pos = view.state.selection.main.head;
+        const selectedChars = countSelectedChars(view.state.selection);
         const lineObj = view.state.doc.lineAt(pos);
         const lineNum = lineObj.number;
         const colNum = pos - lineObj.from + 1;
@@ -835,7 +860,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
         }
         cursorEmitTimerRef.current = window.setTimeout(() => {
           cursorEmitTimerRef.current = null;
-          onCursorChangeRef.current?.(lineNum, colNum);
+          onCursorChangeRef.current?.(lineNum, colNum, selectedChars);
         }, 70);
       };
 
@@ -846,6 +871,10 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
         lspEnabledRef,
         workspaceSymbolsRef,
       });
+
+      const bracketErgonomicsExt = createIdeBracketErgonomicsExtension(
+        () => languageRef.current,
+      );
 
       const updateListener = EditorView.updateListener.of((update) => {
         const isExternal = update.transactions.some((tr) =>
@@ -1100,7 +1129,7 @@ export const IdeCodeEditor = memo(function IdeCodeEditor({
         },
       });
 
-      return [completionExt, updateListener, domHandlers];
+      return [completionExt, bracketErgonomicsExt, updateListener, domHandlers];
     },
     [
       flushPendingChange,

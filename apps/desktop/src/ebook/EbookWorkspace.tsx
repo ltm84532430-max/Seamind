@@ -38,6 +38,7 @@ import {
   loadEpubBookMetadata,
   loadEpubReadingActivity,
   loadEpubReadingPlan,
+  pdfProgressKey,
   saveEpubBookMetadata,
   saveEpubReadingPlan,
 } from './ebook-storage';
@@ -90,6 +91,9 @@ function saveShelfViewMode(mode: ShelfViewMode): void {
   }
 }
 type CategoryTarget =
+  | { kind: 'epub'; book: EpubBookDocument }
+  | { kind: 'pdf'; book: PdfBookDocument };
+type ReadingPlanTarget =
   | { kind: 'epub'; book: EpubBookDocument }
   | { kind: 'pdf'; book: PdfBookDocument };
 type CategoryGroupItem =
@@ -184,7 +188,7 @@ export default function EbookWorkspace({
   const [deletingPath, setDeletingPath] = useState('');
   const [bookContextMenu, setBookContextMenu] =
     useState<BookContextMenuTarget | null>(null);
-  const [planTarget, setPlanTarget] = useState<EpubBookDocument | null>(null);
+  const [planTarget, setPlanTarget] = useState<ReadingPlanTarget | null>(null);
   const [planTargetTitle, setPlanTargetTitle] = useState('');
   const [planChapters, setPlanChapters] = useState('5');
   const [planDueDate, setPlanDueDate] = useState(defaultPlanDate);
@@ -237,28 +241,53 @@ export default function EbookWorkspace({
     setBookContextMenu(null);
   }, [page, categoryFilter, query]);
 
-  const dashboardBooks = useMemo<EbookDashboardBook[]>(
-    () =>
-      books.map((book) => {
-        const progressKey = epubProgressKey(book);
-        const metadata = loadEpubBookMetadata(progressKey);
-        return {
-          progressKey,
-          title: metadata?.title || book.title,
-          metadata,
-          activity: loadEpubReadingActivity(progressKey),
-          plan: loadEpubReadingPlan(progressKey),
-        };
-      }),
-    [books, dashboardRevision],
-  );
+  const rootPath = snapshot?.rootPath ?? '';
+
+  const dashboardBooks = useMemo<EbookDashboardBook[]>(() => {
+    const epubEntries: EbookDashboardBook[] = books.map((book) => {
+      const progressKey = epubProgressKey(book);
+      const metadata = loadEpubBookMetadata(progressKey);
+      return {
+        kind: 'epub',
+        progressKey,
+        title: metadata?.title || book.title,
+        metadata,
+        activity: loadEpubReadingActivity(progressKey),
+        plan: loadEpubReadingPlan(progressKey),
+      };
+    });
+    const pdfEntries: EbookDashboardBook[] = pdfBooks.map((book) => {
+      const progressKey = pdfProgressKey(book);
+      const manualCategory =
+        loadPdfBookMetadata(rootPath, book.relativePath).manualCategory ?? '';
+      const summary = getPdfBookSummary(rootPath, book.relativePath);
+      const progress =
+        summary?.pageCount && summary.pageCount > 0
+          ? Math.min(1, Math.max(0, summary.pageNumber / summary.pageCount))
+          : 0;
+      return {
+        kind: 'pdf',
+        progressKey,
+        title: book.title,
+        pdfBook: book,
+        metadata: {
+          title: book.title,
+          author: '',
+          manualCategory,
+          progress,
+          lastReadAt: (summary?.updatedAt ?? 0) * 1000,
+        },
+        activity: null,
+        plan: loadEpubReadingPlan(progressKey),
+      };
+    });
+    return [...epubEntries, ...pdfEntries];
+  }, [books, pdfBooks, rootPath, dashboardRevision]);
 
   const activePlanCount = useMemo(
     () => dashboardBooks.filter((item) => Boolean(item.plan)).length,
     [dashboardBooks],
   );
-
-  const rootPath = snapshot?.rootPath ?? '';
 
   const search = useDebouncedValue(query, 120);
   const epubRows = useMemo(
@@ -470,13 +499,18 @@ export default function EbookWorkspace({
     }
   };
 
-  const openReadingPlan = (book: EpubBookDocument, title: string) => {
-    const progressKey = epubProgressKey(book);
+  const openReadingPlan = (target: ReadingPlanTarget, title: string) => {
+    const progressKey =
+      target.kind === 'epub'
+        ? epubProgressKey(target.book)
+        : pdfProgressKey(target.book);
     const plan = loadEpubReadingPlan(progressKey);
     setBookContextMenu(null);
-    setPlanTarget(book);
+    setPlanTarget(target);
     setPlanTargetTitle(title);
-    setPlanChapters(String(plan?.targetChapters ?? 5));
+    setPlanChapters(
+      String(plan?.targetChapters ?? (target.kind === 'pdf' ? 20 : 5)),
+    );
     setPlanDueDate(plan?.dueDate ?? defaultPlanDate());
     setPlanError('');
   };
@@ -492,35 +526,69 @@ export default function EbookWorkspace({
     ) {
       return;
     }
-    const progressKey = epubProgressKey(planTarget);
-    const existing: EpubReadingPlan | null = loadEpubReadingPlan(progressKey);
-    const metadata = loadEpubBookMetadata(progressKey);
-    const startPending =
-      existing?.startPending ??
-      (metadata?.currentChapterIndex === undefined &&
-        (metadata?.progress ?? 0) > 0);
-    const startChapterIndex =
-      existing?.startChapterIndex ??
-      (startPending ? 0 : (metadata?.currentChapterIndex ?? 0));
     const now = Date.now();
-    const saved = saveEpubReadingPlan(progressKey, {
-      targetChapters,
-      dueDate: planDueDate,
-      startPending,
-      startChapterIndex,
-      startChapterHref:
-        existing?.startChapterHref ?? metadata?.currentChapterHref ?? '',
-      startChapterLabel:
-        existing?.startChapterLabel ??
-        (startPending
-          ? '当前章节'
-          : (metadata?.currentChapterLabel ?? '第 1 章')),
-      furthestChapterIndex: existing?.furthestChapterIndex ?? startChapterIndex,
-      chapterCount: existing?.chapterCount ?? metadata?.chapterCount ?? 0,
-      reachedBookEnd: existing?.reachedBookEnd ?? false,
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
-    });
+    let saved = false;
+    if (planTarget.kind === 'epub') {
+      const progressKey = epubProgressKey(planTarget.book);
+      const existing: EpubReadingPlan | null = loadEpubReadingPlan(progressKey);
+      const metadata = loadEpubBookMetadata(progressKey);
+      const startPending =
+        existing?.startPending ??
+        (metadata?.currentChapterIndex === undefined &&
+          (metadata?.progress ?? 0) > 0);
+      const startChapterIndex =
+        existing?.startChapterIndex ??
+        (startPending ? 0 : (metadata?.currentChapterIndex ?? 0));
+      saved = saveEpubReadingPlan(progressKey, {
+        unit: 'chapter',
+        targetChapters,
+        dueDate: planDueDate,
+        startPending,
+        startChapterIndex,
+        startChapterHref:
+          existing?.startChapterHref ?? metadata?.currentChapterHref ?? '',
+        startChapterLabel:
+          existing?.startChapterLabel ??
+          (startPending
+            ? '当前章节'
+            : (metadata?.currentChapterLabel ?? '第 1 章')),
+        furthestChapterIndex:
+          existing?.furthestChapterIndex ?? startChapterIndex,
+        chapterCount: existing?.chapterCount ?? metadata?.chapterCount ?? 0,
+        reachedBookEnd: existing?.reachedBookEnd ?? false,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      });
+    } else {
+      const progressKey = pdfProgressKey(planTarget.book);
+      const existing: EpubReadingPlan | null = loadEpubReadingPlan(progressKey);
+      const summary = getPdfBookSummary(rootPath, planTarget.book.relativePath);
+      const currentPage = Math.max(1, Math.floor(summary?.pageNumber ?? 1));
+      const startChapterIndex = existing?.startChapterIndex ?? currentPage - 1;
+      const startPageLabel = `第 ${startChapterIndex + 1} 页`;
+      saved = saveEpubReadingPlan(progressKey, {
+        unit: 'page',
+        targetChapters,
+        dueDate: planDueDate,
+        startPending: false,
+        startChapterIndex,
+        startChapterHref: '',
+        startChapterLabel: existing?.startChapterLabel || startPageLabel,
+        furthestChapterIndex: Math.max(
+          existing?.furthestChapterIndex ?? startChapterIndex,
+          currentPage - 1,
+        ),
+        chapterCount: Math.max(
+          existing?.chapterCount ?? 0,
+          summary?.pageCount ?? 0,
+        ),
+        reachedBookEnd:
+          existing?.reachedBookEnd ??
+          Boolean(summary?.pageCount && currentPage >= summary.pageCount),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      });
+    }
     if (!saved) {
       setPlanError('本地存储不可用，计划未能保存。');
       return;
@@ -535,18 +603,27 @@ export default function EbookWorkspace({
     setDashboardRevision((value) => value + 1);
   };
 
-  const planEditorKey = planTarget ? epubProgressKey(planTarget) : '';
+  const planEditorIsPdf = planTarget?.kind === 'pdf';
+  const planEditorKey = planTarget
+    ? planTarget.kind === 'epub'
+      ? epubProgressKey(planTarget.book)
+      : pdfProgressKey(planTarget.book)
+    : '';
   const planEditorStoredPlan = planTarget
     ? loadEpubReadingPlan(planEditorKey)
     : null;
-  const planEditorMetadata = planTarget
-    ? loadEpubBookMetadata(planEditorKey)
-    : null;
+  const planEditorMetadata =
+    planTarget?.kind === 'epub' ? loadEpubBookMetadata(planEditorKey) : null;
+  const planEditorPdfSummary =
+    planTarget?.kind === 'pdf'
+      ? getPdfBookSummary(rootPath, planTarget.book.relativePath)
+      : null;
   const planStartPending =
-    planEditorStoredPlan?.startPending ??
-    (planTarget &&
-      planEditorMetadata?.currentChapterIndex === undefined &&
-      (planEditorMetadata?.progress ?? 0) > 0);
+    !planEditorIsPdf &&
+    (planEditorStoredPlan?.startPending ??
+      (planTarget?.kind === 'epub' &&
+        planEditorMetadata?.currentChapterIndex === undefined &&
+        (planEditorMetadata?.progress ?? 0) > 0));
 
   const sourceLinks = useMemo(() => examLinks(rootPath), [rootPath, exams]);
   const examKey = (book: EpubBookDocument) => {
@@ -793,6 +870,7 @@ export default function EbookWorkspace({
       });
     } else if (item.kind === 'pdf' && item.pdf) {
       const count = examCounts.get(examKey(item.pdf)) ?? 0;
+      const plan = loadEpubReadingPlan(pdfProgressKey(item.pdf));
       setBookContextMenu({
         kind: 'pdf',
         x,
@@ -802,6 +880,7 @@ export default function EbookWorkspace({
         currentCategory: item.category,
         pageNumber: item.pageNumber,
         examCount: count,
+        hasPlan: Boolean(plan),
       });
     }
   };
@@ -1324,6 +1403,7 @@ export default function EbookWorkspace({
                   {ungroupedPdfBooks.map(
                     ({ book, manualCategory, progress }, index) => {
                       const count = examCounts.get(examKey(book)) ?? 0;
+                      const plan = loadEpubReadingPlan(pdfProgressKey(book));
                       const pdfMenuKey = `pdf:${book.relativePath}`;
                       const isContextActive =
                         bookContextMenu?.kind === 'pdf' &&
@@ -1338,6 +1418,7 @@ export default function EbookWorkspace({
                           currentCategory: manualCategory,
                           pageNumber: progress?.pageNumber,
                           examCount: count,
+                          hasPlan: Boolean(plan),
                         });
                       };
                       return (
@@ -1533,6 +1614,7 @@ export default function EbookWorkspace({
                     setDeletingPath(target.relativePath);
                     void onDeletePdfBook(target)
                       .then(() => {
+                        deleteEpubReadingPlan(pdfProgressKey(target));
                         setPdfDeleteTarget(null);
                         setDashboardRevision((value) => value + 1);
                       })
@@ -1715,7 +1797,7 @@ export default function EbookWorkspace({
               {planTargetTitle}
             </p>
             <label>
-              <span>目标章节</span>
+              <span>{planEditorIsPdf ? '目标页数' : '目标章节'}</span>
               <div className="ebook-plan-number-field">
                 <input
                   type="number"
@@ -1725,7 +1807,7 @@ export default function EbookWorkspace({
                   value={planChapters}
                   onChange={(event) => setPlanChapters(event.target.value)}
                 />
-                <small>章</small>
+                <small>{planEditorIsPdf ? '页' : '章'}</small>
               </div>
             </label>
             <label>
@@ -1739,13 +1821,18 @@ export default function EbookWorkspace({
               />
             </label>
             <p className="ebook-plan-hint">
-              {planStartPending
-                ? '打开这本书后会从当前阅读位置校准计划起点。'
-                : `从${
+              {planEditorIsPdf
+                ? `从${
                     planEditorStoredPlan?.startChapterLabel ||
-                    planEditorMetadata?.currentChapterLabel ||
-                    '第 1 章'
-                  }开始计算，阅读进度会自动更新。`}
+                    `第 ${Math.max(1, Math.floor(planEditorPdfSummary?.pageNumber ?? 1))} 页`
+                  }开始计算，翻页阅读进度会自动更新。`
+                : planStartPending
+                  ? '打开这本书后会从当前阅读位置校准计划起点。'
+                  : `从${
+                      planEditorStoredPlan?.startChapterLabel ||
+                      planEditorMetadata?.currentChapterLabel ||
+                      '第 1 章'
+                    }开始计算，阅读进度会自动更新。`}
             </p>
             {planError && (
               <p className="ebook-plan-error" role="alert">
@@ -1802,7 +1889,9 @@ export default function EbookWorkspace({
           onCancelPlan={cancelReadingPlan}
           rootPath={snapshot?.rootPath ?? ''}
           libraryBooks={books}
+          libraryPdfBooks={pdfBooks}
           onOpenBook={onOpenBook}
+          onOpenPdfBook={onOpenPdfBook}
         />
       </div>
       <div

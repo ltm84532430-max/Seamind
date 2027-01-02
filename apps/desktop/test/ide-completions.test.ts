@@ -9,8 +9,14 @@ import {
 } from '../src/terminal/ide/completions/engine';
 import { lspSnippetToCodeMirrorTemplate } from '../src/terminal/ide/completions/types';
 import { buildIdeLanguageExtension } from '../src/terminal/ide/ide-languages';
-import { detectIdeLanguage, ideLanguageLabel } from '../src/terminal/ide/ide-model';
-import type { IdeCompletionItem, IdeWorkspaceSymbol } from '../src/terminal/ide/ide-types';
+import {
+  detectIdeLanguage,
+  ideLanguageLabel,
+} from '../src/terminal/ide/ide-model';
+import type {
+  IdeCompletionItem,
+  IdeWorkspaceSymbol,
+} from '../src/terminal/ide/ide-types';
 
 describe('Multi-language IDE & Jupyter completion engine', () => {
   it('recognizes java and r files and builds grammar extensions for all languages', () => {
@@ -74,7 +80,9 @@ describe('Multi-language IDE & Jupyter completion engine', () => {
     expect(dotRes!.options.some((o) => o.label === 'groupby')).toBe(true);
 
     const analysis = extractDocumentSymbols(pyDoc, 'python');
-    expect(analysis.symbols.some((s) => s.label === 'calculate_sharpe')).toBe(true);
+    expect(analysis.symbols.some((s) => s.label === 'calculate_sharpe')).toBe(
+      true,
+    );
     expect(analysis.memberAliases.get('trades_df')).toBe('df');
   });
 
@@ -273,6 +281,34 @@ describe('Multi-language IDE & Jupyter completion engine', () => {
       true,
     );
     expect(local?.options.some((o) => o.label === 'same_file_fn')).toBe(false);
+
+    // Defining a new function with `def run_` must NOT auto-popup cross-file call snippets
+    const defDeclAuto = computeLocalCompletions({
+      language: 'python',
+      docText: 'def run_',
+      lineText: 'def run_',
+      col: 8,
+      pos: 8,
+      explicit: false,
+      workspaceSymbols: wsSymbols,
+      currentRelativePath: 'quant/main.py',
+    });
+    expect(defDeclAuto).toBeNull();
+
+    // Explicit Ctrl+Space inside `def run_` still works if manually requested
+    const defDeclExplicit = computeLocalCompletions({
+      language: 'python',
+      docText: 'def run_',
+      lineText: 'def run_',
+      col: 8,
+      pos: 8,
+      explicit: true,
+      workspaceSymbols: wsSymbols,
+      currentRelativePath: 'quant/main.py',
+    });
+    expect(
+      defDeclExplicit?.options.some((o) => o.label === 'run_portfolio_sim'),
+    ).toBe(true);
 
     const lspItems: IdeCompletionItem[] = [
       {

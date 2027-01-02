@@ -13,6 +13,7 @@ interface PdfBookRecord {
 
 export interface PdfBookProgress extends PaperReadingProgress {
   offsetRatio: number;
+  pageCount?: number;
 }
 
 export interface PdfBookMetadata {
@@ -101,6 +102,12 @@ function readRecord(
                   offsetRatio: Number.isFinite(parsed.progress.offsetRatio)
                     ? Math.max(0, Math.min(1, parsed.progress.offsetRatio!))
                     : 0,
+                  pageCount:
+                    typeof parsed.progress.pageCount === 'number' &&
+                    Number.isFinite(parsed.progress.pageCount) &&
+                    parsed.progress.pageCount > 0
+                      ? Math.floor(parsed.progress.pageCount)
+                      : undefined,
                 }
               : null,
         };
@@ -162,9 +169,14 @@ export function savePdfBookProgress(
   pageNumber: number,
   scale: number,
   offsetRatio?: number,
+  pageCount?: number,
 ): PdfBookProgress {
   const record = readRecord(rootPath, relativePath, sha256);
-  const progress = {
+  const resolvedPageCount =
+    typeof pageCount === 'number' && Number.isFinite(pageCount) && pageCount > 0
+      ? Math.floor(pageCount)
+      : record.progress?.pageCount;
+  const progress: PdfBookProgress = {
     paperId: relativePath,
     pageNumber,
     scale,
@@ -174,6 +186,7 @@ export function savePdfBookProgress(
           ? record.progress.offsetRatio
           : 0
         : Math.max(0, Math.min(1, offsetRatio)),
+    ...(resolvedPageCount ? { pageCount: resolvedPageCount } : {}),
     updatedAt: Math.floor(Date.now() / 1000),
   };
   writeRecord(rootPath, relativePath, { ...record, progress });

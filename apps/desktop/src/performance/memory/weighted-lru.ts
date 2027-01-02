@@ -2,11 +2,18 @@
 export class WeightedLru<K, V> {
   private data = new Map<K, { value: V; bytes: number }>();
   private total = 0;
+  private budget: number;
+  private sizeOf: (value: V) => number;
+  private maxEntries: number;
   constructor(
-    private budget: number,
-    private sizeOf: (value: V) => number,
-    private maxEntries = Infinity,
-  ) {}
+    budget: number,
+    sizeOf: (value: V) => number,
+    maxEntries = Infinity,
+  ) {
+    this.budget = budget;
+    this.sizeOf = sizeOf;
+    this.maxEntries = maxEntries;
+  }
   get bytes() {
     return this.total;
   }

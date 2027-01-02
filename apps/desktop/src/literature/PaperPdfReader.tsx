@@ -27,6 +27,7 @@ import { usePdfBookFullscreen } from '../ebook/use-pdf-book-fullscreen';
 const FolioPdfBook3D = lazy(() => import('../ebook/folio-3d/FolioPdfBook3D'));
 import { libraryApi } from '../library/library-api';
 import type { PdfBookDocument } from '../library/library';
+import { pdfProgressKey, recordPdfPageProgress } from '../ebook/ebook-storage';
 import {
   deletePdfBookAnnotation,
   getPdfBookProgress,
@@ -451,7 +452,7 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
       const safeScale = clamp(nextScale, MIN_SCALE, MAX_SCALE);
       const task =
         book && rootPath
-          ? Promise.resolve().then(() =>
+          ? Promise.resolve().then(() => {
               savePdfBookProgress(
                 rootPath,
                 book.relativePath,
@@ -459,8 +460,10 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
                 safePage,
                 safeScale,
                 offsetRatio,
-              ),
-            )
+                pageCount,
+              );
+              recordPdfPageProgress(pdfProgressKey(book), safePage, pageCount);
+            })
           : literatureApi.saveReadingProgress(readerId, safePage, safeScale);
       void task.catch((progressError) =>
         console.error('保存 PDF 阅读进度失败:', progressError),
@@ -654,6 +657,26 @@ export const PaperPdfReader: React.FC<PaperPdfReaderProps> = ({
         setPageInput(String(restoredPage));
         setScale(restoredScale);
         setPdf(loadedPdf);
+        if (book && rootPath) {
+          savePdfBookProgress(
+            rootPath,
+            book.relativePath,
+            opened.sha256,
+            restoredPage,
+            restoredScale,
+            progress &&
+              'offsetRatio' in progress &&
+              typeof progress.offsetRatio === 'number'
+              ? progress.offsetRatio
+              : undefined,
+            loadedPdf.numPages,
+          );
+          recordPdfPageProgress(
+            pdfProgressKey(book),
+            restoredPage,
+            loadedPdf.numPages,
+          );
+        }
         preferencesReadyRef.current = true;
         void readPdfOutline(loadedPdf)
           .then((items) => {
